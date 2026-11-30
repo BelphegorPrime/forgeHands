@@ -1,0 +1,650 @@
+openapi: 3.2.0
+info:
+  title: ForgeHands
+  version: 1.0.0-rc.2
+  description: Forge webhook intake, service health, and direct-mode monitoring for ForgeHands.
+servers:
+  - url: /
+paths:
+  /webhooks/forgejo:
+    post:
+      operationId: receiveForgejoWebhook
+      summary: Receive a Forgejo webhook
+      description: Only the webhook path matching the configured `FORGE` is served.
+      security:
+        - forgejoSignature: []
+      parameters:
+        - {name: X-Forgejo-Event, in: header, required: true, description: Forgejo event name., schema: {type: string}}
+        - $ref: '#/components/parameters/ForgejoDelivery'
+        - $ref: '#/components/parameters/GiteaDelivery'
+        - {name: X-Forgejo-Signature, in: header, required: true, schema: {$ref: '#/components/schemas/HexSignature'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ForgejoPayload'}
+      responses: &webhookResponses
+        '200':
+          description: Delivery already processed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DuplicateDelivery'}
+        '202':
+          description: Event ignored, handled in direct mode (for example queued), dry-run, or forwarded.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/IgnoredDelivery'
+                  - $ref: '#/components/schemas/AcceptedDelivery'
+        '400':
+          description: The body could not be read or is not valid JSON.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {enum: [invalid_body, invalid_json]}}}
+        '401':
+          description: The webhook signature or token is missing or invalid.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: invalid_signature}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '413':
+          description: The body exceeds the configured size limit.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: invalid_body}}}
+        '415':
+          description: Content-Type must be application/json.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: expected_json}}}
+        '500':
+          description: Processing failed in direct mode.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: enqueue_failed}}}
+        '502':
+          description: OpenHands rejected the forwarded delivery or could not be reached.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/UpstreamRejected'
+                  - {$ref: '#/components/schemas/Error', properties: {error: {const: upstream_unavailable}}}
+        '503':
+          description: Another request is processing this delivery.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: delivery_in_progress}}}
+  /webhooks/gitea:
+    post:
+      operationId: receiveGiteaWebhook
+      summary: Receive a Gitea webhook
+      description: Only the webhook path matching the configured `FORGE` is served.
+      security:
+        - giteaSignature: []
+      parameters:
+        - {name: X-Gitea-Event, in: header, required: true, description: Gitea event name., schema: {type: string}}
+        - $ref: '#/components/parameters/GiteaDelivery'
+        - $ref: '#/components/parameters/ForgejoDelivery'
+        - {name: X-Gitea-Signature, in: header, required: true, schema: {$ref: '#/components/schemas/HexSignature'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GiteaPayload'}
+      responses: *webhookResponses
+  /webhooks/gitlab:
+    post:
+      operationId: receiveGitlabWebhook
+      summary: Receive a GitLab webhook
+      description: >-
+        Only the webhook path matching the configured `FORGE` is served. With a GitLab signing token configured,
+        the Standard Webhooks signature, ID, and timestamp are required; the plain token is not accepted.
+        Otherwise send `X-Gitlab-Token` over TLS.
+      security:
+        - gitlabToken: []
+        - gitlabSignature: []
+      parameters:
+        - {name: X-Gitlab-Event, in: header, required: true, description: GitLab hook name., schema: {type: string}}
+        - {name: X-Gitlab-Token, in: header, description: Required for a plain secret token., schema: {type: string}}
+        - {name: Idempotency-Key, in: header, description: Stable delivery ID preferred for deduplication., schema: {$ref: '#/components/schemas/DeliveryId'}}
+        - {name: webhook-id, in: header, description: Required for signed deliveries and used as fallback delivery ID., schema: {type: string}}
+        - {name: webhook-timestamp, in: header, description: Required for signed deliveries; Unix timestamp in seconds., schema: {type: string, pattern: '^[0-9]{1,12}$'}}
+        - {name: webhook-signature, in: header, description: Required for signed deliveries., schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GitlabPayload'}
+      responses: *webhookResponses
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Check service health
+      security: []
+      responses:
+        '200':
+          description: The service is running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {const: ok}
+  /openapi.yaml:
+    get:
+      operationId: getOpenapiDocument
+      summary: Download the OpenAPI document
+      security: []
+      responses:
+        '200':
+          description: This OpenAPI document as YAML.
+          content:
+            application/yaml:
+              schema: {type: string}
+  /status:
+    get:
+      operationId: getStatusPage
+      summary: Get the legacy HTML status page
+      description: &statusAccess >-
+        Direct mode only. Without `STATUS_TOKEN`, access is closed unless `STATUS_PUBLIC=1`.
+        If `STATUS_TOKEN` is set, credentials are required even with `STATUS_PUBLIC=1`.
+      security: &statusSecurity
+        - statusBearer: []
+        - statusBasic: []
+        - statusSession: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/ShowAll'
+      responses:
+        '200': {$ref: '#/components/responses/StatusHtml'}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /status.json:
+    get:
+      operationId: getStatusSnapshot
+      summary: Get the legacy status snapshot
+      description: *statusAccess
+      security: *statusSecurity
+      parameters:
+        - $ref: '#/components/parameters/ShowAll'
+      responses:
+        '200':
+          description: Legacy status snapshot.
+          headers: &sessionHeader
+            Set-Cookie: {$ref: '#/components/headers/StatusSession'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StatusSnapshot'}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /metrics:
+    get:
+      operationId: getMetrics
+      summary: Get Prometheus metrics
+      description: *statusAccess
+      security: *statusSecurity
+      responses:
+        '200':
+          description: Metrics in Prometheus text format, version 0.0.4.
+          headers: *sessionHeader
+          content:
+            text/plain:
+              schema: {type: string}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/dashboard:
+    get:
+      operationId: getDashboardStatus
+      summary: Get the dashboard status
+      description: *statusAccess
+      security: *statusSecurity
+      responses:
+        '200':
+          description: Current dashboard snapshot.
+          headers: *sessionHeader
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DashboardStatus'}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /:
+    get:
+      operationId: getDashboardPage
+      summary: Get the HTML dashboard
+      description: *statusAccess
+      security: *statusSecurity
+      responses:
+        '200': {$ref: '#/components/responses/StatusHtml'}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /assets/{file}:
+    get:
+      operationId: getDashboardAsset
+      summary: Get a dashboard asset
+      description: *statusAccess
+      security: *statusSecurity
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_.-]+$'}
+      responses:
+        '200':
+          description: Dashboard asset; media type depends on the file.
+          headers: *sessionHeader
+          content:
+            text/html: {schema: {type: string}}
+            text/css: {schema: {type: string}}
+            text/javascript: {schema: {type: string}}
+            image/svg+xml: {schema: {type: string}}
+            font/woff2: {}
+            image/png: {}
+            application/octet-stream: {}
+        '401': {$ref: '#/components/responses/StatusUnauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /dashboard/ws:
+    get:
+      operationId: connectDashboardWebSocket
+      summary: Upgrade to the dashboard WebSocket
+      description: >-
+        Direct mode only. Without `STATUS_TOKEN`, access is closed unless `STATUS_PUBLIC=1`.
+        If `STATUS_TOKEN` is set, credentials are always required. The server sends a JSON text frame
+        with a `DashboardStatus` snapshot on connect and every three seconds. OpenAPI describes the
+        HTTP handshake, not the frames; see `x-websocket` for the message schema.
+      x-websocket:
+        serverMessage:
+          contentType: application/json
+          schema: {$ref: '#/components/schemas/DashboardStatus'}
+      security: *statusSecurity
+      parameters:
+        - {name: Connection, in: header, required: true, schema: {type: string}, example: Upgrade}
+        - {name: Upgrade, in: header, required: true, schema: {type: string}, example: websocket}
+        - {name: Sec-WebSocket-Key, in: header, required: true, description: Base64-encoded 16-byte nonce., schema: {type: string, contentEncoding: base64}}
+        - {name: Sec-WebSocket-Version, in: header, required: true, schema: {type: string, const: '13'}}
+        - {name: Origin, in: header, description: 'When present, its host must match the Host header.', schema: {type: string, format: uri}}
+      responses:
+        '101':
+          description: Switching Protocols.
+          headers:
+            Upgrade: {schema: {type: string, const: websocket}}
+            Connection: {schema: {type: string, const: Upgrade}}
+            Sec-WebSocket-Accept: {schema: {type: string}}
+        '400': {description: Invalid WebSocket handshake; no response body.}
+        '401':
+          description: Status access denied; no response body.
+          headers:
+            WWW-Authenticate: {$ref: '#/components/headers/BasicChallenge'}
+        '403': {description: WebSocket origin rejected; no response body.}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /e2e/run:
+    post:
+      operationId: startE2eRun
+      summary: Start the end-to-end suite on demand
+      description: >-
+        Requires a configured `E2E_REPO` and `STATUS_TOKEN`. The token must come from the Authorization header
+        (bearer or basic); the session cookie and `STATUS_PUBLIC=1` do not authorize this write.
+      security:
+        - statusBearer: []
+        - statusBasic: []
+      responses:
+        '202':
+          description: The suite started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, scenarios]
+                properties:
+                  status: {const: started}
+                  scenarios: {type: array, items: {type: string}}
+        '401':
+          description: Missing or invalid Authorization credentials.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: unauthorized}}}
+        '403':
+          description: No status token is configured.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: status_token_required}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The suite could not start in its current state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {enum: ['off', dry_run, unsupported, busy]}
+components:
+  securitySchemes:
+    statusBearer:
+      type: http
+      scheme: bearer
+      description: Use `STATUS_TOKEN` as the bearer token.
+    statusBasic:
+      type: http
+      scheme: basic
+      description: Any username with `STATUS_TOKEN` as the password. Use TLS.
+    statusSession:
+      type: apiKey
+      in: cookie
+      name: forgehands_status
+      description: Signed eight-hour session issued by the status HTTP endpoints after bearer or basic authentication.
+    forgejoSignature:
+      type: apiKey
+      in: header
+      name: X-Forgejo-Signature
+      description: Hex HMAC-SHA256 of the raw request body using the configured webhook secret, with no prefix.
+    giteaSignature:
+      type: apiKey
+      in: header
+      name: X-Gitea-Signature
+      description: Hex HMAC-SHA256 of the raw request body using the configured webhook secret, with no prefix.
+    gitlabToken:
+      type: apiKey
+      in: header
+      name: X-Gitlab-Token
+      description: Plain secret token; not accepted when a GitLab signing token is configured.
+    gitlabSignature:
+      type: apiKey
+      in: header
+      name: webhook-signature
+      description: >-
+        Standard Webhooks HMAC-SHA256 over `webhook-id.webhook-timestamp.raw-body`, sent as
+        `v1,<base64 signature>`. The timestamp must be within five minutes of server time.
+  parameters:
+    ShowAll:
+      name: all
+      in: query
+      description: Set to `1` to include older closed tickets normally hidden from the status list.
+      schema: {type: string, const: '1'}
+    ForgejoDelivery:
+      name: X-Forgejo-Delivery
+      in: header
+      description: Preferred delivery ID. If neither delivery header is supplied, the ID is derived from the event and body.
+      schema: {$ref: '#/components/schemas/DeliveryId'}
+    GiteaDelivery:
+      name: X-Gitea-Delivery
+      in: header
+      description: Delivery ID used when `X-Forgejo-Delivery` is absent.
+      schema: {$ref: '#/components/schemas/DeliveryId'}
+  headers:
+    BasicChallenge:
+      description: HTTP Basic authentication challenge. On HTTP status pages it is omitted when status access is closed because there is no token.
+      schema: {type: string, const: 'Basic realm="ForgeHands", charset="UTF-8"'}
+    StatusSession:
+      description: >-
+        Issued after bearer or basic authentication. The signed `forgehands_status` cookie uses `Path=/`,
+        `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the first
+        `X-Forwarded-Proto` value is `https`.
+      schema: {type: string}
+  responses:
+    NotFound:
+      description: No matching route or resource is available.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error', properties: {error: {const: not_found}}}
+    StatusUnauthorized:
+      description: Invalid or missing credentials, or status access is closed because no token is configured.
+      headers:
+        WWW-Authenticate: {$ref: '#/components/headers/BasicChallenge'}
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - {$ref: '#/components/schemas/Error', properties: {error: {const: unauthorized}}}
+              - $ref: '#/components/schemas/StatusClosed'
+    StatusHtml:
+      description: HTML status or dashboard page.
+      headers: *sessionHeader
+      content:
+        text/html:
+          schema: {type: string}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+    StatusClosed:
+      $ref: '#/components/schemas/Error'
+      required: [message]
+      properties:
+        error: {const: status_closed}
+        message: {type: string}
+    UpstreamRejected:
+      $ref: '#/components/schemas/Error'
+      required: [status_code]
+      properties:
+        error: {const: upstream_rejected}
+        status_code: {type: integer}
+    DeliveryId:
+      type: string
+      pattern: '^[a-zA-Z0-9_-]{1,160}$'
+    HexSignature:
+      type: string
+      pattern: '^[a-fA-F0-9]{64}$'
+    DuplicateDelivery:
+      type: object
+      required: [status, delivery_id]
+      properties:
+        status: {const: duplicate}
+        delivery_id: {$ref: '#/components/schemas/DeliveryId'}
+    IgnoredDelivery:
+      type: object
+      required: [status]
+      properties:
+        status: {const: ignored}
+      additionalProperties: false
+    AcceptedDelivery:
+      type: object
+      required: [status, delivery_id]
+      properties:
+        status:
+          type: string
+          description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
+          examples: [queued, dry_run, forwarded]
+        delivery_id: {$ref: '#/components/schemas/DeliveryId'}
+    StatusSnapshot:
+      type: object
+      additionalProperties: true
+      description: see ticket OpenAPI 3/7
+    DashboardStatus:
+      type: object
+      additionalProperties: true
+      description: see ticket OpenAPI 3/7
+    ForgejoPayload:
+      $ref: '#/components/schemas/ForgejoCompatiblePayload'
+      type: object
+      additionalProperties: true
+      properties:
+        run:
+          type: object
+          additionalProperties: true
+          properties:
+            id: {type: integer}
+            event: {type: string}
+            event_payload:
+              type: string
+              description: JSON-encoded originating event, including the pull request or push ref when applicable.
+              contentMediaType: application/json
+              contentSchema: {$ref: '#/components/schemas/ForgejoCompatiblePayload'}
+            status: {type: string}
+            repository: {$ref: '#/components/schemas/ForgejoRepository'}
+            commit_sha: {type: string}
+            workflow_id: {type: [string, integer]}
+            html_url: {type: string}
+            trigger_user: {$ref: '#/components/schemas/ForgejoUser'}
+    GiteaPayload:
+      $ref: '#/components/schemas/ForgejoCompatiblePayload'
+      type: object
+      additionalProperties: true
+      properties:
+        workflow_run:
+          type: object
+          additionalProperties: true
+          properties:
+            id: {type: integer}
+            event: {type: string}
+            conclusion: {type: string}
+            head_sha: {type: string}
+            path: {type: string}
+            html_url: {type: string}
+            trigger_actor: {$ref: '#/components/schemas/ForgejoUser'}
+            pull_requests: {type: array, items: {$ref: '#/components/schemas/ForgejoPullRequest'}}
+        workflow:
+          type: object
+          additionalProperties: true
+          properties:
+            name: {type: string}
+    ForgejoCompatiblePayload:
+      description: Subset of fields read by ForgeHands. Fields used depend on the event.
+      type: object
+      additionalProperties: true
+      properties:
+        action: {type: string}
+        repository: {$ref: '#/components/schemas/ForgejoRepository'}
+        sender: {$ref: '#/components/schemas/ForgejoUser'}
+        label: {$ref: '#/components/schemas/ForgejoLabel'}
+        issue:
+          $ref: '#/components/schemas/ForgejoIssue'
+          properties:
+            pull_request: {type: [object, 'null'], additionalProperties: true}
+        pull_request: {$ref: '#/components/schemas/ForgejoPullRequest'}
+        is_pull: {type: boolean}
+        comment:
+          type: object
+          additionalProperties: true
+          properties:
+            id: {type: [integer, string]}
+            user: {$ref: '#/components/schemas/ForgejoUser'}
+        review:
+          type: object
+          additionalProperties: true
+          properties:
+            id: {type: [integer, string]}
+        ref: {type: string}
+        after: {type: string}
+    ForgejoRepository:
+      type: object
+      additionalProperties: true
+      properties:
+        id: {type: integer}
+        full_name: {type: string}
+        clone_url: {type: string}
+        html_url: {type: string}
+        default_branch: {type: string}
+    ForgejoUser:
+      type: object
+      additionalProperties: true
+      properties:
+        login: {type: string}
+        username: {type: string}
+    ForgejoLabel:
+      type: object
+      additionalProperties: true
+      properties:
+        name: {type: string}
+    ForgejoIssue:
+      type: object
+      additionalProperties: true
+      properties:
+        number: {type: integer}
+        title: {type: string}
+        body: {type: string}
+        html_url: {type: string}
+        comments: {type: integer}
+        labels:
+          type: array
+          items:
+            oneOf:
+              - {type: string}
+              - $ref: '#/components/schemas/ForgejoLabel'
+    ForgejoPullRequest:
+      $ref: '#/components/schemas/ForgejoIssue'
+      properties:
+        state: {type: string}
+        merged: {type: boolean}
+        user: {$ref: '#/components/schemas/ForgejoUser'}
+        head:
+          type: object
+          additionalProperties: true
+          properties:
+            ref: {type: string}
+            label: {type: string}
+            sha: {type: string}
+            repo: {$ref: '#/components/schemas/ForgejoRepository'}
+    GitlabPayload:
+      description: Subset of fields read by ForgeHands. Fields used depend on the hook.
+      type: object
+      additionalProperties: true
+      properties:
+        project:
+          type: object
+          additionalProperties: true
+          properties:
+            path_with_namespace: {type: string}
+            git_http_url: {type: string}
+            web_url: {type: string}
+            default_branch: {type: string}
+        user:
+          type: object
+          additionalProperties: true
+          properties:
+            username: {type: string}
+        user_username: {type: string}
+        object_attributes:
+          $ref: '#/components/schemas/GitlabObject'
+          properties:
+            action: {type: string}
+            type: {type: string}
+            labels: {$ref: '#/components/schemas/GitlabLabels'}
+            id: {type: integer}
+            status: {type: string}
+            sha: {type: string}
+            name: {type: [string, 'null']}
+            source: {type: string}
+        merge_request:
+          oneOf:
+            - $ref: '#/components/schemas/GitlabObject'
+            - {type: 'null'}
+        labels: {$ref: '#/components/schemas/GitlabLabels'}
+        changes:
+          type: object
+          additionalProperties: true
+          properties:
+            labels:
+              type: object
+              additionalProperties: true
+              properties:
+                previous: {$ref: '#/components/schemas/GitlabLabels'}
+                current: {$ref: '#/components/schemas/GitlabLabels'}
+        ref: {type: string}
+        after: {type: string}
+    GitlabObject:
+      type: object
+      additionalProperties: true
+      properties:
+        iid: {type: integer}
+        title: {type: string}
+        description: {type: string}
+        url: {type: string}
+        state: {type: string}
+        source_branch: {type: string}
+        source_project_id: {type: integer}
+        target_project_id: {type: integer}
+    GitlabLabels:
+      type: array
+      items:
+        oneOf:
+          - {type: string}
+          - type: object
+            additionalProperties: true
+            properties:
+              title: {type: string}
+              name: {type: string}
