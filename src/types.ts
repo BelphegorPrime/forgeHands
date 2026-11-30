@@ -167,8 +167,10 @@ export interface DirectConfig extends BaseConfig {
   stuckPrMinutes: number;
   /** TICKET_STALL_MINUTES (0 = off, at most 10080): how long after its last run an open ticket with no pull request may sit without a delivery before the ticket watchdog acts. See review-sweep.ts. */
   ticketStallMinutes: number;
-  /** EPIC_GAP_REPLAN (default 1, 0 = off, at most 5): how often an epic that the review found open goes back to the planner before a human is called. See epic-gaps.ts. */
+  /** EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): how often an epic that the review found open goes back to the planner before a human is called. See epic-gaps.ts. */
   epicGapReplan: number;
+  /** EPIC_GAP_MAX_TICKETS (default 3, 1 to 20): at most this many new small tickets the planner may write in the second and later replan of an epic. */
+  epicGapMaxTickets: number;
   /** EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): how long after its replan run ended an epic without new open sub-issues waits before
    * ForgeHands decides (re-review or human). See epic-gaps.ts (sweep). */
   epicGapStallMinutes: number;
@@ -482,6 +484,10 @@ export interface EpicGapRecord {
    * further replan (a human, when the epic is still open). `rereview_at` is when it was started. */
   rereview?: boolean;
   rereview_at?: number;
+  /** The normalized "Not met" lines of the last epic review. */
+  not_met?: string[];
+  /** Links to the reviewer comments, oldest first, at most 5. */
+  reviews?: string[];
 }
 
 /** An epic the epic sweep (REVIEW_SWEEP_MINUTES, see src/agent/epic-sweep.ts) looked at, kept per epic ("repo#n", lower case) while it is open.
