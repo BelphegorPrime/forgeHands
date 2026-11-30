@@ -7,7 +7,7 @@ import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, UNAVAILABLE_CODES, RESUMAB
 import type { Dispatcher } from './dispatch.ts';
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'securityReview' | 'sendMessage' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -110,6 +110,7 @@ export class RunWatcher {
           const wait = Math.min(Math.max(error.waitMs ?? fallback, 60000), this.host.config.quotaHoldMaxMs);
           const until = now + wait;
           this.countTokens(job, usage);
+          await this.settleTrial(job, 'error');
           this.host.cooldowns.set(this.host.tierOf(job) ?? this.host.route(job.label).tier, until);
           this.host.logger.error('model quota used up for ' + job.key + ', trying again after ' + new Date(until).toISOString());
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
@@ -126,6 +127,7 @@ export class RunWatcher {
     if (state === 'error' && (job.error_retry || 0) < this.host.config.errorRetries) {
       this.countTokens(job, usage);
       if (await this.host.deliveryCheck.cloneHandback(job)) return true;
+      await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
       Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined, result: undefined,
@@ -147,6 +149,7 @@ export class RunWatcher {
         Object.assign(job, { status: 'failed', result: state, finished: now });
         this.host.logger.error(job.key + ': paused, ' + stopped + ': not resumed');
         this.runEnded(job, state, now);
+        await this.settleTrial(job, state);
         await this.host.waitKeeper.releaseFileWaits();
         return true;
       }
@@ -159,6 +162,8 @@ export class RunWatcher {
       // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
       // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
       if ((done === 'pull_request' || state !== 'finished') && await this.host.deliveryCheck.cloneHandback(job)) return true;
+      // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
+      if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
       if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
       else if (done === 'sensitive_review') { if (state === 'finished') await this.host.securityReview.checkSecurityReview(job); else await this.host.securityReview.handOverAfterSecurity(job); }
       else if (state !== 'finished') { if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state); }
@@ -309,8 +314,21 @@ export class RunWatcher {
     this.runEnded(job, state, now);
     // A failed run that was actually a clone failure is queued again instead of escalated or reported (see clone-handback.ts).
     if (await this.host.deliveryCheck.cloneHandback(job)) return true;
+    await this.settleTrial(job, state);
     if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
     return true;
+  }
+
+  // The end of the run of the half-open trial settles the clone breaker; settleCloneTrial ignores every other conversation. A confirmed clone
+  // handback has reopened the breaker before this point (cloneHandback), so it is never settled a second time as inconclusive.
+  async settleTrial(job: Job, state: string): Promise<void> {
+    const conversation = job.conversation_id;
+    if (!conversation || !this.host.deliveryCheck.runsTrial(conversation)) return;
+    try {
+      await this.host.settleCloneTrial(conversation, state === 'finished' ? await this.host.deliveryCheck.trialOutcome(job) : 'failed');
+    } catch (error) {
+      this.host.logger.error('could not settle the clone trial of ' + job.key + ':', error.message);
+    }
   }
 
   // What the human is told about an issue run that delivered nothing. It names the escalation when one happened (the same route's escalate_to, read
