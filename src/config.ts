@@ -447,6 +447,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     maxRunMs: positiveInt(env.MAX_RUN_MINUTES, 120, 'MAX_RUN_MINUTES', 1440) * 60000,
     // Follow-up runs (routes on pull requests) per issue before ForgeHands stops and asks a human.
     maxRounds,
+    conflictRounds: positiveInt(env.CONFLICT_ROUNDS, 2, 'CONFLICT_ROUNDS', 100) as number,
     // From this round on a route with "escalate_to" runs with the stronger profile; by default only the last round.
     escalateFromRound: positiveInt(env.ESCALATE_FROM_ROUND, maxRounds, 'ESCALATE_FROM_ROUND', 100) as number,
     // To tell the pull request that the rounds are used up (needs both; otherwise ForgeHands only logs it).
