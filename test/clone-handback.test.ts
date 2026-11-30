@@ -107,6 +107,14 @@ test('accepts a parent comment attributed by repository and issue', () => {
   assert.notEqual(classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE, { scope: 'parent' })), null);
 });
 
+test('rejects a parent comment that names only a longer ticket number', () => {
+  assert.equal(classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE + '0', { scope: 'parent' })), null);
+});
+
+test('rejects a parent comment that names only a longer conversation id', () => {
+  assert.equal(classifyCloneHandback(input('git clone failed: fatal: ' + CONVERSATION + '9', { scope: 'parent' })), null);
+});
+
 test('accepts a parent comment attributed by conversation id, case-insensitively', () => {
   assert.notEqual(classifyCloneHandback(input('git clone failed: fatal: x ' + CONVERSATION.toUpperCase(), { scope: 'parent' })), null);
 });
@@ -124,4 +132,14 @@ test('returns only class, repository and conversation and never the comment text
   const result = accepted(classifyCloneHandback(input('git clone failed: fatal: ' + marker)));
   assert.deepEqual(Object.keys(result).sort(), ['class', 'conversation', 'repository']);
   assert.equal(JSON.stringify(result).includes(marker), false);
+});
+
+test('a parent comment counts only for the exact repository and issue, not for a longer owner or issue number', () => {
+  const on = (reference: string) => classifyCloneHandback(input(BODY + ' (ticket ' + reference + ')', { scope: 'parent' }))?.class ?? null;
+  assert.equal(on('owner/hello#7'), 'clone_failed');
+  assert.equal(on('owner/hello#7.'), 'clone_failed', 'a full stop after the reference still names it');
+  assert.equal(on('owner/hello#71'), null);
+  assert.equal(on('other.owner/hello#7'), null);
+  assert.equal(on('x/owner/hello#7'), null);
+  assert.equal(on('my-owner/hello#7'), null);
 });
