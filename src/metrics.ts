@@ -18,6 +18,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_merge_refusals_total: 'Merges ForgeHands did not do, by reason (protected_paths, no_valid_review, ci_not_green, not_mergeable, blocked, held_label, merge_failed).',
   forgehands_merge_decisions_total: 'Decisions on pull requests with an approval signal (label ai:approved, a review, a finished review run, the review sweep), by result (merged, not_merged) and reason (the reason of a refusal, or merged).',
   forgehands_blocks_total: 'Tickets handed to a human, by reason.',
+  forgehands_infra_failures_total: 'Runs and checks that failed because of the environment and not the code, by kind (provider, clone, ci). They cost no round, no review retry and no escalation step.',
   forgehands_error_retries_total: 'Runs started again after they ended in an error.',
   forgehands_branch_updates_total: 'Pull request branches brought up to date with the default branch.',
   forgehands_branch_conflicts_total: 'Pull request branches that conflicted with the default branch.',

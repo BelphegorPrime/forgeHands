@@ -580,6 +580,12 @@ export interface Job {
   /** When the ledger sync (LEDGER_SYNC_HOURS) last asked the forge about this ticket; kept on every job of it, so the oldest-checked ticket goes first. */
   synced_at?: number;
   error_retry?: number;
+  /** Infrastructure retries used so far (see infraBackoff): they cost no round and no escalation step. */
+  infra_retry?: number;
+  /** Kind of the last infrastructure failure (provider, clone or ci). */
+  infra_kind?: string;
+  /** Infrastructure failures by kind, for /status. */
+  infra_failures?: Record<string, number>;
   delivery_retry?: number;
   /** CLONE_RETRY_LIMIT: how many confirmed clone handbacks already sent this job back to the queue (see DeliveryCheck.cloneHandback). */
   clone_retries?: number;
