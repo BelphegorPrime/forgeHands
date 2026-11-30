@@ -43,7 +43,7 @@ const METRICS = [
   'forgehands_clone_breaker_transitions_total', 'forgehands_comment_ignored_total',
   'forgehands_comment_restarts_total', 'forgehands_conversations_deleted_total', 'forgehands_deleted_tickets_total', 'forgehands_dry_run_writes_total',
   'forgehands_epic_gaps_total', 'forgehands_epic_sweep_starts_total', 'forgehands_error_retries_total', 'forgehands_escalated_rounds_total',
-  'forgehands_failure_escalations_total', 'forgehands_forgejo_api_errors_total', 'forgehands_handbacks_total', 'forgehands_idle_jobs', 'forgehands_jobs',
+  'forgehands_failure_escalations_total', 'forgehands_forgejo_api_errors_total', 'forgehands_handbacks_total', 'forgehands_idle_jobs', 'forgehands_infra_failures_total', 'forgehands_jobs',
   'forgehands_jobs_waiting', 'forgehands_ledger_sync_closed_total', 'forgehands_merge_decisions_total', 'forgehands_merge_refusals_total',
   'forgehands_merges_reverted_ratio', 'forgehands_merges_reverted_total', 'forgehands_merges_total', 'forgehands_notifications_total', 'forgehands_nudges_total',
   'forgehands_openhands_api_errors_total', 'forgehands_plan_answer_restarts_total', 'forgehands_preflight_total', 'forgehands_queued_jobs',
