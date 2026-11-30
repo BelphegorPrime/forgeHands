@@ -2,6 +2,10 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+- The clone breaker now has end-to-end scenario coverage and documentation for its hold, restart recovery, and transition metric.
+
 ## 1.0.0-rc.2 (2026-11-30)
 
 ### Added
