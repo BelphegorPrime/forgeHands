@@ -2,6 +2,27 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## 1.0.0-rc.2 (2026-11-30)
+
+### Added
+
+- **The clone breaker.** Three confirmed clone failures in three conversations across at least two repositories within ten minutes hold every new start for ten minutes; then one half-open trial may start, and only a successful checkout closes the breaker. The state lives in the ledger (`meta.clone_breaker`), so a restart keeps the hold, the trial claim and the single notification of the incident. `/status`, `/status.json` (`clone_breaker`), the dashboard and the gauge `forgehands_clone_breaker_state` show it; `idle.reasons.clone_breaker` counts the held jobs.
+- **Clone hand-backs.** A run that hands its ticket back with a confirmed clone failure is reported to the breaker and queued again instead of escalated or retried as an error. Only the agent's own comments count, on the ticket, on its pull request (when its head is verifiably in the same repository) or on a parent that names the ticket as a complete reference.
+- **A Git global config per conversation.** Every start gets `GIT_CONFIG_GLOBAL` pointing at a file of its own outside the clone, so what one run writes with `git config --global` cannot reach another; a configured `GIT_CONFIG_GLOBAL` in `AGENT_SECRETS` is ignored.
+- **A Git authentication rule in every prompt**, outside the untrusted blocks: authenticate per command, write no global URL rewrites, headers or credential helpers, and report a failed clone instead of changing the configuration.
+- **Release settings** (`RELEASE_REPOS`, opt-in per repository): loaded and validated, including the artifact check and the deployment entry. Nothing acts on them yet; the release flow follows in later releases.
+
+### Fixed
+
+- A notification claim of the clone breaker counts only once the ledger holds it, and a trial the ledger did not persist is not admitted.
+- Overlapping clone breaker transitions are counted once.
+- Dashboard: the reason of a ticket waiting for a human is readable text (it broke into single letters), factory health cards keep their own height, the revert rate table is no longer cut, and the start time of a run stays on one line.
+
+### Changed
+
+- Forgejo is the primary repository; GitHub is a push mirror that builds the image. CI runs on Forgejo (`.forgejo/workflows/ci.yaml`).
+- Dependency updates (Node.js image, `@types/node`, `@types/react`, `tailwind-merge`, `lucide-react`, `vite` 6.4.6, GitHub actions `checkout` and `setup-node` v7).
+
 ## 1.0.0-rc.1 (2026-11-26)
 
 The first release under the versioning promise in the README ("Stability and versioning"): from here on, the environment variables, the ledger file, the webhook paths, the labels, branches and verdict lines on the forge, the metric names and `/status.json` change only in a major release.
