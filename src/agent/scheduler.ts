@@ -13,7 +13,7 @@ import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-s
 import type { Dispatcher } from './dispatch.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'roundLimit' | 'rounds' | 'roundsUsedUp' | 'route' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
+export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
 
 export class Scheduler {
   host: SchedulerHost;
@@ -45,8 +45,8 @@ export class Scheduler {
     let start = !(await this.host.isStale(event));
     if (start && (kind === 'ci_success' || kind === 'sensitive_review')) start = await this.host.commitGreen(event);
     if (start && kind === 'ci_failure') start = !(await this.host.commitRecovered(event));
-    if (start && ROUND_KINDS.has(kind) && this.host.rounds(event) >= this.host.roundLimit(event)) {
-      await this.host.roundsUsedUp(event);
+    if (start && ROUND_KINDS.has(kind) && this.host.usedFor(event, kind) >= this.host.limitFor(event, kind)) {
+      await this.host.roundsUsedUp(event, kind === 'conflict' ? 'CONFLICT_ROUNDS' : 'MAX_ROUNDS');
       start = false;
     }
     if (!start) { this.host.jobs.remove(job.id); return true; }
@@ -164,7 +164,7 @@ export class Scheduler {
     const target = this.host.escalationTarget(job);
     if (target && !job.escalated) {
       job.escalated = true;
-      this.host.logger.error(job.key + ': round ' + this.host.rounds(job.event) + ' is escalated to ' + route.escalateTo);
+      this.host.logger.error(job.key + ': round ' + this.host.usedFor(job.event, this.host.config.routes.get(job.label)?.kind) + ' is escalated to ' + route.escalateTo);
       metrics.inc('forgehands_escalated_rounds_total');
     }
     const { route: effective, fellBack } = this.host.effectiveRoute(job, now);

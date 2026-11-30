@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.ts';
-import { env } from './helpers/direct.ts';
+import { build, ctx, env, prEvent, TIP, withBranches } from './helpers/direct.ts';
 
 test('CONFLICT_ROUNDS defaults to 2 conflict rounds per issue', () => {
   assert.equal(loadConfig(env({})).conflictRounds, 2);
@@ -17,4 +17,51 @@ test('CONFLICT_ROUNDS of 0, 101 or text is rejected', () => {
   for (const value of ['0', '101', 'abc']) {
     assert.throws(() => loadConfig(env({ CONFLICT_ROUNDS: value })), /CONFLICT_ROUNDS must be an integer between 1 and 100/);
   }
+});
+
+const conflictEvent = () => prEvent([], { type: 'pull_request.conflict', label: 'pr:conflict', label_event: false, base_sha: TIP, sender: { login: 'openhands' } });
+
+async function finishRound(dispatcher, jobs, event) {
+  assert.equal((await dispatcher.enqueue(event)).status, 'queued');
+  await dispatcher.tick();
+  const job = jobs.list().at(-1);
+  assert.equal(job.status, 'running');
+  ctx.states[job.conversation_id] = 'finished';
+  await dispatcher.tick();
+  assert.equal(job.status, 'done');
+}
+
+test('a conflict round starts after the only allowed fix round has finished', async () => {
+  const { dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1' }));
+  await finishRound(dispatcher, jobs, prEvent());
+  await finishRound(dispatcher, jobs, conflictEvent());
+  assert.equal(dispatcher.rounds(prEvent()), 1);
+  assert.equal(dispatcher.conflictRoundsOf(prEvent()), 1);
+});
+
+test('a fix round starts after both allowed conflict rounds have finished', async () => {
+  const { dispatcher, jobs } = await build(withBranches());
+  await finishRound(dispatcher, jobs, conflictEvent());
+  await finishRound(dispatcher, jobs, conflictEvent());
+  assert.equal(dispatcher.conflictRoundsOf(prEvent()), 2);
+  assert.equal((await dispatcher.enqueue(conflictEvent())).status, 'rounds_exceeded');
+  await finishRound(dispatcher, jobs, prEvent());
+  assert.equal(dispatcher.rounds(prEvent()), 1);
+});
+
+test('the scheduler refuses a deferred conflict round when its own budget is used up', async () => {
+  const { dispatcher, jobs } = await build(withBranches({ CONFLICT_ROUNDS: '1' }));
+  await finishRound(dispatcher, jobs, conflictEvent());
+  const event = conflictEvent();
+  const deferred = jobs.add({ key: dispatcher.issueKey(event) + ':' + event.label, label: event.label, event, status: 'waiting', waiting_for_run: true, created: ctx.clock });
+  assert.equal(await dispatcher.scheduler.releaseDeferred(deferred, ctx.clock), true);
+  assert.ok(!jobs.list().includes(deferred));
+});
+
+test('a human action on the pull request resets its conflict rounds', async () => {
+  const { dispatcher, jobs } = await build(withBranches({ HUMAN_LOGIN: 'marcel' }));
+  await finishRound(dispatcher, jobs, conflictEvent());
+  assert.equal(dispatcher.conflictRoundsOf(prEvent()), 1);
+  assert.equal((await dispatcher.enqueue(prEvent([], { sender: { login: 'Marcel' } }))).status, 'queued');
+  assert.equal(dispatcher.conflictRoundsOf(prEvent()), 0);
 });
