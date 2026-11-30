@@ -6,10 +6,11 @@ import { classifyHandback, handbackOf } from './handback.ts';
 import { metrics } from '../metrics.ts';
 import type { ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
+import type { CloneTrialOutcome } from './clone-breaker.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What DeliveryCheck reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'tierRunEnded' | 'waitForOperator'>;
+export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'settleCloneTrial' | 'tierRunEnded' | 'waitForOperator'>;
 
 // A pull request found by its branch name counts only when its head is in this repository: a fork can carry the same branch name.
 // As evidence of a delivery, missing head data is accepted (it can only stop a report). As a source of clone failure reports it is not:
@@ -41,6 +42,57 @@ export class DeliveryCheck {
   // from the branch ai/issue-<n> that was created or changed since the run started, or a comment on the issue written since then, or close the issue.
   // Otherwise the run is made once more; after the second empty run a human is called. Best effort: when the forge cannot be read nothing happens.
   async checkDelivery(job: Job): Promise<void> {
+    // The trial is judged before the delivery check, which may queue the job again and clear its conversation. A confirmed clone handback inside
+    // it has reopened the breaker by then, so the settle that follows finds no trial and cannot reopen it a second time as inconclusive.
+    const conversation = job.conversation_id;
+    const outcome = conversation && this.runsTrial(conversation) ? await this.trialOutcome(job) : null;
+    await this.judgeDelivery(job);
+    if (conversation && outcome && this.runsTrial(conversation)) await this.settleTrial(conversation, outcome);
+  }
+
+  // Is this conversation the admitted half-open trial? Any other run is no business of the breaker, so it costs no forge read.
+  runsTrial(conversation: string | undefined): boolean {
+    const trial = this.host.jobs.meta.clone_breaker?.trial;
+    return Boolean(conversation) && trial?.conversation === conversation;
+  }
+
+  // How the trial run ended. Only a pull request that the agent changed since the run started proves that the run really checked out and
+  // pushed: a comment, an older pull request or the delivery of another ticket does not, and neither does a read that fails.
+  async trialOutcome(job: Job): Promise<CloneTrialOutcome> {
+    if (job.result !== undefined && job.result !== 'finished') return 'failed';
+    const event = job.event;
+    if (!this.host.config.forgejo || !event || !job.started) return 'inconclusive';
+    const repository = event.repository.full_name;
+    try {
+      const login = (await this.host.forge.agentLogin?.())?.toLowerCase();
+      if (!login) return 'inconclusive';
+      let pulls: PullRequest[];
+      if (event.pull_request) {
+        const own = await this.host.forge.getPull(repository, event.pull_request.number);
+        pulls = own?.number === event.pull_request.number ? [own] : [];
+      } else {
+        const branch = 'ai/issue-' + event.issue.number;
+        const listed = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
+        pulls = (Array.isArray(listed) ? listed : []).filter((pr) => pullBranch(pr) === branch);
+      }
+      const pushed = pulls.some((pr) => verifiedSameRepository(pr, repository) && Date.parse(pr.updated_at) >= job.started!
+        && (pr.user?.login ?? pr.user?.username)?.toLowerCase() === login);
+      return pushed ? 'checkout' : 'inconclusive';
+    } catch (error) {
+      this.host.logger.error('could not read what ' + job.key + ' pushed, the clone trial stays inconclusive:', error.message);
+      return 'inconclusive';
+    }
+  }
+
+  private async settleTrial(conversation: string, outcome: CloneTrialOutcome): Promise<void> {
+    try {
+      await this.host.settleCloneTrial(conversation, outcome);
+    } catch (error) {
+      this.host.logger.error('could not settle the clone trial:', error.message);
+    }
+  }
+
+  private async judgeDelivery(job: Job): Promise<void> {
     const event = job.event;
     if (!this.host.config.forgejo || !event || event.pull_request || event.type === 'epic.done' || !job.started) return;
     if (this.host.config.epicLabels.has(job.label) || (event.issue.labels || []).some((name) => this.host.config.epicLabels.has(name))) return;
