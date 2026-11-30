@@ -4,7 +4,7 @@ ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHa
 
 ## Rules of the project
 
-- **Zero runtime dependencies.** Use only Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/forge/glob.ts`.
+- **Zero runtime dependencies.** Use only Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/utils/glob.ts`.
 - **Erasable TypeScript only.** Node strips the types and runs the files as they are; nothing is built. `tsconfig.json` enforces `erasableSyntaxOnly`: use `type`, `interface` and plain classes, and import with the `.ts` extension. Enums, namespaces and constructor parameter properties are not erasable, so they are out.
 - **Policy lives in ForgeHands' environment, never in the repository it acts on.** Routes, limits, `MERGE_POLICY` and who may trigger are environment variables. A file in the target repository could be changed by the very agent pull request it should restrain.
 - **Text from the forge is untrusted input.** Issue and pull request text, comments and bot changelogs go into prompts between markers and are labelled as data. Only `ALLOWED_SENDERS` (else the sender of the label) can steer an agent.
@@ -20,11 +20,16 @@ ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHa
 
 ## Tests
 
-`npm run typecheck` and `npm test` both pass before a commit. Tests live in `test/*.test.ts` (`node:test`, run one file at a time) and drive the real code with fake forge and OpenHands APIs; see `fakeApi()` in `test/direct.test.ts`. A behaviour change comes with a test that names the behaviour in its title, in the style of the existing ones.
+`npm run typecheck` and `npm test` both pass before a commit (Forgejo CI runs both, `.forgejo/workflows/ci.yaml`). Tests live in `test/*.test.ts` (`node:test`, run one file at a time) and drive the real code with fake forge and OpenHands APIs; see `fakeApi()` in `test/direct.test.ts`. A behaviour change comes with a test that names the behaviour in its title, in the style of the existing ones.
 
 ## Commits, pull requests, releases
 
 - Conventional commits (`feat:`, `fix:`, `docs:`, `test:`, `chore:`), subject in plain words about the behaviour ("look at a pull request's branch when a run on it ends"). The body says what went wrong or what was missing and why the change fixes it.
 - One issue per branch (`feat/…`, `fix/…`, `docs/…`) and one pull request with `Closes #n`. The body covers behaviour and security implications.
 - A behaviour change updates its README section in the same pull request.
-- Releases are a separate `chore: release vX.Y.Z` commit that bumps `package.json` and `package-lock.json` and adds the release's section to `CHANGELOG.md`, made by the maintainer. Feature branches leave the version alone. A change an operator has to act on also gets a section in `docs/UPGRADING.md`, written in its own pull request.
+- The primary repository is on Forgejo; GitHub is a push mirror that builds the image (`.github/workflows/ghcr.yml`). Branches and pull requests go to Forgejo only, since the mirror overwrites anything pushed to GitHub.
+- Releases are a separate `chore: release vX.Y.Z` commit that bumps `package.json` and `package-lock.json` and adds the release's section to `CHANGELOG.md`, made by the maintainer. Feature branches leave the version alone. A change an operator has to act on also gets a section in `docs/UPGRADING.md`, written in its own pull request. A prerelease image is tagged without the leading `v` (`1.0.0-rc.1`), a final one with it (`v1.0.0`).
+
+## Working unattended
+
+Nobody answers questions while an agent runs. Take the most reasonable reading of the issue, record that reading and any open question in the pull request body, and say what you could not verify. When a reviewer asks for a change in a file outside the ticket's file list, say so in the pull request instead of working around it: the operator extends the ticket.
