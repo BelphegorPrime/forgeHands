@@ -8,6 +8,16 @@ import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS, CLONE_BREAKER_WINDOW_MS, CloneBreaker } from '../src/agent/clone-breaker.ts';
 import type { CloneFailureReport } from '../src/agent/clone-breaker.ts';
+import { CLONE_RETRY_DELAY_MS } from '../src/agent/clone-handback.ts';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
+import { Notifier } from '../src/notify/index.ts';
+import type { Notification } from '../src/notify/index.ts';
+import { createApp } from '../src/server/app.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import type { Fetch, Job } from '../src/types.ts';
+import { ctx, env, event, fakeApi, fakeForgejo, repo, starts } from './helpers/direct.ts';
 
 let dir: string;
 let file: string;
@@ -309,4 +319,219 @@ test('a notification claim counts only when the ledger is written, and is retrie
   assert.equal(await restarted.claimNotification(), true, 'the incident is still unclaimed after a restart');
   assert.equal((await saved()).meta.clone_breaker.notified, true);
   assert.equal(await restarted.claimNotification(), false, 'claimed once per incident');
+});
+
+async function scrape(dispatcher: Dispatcher): Promise<string> {
+  const { config } = dispatcher;
+  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const response = await fetch(`http://127.0.0.1:${address.port}/metrics`);
+    assert.equal(response.status, 200);
+    return await response.text();
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
+test('clone handbacks pause scheduling across repositories, survive restarts and recover through one trial at a time', async () => {
+  metrics.reset();
+  const other = 'owner/second';
+  const config = loadConfig(env({ ALLOWED_REPOS: `${repo},${other}`, MAX_CONCURRENT: '8', MAX_CONCURRENT_PER_TIER: '8' }));
+  assert.equal(config.mode, 'direct');
+  const calls: { method: string; path: string }[] = ctx.calls!;
+  const states: Record<string, string> = ctx.states!;
+  const logs: string[] = [];
+  const sent: Notification[] = [];
+  const logger = { error: (...parts: unknown[]) => { logs.push(parts.join(' ')); } };
+  const notifier = new Notifier([{ name: 'test', send: async (message) => { sent.push(message); } }], ['handover'], () => false, logger);
+  const apiPath = (repository: string) => `/api/v1/repos/${repository}`;
+  const pullLists = new Map<string, unknown[]>();
+  const commentLists = new Map<string, unknown[]>();
+  const badIssue = `${apiPath(repo)}/issues/11`;
+  const marker = 'PRIVATE-CLONE-COMMENT';
+  const iso = (at = clock) => new Date(at).toISOString();
+  const clone = (body = marker, login = 'openhands', at = clock) => ({
+    user: { login }, created_at: iso(at), body: `git clone failed: fatal: ${body}`
+  });
+  const issuePath = (job: Job) => `${apiPath(job.event.repository.full_name)}/issues/${job.event.issue.number}`;
+  const routes: Record<string, unknown> = { 'GET /api/v1/user': { login: 'openhands' } };
+  for (const repository of [repo, other]) {
+    routes[`GET ${apiPath(repository)}/pulls`] = () => pullLists.get(repository) ?? [];
+    for (const number of [10, 11, 20, 21, 22, 30, 31, 40, 41, 42, 111]) {
+      const path = `${apiPath(repository)}/issues/${number}`;
+      routes[`GET ${path}/dependencies`] = [];
+      routes[`GET ${path}/blocks`] = path === badIssue ? [{ number: 111 }] : [];
+      routes[`GET ${path}/comments`] = () => commentLists.get(path) ?? [];
+      routes[`GET ${path}`] = { number, state: 'open', labels: [{ name: 'ai:ready' }],
+        body: path === badIssue ? clone(`issue-body-only ${marker}`).body : '' };
+    }
+  }
+  const forge = fakeForgejo(routes);
+  const api = fakeApi();
+  const send = ((url: Parameters<Fetch>[0], request?: Parameters<Fetch>[1]) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)) as Fetch;
+  const restart = async () => {
+    const jobs = new JobStore(file, logger);
+    await jobs.load();
+    return new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  };
+  let dispatcher = await restart();
+  const record = () => dispatcher.jobs.meta.clone_breaker!;
+  const enqueue = async (number: number, repository = repo) => {
+    const url = `https://forge.example/${repository}`;
+    const accepted = await dispatcher.enqueue({
+      ...event('ai:ready', number),
+      source: 'forgejo',
+      repository: { full_name: repository, html_url: url, clone_url: `${url}.git`, default_branch: 'main' },
+      issue: { number, title: 'Fix it', body: '', comments: 0, html_url: `${url}/issues/${number}`, labels: ['ai:ready'] }
+    });
+    assert.equal(accepted.status, 'queued');
+    const job = dispatcher.jobs.activeByKey(`${repository}#${number}:ai:ready`);
+    assert.ok(job);
+    return job;
+  };
+  const end = (job: Job, state = 'finished') => {
+    assert.equal(job.status, 'running');
+    assert.ok(job.conversation_id);
+    states[job.conversation_id] = state;
+  };
+  const handBack = (job: Job) => { commentLists.set(issuePath(job), [clone()]); end(job, 'error'); };
+  const pausedNotices = () => sent.filter(({ subject }) => /new starts are paused/i.test(subject));
+
+  const retry = await enqueue(10);
+  const ignored = await enqueue(11);
+  await dispatcher.tick();
+  clock += 1_000;
+  commentLists.set(badIssue, [clone(marker, 'openhands', clock - CLONE_BREAKER_WINDOW_MS - 1),
+    clone(marker, 'marcel'), { user: { login: 'openhands' }, created_at: iso(), body: `HTTP 404 ${marker}` }]);
+  commentLists.set(`${apiPath(repo)}/issues/111`, [clone(`${repo}#111 ${marker}`)]);
+  end(ignored);
+  await dispatcher.tick();
+  assert.equal(ignored.status, 'done');
+  for (const path of [badIssue, `${badIssue}/comments`, `${apiPath(repo)}/issues/111/comments`]) {
+    assert.ok(forge.calls.some((call) => call.method === 'GET' && call.path === path), `checked ${path}`);
+  }
+  assert.deepEqual(record().failures, [], 'none of the stale, untrusted or unrelated evidence counts');
+
+  // Replay the same terminal conversation as if completion had to be processed again.
+  const original = { started: retry.started, conversation_id: retry.conversation_id };
+  const attempts = retry.attempts;
+  handBack(retry);
+  await dispatcher.tick();
+  assert.equal(retry.status, 'queued');
+  assert.equal(retry.attempts, attempts);
+  assert.equal(retry.next_try, clock + CLONE_RETRY_DELAY_MS);
+  assert.equal(record().state, 'closed');
+  assert.equal(record().failures.length, 1);
+  Object.assign(retry, original, { status: 'running' });
+  await dispatcher.tick();
+  assert.deepEqual(record().failures.map(({ conversation }) => conversation), [original.conversation_id]);
+  const beforeRetry = starts().length;
+  clock = retry.next_try! - 1;
+  await dispatcher.tick();
+  assert.equal(starts().length, beforeRetry, 'the retry does not start early');
+  clock += 1;
+  await dispatcher.tick();
+  assert.equal(starts().length, beforeRetry + 1);
+  assert.equal(retry.status, 'running');
+  assert.notEqual(retry.conversation_id, original.conversation_id);
+
+  const first = [await enqueue(20), await enqueue(21), await enqueue(22, other)];
+  await dispatcher.tick();
+  clock += 1_000; // Let the earlier sample expire so this outage needs all three tickets.
+  const conversations = first.map(({ conversation_id }) => conversation_id);
+  for (const [index, job] of first.entries()) {
+    handBack(job);
+    await dispatcher.tick();
+    assert.equal(record().state, index < 2 ? 'closed' : 'open');
+  }
+  assert.deepEqual(record().failures.map(({ conversation }) => conversation), conversations);
+  assert.deepEqual(new Set(record().failures.map(({ repository }) => repository)), new Set([repo, other]));
+  const incident = record().incident;
+  assert.equal(pausedNotices().length, 1);
+  assert.match(pausedNotices()[0].text, /resume after one successful trial/i);
+  assert.match(await scrape(dispatcher), /^forgehands_clone_breaker_transitions_total\{from="closed",to="open"\} 1$/m);
+
+  const held = [await enqueue(30), await enqueue(31, other)];
+  const queuedBefore = held.map((job) => ({ id: job.id, attempts: job.attempts, labels: [...job.event.issue.labels] }));
+  const beforeHold = starts().length;
+  const beforePoll = calls.length;
+  const beforeForge = forge.calls.length;
+  dispatcher = await restart();
+  await dispatcher.tick();
+  assert.equal(record().state, 'open');
+  assert.equal(record().incident, incident);
+  assert.equal(record().notified, true);
+  assert.equal(pausedNotices().length, 1);
+  assert.equal(starts().length, beforeHold);
+  for (const { id, attempts, labels } of queuedBefore) {
+    const job = dispatcher.jobs.list('queued').find((job) => job.id === id);
+    assert.ok(job);
+    assert.equal(job.attempts, attempts);
+    assert.deepEqual(job.event.issue.labels, labels);
+  }
+  assert.ok(calls.slice(beforePoll).some((call) =>
+    call.method === 'GET' && call.path === `/api/conversations/${retry.conversation_id}`), 'running work is still polled');
+  assert.ok(forge.calls.slice(beforeForge).every((call) => call.method === 'GET'), 'the hold does not write to the forge');
+
+  const nextTrial = async () => {
+    const before = starts().length;
+    clock = record().retry_at!;
+    await dispatcher.tick();
+    await dispatcher.tick();
+    assert.equal(starts().length, before + 1, 'only one trial is admitted');
+    assert.equal(record().state, 'half_open');
+    const trial = dispatcher.jobs.list('running').find((job) => job.id === record().trial?.owner);
+    assert.ok(trial);
+    assert.equal(record().trial?.conversation, trial.conversation_id);
+    return trial;
+  };
+  const failedTrial = await nextTrial();
+  const claim = { ...record().trial };
+  dispatcher = await restart();
+  await dispatcher.tick();
+  assert.equal(record().state, 'half_open');
+  assert.deepEqual(record().trial, claim, 'the confirmed trial still owns the slot after restart');
+  assert.equal(record().notified, true);
+  assert.equal(starts().length, beforeHold + 1);
+  const recoveredTrial = dispatcher.jobs.list('running').find((job) => job.id === failedTrial.id);
+  assert.ok(recoveredTrial);
+  clock += 1_000;
+  handBack(recoveredTrial);
+  await dispatcher.tick();
+  assert.equal(record().state, 'open');
+  assert.equal(record().incident, incident);
+  assert.equal(record().retry_at, clock + CLONE_BREAKER_HOLD_MS);
+  assert.equal(record().trial, null);
+  assert.equal(pausedNotices().length, 1);
+
+  const successfulTrial = await nextTrial();
+  const { repository, issue } = successfulTrial.event;
+  clock += 1_000;
+  pullLists.set(repository.full_name, [{ number: 100 + issue.number, state: 'open', updated_at: iso(), user: { login: 'openhands' },
+    head: { ref: `ai/issue-${issue.number}`, sha: 'cafe0000', repo: { full_name: repository.full_name } } }]);
+  end(successfulTrial);
+  await dispatcher.tick();
+  assert.equal(successfulTrial.status, 'done');
+  assert.equal(record().state, 'closed');
+  assert.deepEqual(record().failures, []);
+  assert.equal(pausedNotices().length, 1);
+
+  const later = [await enqueue(40), await enqueue(41), await enqueue(42, other)];
+  await dispatcher.tick();
+  for (const job of later) handBack(job);
+  await dispatcher.tick();
+  assert.equal(record().state, 'open');
+  assert.equal(record().incident, incident + 1);
+  assert.equal(pausedNotices().length, 2);
+  const samples = (await scrape(dispatcher)).split('\n').filter((line) => line.startsWith('forgehands_clone_breaker_transitions_total'));
+  assert.ok(samples.includes('forgehands_clone_breaker_transitions_total{from="closed",to="open"} 2'));
+  for (const line of samples) {
+    assert.match(line, /^forgehands_clone_breaker_transitions_total\{from="(closed|open|half_open)",to="(closed|open|half_open)"\} \d+$/);
+  }
+  assert.ok(!logs.join('\n').includes(marker), 'logs do not retain report text');
+  assert.ok(!(await readFile(file, 'utf8')).includes(marker), 'ledger does not retain report text');
+  assert.ok(!JSON.stringify(pausedNotices()).includes(marker), 'notifications do not repeat report text');
 });
