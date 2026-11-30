@@ -699,7 +699,7 @@ function App() {
                           <TableCell>
                             {issue.rounds}/{status?.limits.max_rounds ?? "—"}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="nowrap">
                             {shortDate(run?.started || null)}
                           </TableCell>
                           <TableCell className="align-right">

@@ -229,14 +229,14 @@ function RevertCard({ status }: { status: DashboardStatus }) {
                 <th>Merges</th>
                 <th>Reverted</th>
                 <th>Ratio</th>
-                <th>Needed human</th>
+                <th>Human</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.repository + row.window}>
-                  <td>{row.repository}</td>
-                  <td>{row.window}</td>
+                  <td title={row.repository}>{row.repository.split("/").pop()}</td>
+                  <td>{row.window.replace(" days", " d")}</td>
                   <td>{row.rate.merges}</td>
                   <td>{row.rate.reverted}</td>
                   <td>
@@ -305,7 +305,7 @@ function PreflightCard({ status }: { status: DashboardStatus }) {
       />
       <p className="health-subhead">Advisory notes of current tickets</p>
       {preflight.notes.length ? (
-        <ul className="health-list">
+        <ul className="health-list health-scroll">
           {preflight.notes.map((entry) => (
             <li key={entry.issue}>
               <strong>
@@ -545,10 +545,12 @@ export function WaitingForHuman({ status }: { status: DashboardStatus }) {
                     <ForgeLink href={entry.issue_url}>#{entry.issue}</ForgeLink>
                   )}
                 </strong>{" "}
-                <Badge variant="warning">
-                  <LinkedText text={reasonLabel(entry.reason)} links={entry.reason_links} />
-                </Badge>
-                <span className="table-muted"> since {entry.since}</span>
+                <div className="waiting-reason">
+                  <p>
+                    <LinkedText text={reasonLabel(entry.reason)} links={entry.reason_links} />
+                  </p>
+                </div>
+                <span className="table-muted">since {entry.since}</span>
               </li>
             ))}
           </ul>

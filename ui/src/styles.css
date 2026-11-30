@@ -756,6 +756,8 @@ h1 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 13px;
+  /* Each card keeps its own height: one long list must not stretch its row into empty cards. */
+  align-items: start;
 }
 .health-card {
   min-width: 0;
@@ -854,7 +856,7 @@ h1 {
 }
 .health-table th,
 .health-table td {
-  padding: 5px 6px;
+  padding: 5px 4px;
   border-bottom: 1px solid #e8dfdc;
   text-align: left;
   white-space: nowrap;
@@ -866,6 +868,34 @@ h1 {
 }
 .waiting-list > li {
   line-height: 1.5;
+}
+/* A hand-over reason is running text (often a quoted review): a block that wraps, clamped to a few lines, never a flex pill.
+   The clamp sits on the inner paragraph so that the padding does not show a cut fifth line. */
+.waiting-reason {
+  margin: 6px 0 4px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: #f6ead9;
+  color: #8a5a1c;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.waiting-reason > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Long note lists scroll inside their card. */
+.health-scroll {
+  max-height: 420px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.nowrap {
+  white-space: nowrap;
 }
 .deleted-note {
   margin: 0 0 10px;
