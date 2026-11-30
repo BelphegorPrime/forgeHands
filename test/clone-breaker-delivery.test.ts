@@ -188,6 +188,18 @@ test('the comments of a fork pull request with the same branch name are not read
   assert.equal(t.job.delivery_retry, 1);
 });
 
+test('the comments of a pull request without head repository data are not read', async () => {
+  const started = ctx.clock;
+  for (const head of [{ ref: 'ai/issue-26', repo: null }, { ref: 'ai/issue-26' }]) {
+    const pull = { number: 34, head, updated_at: new Date(started - 2 * 60000).toISOString() };
+    const t = await buildDelivery({ pulls: [pull], routes: { ['GET ' + API + '/issues/34/comments']: () => [comment(CLONE, 'openhands', started)] } });
+    await t.end();
+    assert.equal(failures(t.jobs).length, 0);
+    assert.equal(t.job.clone_retries, undefined);
+    assert.equal(t.forgejo.calls.some((call) => call.path === API + '/issues/34/comments'), false);
+  }
+});
+
 test('a run replaced while its comments are read is neither requeued nor escalated', async () => {
   const started = ctx.clock;
   let release;

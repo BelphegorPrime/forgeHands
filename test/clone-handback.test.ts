@@ -133,3 +133,13 @@ test('returns only class, repository and conversation and never the comment text
   assert.deepEqual(Object.keys(result).sort(), ['class', 'conversation', 'repository']);
   assert.equal(JSON.stringify(result).includes(marker), false);
 });
+
+test('a parent comment counts only for the exact repository and issue, not for a longer owner or issue number', () => {
+  const on = (reference: string) => classifyCloneHandback(input(BODY + ' (ticket ' + reference + ')', { scope: 'parent' }))?.class ?? null;
+  assert.equal(on('owner/hello#7'), 'clone_failed');
+  assert.equal(on('owner/hello#7.'), 'clone_failed', 'a full stop after the reference still names it');
+  assert.equal(on('owner/hello#71'), null);
+  assert.equal(on('other.owner/hello#7'), null);
+  assert.equal(on('x/owner/hello#7'), null);
+  assert.equal(on('my-owner/hello#7'), null);
+});

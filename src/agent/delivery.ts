@@ -12,9 +12,15 @@ import type { Dispatcher } from './dispatch.ts';
 export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'tierRunEnded' | 'waitForOperator'>;
 
 // A pull request found by its branch name counts only when its head is in this repository: a fork can carry the same branch name.
+// As evidence of a delivery, missing head data is accepted (it can only stop a report). As a source of clone failure reports it is not:
+// verifiedSameRepository requires the head repository, so a fork whose data is missing cannot feed the clone breaker.
 const sameRepository = (pr: PullRequest, repository: string): boolean => {
   const head = pr?.head?.repo?.full_name;
   return typeof head !== 'string' || head.toLowerCase() === repository.toLowerCase();
+};
+const verifiedSameRepository = (pr: PullRequest, repository: string): boolean => {
+  const head = pr?.head?.repo?.full_name;
+  return typeof head === 'string' && head.toLowerCase() === repository.toLowerCase();
 };
 
 type CommentReads = {
@@ -145,7 +151,7 @@ export class DeliveryCheck {
     try {
       const branch = 'ai/issue-' + issue;
       pulls ??= await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
-      const pull = (Array.isArray(pulls) ? pulls : []).find((pr) => sameRepository(pr, repository) && pullBranch(pr) === branch);
+      const pull = (Array.isArray(pulls) ? pulls : []).find((pr) => verifiedSameRepository(pr, repository) && pullBranch(pr) === branch);
       if (pull) {
         const comments = await reads.comments(pull.number);
         candidates.push({ scope: 'pull_request', issue, comments });

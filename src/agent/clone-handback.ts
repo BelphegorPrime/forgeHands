@@ -49,9 +49,10 @@ const DOUBLED_HOST = /[^\s/:]+\/https?:\/\//;
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
 
 const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
-// A reference attributes a comment only as a complete token: a comment naming #261 must not count for ticket 26.
+// A reference attributes a comment only as a complete token: a comment naming #261 must not count for ticket 26, and one naming
+// other.owner/repo#26 or x/owner/repo#26 must not count for owner/repo#26 (a dot or slash before the owner continues another name).
 const mentions = (body: string, reference: string): boolean =>
-  reference !== '' && new RegExp('(?<![0-9a-z_-])' + reference.replace(REGEX_SPECIAL, '\\$&') + '(?![0-9a-z_-])').test(body);
+  reference !== '' && new RegExp('(?<![0-9a-z_./-])' + reference.replace(REGEX_SPECIAL, '\\$&') + '(?![0-9a-z_-])').test(body);
 
 // A comment counts only when the agent itself wrote it, it arrived inside the run's window, and its text shows a real failed clone.
 // The class is normalized here so the caller never has to parse clone output again; an unattributed comment on a parent is refused.
