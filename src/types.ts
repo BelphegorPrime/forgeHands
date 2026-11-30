@@ -123,6 +123,8 @@ export interface DirectConfig extends BaseConfig {
   repoWeights: Map<string, number>;
   maxRunMs: number;
   maxRounds: number;
+  /** Conflict rounds per issue; they are not counted against maxRounds. */
+  conflictRounds: number;
   escalateFromRound: number;
   /** API access (FORGE_URL and FORGE_TOKEN, or FORGEJO_URL and FORGEJO_TOKEN); the field keeps its first name. */
   forgejo: ForgejoAccess | null;
