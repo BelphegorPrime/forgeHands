@@ -518,6 +518,8 @@ Nothing stops working. These settings are deprecated and will be removed in 1.0.
 
 ## Upgrading to 1.0.0: the deprecated settings are gone
 
+**A behaviour change, on by default.** `EPIC_GAP_REPLAN` now defaults to `2` instead of `1`. A second or later replan runs only when the gaps shrink, with at most `EPIC_GAP_MAX_TICKETS` small tickets (default `3`). **Rollback.** Set `EPIC_GAP_REPLAN=1` to restore the old limit of one replan.
+
 The settings that warned at start since 0.11.0 are removed. A start with one of them still set **stops** with a message that names what to set instead. Check your environment for them before you upgrade:
 
 | Removed | Instead |
