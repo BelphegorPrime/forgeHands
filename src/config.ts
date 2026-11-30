@@ -159,6 +159,12 @@ function diskFreeGbOf(value: string | undefined): number {
 }
 
 // OPERATOR_LABEL: a label name of at most 50 characters (Forgejo's limit) without a comma (the label lists of the prompts are comma separated).
+// EPIC_GAP_MAX_TICKETS: a whole number from 1 to 20 (wholeOf takes 0, so that is refused here).
+function epicGapMaxTicketsOf(value: string | undefined): number {
+  const number = wholeOf(value, 3, 'EPIC_GAP_MAX_TICKETS', 20);
+  if (number < 1) throw new Error('EPIC_GAP_MAX_TICKETS must be a whole number from 1 to 20');
+  return number;
+}
 export function operatorLabelOf(value: string | undefined): string {
   const name = value?.trim() || 'needs:operator';
   if (name.length > 50 || name.includes(',')) throw new Error('OPERATOR_LABEL must be a label name of at most 50 characters without a comma');
@@ -507,9 +513,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // TICKET_STALL_MINUTES (default 180, 0 = off, at most 10080): the ticket watchdog of the review sweep restarts, then calls a human for, an open ticket
     // whose last run ended without a delivery (src/agent/review-sweep.ts, watchStalled).
     ticketStallMinutes: wholeOf(env.TICKET_STALL_MINUTES, 180, 'TICKET_STALL_MINUTES', 10080),
-    // EPIC_GAP_REPLAN (default 1, 0 = off, at most 5): an epic the review found open goes back to the planner this many times (per epic, until it closes)
+    // EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): an epic the review found open goes back to the planner this many times (per epic, until it closes)
     // before the human is called. See src/agent/epic-gaps.ts.
-    epicGapReplan: wholeOf(env.EPIC_GAP_REPLAN, 1, 'EPIC_GAP_REPLAN', 5),
+    epicGapReplan: wholeOf(env.EPIC_GAP_REPLAN, 2, 'EPIC_GAP_REPLAN', 5),
+    // EPIC_GAP_MAX_TICKETS (default 3, 1 to 20): at most this many new small tickets in the second and later replan of an epic.
+    epicGapMaxTickets: epicGapMaxTicketsOf(env.EPIC_GAP_MAX_TICKETS),
     // EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): after its replan run ended this long without new open sub-issues, an epic is decided
     // by the sweep of the dispatcher's tick (src/agent/epic-gaps.ts).
     epicGapStallMinutes: wholeOf(env.EPIC_GAP_STALL_MINUTES, 180, 'EPIC_GAP_STALL_MINUTES', 10080),

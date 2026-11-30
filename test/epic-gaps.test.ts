@@ -25,6 +25,7 @@ const REVIEW_TEXT = '@marcel — epic #10 stays open after review of main at aaa
 let dir; let clock; let calls; let states; let world; let routes; let notes;
 
 const env = (extra = {}) => ({
+  EPIC_GAP_REPLAN: '1',
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
   OPENHANDS_API_URL: 'http://openhands:8000/',
   OPENHANDS_API_KEY: 'k'.repeat(24),
@@ -326,12 +327,22 @@ test('a replanned epic (not yet for the human) is not waiting for a human, but i
   assert.equal(status.issues.find((entry) => entry.issue === repo + '#233').state, 'waiting behind epic with gaps #232');
 });
 
-test('EPIC_GAP_REPLAN defaults to 1, takes 0 to 5 and rejects anything else', () => {
-  assert.equal(loadConfig(env()).epicGapReplan, 1);
+test('EPIC_GAP_REPLAN defaults to 2, takes 0 to 5 and rejects anything else', () => {
+  const { EPIC_GAP_REPLAN, ...bare } = env();
+  assert.equal(loadConfig(bare).epicGapReplan, 2);
   assert.equal(loadConfig(env({ EPIC_GAP_REPLAN: '0' })).epicGapReplan, 0);
   assert.equal(loadConfig(env({ EPIC_GAP_REPLAN: '5' })).epicGapReplan, 5);
   assert.throws(() => loadConfig(env({ EPIC_GAP_REPLAN: '6' })), /EPIC_GAP_REPLAN must be an integer between 0 and 5/);
   assert.throws(() => loadConfig(env({ EPIC_GAP_REPLAN: '-1' })), /EPIC_GAP_REPLAN must be an integer between 0 and 5/);
+});
+test('EPIC_GAP_MAX_TICKETS defaults to 3, takes 1 to 20 and rejects anything else', () => {
+  assert.equal(loadConfig(env()).epicGapMaxTickets, 3);
+  assert.equal(loadConfig(env({ EPIC_GAP_MAX_TICKETS: '1' })).epicGapMaxTickets, 1);
+  assert.equal(loadConfig(env({ EPIC_GAP_MAX_TICKETS: '20' })).epicGapMaxTickets, 20);
+  assert.throws(() => loadConfig(env({ EPIC_GAP_MAX_TICKETS: '0' })), /EPIC_GAP_MAX_TICKETS must be a whole number from 1 to 20/);
+  for (const bad of ['21', '-1', '1.5', 'x']) {
+    assert.throws(() => loadConfig(env({ EPIC_GAP_MAX_TICKETS: bad })), /EPIC_GAP_MAX_TICKETS must be an integer between 0 and 20/);
+  }
 });
 
 test('the decision survives a restart: the ledger keeps the epic gap records', async () => {
