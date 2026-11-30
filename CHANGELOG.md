@@ -4,7 +4,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ## Unreleased
 
-- The clone breaker now has end-to-end scenario coverage and documentation for its hold, restart recovery, and transition metric.
+- End-to-end clone breaker coverage and operator documentation for its hold, recovery trial, handover alert, and transition metric.
 
 ## 1.0.0-rc.2 (2026-11-30)
 
