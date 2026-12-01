@@ -1,5 +1,5 @@
 import { isBotPull, pullBranch, REVERT_BRANCH, type BotRules } from '../agent/bot.ts';
-import type { BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
+import type { BodyEditEvent, BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
 
 export interface NormalizeOptions {
   labelEvents?: boolean;
@@ -30,6 +30,7 @@ export interface NormalizeOptions {
 export function normalizeEvent(event: unknown, payload: Json, allowedRepos: Set<string>, labels: string[] = ['ai:ready'], { labelEvents = false, prLabels = [], ci = {}, approved = '', pushes = false, branchPushes = false, reviews = false, bots, comments, humanReviews, previousLabels }: NormalizeOptions = {}): NormalizedEvent | null {
   if (event === 'push') return (pushes ? normalizePush(payload, allowedRepos) : null) ?? (branchPushes ? normalizeBranchPush(payload, allowedRepos, bots) : null);
   if (event === 'issue_comment') return comments ? normalizeComment(payload, allowedRepos, comments.human) : null;
+  if (event === 'pull_request' && payload?.action === 'edited') return normalizeBodyEdit(payload, allowedRepos);
   if (event === 'pull_request' && branchPushes && HEAD_ACTIONS.has(String(payload?.action))) return normalizeBranchPull(payload, allowedRepos, bots);
   // The review verdict is the forge's own (VERDICT_SOURCE review or both); a comment review is no verdict and is not an event there.
   if (reviews && REVIEW_EVENTS[String(event)] && REVIEW_EVENTS[String(event)] !== 'comment') return normalizeReview(String(event), payload, allowedRepos, bots);
@@ -389,6 +390,28 @@ function normalizeBranchPull(payload: Json, allowedRepos: Set<string>, bots?: No
     source: 'forgejo',
     repository: { full_name: fullName, clone_url: payload.repository.clone_url || null, html_url: payload.repository.html_url || null, default_branch: payload.repository.default_branch || null },
     branch: pullBranch(pr),
+    after: pr.head.sha,
+    pull_request: pr.number,
+    sender: { login: payload.sender?.login || null }
+  };
+}
+
+function normalizeBodyEdit(payload: Json, allowedRepos: Set<string>): BodyEditEvent | null {
+  const changes = payload?.changes;
+  if (payload?.action !== 'edited' || !changes || typeof changes !== 'object' || !Object.hasOwn(changes, 'body')) return null;
+  const pr = payload.pull_request;
+  const fullName = payload.repository?.full_name;
+  if (!pr || typeof pr !== 'object' || typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
+  if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || pr.state !== 'open' || pr.merged) return null;
+  const branch = pullBranch(pr);
+  if (!/^ai\/issue-\d+$/.test(branch) || typeof pr.head?.sha !== 'string' || !SHA.test(pr.head.sha)) return null;
+  const headRepo = pr.head.repo?.full_name;
+  if (headRepo != null && headRepo !== fullName) return null;
+  return {
+    type: 'pull_request.body_edited',
+    source: 'forgejo',
+    repository: { full_name: fullName, clone_url: payload.repository.clone_url || null, html_url: payload.repository.html_url || null, default_branch: payload.repository.default_branch || null },
+    branch,
     after: pr.head.sha,
     pull_request: pr.number,
     sender: { login: payload.sender?.login || null }
