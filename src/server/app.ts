@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,6 +42,8 @@ const assetTypes: Record<string, string> = {
   ".png": "image/png",
 };
 
+const openapiPath = fileURLToPath(new URL("../../openapi.yaml", import.meta.url));
+
 class HttpError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -72,6 +75,13 @@ export function createApp(
 ): Server {
   if (config.mode === "direct" && !dispatcher)
     throw new Error("direct mode needs a dispatcher");
+  // The API description holds no data, so it is served without a token; reading it once here makes a missing file fail at start, not per request.
+  let openapi: string;
+  try {
+    openapi = readFileSync(openapiPath, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read ${openapiPath}: ${(error as Error).message}`);
+  }
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const forge = createForge(config, createTransport(config, send));
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
@@ -130,6 +140,14 @@ export function createApp(
       return json(res, 200, { status: "ok" });
     }
     const pathname = req.url?.split("?")[0];
+    if (req.method === "GET" && pathname === "/openapi.yaml") {
+      res.writeHead(200, {
+        "content-type": "application/yaml; charset=utf-8",
+        "cache-control": "no-store",
+      });
+      res.end(openapi);
+      return;
+    }
     if (
       dispatcher &&
       req.method === "GET" &&
