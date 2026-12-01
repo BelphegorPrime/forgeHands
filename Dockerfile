@@ -6,6 +6,7 @@ RUN npm ci
 COPY src ./src
 COPY test ./test
 COPY ui ./ui
+COPY openapi.yaml ./openapi.yaml
 RUN npm run typecheck && npm run ui:build
 
 # Runtime: Node runs the TypeScript sources directly (type stripping), so there is no compile output and no node_modules.
@@ -15,6 +16,7 @@ RUN mkdir -p /app/data && chown -R node:node /app/data
 COPY --chown=node:node package.json ./
 COPY --from=builder --chown=node:node /app/src ./src
 COPY --from=builder --chown=node:node /app/dist/dashboard ./dist/dashboard
+COPY --from=builder --chown=node:node /app/openapi.yaml ./openapi.yaml
 USER node
 ENV NODE_ENV=production
 EXPOSE 8080
