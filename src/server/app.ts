@@ -9,7 +9,7 @@ import { buildStatus, renderStatus } from "./status.ts";
 import { hasStatusSession, hasToken, statusSessionCookie } from "./auth.ts";
 import { attachWebSocket } from "./websocket.ts";
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from "../metrics.ts";
-import { isBranchPush, isPushEvent } from "../types.ts";
+import { isBodyEdit, isBranchPush, isPushEvent } from "../types.ts";
 import { DryLog, isDry } from "../dry.ts";
 import type {
   Config,
@@ -308,7 +308,8 @@ export function createApp(
         previousLabels: direct && !isComment ? previousLabels : undefined,
       },
     );
-    if (!normalized) {
+    // Body edits have no route yet in either mode.
+    if (!normalized || isBodyEdit(normalized)) {
       remember();
       delivered("ignored");
       return json(res, 202, { status: "ignored" });

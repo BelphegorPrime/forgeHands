@@ -379,7 +379,8 @@ function EpicCard({ status }: { status: DashboardStatus }) {
               </Badge>
               <span className="table-muted">
                 {" "}
-                {ageText(entry.since, status.generated)}, replans {entry.replans}
+                {ageText(entry.since, status.generated)}, replan {entry.replans} of {entry.max_replans}
+                {entry.remaining !== null && `, ${entry.remaining} gap${entry.remaining === 1 ? '' : 's'} left`}
               </span>
               {entry.reason && (
                 <p className="health-note">

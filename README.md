@@ -73,6 +73,7 @@ curl -fsS http://127.0.0.1:8080/healthz
 | `GET /status`            | direct | `STATUS_TOKEN`         | Legacy HTML status page, refreshes itself every 30 seconds.                                                                                                   |
 | `GET /status.json`       | direct | `STATUS_TOKEN`         | The same as JSON.                                                                                                                                             |
 | `GET /metrics`           | direct | `STATUS_TOKEN`         | Prometheus text.                                                                                                                                              |
+| `GET /openapi.yaml`      | direct | none                   | The HTTP API as an OpenAPI 3.2 document (file openapi.yaml in the repository).                                                                                |
 
 See [Status page and metrics](#status-page-and-metrics) for what they show.
 
@@ -850,6 +851,8 @@ Each deleted directory is logged (`<name>: cleaned (size not measured)`; the siz
 ## Status page and metrics
 
 Both are direct mode only, read only and served by the same port as the webhook.
+
+[openapi.yaml](openapi.yaml) describes every HTTP route. The schemas for `/status.json` and `/api/dashboard` follow `src/server/status.ts` and `ui/src/types.ts`, respectively. Tests fail when the routes and the document differ.
 
 **Authentication.** With `STATUS_TOKEN` set (at least 16 characters), `/`, `/api/dashboard`, `/dashboard/ws`, `/status`, `/status.json` and `/metrics` answer `401` (with `WWW-Authenticate: Basic`, no ledger data) unless the request carries `Authorization: Bearer <token>` or HTTP basic auth with any user name and the token as password. An authorized browser response receives a signed, `HttpOnly`, `SameSite=Strict` session cookie (8 hours) so its WebSocket can authenticate without putting the token in a URL or client bundle. The comparison is constant time. Basic auth sends the token in base64: keep it behind TLS. `/healthz` stays open. **Without `STATUS_TOKEN` the same endpoints are closed.** They answer `401` with `{"error": "status_closed"}` and a message that names both variables, and the WebSocket is refused too. Only `STATUS_PUBLIC=1` opens them to everybody who can reach the port, with a warning at start. Inside a container a request from the host does not come from loopback, so the token is the way to use the page. Either way keep these endpoints behind the same internal reverse proxy as the webhook.
 

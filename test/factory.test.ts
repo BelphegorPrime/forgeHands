@@ -96,7 +96,7 @@ test("factory health lists the stalled, stuck and epic records that are still op
   assert.equal(factory.epic_gaps.count, 1);
   assert.deepEqual(factory.epic_gaps.actions, { replanned: 0, rereviewed: 0, handed: 1, handed_no_plan: 0 });
   assert.deepEqual(factory.epic_gaps.list, [
-    { issue: repo + "#9", issue_url: null, action: "handed", replans: 1, reason: "The criteria of sub-issue 4 are missing", reason_links: {}, since: new Date(NOW - DAY).toISOString() },
+    { issue: repo + "#9", issue_url: null, action: "handed", replans: 1, max_replans: 2, remaining: null, reviews: [], reason: "The criteria of sub-issue 4 are missing", reason_links: {}, since: new Date(NOW - DAY).toISOString() },
   ]);
 });
 
