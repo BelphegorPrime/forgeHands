@@ -290,6 +290,16 @@ export class GitlabForge implements Forge {
     return head?.commit?.id || null;
   }
 
+  // Pages of 50 until an empty one: a server may cap the page size below the limit asked for, so a short page does not end the list.
+  async listTags(repository: string): Promise<string[]> {
+    const names: string[] = [];
+    for (let page = 1; ; page++) {
+      const list: Json = await this.call(repository, 'GET', '/repository/tags?per_page=50&page=' + page);
+      const entries = Array.isArray(list) ? list : [];
+      if (entries.length === 0) return names;
+      for (const entry of entries) names.push(String(entry?.name));
+    }
+  }
   async getIssue(repository: string, number: number): Promise<Issue> { return toIssue(await this.call(repository, 'GET', '/issues/' + number)); }
   async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'close' }); }
   async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'reopen' }); }
