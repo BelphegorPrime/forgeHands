@@ -35,6 +35,7 @@ export class SecurityReview {
   // The security review is advisory: when its run ends without the comment, run it once more; after that it is only logged.
   async checkSecurityReview(job: Job): Promise<void> {
     const event = job.event;
+    if (job.infra_kind === 'clone' && job.status === 'queued') return;
     if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
@@ -56,6 +57,7 @@ export class SecurityReview {
   // (with its comment, without one, or failed) the approval is looked at again, which hands the pull request over with what was found.
   async handOverAfterSecurity(job: Job): Promise<void> {
     const event = job.event;
+    if (job.infra_kind === 'clone' && job.status === 'queued') return;
     if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
