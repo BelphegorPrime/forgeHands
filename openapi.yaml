@@ -452,12 +452,452 @@ components:
         delivery_id: {$ref: '#/components/schemas/DeliveryId'}
     StatusSnapshot:
       type: object
-      additionalProperties: true
-      description: see ticket OpenAPI 3/7
+      required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, hidden, waiting_for_human, workspace, e2e, factory]
+      properties:
+        generated: &statusGenerated {type: string}
+        limits: &statusLimits
+          type: object
+          required: [running, max_concurrent, max_rounds, max_runs_per_hour]
+          properties:
+            running: {type: number}
+            max_concurrent: {type: number}
+            max_rounds: {type: number}
+            max_runs_per_hour: {type: number}
+        clone_breaker: &statusBreaker {$ref: '#/components/schemas/CloneBreakerStatus'}
+        notify: &statusNotify
+          type: object
+          required: [channels, immediate, digest]
+          properties:
+            channels: {type: array, items: {type: string}}
+            immediate: {type: array, items: {type: string}}
+            digest: {type: [string, 'null']}
+        dry_run:
+          type: [object, 'null']
+          required: [repositories, would_write]
+          properties:
+            repositories: &dryRepositories
+              oneOf:
+                - {type: array, items: {type: string}}
+                - {const: all}
+            would_write: {type: array, items: {$ref: '#/components/schemas/DryWrite'}}
+        summary:
+          type: object
+          additionalProperties:
+            type: object
+            required: [last_7_days, last_30_days, tiers]
+            properties:
+              last_7_days: &summaryWindow {$ref: '#/components/schemas/Summary'}
+              last_30_days: *summaryWindow
+              tiers:
+                type: object
+                additionalProperties:
+                  type: object
+                  required: [last_7_days, last_30_days, tokens]
+                  properties:
+                    last_7_days: &tierWindow {$ref: '#/components/schemas/TierStats'}
+                    last_30_days: *tierWindow
+                    tokens: {$ref: '#/components/schemas/TierTokens'}
+        issues: {type: array, items: {$ref: '#/components/schemas/StatusIssue'}}
+        hidden: {type: number}
+        waiting_for_human:
+          type: array
+          items:
+            $ref: '#/components/schemas/WaitingForHuman'
+            properties:
+              title: {type: string}
+        workspace:
+          oneOf:
+            - {$ref: '#/components/schemas/WorkspaceState'}
+            - {type: 'null'}
+        idle:
+          type: object
+          required: [since, reasons, quota_tiers, cycles]
+          properties:
+            since: {type: string}
+            reasons: {$ref: '#/components/schemas/IdleCounts'}
+            quota_tiers: {type: array, items: {type: string}}
+            cycles: {type: array, items: {type: string}}
+        e2e: &statusE2e
+          oneOf:
+            - {$ref: '#/components/schemas/E2eStatus'}
+            - {type: 'null'}
+        factory: &statusFactory {$ref: '#/components/schemas/FactoryStatus'}
     DashboardStatus:
       type: object
-      additionalProperties: true
-      description: see ticket OpenAPI 3/7
+      description: Fields consumed by the dashboard from the HTTP response and WebSocket messages. The server may also send StatusSnapshot fields.
+      required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, waiting_for_human, factory, e2e]
+      properties:
+        generated: *statusGenerated
+        limits: *statusLimits
+        clone_breaker: *statusBreaker
+        notify: *statusNotify
+        dry_run:
+          type: [object, 'null']
+          required: [repositories, would_write]
+          properties:
+            repositories: *dryRepositories
+            would_write: {type: array, items: {}}
+        summary:
+          type: object
+          additionalProperties:
+            type: object
+            required: [last_7_days, last_30_days, tiers]
+            properties:
+              last_7_days: *summaryWindow
+              last_30_days: *summaryWindow
+              tiers:
+                type: object
+                additionalProperties:
+                  type: object
+                  required: [last_7_days, last_30_days]
+                  properties:
+                    last_7_days: *tierWindow
+                    last_30_days: *tierWindow
+        issues: {type: array, items: {$ref: '#/components/schemas/Issue'}}
+        waiting_for_human: {type: array, items: {$ref: '#/components/schemas/WaitingForHuman'}}
+        factory: *statusFactory
+        e2e: *statusE2e
+    Summary:
+      type: object
+      required: [merged, merged_without_human, blocked, split, merge_seconds, rounds_per_merged, review_retries, error_retries, infra_failures, infra_by_kind, cost, revert_rate]
+      properties:
+        merged: {type: number}
+        merged_without_human: {type: number}
+        blocked: {type: number}
+        split: {type: number}
+        merge_seconds:
+          type: object
+          required: [median, p90]
+          properties:
+            median: {type: [number, 'null']}
+            p90: {type: [number, 'null']}
+        rounds_per_merged: {type: [number, 'null']}
+        review_retries: {type: number}
+        error_retries: {type: number}
+        infra_failures: {type: number}
+        infra_by_kind: {type: object, additionalProperties: {type: number}}
+        cost: {type: number}
+        revert_rate: {$ref: '#/components/schemas/RevertRate'}
+    RevertRate:
+      type: object
+      required: [merges, reverted, needed_human, ratio]
+      properties:
+        merges: {type: number}
+        reverted: {type: number}
+        needed_human: {type: number}
+        ratio: {type: [number, 'null']}
+    TierStats:
+      type: object
+      required: [started, finished, failed, split, fell_back, escalated, worker_runs_finished, worker_runs_merged, merged_share]
+      properties:
+        started: {type: number}
+        finished: {type: number}
+        failed: {type: object, additionalProperties: {type: number}}
+        split: {type: number}
+        fell_back: {type: number}
+        escalated: {type: number}
+        worker_runs_finished: {type: number}
+        worker_runs_merged: {type: number}
+        merged_share: {type: [number, 'null']}
+    TierTokens:
+      type: object
+      required: [prompt, completion, cache_read]
+      properties:
+        prompt: {type: number}
+        completion: {type: number}
+        cache_read: {type: number}
+    CloneBreakerStatus:
+      type: object
+      required: [state, since, retry_at, trial_until]
+      properties:
+        state: {type: string, enum: [closed, open, half_open]}
+        since: {type: [string, 'null']}
+        retry_at: {type: [string, 'null']}
+        trial_until: {type: [string, 'null']}
+    Run:
+      type: object
+      required: [label, kind, status, conversation, pr, started, finished, cost]
+      properties:
+        label: {type: string}
+        kind: {type: string}
+        status: {type: string}
+        result: {type: string}
+        conversation: {type: [string, 'null']}
+        pr: {type: [number, 'null']}
+        started: {type: [string, 'null']}
+        finished: {type: [string, 'null']}
+        cost: {type: [number, 'null']}
+    StatusRun:
+      $ref: '#/components/schemas/Run'
+      type: object
+      properties:
+        conversation: {type: 'null'}
+        retry_at: {type: number}
+        waiting_for: {type: array, items: {type: number}}
+        waiting_for_files: {type: array, items: {type: number}}
+        waiting_for_run: {const: true}
+        escalated: {type: string}
+        fell_back: {type: string}
+        delivered_on: {type: number}
+        resumes: {type: number}
+        escalated_after: {type: string}
+    Issue:
+      type: object
+      required: [issue, issue_url, title, pr, pr_url, rounds, state, runs]
+      properties:
+        issue: {type: string}
+        issue_url: {type: [string, 'null']}
+        title: {type: string}
+        pr: {type: [number, 'null']}
+        pr_url: {type: [string, 'null']}
+        rounds: {type: number}
+        state: {type: string}
+        state_links: {type: object, additionalProperties: {type: string}}
+        blocked_by_stuck: {type: array, items: {type: number}}
+        blocked_by_epic_gaps: {type: array, items: {type: number}}
+        merge_decision:
+          type: object
+          required: [reason, at]
+          properties:
+            reason: {type: string}
+            at: {type: string}
+        closed: {const: true}
+        runs: {type: array, items: {$ref: '#/components/schemas/Run'}}
+    StatusIssue:
+      $ref: '#/components/schemas/Issue'
+      type: object
+      required: [state_links, blocked_by_stuck, blocked_by_epic_gaps]
+      properties:
+        runs: {type: array, items: {$ref: '#/components/schemas/StatusRun'}}
+    WaitingForHuman:
+      type: object
+      required: [repository, issue, issue_url, pr, pr_url, since, reason, reason_links]
+      properties:
+        repository: {type: string}
+        issue: {type: number}
+        issue_url: {type: [string, 'null']}
+        pr: {type: [number, 'null']}
+        pr_url: {type: [string, 'null']}
+        since: {type: string}
+        reason: {type: string}
+        reason_links: {type: object, additionalProperties: {type: string}}
+    WorkspaceState:
+      type: object
+      required: [dry, last_pass, cleaned_last_pass, used_percent, free_gb, hold]
+      properties:
+        dry: {type: boolean}
+        last_pass: {type: [string, 'null']}
+        cleaned_last_pass: {type: number}
+        used_percent: {type: [number, 'null']}
+        free_gb: {type: [number, 'null']}
+        hold: {type: [string, 'null']}
+    IdleCounts:
+      type: object
+      required: [dependencies, files, quota, disk, hourly, concurrency, clone_breaker, could_start, cycle, stuck]
+      properties:
+        dependencies: {type: number}
+        files: {type: number}
+        quota: {type: number}
+        disk: {type: number}
+        hourly: {type: number}
+        concurrency: {type: number}
+        clone_breaker: {type: number}
+        could_start: {type: number}
+        cycle: {type: number}
+        stuck: {type: number}
+    DryWrite:
+      type: object
+      required: [at, target, method, path, body]
+      properties:
+        at: {type: string}
+        target: {type: string}
+        method: {type: string}
+        path: {type: string}
+        body: {type: [string, 'null']}
+    FactoryStatus:
+      type: object
+      required: [since, stalled_tickets, stuck_pull_requests, merge_decisions, handbacks, preflight, epic_gaps, epic_reviews, deleted_in_forge, operator_tickets, revert_rate]
+      properties:
+        since: {type: string}
+        stalled_tickets:
+          type: object
+          required: [count, actions, list]
+          properties:
+            count: {type: number}
+            actions: &countMap {type: object, additionalProperties: {type: number}}
+            list:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, action, restarts, run, since]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  action: {type: string, enum: [restart, human]}
+                  restarts: {type: number}
+                  run: {type: string}
+                  since: {type: string}
+        stuck_pull_requests:
+          type: object
+          required: [count, blocks, list]
+          properties:
+            count: {type: number}
+            blocks: *countMap
+            list:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, pr, pr_url, reason, since]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  pr: {type: number}
+                  pr_url: {type: [string, 'null']}
+                  reason: {type: string}
+                  since: {type: string}
+        merge_decisions:
+          type: object
+          required: [open, counts]
+          properties:
+            open:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, pr, pr_url, reason, at]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  pr: {type: number}
+                  pr_url: {type: [string, 'null']}
+                  reason: {type: string}
+                  at: {type: string}
+            counts:
+              type: object
+              required: [merged, not_merged]
+              properties:
+                merged: {type: number}
+                not_merged: *countMap
+        handbacks: *countMap
+        preflight:
+          type: object
+          required: [results, rules, notes]
+          properties:
+            results: *countMap
+            rules:
+              type: array
+              items:
+                type: object
+                required: [rule, result, count]
+                properties:
+                  rule: {type: string}
+                  result: {type: string}
+                  count: {type: number}
+            notes:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, notes, notes_links, at]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  notes: {type: array, items: {type: string}}
+                  notes_links: {type: object, additionalProperties: {type: string}}
+                  at: {type: string}
+        epic_gaps:
+          type: object
+          required: [count, actions, list]
+          properties:
+            count: {type: number}
+            actions: *countMap
+            list:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, action, replans, max_replans, remaining, reviews, reason, reason_links, since]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  action: {type: string, enum: [replanned, rereviewed, handed]}
+                  replans: {type: number}
+                  max_replans: {type: number}
+                  remaining: {type: [number, 'null']}
+                  reviews: {type: array, items: {type: string}}
+                  reason: {type: string}
+                  reason_links: {type: object, additionalProperties: {type: string}}
+                  since: {type: string}
+        epic_reviews:
+          type: object
+          required: [count, list]
+          properties:
+            count: {type: number}
+            list:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, sub_issues, closed_since]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  sub_issues: {type: number}
+                  closed_since: {type: string}
+        deleted_in_forge: {type: number}
+        operator_tickets:
+          type: object
+          required: [count, list]
+          properties:
+            count: {type: number}
+            list:
+              type: array
+              items:
+                type: object
+                required: [issue, issue_url, title, since]
+                properties:
+                  issue: {type: string}
+                  issue_url: {type: [string, 'null']}
+                  title: {type: string}
+                  since: {type: string}
+        revert_rate:
+          type: object
+          required: [alert_percent]
+          properties:
+            alert_percent: {type: [number, 'null']}
+    E2eStatus:
+      type: object
+      required: [repository, on_start, scenarios, version, running, last]
+      properties:
+        repository: {type: string}
+        on_start: {type: boolean}
+        scenarios: {type: array, items: {type: string}}
+        version: {type: string}
+        running:
+          type: [object, 'null']
+          required: [trigger, since]
+          properties:
+            trigger: &e2eTrigger {type: string, enum: [start, manual]}
+            since: {type: string}
+        last:
+          type: [object, 'null']
+          required: [version, trigger, at, error, results]
+          properties:
+            version: {type: string}
+            trigger: *e2eTrigger
+            at: {type: string}
+            error: {type: [string, 'null']}
+            results:
+              type: array
+              items:
+                type: object
+                required: [scenario, ok, reason, cleanup, cleanup_reason, cleanup_note, notes, failed_step, at]
+                properties:
+                  scenario: {type: string}
+                  ok: {type: boolean}
+                  reason: {type: [string, 'null']}
+                  cleanup: {type: string, enum: [ok, failed]}
+                  cleanup_reason: {type: [string, 'null']}
+                  cleanup_note: {type: [string, 'null']}
+                  notes: {type: [string, 'null']}
+                  failed_step: {type: [number, 'null']}
+                  at: {type: string}
     ForgejoPayload:
       $ref: '#/components/schemas/ForgejoCompatiblePayload'
       type: object
