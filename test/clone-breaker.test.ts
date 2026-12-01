@@ -14,8 +14,6 @@ import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
 import type { Notification } from '../src/notify/index.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
 import type { Fetch, Job } from '../src/types.ts';
 import { ctx, env, event, fakeApi, fakeForgejo, repo, starts } from './helpers/direct.ts';
 
@@ -321,21 +319,6 @@ test('a notification claim counts only when the ledger is written, and is retrie
   assert.equal(await restarted.claimNotification(), false, 'claimed once per incident');
 });
 
-async function scrape(dispatcher: Dispatcher): Promise<string> {
-  const { config } = dispatcher;
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  try {
-    const address = server.address();
-    assert.ok(address && typeof address !== 'string');
-    const response = await fetch(`http://127.0.0.1:${address.port}/metrics`);
-    assert.equal(response.status, 200);
-    return await response.text();
-  } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  }
-}
-
 test('clone handbacks pause scheduling across repositories, survive restarts and recover through one trial at a time', async () => {
   metrics.reset();
   const other = 'owner/second';
@@ -351,22 +334,27 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const pullLists = new Map<string, unknown[]>();
   const commentLists = new Map<string, unknown[]>();
   const badIssue = `${apiPath(repo)}/issues/11`;
-  const marker = 'PRIVATE-CLONE-COMMENT';
+  const markers = new Set<string>();
+  const privateText = (kind: string) => {
+    const marker = `SYNTHETIC-CLONE-STORY-${kind}`;
+    markers.add(marker);
+    return marker;
+  };
   const iso = (at = clock) => new Date(at).toISOString();
-  const clone = (body = marker, login = 'openhands', at = clock) => ({
+  const clone = (body: string, login = 'openhands', at = clock) => ({
     user: { login }, created_at: iso(at), body: `git clone failed: fatal: ${body}`
   });
   const issuePath = (job: Job) => `${apiPath(job.event.repository.full_name)}/issues/${job.event.issue.number}`;
   const routes: Record<string, unknown> = { 'GET /api/v1/user': { login: 'openhands' } };
   for (const repository of [repo, other]) {
     routes[`GET ${apiPath(repository)}/pulls`] = () => pullLists.get(repository) ?? [];
-    for (const number of [10, 11, 20, 21, 22, 30, 31, 40, 41, 42, 111]) {
+    for (const number of [10, 11, 21, 22, 30, 31, 40, 41, 42, 111]) {
       const path = `${apiPath(repository)}/issues/${number}`;
       routes[`GET ${path}/dependencies`] = [];
       routes[`GET ${path}/blocks`] = path === badIssue ? [{ number: 111 }] : [];
       routes[`GET ${path}/comments`] = () => commentLists.get(path) ?? [];
       routes[`GET ${path}`] = { number, state: 'open', labels: [{ name: 'ai:ready' }],
-        body: path === badIssue ? clone(`issue-body-only ${marker}`).body : '' };
+        body: path === badIssue ? clone(privateText('issue-body-only')).body : '' };
     }
   }
   const forge = fakeForgejo(routes);
@@ -397,16 +385,27 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
     assert.ok(job.conversation_id);
     states[job.conversation_id] = state;
   };
-  const handBack = (job: Job) => { commentLists.set(issuePath(job), [clone()]); end(job, 'error'); };
+  const handBack = (job: Job) => {
+    commentLists.set(issuePath(job), [clone(privateText(`report-${job.event.issue.number}`))]);
+    end(job, 'error');
+  };
   const pausedNotices = () => sent.filter(({ subject }) => /new starts are paused/i.test(subject));
+  const assertTripSamples = (trips: number) => {
+    const samples = metrics.render().split('\n').filter((line) => line.startsWith('forgehands_clone_breaker_transitions_total'));
+    assert.ok(samples.includes(`forgehands_clone_breaker_transitions_total{from="closed",to="open"} ${trips}`));
+    for (const line of samples) {
+      assert.match(line, /^forgehands_clone_breaker_transitions_total\{from="(closed|open|half_open)",to="(closed|open|half_open)"\} \d+$/);
+    }
+  };
 
   const retry = await enqueue(10);
   const ignored = await enqueue(11);
   await dispatcher.tick();
   clock += 1_000;
-  commentLists.set(badIssue, [clone(marker, 'openhands', clock - CLONE_BREAKER_WINDOW_MS - 1),
-    clone(marker, 'marcel'), { user: { login: 'openhands' }, created_at: iso(), body: `HTTP 404 ${marker}` }]);
-  commentLists.set(`${apiPath(repo)}/issues/111`, [clone(`${repo}#111 ${marker}`)]);
+  commentLists.set(badIssue, [clone(privateText('stale'), 'openhands', clock - CLONE_BREAKER_WINDOW_MS - 1),
+    clone(privateText('foreign-author'), 'marcel'),
+    { user: { login: 'openhands' }, created_at: iso(), body: `HTTP 404 ${privateText('bare-404')}` }]);
+  commentLists.set(`${apiPath(repo)}/issues/111`, [clone(`${repo}#111 ${privateText('unrelated-ticket')}`)]);
   end(ignored);
   await dispatcher.tick();
   assert.equal(ignored.status, 'done');
@@ -428,8 +427,9 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   Object.assign(retry, original, { status: 'running' });
   await dispatcher.tick();
   assert.deepEqual(record().failures.map(({ conversation }) => conversation), [original.conversation_id]);
+  const firstFailureAt = record().failures[0].at;
   const beforeRetry = starts().length;
-  clock = retry.next_try! - 1;
+  clock = firstFailureAt + CLONE_RETRY_DELAY_MS - 1;
   await dispatcher.tick();
   assert.equal(starts().length, beforeRetry, 'the retry does not start early');
   clock += 1;
@@ -438,43 +438,51 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   assert.equal(retry.status, 'running');
   assert.notEqual(retry.conversation_id, original.conversation_id);
 
-  const first = [await enqueue(20), await enqueue(21), await enqueue(22, other)];
+  // The retry delay equals the inclusive failure window. Keep the clock at the deadline so the first report still counts.
+  const first = [await enqueue(21), await enqueue(22, other)];
   await dispatcher.tick();
-  clock += 1_000; // Let the earlier sample expire so this outage needs all three tickets.
-  const conversations = first.map(({ conversation_id }) => conversation_id);
+  const conversations = [original.conversation_id, ...first.map(({ conversation_id }) => conversation_id)];
   for (const [index, job] of first.entries()) {
     handBack(job);
     await dispatcher.tick();
-    assert.equal(record().state, index < 2 ? 'closed' : 'open');
+    assert.equal(record().failures.length, index + 2);
+    assert.equal(record().state, index === 0 ? 'closed' : 'open');
   }
   assert.deepEqual(record().failures.map(({ conversation }) => conversation), conversations);
   assert.deepEqual(new Set(record().failures.map(({ repository }) => repository)), new Set([repo, other]));
   const incident = record().incident;
   assert.equal(pausedNotices().length, 1);
   assert.match(pausedNotices()[0].text, /resume after one successful trial/i);
-  assert.match(await scrape(dispatcher), /^forgehands_clone_breaker_transitions_total\{from="closed",to="open"\} 1$/m);
+  assertTripSamples(1);
 
   const held = [await enqueue(30), await enqueue(31, other)];
   const queuedBefore = held.map((job) => ({ id: job.id, attempts: job.attempts, labels: [...job.event.issue.labels] }));
   const beforeHold = starts().length;
-  const beforePoll = calls.length;
-  const beforeForge = forge.calls.length;
+  const holdDeadline = clock + CLONE_BREAKER_HOLD_MS;
+  const assertHeld = async () => {
+    const beforePoll = calls.length;
+    const beforeForge = forge.calls.length;
+    await dispatcher.tick();
+    assert.equal(record().state, 'open');
+    assert.equal(record().incident, incident);
+    assert.equal(record().retry_at, holdDeadline);
+    assert.equal(record().notified, true);
+    assert.equal(pausedNotices().length, 1);
+    assert.equal(starts().length, beforeHold);
+    for (const { id, attempts, labels } of queuedBefore) {
+      const job = dispatcher.jobs.list('queued').find((job) => job.id === id);
+      assert.ok(job);
+      assert.equal(job.attempts, attempts);
+      assert.deepEqual(job.event.issue.labels, labels);
+    }
+    assert.ok(calls.slice(beforePoll).some((call) =>
+      call.method === 'GET' && call.path === `/api/conversations/${retry.conversation_id}`), 'running work is still polled');
+    assert.ok(forge.calls.slice(beforeForge).every((call) => call.method === 'GET'), 'the hold does not write to the forge');
+  };
+  await assertHeld();
   dispatcher = await restart();
-  await dispatcher.tick();
-  assert.equal(record().state, 'open');
-  assert.equal(record().incident, incident);
-  assert.equal(record().notified, true);
-  assert.equal(pausedNotices().length, 1);
-  assert.equal(starts().length, beforeHold);
-  for (const { id, attempts, labels } of queuedBefore) {
-    const job = dispatcher.jobs.list('queued').find((job) => job.id === id);
-    assert.ok(job);
-    assert.equal(job.attempts, attempts);
-    assert.deepEqual(job.event.issue.labels, labels);
-  }
-  assert.ok(calls.slice(beforePoll).some((call) =>
-    call.method === 'GET' && call.path === `/api/conversations/${retry.conversation_id}`), 'running work is still polled');
-  assert.ok(forge.calls.slice(beforeForge).every((call) => call.method === 'GET'), 'the hold does not write to the forge');
+  clock = holdDeadline - 1;
+  await assertHeld();
 
   const nextTrial = async () => {
     const before = starts().length;
@@ -489,6 +497,11 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
     return trial;
   };
   const failedTrial = await nextTrial();
+  const waiting = held.find(({ id }) => id !== failedTrial.id);
+  assert.ok(waiting);
+  const assertWaiting = () => assert.ok(dispatcher.jobs.list('queued').some(({ id }) => id === waiting.id),
+    'a second eligible job waits for the trial');
+  assertWaiting();
   const claim = { ...record().trial };
   dispatcher = await restart();
   await dispatcher.tick();
@@ -496,10 +509,13 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   assert.deepEqual(record().trial, claim, 'the confirmed trial still owns the slot after restart');
   assert.equal(record().notified, true);
   assert.equal(starts().length, beforeHold + 1);
+  assertWaiting();
   const recoveredTrial = dispatcher.jobs.list('running').find((job) => job.id === failedTrial.id);
   assert.ok(recoveredTrial);
   clock += 1_000;
-  handBack(recoveredTrial);
+  commentLists.set(issuePath(recoveredTrial), [{ user: { login: 'openhands' }, created_at: iso(),
+    body: `No checkout evidence. ${privateText('inconclusive-trial')}` }]);
+  end(recoveredTrial);
   await dispatcher.tick();
   assert.equal(record().state, 'open');
   assert.equal(record().incident, incident);
@@ -518,20 +534,23 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   assert.equal(record().state, 'closed');
   assert.deepEqual(record().failures, []);
   assert.equal(pausedNotices().length, 1);
+  assertTripSamples(1);
 
   const later = [await enqueue(40), await enqueue(41), await enqueue(42, other)];
   await dispatcher.tick();
-  for (const job of later) handBack(job);
-  await dispatcher.tick();
-  assert.equal(record().state, 'open');
-  assert.equal(record().incident, incident + 1);
-  assert.equal(pausedNotices().length, 2);
-  const samples = (await scrape(dispatcher)).split('\n').filter((line) => line.startsWith('forgehands_clone_breaker_transitions_total'));
-  assert.ok(samples.includes('forgehands_clone_breaker_transitions_total{from="closed",to="open"} 2'));
-  for (const line of samples) {
-    assert.match(line, /^forgehands_clone_breaker_transitions_total\{from="(closed|open|half_open)",to="(closed|open|half_open)"\} \d+$/);
+  for (const [index, job] of later.entries()) {
+    handBack(job);
+    await dispatcher.tick();
+    assert.equal(record().failures.length, index + 1);
+    assert.equal(record().state, index < 2 ? 'closed' : 'open');
+    assert.equal(pausedNotices().length, index < 2 ? 1 : 2);
   }
-  assert.ok(!logs.join('\n').includes(marker), 'logs do not retain report text');
-  assert.ok(!(await readFile(file, 'utf8')).includes(marker), 'ledger does not retain report text');
-  assert.ok(!JSON.stringify(pausedNotices()).includes(marker), 'notifications do not repeat report text');
+  assert.equal(record().incident, incident + 1);
+  assertTripSamples(2);
+  const ledger = await readFile(file, 'utf8');
+  for (const marker of markers) {
+    assert.ok(!logs.join('\n').includes(marker), 'logs do not retain report text');
+    assert.ok(!ledger.includes(marker), 'ledger does not retain report text');
+    assert.ok(!JSON.stringify(pausedNotices()).includes(marker), 'notifications do not repeat report text');
+  }
 });

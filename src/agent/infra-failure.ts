@@ -1,4 +1,8 @@
 import { known, metrics } from '../metrics.ts';
+import type { Job } from '../types.ts';
+import type { Comment } from '../types/forge.ts';
+import { classifyCloneHandback } from './clone-handback.ts';
+import type { Dispatcher } from './dispatch.ts';
 import { UNAVAILABLE_CODES } from './run-states.ts';
 
 // The three places where the environment, not the code, can fail a run or a check.
@@ -24,4 +28,41 @@ export function classifyProviderError(code: string | undefined): boolean {
 
 export function countInfraFailure(kind: string): void {
   metrics.inc('forgehands_infra_failures_total', { kind: known(kind, INFRA_KINDS) });
+}
+
+// Only the run's own ticket or pull request can supply evidence for this check.
+export async function detectCloneFailure(
+  host: Pick<Dispatcher, 'forge' | 'config' | 'logger' | 'now' | 'reportCloneFailure'>, job: Job,
+): Promise<boolean> {
+  const { event, started: runStarted, conversation_id: conversation } = job;
+  if (!host.config.forgejo || !event || runStarted === undefined || !conversation) return false;
+  const repository = event.repository.full_name;
+  const pull = event.pull_request;
+  const issue = pull?.number ?? event.issue.number;
+  let agentLogin: string | null;
+  let comments: Comment[];
+  try {
+    agentLogin = await host.forge.agentLogin?.() ?? null;
+    if (!agentLogin) return false;
+    comments = await host.forge.listComments(repository, issue, 50, pull ? 'pull' : 'issue');
+  } catch {
+    host.logger.error('could not read clone failure evidence for ' + job.key);
+    return false;
+  }
+
+  const now = host.now();
+  for (const comment of comments) {
+    // Unlike delivery, clone detection must not count a comment from before this run.
+    if (Date.parse(comment.created_at) < runStarted) continue;
+    const report = classifyCloneHandback({
+      comment: { login: comment.user?.login, created_at: comment.created_at, body: comment.body },
+      agentLogin, runStarted, now, repository, issue, conversation,
+      scope: pull ? 'pull_request' : 'ticket', concurrentRuns: 0,
+    });
+    if (report) {
+      await host.reportCloneFailure(report, repository);
+      return true;
+    }
+  }
+  return false;
 }

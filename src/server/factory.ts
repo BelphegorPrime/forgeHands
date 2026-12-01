@@ -58,7 +58,7 @@ export interface Factory {
     // since the start, by action: replanned (back to the planner), rereviewed (reviewed once more after a replan without sub-issues), handed (the human
     // was called) or handed_no_plan (the human was called at once after a replan without new open sub-issues)
     actions: Record<string, number>;
-    list: { issue: string; issue_url: string | null; action: 'replanned' | 'rereviewed' | 'handed'; replans: number; reason: string; reason_links: Record<string, string>; since: string }[];
+    list: { issue: string; issue_url: string | null; action: 'replanned' | 'rereviewed' | 'handed'; replans: number; max_replans: number; remaining: number | null; reviews: string[]; reason: string; reason_links: Record<string, string>; since: string }[];
   };
   // Epics whose review is due and not started (all sub-issues closed, no review since, see epic-sweep.ts), oldest close first.
   epic_reviews: { count: number; list: { issue: string; issue_url: string | null; sub_issues: number; closed_since: string }[] };
@@ -116,7 +116,7 @@ export function buildFactory(config: DirectConfig, jobs: JobStore, issues: Facto
   // The epics the review found open (EPIC_GAP_REPLAN), per epic, kept until the epic closes.
   const gaps = [...jobs.epicGaps.values()].filter((record: EpicGapRecord) => open(record.repository, record.issue));
   const gapList = gaps
-    .map((record) => ({ issue: record.repository + '#' + record.issue, issue_url: issueUrl(config, record.repository, record.issue), action: (record.human ? 'handed' : record.rereview ? 'rereviewed' : 'replanned') as 'replanned' | 'rereviewed' | 'handed', replans: record.replans, reason: record.reason, reason_links: issueLinksIn(config, record.repository, record.reason), since: iso(record.at), at: record.at }))
+    .map((record) => ({ issue: record.repository + '#' + record.issue, issue_url: issueUrl(config, record.repository, record.issue), action: (record.human ? 'handed' : record.rereview ? 'rereviewed' : 'replanned') as 'replanned' | 'rereviewed' | 'handed', replans: record.replans, max_replans: config.epicGapReplan, remaining: record.not_met?.length ?? null, reviews: record.reviews ?? [], reason: record.reason, reason_links: issueLinksIn(config, record.repository, record.reason), since: iso(record.at), at: record.at }))
     .sort((a, b) => ascending(a.at, b.at))
     .map(({ at: _at, ...entry }) => entry);
 

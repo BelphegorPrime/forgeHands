@@ -392,10 +392,18 @@ export interface BranchPushEvent extends BaseEvent {
   pull_request?: number;
 }
 
-export type NormalizedEvent = ForgeEvent | PushEvent | BranchPushEvent;
+export interface BodyEditEvent extends BaseEvent {
+  type: 'pull_request.body_edited';
+  branch: string;
+  after: string;
+  pull_request: number;
+}
+
+export type NormalizedEvent = ForgeEvent | PushEvent | BranchPushEvent | BodyEditEvent;
 
 export const isPushEvent = (event: NormalizedEvent): event is PushEvent => event.type === 'push.default';
 export const isBranchPush = (event: NormalizedEvent): event is BranchPushEvent => event.type === 'push.branch';
+export const isBodyEdit = (event: NormalizedEvent): event is BodyEditEvent => event.type === 'pull_request.body_edited';
 
 /** Tokens of an LLM conversation, summed over its usage ids (default, condenser) and every LLM call (OpenHands' token_usages). */
 export interface TokenTotals { prompt: number; completion: number; cache_read: number; cache_write: number; reasoning: number }

@@ -294,14 +294,14 @@ test('the quote is the Not met part, capped, and a fence longer than the backtic
 });
 
 test('the status page shows the tickets that wait behind an epic with gaps, and the epic waits for the human', () => {
-  const config = loadConfig(env());
+  const config = loadConfig(env({ EPIC_GAP_REPLAN: '2' }));
   const jobs = new JobStore(join(dir, 'status.json'));
   const waiting = (issue, on) => jobs.add({ key: repo + '#' + issue + ':ai:ready', label: 'ai:ready', status: 'waiting', created: clock - 1000, attempts: 0, waiting_for: [on],
     event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, default_branch: 'main' }, issue: { number: issue, title: 'W' + issue, body: '', labels: [] }, sender: { login: 'marcel' } } });
   waiting(233, 232);
   waiting(235, 234);
   waiting(236, 233);
-  jobs.epicGaps.set(repo + '#232', { repository: repo, issue: 232, sha: 'aaaa', at: clock, replans: 1, human: true, reason: 'Not met: x' });
+  jobs.epicGaps.set(repo + '#232', { repository: repo, issue: 232, sha: 'aaaa', at: clock, replans: 1, human: true, reason: 'Not met: x', not_met: ['x', 'y'], reviews: ['review-1'] });
   const status = buildStatus(config, jobs, clock);
   const row = (issue) => status.issues.find((entry) => entry.issue === repo + '#' + issue);
   assert.equal(row(233).state, 'waiting behind epic with gaps #232');
@@ -313,7 +313,9 @@ test('the status page shows the tickets that wait behind an epic with gaps, and 
   const hand = status.waiting_for_human.find((entry) => entry.issue === 232);
   assert.ok(hand, 'the epic is listed as waiting for a human');
   assert.equal(hand.pr, null);
-  assert.match(hand.reason, /stays open after its review: Not met: x/);
+  const { replans, max_replans, remaining, reviews } = status.factory.epic_gaps.list[0];
+  assert.deepEqual({ replans, max_replans, remaining, reviews }, { replans: 1, max_replans: 2, remaining: 2, reviews: ['review-1'] });
+  assert.match(hand.reason, /stays open after its review: Not met: x \(replan 1 of 2, 2 gaps left\)/);
 });
 
 test('a replanned epic (not yet for the human) is not waiting for a human, but its dependents still wait behind it', () => {
