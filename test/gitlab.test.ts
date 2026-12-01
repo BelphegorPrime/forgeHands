@@ -485,3 +485,36 @@ test('a signing token is refused at start when it is cut short, not base64, or s
   assert.throws(() => loadConfig(env({ FORGE_WEBHOOK_SECRET: 'whsec_not*base64*at*all' })), /key of at least 24 bytes/);
   assert.throws(() => loadConfig(env({ FORGE: 'forgejo', FORGE_WEBHOOK_SECRET: SIGNING })), /GitLab signing token .* but FORGE is forgejo/);
 });
+
+const tagPages = (pages, sent) => async (url) => {
+  sent.push(url);
+  const page = Number(new URL(url).searchParams.get('page'));
+  return { ok: true, status: 200, json: async () => (pages[page] || []).map((name) => ({ name, commit: {} })) };
+};
+test('GitLab listTags reads every page until an empty one, including a short nonempty page, in API order', async () => {
+  const config = loadConfig(env());
+  const sent = [];
+  const forge = createForge(config, createTransport(config, tagPages({ 1: ['v1', 'v2'], 2: ['v3'], 3: ['v4', 'v5'], 4: [] }, sent)));
+  assert.deepEqual(await forge.listTags(repo), ['v1', 'v2', 'v3', 'v4', 'v5']);
+  assert.deepEqual(sent.map((url) => new URL(url).search), ['?per_page=50&page=1', '?per_page=50&page=2', '?per_page=50&page=3', '?per_page=50&page=4']);
+  assert.ok(sent.every((url) => new URL(url).pathname.startsWith('/api/v4/projects/group%2Fsub%2Fhello/repository/tags')));
+});
+test('GitLab listTags of a repository without tags is empty after one request', async () => {
+  const config = loadConfig(env());
+  const sent = [];
+  const forge = createForge(config, createTransport(config, tagPages({}, sent)));
+  assert.deepEqual(await forge.listTags(repo), []);
+  assert.equal(sent.length, 1);
+});
+test('GitLab listTags rejects when a later page fails instead of returning the earlier pages', async () => {
+  const config = loadConfig(env());
+  const sent = [];
+  const forge = createForge(config, createTransport(config, async (url) => {
+    sent.push(url);
+    if (new URL(url).searchParams.get('page') === '2') return { ok: false, status: 500, json: async () => null };
+    return { ok: true, status: 200, json: async () => [{ name: 'v1' }] };
+  }));
+  await assert.rejects(forge.listTags(repo), /GET \/repository\/tags\?per_page=50&page=2 -> HTTP 500/);
+  assert.equal(sent.length, 2);
+});
+
