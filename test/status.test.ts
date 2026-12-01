@@ -126,6 +126,8 @@ test("the summary counts a fixed ledger per repository for 7 and 30 days", () =>
     rounds_per_merged: 1,
     review_retries: 0,
     error_retries: 1,
+    infra_failures: 0,
+    infra_by_kind: { provider: 0, clone: 0, ci: 0 },
     cost: 1.75,
   });
   const month = summary[repo].last_30_days;
@@ -152,6 +154,8 @@ test("a repository without work shows zeros and no times", () => {
     rounds_per_merged: null,
     review_retries: 0,
     error_retries: 0,
+    infra_failures: 0,
+    infra_by_kind: { provider: 0, clone: 0, ci: 0 },
     cost: 0,
   });
 });

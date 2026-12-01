@@ -160,7 +160,7 @@ test('the status says per issue what runs and what it waits for, without event t
   assert.equal(byIssue['owner/hello#4'].state, 'worker done, waiting for the next event');
   assert.equal(byIssue['owner/hello#5'].state, 'worker failed (timeout)');
   assert.equal(byIssue['owner/hello#3'].runs[0].cost, 0.123);
-  assert.equal(byIssue['owner/hello#3'].runs[0].conversation, 'c3');
+  assert.equal(byIssue['owner/hello#3'].runs[0].conversation, null);
   assert.equal(status.limits.running, 1);
   assert.doesNotMatch(JSON.stringify(status), /SECRET BODY/);
   const html = renderStatus(status);
