@@ -77,6 +77,10 @@ export function quoteBlock(text: string): string {
 // The ledger key of an epic: "repo#n", lower case (the form the status page and the chain use).
 export const epicKey = (repository: string, number: number): string => repository.toLowerCase() + '#' + number;
 
+// What the reviewer's comment gave: the quote and the normalized gap lines, the link, whether it is a usable measure of the gaps (`gaps`), and
+// else why not.
+interface ReviewerComment { quote: string; first: string; lines: string[]; url: string; gaps: boolean; why: string; unreadable?: boolean }
+
 export class EpicGaps {
   config: DirectConfig;
   jobs: JobStore;
@@ -120,9 +124,13 @@ export class EpicGaps {
     // once more after a replan (rereview) decides on any head: the replan may have changed nothing on the default branch.
     const branch = event.repository.default_branch || null;
     let sha: string | null = null;
+    let headFailed = false;
     if (branch) {
       try { sha = await this.forge.branchTip(repository, branch); }
-      catch (error) { this.logger.error('could not read the head of ' + repository + ' ' + branch + ' for epic #' + number + ':', (error as Error).message); }
+      catch (error) {
+        headFailed = true;
+        this.logger.error('could not read the head of ' + repository + ' ' + branch + ' for epic #' + number + ', the human is called:', (error as Error).message);
+      }
     }
     const record = this.jobs.epicGaps.get(key);
     if (sha && record?.sha === sha && !record.rereview) return 'same_sha';
@@ -135,12 +143,12 @@ export class EpicGaps {
     const reviews = [...(record?.reviews ?? []), review.url].filter(Boolean).slice(-5);
     const base: EpicGapRecord = {
       repository: repository.toLowerCase(), issue: number, sha, at: this.now(), replans, human: false, reason: review.first,
-      not_met: review.lines, reviews
+      not_met: review.gaps ? review.lines : record?.not_met, reviews
     };
     const where = sha ? ' of ' + (branch || 'the default branch') + ' at ' + sha.slice(0, 8) : '';
 
     let plannerFailed = false;
-    if (!review.unreadable && !record?.rereview && replans < max && (replans === 0 || shrunk)) {
+    if (!review.unreadable && !headFailed && !record?.rereview && replans < max && (replans === 0 || (review.gaps && shrunk))) {
       let planner: string | null = null;
       try { planner = await this.plannerLabel(repository, number); }
       catch (error) {
@@ -149,8 +157,7 @@ export class EpicGaps {
       }
       if (planner) {
         try {
-          const quote = replans === 0 || /^not met/i.test(review.quote) ? review.quote : '';
-          await this.replan(repository, number, planner, quote, where, replans + 1, max);
+          await this.replan(repository, number, planner, review.quote, where, replans + 1, max);
           this.store(key, { ...base, replans: replans + 1 }, dry);
           metrics.inc('forgehands_epic_gaps_total', { action: 'replanned' });
           this.logger.error(repository + '#' + number + ': epic open after its review' + where + ', back to the planner (' + planner + ')');
@@ -169,7 +176,9 @@ export class EpicGaps {
     if (record?.rereview) why = 'The planner created no sub-issues, and the epic review was started once more: it is still open.';
     else if (max === 0) why = 'EPIC_GAP_REPLAN is off, so the planner was not asked.';
     else if (replans >= max) why = 'The last replan (' + replans + ' of ' + max + ') is used up.';
+    else if (headFailed) why = 'The head of ' + (branch || 'the default branch') + ' could not be read, so the epic was not sent back to the planner.';
     else if (review.unreadable) why = 'The review comments could not be read.';
+    else if (replans > 0 && !review.gaps) why = review.why;
     else if (replans > 0 && !shrunk) {
       why = 'The gaps did not shrink between the two last reviews (' + previousCount + ' Not met lines before, ' + review.lines.length + ' now).';
     } else if (plannerFailed) why = 'The epic could not be sent back to the planner.';
@@ -276,25 +285,34 @@ export class EpicGaps {
     return changed;
   }
 
-  // The newest comment of the reviewer: written since the run started (a minute of slack for clock differences). Without one, the gaps are
-  // not known, and on the first replan the planner is told to check the criteria itself. A failed read calls the human.
-  async reviewerComment(event: ForgeEvent, started: number): Promise<{ quote: string; first: string; lines: string[]; url: string; unreadable?: boolean }> {
+  // The newest comment of the reviewer: written since the run started (a minute of slack for clock differences) by the user of ForgeHands'
+  // forge token, which an epic review run gets as its own FORGEJO_TOKEN (a route of that kind has no token of its own, see config.ts). When that
+  // user cannot be read, no comment counts as the review: anybody can comment on an epic. Without a review comment, the gaps are not known, and
+  // on the first replan the planner is told to check the criteria itself; a later replan needs `gaps` (a nonempty "Not met" section) and `why`
+  // says what is missing otherwise. A failed read calls the human.
+  async reviewerComment(event: ForgeEvent, started: number): Promise<ReviewerComment> {
+    const none = (first: string, why: string, quote = 'The reviewer wrote no comment, so the gaps are not known: check every acceptance criterion of the epic against the default branch.'): ReviewerComment =>
+      ({ quote, first, lines: [], url: '', gaps: false, why });
     let comments: Comment[];
     try {
       comments = await this.forge.listComments(event.repository.full_name, event.issue.number, COMMENTS_READ, 'issue');
     } catch (error) {
       this.logger.error('could not read the comments of epic #' + event.issue.number + ':', (error as Error).message);
-      return { quote: '', first: 'could not read the review comments', lines: [], url: '', unreadable: true };
+      return { ...none('could not read the review comments', 'The review comments could not be read.', ''), unreadable: true };
     }
+    let reviewer: string | null = null;
+    try { reviewer = (await this.forge.agentLogin?.())?.toLowerCase() || null; }
+    catch (error) { this.logger.error('could not read the user of the forge token for epic #' + event.issue.number + ':', (error as Error).message); }
+    if (!reviewer) return none('no comment from the reviewer', 'The reviewer of the run could not be identified, so no comment counts as its review.');
     const newest = (Array.isArray(comments) ? comments : [])
-      .filter((comment) => Date.parse(comment.created_at) >= started - COMMENT_SLACK_MS)
+      .filter((comment) => Date.parse(comment.created_at) >= started - COMMENT_SLACK_MS && comment.user?.login?.toLowerCase() === reviewer)
       .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
-    if (!newest) {
-      return { quote: 'The reviewer wrote no comment, so the gaps are not known: check every acceptance criterion of the epic against the default branch.', first: 'no comment from the reviewer', lines: [], url: '' };
-    }
+    if (!newest) return none('no comment from the reviewer', 'The reviewer wrote no comment during the run.');
     const body = String(newest.body ?? '');
     const quote = notMetQuote(body);
-    return { quote, first: firstLines(body), lines: notMetLines(quote), url: newest.html_url ?? '' };
+    const lines = notMetLines(quote);
+    const gaps = /not met/i.test(clean(body)) && lines.length > 0;
+    return { quote, first: firstLines(body), lines, url: newest.html_url ?? '', gaps, why: gaps ? '' : 'The last review has no "Not met" section with gaps in it.' };
   }
 
   // The planner's last comment of its run, the first lines of it (data, quoted for the human). Without one, or when the forge cannot be read, a
