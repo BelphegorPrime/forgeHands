@@ -470,6 +470,7 @@ function App() {
                         <TableHead>Merged</TableHead>
                         <TableHead>Blocked</TableHead>
                         <TableHead>Retries</TableHead>
+                        <TableHead>Infrastructure failures</TableHead>
                         <TableHead className="align-right">Cost</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -503,6 +504,7 @@ function App() {
                             <TableCell>
                               {summary.review_retries} / {summary.error_retries}
                             </TableCell>
+                            <TableCell>{summary.infra_failures}</TableCell>
                             <TableCell className="align-right">
                               {money(summary.cost)}
                             </TableCell>

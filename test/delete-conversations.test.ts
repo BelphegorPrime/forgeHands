@@ -194,7 +194,8 @@ test('the status page shows no conversation link for a deleted conversation, and
   const status = buildStatus(t.config, t.jobs, clock);
   const runs = status.issues.flatMap((issue) => issue.runs);
   assert.equal(runs.find((run) => run.conversation === null && run.label === 'ai:ready' && run.cost === 0.42).conversation, null);
-  assert.ok(runs.some((run) => run.conversation === 'status-kept'));
+  assert.equal(t.jobs.list().find((job) => job.conversation_id === 'status-kept').conversation_deleted, undefined);
+  assert.ok(runs.every((run) => run.conversation === null));
   assert.equal(gone.result, 'finished');
   assert.equal(gone.cost, 0.42);
 });

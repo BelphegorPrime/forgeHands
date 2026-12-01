@@ -7,6 +7,8 @@ export interface Summary {
   rounds_per_merged: number | null;
   review_retries: number;
   error_retries: number;
+  infra_failures: number;
+  infra_by_kind: Record<string, number>;
   cost: number;
   /** Merges ForgeHands made in the window whose revert was merged; ratio 0 to 1, null without merges. */
   revert_rate: RevertRate;

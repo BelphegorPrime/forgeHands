@@ -3,6 +3,7 @@ import type { DryLog, DryWrite } from '../dry.ts';
 import type { CloneBreakerState, DirectConfig, IdleCounts, IdleState, Job } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 import { CloneBreaker } from '../agent/clone-breaker.ts';
+import { INFRA_KINDS } from '../agent/infra-failure.ts';
 import { notifyChannels } from '../notify/config.ts';
 import type { WorkspaceState } from '../agent/workspace.ts';
 import type { E2eState } from '../e2e/controller.ts';
@@ -18,7 +19,7 @@ import type { Factory } from './factory.ts';
 import { forgeItemUrl, issueLinksIn } from './forge-links.ts';
 
 interface Run {
-  label: string; kind: string; status: string; result: string | undefined; conversation: string | null; pr: number | null;
+  label: string; kind: string; status: string; result: string | undefined; conversation: null; infra_wait: boolean; pr: number | null;
   started: string | null; finished: string | null; cost: number | null; retry_at: number | undefined; waiting_for: number[] | undefined; waiting_for_files: number[] | undefined;
   waiting_for_run: true | undefined; escalated: string | undefined; fell_back: string | undefined; delivered_on: number | undefined; created: number;
   resumes: number | undefined; escalated_after: string | undefined;
@@ -28,7 +29,7 @@ export interface Summary {
   // The merges ForgeHands made in the window and how many of them a merged revert undid (see revert-rate.ts); ratio is 0 to 1, null without merges.
   revert_rate: RevertRate;
   merge_seconds: { median: number | null; p90: number | null };
-  rounds_per_merged: number | null; review_retries: number; error_retries: number; cost: number;
+  rounds_per_merged: number | null; review_retries: number; error_retries: number; infra_failures: number; infra_by_kind: Record<string, number>; cost: number;
 }
 // Runs of one tier in a window, counted from the ledger. `failed` has one entry per reason; `merged_share` is the share of the finished
 // worker runs (kind issue) whose ticket has a merged pull request so far, null without such a run.
@@ -58,7 +59,7 @@ export interface Status {
   // blocked_by_epic_gaps: the same for the epics the epic review found open (see epic-gaps.ts).
   // merge_decision: on an open pull request, the last decision of the merger on it (why an approved pull request waits; see Merger.report).
   // state_links: the '#n' numbers of the state line mapped to their issue addresses (the same repository); the dashboard links them.
-  issues: { issue: string; issue_url: string | null; title: string; pr: number | null; pr_url: string | null; rounds: number; state: string; state_links: Record<string, string>; blocked_by_stuck: number[]; blocked_by_epic_gaps: number[]; merge_decision?: { reason: string; at: string }; closed?: true; runs: Omit<Run, 'created'>[] }[];
+  issues: { issue: string; issue_url: string | null; title: string; pr: number | null; pr_url: string | null; rounds: number; state: string; state_links: Record<string, string>; blocked_by_stuck: number[]; blocked_by_epic_gaps: number[]; merge_decision?: { reason: string; at: string }; closed?: true; runs: Omit<Run, 'created' | 'infra_wait'>[] }[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
   // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
@@ -146,11 +147,16 @@ function summarize(config: DirectConfig, jobs: Job[], merges: MergeRecord[], day
       rounds_per_merged: merged ? Math.round(rounds / merged * 100) / 100 : null,
       review_retries: fresh.reduce((sum, job) => sum + (job.verdict_retry || 0), 0),
       error_retries: fresh.reduce((sum, job) => sum + (job.error_retry || 0), 0),
+      infra_failures: fresh.reduce((sum, job) => sum + (job.infra_retry ?? 0), 0),
+      infra_by_kind: Object.fromEntries(INFRA_KINDS.map((kind) => [kind, fresh.reduce((sum, job) => sum + (job.infra_failures?.[kind] ?? 0), 0)])),
       cost: Math.round(fresh.reduce((sum, job) => sum + (job.cost || 0), 0) * 1000) / 1000
     };
   }
   return result;
 }
+
+// Only fixed outcomes are public; a ledger result can contain private failure details.
+const PUBLIC_RUN_RESULTS = new Set(['finished', 'max_iterations', 'error', 'stuck', 'timeout', 'no_delivery', 'handback', 'dry', 'deleted', 'dropped: the ticket was closed before the run started']);
 
 export const FAIL_REASONS = ['max_iterations', 'error', 'stuck', 'timeout', 'no_delivery', 'other'];
 
@@ -235,6 +241,7 @@ function stateOf(runs: Run[], maxRounds: number, rounds: number, hold: string | 
   const active = runs.find((run) => run.status === 'running' || run.status === 'queued');
   // A queued run waits for the disk (DISK_MIN_FREE_GB); a running one is not touched by the hold.
   if (active && active.status === 'queued' && hold) return 'queued: ' + hold;
+  if (active?.infra_wait) return 'queued: waiting for infrastructure retry';
   if (active && active.retry_at && active.status === 'queued') return 'model quota used up, ' + KIND_TEXT[active.kind] + ' tries again after ' + new Date(active.retry_at).toISOString().slice(11, 16) + ' UTC';
   if (active) return (active.status === 'queued' ? 'queued: ' : '') + KIND_TEXT[active.kind] + ' running' + (active.resumes ? ' (resumed)' : '')
     + (active.escalated_after ? ' (escalated after ' + active.escalated_after + ')' : active.escalated ? ' (escalated to ' + active.escalated + ')' : '') + (active.fell_back ? ' (fallback to ' + active.fell_back + ')' : '');
@@ -258,8 +265,8 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
     const run: Run = {
-      label: job.label, kind: route?.kind || 'issue', status: job.status, result: job.result,
-      conversation: job.conversation_deleted ? null : job.conversation_id || null, pr: job.event?.pull_request?.number || null,
+      label: job.label, kind: route?.kind || 'issue', status: job.status, result: job.result && PUBLIC_RUN_RESULTS.has(job.result) ? job.result : undefined,
+      conversation: null, infra_wait: job.status === 'queued' && (job.infra_retry ?? 0) > 0, pr: job.event?.pull_request?.number || null,
       started: job.started ? new Date(job.started).toISOString() : null,
       finished: job.finished ? new Date(job.finished).toISOString() : null,
       cost: typeof job.cost === 'number' ? Math.round(job.cost * 1000) / 1000 : null,
@@ -323,7 +330,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       rounds, state, state_links: issueLinksIn(config, entry.key.split(/[#!]/)[0] as string, state), blocked_by_stuck: chain, blocked_by_epic_gaps: gaps,
       ...(decision ? { merge_decision: { reason: decision.reason, at: new Date(decision.at).toISOString() } } : {}),
       ...(closed.has(entry.key) ? { closed: true as const } : {}),
-      runs: entry.runs.map(({ created: _created, ...run }) => run),
+      runs: entry.runs.map(({ created: _created, infra_wait: _infraWait, ...run }) => run),
       last: entry.last
     };
   }).filter((issue) => {
@@ -378,10 +385,10 @@ function renderSummary(status: Status): string {
     const reverted = sum.revert_rate.ratio === null ? '-' : sum.revert_rate.reverted + ' of ' + sum.revert_rate.merges + ' (' + Math.round(sum.revert_rate.ratio * 1000) / 10 + ' %)'
       + (sum.revert_rate.needed_human ? ', ' + sum.revert_rate.needed_human + ' needed a human' : '');
     return '<tr><td>' + escape(repo) + '</td><td>' + name + '</td><td>' + sum.merged + ' (' + sum.merged_without_human + ')</td><td>' + reverted + '</td><td>' + sum.blocked + '</td><td>' + sum.split + '</td><td>'
-      + duration(sum.merge_seconds.median) + ' / ' + duration(sum.merge_seconds.p90) + '</td><td>' + (sum.rounds_per_merged ?? '-') + '</td><td>' + sum.review_retries + ' / ' + sum.error_retries
+      + duration(sum.merge_seconds.median) + ' / ' + duration(sum.merge_seconds.p90) + '</td><td>' + (sum.rounds_per_merged ?? '-') + '</td><td>' + sum.review_retries + ' / ' + sum.error_retries + '</td><td>' + sum.infra_failures
       + '</td><td>$' + sum.cost.toFixed(2) + '</td></tr>';
   }));
-  return '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Review / error retries</th><th>Cost</th></tr>\n' + rows.join('\n') + '</table>';
+  return '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Review / error retries</th><th>Infrastructure failures</th><th>Cost</th></tr>\n' + rows.join('\n') + '</table>';
 }
 
 // Per repository, tier and window: runs started and finished, the failed ones by reason, split tickets, fallback and escalated runs, and the share
