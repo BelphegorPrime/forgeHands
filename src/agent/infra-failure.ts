@@ -30,6 +30,20 @@ export function countInfraFailure(kind: string): void {
   metrics.inc('forgehands_infra_failures_total', { kind: known(kind, INFRA_KINDS) });
 }
 
+export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now: number): Promise<boolean> {
+  const retries = job.infra_retry ?? 0;
+  job.infra_retry = retries + 1;
+  const failures = job.infra_failures ??= {};
+  failures[kind] = (failures[kind] ?? 0) + 1;
+  job.infra_kind = kind;
+  countInfraFailure(kind);
+  const delay = infraBackoff(retries);
+  if (delay === null) return false;
+  Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined,
+    result: undefined, next_try: now + delay, retry_at: now + delay });
+  return true;
+}
+
 // Only the run's own ticket or pull request can supply evidence for this check.
 export async function detectCloneFailure(
   host: Pick<Dispatcher, 'forge' | 'config' | 'logger' | 'now' | 'reportCloneFailure'>, job: Job,

@@ -263,7 +263,9 @@ test('a confirmed clone handback takes precedence over the default error retry',
   await t.dispatcher.tick();
   assert.equal(failures(t.jobs).length, 1);
   assert.equal(t.job.status, 'queued');
-  assert.equal(t.job.clone_retries, 1);
+  assert.equal(t.job.infra_retry, 1);
+  assert.equal(t.job.infra_failures.clone, 1);
+  assert.equal(t.job.clone_retries, undefined);
   assert.equal(t.job.error_retry ?? 0, 0);
   assert.equal(t.job.result, undefined);
   assert.equal(t.comments().some((body) => body.includes('ended with')), false);

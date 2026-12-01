@@ -97,7 +97,7 @@ const T = {
     merged: (count: number) => 'Merged in the last 24 hours: ' + count + '.',
     more: (count: number) => 'and ' + count + ' more',
     numberColumn: 'Ticket', titleColumn: 'Title', statusColumn: 'Status', tierColumn: 'Model tier', backColumn: 'Back',
-    reasons: { max_iterations: 'reached its iteration limit', error: 'ended with an error', stuck: 'got stuck', timeout: 'took too long', no_delivery: 'delivered nothing', paused: 'was paused' }
+    reasons: { max_iterations: 'reached its iteration limit', error: 'ended with an error', stuck: 'got stuck', timeout: 'took too long', no_delivery: 'delivered nothing', infrastructure: 'infrastructure failure', paused: 'was paused' }
   },
   de: {
     handoverSubject: 'wartet auf deinen Merge',
@@ -142,7 +142,7 @@ const T = {
     merged: (count: number) => 'Gemergt in den letzten 24 Stunden: ' + count + '.',
     more: (count: number) => 'und ' + count + ' weitere',
     numberColumn: 'Ticket', titleColumn: 'Titel', statusColumn: 'Stand', tierColumn: 'Modell-Stufe', backColumn: 'Zurück',
-    reasons: { max_iterations: 'Iterationslimit erreicht', error: 'Fehler', stuck: 'hängt fest', timeout: 'zu lange gedauert', no_delivery: 'nichts geliefert', paused: 'pausiert' }
+    reasons: { max_iterations: 'Iterationslimit erreicht', error: 'Fehler', stuck: 'hängt fest', timeout: 'zu lange gedauert', no_delivery: 'nichts geliefert', infrastructure: 'Infrastrukturfehler', paused: 'pausiert' }
   }
 };
 

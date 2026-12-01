@@ -68,7 +68,7 @@ test('a reset time given only in words is understood; a few seconds next to no c
   }
 });
 
-test('no model available (503, bad gateway, timeout) is treated like a used-up quota: the tier waits and the job tries again', async () => {
+test('no model available (503, bad gateway, timeout) retries the job without holding the tier', async () => {
   for (const code of ['LLMServiceUnavailableError', 'BadGatewayError', 'LLMTimeoutError']) {
     const { dispatcher, jobs, forgejo } = await buildQuota([{ kind: 'ConversationErrorEvent', code, detail: 'dva/claude-fable-5-1-high: provider — [503]: not configured; openai/gpt-6-astra: no credits remaining' }], 'unavail-' + code + '.json');
     const job = jobs.add({ ...reviewJob(), status: 'queued', conversation_id: undefined, started: undefined, verdict_retry: 1 });
@@ -76,20 +76,12 @@ test('no model available (503, bad gateway, timeout) is treated like a used-up q
     ctx.states[job.conversation_id] = 'error';
     await dispatcher.tick();
     assert.equal(job.status, 'queued', code);
-    assert.equal(job.next_try - ctx.clock, 60 * 1000, code + ': the first wait is a minute');
-    assert.equal(job.rate_limited, 1, code);
+    assert.equal(job.next_try - ctx.clock, 10 * 60 * 1000, code + ': the first wait is ten minutes');
+    assert.equal(job.rate_limited, undefined, code);
+    assert.equal(job.infra_retry, 1, code);
     assert.equal(job.error_retry, undefined, code + ': not an ordinary error retry');
     assert.deepEqual(forgejo.wrote(), [], code + ': nobody is called');
-    assert.ok(dispatcher.cooldowns.get('strong') > ctx.clock, code + ': the tier waits');
-  }
-  // the pause grows: 1, 2, 4, 8, 16 and then 30 minutes
-  for (const [waited, minutes] of [[1, 2], [3, 8], [5, 30], [20, 30]]) {
-    const t = await buildQuota([{ kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: '503' }], 'unavail-grow-' + waited + '.json');
-    const grown = t.jobs.add({ ...reviewJob(), status: 'queued', conversation_id: undefined, started: undefined, rate_limited: waited, rate_limited_since: ctx.clock, verdict_retry: 1 });
-    await t.dispatcher.tick();
-    ctx.states[grown.conversation_id] = 'error';
-    await t.dispatcher.tick();
-    assert.equal(grown.next_try - ctx.clock, minutes * 60000, waited + ' waits so far');
+    assert.equal(dispatcher.cooldowns.has('strong'), false, code + ': the tier does not wait');
   }
   // a rate limit without a time keeps its 15 minutes
   const limited = await buildQuota([{ kind: 'ConversationErrorEvent', code: 'LLMRateLimitError', classification: { kind: 'rate_limit' }, detail: 'no number' }], 'unavail-limit.json');
@@ -98,13 +90,15 @@ test('no model available (503, bad gateway, timeout) is treated like a used-up q
   ctx.states[quota.conversation_id] = 'error';
   await limited.dispatcher.tick();
   assert.equal(quota.next_try - ctx.clock, 900 * 1000);
-  // gives up like a quota that stays out: after QUOTA_GIVE_UP_HOURS
-  const { dispatcher, jobs } = await buildQuota([{ kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: '503' }], 'unavail-giveup.json');
-  const job = jobs.add({ ...reviewJob(), status: 'queued', conversation_id: undefined, started: undefined, rate_limited: 90, rate_limited_since: ctx.clock - 25 * 3600000, verdict_retry: 1 });
-  await dispatcher.tick();
-  ctx.states[job.conversation_id] = 'error';
-  await dispatcher.tick();
-  assert.equal(job.status, 'failed');
+  for (const [detail, delay] of [['rate limit exceeded', 900_000], ['{"retry_after":120}', 120_000], ['reset after 5m', 300_000]]) {
+    const t = await buildQuota([{ kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail }], 'unavail-quota-' + delay + '.json');
+    const job = t.jobs.add(reviewJob());
+    ctx.states[job.conversation_id] = 'error';
+    await t.dispatcher.tick();
+    assert.equal(job.rate_limited, 1, detail);
+    assert.equal(job.infra_retry, undefined, detail);
+    assert.equal(job.next_try - ctx.clock, delay, detail);
+  }
   // an error that is not about availability (a bad request) is still an ordinary error
   const other = await buildQuota([{ kind: 'ConversationErrorEvent', code: 'LLMBadRequestError', detail: '400' }], 'unavail-other.json');
   other.dispatcher.config = { ...other.config, errorRetries: 1 };

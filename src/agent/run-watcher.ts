@@ -3,11 +3,12 @@
 import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
 import type { TokenTotals, Job, Json } from '../types.ts';
-import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, UNAVAILABLE_CODES, RESUMABLE, PAUSE_MESSAGE, RESUME_SETTLE_MS, ESCALATABLE, ROUTE_KINDS, TOKEN_TYPES, tokenUsage, conversationCost } from './run-states.ts';
+import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, RESUMABLE, PAUSE_MESSAGE, RESUME_SETTLE_MS, ESCALATABLE, ROUTE_KINDS, TOKEN_TYPES, tokenUsage, conversationCost } from './run-states.ts';
+import { classifyProviderError, detectCloneFailure, INFRA_RETRY_LIMIT, retryInfra } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -19,32 +20,24 @@ export class RunWatcher {
   // How long (ms) until the quota is back, when the run ended with a rate limit error; null for any other failure.
   // The error a run ended with, from its last events: whether the model was out of quota (and, when the gateway says, for how long), or
   // whether the agent reached its iteration limit. Null when there is no error event or it cannot be read.
-  async lastError(job: Job): Promise<{ code: string; rateLimited: boolean; unavailable?: boolean; waitMs: number | null } | null> {
+  async lastError(job: Job): Promise<{ code: string; rateLimited: boolean; waitMs: number | null } | null> {
     try {
       const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events/search?limit=10&sort_order=TIMESTAMP_DESC');
       if (!response.ok) return null;
       const items = ((await response.json()) as Json)?.items || [];
       const errors = items.filter((item: Json) => item?.kind === 'ConversationErrorEvent');
-      const limit = errors.find((item: Json) => item.code === 'LLMRateLimitError' || item.classification?.kind === 'rate_limit');
-      if (limit) {
-        const detail = String(limit.detail || '');
-        let seconds = Number(/"retry_after"\s*:\s*(\d+)/.exec(detail)?.[1]);
-        // Some gateways (OmniRoute for opencode, combo errors) say it only in words: "reset after 2h 58m 45s", "Resets in 13 days". A text
-        // under a minute ("reset after 3s" next to "no credits remaining") is not a reset time; the default wait applies then.
-        if (!(seconds > 0)) {
-          const after = /reset(?:s)? after\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/i.exec(detail);
-          const days = /resets? in\s+(\d+)\s*days?/i.exec(detail);
-          const words = after ? (Number(after[1] || 0) * 3600 + Number(after[2] || 0) * 60 + Number(after[3] || 0)) : days ? Number(days[1]) * 86400 : 0;
-          seconds = words >= 60 ? words : 0;
+      for (const item of errors) {
+        const detail = String(item.detail || '');
+        let seconds = Number(item.retry_after ?? item.classification?.retry_after ?? /"retry_after"\s*:\s*(\d+)/.exec(detail)?.[1]);
+        const after = /reset(?:s)? after\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/i.exec(detail);
+        const days = /resets? in\s+(\d+)\s*days?/i.exec(detail);
+        const words = after ? (Number(after[1] || 0) * 3600 + Number(after[2] || 0) * 60 + Number(after[3] || 0)) : days ? Number(days[1]) * 86400 : 0;
+        if (!(seconds > 0) && words >= 60) seconds = words;
+        if (item.code === 'LLMRateLimitError' || item.classification?.kind === 'rate_limit' || seconds > 0 || /rate[ _-]?limit/i.test(detail)) {
+          return { code: String(item.code || 'LLMRateLimitError'), rateLimited: true, waitMs: seconds > 0 ? seconds * 1000 : null };
         }
-        return { code: String(limit.code || 'LLMRateLimitError'), rateLimited: true, waitMs: seconds > 0 ? seconds * 1000 : null };
       }
-      if (!errors.length) return null;
-      // No model could answer (OmniRoute tried every model of the combination and reports the last failure: 503, bad gateway, timeout): the
-      // same as an exhausted quota for the tier. Wait and try again, and give up only when it has gone on for QUOTA_GIVE_UP_HOURS.
-      const unavailable = errors.find((item: Json) => UNAVAILABLE_CODES.has(String(item.code || '')));
-      if (unavailable) return { code: String(unavailable.code), rateLimited: true, unavailable: true, waitMs: null };
-      return { code: String(errors[0].code || ''), rateLimited: false, waitMs: null };
+      return errors.length ? { code: String(errors[0].code || ''), rateLimited: false, waitMs: null } : null;
     } catch (error) {
       this.host.logger.error('could not read the error of ' + job.key + ':', error.message);
       return null;
@@ -96,18 +89,17 @@ export class RunWatcher {
     } catch (error) {
       this.host.logger.error('polling ' + job.key + ' failed:', error.message);
     }
+    const kind = this.host.config.routes.get(job.label)?.kind;
+    const finishedReview = state === 'finished' && (kind === 'ci_success' || kind === 'sensitive_review' || kind === 'epic_done');
+    const error = state === 'error' || finishedReview ? await this.lastError(job) : null;
     if (state === 'error') {
-      const error = await this.lastError(job);
       // The model ran out of quota (the gateway answers with a rate limit, mostly with the time until it resets): not the ticket's fault
       // and no reason to call a human. Hold the tier back until then (at most QUOTA_HOLD_MAX_HOURS, 15 minutes when the gateway gives no
       // time) and run this job again afterwards; give up only when the quota has been out for QUOTA_GIVE_UP_HOURS.
       if (error?.rateLimited) {
         const since = job.rate_limited_since || now;
         if (now - since < this.host.config.quotaGiveUpMs) {
-          // No time from the gateway: a quota without a reset time waits 15 minutes; "no model available" starts short and doubles (1, 2, 4, 8,
-          // 16, then 30 minutes), because such a window may be over in a minute or last hours.
-          const fallback = error.unavailable ? Math.min(60000 * 2 ** Math.min(job.rate_limited || 0, 5), 30 * 60000) : 15 * 60000;
-          const wait = Math.min(Math.max(error.waitMs ?? fallback, 60000), this.host.config.quotaHoldMaxMs);
+          const wait = Math.min(Math.max(error.waitMs ?? 15 * 60000, 60000), this.host.config.quotaHoldMaxMs);
           const until = now + wait;
           this.countTokens(job, usage);
           await this.settleTrial(job, 'error');
@@ -123,10 +115,27 @@ export class RunWatcher {
       // is too big (see reportFailure and SPLIT_LABEL), not an error that passes.
       if (error?.code === 'MaxIterationsReached') state = 'max_iterations';
     }
+    if ((state === 'error' || finishedReview) && !error?.rateLimited) {
+      const clone = await detectCloneFailure(this.host, job);
+      const infra = clone ? 'clone' : classifyProviderError(error?.code) ? 'provider' : null;
+      if (infra) {
+        this.countTokens(job, usage);
+        await this.settleTrial(job, 'error');
+        if (await retryInfra(this.host, job, infra, now)) {
+          this.host.logger.error(job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString());
+        } else {
+          Object.assign(job, { status: 'failed', result: 'error', finished: now });
+          await this.host.jobs.persist(now);
+          if (job.infra_retry === INFRA_RETRY_LIMIT + 1) {
+            await this.host.markForHuman(job.event, 'ForgeHands: the run could not finish because of an infrastructure failure (' + infra + ') and the retries are used up.', 'infrastructure');
+          }
+        }
+        return true;
+      }
+    }
     // An error ends a run for reasons that often pass (a failing model call, a restart of OpenHands): start it once more, after a pause.
     if (state === 'error' && (job.error_retry || 0) < this.host.config.errorRetries) {
       this.countTokens(job, usage);
-      if (await this.host.deliveryCheck.cloneHandback(job)) return true;
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
@@ -161,7 +170,7 @@ export class RunWatcher {
       const done = this.host.config.routes.get(job.label)?.kind;
       // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
       // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
-      if ((done === 'pull_request' || state !== 'finished') && await this.host.deliveryCheck.cloneHandback(job)) return true;
+      if ((done === 'pull_request' || (state !== 'finished' && state !== 'error')) && await this.host.deliveryCheck.cloneHandback(job)) return true;
       // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
       if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
       if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
