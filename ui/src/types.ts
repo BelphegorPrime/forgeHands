@@ -88,7 +88,7 @@ export interface FactoryStatus {
   epic_gaps: {
     count: number;
     actions: Record<string, number>;
-    list: { issue: string; issue_url: string | null; action: "replanned" | "handed"; replans: number; reason: string; reason_links: Record<string, string>; since: string }[];
+    list: { issue: string; issue_url: string | null; action: "replanned" | "rereviewed" | "handed"; replans: number; max_replans: number; remaining: number | null; reviews: string[]; reason: string; reason_links: Record<string, string>; since: string }[];
   };
   epic_reviews: {
     count: number;
