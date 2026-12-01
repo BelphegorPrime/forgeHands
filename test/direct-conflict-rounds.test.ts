@@ -65,3 +65,19 @@ test('a human action on the pull request resets its conflict rounds', async () =
   assert.equal((await dispatcher.enqueue(prEvent([], { sender: { login: 'Marcel' } }))).status, 'queued');
   assert.equal(dispatcher.conflictRoundsOf(prEvent()), 0);
 });
+test('the branch refresher admits CONFLICT_ROUNDS conflict rounds for distinct tips, whatever MAX_ROUNDS is, and refuses the next', async () => {
+  const { dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '5' }));
+  const admitted = [];
+  for (const tip of ['aaaaaaaa11', 'bbbbbbbb22', 'cccccccc33']) {
+    const started = await dispatcher.branchRefresher.startConflictRound(prEvent(), tip);
+    admitted.push(started);
+    if (started) {
+      const job = jobs.list().at(-1);
+      job.started = ctx.clock;
+      job.status = 'done';
+    }
+  }
+  assert.deepEqual(admitted, [true, true, false]);
+  assert.equal(dispatcher.conflictRoundsOf(prEvent()), 2);
+  assert.equal(dispatcher.rounds(prEvent()), 0);
+});
