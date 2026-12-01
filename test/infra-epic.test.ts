@@ -32,3 +32,16 @@ test('real Not met review without infrastructure failure still records a gap', a
   assert.equal(await t.gaps.review(job), 'handed');
   assert.equal(t.jobs.epicGaps.size, 1);
 });
+
+test('exhausted clone retry leaves expired re-review record to infrastructure handover', async () => {
+  const job = { label: 'epic_done', infra_kind: 'clone', status: 'failed', event: { repository: { full_name: 'owner/repo' }, issue: { number: 9 } } };
+  const t = make(job);
+  t.gaps.config.routes.set('epic_done', { kind: 'epic_done' });
+  t.gaps.config.epicGapStallMinutes = 1;
+  t.gaps.nextSweep = 0;
+  const record = { repository: 'owner/repo', issue: 9, at: 1, rereview_at: 1, rereview: true, replans: 1 };
+  t.jobs.epicGaps.set('owner/repo#9', record);
+  assert.equal(await t.gaps.sweep(Date.now()), false);
+  assert.equal(t.jobs.epicGaps.get('owner/repo#9'), record);
+  assert.equal(t.calls.filter((call) => Array.isArray(call) && call[0] === 'hand').length, 0);
+});

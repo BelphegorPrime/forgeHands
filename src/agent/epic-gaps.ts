@@ -263,7 +263,7 @@ export class EpicGaps {
     for (const record of [...this.jobs.epicGaps.values()]) {
       if (record.human || record.replans < 1) continue;
       const epicJobs = this.jobs.list().filter((job) => job.event?.issue && !job.event.pull_request && epicKey(job.event.repository.full_name, job.event.issue.number) === epicKey(record.repository, record.issue));
-      if (epicJobs.some((job) => job.infra_kind && job.status === 'queued' && this.config.routes.get(job.label)?.kind === 'epic_done') || epicJobs.some((job) => ACTIVE.has(job.status) && (this.config.routes.get(job.label)?.kind === 'epic_done' || this.hooks.isPlanner(job.label)))) continue;
+      if (epicJobs.some((job) => job.infra_kind && (job.status === 'queued' || (record.rereview && job.status === 'failed' && job.infra_kind === 'clone')) && this.config.routes.get(job.label)?.kind === 'epic_done') || epicJobs.some((job) => ACTIVE.has(job.status) && (this.config.routes.get(job.label)?.kind === 'epic_done' || this.hooks.isPlanner(job.label)))) continue;
       if (record.rereview) {
         if (now - (record.rereview_at ?? record.at) <= limit) continue;
         const event = epicJobs.at(-1)?.event;
