@@ -242,6 +242,8 @@ export interface Forge {
   addLabels(repository: string, number: number, labels: Label[], on?: Subject): Promise<void>;
   removeLabel(repository: string, number: number, label: Label, on?: Subject): Promise<void>;
 
+  /** Every tag name of the repository, in the order the forge lists them. */
+  listTags(repository: string): Promise<string[]>;
   // Fixtures of the end-to-end suite (src/e2e). A test repository needs these beyond the core; the core never calls them. A forge without
   // them cannot run the suite (GitLab), and the suite says so at start. Writes pass the transport like every other write.
   getRepository?(repository: string): Promise<{ default_branch: string }>;
