@@ -1,5 +1,5 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
-// An epic the epic review finds still open: back to the planner once (EPIC_GAP_REPLAN), then the human once per head of the default branch.
+// An open epic can go back to the planner while gaps shrink, then to the human once per head of the default branch.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -97,6 +97,7 @@ function setWorld(extra = {}) {
     ...extra
   };
   routes = {
+    ['GET /api/v1/user']: () => ({ login: 'Agent' }),
     ['GET ' + API + '/issues/11/blocks']: () => [world.issue],
     ['GET ' + API + '/issues/10/dependencies']: () => world.sub,
     ['GET ' + API + '/issues/10']: () => world.issue,
@@ -112,17 +113,19 @@ function setWorld(extra = {}) {
 
 // The reviewer's comment (the run writes it while it runs) and the end of the run: starts the epic review, lets it run, writes `text`
 // as the reviewer's comment, and lets the run finish. The poll of the finished run is the review.
-async function reviewRun(t, { text = REVIEW_TEXT, before } = {}) {
+async function reviewRun(t, { text = REVIEW_TEXT, before, id } = {}) {
   clock += 3600000;
   await t.dispatcher.onClosed(closedEvent(11));
   await t.dispatcher.tick();
   const job = t.jobs.list().filter((entry) => entry.key === reviewKey).at(-1);
-  world.comments = text === null ? [] : [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'agent' }, body: text }];
+  world.comments = text === null ? [] : [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'agent' }, body: text,
+    ...(id === undefined ? {} : { id, html_url: reviewUrl(id) }) }];
   if (before) before();
   states[job.conversation_id] = 'finished';
   await t.dispatcher.tick();
   return job;
 }
+const reviewUrl = (id) => 'https://forge.example/owner/hello/issues/10#issuecomment-' + id;
 const comments = (t) => t.forgejo.writes().filter((call) => call.method === 'POST' && call.path === API + '/issues/10/comments').map((call) => call.body.body);
 const planned = (t) => t.forgejo.writes().filter((call) => call.method === 'POST' && call.path === API + '/issues/10/labels');
 const handovers = () => notes.filter((message) => message.kind === 'handover');
@@ -173,7 +176,7 @@ test('the epic still open after the planner had its try calls the human once, an
   const human = comments(t).filter((text) => text.includes('stays open after the review'));
   assert.equal(human.length, 1);
   assert.match(human[0], /^@marcel ForgeHands: epic #10 stays open after the review of main at cccc3333/);
-  assert.match(human[0], /The planner already had its try \(EPIC_GAP_REPLAN\)/);
+  assert.match(human[0], /the last replan \(1 of 1\) is used up/i);
   assert.match(human[0], /A human has to decide what happens next/);
   assert.equal(comments(t).length, 2, 'the planner comment and the human comment, nothing more');
   // The hand-over is marked like the others: BLOCKED_LABEL on the issue (id 2 of the label list).
@@ -211,17 +214,74 @@ test('EPIC_GAP_REPLAN=0 switches the replan off: the human is called at once', a
   assert.equal(handovers().length, 1);
 });
 
-test('EPIC_GAP_REPLAN=2 sends the epic back twice before the human is called', async () => {
+const THREE_GAPS = 'Met: already fixed.\nNot met:\n- Missing   export\n* Missing tests\n1) Missing docs';
+const TWO_GAPS = 'Met: already fixed, docs too.\nNot met:\n1. Missing export\n- Missing tests';
+const ONE_GAP = 'Met: already fixed, docs and tests too.\nNot met:\n- Missing export';
+
+for (const limit of [undefined, '2']) {
+  test(`EPIC_GAP_REPLAN=2 sends the epic back twice when gaps shrink (ticket cap ${limit ?? 'default'})`, async () => {
+    const t = await build({ EPIC_GAP_REPLAN: '2', EPIC_GAP_MAX_TICKETS: limit });
+    await reviewRun(t, { text: THREE_GAPS, id: 11 });
+    assert.match(comments(t)[0], /replan 1 of 2/i);
+    assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').not_met, ['missing export', 'missing tests', 'missing docs']);
+    world.sha = 'cccc3333dddd4444';
+    await reviewRun(t, { text: TWO_GAPS, id: 12 });
+    const [, second] = comments(t);
+    assert.match(second, /replan 2 of 2/i);
+    assert.match(second, new RegExp(`at most ${limit ?? '3'} small tickets`));
+    assert.match(second, /exact files.*fenced acceptance command/);
+    assert.match(second, /```\nNot met:\n1\. Missing export\n- Missing tests\n```/);
+    assert.doesNotMatch(second, /already fixed|Missing docs|check every acceptance criterion/);
+    const record = t.jobs.epicGaps.get('owner/hello#10');
+    assert.equal(record.replans, 2);
+    assert.equal(record.human, false);
+    assert.deepEqual(record.not_met, ['missing export', 'missing tests']);
+    assert.deepEqual(record.reviews, [reviewUrl(11), reviewUrl(12)]);
+  });
+}
+
+for (const [count, gaps] of [[2, TWO_GAPS], [3, THREE_GAPS]]) {
+  test(`the human is called when gaps do not shrink (2 Not met lines before, ${count} now)`, async () => {
+    const t = await build({ EPIC_GAP_REPLAN: '2' });
+    await reviewRun(t, { text: TWO_GAPS, id: 11 });
+    world.sha = 'cccc3333dddd4444';
+    await reviewRun(t, { text: gaps, id: 12 });
+    const [, second] = comments(t);
+    assert.match(second, /^@marcel/);
+    assert.ok(second.toLowerCase().includes(`the gaps did not shrink between the two last reviews (2 not met lines before, ${count} now)`));
+    assert.ok(second.includes(`Reviews: ${reviewUrl(11)} , ${reviewUrl(12)}`));
+    assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1);
+    assert.equal(t.forgejo.writes().filter((call) => call.method === 'DELETE').length, 1);
+    const record = t.jobs.epicGaps.get('owner/hello#10');
+    assert.equal(record.human, true);
+    assert.equal(record.replans, 1);
+    assert.equal(record.not_met.length, count);
+    assert.deepEqual(record.reviews, [reviewUrl(11), reviewUrl(12)]);
+  });
+}
+
+test('after the last replan the human is called even though gaps shrank again', async () => {
   const t = await build({ EPIC_GAP_REPLAN: '2' });
-  await reviewRun(t);
+  await reviewRun(t, { text: THREE_GAPS, id: 11 });
   world.sha = 'cccc3333dddd4444';
-  await reviewRun(t, { text: REVIEW_TEXT.replace('aaaa1111', 'cccc3333') });
-  assert.equal(comments(t).filter((text) => text.includes('found this epic still open')).length, 2);
-  assert.equal(comments(t).filter((text) => text.startsWith('@marcel')).length, 0);
+  await reviewRun(t, { text: TWO_GAPS, id: 12 });
   world.sha = 'eeee5555ffff6666';
-  await reviewRun(t, { text: REVIEW_TEXT.replace('aaaa1111', 'eeee5555') });
-  assert.equal(comments(t).filter((text) => text.startsWith('@marcel')).length, 1);
+  await reviewRun(t, { text: ONE_GAP, id: 13 });
+  const [, , third] = comments(t);
+  assert.match(third, /^@marcel/);
+  assert.match(third, /the last replan \(2 of 2\) is used up/i);
+  assert.ok(third.includes(`Reviews: ${reviewUrl(11)} , ${reviewUrl(12)} , ${reviewUrl(13)}`));
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').replans, 2);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
+});
+
+test('a legacy record without not_met can still get its second replan', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  t.jobs.epicGaps.set('owner/hello#10', { repository: 'owner/hello', issue: 10, sha: 'old', at: clock, replans: 1, human: false, reason: 'x' });
+  await reviewRun(t, { text: TWO_GAPS, id: 12 });
+  assert.match(comments(t)[0], /replan 2 of 2/i);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').replans, 2);
+  assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').reviews, [reviewUrl(12)]);
 });
 
 test('an epic without a planner label (not planned by ForgeHands) is handed to the human at once', async () => {
@@ -276,6 +336,96 @@ test('a failed read of the epic decides nothing; a failed write hands the epic t
   const second = await reviewRun(t);
   assert.equal(second.status, 'done');
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true, 'the planner comment failed: the human is called');
+});
+
+test('a failed read of review comments hands the epic to a human rather than treating the gaps as smaller', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  await reviewRun(t, { text: THREE_GAPS, id: 11 });
+  world.sha = 'cccc3333dddd4444';
+  await reviewRun(t, { before: () => { delete routes['GET ' + API + '/issues/10/comments']; } });
+  assert.match(comments(t)[1], /The review comments could not be read/);
+  assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
+});
+
+const humanCalls = (t) => planned(t).filter((call) => call.body.labels.includes(1)).length;
+// A later replan (the second) with the record of a first one that had three gaps; `run` shapes the second review.
+async function secondReview(run) {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  await reviewRun(t, { text: THREE_GAPS, id: 11 });
+  world.sha = 'cccc3333dddd4444';
+  await reviewRun(t, { id: 12, ...run });
+  return t;
+}
+for (const [name, run, reason] of [
+  ['no review comment at all', { text: null }, /The reviewer wrote no comment during the run/],
+  ['a comment without a Not met section', { text: 'Looks fine to me, nothing else to say.' }, /no "Not met" section with gaps/],
+  ['an empty Not met section', { text: 'Met: all.\nNot met:' }, /no "Not met" section with gaps/]
+]) {
+  test(`a later replan needs usable gaps: ${name} hands the epic to the human, keeps the earlier gaps and links`, async () => {
+    const t = await secondReview(run);
+    const [, second] = comments(t);
+    assert.match(second, /^@marcel/);
+    assert.match(second, reason);
+    assert.equal(humanCalls(t), 1, 'the planner label is set once, for the first replan only');
+    assert.equal(t.forgejo.writes().filter((call) => call.method === 'DELETE').length, 1);
+    const record = t.jobs.epicGaps.get('owner/hello#10');
+    assert.equal(record.human, true);
+    assert.equal(record.replans, 1);
+    assert.deepEqual(record.not_met, ['missing export', 'missing tests', 'missing docs']);
+    assert.ok(second.includes('Reviews: ' + reviewUrl(11)));
+  });
+}
+
+test('the first replan still goes out when the review has no gap section (the planner checks the criteria itself)', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  await reviewRun(t, { text: 'Looks incomplete to me.', id: 11 });
+  assert.match(comments(t)[0], /replan 1 of 2/i);
+  assert.equal(humanCalls(t), 1);
+});
+
+test('a newer comment of somebody else is neither the review nor its link', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  await reviewRun(t, { text: THREE_GAPS, id: 11 });
+  world.sha = 'cccc3333dddd4444';
+  await reviewRun(t, { text: TWO_GAPS, id: 12, before: () => {
+    world.comments.push({ id: 13, html_url: reviewUrl(13), created_at: new Date(clock + 900).toISOString(), user: { login: 'stranger' }, body: 'Not met:\n- Missing docs\n- Missing more' });
+  } });
+  const [, second] = comments(t);
+  assert.match(second, /replan 2 of 2/i);
+  assert.doesNotMatch(second, /Missing more/);
+  assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').reviews, [reviewUrl(11), reviewUrl(12)]);
+});
+
+test('a comment of somebody else alone does not count as the review of a later replan', async () => {
+  const t = await secondReview({ before: () => { world.comments[0].user.login = 'stranger'; } });
+  assert.match(comments(t)[1], /^@marcel.*The reviewer wrote no comment during the run/s);
+  assert.equal(humanCalls(t), 1);
+  assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').reviews, [reviewUrl(11)]);
+});
+
+test('when the reviewer cannot be identified no comment counts and a later replan goes to the human', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  routes['GET /api/v1/user'] = { __status: 503 };
+  await reviewRun(t, { text: THREE_GAPS, id: 11 });
+  assert.match(comments(t)[0], /replan 1 of 2/i, 'the first replan does not need the gaps');
+  world.sha = 'cccc3333dddd4444';
+  await reviewRun(t, { text: TWO_GAPS, id: 12 });
+  assert.match(comments(t)[1], /^@marcel.*could not be identified/s);
+  assert.equal(humanCalls(t), 1);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
+});
+test('a failed read of the head of the default branch hands the epic to the human without a planner label write', async () => {
+  const t = await build({ EPIC_GAP_REPLAN: '2' });
+  routes['GET ' + API + '/branches/main'] = { __status: 500 };
+  const outcome = await reviewRun(t, { text: THREE_GAPS, id: 11 });
+  assert.equal(outcome.status, 'done');
+  const [text] = comments(t);
+  assert.match(text, /^@marcel/);
+  assert.match(text, /could not be read, so the epic was not sent back to the planner/);
+  assert.equal(humanCalls(t), 0, 'the planner label is not set');
+  assert.equal(t.forgejo.writes().filter((call) => call.method === 'DELETE').length, 0);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
 });
 
 test('the reviewer comment is read from the newest comment written during the run; without one the planner checks the criteria itself', async () => {

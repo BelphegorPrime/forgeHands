@@ -48,7 +48,7 @@ export interface Issue {
   pull_request?: unknown;
 }
 
-export interface Comment { created_at: string; body: string; user?: { login?: string } }
+export interface Comment { id?: number; html_url?: string; created_at: string; body: string; user?: { login?: string } }
 
 /**
  * The combined status of a commit: `state` is success, pending, failure or error; `total_count` is how many checks report. `statuses` names
