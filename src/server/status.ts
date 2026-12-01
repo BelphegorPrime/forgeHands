@@ -355,7 +355,12 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       ...[...jobs.stalled.values()].filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
         .map((record) => waitingRow(config, { repository: record.repository, issue: record.issue, pr: null, since: new Date(record.at).toISOString().slice(0, 10), reason: 'stalled_ticket' })),
       ...[...jobs.epicGaps.values()].filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
-        .map((record: EpicGapRecord) => waitingRow(config, { repository: record.repository, issue: record.issue, pr: null, since: new Date(record.at).toISOString().slice(0, 10), reason: 'epic stays open after its review: ' + record.reason }))],
+        .map((record: EpicGapRecord) => {
+          const remaining = record.not_met?.length;
+          const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
+          const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
+          return waitingRow(config, { repository: record.repository, issue: record.issue, pr: null, since: new Date(record.at).toISOString().slice(0, 10), reason });
+        })],
     workspace,
     factory: buildFactory(config, jobs, issues, closed, options.preflight ?? null),
     ...(options.idle ? { idle: { since: new Date(options.idle.since).toISOString(), reasons: options.idle.reasons, quota_tiers: options.idle.tiers, cycles: options.idle.cycles } } : {})
