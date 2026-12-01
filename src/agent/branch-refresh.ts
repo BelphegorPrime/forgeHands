@@ -6,7 +6,7 @@ import type { ForgeEvent, Job, Json, PushEvent } from '../types.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What BranchRefresher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type BranchRefresherHost = Pick<Dispatcher, 'config' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'roundLimit' | 'rounds' | 'roundsUsedUp' | 'tick'>;
+export type BranchRefresherHost = Pick<Dispatcher, 'config' | 'conflictRoundsOf' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'roundsUsedUp' | 'tick'>;
 
 export class BranchRefresher {
   host: BranchRefresherHost;
@@ -150,7 +150,7 @@ export class BranchRefresher {
   }
 
   // The branch of a pull request conflicts with the default branch: a round of the worker resolves it (rebase and one force push are
-  // allowed in this round and only here). Counts as a round; without a conflict route, or when the rounds are used up, a human is called.
+  // allowed in this round and only here). Counts against CONFLICT_ROUNDS, not MAX_ROUNDS; without a conflict route, or when those rounds are used up, a human is called.
   async startConflictRound(event: ForgeEvent, tip: string): Promise<boolean> {
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'conflict')?.[0];
     const number = event.pull_request!.number;
@@ -160,7 +160,7 @@ export class BranchRefresher {
     }
     const key = this.host.issueKey(event) + ':' + route + ':' + tip.slice(0, 8);
     if (this.host.jobs.list().some((job) => job.key === key)) return false;
-    if (this.host.rounds(event) >= this.host.roundLimit(event)) { await this.host.roundsUsedUp(event); return false; }
+    if (this.host.conflictRoundsOf(event) >= this.host.config.conflictRounds) { await this.host.roundsUsedUp(event, 'CONFLICT_ROUNDS'); return false; }
     this.host.jobs.add({ key, label: route, status: 'queued', created: this.host.now(), event: { ...event, type: 'pull_request.conflict', label: route, base_sha: tip } });
     await this.host.merger.clearApproval(event);
     this.host.logger.error(this.host.issueKey(event) + ': pull request #' + number + ' conflicts with the default branch, conflict round queued');
