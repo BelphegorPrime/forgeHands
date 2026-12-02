@@ -46,6 +46,12 @@ test('parseSemVer returns null for leading zeros in core components', () => {
   assert.equal(parseSemVer('00.0.0'), null);
 });
 
+test('parseSemVer returns null for unsafe core components', () => {
+  assert.equal(parseSemVer('9007199254740992.0.0'), null);
+  assert.equal(parseSemVer('0.9007199254740992.0'), null);
+  assert.equal(parseSemVer('0.0.9007199254740992'), null);
+});
+
 test('parseSemVer returns null for leading zeros in all-numeric prerelease identifiers', () => {
   assert.equal(parseSemVer('1.2.3-01'), null);
   assert.equal(parseSemVer('1.2.3-02'), null);
