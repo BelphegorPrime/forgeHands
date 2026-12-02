@@ -14,6 +14,8 @@ function plainLines(lines: string[]): boolean[] {
     if (item) {
       listIndent = item[1].length;
       line = `${' '.repeat(listIndent + 2)}${item[2]}`;
+    } else if (listIndent !== undefined && line.startsWith(' '.repeat(listIndent + 4))) {
+      line = line.slice(listIndent + 4);
     } else {
       listIndent = undefined;
     }
