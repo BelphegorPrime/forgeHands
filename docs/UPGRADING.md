@@ -26,13 +26,13 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
-## Upgrading to 1.0.0: attempt telemetry and ledger version 3
+## Future: upgrading to 1.0.0 attempt telemetry and ledger version 3
 
-The ledger (`jobs.json`) is now version 3 and gains `attempts`. Version 2 and versionless files migrate on first start without backfill; no historical attempts are invented. The store and format exist, but the dispatcher does not yet collect these records.
+The current ledger remains version 2; attempt records are not yet persisted. The planned ledger version 3 adds `attempts`. Version 2 and versionless files will migrate on first start without backfill; no historical attempts will be invented.
 
-Attempt records contain scalar telemetry only: identifiers, route/profile/tier, workflow kind and stage, round, retry, timestamps in milliseconds, terminal reason, infrastructure kind, models, provider, token totals, cost amount and currency, and review verdict. They never contain prompts, event bodies, credentials, personal data or provider payloads. Retention is the newest 10,000 attempts; terminal attempts are removed 30 days after finish, and non-terminal attempts 30 days after start. Job and merge retention are unchanged.
+Planned attempt records contain scalar telemetry only: identifiers, route/profile/tier, workflow kind and stage, round, retry, timestamps in milliseconds, terminal reason, infrastructure kind, models, provider, token totals, cost amount and currency, and review verdict. They will never contain prompts, event bodies, credentials, personal data or provider payloads. Planned retention is the newest 10,000 attempts; terminal attempts are removed 30 days after finish, and non-terminal attempts 30 days after start. Job and merge retention are unchanged.
 
-**Rollback is not compatible.** Before upgrading, take a backup copy of the ledger file. An older binary rejects a version 3 file with `written by a newer ForgeHands`. To roll back, restore the backup (attempts recorded after the upgrade are lost) or move the file away.
+**Rollback will not be compatible.** Before upgrading, take a backup copy of the ledger file. An older binary will reject a version 3 file with `written by a newer ForgeHands`. To roll back, restore the backup (attempts recorded after the upgrade will be lost) or move the file away.
 
 ## Upgrading to 0.10.0: `ai:hold` stops every merge, and the ledger checks its version
 
