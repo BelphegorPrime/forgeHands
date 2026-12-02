@@ -178,6 +178,9 @@ test('the reviewer prompt in review mode submits a review pinned to the commit, 
   assert.match(text, /"commit_id": "abcdef0123456789"/);
   assert.match(text, /"APPROVED" or "REQUEST_CHANGES"/);
   assert.match(text, /per acceptance criterion met or not, with file and line/);
+  for (const marker of ['Ticket fault: <reason>', 'Corrected ticket: <proposed replacement text>', 'Blocking finding: <repo-relative path> | <short stable title>']) {
+    assert.ok(text.includes(marker), `missing review evidence marker: ${marker}`);
+  }
   assert.match(text, /Set NO label/);
   assert.doesNotMatch(text, /add the label ai:approved/);
   const bot = buildPrompt({ ...botEvent('success'), label: 'ci:success' }, config);

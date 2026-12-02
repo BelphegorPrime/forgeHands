@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseReviewEvidence } from '../src/agent/review-evidence.ts';
+
+test('parses ticket fields and deduplicates normalized findings without losing their first quote', () => {
+  const first = 'Blocking finding: ./src/File.ts |  Missing   Step 2  ';
+  const evidence = parseReviewEvidence([
+    '## Verdict: NOT OK', 'Ticket fault:  Contradictory criteria  ',
+    'Corrected ticket: Require the earlier step.', first,
+    'Blocking finding: src/File.ts | missing step 2',
+    'Blocking finding: src/file.ts | Missing step 2',
+    'Blocking finding: src/File.ts | Missing step 3',
+  ].join('\r\n'));
+  assert.equal(evidence.ticketFault, 'Contradictory criteria');
+  assert.equal(evidence.correctedTicket, 'Require the earlier step.');
+  assert.deepEqual(evidence.findings.map(({ file, title }) => [file, title]), [
+    ['src/File.ts', 'missing step 2'], ['src/file.ts', 'missing step 2'], ['src/File.ts', 'missing step 3'],
+  ]);
+  assert.equal(evidence.findings[0]?.quote, first);
+  assert.equal(new Set(evidence.findings.map(({ key }) => key)).size, 3);
+  assert.equal(evidence.findings[0]?.key, parseReviewEvidence('Blocking finding: src/File.ts | missing step 2').findings[0]?.key);
+});
+
+test('ignores legacy prose, malformed rows, quotes, and fenced examples', () => {
+  const evidence = parseReviewEvidence([
+    'The Ticket fault: ambiguous wording', '> Ticket fault: example', 'Ticket fault:   ',
+    '- Corrected ticket: example', 'Corrected ticket:', 'Blocking finding: missing separator',
+    'Blocking finding: | no path', 'Blocking finding: src/file.ts | ',
+    'Blocking finding: /absolute.ts | invalid', 'Blocking finding: ../escape.ts | invalid',
+    'Blocking finding: C:\\absolute.ts | invalid', 'Blocking finding: src//file.ts | invalid',
+    '   ````markdown', 'Ticket fault: example', '```', 'Corrected ticket: example', '````',
+    '~~~text', 'Blocking finding: src/example.ts | example', '~~~',
+    '    Blocking finding: src/example.ts | indented code',
+    '```', 'Ticket fault: unterminated example',
+  ].join('\n'));
+  assert.deepEqual(evidence, { ticketFault: null, correctedTicket: null, findings: [] });
+});

@@ -103,6 +103,9 @@ test('MIN_REVIEW_CHARS is configurable; an unreadable commit time counts every r
 test('the review prompt asks for the verdict line and for reading each output before judging', () => {
   const text = buildPrompt(ciEvent('success'), loadConfig(env(withCi())));
   assert.match(text, /BEGINS with the line `## Verdict: OK` or `## Verdict: NOT OK`/);
+  for (const marker of ['Ticket fault: <reason>', 'Corrected ticket: <proposed replacement text>', 'Blocking finding: <repo-relative path> | <short stable title>']) {
+    assert.ok(text.includes(marker), `missing review evidence marker: ${marker}`);
+  }
   assert.match(text, /Do not send the commands of several steps in one turn/);
   assert.match(text, /Also check against reality/);
   assert.match(text, /a test with a fake proves nothing/);
