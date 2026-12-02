@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import type { DryLog, DryWrite } from '../dry.ts';
-import type { CloneBreakerState, DirectConfig, IdleCounts, IdleState, Job } from '../types.ts';
+import type { CloneBreakerState, DirectConfig, IdleCounts, IdleState, Job, TokenTotals } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 import { CloneBreaker } from '../agent/clone-breaker.ts';
 import { INFRA_KINDS } from '../agent/infra-failure.ts';
@@ -23,6 +23,8 @@ interface Run {
   started: string | null; finished: string | null; cost: number | null; retry_at: number | undefined; waiting_for: number[] | undefined; waiting_for_files: number[] | undefined;
   waiting_for_run: true | undefined; escalated: string | undefined; fell_back: string | undefined; delivered_on: number | undefined; created: number;
   resumes: number | undefined; escalated_after: string | undefined;
+  // The run's tokens as OpenHands reported them when its conversations ended (see Dispatcher.countTokens); null when none were reported.
+  tokens: TokenTotals | null;
 }
 export interface Summary {
   merged: number; merged_without_human: number; blocked: number; split: number;
@@ -46,6 +48,14 @@ export interface CloneBreakerStatus {
   retry_at: string | null;
   trial_until: string | null;
 }
+// What the runs of one ticket used: tokens and cost summed over the runs that reported them, in total and per run kind (worker, review, ...).
+// A sum is null when no run reported it (older conversations, a provider without a price), never 0; `runs` counts all runs of the kind,
+// `reported` those with tokens, so a partial sum is visible as such.
+export interface UsageSum { tokens: TokenTotals | null; cost: number | null; runs: number; reported: number }
+export interface IssueUsage extends UsageSum { by_kind: Record<string, UsageSum> }
+// One of the most expensive open tickets (by prompt + completion + reasoning tokens).
+export interface ExpensiveIssue { issue: string; issue_url: string | null; title: string; rounds: number; tokens: number; cost: number | null; runs: number }
+
 export interface Status {
   generated: string;
   limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
@@ -59,7 +69,9 @@ export interface Status {
   // blocked_by_epic_gaps: the same for the epics the epic review found open (see epic-gaps.ts).
   // merge_decision: on an open pull request, the last decision of the merger on it (why an approved pull request waits; see Merger.report).
   // state_links: the '#n' numbers of the state line mapped to their issue addresses (the same repository); the dashboard links them.
-  issues: { issue: string; issue_url: string | null; title: string; pr: number | null; pr_url: string | null; rounds: number; state: string; state_links: Record<string, string>; blocked_by_stuck: number[]; blocked_by_epic_gaps: number[]; merge_decision?: { reason: string; at: string }; closed?: true; runs: Omit<Run, 'created' | 'infra_wait'>[] }[];
+  issues: { issue: string; issue_url: string | null; title: string; pr: number | null; pr_url: string | null; rounds: number; state: string; state_links: Record<string, string>; blocked_by_stuck: number[]; blocked_by_epic_gaps: number[]; merge_decision?: { reason: string; at: string }; closed?: true; runs: Omit<Run, 'created' | 'infra_wait'>[]; usage: IssueUsage }[];
+  // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
+  expensive: ExpensiveIssue[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
   // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
@@ -84,6 +96,40 @@ const iso = (value: number | null): string | null => value === null ? null : new
 function cloneBreakerStatus(jobs: JobStore, now: number): CloneBreakerStatus {
   const snapshot = new CloneBreaker(jobs, () => now).snapshot();
   return { state: snapshot.state, since: iso(snapshot.since), retry_at: iso(snapshot.retry_at), trial_until: iso(snapshot.trial_until) };
+}
+
+const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
+
+const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
+
+function addUsage(sum: UsageSum, tokens: TokenTotals | null, cost: number | null): void {
+  sum.runs += 1;
+  if (tokens) {
+    const total = sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
+    for (const field of TOKEN_FIELDS) total[field] += Number.isFinite(tokens[field]) ? tokens[field] : 0;
+    sum.reported += 1;
+  }
+  if (cost !== null) sum.cost = Math.round(((sum.cost ?? 0) + cost) * 1000) / 1000;
+}
+
+// The usage of one ticket from its runs (see IssueUsage).
+export function issueUsage(runs: { kind: string; tokens: TokenTotals | null; cost: number | null }[]): IssueUsage {
+  const usage: IssueUsage = { ...emptyUsage(), by_kind: {} };
+  for (const run of runs) {
+    addUsage(usage, run.tokens, run.cost);
+    addUsage(usage.by_kind[run.kind] ||= emptyUsage(), run.tokens, run.cost);
+  }
+  return usage;
+}
+
+const spent = (tokens: TokenTotals | null): number => tokens ? tokens.prompt + tokens.completion + tokens.reasoning : 0;
+
+// The ten open tickets with the most tokens; tickets without reported tokens are left out.
+export function expensiveIssues(issues: { issue: string; issue_url: string | null; title: string; rounds: number; closed?: true; usage: IssueUsage }[], limit = 10): ExpensiveIssue[] {
+  return issues.filter((issue) => !issue.closed && spent(issue.usage.tokens) > 0)
+    .sort((a, b) => spent(b.usage.tokens) - spent(a.usage.tokens) || a.issue.localeCompare(b.issue))
+    .slice(0, limit)
+    .map((issue) => ({ issue: issue.issue, issue_url: issue.issue_url, title: issue.title, rounds: issue.rounds, tokens: spent(issue.usage.tokens), cost: issue.usage.cost, runs: issue.usage.runs }));
 }
 
 const ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure', 'conflict']);
@@ -271,7 +317,8 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       finished: job.finished ? new Date(job.finished).toISOString() : null,
       cost: typeof job.cost === 'number' ? Math.round(job.cost * 1000) / 1000 : null,
       retry_at: job.retry_at, waiting_for: job.waiting_for, waiting_for_files: job.waiting_for_files, waiting_for_run: job.waiting_for_run || undefined, escalated: job.escalated ? route?.escalateTo || undefined : undefined, fell_back: job.status === 'running' ? job.fell_back : undefined, delivered_on: job.delivered_on, created: job.created,
-      resumes: job.status === 'running' && (job.resumes || job.pause_resumes) ? (job.resumes || 0) + (job.pause_resumes || 0) : undefined, escalated_after: job.escalated_after
+      resumes: job.status === 'running' && (job.resumes || job.pause_resumes) ? (job.resumes || 0) + (job.pause_resumes || 0) : undefined, escalated_after: job.escalated_after,
+      tokens: job.tokens ? { prompt: job.tokens.prompt, completion: job.tokens.completion, cache_read: job.tokens.cache_read, cache_write: job.tokens.cache_write ?? 0, reasoning: job.tokens.reasoning ?? 0 } : null
     };
     const pullTicket = base.includes('!pr');
     const entry = byIssue.get(base) || {
@@ -331,6 +378,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       ...(decision ? { merge_decision: { reason: decision.reason, at: new Date(decision.at).toISOString() } } : {}),
       ...(closed.has(entry.key) ? { closed: true as const } : {}),
       runs: entry.runs.map(({ created: _created, infra_wait: _infraWait, ...run }) => run),
+      usage: issueUsage(entry.runs.filter((run) => run.status !== 'dry')),
       last: entry.last
     };
   }).filter((issue) => {
@@ -357,6 +405,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
     summary: Object.fromEntries(Object.keys(month).sort().map((repo) => [repo, { last_7_days: week[repo], last_30_days: month[repo],
       tiers: Object.fromEntries(Object.keys(tierMonth[repo] || {}).sort().map((tier) => [tier, { last_7_days: tierWeek[repo]?.[tier] || emptyTier(), last_30_days: tierMonth[repo][tier], tokens: tokensWeek[repo]?.[tier] || emptyTokens() }])) }])),
     issues,
+    expensive: expensiveIssues(issues),
     hidden,
     waiting_for_human: [...waiting.filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue)).map((entry) => waitingRow(config, { repository: entry.repository, issue: entry.issue, pr: entry.pr, since: new Date(entry.since).toISOString().slice(0, 10), reason: entry.reason, ...(entry.title ? { title: entry.title } : {}) })),
       ...[...jobs.stalled.values()].filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
