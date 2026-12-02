@@ -184,6 +184,7 @@ export class ForgejoForge implements Forge {
     this.login = String(user?.login || '').toLowerCase() || null;
     return this.login;
   }
+  async updateIssueBody(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { body }); }
   async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'closed' }); }
   async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'open' }); }
   dependencies(repository: string, number: number): Promise<Issue[]> { return this.call(repository, 'GET', '/issues/' + number + '/dependencies'); }

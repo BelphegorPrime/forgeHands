@@ -518,3 +518,10 @@ test('GitLab listTags rejects when a later page fails instead of returning the e
   assert.equal(sent.length, 2);
 });
 
+test('GitLab updateIssueBody PUTs the issue endpoint with only description and propagates a failure', async () => {
+  const { calls, call } = recorder();
+  await new GitlabForge(call).updateIssueBody(repo, 12, 'new text');
+  assert.deepEqual(calls, [['PUT', '/issues/12', { description: 'new text' }]]);
+  const refused = new GitlabForge(async () => { throw new Error('PUT /issues/12 -> HTTP 403'); });
+  await assert.rejects(refused.updateIssueBody(repo, 12, 'x'), /HTTP 403/);
+});

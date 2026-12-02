@@ -207,3 +207,20 @@ test('Forgejo listTags rejects when a later page fails instead of returning the 
   assert.equal(sent.length, 2);
 });
 
+test('Forgejo updateIssueBody PATCHes the issue endpoint with only the body and propagates a failure', async () => {
+  const calls = [];
+  const forge = createForge({ forge: 'forgejo' }, async (repository, method, path, body) => { calls.push([repository, method, path, body]); return { id: 9 }; });
+  await forge.updateIssueBody(repo, 12, 'new **body**');
+  assert.deepEqual(calls, [[repo, 'PATCH', '/issues/12', { body: 'new **body**' }]]);
+  const broken = createForge({ forge: 'forgejo' }, async () => { throw new Error('PATCH /issues/12 -> HTTP 500'); });
+  await assert.rejects(broken.updateIssueBody(repo, 12, 'x'), /HTTP 500/);
+});
+test('updateIssueBody is a write: the dry run logs it and sends nothing', async () => {
+  const config = loadConfig(env({ DRY_RUN: '1' }));
+  const sent = [];
+  const writes = [];
+  const forge = createForge(config, createTransport(config, async (url) => { sent.push(url); return { ok: true, status: 200, json: async () => ({}) }; }, { record: (...args) => writes.push(args) }));
+  await forge.updateIssueBody(repo, 12, 'new');
+  assert.equal(writes.length, 1);
+  assert.equal(sent.length, 0);
+});

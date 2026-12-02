@@ -301,6 +301,7 @@ export class GitlabForge implements Forge {
     }
   }
   async getIssue(repository: string, number: number): Promise<Issue> { return toIssue(await this.call(repository, 'GET', '/issues/' + number)); }
+  async updateIssueBody(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { description: body }); }
   async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'close' }); }
   async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'reopen' }); }
   dependencies(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'is_blocked_by'); }
