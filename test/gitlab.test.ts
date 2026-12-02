@@ -296,19 +296,26 @@ test('issues and their links: blocks and is_blocked_by, only issues of this proj
   const links = [
     { iid: 3, project_id: 7, state: 'opened', title: 'A', link_type: 'is_blocked_by' },
     { iid: 9, project_id: 99, state: 'opened', title: 'other project', link_type: 'is_blocked_by' },
+    { iid: 10, state: 'opened', title: 'missing project', link_type: 'is_blocked_by' },
     { iid: 5, project_id: 7, state: 'closed', title: 'B', link_type: 'blocks' },
     { iid: 6, project_id: 7, state: 'opened', title: 'C', link_type: 'relates_to' }
   ];
   const { calls, call } = recorder({ 'GET /issues/12/links': links, 'GET ': { id: 7 } });
   const gitlab = new GitlabForge(call);
-  assert.deepEqual((await gitlab.dependencies(repo, 12)).map((issue) => [issue.number, issue.state]), [[3, 'open']]);
-  assert.deepEqual((await gitlab.blocks(repo, 12)).map((issue) => [issue.number, issue.state]), [[5, 'closed']]);
+  const dependencies = await gitlab.dependencies('Group/Sub/Hello', 12);
+  assert.deepEqual(dependencies.map((issue) => [issue.number, issue.state]), [[3, 'open']]);
+  assert.equal(dependencies[0].dependencyRepository, 'group/sub/hello');
+  assert.equal(dependencies.some((issue) => issue.number === 9 || issue.number === 10), false);
+  const blocked = await gitlab.blocks('Group/Sub/Hello', 12);
+  assert.deepEqual(blocked.map((issue) => [issue.number, issue.state]), [[5, 'closed']]);
+  assert.equal(blocked[0].dependencyRepository, repo);
   assert.equal(calls.filter(([, path]) => path === '').length, 1, 'the project id is looked up once');
   for (const code of [402, 403, 404]) assert.deepEqual(await new GitlabForge(async () => { throw new Error('GET /issues/12/links -> HTTP ' + code); }).dependencies(repo, 12), []);
   await assert.rejects(new GitlabForge(async () => { throw new Error('GET /issues/12/links -> HTTP 500'); }).dependencies(repo, 12), /HTTP 500/);
   assert.deepEqual(await new GitlabForge(recorder({ 'GET /issues/12/links': [] }).call).blocks(repo, 12), []);
   const issue = await new GitlabForge(recorder({ 'GET /issues/12': { iid: 12, state: 'opened', title: 'T', labels: ['ai:ready'], web_url: 'w', user_notes_count: 2 } }).call).getIssue(repo, 12);
   assert.deepEqual([issue.number, issue.state, issue.comments, issue.labels[0].name], [12, 'open', 2, 'ai:ready']);
+  assert.equal(Object.hasOwn(issue, 'dependencyRepository'), false);
 });
 
 test('closing an issue and the notes of an issue or a merge request go to different resources', async () => {

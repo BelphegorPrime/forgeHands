@@ -308,7 +308,7 @@ export class GitlabForge implements Forge {
   blocks(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'blocks'); }
   // Issue links of the type `blocks` / `is_blocked_by` need GitLab Premium. Without it (or without the right to see them) GitLab answers
   // 403 or 404, or lists no such link: then there are no dependencies and nothing is held back. Links into other projects are left out,
-  // because a number here means an issue of this project.
+  // because a number here means an issue of this project. A link into another project is dropped, never relabelled as local, because GitLab's link payload gives a project id and an IID only and the project path is not guessed.
   async links(repository: string, number: number, type: 'blocks' | 'is_blocked_by'): Promise<Issue[]> {
     let links: Json;
     try { links = await this.call(repository, 'GET', '/issues/' + number + '/links'); }
@@ -319,7 +319,7 @@ export class GitlabForge implements Forge {
     const own = (Array.isArray(links) ? links : []).filter((link: Json) => link.link_type === type);
     if (!own.length) return [];
     const project = await this.projectId(repository);
-    return own.filter((link: Json) => link.project_id === project).map(toIssue);
+    return own.filter((link: Json) => link.project_id === project).map((link: Json) => ({ ...toIssue(link), dependencyRepository: repository.trim().toLowerCase() }));
   }
   async projectId(repository: string): Promise<number> {
     const known = this.projectIds.get(repository);
