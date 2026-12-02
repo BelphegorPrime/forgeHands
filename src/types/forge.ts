@@ -261,6 +261,8 @@ export interface Forge {
   deleteBranch?(repository: string, branch: string): Promise<void>;
   /** The file at a ref, or null when the ref has no such file. */
   readFile?(repository: string, path: string, ref: string): Promise<FileAt | null>;
+  /** Read-only, pinned to a full commit; null when missing, inaccessible or unsuitable. */
+  readKnowledgeFile?(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null>;
   /** Resolves to the id of the commit the write made (null when the forge did not name one). */
   writeFile?(repository: string, path: string, change: FileWrite): Promise<string | null>;
   /** Resolves to the id of the commit the deletion made (null when the forge did not name one). */
@@ -268,4 +270,4 @@ export interface Forge {
 }
 
 /** One call to the forge's API: the lowest layer, where DRY_RUN stops writes and API errors are counted. */
-export type Transport = (repository: string, method: string, path: string, body?: unknown) => Promise<Json>;
+export type Transport = (repository: string, method: string, path: string, body?: unknown, maxBytes?: number) => Promise<Json>;
