@@ -19,6 +19,20 @@ test('ignores fenced and quoted reports and rejects multiple standalone reports'
   assert.equal(parseScopeRequest('- ```\n  Needs files: a — reason\n  ```'), null);
 });
 
+test('keeps top-level fence contents from changing list state', () => {
+  assert.equal(parseScopeRequest('```\n- example\n    ```\nNeeds files: a — reason'), null);
+});
+test('closes ordered-list fences at the actual content column', () => {
+  for (const marker of ['10.', '123456.']) {
+    const indent = ' '.repeat(marker.length + 1);
+    assert.deepEqual(parseScopeRequest(`${marker} \`\`\`\n${indent}code\n${indent}\`\`\`\n\nNeeds files: a — reason`), {
+      paths: ['a'], reason: 'reason',
+    });
+  }
+});
+test('ignores report lines continuing a list item', () => {
+  assert.equal(parseScopeRequest('- example\n  Needs files: a — reason'), null);
+});
 test('enforces report length, path count and nonempty reason', () => {
   const prefix = 'Needs files: src/a.ts — ';
   assert.ok(parseScopeRequest(prefix + 'x'.repeat(2048 - prefix.length)));
@@ -44,6 +58,7 @@ test('extends a single section without disturbing CRLF or other content', () => 
   assert.equal(extendScopeFiles(body, paths), expected);
   assert.equal(extendScopeFiles(expected, paths), expected);
   assert.equal(extendScopeFiles('## Files\n- `a`\n```\nexample', ['b']), null);
+  assert.equal(extendScopeFiles('## Files\r\n- ```\r\n  example', ['b']), null);
   assert.equal(extendScopeFiles('## File list', ['a']), '## File list\n- `a`');
   assert.equal(extendScopeFiles('## Files\n- src/a.ts (new)\n', ['src/a.ts']), '## Files\n- src/a.ts (new)\n');
 });
