@@ -18,18 +18,19 @@ export function parseReviewEvidence(body: string): {
     }
     if (/^ {0,3}>/.test(quote)) {
       const quotedContent = quote.replace(/^ {0,3}> ?/, '');
-      if (blockquoteParagraph && /^(?:[-+*]|\d+[.)]\s|#{1,6}\s)/.test(quotedContent)) blockquoteParagraph = false;
-      else blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*]|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+      if (blockquoteParagraph && /^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s)/.test(quotedContent)) blockquoteParagraph = false;
+      else blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+      continue;
+    }
+    if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {
+      blockquoteParagraph = false;
+      fence = delimiter[1];
       continue;
     }
     if (blockquoteParagraph) {
       if (/^\s*$/.test(quote)) blockquoteParagraph = false;
-      else if (/^(?: {0,3}(?:[-+*]|\d+[.)]\s|#{1,6}\s))/.test(quote)) blockquoteParagraph = false;
+      else if (/^(?: {0,3}(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s))/.test(quote)) blockquoteParagraph = false;
       else continue;
-    }
-    if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {
-      fence = delimiter[1];
-      continue;
     }
 
     const field = /^(Ticket fault|Corrected ticket|Blocking finding):\s*(.+)$/.exec(quote);

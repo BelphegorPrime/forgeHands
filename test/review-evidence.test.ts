@@ -66,3 +66,13 @@ test('splits CR-only line endings', () => {
   assert.equal(evidence.findings[0]?.file, 'src/real.ts');
   assert.equal(evidence.findings[0]?.quote, 'Blocking finding: src/real.ts | real finding');
 });
+
+test('recognizes a fence interrupting a quoted paragraph', () => {
+  const body = '> Example\n```text\n\nBlocking finding: src/example.ts | fenced\n```\n\nBlocking finding: src/real.ts | Real';
+  assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+});
+
+test('keeps lazy continuations quoted after text resembling a bullet', () => {
+  const body = '> -Example\nBlocking finding: src/example.ts | quoted\n\nBlocking finding: src/real.ts | Real';
+  assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+});
