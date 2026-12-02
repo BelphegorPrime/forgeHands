@@ -49,6 +49,15 @@ test('ignores lazy blockquote continuations but parses fields after a blank sepa
   assert.deepEqual(evidence.findings.map(({ file }) => file), ['src/real.ts']);
 });
 
+test('keeps fenced blockquotes and quoted headings from swallowing real evidence', () => {
+  for (const body of [
+    '```text\n> Example\n```\nBlocking finding: src/real.ts | Real finding',
+    '> # Example\nBlocking finding: src/real.ts | Real finding',
+  ]) {
+    assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+  }
+});
+
 test('splits CR-only line endings', () => {
   const evidence = parseReviewEvidence('Ticket fault: real fault\rCorrected ticket: replacement\rBlocking finding: src/real.ts | real finding');
   assert.equal(evidence.ticketFault, 'real fault');

@@ -11,19 +11,21 @@ export function parseReviewEvidence(body: string): {
   let blockquoteParagraph = false;
 
   for (const quote of body.split(/\r\n|\n|\r/)) {
-    if (/^\s*$/.test(quote)) blockquoteParagraph = false;
-    if (/^ {0,3}>/.test(quote)) {
-      blockquoteParagraph = !/^ {0,3}>\s*$/.test(quote);
-      continue;
-    }
-    if (blockquoteParagraph) {
-      if (/^(?: {0,3}(?:[-+*]|\d+[.)])\s| {0,3}#{1,6}\s)/.test(quote)) blockquoteParagraph = false;
-      else continue;
-    }
     const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(quote);
     if (fence) {
       if (delimiter && delimiter[1]!.startsWith(fence) && /^[ \t]*$/.test(delimiter[2]!)) fence = undefined;
       continue;
+    }
+    if (/^ {0,3}>/.test(quote)) {
+      const quotedContent = quote.replace(/^ {0,3}> ?/, '');
+      if (blockquoteParagraph && /^(?:[-+*]|\d+[.)]\s|#{1,6}\s)/.test(quotedContent)) blockquoteParagraph = false;
+      else blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*]|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+      continue;
+    }
+    if (blockquoteParagraph) {
+      if (/^\s*$/.test(quote)) blockquoteParagraph = false;
+      else if (/^(?: {0,3}(?:[-+*]|\d+[.)]\s|#{1,6}\s))/.test(quote)) blockquoteParagraph = false;
+      else continue;
     }
     if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {
       fence = delimiter[1];
