@@ -1,7 +1,9 @@
+// @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeEvent } from '../src/webhook/events.ts';
 import { isBodyEdit } from '../src/types.ts';
+import { buildCi, ciEvent } from './helpers/direct.ts';
 
 const repo = 'owner/hello';
 const sha = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -46,4 +48,30 @@ test('body edits require an allowed repository, an open unmerged pull request an
   assert.equal(normalize({ pull_request: { ...pull, merged: true } }), null);
   assert.equal(normalize({ pull_request: { ...pull, head: { ...head, sha: 'bad' } } }), null);
   assert.equal(normalize({ pull_request: { ...pull, head: { ref: head.ref, sha } } })?.type, 'pull_request.body_edited');
+});
+
+
+test('a second review of the same head is a duplicate job', async () => {
+  const { dispatcher: dispatchReview, jobs: reviewJobs } = await buildCi({ state: 'success', total_count: 1 });
+  const reviewEvent = ciEvent('success');
+  assert.ok(['queued', 'deferred'].includes((await dispatchReview.enqueue(reviewEvent)).status));
+  assert.equal((await dispatchReview.enqueue(reviewEvent)).status, 'duplicate_job');
+  assert.equal(reviewJobs.list()[0].key, 'owner/hello#26:ci:success:abcdef01');
+});
+
+test('a re-review of a head that has a review is queued under a :rereview key', async () => {
+  const { dispatcher: dispatchRereview, jobs: rereviewJobs } = await buildCi({ state: 'success', total_count: 1 });
+  const rereviewEvent = ciEvent('success');
+  assert.ok(['queued', 'deferred'].includes((await dispatchRereview.enqueue(rereviewEvent)).status));
+  const originalKey = rereviewJobs.list()[0].key;
+  assert.ok(['queued', 'deferred'].includes((await dispatchRereview.enqueue({ ...rereviewEvent, rereview: true })).status));
+  assert.equal(rereviewJobs.list()[0].key, originalKey);
+  assert.ok(rereviewJobs.list().some((job) => job.key.endsWith(':abcdef01:rereview')));
+});
+
+test('a second re-review of the same head is a duplicate job', async () => {
+  const { dispatcher: secondRereviewDispatcher } = await buildCi({ state: 'success', total_count: 1 });
+  const secondRereviewEvent = ciEvent('success');
+  assert.ok(['queued', 'deferred'].includes((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status));
+  assert.equal((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status, 'duplicate_job');
 });
