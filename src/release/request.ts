@@ -40,7 +40,7 @@ function truncateInput(value: string): string {
 
 function requestText(request: ReleaseRequest): string {
   if (request.kind === 'bump') return `release ${request.bump}`;
-  return `version ${request.version.length <= 60 ? request.version : 'request'}`;
+  return 'version request';
 }
 
 function sameRequest(a: ReleaseRequest, b: ReleaseRequest): boolean {

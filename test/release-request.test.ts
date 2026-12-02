@@ -129,7 +129,7 @@ test('two different requests conflict', () => {
   assert.ok(!ok(result));
   assert.match(result.error, /requests conflict/);
   assert.match(result.error, /release minor/);
-  assert.match(result.error, /version 2\.0\.0/);
+  assert.match(result.error, /version request/);
 });
 
 test('same request twice counts as one', () => {
@@ -181,11 +181,12 @@ test('parser rejects version consisting only of stripped prefix', () => {
 });
 
 test('conflict errors do not echo unvalidated version input', () => {
-  const longVersion = `${'1'.repeat(90)}.0.0`;
-  const result = parseReleaseRequest('', `version: ${longVersion}\nbump: major`);
+  const first = `${'1'.repeat(90)}.0.0`;
+  const second = `${'2'.repeat(90)}.0.0`;
+  const result = parseReleaseRequest('', `version: ${first}\nversion: ${second}`);
   assert.ok(!ok(result));
   assert.match(result.error, /requests conflict/);
-  assert.doesNotMatch(result.error, /1{20}/);
+  assert.doesNotMatch(result.error, /1{20}|2{20}/);
   assert.ok(result.error.length <= 120);
 });
 
