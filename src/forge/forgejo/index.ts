@@ -5,6 +5,12 @@ import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
 import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
 import type { AgentApi, BranchRef, ChangedFile, Comment, CommitStatus, Compare, FileAt, FileDelete, FileWrite, Forge, ForgeKind, Issue, Label, ListPullsOptions, MergeOptions, PullRequest, Review, ReviewVerdict, Transport, UpdateBranchResult } from '../../types/forge.ts';
 
+function dependencyRepositoryOf(raw: Json): string | undefined {
+  if (raw === null || typeof raw !== 'object') return '';
+  if (!('repository' in raw)) return undefined;
+  const name = raw.repository?.full_name;
+  return typeof name === 'string' && name.trim() !== '' ? name.trim().toLowerCase() : '';
+}
 export interface ForgejoConfig { forgejo?: ForgejoAccess | null; timeoutMs: number; dryRun: Config['dryRun']; dryRunRepos: Config['dryRunRepos'] }
 
 // One call to the Forgejo API of a repository, as the Forgejo user whose token ForgeHands holds. Every Forgejo write of ForgeHands passes
@@ -187,7 +193,14 @@ export class ForgejoForge implements Forge {
   async updateIssueBody(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { body }); }
   async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'closed' }); }
   async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'open' }); }
-  dependencies(repository: string, number: number): Promise<Issue[]> { return this.call(repository, 'GET', '/issues/' + number + '/dependencies'); }
+  async dependencies(repository: string, number: number): Promise<Issue[]> {
+    const list = await this.call(repository, 'GET', '/issues/' + number + '/dependencies');
+    if (!Array.isArray(list)) throw new Error('GET /issues/' + number + '/dependencies did not answer with a list');
+    return list.map((raw: Json) => {
+      const dependencyRepository = dependencyRepositoryOf(raw);
+      return dependencyRepository === undefined ? { ...raw } : { ...raw, dependencyRepository };
+    });
+  }
   blocks(repository: string, number: number): Promise<Issue[]> { return this.call(repository, 'GET', '/issues/' + number + '/blocks'); }
   // Forgejo answers every issue for a label the repository does not have, so the answer is filtered here: open, no pull request, carrying the label.
   async issuesWithLabel(repository: string, label: string, limit: number): Promise<Issue[]> {

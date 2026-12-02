@@ -224,3 +224,41 @@ test('updateIssueBody is a write: the dry run logs it and sends nothing', async 
   assert.equal(writes.length, 1);
   assert.equal(sent.length, 0);
 });
+
+const depPayload = (number, repository) => ({ number, state: 'open', title: 't' + number, repository });
+const depRepo = (full_name) => ({ id: 1, name: 'x', owner: 'marcel', full_name });
+const depForge = (kind, answer) => createForge({ forge: kind }, async () => answer);
+
+test('foreign target keeps its repository', async () => {
+  const result = await depForge('forgejo', [depPayload(5, depRepo('Marcel/Other'))]).dependencies('marcel/a', 1);
+  assert.equal(result[0].dependencyRepository, 'marcel/other');
+  assert.equal(result[0].title, 't5');
+});
+
+test('same number in two repositories stays distinguishable', async () => {
+  const result = await depForge('forgejo', [depPayload(5, depRepo('marcel/a')), depPayload(5, depRepo('marcel/b'))]).dependencies('marcel/a', 1);
+  assert.equal(result.length, 2);
+  assert.notEqual(result[0].dependencyRepository, result[1].dependencyRepository);
+});
+
+test('no repository key is a local shape', async () => {
+  const result = await depForge('forgejo', [{ number: 5, state: 'open' }]).dependencies('marcel/a', 1);
+  assert.equal('dependencyRepository' in result[0], false);
+});
+
+test('unusable identity is the empty string', async () => {
+  const answer = [depPayload(1, null), depPayload(2, {}), depPayload(3, { full_name: 7 }), depPayload(4, { full_name: '  ' }), null];
+  const result = await depForge('forgejo', answer).dependencies('marcel/a', 1);
+  assert.deepEqual(result.map((issue) => issue.dependencyRepository), ['', '', '', '', '']);
+});
+
+test('non-list answer throws', async () => {
+  await assert.rejects(depForge('forgejo', {}).dependencies('marcel/a', 1), /did not answer with a list/);
+});
+
+test('gitea inherits', async () => {
+  const answer = [depPayload(5, depRepo('Marcel/Other')), { number: 6, state: 'open' }];
+  const gitea = await depForge('gitea', answer).dependencies('marcel/a', 1);
+  assert.deepEqual(gitea, await depForge('forgejo', answer).dependencies('marcel/a', 1));
+  assert.equal(gitea[0].dependencyRepository, 'marcel/other');
+});
