@@ -53,6 +53,7 @@ test('keeps fenced blockquotes and quoted headings from swallowing real evidence
   for (const body of [
     '```text\n> Example\n```\nBlocking finding: src/real.ts | Real finding',
     '> # Example\nBlocking finding: src/real.ts | Real finding',
+    '> Example from a previous review:\nBlocking finding: src/quoted.ts | quoted finding\n\nBlocking finding: src/real.ts | Real finding',
   ]) {
     assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
   }
