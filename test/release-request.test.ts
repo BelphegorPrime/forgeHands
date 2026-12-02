@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  parseReleaseRequest,
-  bumpFromWord,
-  stripLeadingV,
-} from '../src/release/request.ts';
+import { parseReleaseRequest } from '../src/release/request.ts';
 
 function ok(result: unknown): result is { ok: true } {
   return (result as { ok?: boolean }).ok === true;
@@ -168,24 +164,29 @@ test('title with incidental minor gives no title request', () => {
   assert.deepEqual(result.request, { kind: 'version', version: '1.2.3' });
 });
 
-test('bumpFromWord maps all bumps case-insensitively', () => {
-  assert.equal(bumpFromWord('patch'), 'patch');
-  assert.equal(bumpFromWord('PATCH'), 'patch');
-  assert.equal(bumpFromWord('minor'), 'minor');
-  assert.equal(bumpFromWord('MINOR'), 'minor');
-  assert.equal(bumpFromWord('major'), 'major');
-  assert.equal(bumpFromWord('MAJOR'), 'major');
-  assert.equal(bumpFromWord('rc'), 'rc');
-  assert.equal(bumpFromWord('RC'), 'rc');
-  assert.equal(bumpFromWord('final'), 'final');
-  assert.equal(bumpFromWord('FINAL'), 'final');
-  assert.equal(bumpFromWord('huge'), undefined);
-  assert.equal(bumpFromWord(''), undefined);
+test('parser rejects inherited bump names', () => {
+  for (const body of ['bump: constructor', 'bump: __proto__']) {
+    const result = parseReleaseRequest('', body);
+    assert.ok(!ok(result));
+    assert.match(result.error, /bump/);
+  }
+  const title = parseReleaseRequest('constructor', '');
+  assert.ok(!ok(title));
 });
 
-test('stripLeadingV removes leading v', () => {
-  assert.equal(stripLeadingV('v1.4.0'), '1.4.0');
-  assert.equal(stripLeadingV('1.4.0'), '1.4.0');
+test('parser rejects version consisting only of stripped prefix', () => {
+  const result = parseReleaseRequest('', 'version: v');
+  assert.ok(!ok(result));
+  assert.match(result.error, /version/);
+});
+
+test('conflict errors do not echo unvalidated version input', () => {
+  const longVersion = `${'1'.repeat(90)}.0.0`;
+  const result = parseReleaseRequest('', `version: ${longVersion}\nbump: major`);
+  assert.ok(!ok(result));
+  assert.match(result.error, /requests conflict/);
+  assert.doesNotMatch(result.error, /1{20}/);
+  assert.ok(result.error.length <= 120);
 });
 
 test('non-string title and body give ok false', () => {

@@ -13,19 +13,20 @@ type FieldError = { error: string };
 // \d+\.\d+\.\d+ optionally followed by - and characters from [0-9A-Za-z.-]
 const VERSION_TOKEN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-const BUMP_WORDS: Record<string, BumpKind> = {
-  patch: 'patch',
-  minor: 'minor',
-  major: 'major',
-  rc: 'rc',
-  final: 'final',
-};
+const BUMP_WORDS: readonly BumpKind[] = [
+  'patch',
+  'minor',
+  'major',
+  'rc',
+  'final',
+];
 
-export function bumpFromWord(word: string): BumpKind | undefined {
-  return BUMP_WORDS[word.toLowerCase()];
+function bumpFromWord(word: string): BumpKind | undefined {
+  const normalized = word.toLowerCase();
+  return BUMP_WORDS.find((bump) => bump === normalized);
 }
 
-export function stripLeadingV(value: string): string {
+function stripLeadingV(value: string): string {
   return value.startsWith('v') ? value.slice(1) : value;
 }
 
@@ -39,7 +40,7 @@ function truncateInput(value: string): string {
 
 function requestText(request: ReleaseRequest): string {
   if (request.kind === 'bump') return `release ${request.bump}`;
-  return `version ${request.version}`;
+  return `version ${request.version.length <= 60 ? request.version : 'request'}`;
 }
 
 function sameRequest(a: ReleaseRequest, b: ReleaseRequest): boolean {
@@ -119,17 +120,18 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
       return {
         error:
           `bump field: \`${truncateInput(fieldValue)}\` is not a valid bump; ` +
-          'write patch, minor, major, rc or final',
+          'write bump: patch, minor, major, rc or final',
       };
     }
     return { kind: 'bump', bump };
   }
 
-  if (fieldValue === '') {
+  const version = stripLeadingV(fieldValue);
+  if (version === '') {
     return { error: 'version field is empty; write version: 1.4.0' };
   }
 
-  return { kind: 'version', version: stripLeadingV(fieldValue) };
+  return { kind: 'version', version };
 }
 
 function scanBody(
