@@ -33,9 +33,9 @@ test('real Not met review without infrastructure failure still records a gap', a
   assert.equal(t.jobs.epicGaps.size, 1);
 });
 
-test('exhausted clone retry leaves expired re-review record to infrastructure handover', async () => {
-  const job = { label: 'epic_done', infra_kind: 'clone', status: 'failed', event: { repository: { full_name: 'owner/repo' }, issue: { number: 9 } } };
-  const t = make(job);
+test('exhausted infrastructure review does not duplicate handover, but older failures do not mask newer reviews', async () => {
+  const failed = { label: 'epic_done', infra_kind: 'provider', status: 'failed', created: 3, finished: 4, event: { repository: { full_name: 'owner/repo' }, issue: { number: 9 } } };
+  const t = make(failed);
   t.gaps.config.routes.set('epic_done', { kind: 'epic_done' });
   t.gaps.config.epicGapStallMinutes = 1;
   t.gaps.nextSweep = 0;
@@ -44,4 +44,14 @@ test('exhausted clone retry leaves expired re-review record to infrastructure ha
   assert.equal(await t.gaps.sweep(Date.now()), false);
   assert.equal(t.jobs.epicGaps.get('owner/repo#9'), record);
   assert.equal(t.calls.filter((call) => Array.isArray(call) && call[0] === 'hand').length, 0);
+  const newer = { ...failed, status: 'done', created: 5, finished: 6, infra_kind: undefined };
+  t.jobs.list = () => [failed, newer];
+  t.gaps.nextSweep = 0;
+  assert.equal(await t.gaps.sweep(Date.now()), true);
+  assert.equal(t.jobs.epicGaps.get('owner/repo#9').reason, 'the epic review did not decide');
+  const handover = t.calls.find((call) => Array.isArray(call) && call[0] === 'hand');
+  assert.equal(handover[0], 'hand');
+  assert.equal(handover[3], 'epic_gaps');
+  assert.equal(handover[4].reason, 'the epic review did not decide');
+  assert.match(handover[2], /the epic review started once more did not decide/);
 });
