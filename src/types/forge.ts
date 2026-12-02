@@ -225,6 +225,8 @@ export interface Forge {
   getIssue(repository: string, number: number): Promise<Issue>;
   listIssues?(repository: string, options: { state: 'open' | 'closed' | 'all'; limit: number; page: number }): Promise<Issue[]>;
   closeIssue(repository: string, number: number): Promise<void>;
+  /** Replaces the body (GitLab: description) of an issue; no other field is sent. */
+  updateIssueBody(repository: string, number: number, body: string): Promise<void>;
   /** Opens a closed issue again (REVERT_RETRIES). */
   reopenIssue(repository: string, number: number): Promise<void>;
   /** Issues `number` depends on. */
