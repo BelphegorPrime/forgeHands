@@ -16,6 +16,8 @@ test('rejects failures not clearly caused by infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Tests failed: timeout assertion' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'lint: runner variable is unused' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'FAIL checkout.spec.ts: timeout assertion' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'AssertionError: expected timeout to be 5000' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'ESLint found 1 problem: runner is not defined' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
 });
 
