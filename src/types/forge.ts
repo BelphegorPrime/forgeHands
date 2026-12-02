@@ -46,6 +46,12 @@ export interface Issue {
   closed_at?: string | null;
   /** Set when the "issue" is a pull request. */
   pull_request?: unknown;
+  /**
+   * Repository of a linked issue (dependencies only). Absent: a local shape that never carried an identity (the target is in the source
+   * repository). Non-empty: lower case `owner/repo` as the forge reported it (trimmed, lower-cased, not otherwise validated). Empty string:
+   * the forge sent an identity that is unusable (not an object, `full_name` missing or not a string, blank); it never reads as local.
+   */
+  dependencyRepository?: string;
 }
 
 export interface Comment { id?: number; html_url?: string; created_at: string; body: string; user?: { login?: string } }

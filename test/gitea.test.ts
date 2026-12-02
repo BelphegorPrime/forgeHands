@@ -154,7 +154,7 @@ test('the Gitea webhook: X-Gitea-Event and X-Gitea-Signature on /webhooks/gitea,
 
 test('the Gitea implementation makes the same API calls as Forgejo, with the merge body Gitea expects', async () => {
   const calls = [];
-  const forge = createForge({ forge: 'gitea' }, async (repository, method, path, body) => { calls.push([method, path, body]); return method === 'GET' && path === '/labels?limit=100' ? [] : { id: 5 }; });
+  const forge = createForge({ forge: 'gitea' }, async (repository, method, path, body) => { calls.push([method, path, body]); return method === 'GET' && (path === '/labels?limit=100' || path.endsWith('/dependencies')) ? [] : { id: 5 }; });
   assert.equal(forge.kind, 'gitea');
   assert.equal(forge.webhookPath, '/webhooks/gitea');
   await forge.getPull(repo, 4);
