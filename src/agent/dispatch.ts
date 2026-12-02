@@ -532,8 +532,8 @@ export class Dispatcher {
     if (!label) return { status: 'duplicate_job' };
     if (!this.config.routes.get(label)) throw new Error('no route for label ' + label);
     await this.humanTookOver(event);
-    // A CI outcome belongs to one commit: the same commit starts one run, whatever the outcome of each workflow.
-    const key = this.issueKey(event) + ':' + label + (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '');
+    // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
+    const key = this.issueKey(event) + ':' + label + (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') + (event.rereview ? ':rereview' : '');
     if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key)) return { status: 'duplicate_job' };
     const kind = this.config.routes.get(label)!.kind;
     if (this.config.epicLabels.has(label) && !event.pull_request && !event.ci && !event.plan_answer && !event.revert_retry && event.type.startsWith('issues.')) await this.endOriginalPull(event, label);
