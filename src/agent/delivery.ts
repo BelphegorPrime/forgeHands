@@ -298,6 +298,7 @@ export class DeliveryCheck {
   // for ever, green and unseen. Unless it moved on meanwhile, run it once more; after the second miss hand it to a human.
   async checkVerdict(job: Job): Promise<void> {
     const event = job.event;
+    if (job.infra_kind === 'clone' && job.status === 'queued') return;
     if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
