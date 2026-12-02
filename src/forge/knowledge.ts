@@ -16,7 +16,7 @@ export async function readCappedBody(response: Response, cap: number): Promise<U
   const body = response.body;
   if (!body) return new Uint8Array();
   if (Number(response.headers.get('content-length')) > cap) {
-    await body.cancel();
+    await body.cancel().catch(() => undefined);
     return null;
   }
 
@@ -29,7 +29,7 @@ export async function readCappedBody(response: Response, cap: number): Promise<U
       if (done) break;
       length += value.length;
       if (length > cap) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         return null;
       }
       chunks.push(value);

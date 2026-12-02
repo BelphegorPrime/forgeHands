@@ -51,6 +51,24 @@ test('capped body returns bytes within the cap and cancels overflow', async () =
   assert.deepEqual(await readCappedBody(new Response(null), 10), new Uint8Array());
 });
 
+for (const mode of ['declared length', 'streamed bytes']) {
+  test(`capped body returns null for ${mode} overflow even if cancellation rejects`, async () => {
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(2)); },
+      cancel() { throw new Error('cancel failed'); },
+    }), mode === 'declared length' ? { headers: { 'content-length': '2' } } : undefined);
+    assert.equal(await readCappedBody(response, 1), null);
+  });
+}
+
+test('capped body propagates stream read failures', async () => {
+  const failure = new Error('read failed');
+  const response = new Response(new ReadableStream({
+    pull(controller) { controller.error(failure); },
+  }));
+  await assert.rejects(readCappedBody(response, 1), (error) => error === failure);
+});
+
 test('base64 decoding is strict', () => {
   assert.deepEqual(decodeBase64('aG\r\nk=\n'), Uint8Array.of(104, 105));
   for (const invalid of ['@@@@', 'abc', 'ab=c', 'ab =']) assert.equal(decodeBase64(invalid), null);
