@@ -27,8 +27,8 @@ export function classifyCiStatuses(statuses: { context?: string; status?: string
   const failed = statuses.filter(item => ['failure', 'error'].includes(item.status ?? item.state ?? ''));
   if (failed.length === 0) return false;
   const infrastructure = ['timed out', 'timeout', 'exceeded the timeout', 'runner', 'lost connection', 'no runner', 'cancelled by the runner', 'internal error'];
-  const codeFailure = /\b(test|tests|testing|lint|linter|eslint|typecheck|type checking)\b/i;
-  return failed.every(item => item.description !== undefined && !codeFailure.test(item.description) && infrastructure.some(fragment => item.description!.toLowerCase().includes(fragment)));
+  const codeFailure = (description: string): boolean => /\b(?:lint|linter|eslint|typecheck|type checking)\s*:/i.test(description) || /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(description);
+  return failed.every(item => item.description !== undefined && !codeFailure(item.description) && infrastructure.some(fragment => item.description!.toLowerCase().includes(fragment)));
 }
 
 export function classifyProviderError(code: string | undefined): boolean {

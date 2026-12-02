@@ -6,6 +6,8 @@ import { classifyCiStatuses } from '../src/agent/infra-failure.ts';
 test('classifies timeout and runner failures as infrastructure', () => {
   assert.equal(classifyCiStatuses([{ context: 'ci/test', state: 'failure', description: 'Has been cancelled: job timed out after 60m' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'error', description: 'No runner available' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'No runner available for test job' }]), true);
   assert.equal(classifyCiStatuses([{ status: 'failure', description: 'No runner available' }]), true);
 });
 
@@ -13,6 +15,7 @@ test('rejects failures not clearly caused by infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: '3 tests failed' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Tests failed: timeout assertion' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'lint: runner variable is unused' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'FAIL checkout.spec.ts: timeout assertion' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
 });
 
