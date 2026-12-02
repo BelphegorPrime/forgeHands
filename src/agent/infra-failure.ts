@@ -27,7 +27,7 @@ export function classifyCiStatuses(statuses: { context?: string; status?: string
   const failed = statuses.filter(item => ['failure', 'error'].includes(item.status ?? item.state ?? ''));
   if (failed.length === 0) return false;
   const infrastructure = ['timed out', 'timeout', 'exceeded the timeout', 'runner', 'lost connection', 'no runner', 'cancelled by the runner', 'internal error'];
-  const codeFailure = (description: string): boolean => /\bAssertionError\b|\bassertion (?:failed|error)\b|^\s*not ok\b|\b(?:AssertionError\s*:|ESLint found \d+ problems?\b|(?:lint|linter|eslint|typecheck|type checking)\s*:)/i.test(description) || /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(description);
+  const codeFailure = (description: string): boolean => /\bTest Suites:\s*[1-9]\d*\s+failed\b|\bAssertionError\b|\bassertion (?:failed|error)\b|^\s*not ok\b|\b(?:AssertionError\s*:|ESLint found \d+ problems?\b|(?:lint|linter|eslint|typecheck|type checking)\s*:)/i.test(description) || /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(description);
   return failed.every(item => item.description !== undefined && !codeFailure(item.description) && infrastructure.some(fragment => item.description!.toLowerCase().includes(fragment)));
 }
 
