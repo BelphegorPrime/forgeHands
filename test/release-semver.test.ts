@@ -121,6 +121,20 @@ test('compareSemVer orders the full chain both ways', () => {
   }
 });
 
+test('compareSemVer orders large numeric prerelease identifiers exactly', () => {
+  const beyondSafeIntegerA = v(1, 0, 0, ['9007199254740992']);
+  const beyondSafeIntegerB = v(1, 0, 0, ['9007199254740993']);
+  const veryLongA = v(1, 0, 0, ['9'.repeat(400)]);
+  const veryLongB = v(1, 0, 0, ['9'.repeat(400) + '1']);
+
+  for (const [lower, higher] of [[beyondSafeIntegerA, beyondSafeIntegerB], [veryLongA, veryLongB]]) {
+    assert.equal(compareSemVer(lower, higher), -1);
+    assert.equal(compareSemVer(higher, lower), 1);
+    assert.ok(!Number.isNaN(compareSemVer(lower, higher)));
+    assert.ok(!Number.isNaN(compareSemVer(higher, lower)));
+  }
+});
+
 test('compareSemVer compares core numerically', () => {
   assert.ok(compareSemVer(v(1, 9, 0), v(1, 10, 0)) < 0);
   assert.ok(compareSemVer(v(1, 10, 0), v(1, 9, 0)) > 0);
@@ -173,6 +187,8 @@ test('splitTagPattern returns null for invalid patterns', () => {
 
 test('matchTag extracts version between literal prefix and suffix', () => {
   assert.deepEqual(matchTag('v1.2.3', 'v{version}'), v(1, 2, 3));
+  assert.deepEqual(matchTag('v1.2.3-lts', 'v{version}'), v(1, 2, 3, ['lts']));
+  assert.equal(matchTag('v1.2.3-extra', 'v{version}-lts'), null);
   assert.deepEqual(matchTag('1.2.3', '{version}'), v(1, 2, 3));
   assert.deepEqual(matchTag('release-1.0.0-rc.1', 'release-{version}'), v(1, 0, 0, ['rc', '1']));
   assert.deepEqual(matchTag('v1.2.3-lts', 'v{version}-lts'), v(1, 2, 3));
@@ -205,6 +221,12 @@ test('renderTag throws on invalid pattern', () => {
 test('latestVersion picks highest by compareSemVer ignoring unrelated tags', () => {
   const tags = ['latest', 'v1.2', 'x1.2.3', 'v1.2.3-lts', 'v1.2.3', 'v1.10.0', 'v1.9.0', 'v1.2.3-rc.9'];
   assert.deepEqual(latestVersion(tags, 'v{version}'), v(1, 10, 0));
+});
+
+test('latestVersion chooses largest numeric prerelease regardless of tag order', () => {
+  const smaller = 'v1.0.0-' + '9'.repeat(400);
+  const larger = 'v1.0.0-' + '9'.repeat(400) + '1';
+  assert.deepEqual(latestVersion([larger, smaller], 'v{version}'), v(1, 0, 0, ['9'.repeat(400) + '1']));
 });
 
 test('latestVersion ignores prerelease when a higher stable exists', () => {

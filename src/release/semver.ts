@@ -57,7 +57,10 @@ export function formatSemVer(version: SemVer): string {
 function compareIdentifiers(a: string, b: string): number {
   const aNum = ALL_DIGITS.test(a);
   const bNum = ALL_DIGITS.test(b);
-  if (aNum && bNum) return Number(a) - Number(b);
+  if (aNum && bNum) {
+    if (a.length !== b.length) return a.length - b.length;
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
   if (aNum) return -1;
   if (bNum) return 1;
   if (a < b) return -1;
