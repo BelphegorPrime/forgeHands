@@ -187,7 +187,6 @@ test('conflict errors do not echo unvalidated version input', () => {
   assert.ok(!ok(result));
   assert.match(result.error, /requests conflict/);
   assert.doesNotMatch(result.error, /1{20}|2{20}/);
-  assert.ok(result.error.length <= 120);
 });
 
 test('non-string title and body give ok false', () => {
@@ -198,4 +197,12 @@ test('non-string title and body give ok false', () => {
   const nonStringBody = parseReleaseRequest('title', null as unknown as string);
   assert.ok(!ok(nonStringBody));
   assert.match(nonStringBody.error, /body/);
+});
+
+test('version conflicts identify original body lines without echoing values', () => {
+  const result = parseReleaseRequest('', 'version: 1.4.0\n> version: ignored\nversion: 2.0.0');
+  assert.ok(!ok(result));
+  assert.match(result.error, /version request on line 1\b/);
+  assert.match(result.error, /version request on line 3\b/);
+  assert.doesNotMatch(result.error, /2\.0\.0|line 2\b/);
 });

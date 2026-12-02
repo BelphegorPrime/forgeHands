@@ -8,6 +8,7 @@ export type RequestResult =
   | { ok: true; request: ReleaseRequest; source: 'title' | 'body' }
   | { ok: false; error: string };
 
+type BodyRequest = { request: ReleaseRequest; line: number };
 type FieldError = { error: string };
 
 // \d+\.\d+\.\d+ optionally followed by - and characters from [0-9A-Za-z.-]
@@ -136,10 +137,10 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
 
 function scanBody(
   body: string,
-): { requests: ReleaseRequest[] } | { error: string } {
-  const requests: ReleaseRequest[] = [];
+): { requests: BodyRequest[] } | { error: string } {
+  const requests: BodyRequest[] = [];
   let inFence = false;
-  for (const rawLine of body.split('\n')) {
+  for (const [index, rawLine] of body.split('\n').entries()) {
     if (rawLine.startsWith('```')) {
       inFence = !inFence;
       continue;
@@ -149,7 +150,7 @@ function scanBody(
 
     const request = parseClearRequestLine(rawLine);
     if (request !== undefined) {
-      requests.push(request);
+      requests.push({ request, line: index + 1 });
       continue;
     }
 
@@ -158,7 +159,7 @@ function scanBody(
       return { error: field.error };
     }
     if (field !== undefined) {
-      requests.push(field);
+      requests.push({ request: field, line: index + 1 });
     }
   }
   return { requests };
@@ -200,10 +201,10 @@ export function parseReleaseRequest(
     };
   }
 
-  const unique: ReleaseRequest[] = [];
-  for (const request of requests) {
-    if (!unique.some((existing) => sameRequest(existing, request))) {
-      unique.push(request);
+  const unique: BodyRequest[] = [];
+  for (const entry of requests) {
+    if (!unique.some(({ request }) => sameRequest(request, entry.request))) {
+      unique.push(entry);
     }
   }
 
@@ -212,10 +213,10 @@ export function parseReleaseRequest(
       ok: false,
       error:
         'requests conflict: ' +
-        unique.map((request) => requestText(request)).join(', ') +
+        unique.map(({ request, line }) => `${requestText(request)} on line ${line}`).join(', ') +
         '; write one clear request such as `release minor` or `version: 1.4.0`',
     };
   }
 
-  return { ok: true, request: unique[0], source: 'body' };
+  return { ok: true, request: unique[0].request, source: 'body' };
 }
