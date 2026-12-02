@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classifyCiStatuses } from '../src/agent/infra-failure.ts';
+
+// Forgejo's commit status entries carry a description field, checked read-only against the real forge.
+test('classifies timeout and runner failures as infrastructure', () => {
+  assert.equal(classifyCiStatuses([{ context: 'ci/test', state: 'failure', description: 'Has been cancelled: job timed out after 60m' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'error', description: 'No runner available' }]), true);
+  assert.equal(classifyCiStatuses([{ status: 'failure', description: 'No runner available' }]), true);
+});
+
+test('rejects failures not clearly caused by infrastructure', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: '3 tests failed' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
+});
+
+test('ignores successful and pending statuses when at least one failure exists', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'success', description: 'Successful in 1m' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure' }]), false);
+  assert.equal(classifyCiStatuses([]), false);
+});
+
+test('matches descriptions case-insensitively', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'TIMED OUT' }]), true);
+});

@@ -60,7 +60,7 @@ export interface Comment { id?: number; html_url?: string; created_at: string; b
  * The combined status of a commit: `state` is success, pending, failure or error; `total_count` is how many checks report. `statuses` names
  * them when the forge says (Forgejo: `context` is the workflow and job, `status` the state of that check).
  */
-export interface CommitStatus { state: string; total_count: number; statuses?: { context?: string; status?: string; state?: string }[] }
+export interface CommitStatus { state: string; total_count: number; statuses?: { context?: string; status?: string; state?: string; description?: string }[] }
 
 export interface ChangedFile { filename: string; previous_filename?: string }
 
