@@ -31,8 +31,9 @@ export function countInfraFailure(kind: string): void {
 }
 
 export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now: number): Promise<boolean> {
-  const retries = job.infra_retry ?? 0;
+  const retries = (job.infra_retry ?? 0) + (job.clone_retries ?? 0);
   job.infra_retry = retries + 1;
+  delete job.clone_retries;
   const failures = job.infra_failures ??= {};
   failures[kind] = (failures[kind] ?? 0) + 1;
   job.infra_kind = kind;
