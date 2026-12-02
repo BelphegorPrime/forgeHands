@@ -35,3 +35,24 @@ test('ignores legacy prose, malformed rows, quotes, and fenced examples', () => 
   ].join('\n'));
   assert.deepEqual(evidence, { ticketFault: null, correctedTicket: null, findings: [] });
 });
+
+test('ignores lazy blockquote continuations but parses fields after a blank separator', () => {
+  const evidence = parseReviewEvidence([
+    '> Example from a previous review:',
+    'Ticket fault: quoted fault',
+    'Blocking finding: src/quoted.ts | quoted finding',
+    '',
+    'Ticket fault: real fault',
+    'Blocking finding: src/real.ts | real finding',
+  ].join('\n'));
+  assert.equal(evidence.ticketFault, 'real fault');
+  assert.deepEqual(evidence.findings.map(({ file }) => file), ['src/real.ts']);
+});
+
+test('splits CR-only line endings', () => {
+  const evidence = parseReviewEvidence('Ticket fault: real fault\rCorrected ticket: replacement\rBlocking finding: src/real.ts | real finding');
+  assert.equal(evidence.ticketFault, 'real fault');
+  assert.equal(evidence.correctedTicket, 'replacement');
+  assert.equal(evidence.findings[0]?.file, 'src/real.ts');
+  assert.equal(evidence.findings[0]?.quote, 'Blocking finding: src/real.ts | real finding');
+});
