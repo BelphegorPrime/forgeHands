@@ -67,6 +67,13 @@ export interface ForgejoAccess {
 }
 
 interface BaseConfig {
+  /** PRIORITY_LABELS: human- or control-API-added labels map to scheduling scores. */
+  priorityLabels: Map<string, number>;
+  /** PRIORITY_AGING_HOURS: interval for waiting-job priority aging. */
+  priorityAgingHours: number;
+  /** PRIORITY_INHERIT: whether dependencies inherit blocked-ticket priority. */
+  priorityInherit: boolean;
+
   /** FORGE: which forge ForgeHands talks to. */
   forge: ForgeKind;
   /** The webhook secret (FORGE_WEBHOOK_SECRET); the field keeps its first name. */
