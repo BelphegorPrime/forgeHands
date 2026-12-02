@@ -34,3 +34,26 @@ test('rejects more than 20 raw entries and protected literal path categories', (
     assert.equal(parseScopeRequest(`Needs files: ${path} — reason`), null, path);
   }
 });
+
+test('requires a valid closing fence and rejects raw control characters', () => {
+  assert.equal(parseScopeRequest('```text\n``` not a closing fence\nNeeds files: a — hidden'), null);
+  for (const path of ['\ta', 'a\t', 'a\u0085b']) {
+    assert.equal(parseScopeRequest(`Needs files: ${path} — reason`), null, JSON.stringify(path));
+  }
+});
+
+test('filters quoted and each fence style independently', () => {
+  for (const [open, close] of [['```', '```'], ['~~~', '~~~']] as const) {
+    assert.deepEqual(parseScopeRequest(`${open}\nNeeds files: hidden — no\n${close}\nNeeds files: visible — yes`), { paths: ['visible'], reason: 'yes' });
+  }
+  assert.deepEqual(parseScopeRequest('"Needs files: hidden — no"\nNeeds files: visible — yes'), { paths: ['visible'], reason: 'yes' });
+});
+
+test('checks exact report-length boundary and rejects empty list entries', () => {
+  const prefix = 'Needs files: a — ';
+  const exact = prefix + 'x'.repeat(2048 - prefix.length);
+  assert.equal(exact.length, 2048);
+  assert.deepEqual(parseScopeRequest(exact), { paths: ['a'], reason: 'x'.repeat(2048 - prefix.length) });
+  assert.equal(parseScopeRequest(exact + 'x'), null);
+  assert.equal(parseScopeRequest('Needs files: a,,b — reason'), null);
+});
