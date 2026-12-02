@@ -96,10 +96,13 @@ export class Scheduler {
   }
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so
-  // that what was started gets finished; then the lowest issue number; then the job that was queued first.
+  // that what was started gets finished; then the root request number (the oldest ticket of its `Part of #n` chain, so sub-issues of an old epic
+  // go before a newer standalone ticket); then the lowest own issue number; then the job that was queued first.
   before(a: Job, b: Job): boolean {
     const begun = (job: Job) => (job.event.pull_request || job.event.type === 'epic.done' ? 0 : 1);
     if (begun(a) !== begun(b)) return begun(a) < begun(b);
+    const root = (job: Job) => job.root ?? job.event.issue.number;
+    if (root(a) !== root(b)) return root(a) < root(b);
     if (a.event.issue.number !== b.event.issue.number) return a.event.issue.number < b.event.issue.number;
     return a.created < b.created;
   }
