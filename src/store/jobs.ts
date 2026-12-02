@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { CLONE_FAILURE_CLASSES } from '../types.ts';
-import type { CloneBreakerRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import type { CloneBreakerRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 // `waiting`: the issue depends on issues that are still open; it starts when the last one closes.
@@ -24,6 +24,8 @@ export class JobStore {
   holds = new Map<string, Hold>();
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
+  /** Infrastructure CI retry records, keyed by "repository@sha" and kept 30 days. */
+  infraRetries = new Map<string, InfraRetryRecord>();
   /** Epics the epic review found still open ("repo#n"), see EpicGapRecord and epic-gaps.ts. Kept until the epic is found closed. */
   epicGaps = new Map<string, EpicGapRecord>();
   /** Epics the epic sweep looked at while they are open ("repo#n"), see EpicSweepRecord and epic-sweep.ts. Dropped when the epic is found closed. */
@@ -303,5 +305,6 @@ const COLLECTIONS: Collection[] = [
   listOf<RevertRecord>('reverts', (s) => s.reverts, (s, l) => { s.reverts = l; }, (v) => isObject(v) && string(v.repository), (v) => v.at),
   listOf<RerunRecord>('reruns', (s) => s.reruns, (s, l) => { s.reruns = l; }, (v) => isObject(v) && string(v.repository), (v) => v.at),
   listOf<FindingRecord>('findings', (s) => s.findings, (s, l) => { s.findings = l; }, (v) => isObject(v) && string(v.reason), (v) => v.at),
-  mapOf<FiledFinding>('filed_findings', (s) => s.filedFindings, (v) => isObject(v) && number(v.issue), 'kept')
+  mapOf<FiledFinding>('filed_findings', (s) => s.filedFindings, (v) => isObject(v) && number(v.issue), 'kept'),
+  mapOf<InfraRetryRecord>('infra_retries', (s) => s.infraRetries, (v) => isObject(v) && string(v.repository) && string(v.sha) && number(v.retries) && typeof v.handed === 'boolean' && number(v.at), { age: (v) => v.at })
 ];
