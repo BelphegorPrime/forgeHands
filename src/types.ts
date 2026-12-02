@@ -428,6 +428,9 @@ export interface MergeRecord {
   pre_existing?: boolean;
 }
 
+/** Infrastructure CI retries, kept 30 days: one record per repository and commit. */
+export interface InfraRetryRecord { repository: string; sha: string; retries: number; handed: boolean; at: number }
+
 /** A rerun of the failed run of a red default branch that was green before the merge (RERUN_TIMEOUT_MINUTES), kept 30 days. Once per commit. */
 export interface RerunRecord {
   repository: string;

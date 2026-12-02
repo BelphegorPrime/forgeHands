@@ -78,7 +78,7 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
 test('the ledger file keeps its keys in a fixed order', async () => {
   const { saved } = await roundTrip(fullLedger());
   assert.deepEqual(Object.keys(saved), ['version', 'jobs', 'operator_tickets', 'labels', 'deleted_in_forge', 'gone_checks', 'meta', 'dedupe', 'holds', 'stuck',
-    'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings']);
+    'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings', 'infra_retries']);
 });
 
 test('a missing ledger file is an empty ledger, and a file without a job list is refused', async () => {
