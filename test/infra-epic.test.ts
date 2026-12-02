@@ -72,3 +72,16 @@ test('real Not met review without infrastructure failure still records a gap', a
   assert.equal(await t.gaps.review(job), 'handed');
   assert.equal(t.jobs.epicGaps.size, 1);
 });
+
+for (const infra_kind of ['clone', 'provider']) {
+  test(`sweep does not let an older exhausted ${infra_kind} retry mask a stalled re-review`, async () => {
+    const job = { label: 'epic_done', status: 'failed', infra_kind, created: 1, finished: 4 };
+    const t = make(job);
+    t.gaps.config.routes.set('epic_done', { kind: 'epic_done' });
+    t.gaps.config.epicGapStallMinutes = 1;
+    t.jobs.epicGaps.set('owner/repo#9', { repository: 'owner/repo', issue: 9, at: 5, rereview_at: 10_000, rereview: true, replans: 1 });
+    assert.equal(await t.gaps.sweep(120_000), true);
+    assert.equal(t.jobs.epicGaps.get('owner/repo#9').reason, 'the epic review did not decide');
+    assert.deepEqual(t.calls.map((call) => call[3]), ['epic_gaps']);
+  });
+}
