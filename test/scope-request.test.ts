@@ -16,6 +16,7 @@ test('ignores fenced and quoted reports and rejects multiple standalone reports'
   assert.equal(parseScopeRequest(`${examples}\n${report}`)?.reason, 'Update the checks');
   assert.equal(parseScopeRequest(`${report}\n${report}`), null);
   assert.equal(parseScopeRequest(`${report}\nNeeds files: invalid`), null);
+  assert.equal(parseScopeRequest('- ```\n  Needs files: a — reason\n  ```'), null);
 });
 
 test('enforces report length, path count and nonempty reason', () => {
@@ -42,6 +43,7 @@ test('extends a single section without disturbing CRLF or other content', () => 
   const paths = ['src/a.ts', '.forgejo/workflows/ci.yaml', '.forgejo/workflows/ci.yaml'];
   assert.equal(extendScopeFiles(body, paths), expected);
   assert.equal(extendScopeFiles(expected, paths), expected);
+  assert.equal(extendScopeFiles('## Files\n- `a`\n```\nexample', ['b']), null);
   assert.equal(extendScopeFiles('## File list', ['a']), '## File list\n- `a`');
   assert.equal(extendScopeFiles('## Files\n- src/a.ts (new)\n', ['src/a.ts']), '## Files\n- src/a.ts (new)\n');
 });

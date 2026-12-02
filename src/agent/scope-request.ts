@@ -7,7 +7,16 @@ function literalPath(path: string): boolean {
 
 function plainLines(lines: string[]): boolean[] {
   let fence: string | undefined;
-  return lines.map((line) => {
+  let listIndent: number | undefined;
+  return lines.map((original) => {
+    let line = original;
+    const item = /^( *)(?:[-+*]|\d+[.)])[ \t]+(.*)$/.exec(line);
+    if (item) {
+      listIndent = item[1].length;
+      line = `${' '.repeat(listIndent + 2)}${item[2]}`;
+    } else {
+      listIndent = undefined;
+    }
     if (fence) {
       const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
       if (close && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
@@ -51,6 +60,18 @@ export function extendScopeFiles(body: string, paths: readonly string[]): string
   }));
   const additions = [...new Set(paths)].filter((path) => !existing.has(path));
   if (!additions.length) return body;
+  let fence: string | undefined;
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i];
+    if (fence) {
+      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
+      if (close && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
+    } else {
+      const open = /^ {0,3}(`{3,})([^`]*$)|^ {0,3}(~{3,})/.exec(line);
+      fence = open?.[1] ?? open?.[3];
+    }
+  }
+  if (fence) return null;
   const last = 2 * (end - 1);
   const ending = parts[last + 1] ?? parts[2 * start + 1] ?? parts[1] ?? '\n';
   parts[last] += additions.map((path) => `${ending}- \`${path}\``).join('');
