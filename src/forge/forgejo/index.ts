@@ -173,6 +173,9 @@ export class ForgejoForge implements Forge {
   }
 
   getIssue(repository: string, number: number): Promise<Issue> { return this.call(repository, 'GET', '/issues/' + number); }
+  listIssues(repository: string, { state, limit, page }: Parameters<NonNullable<Forge['listIssues']>>[1]): Promise<Issue[]> {
+    return this.call(repository, 'GET', '/issues?state=' + state + '&type=issues&limit=' + limit + '&page=' + page);
+  }
   // The user of the token, read once. A failed read is not remembered, so the next check asks again.
   private login: string | null = null;
   async agentLogin(): Promise<string | null> {
@@ -220,10 +223,9 @@ export class ForgejoForge implements Forge {
       for (const entry of entries) names.push(String(entry?.name));
     }
   }
-  // Pages of 50 until a short page; ten pages at most, which is far more branches than a test repository keeps.
   async listBranches(repository: string): Promise<BranchRef[]> {
     const branches: BranchRef[] = [];
-    for (let page = 1; page <= 10; page++) {
+    for (let page = 1; ; page++) {
       const list: Json = await this.call(repository, 'GET', '/branches?limit=50&page=' + page);
       const entries = Array.isArray(list) ? list : [];
       for (const entry of entries) branches.push({ name: String(entry?.name || ''), sha: String(entry?.commit?.id || '') });

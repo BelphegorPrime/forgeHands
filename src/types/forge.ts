@@ -223,6 +223,7 @@ export interface Forge {
 
   // Issues
   getIssue(repository: string, number: number): Promise<Issue>;
+  listIssues?(repository: string, options: { state: 'open' | 'closed' | 'all'; limit: number; page: number }): Promise<Issue[]>;
   closeIssue(repository: string, number: number): Promise<void>;
   /** Opens a closed issue again (REVERT_RETRIES). */
   reopenIssue(repository: string, number: number): Promise<void>;
