@@ -408,6 +408,19 @@ export const isBodyEdit = (event: NormalizedEvent): event is BodyEditEvent => ev
 /** Tokens of an LLM conversation, summed over its usage ids (default, condenser) and every LLM call (OpenHands' token_usages). */
 export interface TokenTotals { prompt: number; completion: number; cache_read: number; cache_write: number; reasoning: number }
 
+export const REVIEW_VERDICTS = ['approved', 'changes_requested', 'blocked', 'no_verdict'] as const;
+export const ATTEMPT_ID_MAX = 128;
+export interface AttemptRecord {
+  schemaVersion: 1; jobKey: string; conversationId: string; repository: string;
+  issue: number | null; pullRequest: number | null;
+  route: string; profile: string; tier: string; workflowKind: string; workflowStage: string;
+  round: number; retry: number; queuedAt: number | null; startedAt: number; finishedAt: number | null;
+  terminalReason: string | null; infrastructureKind: string | null;
+  requestedModel: string | null; actualModel: string | null; actualProvider: string | null;
+  tokens: TokenTotals | null; costAmount: number | null; costCurrency: string | null;
+  reviewVerdict: typeof REVIEW_VERDICTS[number] | null;
+}
+
 // `dry`: a dry run judged and scheduled this job but started nothing. Not active, it never holds a slot or blocks an issue.
 // `deleted`: the ticket (or pull request) was deleted in the forge; its waiting and queued jobs end here, without a hand-over (see dropDeleted).
 export type JobStatus = 'waiting' | 'queued' | 'running' | 'done' | 'failed' | 'dry' | 'deleted';
