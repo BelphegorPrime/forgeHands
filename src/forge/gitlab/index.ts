@@ -319,6 +319,7 @@ export class GitlabForge implements Forge {
     const own = (Array.isArray(links) ? links : []).filter((link: Json) => link.link_type === type);
     if (!own.length) return [];
     const project = await this.projectId(repository);
+    if (!Number.isSafeInteger(project) || project <= 0) return [];
     return own.filter((link: Json) => link.project_id === project).map((link: Json) => ({ ...toIssue(link), dependencyRepository: repository.trim().toLowerCase() }));
   }
   async projectId(repository: string): Promise<number> {

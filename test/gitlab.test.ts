@@ -310,6 +310,14 @@ test('issues and their links: blocks and is_blocked_by, only issues of this proj
   assert.deepEqual(blocked.map((issue) => [issue.number, issue.state]), [[5, 'closed']]);
   assert.equal(blocked[0].dependencyRepository, repo);
   assert.equal(calls.filter(([, path]) => path === '').length, 1, 'the project id is looked up once');
+  const malformed = new GitlabForge(recorder({ 'GET /issues/12/links': [{ iid: 10, state: 'opened', link_type: 'is_blocked_by' }], 'GET ': {} }).call);
+  assert.deepEqual(await malformed.dependencies(repo, 12), []);
+  for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '7']) {
+    const invalid = new GitlabForge(recorder({ 'GET /issues/12/links': [{ iid: 10, project_id: id, state: 'opened', link_type: 'is_blocked_by' }], 'GET ': { id } }).call);
+    assert.deepEqual(await invalid.dependencies(repo, 12), []);
+  }
+  const stringIds = new GitlabForge(recorder({ 'GET /issues/12/links': [{ iid: 10, project_id: '7', state: 'opened', link_type: 'is_blocked_by' }], 'GET ': { id: 7 } }).call);
+  assert.deepEqual(await stringIds.dependencies(repo, 12), []);
   for (const code of [402, 403, 404]) assert.deepEqual(await new GitlabForge(async () => { throw new Error('GET /issues/12/links -> HTTP ' + code); }).dependencies(repo, 12), []);
   await assert.rejects(new GitlabForge(async () => { throw new Error('GET /issues/12/links -> HTTP 500'); }).dependencies(repo, 12), /HTTP 500/);
   assert.deepEqual(await new GitlabForge(recorder({ 'GET /issues/12/links': [] }).call).blocks(repo, 12), []);
