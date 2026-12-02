@@ -127,7 +127,10 @@ export class RunWatcher {
           Object.assign(job, { status: 'failed', result: 'error', finished: now });
           await this.host.jobs.persist(now);
           if (job.infra_retry === INFRA_RETRY_LIMIT + 1) {
-            await this.host.markForHuman(job.event, 'ForgeHands: the run could not finish because of an infrastructure failure (' + infra + ') and the retries are used up.', 'infrastructure');
+            const message = kind === 'ci_success' || kind === 'sensitive_review'
+              ? 'ForgeHands: the pull request could not be checked: infrastructure (' + infra + ') retries are used up.'
+              : 'ForgeHands: the run could not finish because of an infrastructure failure (' + infra + ') and the retries are used up.';
+            await this.host.markForHuman(job.event, message, 'infrastructure');
           }
         }
         return true;
