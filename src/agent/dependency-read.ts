@@ -38,7 +38,7 @@ export async function readDependencyBlockers(forge: Forge, allowedRepos: Readonl
       else if (element.state !== 'closed') result.push({ ref: key, reason: 'unknown' });
       continue;
     }
-    if (!lookups.has(key)) lookups.set(key, forge.getIssue(repo, n));
+    if (!lookups.has(key)) lookups.set(key, Promise.resolve().then(() => forge.getIssue(repo, n)));
     try {
       const target = await lookups.get(key)!;
       if (target.number !== n || (target.state !== 'open' && target.state !== 'closed')) result.push({ ref: key, reason: 'unknown' });

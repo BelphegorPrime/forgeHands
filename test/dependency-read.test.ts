@@ -58,6 +58,16 @@ test('duplicates are removed, order is deterministic', async () => {
   const [a, calls] = await run(entries); const [b] = await run([...entries].reverse()); assert.deepEqual(a, b); assert.equal(calls.length, 2);
 });
 test('an empty list is an empty result', async () => { const { forge } = fake([]); assert.deepEqual(await read(forge), []); });
+test('synchronous lookup failures are unknown and duplicate lookups run once', async () => {
+  let calls = 0;
+  const { forge } = fake([link(5, '', 'marcel/a'), link(5, '', 'marcel/a')], (() => {
+    calls++;
+    throw new Error('synchronous failure');
+  }) as (repo: string, number: number) => Promise<Issue>);
+  assert.deepEqual(await read(forge, new Set(['marcel/a'])), [{ ref: 'marcel/a#5', reason: 'unknown' }]);
+  assert.equal(calls, 1);
+});
+
 test('an error of the source list rejects instead of returning an empty list', async () => {
   const { forge } = fake([], undefined, new Error('HTTP 500')); await assert.rejects(read(forge), /HTTP 500/);
   const nonArray = { dependencies: async () => null } as unknown as Forge; await assert.rejects(read(nonArray), /dependency list is not an array/);
