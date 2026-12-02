@@ -228,3 +228,12 @@ test('a run of a pull request that closed meanwhile is stale, since Gitea\'s run
   assert.equal(await stale({ state: 'closed', merged: true, head: { sha: SHA } }), true);
   assert.equal(await stale({ state: 'open', head: { sha: 'f'.repeat(40) } }), true);
 });
+test('Gitea inherits updateIssueBody from Forgejo: PATCH on the issue endpoint with only the body', async () => {
+  const calls = [];
+  const forge = createForge({ forge: 'gitea' }, async (repository, method, path, body) => { calls.push([repository, method, path, body]); return { id: 5 }; });
+  await forge.updateIssueBody(repo, 7, 'text');
+  assert.deepEqual(calls, [[repo, 'PATCH', '/issues/7', { body: 'text' }]]);
+  assert.equal(Object.hasOwn(Object.getPrototypeOf(forge), 'updateIssueBody'), false, 'inherited, not redefined');
+  const broken = createForge({ forge: 'gitea' }, async () => { throw new Error('PATCH /issues/7 -> HTTP 403'); });
+  await assert.rejects(broken.updateIssueBody(repo, 7, 'x'), /HTTP 403/);
+});
