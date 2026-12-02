@@ -1,7 +1,7 @@
 openapi: 3.2.0
 info:
   title: ForgeHands
-  version: 1.0.0-rc.2
+  version: 1.0.0-rc.4
   description: Forge webhook intake, service health, and direct-mode monitoring for ForgeHands.
 servers:
   - url: /
@@ -14,68 +14,106 @@ paths:
       security:
         - forgejoSignature: []
       parameters:
-        - {name: X-Forgejo-Event, in: header, required: true, description: Forgejo event name., schema: {type: string}}
-        - $ref: '#/components/parameters/ForgejoDelivery'
-        - $ref: '#/components/parameters/GiteaDelivery'
-        - {name: X-Forgejo-Signature, in: header, required: true, schema: {$ref: '#/components/schemas/HexSignature'}}
+        - {
+            name: X-Forgejo-Event,
+            in: header,
+            required: true,
+            description: Forgejo event name.,
+            schema: { type: string },
+          }
+        - $ref: "#/components/parameters/ForgejoDelivery"
+        - $ref: "#/components/parameters/GiteaDelivery"
+        - {
+            name: X-Forgejo-Signature,
+            in: header,
+            required: true,
+            schema: { $ref: "#/components/schemas/HexSignature" },
+          }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/ForgejoPayload'}
+            schema: { $ref: "#/components/schemas/ForgejoPayload" }
       responses: &webhookResponses
-        '200':
+        "200":
           description: Delivery already processed.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/DuplicateDelivery'}
-        '202':
+              schema: { $ref: "#/components/schemas/DuplicateDelivery" }
+        "202":
           description: Event ignored, handled in direct mode (for example queued), dry-run, or forwarded.
           content:
             application/json:
               schema:
                 oneOf:
-                  - $ref: '#/components/schemas/IgnoredDelivery'
-                  - $ref: '#/components/schemas/AcceptedDelivery'
-        '400':
+                  - $ref: "#/components/schemas/IgnoredDelivery"
+                  - $ref: "#/components/schemas/AcceptedDelivery"
+        "400":
           description: The body could not be read or is not valid JSON.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {enum: [invalid_body, invalid_json]}}}
-        '401':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { enum: [invalid_body, invalid_json] } },
+                }
+        "401":
           description: The webhook signature or token is missing or invalid.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: invalid_signature}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '413':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: invalid_signature } },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
           description: The body exceeds the configured size limit.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: invalid_body}}}
-        '415':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: invalid_body } },
+                }
+        "415":
           description: Content-Type must be application/json.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: expected_json}}}
-        '500':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: expected_json } },
+                }
+        "500":
           description: Processing failed in direct mode.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: enqueue_failed}}}
-        '502':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: enqueue_failed } },
+                }
+        "502":
           description: OpenHands rejected the forwarded delivery or could not be reached.
           content:
             application/json:
               schema:
                 oneOf:
-                  - $ref: '#/components/schemas/UpstreamRejected'
-                  - {$ref: '#/components/schemas/Error', properties: {error: {const: upstream_unavailable}}}
-        '503':
+                  - $ref: "#/components/schemas/UpstreamRejected"
+                  - {
+                      $ref: "#/components/schemas/Error",
+                      properties: { error: { const: upstream_unavailable } },
+                    }
+        "503":
           description: Another request is processing this delivery.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: delivery_in_progress}}}
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: delivery_in_progress } },
+                }
   /webhooks/gitea:
     post:
       operationId: receiveGiteaWebhook
@@ -84,15 +122,26 @@ paths:
       security:
         - giteaSignature: []
       parameters:
-        - {name: X-Gitea-Event, in: header, required: true, description: Gitea event name., schema: {type: string}}
-        - $ref: '#/components/parameters/GiteaDelivery'
-        - $ref: '#/components/parameters/ForgejoDelivery'
-        - {name: X-Gitea-Signature, in: header, required: true, schema: {$ref: '#/components/schemas/HexSignature'}}
+        - {
+            name: X-Gitea-Event,
+            in: header,
+            required: true,
+            description: Gitea event name.,
+            schema: { type: string },
+          }
+        - $ref: "#/components/parameters/GiteaDelivery"
+        - $ref: "#/components/parameters/ForgejoDelivery"
+        - {
+            name: X-Gitea-Signature,
+            in: header,
+            required: true,
+            schema: { $ref: "#/components/schemas/HexSignature" },
+          }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/GiteaPayload'}
+            schema: { $ref: "#/components/schemas/GiteaPayload" }
       responses: *webhookResponses
   /webhooks/gitlab:
     post:
@@ -106,17 +155,48 @@ paths:
         - gitlabToken: []
         - gitlabSignature: []
       parameters:
-        - {name: X-Gitlab-Event, in: header, required: true, description: GitLab hook name., schema: {type: string}}
-        - {name: X-Gitlab-Token, in: header, description: Required for a plain secret token., schema: {type: string}}
-        - {name: Idempotency-Key, in: header, description: Stable delivery ID preferred for deduplication., schema: {$ref: '#/components/schemas/DeliveryId'}}
-        - {name: webhook-id, in: header, description: Required for signed deliveries and used as fallback delivery ID., schema: {type: string}}
-        - {name: webhook-timestamp, in: header, description: Required for signed deliveries; Unix timestamp in seconds., schema: {type: string, pattern: '^[0-9]{1,12}$'}}
-        - {name: webhook-signature, in: header, description: Required for signed deliveries., schema: {type: string}}
+        - {
+            name: X-Gitlab-Event,
+            in: header,
+            required: true,
+            description: GitLab hook name.,
+            schema: { type: string },
+          }
+        - {
+            name: X-Gitlab-Token,
+            in: header,
+            description: Required for a plain secret token.,
+            schema: { type: string },
+          }
+        - {
+            name: Idempotency-Key,
+            in: header,
+            description: Stable delivery ID preferred for deduplication.,
+            schema: { $ref: "#/components/schemas/DeliveryId" },
+          }
+        - {
+            name: webhook-id,
+            in: header,
+            description: Required for signed deliveries and used as fallback delivery ID.,
+            schema: { type: string },
+          }
+        - {
+            name: webhook-timestamp,
+            in: header,
+            description: Required for signed deliveries; Unix timestamp in seconds.,
+            schema: { type: string, pattern: "^[0-9]{1,12}$" },
+          }
+        - {
+            name: webhook-signature,
+            in: header,
+            description: Required for signed deliveries.,
+            schema: { type: string },
+          }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/GitlabPayload'}
+            schema: { $ref: "#/components/schemas/GitlabPayload" }
       responses: *webhookResponses
   /healthz:
     get:
@@ -124,7 +204,7 @@ paths:
       summary: Check service health
       security: []
       responses:
-        '200':
+        "200":
           description: The service is running.
           content:
             application/json:
@@ -132,18 +212,18 @@ paths:
                 type: object
                 required: [status]
                 properties:
-                  status: {const: ok}
+                  status: { const: ok }
   /openapi.yaml:
     get:
       operationId: getOpenapiDocument
       summary: Download the OpenAPI document
       security: []
       responses:
-        '200':
+        "200":
           description: This OpenAPI document as YAML.
           content:
             application/yaml:
-              schema: {type: string}
+              schema: { type: string }
   /status:
     get:
       operationId: getStatusPage
@@ -157,11 +237,11 @@ paths:
         - statusSession: []
         - {}
       parameters:
-        - $ref: '#/components/parameters/ShowAll'
+        - $ref: "#/components/parameters/ShowAll"
       responses:
-        '200': {$ref: '#/components/responses/StatusHtml'}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        "200": { $ref: "#/components/responses/StatusHtml" }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -169,17 +249,17 @@ paths:
       description: *statusAccess
       security: *statusSecurity
       parameters:
-        - $ref: '#/components/parameters/ShowAll'
+        - $ref: "#/components/parameters/ShowAll"
       responses:
-        '200':
+        "200":
           description: Legacy status snapshot.
           headers: &sessionHeader
-            Set-Cookie: {$ref: '#/components/headers/StatusSession'}
+            Set-Cookie: { $ref: "#/components/headers/StatusSession" }
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/StatusSnapshot'}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { $ref: "#/components/schemas/StatusSnapshot" }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /metrics:
     get:
       operationId: getMetrics
@@ -187,14 +267,14 @@ paths:
       description: *statusAccess
       security: *statusSecurity
       responses:
-        '200':
+        "200":
           description: Metrics in Prometheus text format, version 0.0.4.
           headers: *sessionHeader
           content:
             text/plain:
-              schema: {type: string}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/dashboard:
     get:
       operationId: getDashboardStatus
@@ -202,14 +282,14 @@ paths:
       description: *statusAccess
       security: *statusSecurity
       responses:
-        '200':
+        "200":
           description: Current dashboard snapshot.
           headers: *sessionHeader
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/DashboardStatus'}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { $ref: "#/components/schemas/DashboardStatus" }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /:
     get:
       operationId: getDashboardPage
@@ -217,9 +297,9 @@ paths:
       description: *statusAccess
       security: *statusSecurity
       responses:
-        '200': {$ref: '#/components/responses/StatusHtml'}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        "200": { $ref: "#/components/responses/StatusHtml" }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /assets/{file}:
     get:
       operationId: getDashboardAsset
@@ -230,21 +310,21 @@ paths:
         - name: file
           in: path
           required: true
-          schema: {type: string, pattern: '^[A-Za-z0-9_.-]+$'}
+          schema: { type: string, pattern: "^[A-Za-z0-9_.-]+$" }
       responses:
-        '200':
+        "200":
           description: Dashboard asset; media type depends on the file.
           headers: *sessionHeader
           content:
-            text/html: {schema: {type: string}}
-            text/css: {schema: {type: string}}
-            text/javascript: {schema: {type: string}}
-            image/svg+xml: {schema: {type: string}}
+            text/html: { schema: { type: string } }
+            text/css: { schema: { type: string } }
+            text/javascript: { schema: { type: string } }
+            image/svg+xml: { schema: { type: string } }
             font/woff2: {}
             image/png: {}
             application/octet-stream: {}
-        '401': {$ref: '#/components/responses/StatusUnauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /dashboard/ws:
     get:
       operationId: connectDashboardWebSocket
@@ -257,28 +337,56 @@ paths:
       x-websocket:
         serverMessage:
           contentType: application/json
-          schema: {$ref: '#/components/schemas/DashboardStatus'}
+          schema: { $ref: "#/components/schemas/DashboardStatus" }
       security: *statusSecurity
       parameters:
-        - {name: Connection, in: header, required: true, schema: {type: string}, example: Upgrade}
-        - {name: Upgrade, in: header, required: true, schema: {type: string}, example: websocket}
-        - {name: Sec-WebSocket-Key, in: header, required: true, description: Base64-encoded 16-byte nonce., schema: {type: string, contentEncoding: base64}}
-        - {name: Sec-WebSocket-Version, in: header, required: true, schema: {type: string, const: '13'}}
-        - {name: Origin, in: header, description: 'When present, its host must match the Host header.', schema: {type: string, format: uri}}
+        - {
+            name: Connection,
+            in: header,
+            required: true,
+            schema: { type: string },
+            example: Upgrade,
+          }
+        - {
+            name: Upgrade,
+            in: header,
+            required: true,
+            schema: { type: string },
+            example: websocket,
+          }
+        - {
+            name: Sec-WebSocket-Key,
+            in: header,
+            required: true,
+            description: Base64-encoded 16-byte nonce.,
+            schema: { type: string, contentEncoding: base64 },
+          }
+        - {
+            name: Sec-WebSocket-Version,
+            in: header,
+            required: true,
+            schema: { type: string, const: "13" },
+          }
+        - {
+            name: Origin,
+            in: header,
+            description: "When present, its host must match the Host header.",
+            schema: { type: string, format: uri },
+          }
       responses:
-        '101':
+        "101":
           description: Switching Protocols.
           headers:
-            Upgrade: {schema: {type: string, const: websocket}}
-            Connection: {schema: {type: string, const: Upgrade}}
-            Sec-WebSocket-Accept: {schema: {type: string}}
-        '400': {description: Invalid WebSocket handshake; no response body.}
-        '401':
+            Upgrade: { schema: { type: string, const: websocket } }
+            Connection: { schema: { type: string, const: Upgrade } }
+            Sec-WebSocket-Accept: { schema: { type: string } }
+        "400": { description: Invalid WebSocket handshake; no response body. }
+        "401":
           description: Status access denied; no response body.
           headers:
-            WWW-Authenticate: {$ref: '#/components/headers/BasicChallenge'}
-        '403': {description: WebSocket origin rejected; no response body.}
-        '404': {$ref: '#/components/responses/NotFound'}
+            WWW-Authenticate: { $ref: "#/components/headers/BasicChallenge" }
+        "403": { description: WebSocket origin rejected; no response body. }
+        "404": { $ref: "#/components/responses/NotFound" }
   /e2e/run:
     post:
       operationId: startE2eRun
@@ -290,7 +398,7 @@ paths:
         - statusBearer: []
         - statusBasic: []
       responses:
-        '202':
+        "202":
           description: The suite started.
           content:
             application/json:
@@ -298,20 +406,28 @@ paths:
                 type: object
                 required: [status, scenarios]
                 properties:
-                  status: {const: started}
-                  scenarios: {type: array, items: {type: string}}
-        '401':
+                  status: { const: started }
+                  scenarios: { type: array, items: { type: string } }
+        "401":
           description: Missing or invalid Authorization credentials.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: unauthorized}}}
-        '403':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: unauthorized } },
+                }
+        "403":
           description: No status token is configured.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Error', properties: {error: {const: status_token_required}}}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409':
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: status_token_required } },
+                }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
           description: The suite could not start in its current state.
           content:
             application/json:
@@ -319,7 +435,7 @@ paths:
                 type: object
                 required: [status]
                 properties:
-                  status: {enum: ['off', dry_run, unsupported, busy]}
+                  status: { enum: ["off", dry_run, unsupported, busy] }
 components:
   securitySchemes:
     statusBearer:
@@ -362,84 +478,92 @@ components:
       name: all
       in: query
       description: Set to `1` to include older closed tickets normally hidden from the status list.
-      schema: {type: string, const: '1'}
+      schema: { type: string, const: "1" }
     ForgejoDelivery:
       name: X-Forgejo-Delivery
       in: header
       description: Preferred delivery ID. If neither delivery header is supplied, the ID is derived from the event and body.
-      schema: {$ref: '#/components/schemas/DeliveryId'}
+      schema: { $ref: "#/components/schemas/DeliveryId" }
     GiteaDelivery:
       name: X-Gitea-Delivery
       in: header
       description: Delivery ID used when `X-Forgejo-Delivery` is absent.
-      schema: {$ref: '#/components/schemas/DeliveryId'}
+      schema: { $ref: "#/components/schemas/DeliveryId" }
   headers:
     BasicChallenge:
       description: HTTP Basic authentication challenge. On HTTP status pages it is omitted when status access is closed because there is no token.
-      schema: {type: string, const: 'Basic realm="ForgeHands", charset="UTF-8"'}
+      schema:
+        { type: string, const: 'Basic realm="ForgeHands", charset="UTF-8"' }
     StatusSession:
       description: >-
         Issued after bearer or basic authentication. The signed `forgehands_status` cookie uses `Path=/`,
         `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the first
         `X-Forwarded-Proto` value is `https`.
-      schema: {type: string}
+      schema: { type: string }
   responses:
     NotFound:
       description: No matching route or resource is available.
       content:
         application/json:
-          schema: {$ref: '#/components/schemas/Error', properties: {error: {const: not_found}}}
+          schema:
+            {
+              $ref: "#/components/schemas/Error",
+              properties: { error: { const: not_found } },
+            }
     StatusUnauthorized:
       description: Invalid or missing credentials, or status access is closed because no token is configured.
       headers:
-        WWW-Authenticate: {$ref: '#/components/headers/BasicChallenge'}
+        WWW-Authenticate: { $ref: "#/components/headers/BasicChallenge" }
       content:
         application/json:
           schema:
             oneOf:
-              - {$ref: '#/components/schemas/Error', properties: {error: {const: unauthorized}}}
-              - $ref: '#/components/schemas/StatusClosed'
+              - {
+                  $ref: "#/components/schemas/Error",
+                  properties: { error: { const: unauthorized } },
+                }
+              - $ref: "#/components/schemas/StatusClosed"
     StatusHtml:
       description: HTML status or dashboard page.
       headers: *sessionHeader
       content:
         text/html:
-          schema: {type: string}
+          schema: { type: string }
   schemas:
     Error:
       type: object
       required: [error]
       properties:
-        error: {type: string}
+        error: { type: string }
     StatusClosed:
-      $ref: '#/components/schemas/Error'
+      $ref: "#/components/schemas/Error"
       required: [message]
       properties:
-        error: {const: status_closed}
-        message: {type: string}
+        error: { const: status_closed }
+        message: { type: string }
     UpstreamRejected:
-      $ref: '#/components/schemas/Error'
+      $ref: "#/components/schemas/Error"
       required: [status_code]
       properties:
-        error: {const: upstream_rejected}
-        status_code: {type: integer}
+        error: { const: upstream_rejected }
+        status_code: { type: integer }
     DeliveryId:
       type: string
-      pattern: '^[a-zA-Z0-9_-]{1,160}$'
+      pattern: "^[a-zA-Z0-9_-]{1,160}$"
     HexSignature:
       type: string
-      pattern: '^[a-fA-F0-9]{64}$'
+      pattern: "^[a-fA-F0-9]{64}$"
     DuplicateDelivery:
       type: object
       required: [status, delivery_id]
       properties:
-        status: {const: duplicate}
-        delivery_id: {$ref: '#/components/schemas/DeliveryId'}
+        status: { const: duplicate }
+        delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     IgnoredDelivery:
       type: object
       required: [status]
       properties:
-        status: {const: ignored}
+        status: { const: ignored }
       additionalProperties: false
     AcceptedDelivery:
       type: object
@@ -449,44 +573,61 @@ components:
           type: string
           description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
           examples: [queued, dry_run, forwarded]
-        delivery_id: {$ref: '#/components/schemas/DeliveryId'}
+        delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     StatusSnapshot:
       type: object
-      required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, hidden, waiting_for_human, workspace, e2e, factory]
+      required:
+        [
+          generated,
+          limits,
+          clone_breaker,
+          notify,
+          dry_run,
+          summary,
+          issues,
+          hidden,
+          waiting_for_human,
+          workspace,
+          e2e,
+          factory,
+        ]
       properties:
-        generated: &statusGenerated {type: string}
+        generated: &statusGenerated { type: string }
         limits: &statusLimits
           type: object
           required: [running, max_concurrent, max_rounds, max_runs_per_hour]
           properties:
-            running: {type: number}
-            max_concurrent: {type: number}
-            max_rounds: {type: number}
-            max_runs_per_hour: {type: number}
-        clone_breaker: &statusBreaker {$ref: '#/components/schemas/CloneBreakerStatus'}
+            running: { type: number }
+            max_concurrent: { type: number }
+            max_rounds: { type: number }
+            max_runs_per_hour: { type: number }
+        clone_breaker:
+          &statusBreaker { $ref: "#/components/schemas/CloneBreakerStatus" }
         notify: &statusNotify
           type: object
           required: [channels, immediate, digest]
           properties:
-            channels: {type: array, items: {type: string}}
-            immediate: {type: array, items: {type: string}}
-            digest: {type: [string, 'null']}
+            channels: { type: array, items: { type: string } }
+            immediate: { type: array, items: { type: string } }
+            digest: { type: [string, "null"] }
         dry_run:
-          type: [object, 'null']
+          type: [object, "null"]
           required: [repositories, would_write]
           properties:
             repositories: &dryRepositories
               oneOf:
-                - {type: array, items: {type: string}}
-                - {const: all}
-            would_write: {type: array, items: {$ref: '#/components/schemas/DryWrite'}}
+                - { type: array, items: { type: string } }
+                - { const: all }
+            would_write:
+              { type: array, items: { $ref: "#/components/schemas/DryWrite" } }
         summary:
           type: object
           additionalProperties:
             type: object
             required: [last_7_days, last_30_days, tiers]
             properties:
-              last_7_days: &summaryWindow {$ref: '#/components/schemas/Summary'}
+              last_7_days:
+                &summaryWindow { $ref: "#/components/schemas/Summary" }
               last_30_days: *summaryWindow
               tiers:
                 type: object
@@ -494,49 +635,63 @@ components:
                   type: object
                   required: [last_7_days, last_30_days, tokens]
                   properties:
-                    last_7_days: &tierWindow {$ref: '#/components/schemas/TierStats'}
+                    last_7_days:
+                      &tierWindow { $ref: "#/components/schemas/TierStats" }
                     last_30_days: *tierWindow
-                    tokens: {$ref: '#/components/schemas/TierTokens'}
-        issues: {type: array, items: {$ref: '#/components/schemas/StatusIssue'}}
-        hidden: {type: number}
+                    tokens: { $ref: "#/components/schemas/TierTokens" }
+        issues:
+          { type: array, items: { $ref: "#/components/schemas/StatusIssue" } }
+        hidden: { type: number }
         waiting_for_human:
           type: array
           items:
-            $ref: '#/components/schemas/WaitingForHuman'
+            $ref: "#/components/schemas/WaitingForHuman"
             properties:
-              title: {type: string}
+              title: { type: string }
         workspace:
           oneOf:
-            - {$ref: '#/components/schemas/WorkspaceState'}
-            - {type: 'null'}
+            - { $ref: "#/components/schemas/WorkspaceState" }
+            - { type: "null" }
         idle:
           type: object
           required: [since, reasons, quota_tiers, cycles]
           properties:
-            since: {type: string}
-            reasons: {$ref: '#/components/schemas/IdleCounts'}
-            quota_tiers: {type: array, items: {type: string}}
-            cycles: {type: array, items: {type: string}}
+            since: { type: string }
+            reasons: { $ref: "#/components/schemas/IdleCounts" }
+            quota_tiers: { type: array, items: { type: string } }
+            cycles: { type: array, items: { type: string } }
         e2e: &statusE2e
           oneOf:
-            - {$ref: '#/components/schemas/E2eStatus'}
-            - {type: 'null'}
-        factory: &statusFactory {$ref: '#/components/schemas/FactoryStatus'}
+            - { $ref: "#/components/schemas/E2eStatus" }
+            - { type: "null" }
+        factory: &statusFactory { $ref: "#/components/schemas/FactoryStatus" }
     DashboardStatus:
       type: object
       description: Fields consumed by the dashboard from the HTTP response and WebSocket messages. The server may also send StatusSnapshot fields.
-      required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, waiting_for_human, factory, e2e]
+      required:
+        [
+          generated,
+          limits,
+          clone_breaker,
+          notify,
+          dry_run,
+          summary,
+          issues,
+          waiting_for_human,
+          factory,
+          e2e,
+        ]
       properties:
         generated: *statusGenerated
         limits: *statusLimits
         clone_breaker: *statusBreaker
         notify: *statusNotify
         dry_run:
-          type: [object, 'null']
+          type: [object, "null"]
           required: [repositories, would_write]
           properties:
             repositories: *dryRepositories
-            would_write: {type: array, items: {}}
+            would_write: { type: array, items: {} }
         summary:
           type: object
           additionalProperties:
@@ -553,195 +708,251 @@ components:
                   properties:
                     last_7_days: *tierWindow
                     last_30_days: *tierWindow
-        issues: {type: array, items: {$ref: '#/components/schemas/Issue'}}
-        waiting_for_human: {type: array, items: {$ref: '#/components/schemas/WaitingForHuman'}}
+        issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        waiting_for_human:
+          {
+            type: array,
+            items: { $ref: "#/components/schemas/WaitingForHuman" },
+          }
         factory: *statusFactory
         e2e: *statusE2e
     Summary:
       type: object
-      required: [merged, merged_without_human, blocked, split, merge_seconds, rounds_per_merged, review_retries, error_retries, infra_failures, infra_by_kind, cost, revert_rate]
+      required:
+        [
+          merged,
+          merged_without_human,
+          blocked,
+          split,
+          merge_seconds,
+          rounds_per_merged,
+          review_retries,
+          error_retries,
+          infra_failures,
+          infra_by_kind,
+          cost,
+          revert_rate,
+        ]
       properties:
-        merged: {type: number}
-        merged_without_human: {type: number}
-        blocked: {type: number}
-        split: {type: number}
+        merged: { type: number }
+        merged_without_human: { type: number }
+        blocked: { type: number }
+        split: { type: number }
         merge_seconds:
           type: object
           required: [median, p90]
           properties:
-            median: {type: [number, 'null']}
-            p90: {type: [number, 'null']}
-        rounds_per_merged: {type: [number, 'null']}
-        review_retries: {type: number}
-        error_retries: {type: number}
-        infra_failures: {type: number}
-        infra_by_kind: {type: object, additionalProperties: {type: number}}
-        cost: {type: number}
-        revert_rate: {$ref: '#/components/schemas/RevertRate'}
+            median: { type: [number, "null"] }
+            p90: { type: [number, "null"] }
+        rounds_per_merged: { type: [number, "null"] }
+        review_retries: { type: number }
+        error_retries: { type: number }
+        infra_failures: { type: number }
+        infra_by_kind: { type: object, additionalProperties: { type: number } }
+        cost: { type: number }
+        revert_rate: { $ref: "#/components/schemas/RevertRate" }
     RevertRate:
       type: object
       required: [merges, reverted, needed_human, ratio]
       properties:
-        merges: {type: number}
-        reverted: {type: number}
-        needed_human: {type: number}
-        ratio: {type: [number, 'null']}
+        merges: { type: number }
+        reverted: { type: number }
+        needed_human: { type: number }
+        ratio: { type: [number, "null"] }
     TierStats:
       type: object
-      required: [started, finished, failed, split, fell_back, escalated, worker_runs_finished, worker_runs_merged, merged_share]
+      required:
+        [
+          started,
+          finished,
+          failed,
+          split,
+          fell_back,
+          escalated,
+          worker_runs_finished,
+          worker_runs_merged,
+          merged_share,
+        ]
       properties:
-        started: {type: number}
-        finished: {type: number}
-        failed: {type: object, additionalProperties: {type: number}}
-        split: {type: number}
-        fell_back: {type: number}
-        escalated: {type: number}
-        worker_runs_finished: {type: number}
-        worker_runs_merged: {type: number}
-        merged_share: {type: [number, 'null']}
+        started: { type: number }
+        finished: { type: number }
+        failed: { type: object, additionalProperties: { type: number } }
+        split: { type: number }
+        fell_back: { type: number }
+        escalated: { type: number }
+        worker_runs_finished: { type: number }
+        worker_runs_merged: { type: number }
+        merged_share: { type: [number, "null"] }
     TierTokens:
       type: object
       required: [prompt, completion, cache_read]
       properties:
-        prompt: {type: number}
-        completion: {type: number}
-        cache_read: {type: number}
+        prompt: { type: number }
+        completion: { type: number }
+        cache_read: { type: number }
     CloneBreakerStatus:
       type: object
       required: [state, since, retry_at, trial_until]
       properties:
-        state: {type: string, enum: [closed, open, half_open]}
-        since: {type: [string, 'null']}
-        retry_at: {type: [string, 'null']}
-        trial_until: {type: [string, 'null']}
+        state: { type: string, enum: [closed, open, half_open] }
+        since: { type: [string, "null"] }
+        retry_at: { type: [string, "null"] }
+        trial_until: { type: [string, "null"] }
     Run:
       type: object
       required: [label, kind, status, conversation, pr, started, finished, cost]
       properties:
-        label: {type: string}
-        kind: {type: string}
-        status: {type: string}
-        result: {type: string}
-        conversation: {type: [string, 'null']}
-        pr: {type: [number, 'null']}
-        started: {type: [string, 'null']}
-        finished: {type: [string, 'null']}
-        cost: {type: [number, 'null']}
+        label: { type: string }
+        kind: { type: string }
+        status: { type: string }
+        result: { type: string }
+        conversation: { type: [string, "null"] }
+        pr: { type: [number, "null"] }
+        started: { type: [string, "null"] }
+        finished: { type: [string, "null"] }
+        cost: { type: [number, "null"] }
     StatusRun:
-      $ref: '#/components/schemas/Run'
+      $ref: "#/components/schemas/Run"
       type: object
       properties:
-        conversation: {type: 'null'}
-        retry_at: {type: number}
-        waiting_for: {type: array, items: {type: number}}
-        waiting_for_files: {type: array, items: {type: number}}
-        waiting_for_run: {const: true}
-        escalated: {type: string}
-        fell_back: {type: string}
-        delivered_on: {type: number}
-        resumes: {type: number}
-        escalated_after: {type: string}
+        conversation: { type: "null" }
+        retry_at: { type: number }
+        waiting_for: { type: array, items: { type: number } }
+        waiting_for_files: { type: array, items: { type: number } }
+        waiting_for_run: { const: true }
+        escalated: { type: string }
+        fell_back: { type: string }
+        delivered_on: { type: number }
+        resumes: { type: number }
+        escalated_after: { type: string }
     Issue:
       type: object
       required: [issue, issue_url, title, pr, pr_url, rounds, state, runs]
       properties:
-        issue: {type: string}
-        issue_url: {type: [string, 'null']}
-        title: {type: string}
-        pr: {type: [number, 'null']}
-        pr_url: {type: [string, 'null']}
-        rounds: {type: number}
-        state: {type: string}
-        state_links: {type: object, additionalProperties: {type: string}}
-        blocked_by_stuck: {type: array, items: {type: number}}
-        blocked_by_epic_gaps: {type: array, items: {type: number}}
+        issue: { type: string }
+        issue_url: { type: [string, "null"] }
+        title: { type: string }
+        pr: { type: [number, "null"] }
+        pr_url: { type: [string, "null"] }
+        rounds: { type: number }
+        state: { type: string }
+        state_links: { type: object, additionalProperties: { type: string } }
+        blocked_by_stuck: { type: array, items: { type: number } }
+        blocked_by_epic_gaps: { type: array, items: { type: number } }
         merge_decision:
           type: object
           required: [reason, at]
           properties:
-            reason: {type: string}
-            at: {type: string}
-        closed: {const: true}
-        runs: {type: array, items: {$ref: '#/components/schemas/Run'}}
+            reason: { type: string }
+            at: { type: string }
+        closed: { const: true }
+        runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
     StatusIssue:
-      $ref: '#/components/schemas/Issue'
+      $ref: "#/components/schemas/Issue"
       type: object
       required: [state_links, blocked_by_stuck, blocked_by_epic_gaps]
       properties:
-        runs: {type: array, items: {$ref: '#/components/schemas/StatusRun'}}
+        runs: { type: array, items: { $ref: "#/components/schemas/StatusRun" } }
     WaitingForHuman:
       type: object
-      required: [repository, issue, issue_url, pr, pr_url, since, reason, reason_links]
+      required:
+        [repository, issue, issue_url, pr, pr_url, since, reason, reason_links]
       properties:
-        repository: {type: string}
-        issue: {type: number}
-        issue_url: {type: [string, 'null']}
-        pr: {type: [number, 'null']}
-        pr_url: {type: [string, 'null']}
-        since: {type: string}
-        reason: {type: string}
-        reason_links: {type: object, additionalProperties: {type: string}}
+        repository: { type: string }
+        issue: { type: number }
+        issue_url: { type: [string, "null"] }
+        pr: { type: [number, "null"] }
+        pr_url: { type: [string, "null"] }
+        since: { type: string }
+        reason: { type: string }
+        reason_links: { type: object, additionalProperties: { type: string } }
     WorkspaceState:
       type: object
       required: [dry, last_pass, cleaned_last_pass, used_percent, free_gb, hold]
       properties:
-        dry: {type: boolean}
-        last_pass: {type: [string, 'null']}
-        cleaned_last_pass: {type: number}
-        used_percent: {type: [number, 'null']}
-        free_gb: {type: [number, 'null']}
-        hold: {type: [string, 'null']}
+        dry: { type: boolean }
+        last_pass: { type: [string, "null"] }
+        cleaned_last_pass: { type: number }
+        used_percent: { type: [number, "null"] }
+        free_gb: { type: [number, "null"] }
+        hold: { type: [string, "null"] }
     IdleCounts:
       type: object
-      required: [dependencies, files, quota, disk, hourly, concurrency, clone_breaker, could_start, cycle, stuck]
+      required:
+        [
+          dependencies,
+          files,
+          quota,
+          disk,
+          hourly,
+          concurrency,
+          clone_breaker,
+          could_start,
+          cycle,
+          stuck,
+        ]
       properties:
-        dependencies: {type: number}
-        files: {type: number}
-        quota: {type: number}
-        disk: {type: number}
-        hourly: {type: number}
-        concurrency: {type: number}
-        clone_breaker: {type: number}
-        could_start: {type: number}
-        cycle: {type: number}
-        stuck: {type: number}
+        dependencies: { type: number }
+        files: { type: number }
+        quota: { type: number }
+        disk: { type: number }
+        hourly: { type: number }
+        concurrency: { type: number }
+        clone_breaker: { type: number }
+        could_start: { type: number }
+        cycle: { type: number }
+        stuck: { type: number }
     DryWrite:
       type: object
       required: [at, target, method, path, body]
       properties:
-        at: {type: string}
-        target: {type: string}
-        method: {type: string}
-        path: {type: string}
-        body: {type: [string, 'null']}
+        at: { type: string }
+        target: { type: string }
+        method: { type: string }
+        path: { type: string }
+        body: { type: [string, "null"] }
     FactoryStatus:
       type: object
-      required: [since, stalled_tickets, stuck_pull_requests, merge_decisions, handbacks, preflight, epic_gaps, epic_reviews, deleted_in_forge, operator_tickets, revert_rate]
+      required:
+        [
+          since,
+          stalled_tickets,
+          stuck_pull_requests,
+          merge_decisions,
+          handbacks,
+          preflight,
+          epic_gaps,
+          epic_reviews,
+          deleted_in_forge,
+          operator_tickets,
+          revert_rate,
+        ]
       properties:
-        since: {type: string}
+        since: { type: string }
         stalled_tickets:
           type: object
           required: [count, actions, list]
           properties:
-            count: {type: number}
-            actions: &countMap {type: object, additionalProperties: {type: number}}
+            count: { type: number }
+            actions:
+              &countMap { type: object, additionalProperties: { type: number } }
             list:
               type: array
               items:
                 type: object
                 required: [issue, issue_url, action, restarts, run, since]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  action: {type: string, enum: [restart, human]}
-                  restarts: {type: number}
-                  run: {type: string}
-                  since: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  action: { type: string, enum: [restart, human] }
+                  restarts: { type: number }
+                  run: { type: string }
+                  since: { type: string }
         stuck_pull_requests:
           type: object
           required: [count, blocks, list]
           properties:
-            count: {type: number}
+            count: { type: number }
             blocks: *countMap
             list:
               type: array
@@ -749,12 +960,12 @@ components:
                 type: object
                 required: [issue, issue_url, pr, pr_url, reason, since]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  pr: {type: number}
-                  pr_url: {type: [string, 'null']}
-                  reason: {type: string}
-                  since: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  pr: { type: number }
+                  pr_url: { type: [string, "null"] }
+                  reason: { type: string }
+                  since: { type: string }
         merge_decisions:
           type: object
           required: [open, counts]
@@ -765,17 +976,17 @@ components:
                 type: object
                 required: [issue, issue_url, pr, pr_url, reason, at]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  pr: {type: number}
-                  pr_url: {type: [string, 'null']}
-                  reason: {type: string}
-                  at: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  pr: { type: number }
+                  pr_url: { type: [string, "null"] }
+                  reason: { type: string }
+                  at: { type: string }
             counts:
               type: object
               required: [merged, not_merged]
               properties:
-                merged: {type: number}
+                merged: { type: number }
                 not_merged: *countMap
         handbacks: *countMap
         preflight:
@@ -789,117 +1000,143 @@ components:
                 type: object
                 required: [rule, result, count]
                 properties:
-                  rule: {type: string}
-                  result: {type: string}
-                  count: {type: number}
+                  rule: { type: string }
+                  result: { type: string }
+                  count: { type: number }
             notes:
               type: array
               items:
                 type: object
                 required: [issue, issue_url, notes, notes_links, at]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  notes: {type: array, items: {type: string}}
-                  notes_links: {type: object, additionalProperties: {type: string}}
-                  at: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  notes: { type: array, items: { type: string } }
+                  notes_links:
+                    { type: object, additionalProperties: { type: string } }
+                  at: { type: string }
         epic_gaps:
           type: object
           required: [count, actions, list]
           properties:
-            count: {type: number}
+            count: { type: number }
             actions: *countMap
             list:
               type: array
               items:
                 type: object
-                required: [issue, issue_url, action, replans, max_replans, remaining, reviews, reason, reason_links, since]
+                required:
+                  [
+                    issue,
+                    issue_url,
+                    action,
+                    replans,
+                    max_replans,
+                    remaining,
+                    reviews,
+                    reason,
+                    reason_links,
+                    since,
+                  ]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  action: {type: string, enum: [replanned, rereviewed, handed]}
-                  replans: {type: number}
-                  max_replans: {type: number}
-                  remaining: {type: [number, 'null']}
-                  reviews: {type: array, items: {type: string}}
-                  reason: {type: string}
-                  reason_links: {type: object, additionalProperties: {type: string}}
-                  since: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  action:
+                    { type: string, enum: [replanned, rereviewed, handed] }
+                  replans: { type: number }
+                  max_replans: { type: number }
+                  remaining: { type: [number, "null"] }
+                  reviews: { type: array, items: { type: string } }
+                  reason: { type: string }
+                  reason_links:
+                    { type: object, additionalProperties: { type: string } }
+                  since: { type: string }
         epic_reviews:
           type: object
           required: [count, list]
           properties:
-            count: {type: number}
+            count: { type: number }
             list:
               type: array
               items:
                 type: object
                 required: [issue, issue_url, sub_issues, closed_since]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  sub_issues: {type: number}
-                  closed_since: {type: string}
-        deleted_in_forge: {type: number}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  sub_issues: { type: number }
+                  closed_since: { type: string }
+        deleted_in_forge: { type: number }
         operator_tickets:
           type: object
           required: [count, list]
           properties:
-            count: {type: number}
+            count: { type: number }
             list:
               type: array
               items:
                 type: object
                 required: [issue, issue_url, title, since]
                 properties:
-                  issue: {type: string}
-                  issue_url: {type: [string, 'null']}
-                  title: {type: string}
-                  since: {type: string}
+                  issue: { type: string }
+                  issue_url: { type: [string, "null"] }
+                  title: { type: string }
+                  since: { type: string }
         revert_rate:
           type: object
           required: [alert_percent]
           properties:
-            alert_percent: {type: [number, 'null']}
+            alert_percent: { type: [number, "null"] }
     E2eStatus:
       type: object
       required: [repository, on_start, scenarios, version, running, last]
       properties:
-        repository: {type: string}
-        on_start: {type: boolean}
-        scenarios: {type: array, items: {type: string}}
-        version: {type: string}
+        repository: { type: string }
+        on_start: { type: boolean }
+        scenarios: { type: array, items: { type: string } }
+        version: { type: string }
         running:
-          type: [object, 'null']
+          type: [object, "null"]
           required: [trigger, since]
           properties:
-            trigger: &e2eTrigger {type: string, enum: [start, manual]}
-            since: {type: string}
+            trigger: &e2eTrigger { type: string, enum: [start, manual] }
+            since: { type: string }
         last:
-          type: [object, 'null']
+          type: [object, "null"]
           required: [version, trigger, at, error, results]
           properties:
-            version: {type: string}
+            version: { type: string }
             trigger: *e2eTrigger
-            at: {type: string}
-            error: {type: [string, 'null']}
+            at: { type: string }
+            error: { type: [string, "null"] }
             results:
               type: array
               items:
                 type: object
-                required: [scenario, ok, reason, cleanup, cleanup_reason, cleanup_note, notes, failed_step, at]
+                required:
+                  [
+                    scenario,
+                    ok,
+                    reason,
+                    cleanup,
+                    cleanup_reason,
+                    cleanup_note,
+                    notes,
+                    failed_step,
+                    at,
+                  ]
                 properties:
-                  scenario: {type: string}
-                  ok: {type: boolean}
-                  reason: {type: [string, 'null']}
-                  cleanup: {type: string, enum: [ok, failed]}
-                  cleanup_reason: {type: [string, 'null']}
-                  cleanup_note: {type: [string, 'null']}
-                  notes: {type: [string, 'null']}
-                  failed_step: {type: [number, 'null']}
-                  at: {type: string}
+                  scenario: { type: string }
+                  ok: { type: boolean }
+                  reason: { type: [string, "null"] }
+                  cleanup: { type: string, enum: [ok, failed] }
+                  cleanup_reason: { type: [string, "null"] }
+                  cleanup_note: { type: [string, "null"] }
+                  notes: { type: [string, "null"] }
+                  failed_step: { type: [number, "null"] }
+                  at: { type: string }
     ForgejoPayload:
-      $ref: '#/components/schemas/ForgejoCompatiblePayload'
+      $ref: "#/components/schemas/ForgejoCompatiblePayload"
       type: object
       additionalProperties: true
       properties:
@@ -907,21 +1144,22 @@ components:
           type: object
           additionalProperties: true
           properties:
-            id: {type: integer}
-            event: {type: string}
+            id: { type: integer }
+            event: { type: string }
             event_payload:
               type: string
               description: JSON-encoded originating event, including the pull request or push ref when applicable.
               contentMediaType: application/json
-              contentSchema: {$ref: '#/components/schemas/ForgejoCompatiblePayload'}
-            status: {type: string}
-            repository: {$ref: '#/components/schemas/ForgejoRepository'}
-            commit_sha: {type: string}
-            workflow_id: {type: [string, integer]}
-            html_url: {type: string}
-            trigger_user: {$ref: '#/components/schemas/ForgejoUser'}
+              contentSchema:
+                { $ref: "#/components/schemas/ForgejoCompatiblePayload" }
+            status: { type: string }
+            repository: { $ref: "#/components/schemas/ForgejoRepository" }
+            commit_sha: { type: string }
+            workflow_id: { type: [string, integer] }
+            html_url: { type: string }
+            trigger_user: { $ref: "#/components/schemas/ForgejoUser" }
     GiteaPayload:
-      $ref: '#/components/schemas/ForgejoCompatiblePayload'
+      $ref: "#/components/schemas/ForgejoCompatiblePayload"
       type: object
       additionalProperties: true
       properties:
@@ -929,96 +1167,100 @@ components:
           type: object
           additionalProperties: true
           properties:
-            id: {type: integer}
-            event: {type: string}
-            conclusion: {type: string}
-            head_sha: {type: string}
-            path: {type: string}
-            html_url: {type: string}
-            trigger_actor: {$ref: '#/components/schemas/ForgejoUser'}
-            pull_requests: {type: array, items: {$ref: '#/components/schemas/ForgejoPullRequest'}}
+            id: { type: integer }
+            event: { type: string }
+            conclusion: { type: string }
+            head_sha: { type: string }
+            path: { type: string }
+            html_url: { type: string }
+            trigger_actor: { $ref: "#/components/schemas/ForgejoUser" }
+            pull_requests:
+              {
+                type: array,
+                items: { $ref: "#/components/schemas/ForgejoPullRequest" },
+              }
         workflow:
           type: object
           additionalProperties: true
           properties:
-            name: {type: string}
+            name: { type: string }
     ForgejoCompatiblePayload:
       description: Subset of fields read by ForgeHands. Fields used depend on the event.
       type: object
       additionalProperties: true
       properties:
-        action: {type: string}
-        repository: {$ref: '#/components/schemas/ForgejoRepository'}
-        sender: {$ref: '#/components/schemas/ForgejoUser'}
-        label: {$ref: '#/components/schemas/ForgejoLabel'}
+        action: { type: string }
+        repository: { $ref: "#/components/schemas/ForgejoRepository" }
+        sender: { $ref: "#/components/schemas/ForgejoUser" }
+        label: { $ref: "#/components/schemas/ForgejoLabel" }
         issue:
-          $ref: '#/components/schemas/ForgejoIssue'
+          $ref: "#/components/schemas/ForgejoIssue"
           properties:
-            pull_request: {type: [object, 'null'], additionalProperties: true}
-        pull_request: {$ref: '#/components/schemas/ForgejoPullRequest'}
-        is_pull: {type: boolean}
+            pull_request: { type: [object, "null"], additionalProperties: true }
+        pull_request: { $ref: "#/components/schemas/ForgejoPullRequest" }
+        is_pull: { type: boolean }
         comment:
           type: object
           additionalProperties: true
           properties:
-            id: {type: [integer, string]}
-            user: {$ref: '#/components/schemas/ForgejoUser'}
+            id: { type: [integer, string] }
+            user: { $ref: "#/components/schemas/ForgejoUser" }
         review:
           type: object
           additionalProperties: true
           properties:
-            id: {type: [integer, string]}
-        ref: {type: string}
-        after: {type: string}
+            id: { type: [integer, string] }
+        ref: { type: string }
+        after: { type: string }
     ForgejoRepository:
       type: object
       additionalProperties: true
       properties:
-        id: {type: integer}
-        full_name: {type: string}
-        clone_url: {type: string}
-        html_url: {type: string}
-        default_branch: {type: string}
+        id: { type: integer }
+        full_name: { type: string }
+        clone_url: { type: string }
+        html_url: { type: string }
+        default_branch: { type: string }
     ForgejoUser:
       type: object
       additionalProperties: true
       properties:
-        login: {type: string}
-        username: {type: string}
+        login: { type: string }
+        username: { type: string }
     ForgejoLabel:
       type: object
       additionalProperties: true
       properties:
-        name: {type: string}
+        name: { type: string }
     ForgejoIssue:
       type: object
       additionalProperties: true
       properties:
-        number: {type: integer}
-        title: {type: string}
-        body: {type: string}
-        html_url: {type: string}
-        comments: {type: integer}
+        number: { type: integer }
+        title: { type: string }
+        body: { type: string }
+        html_url: { type: string }
+        comments: { type: integer }
         labels:
           type: array
           items:
             oneOf:
-              - {type: string}
-              - $ref: '#/components/schemas/ForgejoLabel'
+              - { type: string }
+              - $ref: "#/components/schemas/ForgejoLabel"
     ForgejoPullRequest:
-      $ref: '#/components/schemas/ForgejoIssue'
+      $ref: "#/components/schemas/ForgejoIssue"
       properties:
-        state: {type: string}
-        merged: {type: boolean}
-        user: {$ref: '#/components/schemas/ForgejoUser'}
+        state: { type: string }
+        merged: { type: boolean }
+        user: { $ref: "#/components/schemas/ForgejoUser" }
         head:
           type: object
           additionalProperties: true
           properties:
-            ref: {type: string}
-            label: {type: string}
-            sha: {type: string}
-            repo: {$ref: '#/components/schemas/ForgejoRepository'}
+            ref: { type: string }
+            label: { type: string }
+            sha: { type: string }
+            repo: { $ref: "#/components/schemas/ForgejoRepository" }
     GitlabPayload:
       description: Subset of fields read by ForgeHands. Fields used depend on the hook.
       type: object
@@ -1028,32 +1270,32 @@ components:
           type: object
           additionalProperties: true
           properties:
-            path_with_namespace: {type: string}
-            git_http_url: {type: string}
-            web_url: {type: string}
-            default_branch: {type: string}
+            path_with_namespace: { type: string }
+            git_http_url: { type: string }
+            web_url: { type: string }
+            default_branch: { type: string }
         user:
           type: object
           additionalProperties: true
           properties:
-            username: {type: string}
-        user_username: {type: string}
+            username: { type: string }
+        user_username: { type: string }
         object_attributes:
-          $ref: '#/components/schemas/GitlabObject'
+          $ref: "#/components/schemas/GitlabObject"
           properties:
-            action: {type: string}
-            type: {type: string}
-            labels: {$ref: '#/components/schemas/GitlabLabels'}
-            id: {type: integer}
-            status: {type: string}
-            sha: {type: string}
-            name: {type: [string, 'null']}
-            source: {type: string}
+            action: { type: string }
+            type: { type: string }
+            labels: { $ref: "#/components/schemas/GitlabLabels" }
+            id: { type: integer }
+            status: { type: string }
+            sha: { type: string }
+            name: { type: [string, "null"] }
+            source: { type: string }
         merge_request:
           oneOf:
-            - $ref: '#/components/schemas/GitlabObject'
-            - {type: 'null'}
-        labels: {$ref: '#/components/schemas/GitlabLabels'}
+            - $ref: "#/components/schemas/GitlabObject"
+            - { type: "null" }
+        labels: { $ref: "#/components/schemas/GitlabLabels" }
         changes:
           type: object
           additionalProperties: true
@@ -1062,29 +1304,29 @@ components:
               type: object
               additionalProperties: true
               properties:
-                previous: {$ref: '#/components/schemas/GitlabLabels'}
-                current: {$ref: '#/components/schemas/GitlabLabels'}
-        ref: {type: string}
-        after: {type: string}
+                previous: { $ref: "#/components/schemas/GitlabLabels" }
+                current: { $ref: "#/components/schemas/GitlabLabels" }
+        ref: { type: string }
+        after: { type: string }
     GitlabObject:
       type: object
       additionalProperties: true
       properties:
-        iid: {type: integer}
-        title: {type: string}
-        description: {type: string}
-        url: {type: string}
-        state: {type: string}
-        source_branch: {type: string}
-        source_project_id: {type: integer}
-        target_project_id: {type: integer}
+        iid: { type: integer }
+        title: { type: string }
+        description: { type: string }
+        url: { type: string }
+        state: { type: string }
+        source_branch: { type: string }
+        source_project_id: { type: integer }
+        target_project_id: { type: integer }
     GitlabLabels:
       type: array
       items:
         oneOf:
-          - {type: string}
+          - { type: string }
           - type: object
             additionalProperties: true
             properties:
-              title: {type: string}
-              name: {type: string}
+              title: { type: string }
+              name: { type: string }
