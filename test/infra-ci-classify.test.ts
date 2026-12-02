@@ -26,6 +26,14 @@ test('rejects failures not clearly caused by infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
 });
 
+test('rejects failed test-file summaries containing timeout wording', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test Files  1 failed | 2 passed; timeout assertion' }]), false);
+});
+
+test('rejects source-located lint diagnostics mentioning a runner', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'runner.ts: Unexpected any (@typescript-eslint/no-explicit-any)' }]), false);
+});
+
 test('ignores successful and pending statuses when at least one failure exists', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'success', description: 'Successful in 1m' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure' }]), false);
