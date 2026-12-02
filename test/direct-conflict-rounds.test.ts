@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.ts';
-import { build, ctx, env, prEvent, TIP, withBranches } from './helpers/direct.ts';
+import { afterDelay, API, build, buildBranches, commentsOf, ctx, env, movedEvent, noReview, prEvent, pull, TIP, updates, withBranches } from './helpers/direct.ts';
 
 test('CONFLICT_ROUNDS defaults to 2 conflict rounds per issue', () => {
   assert.equal(loadConfig(env({})).conflictRounds, 2);
@@ -80,4 +80,36 @@ test('the branch refresher admits CONFLICT_ROUNDS conflict rounds for distinct t
   assert.deepEqual(admitted, [true, true, false]);
   assert.equal(dispatcher.conflictRoundsOf(prEvent()), 2);
   assert.equal(dispatcher.rounds(prEvent()), 0);
+});
+
+test('a third conflicting rebase on a moved default branch calls a human instead of starting a round', async () => {
+  const { config, dispatcher, jobs, forgejo } = await buildBranches([pull(34)], {
+    ...noReview(34),
+    ['POST ' + API + '/pulls/34/update']: { __status: 409 },
+    ['GET ' + API + '/labels']: [{ id: 9, name: 'ai:blocked' }],
+    ['GET ' + API + '/issues/34/labels']: [],
+    ['POST ' + API + '/issues/34/labels']: {},
+    ['POST ' + API + '/issues/34/comments']: {}
+  });
+  const tips = ['aaaaaaaa11', 'bbbbbbbb22', 'cccccccc33'];
+  const conflictJobs = () => jobs.list().filter((job) => job.label === 'pr:conflict');
+  for (const [index, tip] of tips.entries()) {
+    ctx.clock += config.branchUpdateMinIntervalMs;
+    dispatcher.onMainMoved(movedEvent(tip));
+    await afterDelay(dispatcher);
+    assert.equal(updates(forgejo).length, index + 1);
+    assert.deepEqual(conflictJobs().map((job) => job.event.base_sha), tips.slice(0, Math.min(index + 1, 2)));
+    if (index < 2) {
+      await dispatcher.tick();
+      await dispatcher.tick();
+      const job = conflictJobs().at(-1);
+      assert.equal(job.status, 'running');
+      ctx.states[job.conversation_id] = 'finished';
+      await dispatcher.tick();
+      assert.equal(job.status, 'done');
+    }
+  }
+  const labelWrite = forgejo.calls.find((call) => call.method === 'POST' && call.path === API + '/issues/34/labels');
+  assert.deepEqual(labelWrite?.body, { labels: [9] });
+  assert.match(commentsOf(forgejo).at(-1), /CONFLICT_ROUNDS=2 is used up/);
 });
