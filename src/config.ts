@@ -219,6 +219,33 @@ function parseRepoWeights(raw: string | undefined): Map<string, number> {
   return weights;
 }
 
+function parsePriorityLabels(raw: string | undefined): Map<string, number> {
+  const result = new Map<string, number>();
+  if (raw === undefined || raw === '') return result;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length > 50) throw new Error('PRIORITY_LABELS must have at most 50 entries');
+  for (const [label, value] of entries) {
+    if (!label.trim() || label.length > 100) throw new Error('PRIORITY_LABELS labels must be non-empty and at most 100 characters');
+    if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error('PRIORITY_LABELS values must be integers');
+    if (value < -1000 || value > 1000) throw new Error('PRIORITY_LABELS values must be between -1000 and 1000');
+    result.set(label.toLowerCase(), value);
+  }
+  return result;
+}
+function priorityAgingHours(raw: string | undefined): number {
+  if (raw === undefined) return 24;
+  const hours = Number(raw);
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) throw new Error('PRIORITY_AGING_HOURS must be a number of hours above 0 and at most 8760');
+  return hours;
+}
+function priorityInherit(raw: string | undefined): boolean {
+  if (raw === undefined || raw === '0') return false;
+  if (raw === '1') return true;
+  throw new Error('PRIORITY_INHERIT must be 0 or 1');
+}
 function releaseError(repository: string, field: string | null, text: string): never {
   throw new Error('RELEASE_REPOS[' + repository + ']' + (field === null ? '' : '.' + field) + ': ' + text);
 }
@@ -359,7 +386,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     maxBodyBytes: 1024 * 1024,
     dryRun,
     dryRunRepos,
-    releaseRepos: parseReleaseRepos(env.RELEASE_REPOS)
+    releaseRepos: parseReleaseRepos(env.RELEASE_REPOS),
+    priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
+    priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
+    priorityInherit: priorityInherit(env.PRIORITY_INHERIT)
   };
 
   if (!direct) {
