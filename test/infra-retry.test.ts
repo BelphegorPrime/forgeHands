@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
+import { INFRA_RETRY_DELAYS_MS, retryInfra } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
 import { buildQuota, ctx, event, reviewJob } from './helpers/direct.ts';
 
@@ -28,6 +28,23 @@ test('provider failure requeues worker without charging ordinary failure budgets
   assert.equal(job.infra_failures.provider, 1);
   assert.deepEqual(names.map((name, i) => metric(name) - before[i]), [0, 0, 1]);
 });
+
+test('clone retry migrates legacy count into infrastructure retry budget', async () => {
+  const job = { ...worker(), status: 'queued', clone_retries: 2 };
+  const now = 1234;
+  assert.equal(await retryInfra({}, job, 'clone', now), true);
+  assert.equal(job.infra_retry, 3);
+  assert.equal(job.clone_retries, undefined);
+  assert.equal(job.next_try, now + INFRA_RETRY_DELAYS_MS[2]);
+});
+
+test('clone retry clears legacy count when infrastructure budget is exhausted', async () => {
+  const job = { ...worker(), status: 'queued', clone_retries: 3 };
+  assert.equal(await retryInfra({}, job, 'clone', 1234), false);
+  assert.equal(job.infra_retry, 4);
+  assert.equal(job.clone_retries, undefined);
+});
+
 
 test('provider retry does not add a pull request round', async () => {
   const { dispatcher, jobs, job } = await replay(() => ({ ...reviewJob(), label: 'ai:changes', key: 'owner/hello#26:ai:changes' }));
