@@ -590,6 +590,7 @@ components:
           workspace,
           e2e,
           factory,
+          expensive,
         ]
       properties:
         generated: &statusGenerated { type: string }
@@ -641,6 +642,10 @@ components:
                     tokens: { $ref: "#/components/schemas/TierTokens" }
         issues:
           { type: array, items: { $ref: "#/components/schemas/StatusIssue" } }
+        expensive:
+          description: The ten open tickets that used the most tokens (prompt, completion and reasoning), most first.
+          type: array
+          items: { $ref: "#/components/schemas/ExpensiveIssue" }
         hidden: { type: number }
         waiting_for_human:
           type: array
@@ -825,6 +830,11 @@ components:
         delivered_on: { type: number }
         resumes: { type: number }
         escalated_after: { type: string }
+        tokens:
+          description: Tokens reported by OpenHands when the run's conversations ended; null when none were reported.
+          oneOf:
+            - { $ref: "#/components/schemas/TokenTotals" }
+            - { type: "null" }
     Issue:
       type: object
       required: [issue, issue_url, title, pr, pr_url, rounds, state, runs]
@@ -850,9 +860,50 @@ components:
     StatusIssue:
       $ref: "#/components/schemas/Issue"
       type: object
-      required: [state_links, blocked_by_stuck, blocked_by_epic_gaps]
+      required: [state_links, blocked_by_stuck, blocked_by_epic_gaps, usage]
       properties:
         runs: { type: array, items: { $ref: "#/components/schemas/StatusRun" } }
+        usage: { $ref: "#/components/schemas/IssueUsage" }
+    TokenTotals:
+      type: object
+      required: [prompt, completion, cache_read, cache_write, reasoning]
+      properties:
+        prompt: { type: number }
+        completion: { type: number }
+        cache_read: { type: number }
+        cache_write: { type: number }
+        reasoning: { type: number }
+    UsageSum:
+      description: Sums over the runs that reported them; null when no run did (never 0). reported counts the runs with tokens.
+      type: object
+      required: [tokens, cost, runs, reported]
+      properties:
+        tokens:
+          oneOf:
+            - { $ref: "#/components/schemas/TokenTotals" }
+            - { type: "null" }
+        cost: { type: [number, "null"] }
+        runs: { type: number }
+        reported: { type: number }
+    IssueUsage:
+      $ref: "#/components/schemas/UsageSum"
+      type: object
+      required: [by_kind]
+      properties:
+        by_kind:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/UsageSum" }
+    ExpensiveIssue:
+      type: object
+      required: [issue, issue_url, title, rounds, tokens, cost, runs]
+      properties:
+        issue: { type: string }
+        issue_url: { type: [string, "null"] }
+        title: { type: string }
+        rounds: { type: number }
+        tokens: { type: number }
+        cost: { type: [number, "null"] }
+        runs: { type: number }
     WaitingForHuman:
       type: object
       required:
