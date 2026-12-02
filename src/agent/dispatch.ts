@@ -21,7 +21,7 @@ import { metrics, known, CLONE_BREAKER_STATES } from '../metrics.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { isBotPull } from './bot.ts';
-import type { BranchPushEvent, CloneBreakerState, DirectConfig, Route, Fetch, ForgeEvent, Job, Json, Logger, NormalizedEvent, PushEvent } from '../types.ts';
+import type { BranchPushEvent, CloneBreakerState, DirectConfig, Route, RouteKind, Fetch, ForgeEvent, Job, Json, Logger, NormalizedEvent, PushEvent } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../forge/index.ts';
 import type { Issue } from '../types/forge.ts';
@@ -149,6 +149,14 @@ export class Dispatcher {
   // Follow-up rounds allowed on the work of this event: MAX_ROUNDS per issue, BOT_FIX_ROUNDS per bot pull request.
   roundLimit(event: ForgeEvent): number {
     return event.bot ? this.config.botFixRounds : this.config.maxRounds;
+  }
+
+  limitFor(event: ForgeEvent, kind: RouteKind | undefined): number {
+    return kind === 'conflict' ? this.config.conflictRounds : this.roundLimit(event);
+  }
+
+  usedFor(event: ForgeEvent, kind: RouteKind | undefined): number {
+    return kind === 'conflict' ? this.conflictRoundsOf(event) : this.rounds(event);
   }
 
   static labelsOf(payload: Json, allowedRepos: Set<string>): { key: string; labels: string[] } | null {
@@ -549,8 +557,8 @@ export class Dispatcher {
     if (kind === 'ci_success' && !(await this.commitGreen(event))) return { status: 'ci_not_green' };
     // A run killed from outside is reported as failure; if the commit is pending or green again there is nothing to fix.
     if (kind === 'ci_failure' && (await this.commitRecovered(event))) return { status: 'ci_not_red' };
-    if (event.pull_request && ROUND_KINDS.has(kind) && this.rounds(event) >= this.roundLimit(event)) {
-      await this.roundsUsedUp(event);
+    if (event.pull_request && ROUND_KINDS.has(kind) && this.usedFor(event, kind) >= this.limitFor(event, kind)) {
+      await this.roundsUsedUp(event, kind === 'conflict' ? 'CONFLICT_ROUNDS' : 'MAX_ROUNDS');
       return { status: 'rounds_exceeded' };
     }
     // A worker's ticket that breaks the pre-flight rules starts no run (src/agent/preflight.ts). Planners and pull requests are not checked.
@@ -676,17 +684,31 @@ export class Dispatcher {
       && !!event.ci && job.event.ci?.commit_sha === event.ci.commit_sha;
   }
 
-  // Follow-up runs (pull request routes) already made for the issue of this event.
   rounds(event: ForgeEvent): number {
-    const base = this.issueKey(event) + ':';
-    return this.jobs.list().filter((job) => job.key.startsWith(base) && this.countsAsRound(job)
-      && (job.started || job.status === 'queued' || job.status === 'running')).length;
+    return this.countRounds(event, false);
   }
 
-  // A follow-up round that counts against MAX_ROUNDS: not one the human reset, and not a failure escalation (stage B), which is an extra try
-  // on the same commit and must not use up a round.
+  conflictRoundsOf(event: ForgeEvent): number {
+    return this.countRounds(event, true);
+  }
+
+  private countRounds(event: ForgeEvent, conflict: boolean): number {
+    const base = this.issueKey(event) + ':';
+    return this.jobs.list().filter((job) => job.key.startsWith(base) && this.countsForBudget(job, conflict)).length;
+  }
+
+  private roundKindOf(job: Job): RouteKind | undefined {
+    return this.config.routes.get(job.label)?.kind;
+  }
+
+  // A failure escalation (stage B) is an extra try on the same commit and does not spend either budget.
   countsAsRound(job: Job): boolean {
-    return ROUND_KINDS.has(this.config.routes.get(job.label)?.kind) && !job.round_reset && !job.failure_escalation;
+    return ROUND_KINDS.has(this.roundKindOf(job)) && !job.round_reset && !job.failure_escalation;
+  }
+
+  private countsForBudget(job: Job, conflict: boolean): boolean {
+    return this.countsAsRound(job) && (this.roundKindOf(job) === 'conflict') === conflict
+      && !!(job.started || job.status === 'queued' || job.status === 'running');
   }
 
   // The round this job is: the rounds of its issue that come before it in the ledger (oldest first), plus itself. Only the ledger is read, so it is the same before
@@ -701,8 +723,7 @@ export class Dispatcher {
     if (job.escalated) return target;
     const base = this.issueKey(job.event) + ':';
     const all = this.jobs.list();
-    const before = all.slice(0, all.indexOf(job)).filter((other) => other.key.startsWith(base) && this.countsAsRound(other)
-      && (other.started || other.status === 'queued' || other.status === 'running')).length;
+    const before = all.slice(0, all.indexOf(job)).filter((other) => other.key.startsWith(base) && this.countsForBudget(other, own.kind === 'conflict')).length;
     return before + 1 >= this.config.escalateFromRound ? target : undefined;
   }
 
@@ -928,7 +949,7 @@ export class Dispatcher {
   // refused start would have done. A head the round pushed is not judged here: its CI and review come next, and a NOT OK on it calls the human then.
   async checkRoundsAfterRun(job: Job): Promise<void> {
     const event = job.event;
-    if (!this.config.forgejo || !event?.pull_request || this.rounds(event) < this.roundLimit(event)) return;
+    if (this.roundKindOf(job) === 'conflict' || !this.config.forgejo || !event?.pull_request || this.rounds(event) < this.roundLimit(event)) return;
     try {
       const repository = event.repository.full_name;
       const pr = await this.forge.getPull(repository, event.pull_request.number);
@@ -944,7 +965,14 @@ export class Dispatcher {
   }
 
   // The rounds are used up: say so on the pull request and mark it for a human. Best effort, a failure is only logged.
-  async roundsUsedUp(event: ForgeEvent): Promise<void> {
+  async roundsUsedUp(event: ForgeEvent, limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS'): Promise<void> {
+    if (limitName === 'CONFLICT_ROUNDS') {
+      const limit = this.config.conflictRounds;
+      const reason = limitName + '=' + limit;
+      this.logger.error(this.issueKey(event) + ': ' + reason + ' used up, not starting another conflict round');
+      await this.markForHuman(event, 'ForgeHands: ' + reason + ' is used up. A human has to resolve the conflict on this pull request now.', 'rounds_used_up', { reason, of: limit });
+      return;
+    }
     const limit = this.roundLimit(event);
     this.logger.error(this.issueKey(event) + ': ' + limit + ' rounds used up, not starting another');
     await this.markForHuman(event, 'ForgeHands: ' + limit + ' follow-up rounds for ' + (event.bot ? 'this dependency update' : 'issue #' + event.issue.number) + ' are used up. A human has to look at this pull request now.', 'rounds_used_up');

@@ -240,12 +240,12 @@ test('a failing update that is not a conflict starts nothing; without a conflict
   await afterDelay(noRoute.dispatcher);
   assert.equal(noRoute.jobs.list().length, 0);
   assert.match(commentsOf(noRoute.forgejo)[0], /^@marcel ForgeHands: the pull request conflicts with main and no conflict round is configured/);
-  const used = await buildBranches([pull(34)], { ...noReview(34), ['POST ' + API + '/pulls/34/update']: { __status: 409 }, ['GET ' + API + '/issues/34/labels']: [], ...human }, { MAX_ROUNDS: '1' });
-  used.jobs.add({ key: 'owner/hello#26:ai:changes', label: 'ai:changes', status: 'done', started: ctx.clock, created: ctx.clock - 1, event: prEvent() });
+  const used = await buildBranches([pull(34)], { ...noReview(34), ['POST ' + API + '/pulls/34/update']: { __status: 409 }, ['GET ' + API + '/issues/34/labels']: [], ...human }, { CONFLICT_ROUNDS: '1' });
+  used.jobs.add({ key: 'owner/hello#26:pr:conflict:0000abcd', label: 'pr:conflict', status: 'done', started: ctx.clock, created: ctx.clock - 1, event: prEvent() });
   used.dispatcher.onMainMoved(movedEvent());
   await afterDelay(used.dispatcher);
-  assert.equal(used.jobs.list().filter((entry) => entry.label === 'pr:conflict').length, 0);
-  assert.match(commentsOf(used.forgejo)[0], /1 follow-up rounds for issue #26 are used up/);
+  assert.equal(used.jobs.list().filter((entry) => entry.label === 'pr:conflict').length, 1);
+  assert.match(commentsOf(used.forgejo)[0], /CONFLICT_ROUNDS=1 is used up/);
 });
 
 test('with UPDATE_BRANCHES=0 or without Forgejo access a push does nothing', async () => {
