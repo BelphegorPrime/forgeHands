@@ -11,6 +11,8 @@ test('classifies timeout and runner failures as infrastructure', () => {
 
 test('rejects failures not clearly caused by infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: '3 tests failed' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Tests failed: timeout assertion' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'lint: runner variable is unused' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
 });
 
