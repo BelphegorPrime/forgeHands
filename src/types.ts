@@ -370,6 +370,8 @@ export interface ForgeEvent extends BaseEvent {
   protected_files?: string[];
   /** A comment of HUMAN_LOGIN that started this run again (COMMENT_RESTARTS): the comment's id and its author. */
   comment?: { id: string; login: string | null };
+  /** A body edit asks for a second review of a head that already has one: the review gets its own job key and clone directory. */
+  rereview?: boolean;
   /** A comment of HUMAN_LOGIN that started a planner again, because it had finished without sub-issues (PLAN_ANSWER_RESTARTS). */
   plan_answer?: boolean;
   /** A ticket started again because its change was reverted (REVERT_RETRIES): the message says so. */
