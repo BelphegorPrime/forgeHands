@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher, tokenUsage } from '../src/agent/dispatch.ts';
+import { conversationCost } from '../src/agent/run-states.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
@@ -196,6 +197,20 @@ test('tokenUsage sums every usage id and LLM call, and is null without usage', (
     { prompt: 11, completion: 22, cache_read: 3, cache_write: 5, reasoning: 4 });
 });
 
+test('conversationCost distinguishes missing and empty metrics from explicit zero', () => {
+  assert.equal(conversationCost({}), null);
+  assert.equal(conversationCost({ stats: { usage_to_metrics: {} } }), null);
+  assert.equal(conversationCost({ stats: { usage_to_metrics: { model: {} } } }), null);
+  assert.equal(conversationCost({ stats: { usage_to_metrics: { model: { accumulated_cost: 0 } } } }), 0);
+});
+test('conversationCost sums only finite nonnegative numeric metrics costs', () => {
+  assert.equal(conversationCost({ stats: { usage_to_metrics: {
+    a: { accumulated_cost: 1.25 }, b: { accumulated_cost: 2 }, c: { accumulated_cost: 0 },
+    text: { accumulated_cost: "3" }, negative: { accumulated_cost: -4 }, nil: { accumulated_cost: null },
+    nan: { accumulated_cost: NaN }, infinity: { accumulated_cost: Infinity },
+  } } }), 3.25);
+  assert.equal(conversationCost({ metrics: { usage_to_metrics: { a: { accumulated_cost: 4 } } } }), null);
+});
 test('/status.json adds the tokens of the last 7 days per repository and tier, and leaves older runs out', async () => {
   const t = await setup();
   const eventOf = (label, number) => ({ ...event(label, number), label });
