@@ -269,5 +269,9 @@ export interface Forge {
   deleteFile?(repository: string, path: string, change: FileDelete): Promise<string | null>;
 }
 
-/** One call to the forge's API: the lowest layer, where DRY_RUN stops writes and API errors are counted. */
+/**
+ * One call to the forge's API: the lowest layer, where DRY_RUN stops writes and API errors are counted.
+ * The optional `maxBytes` is signature-only for now. Do not rely on it as a response size
+ * limit until the relevant forge adapter implements and tests enforcement.
+ */
 export type Transport = (repository: string, method: string, path: string, body?: unknown, maxBytes?: number) => Promise<Json>;
