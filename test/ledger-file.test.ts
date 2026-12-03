@@ -55,7 +55,7 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 2);
+  assert.equal(saved.version, 3);
   assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old'], 'an old ended job goes, an old waiting one stays, one without id is dropped');
   assert.deepEqual(Object.keys(saved.operator_tickets), [repo + '#9']);
   assert.deepEqual(Object.keys(saved.labels), [repo + '#1'], 'labels seen more than 30 days ago go');
@@ -78,7 +78,7 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
 test('the ledger file keeps its keys in a fixed order', async () => {
   const { saved } = await roundTrip(fullLedger());
   assert.deepEqual(Object.keys(saved), ['version', 'jobs', 'operator_tickets', 'labels', 'deleted_in_forge', 'gone_checks', 'meta', 'dedupe', 'holds', 'stuck',
-    'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings', 'infra_retries']);
+    'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings', 'infra_retries', 'attempts']);
 });
 
 test('a missing ledger file is an empty ledger, and a file without a job list is refused', async () => {
@@ -93,14 +93,14 @@ test('a ledger file without a version is read as version 2, as before versions w
   const { version, ...rest } = fullLedger();
   const { saved } = await roundTrip(rest);
   assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old']);
-  assert.equal(saved.version, 2);
+  assert.equal(saved.version, 3);
 });
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 3 });
+  const text = JSON.stringify({ ...fullLedger(), version: 4 });
   await writeFile(file, text);
-  await assert.rejects(new JobStore(file).load(), /written by a newer ForgeHands \(version 3, this one reads up to 2\)/);
+  await assert.rejects(new JobStore(file).load(), /written by a newer ForgeHands \(version 4, this one reads up to 3\)/);
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
   await assert.rejects(new JobStore(file).load(), /Invalid job store: version "two"/);
