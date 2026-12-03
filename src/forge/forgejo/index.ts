@@ -202,6 +202,10 @@ export class ForgejoForge implements Forge {
     });
   }
   blocks(repository: string, number: number): Promise<Issue[]> { return this.call(repository, 'GET', '/issues/' + number + '/blocks'); }
+  async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
+    const cut = repository.indexOf('/');
+    await this.call(repository, 'POST', '/issues/' + number + '/dependencies', { index: dependsOn, owner: repository.slice(0, cut), repo: repository.slice(cut + 1) });
+  }
   // Forgejo answers every issue for a label the repository does not have, so the answer is filtered here: open, no pull request, carrying the label.
   async issuesWithLabel(repository: string, label: string, limit: number): Promise<Issue[]> {
     const issues: Json[] = await this.call(repository, 'GET', '/issues?state=open&type=issues&labels=' + encodeURIComponent(label) + '&limit=' + limit);

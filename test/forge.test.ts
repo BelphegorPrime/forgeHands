@@ -101,6 +101,13 @@ test('the Forgejo implementation turns operations into Forgejo API calls', async
   await assert.rejects(broken.updateBranch(repo, 4), /HTTP 500/);
 });
 
+test('the Forgejo implementation adds a dependency with the owner, repo and index of the issue it waits for', async () => {
+  const calls = [];
+  const forge = createForge({ forge: 'forgejo' }, async (repository, method, path, body) => { calls.push([repository, method, path, body]); return {}; });
+  await forge.addDependency('owner/hello', 7, 5);
+  assert.deepEqual(calls, [['owner/hello', 'POST', '/issues/7/dependencies', { index: 5, owner: 'owner', repo: 'hello' }]]);
+});
+
 test('the dry run stops a forge write below the interface: the transport logs it and sends nothing', async () => {
   const config = loadConfig(env({ DRY_RUN: '1' }));
   const sent = [];
