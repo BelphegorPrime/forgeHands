@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
+import { sanitizeAttempt } from '../src/store/attempts.ts';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;
@@ -16,6 +17,7 @@ let dir;
 
 const event = (number) => ({ type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo }, issue: { number, title: 'T', body: '', labels: [] }, sender: { login: 'marcel' } });
 const job = (id, number, over = {}) => ({ id, key: repo + '#' + number + ':ai:ready', label: 'ai:ready', event: event(number), status: 'done', created: NOW - DAY, finished: NOW - DAY, attempts: 0, ...over });
+const attempt = (over = {}) => ({ schemaVersion: 1, jobKey: repo + '#1:ai:ready', conversationId: 'c1', repository: repo, issue: 1, pullRequest: null, route: 'ai:ready', profile: 'smart', tier: 'smart', workflowKind: 'issue', workflowStage: 'work', round: 0, retry: 0, queuedAt: null, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000, terminalReason: null, infrastructureKind: null, requestedModel: null, actualModel: null, actualProvider: null, tokens: null, costAmount: null, costCurrency: null, reviewVerdict: null, ...over });
 
 // A version 2 ledger with every collection filled: one entry to keep, one too old (where age counts) and one that is not valid.
 function fullLedger() {
@@ -147,3 +149,50 @@ test('every invalid entry dropped on load is logged with its collection and key'
     'ledger: dropped an invalid entry of stuck (bad)'
   ]);
 });
+
+
+test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
+  for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
+    const { saved } = await roundTrip(content);
+    assert.equal(saved.version, 3);
+    assert.deepEqual(saved.attempts, []);
+    assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old']);
+    assert.deepEqual(saved.merges.map((entry) => entry.number), [4]);
+  }
+});
+
+test('two attempts for one job key with different conversations reload unchanged', async () => {
+  const first = attempt();
+  const second = attempt({ conversationId: 'c2', startedAt: NOW - 2 * DAY, finishedAt: null });
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ ...fullLedger(), version: 3, attempts: [first, second, attempt({ round: 5 })] }));
+  const initial = new JobStore(file, { error() {} });
+  await initial.load();
+  await initial.persist(NOW);
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  assert.deepEqual(store.attempts, [first, second]);
+});
+
+test('a stored attempt with extra fields is saved without them', async () => {
+  const store = new JobStore(join(dir, 'jobs.json'), { error() {} });
+  await store.load();
+  store.attempts.push({ ...attempt(), prompt: 'secret', events: [1], token: 'x' });
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(join(dir, 'jobs.json'), 'utf8'));
+  assert.deepEqual(saved.attempts, [attempt()]);
+});
+
+test('invalid attempts are dropped on load and logged', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ ...fullLedger(), version: 3, attempts: [attempt(), 'text', attempt({ model: 1, requestedModel: 'm'.repeat(129) }), attempt({ conversationId: 'c9', schemaVersion: 2 })] }));
+  const lines = [];
+  const store = new JobStore(file, { error: (...args) => lines.push(args.join(' ')) });
+  await store.load();
+  assert.equal(store.attempts.length, 1);
+  assert.ok(lines.includes('ledger: dropped an invalid entry of attempts (1)'));
+  assert.ok(lines.includes('ledger: dropped an invalid entry of attempts (2)'));
+  assert.ok(lines.includes('ledger: dropped an invalid entry of attempts (3)'));
+});
+
+assert.ok(sanitizeAttempt(attempt()));
