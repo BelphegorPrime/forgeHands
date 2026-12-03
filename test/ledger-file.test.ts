@@ -53,6 +53,32 @@ async function roundTrip(content) {
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-ledger-file-')); });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
+test('a version 2 ledger without meta.control stays without control', async () => {
+  const { saved } = await roundTrip(fullLedger());
+  assert.equal(Object.hasOwn(saved.meta, 'control'), false);
+});
+
+test('control keeps valid records and drops invalid siblings', async () => {
+  const file = join(dir, 'jobs.json');
+  const good = { scope: 'global', action: 'drain', since: '2023-11-14T22:13:20.000Z', actor: 'CONTROL_TOKEN', reason: 'maintenance' };
+  const repository = { ...good, scope: 'repository:owner/hello', action: 'pause' };
+  const ledger = fullLedger();
+  ledger.meta.control = {
+    global: good, 'repository:owner/hello': repository,
+    'Global': { ...good, scope: 'Global' }, badScope: { ...good, scope: 'global' },
+    wrongAction: { ...good, scope: 'wrongAction', action: 'stop' },
+    badSince: { ...good, scope: 'badSince', since: 'not-a-date' },
+    badActor: { ...good, scope: 'badActor', actor: 2 }
+  };
+  await writeFile(file, JSON.stringify(ledger));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.meta.control, { global: good, 'repository:owner/hello': repository });
+  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+});
+
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
   assert.equal(saved.version, 3);
