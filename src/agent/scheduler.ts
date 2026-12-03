@@ -193,7 +193,7 @@ export class Scheduler {
     // A Git global config file of the run's own, so that two conversations of the same checkout never share what one writes with
     // `git config --global` (a credential helper, an include, a URL rewrite). It lives outside every checkout: created before a
     // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
-    // only a name and is never created here; a Git process that inherits the conversation environment points GIT_CONFIG_GLOBAL at it.
+    // only a name and is never created here; the first command of the trusted rule exports the path into the shell (OpenHands gives a secret only to commands that name it).
     const gitConfigGlobal = posix.join(this.host.config.workspaceDir, '.gitconfig.d', randomUUID() + '.gitconfig');
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
