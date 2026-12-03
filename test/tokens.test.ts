@@ -248,6 +248,38 @@ async function pollCost(t, job, observed, total, seen) {
   return stored;
 }
 
+test('errored retry conversation cost is persisted once across replacement polls', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-cost-retry');
+  t.oh.usage['conv-cost-retry'] = { model: { accumulated_cost: 4 } };
+  t.oh.states['conv-cost-retry'] = 'error';
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.cost, 4);
+  assert.equal(job.cost_seen, 4);
+  let store = new JobStore(t.jobs.file);
+  await store.load();
+  let persisted = store.jobs.get(job.id)!;
+  assert.equal(persisted.cost, 4);
+  assert.equal(persisted.cost_seen, 4);
+
+  clock = job.next_try + 1;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.notEqual(job.conversation_id, 'conv-cost-retry');
+  assert.equal(job.cost, 4);
+  assert.equal(job.cost_seen, 0);
+  store = new JobStore(t.jobs.file);
+  await store.load();
+  persisted = store.jobs.get(job.id)!;
+  assert.equal(persisted.cost, 4);
+  assert.equal(persisted.cost_seen, 0);
+
+  await pollCost(t, job, 1, 5, 1);
+  await pollCost(t, job, 1, 5, 1);
+  await pollCost(t, job, 2, 6, 2);
+});
+
 test('running polls persist explicit zero and only raise the cost high-water mark', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-cost');
