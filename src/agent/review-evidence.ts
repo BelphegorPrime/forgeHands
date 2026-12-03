@@ -19,28 +19,21 @@ export function parseReviewEvidence(body: string): {
     }
     if (/^ {0,3}>/.test(quote)) {
       let quotedContent = quote.replace(/^ {0,3}> ?/, '');
-      let nestedBlockquote = false;
       while (/^ {0,3}>/.test(quotedContent)) {
-        nestedBlockquote = true;
         quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
       }
-      const listItem = /^(?:[-+*](?:[ \t]+|$)|\d+[.)][ \t]+)(.*)$/.exec(quotedContent);
-      if (blockquoteParagraph && /^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s)/.test(quotedContent)) blockquoteParagraph = false;
-      else {
-        blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
-        quotedListParagraph = false;
-        if (listItem) {
-          quotedContent = listItem[1]!;
-          while (/^ {0,3}>/.test(quotedContent)) {
-            nestedBlockquote = true;
-            quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
-          }
-          quotedListParagraph = !/^\s*$/.test(quotedContent) && !/^(?:#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
-          blockquoteParagraph ||= quotedListParagraph;
-        } else if (nestedBlockquote) {
-          blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+      const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+      const listItem = thematicBreak.test(quotedContent) ? null : /^(?:[-+*](?:[ \t]+|$)|\d+[.)][ \t]+)(.*)$/.exec(quotedContent);
+      if (listItem) {
+        quotedContent = listItem[1]!;
+        while (/^ {0,3}>/.test(quotedContent)) {
+          quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
         }
       }
+      blockquoteParagraph = !/^\s*$/.test(quotedContent)
+        && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,})/.test(quotedContent)
+        && !thematicBreak.test(quotedContent);
+      quotedListParagraph = listItem !== null && blockquoteParagraph;
       continue;
     }
     if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {

@@ -90,3 +90,20 @@ test('does not treat a nested quoted heading as a lazy paragraph', () => {
   const body = '> > # Example\nBlocking finding: src/real.ts | Real';
   assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
 });
+
+test('starts a new quoted list paragraph after a quoted introduction', () => {
+  for (const item of ['> - Quoted example', '> - > Quoted example']) {
+    const body = `> Intro\n${item}\nBlocking finding: src/example.ts | Quoted\n\nBlocking finding: src/real.ts | Real`;
+    assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+  }
+});
+
+test('keeps standalone findings after an empty nested ATX heading', () => {
+  const body = '> > #\nBlocking finding: src/real.ts | Real';
+  assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+});
+
+test('keeps standalone findings after a quoted thematic break', () => {
+  const body = '> ---\nBlocking finding: src/real.ts | Real';
+  assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+});
