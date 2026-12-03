@@ -415,7 +415,7 @@ export const isBranchPush = (event: NormalizedEvent): event is BranchPushEvent =
 export const isBodyEdit = (event: NormalizedEvent): event is BodyEditEvent => event.type === 'pull_request.body_edited';
 
 /** Tokens of an LLM conversation, summed over its usage ids (default, condenser) and every LLM call (OpenHands' token_usages). */
-export interface TokenTotals { prompt: number; completion: number; cache_read: number; cache_write: number; reasoning: number }
+export interface TokenTotals { prompt?: number; completion?: number; cache_read?: number; cache_write?: number; reasoning?: number }
 
 export const REVIEW_VERDICTS = ['approved', 'changes_requested', 'blocked', 'no_verdict'] as const;
 export const ATTEMPT_ID_MAX = 128;
