@@ -239,6 +239,8 @@ export interface Forge {
   dependencies(repository: string, number: number): Promise<Issue[]>;
   /** Issues that depend on `number`. */
   blocks(repository: string, number: number): Promise<Issue[]>;
+  /** Makes issue `number` wait for `dependsOn`. */
+  addDependency(repository: string, number: number, dependsOn: number): Promise<void>;
   /** Open issues of the repository that carry this label (the epic sweep finds epics the ledger does not know). Absent where the forge has no such list. */
   issuesWithLabel?(repository: string, label: string, limit: number): Promise<Issue[]>;
 
