@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { CLONE_FAILURE_CLASSES } from '../types.ts';
-import type { CloneBreakerRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import type { AttemptRecord, CloneBreakerRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import { sanitizeAttempt } from './attempts.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const ATTEMPTS_MAX = 10_000;
 // `waiting`: the issue depends on issues that are still open; it starts when the last one closes.
 export const ACTIVE = new Set<JobStatus>(['waiting', 'queued', 'running']);
 
@@ -42,6 +44,8 @@ export class JobStore {
   reruns: RerunRecord[] = [];
   /** NOT OK points with a normalized reason, kept 30 days (RECURRING_REASON_MIN counts the last 14 of them, see recurring.ts). */
   findings: FindingRecord[] = [];
+  /** One record per run attempt (see AttemptRecord and store/attempts.ts), kept 30 days and at most 10,000. */
+  attempts: AttemptRecord[] = [];
   /** The ticket filed for a recurring reason, per "repo|reason". Kept: a reason has one ticket while it is open. */
   filedFindings = new Map<string, FiledFinding>();
   /** Issues ("repo#n", lower case) the forge answered 404 for on two passes of the ledger sync, with the time they were marked (see LedgerSync). */
@@ -187,14 +191,14 @@ export class JobStore {
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 2;
+export const LEDGER_VERSION = 3;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
-const MIGRATIONS: Record<number, (content: Json) => Json> = {};
+const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => content };
 
-// Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is taken as 2, as it
-// was read before versions were checked. A file of a newer ForgeHands stops the start: reading it would drop what this version does not know,
+// Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
+// was read before versions were checked, and then migrated. A file of a newer ForgeHands stops the start: reading it would drop what this version does not know,
 // and the next save would write that loss to disk.
 function migrate(content: Json, file: string): Json {
   if (!isObject(content) || Array.isArray(content)) return content;
@@ -288,6 +292,31 @@ const META: Collection = {
   save: (store) => store.meta
 };
 
+// The attempts: invalid entries are dropped on load, a repeated (jobKey, conversationId) keeps its first record, and only the allowlisted fields are saved.
+// A record goes after KEEP_MS (from its end, or from its start while it has not ended); beyond ATTEMPTS_MAX the oldest by start go, a later position winning a tie.
+const ATTEMPTS: Collection = {
+  file: 'attempts',
+  load(store, raw, drop) {
+    if (!Array.isArray(raw)) return;
+    const kept: AttemptRecord[] = [];
+    raw.forEach((entry, index) => {
+      const record = sanitizeAttempt(entry);
+      if (!record) return drop('attempts', String(index));
+      if (kept.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId)) return;
+      kept.push(record);
+    });
+    store.attempts = kept;
+  },
+  prune(store, now) {
+    const recent = store.attempts.filter((record) => (record.finishedAt !== null ? record.finishedAt : record.startedAt) >= now - KEEP_MS);
+    if (recent.length > ATTEMPTS_MAX) {
+      const newest = recent.map((record, index) => ({ record, index })).sort((a, b) => b.record.startedAt - a.record.startedAt || b.index - a.index).slice(0, ATTEMPTS_MAX);
+      const survivors = new Set(newest.map((entry) => entry.index));
+      store.attempts = recent.filter((_, index) => survivors.has(index));
+    } else store.attempts = recent;
+  },
+  save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean)
+};
 // Every collection of the ledger file, in the order the file lists them. A new collection is one line here (and its field on JobStore).
 const COLLECTIONS: Collection[] = [
   mapOf<OperatorRecord>('operator_tickets', (s) => s.operatorTickets, (v) => isObject(v) && number(v.issue) && string(v.title), 'kept'),
@@ -306,5 +335,6 @@ const COLLECTIONS: Collection[] = [
   listOf<RerunRecord>('reruns', (s) => s.reruns, (s, l) => { s.reruns = l; }, (v) => isObject(v) && string(v.repository), (v) => v.at),
   listOf<FindingRecord>('findings', (s) => s.findings, (s, l) => { s.findings = l; }, (v) => isObject(v) && string(v.reason), (v) => v.at),
   mapOf<FiledFinding>('filed_findings', (s) => s.filedFindings, (v) => isObject(v) && number(v.issue), 'kept'),
-  mapOf<InfraRetryRecord>('infra_retries', (s) => s.infraRetries, (v) => isObject(v) && string(v.repository) && string(v.sha) && number(v.retries) && typeof v.handed === 'boolean' && number(v.at), { age: (v) => v.at })
+  mapOf<InfraRetryRecord>('infra_retries', (s) => s.infraRetries, (v) => isObject(v) && string(v.repository) && string(v.sha) && number(v.retries) && typeof v.handed === 'boolean' && number(v.at), { age: (v) => v.at }),
+  ATTEMPTS
 ];
