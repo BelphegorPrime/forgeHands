@@ -25,15 +25,21 @@ test('release <bump> as title', () => {
 });
 
 test('bump <bump> as title', () => {
-  const result = parseReleaseRequest('bump minor', '');
-  assert.ok(ok(result));
-  assert.deepEqual(result.request, { kind: 'bump', bump: 'minor' });
+  for (const bump of ['patch', 'minor', 'major', 'rc', 'final']) {
+    const result = parseReleaseRequest(`bump ${bump}`, '');
+    assert.ok(ok(result), bump);
+    assert.equal(result.source, 'title');
+    assert.deepEqual(result.request, { kind: 'bump', bump });
+  }
 });
 
 test('<bump> release as title', () => {
-  const result = parseReleaseRequest('patch release', '');
-  assert.ok(ok(result));
-  assert.deepEqual(result.request, { kind: 'bump', bump: 'patch' });
+  for (const bump of ['patch', 'minor', 'major', 'rc', 'final']) {
+    const result = parseReleaseRequest(`${bump} release`, '');
+    assert.ok(ok(result), bump);
+    assert.equal(result.source, 'title');
+    assert.deepEqual(result.request, { kind: 'bump', bump });
+  }
 });
 
 test('release <version> as title', () => {
@@ -148,6 +154,13 @@ test('invalid bump diagnostic names the field and allowed values without echoing
     assert.ok(result.error.includes(bump));
   }
   assert.ok(!result.error.includes(invalidBump));
+});
+
+test('rejects bump: huge as an invalid bump field', () => {
+  const result = parseReleaseRequest('some ticket', 'bump: huge');
+  assert.ok(!ok(result));
+  assert.match(result.error, /bump field/);
+  assert.doesNotMatch(result.error, /huge/);
 });
 
 test('empty version field names field', () => {
