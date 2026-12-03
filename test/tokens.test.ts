@@ -69,12 +69,12 @@ const forgeSend = async (url, request) => {
   return reply(request.method === 'GET' ? [] : { id: 77 });
 };
 
-async function setup() {
+async function setup(sendForge = forgeSend) {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
+  const send = (url, request) => String(url).startsWith('https://forge.example/') ? sendForge(url, request) : oh.send(url, request);
   const logger = { error() {} };
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh };
@@ -233,4 +233,80 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   assert.deepEqual(tiers.free.tokens, { prompt: 150, completion: 15, cache_read: 5 });
   assert.deepEqual(tiers.cheap.tokens, { prompt: 7, completion: 1, cache_read: 2 });
   assert.equal(tiers.free.last_30_days.started, 3, 'the runs of 30 days are still counted in the window');
+});
+
+async function pollCost(t, job, observed, total, seen) {
+  t.oh.usage[job.conversation_id] = observed === undefined ? {} : { model: { accumulated_cost: observed } };
+  await t.dispatcher.tick();
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(Object.hasOwn(stored, 'cost'), total !== undefined);
+  assert.equal(stored.cost, total);
+  assert.equal(stored.cost_seen, seen);
+  return stored;
+}
+
+test('running polls persist explicit zero and only raise the cost high-water mark', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-cost');
+  await t.jobs.persist(clock);
+  await pollCost(t, job, undefined, undefined, undefined);
+  await pollCost(t, job, 0, 0, 0);
+  await pollCost(t, job, 1.25, 1.25, 1.25);
+  await pollCost(t, job, 1.25, 1.25, 1.25);
+  await pollCost(t, job, undefined, 1.25, 1.25);
+  await pollCost(t, job, 1, 1.25, 1.25);
+  await pollCost(t, job, 2, 2, 2);
+});
+
+test('legacy jobs use their stored total as the baseline, including zero', async () => {
+  for (const cost of [0, 4]) {
+    const t = await setup();
+    const job = addRunning(t, 'ai:changes', 'conv-legacy', { cost });
+    await t.jobs.persist(clock);
+    await pollCost(t, job, 0, cost, undefined);
+    await pollCost(t, job, cost + 1, cost + 1, cost + 1);
+  }
+});
+
+test('same-conversation resume persists only growth even on terminal snapshots during settle', async () => {
+  const t = await setup();
+  const id = 'conv-resume';
+  const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 2 });
+  t.oh.states[id] = 'stuck';
+  const resumed = await pollCost(t, job, 3, 9, 3);
+  assert.equal(resumed.resumed_from, 'stuck');
+  assert.equal(resumed.conversation_id, id);
+  const settling = await pollCost(t, job, 4, 10, 4);
+  assert.equal(settling.status, 'running');
+  assert.equal(settling.resumed_at, resumed.resumed_at);
+});
+
+test('cost growth does not defer timeout handling on an overdue running poll', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-overdue');
+  clock += t.config.maxRunMs + 1;
+  const stored = await pollCost(t, job, 1, 1, 1);
+  assert.equal(stored.resumed_from, 'timeout');
+});
+
+
+test('a failed pause-stop check still persists observed cost growth', async () => {
+  let checks = 0;
+  const t = await setup((url, request) => {
+    if (request.method === 'GET' && new URL(url).pathname.endsWith('/pulls/34')) {
+      checks++;
+      return { ok: false, status: 500, text: async () => 'unavailable' };
+    }
+    return forgeSend(url, request);
+  });
+  const id = 'conv-paused';
+  const job = addRunning(t, 'ai:changes', id, { cost: 8, cost_seen: 0 });
+  t.oh.states[id] = 'paused';
+  const stored = await pollCost(t, job, 1, 9, 1);
+  assert.equal(checks, 1);
+  assert.equal(stored.status, 'running');
+  assert.equal(stored.resumed_at, undefined);
 });

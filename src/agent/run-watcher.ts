@@ -83,7 +83,12 @@ export class RunWatcher {
         const data = (await response.json()) as Json;
         state = data.execution_status || data.status;
         const cost = conversationCost(data);
-        if (cost !== null && cost !== job.cost) { job.cost = cost; costChanged = true; }
+        const costSeen = job.cost_seen ?? job.cost ?? 0;
+        if (cost !== null && (cost > costSeen || (cost === 0 && job.cost === undefined && costSeen === 0))) {
+          job.cost = (job.cost ?? 0) + (cost - costSeen);
+          job.cost_seen = cost;
+          costChanged = true;
+        }
         usage = tokenUsage(data);
       }
     } catch (error) {
@@ -148,14 +153,14 @@ export class RunWatcher {
     }
     if (state !== null && TERMINAL.has(state)) {
       // A run continued a moment ago may still be reported in the state it stopped in: that is not news yet.
-      if (job.resumed_from === state && now - job.resumed_at! < RESUME_SETTLE_MS) return false;
+      if (job.resumed_from === state && now - job.resumed_at! < RESUME_SETTLE_MS) return costChanged;
       this.countTokens(job, usage);
       // A pause the operator wants is not resumed: the ticket is closed or its trigger label is gone (see pauseStop). Such a run ends as it is
       // (no split, no hand-over, no new branch update), and the operator's stop is the one thing ForgeHands does not fight.
       let stopped: string | null = null;
       if (state === 'paused' && (job.pause_resumes || 0) < this.host.config.pauseResumes) {
         try { stopped = await this.pauseStop(job); }
-        catch (error) { this.host.logger.error('could not read ' + job.key + ' to see whether it was stopped, trying again:', error.message); return false; }
+        catch (error) { this.host.logger.error('could not read ' + job.key + ' to see whether it was stopped, trying again:', error.message); return costChanged; }
       }
       if (stopped) {
         Object.assign(job, { status: 'failed', result: state, finished: now });
@@ -188,7 +193,6 @@ export class RunWatcher {
     }
     // A running worker that has used much of its iteration limit without a branch is nudged (NUDGE_AT_PERCENT).
     if (state === 'running' && await this.host.nudger.nudgeIfNoBranch(job, now)) return true;
-    if (costChanged) return true;
     // Free the slot of a run that never ends; the conversation itself is left alone unless the run is continued (see resume).
     // A continued run counts its timeout from the continuation.
     if (job.started && (job.resumed_at ?? job.started) + this.host.config.maxRunMs < now) {
@@ -196,7 +200,7 @@ export class RunWatcher {
       if (await this.resume(job, 'timeout', now)) return true;
       return this.failed(job, 'timeout', now);
     }
-    return false;
+    return costChanged;
   }
 
   // Why a paused run stays stopped, or null when it may be resumed. The operator stops a run by removing its trigger label (or closing the ticket):
