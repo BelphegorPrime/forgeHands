@@ -293,6 +293,37 @@ test('running polls persist explicit zero and only raise the cost high-water mar
   await pollCost(t, job, 2, 2, 2);
 });
 
+test('running polls ignore invalid-only costs and persist mixed valid costs across reloads', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-invalid-mixed-cost');
+  await t.jobs.persist(clock);
+  t.oh.usage[job.conversation_id] = {
+    first: { accumulated_cost: '9' },
+    second: { accumulated_cost: -1 },
+    third: { accumulated_cost: null }
+  };
+  await t.dispatcher.tick();
+  let reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  let stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(Object.hasOwn(stored, 'cost'), false);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), false);
+
+  t.oh.usage[job.conversation_id] = {
+    first: { accumulated_cost: 1.25 },
+    second: { accumulated_cost: 2.5 },
+    third: { accumulated_cost: '9' }
+  };
+  await t.dispatcher.tick();
+  reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(stored.cost, 3.75);
+  assert.equal(stored.cost_seen, 3.75);
+});
+
 test('legacy jobs use their stored total as the baseline, including zero', async () => {
   for (const cost of [0, 4]) {
     const t = await setup();
