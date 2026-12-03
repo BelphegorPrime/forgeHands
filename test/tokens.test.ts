@@ -240,6 +240,9 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   assert.deepEqual(usage.tokens, { prompt: 12, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
   assert.equal(usage.runs, 2);
   assert.equal(usage.reported, 1);
+  const zeroUsage = issueUsage([{ kind: 'worker', tokens: { prompt: 0 }, cost: null }, { kind: 'worker', tokens: null, cost: null }]);
+  assert.deepEqual(zeroUsage.tokens, { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
+  assert.equal(zeroUsage.reported, 1);
   assert.equal(tiers.free.last_30_days.started, 4, 'the runs of 30 days are still counted in the window');
 });
 
