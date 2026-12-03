@@ -139,10 +139,15 @@ test('same request twice counts as one', () => {
   assert.deepEqual(result.request, { kind: 'bump', bump: 'minor' });
 });
 
-test('bump field outside five bumps names bump field', () => {
-  const result = parseReleaseRequest('some ticket', 'bump: huge');
+test('invalid bump diagnostic names the field and allowed values without echoing input', () => {
+  const invalidBump = 'synthetic-private-input';
+  const result = parseReleaseRequest('some ticket', `bump: ${invalidBump}`);
   assert.ok(!ok(result));
-  assert.match(result.error, /bump/);
+  assert.match(result.error, /bump field/);
+  for (const bump of ['patch', 'minor', 'major', 'rc', 'final']) {
+    assert.ok(result.error.includes(bump));
+  }
+  assert.ok(!result.error.includes(invalidBump));
 });
 
 test('empty version field names field', () => {
