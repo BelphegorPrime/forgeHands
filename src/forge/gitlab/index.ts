@@ -306,6 +306,18 @@ export class GitlabForge implements Forge {
   async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'reopen' }); }
   dependencies(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'is_blocked_by'); }
   blocks(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'blocks'); }
+  // GitLab Free has no dependencies; without Premium the link is refused, so log it instead of throwing.
+  async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
+    try {
+      await this.call(repository, 'POST', '/issues/' + number + '/links', { target_project_id: encodeURIComponent(repository), target_issue_iid: dependsOn, link_type: 'is_blocked_by' });
+    } catch (error) {
+      if (/HTTP (402|403|404)\b/.test(error.message)) {
+        console.error('gitlab: cannot link issue ' + number + ' of ' + repository + ' to ' + dependsOn + ' (needs GitLab Premium): ' + error.message);
+        return;
+      }
+      throw error;
+    }
+  }
   // Issue links of the type `blocks` / `is_blocked_by` need GitLab Premium. Without it (or without the right to see them) GitLab answers
   // 403 or 404, or lists no such link: then there are no dependencies and nothing is held back. Links into other projects are left out,
   // because a number here means an issue of this project. A link into another project is dropped, never relabelled as local, because GitLab's link payload gives a project id and an IID only and the project path is not guessed.
