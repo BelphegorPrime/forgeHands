@@ -35,10 +35,6 @@ function isVersionToken(value: string): boolean {
   return VERSION_TOKEN.test(value);
 }
 
-function truncateInput(value: string): string {
-  return value.length > 80 ? value.slice(0, 80) : value;
-}
-
 function requestText(request: ReleaseRequest): string {
   if (request.kind === 'bump') return `release ${request.bump}`;
   return 'version request';
@@ -120,7 +116,7 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
     if (bump === undefined) {
       return {
         error:
-          `bump field: \`${truncateInput(fieldValue)}\` is not a valid bump; ` +
+          'bump field: invalid value; ' +
           'write bump: patch, minor, major, rc or final',
       };
     }
@@ -166,8 +162,8 @@ function scanBody(
 }
 
 export function parseReleaseRequest(
-  title: unknown,
-  body: unknown,
+  title: string,
+  body: string,
 ): RequestResult {
   if (typeof title !== 'string') {
     return {
