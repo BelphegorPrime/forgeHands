@@ -11,7 +11,7 @@ import { Dispatcher, tokenUsage } from '../src/agent/dispatch.ts';
 import { conversationCost } from '../src/agent/run-states.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
+import { buildStatus, issueUsage } from '../src/server/status.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const CHANGES = '44444444-4444-4444-8444-444444444444';
@@ -223,7 +223,8 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   t.jobs.add({ key: repo + '#57:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 57), status: 'done', created: clock - 2 * DAY, started: clock - 2 * DAY, finished: clock - 2 * DAY + MINUTE,
     tokens: { prompt: 100, completion: 10, cache_read: 5, cache_write: 1, reasoning: 2 }, attempts: 0 });
   t.jobs.add({ key: repo + '#58:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 58), status: 'done', created: clock - 3 * DAY, started: clock - 3 * DAY, finished: clock - 3 * DAY + MINUTE,
-    tokens: { prompt: 50, completion: 5, cache_read: 0, cache_write: 0, reasoning: 0 }, attempts: 0 });
+    tokens: { prompt: 50, completion: 5 }, attempts: 0 });
+  t.jobs.add({ key: repo + '#61:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 61), status: 'done', created: clock - DAY, started: clock - DAY, finished: clock - DAY + MINUTE, attempts: 0 });
   t.jobs.add({ key: repo + '#59:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 59), status: 'done', created: clock - 10 * DAY, started: clock - 10 * DAY, finished: clock - 10 * DAY + MINUTE,
     tokens: { prompt: 9999, completion: 9999, cache_read: 9999, cache_write: 0, reasoning: 0 }, attempts: 0 });
   t.jobs.add({ key: repo + '#60:ai:cheap', label: 'ai:cheap', event: eventOf('ai:cheap', 60), status: 'done', created: clock - DAY, started: clock - DAY, finished: clock - DAY + MINUTE,
@@ -232,7 +233,14 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   const tiers = status.summary[repo].tiers;
   assert.deepEqual(tiers.free.tokens, { prompt: 150, completion: 15, cache_read: 5 });
   assert.deepEqual(tiers.cheap.tokens, { prompt: 7, completion: 1, cache_read: 2 });
-  assert.equal(tiers.free.last_30_days.started, 3, 'the runs of 30 days are still counted in the window');
+  assert.deepEqual(status.issues.find((issue) => issue.issue === repo + '#58').runs[0].tokens, { prompt: 50, completion: 5, cache_read: 0, cache_write: 0, reasoning: 0 });
+  assert.equal(status.issues.find((issue) => issue.issue === repo + '#61').runs[0].tokens, null);
+  assert.deepEqual([...t.jobs.jobs.values()].find((job) => job.key === repo + '#58:ai:ready').tokens, { prompt: 50, completion: 5 }, 'projection does not densify stored source');
+  const usage = issueUsage([{ kind: 'worker', tokens: { prompt: 12 }, cost: null }, { kind: 'worker', tokens: null, cost: null }]);
+  assert.deepEqual(usage.tokens, { prompt: 12, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
+  assert.equal(usage.runs, 2);
+  assert.equal(usage.reported, 1);
+  assert.equal(tiers.free.last_30_days.started, 4, 'the runs of 30 days are still counted in the window');
 });
 
 async function pollCost(t, job, observed, total, seen) {

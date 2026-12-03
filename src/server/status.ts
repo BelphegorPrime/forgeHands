@@ -51,7 +51,7 @@ export interface CloneBreakerStatus {
 // What the runs of one ticket used: tokens and cost summed over the runs that reported them, in total and per run kind (worker, review, ...).
 // A sum is null when no run reported it (older conversations, a provider without a price), never 0; `runs` counts all runs of the kind,
 // `reported` those with tokens, so a partial sum is visible as such.
-export interface UsageSum { tokens: TokenTotals | null; cost: number | null; runs: number; reported: number }
+export interface UsageSum { tokens: Required<TokenTotals> | null; cost: number | null; runs: number; reported: number }
 export interface IssueUsage extends UsageSum { by_kind: Record<string, UsageSum> }
 // One of the most expensive open tickets (by prompt + completion + reasoning tokens).
 export interface ExpensiveIssue { issue: string; issue_url: string | null; title: string; rounds: number; tokens: number; cost: number | null; runs: number }
@@ -102,18 +102,18 @@ const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reas
 
 const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
 
-function addUsage(sum: UsageSum, tokens: TokenTotals | null, cost: number | null): void {
+function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null, cost: number | null): void {
   sum.runs += 1;
   if (tokens) {
     const total = sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
-    for (const field of TOKEN_FIELDS) total[field] += Number.isFinite(tokens[field]) ? tokens[field] : 0;
+    for (const field of TOKEN_FIELDS) total[field] += Number.isFinite(tokens[field]) ? tokens[field]! : 0;
     sum.reported += 1;
   }
   if (cost !== null) sum.cost = Math.round(((sum.cost ?? 0) + cost) * 1000) / 1000;
 }
 
 // The usage of one ticket from its runs (see IssueUsage).
-export function issueUsage(runs: { kind: string; tokens: TokenTotals | null; cost: number | null }[]): IssueUsage {
+export function issueUsage(runs: { kind: string; tokens: Partial<TokenTotals> | null; cost: number | null }[]): IssueUsage {
   const usage: IssueUsage = { ...emptyUsage(), by_kind: {} };
   for (const run of runs) {
     addUsage(usage, run.tokens, run.cost);
@@ -122,7 +122,7 @@ export function issueUsage(runs: { kind: string; tokens: TokenTotals | null; cos
   return usage;
 }
 
-const spent = (tokens: TokenTotals | null): number => tokens ? tokens.prompt + tokens.completion + tokens.reasoning : 0;
+const spent = (tokens: Partial<TokenTotals> | null): number => tokens ? (tokens.prompt || 0) + (tokens.completion || 0) + (tokens.reasoning || 0) : 0;
 
 // The ten open tickets with the most tokens; tickets without reported tokens are left out.
 export function expensiveIssues(issues: { issue: string; issue_url: string | null; title: string; rounds: number; closed?: true; usage: IssueUsage }[], limit = 10): ExpensiveIssue[] {
@@ -223,9 +223,9 @@ function tokenStats(config: DirectConfig, jobs: Job[], days: number, now: number
     if (!tier) continue;
     const repo = String(job.event?.repository?.full_name || job.key.split('#')[0]).toLowerCase();
     const entry = ((result[repo] ||= {})[tier] ||= emptyTokens());
-    entry.prompt += job.tokens.prompt;
-    entry.completion += job.tokens.completion;
-    entry.cache_read += job.tokens.cache_read;
+    entry.prompt += Number.isFinite(job.tokens.prompt) ? job.tokens.prompt : 0;
+    entry.completion += Number.isFinite(job.tokens.completion) ? job.tokens.completion : 0;
+    entry.cache_read += Number.isFinite(job.tokens.cache_read) ? job.tokens.cache_read : 0;
   }
   return result;
 }
@@ -318,7 +318,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       cost: typeof job.cost === 'number' ? Math.round(job.cost * 1000) / 1000 : null,
       retry_at: job.retry_at, waiting_for: job.waiting_for, waiting_for_files: job.waiting_for_files, waiting_for_run: job.waiting_for_run || undefined, escalated: job.escalated ? route?.escalateTo || undefined : undefined, fell_back: job.status === 'running' ? job.fell_back : undefined, delivered_on: job.delivered_on, created: job.created,
       resumes: job.status === 'running' && (job.resumes || job.pause_resumes) ? (job.resumes || 0) + (job.pause_resumes || 0) : undefined, escalated_after: job.escalated_after,
-      tokens: job.tokens ? { prompt: job.tokens.prompt, completion: job.tokens.completion, cache_read: job.tokens.cache_read, cache_write: job.tokens.cache_write ?? 0, reasoning: job.tokens.reasoning ?? 0 } : null
+      tokens: job.tokens ? { prompt: Number.isFinite(job.tokens.prompt) ? job.tokens.prompt : 0, completion: Number.isFinite(job.tokens.completion) ? job.tokens.completion : 0, cache_read: Number.isFinite(job.tokens.cache_read) ? job.tokens.cache_read : 0, cache_write: Number.isFinite(job.tokens.cache_write) ? job.tokens.cache_write : 0, reasoning: Number.isFinite(job.tokens.reasoning) ? job.tokens.reasoning : 0 } : null
     };
     const pullTicket = base.includes('!pr');
     const entry = byIssue.get(base) || {
