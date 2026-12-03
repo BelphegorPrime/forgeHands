@@ -17,6 +17,7 @@ export class JobStore {
   file: string;
   jobs = new Map<string, Job>();
   labels = new Map<string, SeenLabels>(); // repo#issue -> { labels, seen }: the labels seen on the last event of an issue
+  prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
   meta: { digest_sent?: string; e2e?: E2eRecord; clone_breaker?: CloneBreakerRecord } = {};
@@ -60,6 +61,28 @@ export class JobStore {
     this.file = file;
     this.logger = logger;
   }
+  setPrioritySetter(issueKey: string, label: string, by: string): boolean {
+    issueKey = issueKey.toLowerCase();
+    label = label.toLowerCase();
+    by = by.toLowerCase();
+    const setters = this.prioritySetters.get(issueKey) ?? {};
+    if (Object.hasOwn(setters, label) && setters[label] === by) return false;
+    // Define an own property even when the label is __proto__.
+    Object.defineProperty(setters, label, { value: by, enumerable: true, writable: true, configurable: true });
+    this.prioritySetters.set(issueKey, setters);
+    return true;
+  }
+
+  clearPrioritySetter(issueKey: string, label: string): boolean {
+    issueKey = issueKey.toLowerCase();
+    label = label.toLowerCase();
+    const setters = this.prioritySetters.get(issueKey);
+    if (!setters || !Object.hasOwn(setters, label)) return false;
+    delete setters[label];
+    if (Object.keys(setters).length === 0) this.prioritySetters.delete(issueKey);
+    return true;
+  }
+
   async load(): Promise<void> {
     let text: string;
     try {
@@ -321,6 +344,7 @@ const ATTEMPTS: Collection = {
 const COLLECTIONS: Collection[] = [
   mapOf<OperatorRecord>('operator_tickets', (s) => s.operatorTickets, (v) => isObject(v) && number(v.issue) && string(v.title), 'kept'),
   mapOf<SeenLabels>('labels', (s) => s.labels, (v) => isObject(v) && Array.isArray(v.labels), { age: (v) => v.seen }),
+  mapOf<Record<string, string>>('priority_setters', (s) => s.prioritySetters, (v) => isObject(v) && !Array.isArray(v) && Object.values(v).every(string), 'kept'),
   mapOf<number>('deleted_in_forge', (s) => s.deletedInForge, number, 'held'),
   mapOf<number>('gone_checks', (s) => s.goneChecks, number, 'held'),
   META,
