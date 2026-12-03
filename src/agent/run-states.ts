@@ -38,20 +38,18 @@ export const DEP_READS_PER_PASS = 40;
 export const ROUTE_KINDS = ['issue', 'pull_request', 'ci_failure', 'ci_success', 'epic_done', 'conflict', 'sensitive_review', 'main_red'];
 export const TOKEN_TYPES = ['prompt', 'completion', 'cache_read', 'reasoning'] as const;
 
-// Tokens of a conversation (stats.usage_to_metrics: one entry per usage id, each with its LLM calls in token_usages), summed. Null when the
-// conversation carries no usage at all.
+export const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
+// Tokens of a conversation (stats.usage_to_metrics: one entry per usage id, each with its LLM calls in token_usages), summed per observed key:
+// only finite nonnegative numbers count, and a field nobody reported stays absent. Null when no field was observed at all.
 export function tokenUsage(data: Json): TokenTotals | null {
   const usage = data?.stats?.usage_to_metrics ?? data?.metrics?.usage_to_metrics;
   if (!usage || typeof usage !== 'object') return null;
-  const totals: TokenTotals = { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
-  let reported = false;
+  const totals: TokenTotals = {};
   const add = (call: Json): void => {
-    totals.prompt += Number(call?.prompt_tokens) || 0;
-    totals.completion += Number(call?.completion_tokens) || 0;
-    totals.cache_read += Number(call?.cache_read_tokens) || 0;
-    totals.cache_write += Number(call?.cache_write_tokens) || 0;
-    totals.reasoning += Number(call?.reasoning_tokens) || 0;
-    reported = true;
+    for (const field of TOKEN_FIELDS) {
+      const value = call?.[field + '_tokens'];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) totals[field] = (totals[field] ?? 0) + value;
+    }
   };
   for (const entry of Object.values(usage) as Json[]) {
     // OpenHands (agent-canvas) keeps the running totals per LLM in accumulated_token_usage and may leave the per-call list empty;
@@ -60,10 +58,9 @@ export function tokenUsage(data: Json): TokenTotals | null {
     if (accumulated && typeof accumulated === 'object') add(accumulated);
     else for (const call of Array.isArray(entry?.token_usages) ? entry.token_usages as Json[] : []) add(call);
   }
-  // Nothing reported is unknown, not zero.
-  return reported ? totals : null;
+  // Nothing observed is unknown, not zero.
+  return Object.keys(totals).length ? totals : null;
 }
-
 // Accumulated LLM cost (USD) of a conversation, summed over valid usage metrics.
 export function conversationCost(data: Json): number | null {
   const usage = data?.stats?.usage_to_metrics;

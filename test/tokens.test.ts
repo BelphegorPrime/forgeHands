@@ -401,3 +401,56 @@ test('tokenUsage does not count a call twice when both totals and the per-call l
 test('tokenUsage without any reported usage is null, not zero', () => {
   assert.equal(tokenUsage({ stats: { usage_to_metrics: { default: { token_usages: [] } } } }), null);
 });
+test('tokenUsage keeps only observed keys, sums them across calls and entries, and keeps explicit zero', () => {
+  const data = { stats: { usage_to_metrics: {
+    a: { token_usages: [{ prompt_tokens: 5 }, { prompt_tokens: 7, reasoning_tokens: 0 }] },
+    b: { token_usages: [{ completion_tokens: 2 }, { cache_write_tokens: 0 }] }
+  } } };
+  const totals = tokenUsage(data);
+  assert.deepEqual(totals, { prompt: 12, reasoning: 0, completion: 2, cache_write: 0 });
+  assert.equal(Object.hasOwn(totals, 'reasoning'), true);
+  assert.equal(Object.hasOwn(totals, 'cache_read'), false);
+});
+test('tokenUsage ignores strings, negatives, NaN and Infinity, and is null when nothing else is observed', () => {
+  const invalid = { prompt_tokens: '5', completion_tokens: -1, cache_read_tokens: NaN, cache_write_tokens: Infinity, reasoning_tokens: -Infinity };
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid] } } } }), null);
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: { accumulated_token_usage: invalid, token_usages: [] } } } }), null);
+  assert.deepEqual(tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid, { prompt_tokens: 3 }] } } } }), { prompt: 3 });
+});
+test('tokenUsage is null for empty entries, empty calls and no observation', () => {
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: {}, b: { token_usages: [{}] }, c: { accumulated_token_usage: {} } } } }), null);
+  assert.equal(tokenUsage({}), null);
+});
+test('tokenUsage prefers accumulated_token_usage per entry and falls back to the per-call list of older versions', () => {
+  const data = { stats: { usage_to_metrics: {
+    new: { accumulated_token_usage: { prompt_tokens: 30 }, token_usages: [{ prompt_tokens: 10, completion_tokens: 9 }] },
+    old: { token_usages: [{ prompt_tokens: 1 }, { completion_tokens: 4 }] }
+  } } };
+  assert.deepEqual(tokenUsage(data), { prompt: 31, completion: 4 });
+});
+test('countTokens touches only observed keys, keeps a high-water mark and does not add a field that was not observed', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-sparse', { tokens: { prompt: 100, completion: 0, reasoning: 8 }, tokens_seen: { prompt: 40, cache_write: 3 } });
+  t.oh.usage['conv-sparse'] = { default: { token_usages: [{ prompt_tokens: 60, reasoning_tokens: 0 }] } };
+  t.oh.states['conv-sparse'] = 'finished';
+  clock += 5 * MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'done');
+  assert.deepEqual(job.tokens, { prompt: 120, completion: 0, reasoning: 8 });
+  assert.deepEqual(job.tokens_seen, { prompt: 60, cache_write: 3, reasoning: 0 });
+  assert.equal(tokens('prompt'), 20);
+  assert.equal(tokens('completion'), 0);
+  assert.equal(tokens('reasoning'), 0);
+  t.dispatcher.runWatcher.countTokens(job, { prompt: 50 });
+  assert.deepEqual(job.tokens, { prompt: 120, completion: 0, reasoning: 8 });
+  assert.equal(job.tokens_seen.prompt, 60);
+  t.dispatcher.runWatcher.countTokens(job, null);
+  assert.deepEqual(job.tokens_seen, { prompt: 60, cache_write: 3, reasoning: 0 });
+});
+test('countTokens stores nothing for a missing field and keeps explicit zero as an own key', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-zero');
+  t.dispatcher.runWatcher.countTokens(job, { cache_write: 0 });
+  assert.deepEqual(job.tokens, { cache_write: 0 });
+  assert.deepEqual(job.tokens_seen, { cache_write: 0 });
+});

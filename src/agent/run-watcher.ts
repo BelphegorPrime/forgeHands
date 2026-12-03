@@ -3,7 +3,7 @@
 import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
 import type { TokenTotals, Job, Json } from '../types.ts';
-import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, RESUMABLE, PAUSE_MESSAGE, RESUME_SETTLE_MS, ESCALATABLE, ROUTE_KINDS, TOKEN_TYPES, tokenUsage, conversationCost } from './run-states.ts';
+import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, RESUMABLE, PAUSE_MESSAGE, RESUME_SETTLE_MS, ESCALATABLE, ROUTE_KINDS, TOKEN_TYPES, TOKEN_FIELDS, tokenUsage, conversationCost } from './run-states.ts';
 import { classifyProviderError, detectCloneFailure, INFRA_RETRY_LIMIT, retryInfra } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 
@@ -263,21 +263,25 @@ export class RunWatcher {
   // counted already, so a continued run adds only what came after. A read that failed (no usage) adds nothing.
   countTokens(job: Job, usage: TokenTotals | null): void {
     if (!usage) return;
-    const seen = job.tokens_seen;
-    const totals = { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0, ...job.tokens };
-    const delta = { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
-    for (const field of Object.keys(delta) as (keyof TokenTotals)[]) {
-      delta[field] = Math.max(0, usage[field] - (seen?.[field] ?? 0));
-      totals[field] += delta[field];
+    const totals: TokenTotals = { ...job.tokens };
+    const baseline: TokenTotals = { ...job.tokens_seen };
+    const delta: TokenTotals = {};
+    for (const field of TOKEN_FIELDS) {
+      const observed = usage[field];
+      if (observed === undefined) continue;
+      const previous = baseline[field] ?? 0;
+      delta[field] = Math.max(0, observed - previous);
+      totals[field] = (totals[field] ?? 0) + delta[field];
+      baseline[field] = Math.max(previous, observed);
     }
     job.tokens = totals;
-    job.tokens_seen = usage;
+    job.tokens_seen = baseline;
     const tiers = new Set([...this.host.config.routes.values()].map((route) => route.tier));
     const labels = {
       repository: known(String(job.event?.repository?.full_name).toLowerCase(), this.host.config.allowedRepos), tier: known(this.host.tierOf(job), tiers),
       kind: known(this.host.config.routes.get(job.label)?.kind || 'issue', ROUTE_KINDS)
     };
-    for (const type of TOKEN_TYPES) if (delta[type] > 0) metrics.inc('forgehands_tokens_total', { ...labels, type }, delta[type]);
+    for (const type of TOKEN_TYPES) if ((delta[type] ?? 0) > 0) metrics.inc('forgehands_tokens_total', { ...labels, type }, delta[type]);
   }
 
   // The run call of a continued conversation. 200 starts it, 409 says it runs already: both clear the pending call. 404 means the conversation is
