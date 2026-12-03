@@ -39,7 +39,7 @@ export interface EpicGapHooks {
   startReview: (event: ForgeEvent, epic: Json) => Promise<boolean>;
 }
 
-export type EpicGapOutcome = 'no_forgejo_access' | 'closed' | 'unreadable' | 'same_sha' | 'replanned' | 'handed';
+export type EpicGapOutcome = 'not_checkable' | 'no_forgejo_access' | 'closed' | 'unreadable' | 'same_sha' | 'replanned' | 'handed';
 // What a finished replan run (or the sweep for a stalled one) decided: nothing, the sub-issues it created wait, the epic is reviewed once more,
 // or the human was called.
 export type ReplanOutcome = 'skipped' | 'unreadable' | 'waiting' | 'rereviewed' | 'handed_no_plan';
@@ -102,6 +102,7 @@ export class EpicGaps {
   // Called when the epic review run of `job` finished. Best effort: a failed read or write is logged and the decision is left for the next
   // review. A dry run writes nothing (the transport stops the writes) and keeps no record.
   async review(job: Job): Promise<EpicGapOutcome> {
+    if (job.infra_kind === 'clone' && job.status === 'queued') return 'not_checkable';
     if (!this.config.forgejo) return 'no_forgejo_access';
     const event = job.event;
     const repository = event.repository.full_name;
@@ -262,9 +263,13 @@ export class EpicGaps {
     for (const record of [...this.jobs.epicGaps.values()]) {
       if (record.human || record.replans < 1) continue;
       const epicJobs = this.jobs.list().filter((job) => job.event?.issue && !job.event.pull_request && epicKey(job.event.repository.full_name, job.event.issue.number) === epicKey(record.repository, record.issue));
-      if (epicJobs.some((job) => ACTIVE.has(job.status) && (this.config.routes.get(job.label)?.kind === 'epic_done' || this.hooks.isPlanner(job.label)))) continue;
+      const reviews = epicJobs.filter((job) => this.config.routes.get(job.label)?.kind === 'epic_done').sort((a, b) => a.created - b.created);
+      const latestReview = reviews.at(-1);
+      const rereviewAt = record.rereview_at ?? record.at;
+      if (epicJobs.some((job) => job.infra_kind && job.status === 'queued' && this.config.routes.get(job.label)?.kind === 'epic_done') || epicJobs.some((job) => ACTIVE.has(job.status) && (this.config.routes.get(job.label)?.kind === 'epic_done' || this.hooks.isPlanner(job.label)))) continue;
       if (record.rereview) {
-        if (now - (record.rereview_at ?? record.at) <= limit) continue;
+        if (latestReview?.status === 'failed' && latestReview.created >= rereviewAt && (latestReview.infra_kind === 'clone' || latestReview.infra_kind === 'provider')) continue;
+        if (now - rereviewAt <= limit) continue;
         const event = epicJobs.at(-1)?.event;
         if (!event || isDry(this.config, event.repository.full_name)) continue;
         const text = 'ForgeHands: epic #' + record.issue + ' stays open: the planner created no sub-issues, and the epic review started once more did not decide within '
