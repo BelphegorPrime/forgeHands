@@ -3,6 +3,7 @@
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## Unreleased
+- The trusted Git rule starts with `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"`, because OpenHands exports a secret only to commands that name it; README documents this and the container-level setup.
 
 - End-to-end clone breaker coverage and operator documentation for its hold, recovery trial, handover alert, and transition metric.
 
