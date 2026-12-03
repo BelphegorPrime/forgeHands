@@ -105,6 +105,22 @@ export class TicketCleanup {
       return ticketKeys.has(job.key.toLowerCase().split(':')[0]);
     });
   }
+
+  // Interrupted E2E runs must not leave unstarted jobs to run on a later pass.
+  async dropUnstartedE2eJobs(jobs: readonly Job[]): Promise<void> {
+    const kept = jobs.filter((job) => (job.status === 'queued' || job.status === 'waiting') && !job.conversation_id);
+    if (!kept.length) return;
+    const now = this.host.now();
+    let changed = false;
+    for (const job of kept) {
+      if (isDry(this.host.config, job.event.repository.full_name)) continue;
+      Object.assign(job, { status: 'deleted', finished: now, result: 'dropped: the end-to-end run was interrupted before this run started' });
+      delete job.waiting_for; delete job.waiting_for_files; delete job.waiting_for_run;
+      changed = true;
+    }
+    if (changed) await this.host.jobs.persist(now);
+  }
+
   // The same for a ticket of the ledger ("repo#n" or "repo!pr<n>"), as the ledger sync names it.
   async dropDeletedTicket(ticket: string): Promise<boolean> {
     const match = /^(.+?)([#!])(?:pr)?(\d+)$/.exec(ticket);

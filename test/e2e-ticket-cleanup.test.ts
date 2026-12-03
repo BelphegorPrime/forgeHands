@@ -69,3 +69,41 @@ test('keeps queued job with conversation_id in selection and selects after reloa
   const again = new TicketCleanup({ jobs: loaded, config: {}, logger: { error() {}, log() {} }, now: () => 1_000_000 });
   assert.deepEqual(select(again), [loaded.list(true)[0]]);
 });
+
+test('drops only scoped queued and waiting jobs without conversations durably', async () => {
+  const { jobs, cleanup } = await setup();
+  const queued = add(jobs, { status: 'queued' });
+  const waiting = add(jobs, { status: 'waiting', key: 'owner/repo#5:wait' });
+  queued.waiting_for = 'job'; queued.waiting_for_files = ['a']; queued.waiting_for_run = 'run';
+  waiting.waiting_for = 'job'; waiting.waiting_for_files = ['b']; waiting.waiting_for_run = 'run';
+  const ownedPr = add(jobs, { key: 'owner/repo!pr27:review', pr: 27 });
+  const unrelatedPr = add(jobs, { key: 'owner/repo#5:review', pr: 28 });
+  const otherRepo = add(jobs, { key: 'owner/other#5:ready', repository: 'owner/other' });
+  const continuation = add(jobs, { key: 'owner/repo#5:continuation', conversation_id: 'conv' });
+  const running = add(jobs, { key: 'owner/repo#5:running', status: 'running' });
+  const selected = [...select(cleanup, [5], [27])];
+  await cleanup.dropUnstartedE2eJobs(selected);
+  const loaded = new JobStore(join(dir, 'jobs.json')); await loaded.load();
+  const rows = loaded.list();
+  for (const original of [queued, waiting, ownedPr]) {
+    const job = rows.find((row) => row.id === original.id);
+    assert.equal(job.status, 'deleted'); assert.ok(job.finished); assert.match(job.result, /^dropped:/);
+    assert.equal('waiting_for' in job, false); assert.equal('waiting_for_files' in job, false); assert.equal('waiting_for_run' in job, false);
+  }
+  assert.equal(rows.find((row) => row.id === unrelatedPr.id).status, 'queued');
+  assert.equal(rows.find((row) => row.id === otherRepo.id).status, 'queued');
+  assert.equal(rows.find((row) => row.id === continuation.id).status, 'queued');
+  assert.equal(rows.find((row) => row.id === continuation.id).conversation_id, 'conv');
+  assert.equal(rows.find((row) => row.id === running.id).status, 'running');
+  const empty = new TicketCleanup({ jobs: loaded, config: {}, logger: { error() {}, log() {} }, now: () => 1_000_000 });
+  await empty.dropUnstartedE2eJobs([]);
+  const reloaded = new JobStore(join(dir, 'jobs.json')); await reloaded.load();
+  assert.deepEqual(reloaded.list().map((job) => job.status), rows.map((job) => job.status));
+  assert.equal(reloaded.list().find((row) => row.id === queued.id).status, 'deleted');
+});
+
+test('propagates persistence failure while dropping unstarted jobs', async () => {
+  const { jobs, cleanup } = await setup(); add(jobs); const selected = select(cleanup);
+  jobs.persist = () => Promise.reject(new Error('disk full'));
+  await assert.rejects(() => cleanup.dropUnstartedE2eJobs(selected), /disk full/);
+});
