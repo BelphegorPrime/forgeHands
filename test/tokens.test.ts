@@ -257,6 +257,11 @@ test('errored retry conversation cost is persisted once across replacement polls
   assert.equal(job.status, 'queued');
   assert.equal(job.cost, 4);
   assert.equal(job.cost_seen, 4);
+  let store = new JobStore(t.jobs.file);
+  await store.load();
+  let persisted = store.jobs.get(job.id)!;
+  assert.equal(persisted.cost, 4);
+  assert.equal(persisted.cost_seen, 4);
 
   clock = job.next_try + 1;
   await t.dispatcher.tick();
@@ -264,6 +269,11 @@ test('errored retry conversation cost is persisted once across replacement polls
   assert.notEqual(job.conversation_id, 'conv-cost-retry');
   assert.equal(job.cost, 4);
   assert.equal(job.cost_seen, 0);
+  store = new JobStore(t.jobs.file);
+  await store.load();
+  persisted = store.jobs.get(job.id)!;
+  assert.equal(persisted.cost, 4);
+  assert.equal(persisted.cost_seen, 0);
 
   await pollCost(t, job, 1, 5, 1);
   await pollCost(t, job, 1, 5, 1);
