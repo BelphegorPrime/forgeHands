@@ -401,7 +401,12 @@ export class Dispatcher {
     const key = this.jobs.reviewKey(repository, number);
     const record = this.jobs.reviewRounds.get(key) ?? { at: this.now(), seen: [] };
     const previous = record.previous;
-    const fingerprint = createHash('sha256').update(verdict.author + '\0' + verdict.body.trim().replace(/\r\n/g, '\n')).digest('hex');
+    const parsed = parseReviewEvidence(verdict.body);
+    const normalize = (text: string | null) => text?.trim().replace(/\s+/g, ' ');
+    const fingerprint = createHash('sha256').update(JSON.stringify([verdict.author,
+      [...new Set(parsed.findings.map(finding => finding.key))].sort(),
+      normalize(parsed.ticketFault), normalize(parsed.correctedTicket)
+    ])).digest('hex');
     record.at = this.now();
     record.seen = [...record.seen, verdict.id].slice(-REVIEW_HISTORY_LIMIT);
     this.jobs.reviewRounds.set(key, record);
@@ -411,7 +416,6 @@ export class Dispatcher {
       await this.jobs.persist(this.now());
       return 'duplicate_review';
     }
-    const parsed = parseReviewEvidence(verdict.body);
     const findings = parsed.findings.filter(finding => finding.key.length <= REVIEW_FINDING_KEY_LIMIT).slice(0, REVIEW_FINDING_LIMIT);
     const match = findings.find(finding => previous?.keys.includes(finding.key));
     record.previous = { id: verdict.id, head: verdict.head, source: verdict.source, fingerprint, keys: findings.map(finding => finding.key) };

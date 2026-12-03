@@ -96,7 +96,7 @@ test('both channels do not count one logical rejection twice', async () => {
   f.comment(1, finding());
   assert.equal(await f.round(), 'queued');
   await f.finishRound();
-  f.review(2, finding());
+  f.review(2, finding().replace('Missing check', 'MISSING   CHECK') + '\n\nNative review copy.');
   assert.equal(await f.native(), 'duplicate_review');
   assert.equal(f.rounds, 1);
   assert.equal(commentsOf(f.forge).length, 0);
