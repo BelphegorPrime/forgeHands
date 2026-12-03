@@ -586,6 +586,8 @@ export interface Job {
   result?: string;
   error?: string;
   cost?: number;
+  /** Highest cost observed in the current conversation. */
+  cost_seen?: number;
   next_try?: number;
   retry_at?: number;
   rate_limited?: number;
