@@ -20,7 +20,7 @@ const GB = 1e9;
 export const PASS_EVERY_MS = 30 * 60000;
 const FIRST_PASS_MS = 60000;
 // The names ForgeHands gives a clone directory (see workspaceName): repository, then an epic (no suffix), or an issue or a dependency bot's
-// pull request with the optional suffix of a round, a review, a fix, a conflict or a security review (at most 8 characters of a delivery id
+// pull request with the optional suffix of a round, a review, a re-review, a fix, a conflict or a security review (at most 8 characters of a delivery id
 // or a commit). Nothing else is ever a candidate.
 const SCHEME = /^\w[\w.-]*-[\w.-]+-(?:epic-\d+|(?:issue|pr)-\d+(?:-(?:round|review|rereview|fix|conflict|security)-\w{0,8})?)$/;
 

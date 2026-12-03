@@ -315,3 +315,28 @@ test('the disk gauges and the cleanup counter are exported only while the cleanu
   assert.match(text, /^forgehands_workspace_cleaned_total \d+$/m);
   await rm(s.base, { recursive: true, force: true });
 });
+
+test('a finished re-review workspace is eligible for cleanup after WORKSPACE_KEEP_HOURS', async () => {
+  const s = await setup();
+  const event = { ...issueEvent(11), type: 'ci.success', pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null }, ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null }, rereview: true };
+  addJob(s.jobs, event, 'done', { ended: 30 * HOUR, label: 'ci:success' });
+  const dir = await clone(s.root, 'owner-hello-issue-11-rereview-abcdef12', 2 * DAY);
+  await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
+  assert.equal(existsSync(dir), false);
+});
+
+test('a running re-review workspace stays protected however old', async () => {
+  const s = await setup();
+  const event = { ...issueEvent(11), type: 'ci.success', pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null }, ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null }, rereview: true };
+  addJob(s.jobs, event, 'running', { created: NOW - 10 * DAY, label: 'ci:success' });
+  const dir = await clone(s.root, 'owner-hello-issue-11-rereview-abcdef12', 10 * DAY);
+  await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
+  assert.equal(existsSync(dir), true);
+});
+
+test('an unrelated name next to a re-review name is still never touched', async () => {
+  const s = await setup();
+  const dir = await clone(s.root, 'owner-hello-issue-11-rereviewx-abcdef12', 10 * DAY);
+  await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
+  assert.equal(existsSync(dir), true);
+});
