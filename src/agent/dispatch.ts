@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createForge, createTransport } from '../forge/index.ts';
 import { Merger } from './merge.ts';
 import type { VerdictEvidence } from './merge.ts';
@@ -25,7 +25,7 @@ import { metrics, known, CLONE_BREAKER_STATES } from '../metrics.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { isBotPull } from './bot.ts';
-import type { BranchPushEvent, CloneBreakerState, DirectConfig, Route, RouteKind, Fetch, ForgeEvent, Job, Json, Logger, NormalizedEvent, PushEvent } from '../types.ts';
+import type { BranchPushEvent, CloneBreakerState, DirectConfig, Route, RouteKind, Fetch, ForgeEvent, Job, Json, Logger, NormalizedEvent, PushEvent, ReviewRoundRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../forge/index.ts';
 import type { Issue } from '../types/forge.ts';
@@ -375,7 +375,7 @@ export class Dispatcher {
       const key = this.jobs.reviewKey(repository, number);
       const record = this.jobs.reviewRounds.get(key);
       if (record?.escalation) {
-        if (!record.escalation.posted && pr?.state === 'open' && !pr.merged) await this.deliverReviewEscalation(repository, number, record.escalation);
+        if (!record.escalation.posted && pr?.state === 'open' && !pr.merged) await this.deliverReviewEscalation(repository, number, record.escalation, true);
         return 'review_escalated';
       }
       if (pr?.labels?.some((label: Json) => label.name === REVIEW_ESCALATE_LABEL)) return 'review_escalated';
@@ -424,7 +424,7 @@ export class Dispatcher {
       const text = (parsed.ticketFault ? 'the reviewer reported a ticket fault:' : 'a blocking finding repeated in consecutive verdicts:')
         + '\n\n' + quote(parsed.ticketFault ?? match!.quote)
         + (parsed.correctedTicket ? '\n\nProposed correction:\n\n' + quote(parsed.correctedTicket) : '');
-      record.escalation = { text, posted: false };
+      record.escalation = { id: randomUUID(), text, posted: false };
       await this.jobs.persist(this.now());
       await this.deliverReviewEscalation(repository, number, record.escalation);
       return 'review_escalated';
@@ -432,14 +432,24 @@ export class Dispatcher {
     await this.jobs.persist(this.now());
   }
 
-  private async deliverReviewEscalation(repository: string, number: number, escalation: { text: string; posted: boolean }): Promise<void> {
+  private async deliverReviewEscalation(repository: string, number: number, escalation: NonNullable<ReviewRoundRecord['escalation']>, retry = false): Promise<void> {
     const labels = await this.forge.labelsOf(repository, number);
     if (!labels?.some(label => label.name === REVIEW_ESCALATE_LABEL)) {
       const label = await this.forge.findOrCreateLabel(repository, REVIEW_ESCALATE_LABEL, '#b60205');
       await this.forge.addLabels(repository, number, [label]);
     }
-    await this.merger.remark(repository, number, 'This comment was created by an AI agent on behalf of the repository operator. No further changes round was started: '
-      + escalation.text, false, true);
+    if (!escalation.id) {
+      escalation.id = randomUUID();
+      await this.jobs.persist(this.now());
+    }
+    const marker = '<!-- forgehands:review-escalation:' + escalation.id + ' -->';
+    const login = retry ? await this.forge.agentLogin?.() : null;
+    const posted = login && (await this.forge.listComments(repository, number, 100)).some(comment =>
+      comment.user?.login?.toLowerCase() === login && comment.body.endsWith('\n\n' + marker));
+    if (!posted) {
+      await this.merger.remark(repository, number, 'This comment was created by an AI agent on behalf of the repository operator. No further changes round was started: '
+        + escalation.text + '\n\n' + marker, false, true);
+    }
     escalation.posted = true;
     await this.jobs.persist(this.now());
   }

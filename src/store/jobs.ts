@@ -374,6 +374,7 @@ const COLLECTIONS: Collection[] = [
       || previous.keys.length > REVIEW_FINDING_LIMIT || !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT))) return false;
     const escalation = v.escalation;
     return escalation === undefined || (isObject(escalation) && string(escalation.text)
+      && (escalation.id === undefined || (string(escalation.id) && /^[a-f0-9-]{36}$/.test(escalation.id)))
       && escalation.text.length <= REVIEW_ESCALATION_TEXT_LIMIT && typeof escalation.posted === 'boolean');
   }, { age: (v) => v.at }, true),
   mapOf<Hold>('holds', (s) => s.holds, (v) => isObject(v) && string(v.sha), 'kept'),

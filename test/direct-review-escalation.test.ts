@@ -16,8 +16,9 @@ const changes = () => event('ai:changes', 26, {
 async function fixture(source = 'comment', settings = {}) {
   const pr = { ...goodRoutes()['GET ' + API + '/pulls/34'], labels: [{ id: 1, name: 'unrelated' }] };
   const comments = [], reviews = [];
-  let failComment = false, failLabel = false;
+  let failComment = false, failLabel = false, loseAck = false;
   const forge = fakeForgejo(goodRoutes({
+    ['GET /api/v1/user']: { login: 'openhands' },
     ['GET ' + API + '/pulls/34']: pr,
     ['GET ' + API + '/pulls/34/reviews']: reviews,
     ['GET ' + API + '/issues/34/comments']: comments,
@@ -30,7 +31,11 @@ async function fixture(source = 'comment', settings = {}) {
       return pr.labels;
     },
     ['DELETE ' + API + '/issues/34/labels/319']: () => { pr.labels = pr.labels.filter(l => l !== label); return {}; },
-    ['POST ' + API + '/issues/34/comments']: () => failComment ? { __status: 503 } : {},
+    ['POST ' + API + '/issues/34/comments']: (_url, body) => {
+      if (failComment) return { __status: 503 };
+      comments.push({ id: 100 + comments.length, user: { login: 'openhands' }, body: body.body });
+      return loseAck ? { __status: 503 } : {};
+    },
     ['GET ' + API + '/git/commits/next-head']: { created: '2026-11-15T11:05:00Z' }
   }));
   const config = loadConfig(env(reviewEnv({ VERDICT_SOURCE: source, ALLOWED_SENDERS: 'reviewer,marcel', HUMAN_LOGIN: 'marcel', ...settings })));
@@ -53,7 +58,7 @@ async function fixture(source = 'comment', settings = {}) {
       for (const job of this.jobs.list()) if (job.status === 'queued') Object.assign(job, { status: 'finished', finished: ++ctx.clock });
       await this.jobs.persist(ctx.clock);
     },
-    fail(value) { failComment = value === 'comment'; failLabel = value === 'label'; },
+    fail(value) { failComment = value === 'comment'; failLabel = value === 'label'; loseAck = value === 'ack'; },
     get rounds() { return this.jobs.list().length; }
   };
   await f.restart();
@@ -176,4 +181,18 @@ test('agent label updates do not reset a handover; the human reset lifts it and 
   f.comment(2, finding());
   assert.equal(await f.round(), 'queued');
   assert.equal(commentsOf(f.forge).length, 1);
+});
+
+
+test('lost comment acknowledgement does not duplicate escalation after restart', async () => {
+  const f = await fixture('review');
+  f.review(1, negative('Ticket fault: wrong ticket'));
+  f.fail('ack');
+  await assert.rejects(f.native(), /HTTP 503/);
+  assert.equal(f.comments.length, 1);
+  await f.restart();
+  f.fail(null);
+  assert.equal(await f.native(), 'review_escalated');
+  assert.equal(f.comments.length, 1);
+  assert.equal(f.rounds, 0);
 });

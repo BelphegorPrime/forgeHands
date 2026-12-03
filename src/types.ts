@@ -674,7 +674,7 @@ export interface ReviewRoundRecord {
   at: number;
   seen: string[];
   previous?: { id: string; head: string; source: 'comment' | 'review'; fingerprint: string; keys: string[] };
-  escalation?: { text: string; posted: boolean };
+  escalation?: { id?: string; text: string; posted: boolean };
 }
 
 /** A NOT OK point of a reviewer verdict on a pull request head, normalized (RECURRING_REASON_MIN); kept 30 days. `url` links the verdict comment or review. */
