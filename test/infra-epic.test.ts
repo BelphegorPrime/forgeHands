@@ -8,24 +8,26 @@ const make = (job) => {
   const event = { repository: { full_name: 'owner/repo' }, issue: { number: 9 } };
   const jobs = { epicGaps: new Map(), list: () => [job], persist: async () => {} };
   const calls = [];
+  const issue = { state: 'open' };
   const gaps = new EpicGaps({ forgejo: true, routes: new Map(), epicGapReplan: 1 }, jobs, {
-    getIssue: async () => { calls.push('issue'); return { state: 'open' }; },
+    getIssue: async () => { calls.push('issue'); return issue; },
     branchTip: async () => { calls.push('branch'); return 'head'; },
     listComments: async () => { calls.push('comments'); return job.comments || []; },
     agentLogin: async () => 'agent'
   }, { error() {} }, () => Date.now(), { hand: async (...args) => calls.push(['hand', ...args]), created: () => [], isPlanner: () => false, startReview: async () => false });
   job.event = event;
-  return { gaps, jobs, calls, event };
+  return { gaps, jobs, calls, event, issue };
 };
 
-const watcherFor = (t, job, { exhausted = false } = {}) => {
+const watcherFor = (t, job, { exhausted = false, cloneFailure = true } = {}) => {
   const now = Date.now();
   const comment = { created_at: new Date(now - 500).toISOString(), user: { login: 'agent' }, body: 'git clone failed: repository not found' };
-  job.comments = [comment, { ...comment, user: { login: 'reviewer' }, body: 'Not met: criterion' }];
+  const finding = { ...comment, user: { login: 'reviewer' }, body: 'Not met: criterion' };
+  job.comments = cloneFailure ? [comment, finding] : [finding];
   const host = {
     api: async (method, path) => path.includes('/events/search')
       ? { ok: true, json: async () => ({ items: [] }) }
-      : { ok: true, json: async () => ({ execution_status: 'error' }) },
+      : { ok: true, json: async () => ({ execution_status: cloneFailure ? 'error' : 'finished' }) },
     config: { forgejo: true, routes: new Map([['epic_done', { kind: 'epic_done' }]]), allowedRepos: new Set(), epicGapStallMinutes: 1 },
     forge: t.gaps.forge, logger: { error() {} }, now: () => now,
     jobs: t.jobs, markForHuman: async (...args) => t.calls.push(['human', ...args]),
@@ -44,8 +46,12 @@ test('watcher requeues clone-failed running epic review without assessing Not me
   await watcher.poll(job, Date.now());
   assert.equal(job.status, 'queued');
   assert.equal(job.infra_kind, 'clone');
-  assert.deepEqual(t.jobs.epicGaps.size, 0);
-  assert.equal(t.calls.some((call) => Array.isArray(call) && call[0] === 'human'), false);
+  const callsBeforeGapReview = [...t.calls];
+  assert.equal(await t.gaps.review(job), 'not_checkable');
+  assert.deepEqual(t.calls, callsBeforeGapReview, 'gap review makes no forge calls or handovers');
+  assert.equal(t.issue.state, 'open');
+  assert.equal(t.jobs.epicGaps.size, 0);
+  assert.equal(t.calls.some((call) => Array.isArray(call) && ['hand', 'human'].includes(call[0])), false);
 });
 test('watcher exhaustion hands epic to human once and sweep does not duplicate it', async () => {
   const job = { key: 'owner/repo#9', label: 'epic_done', status: 'running', started: Date.now() - 2000, conversation_id: 'conv', created: 2, infra_retry: 3, event: { repository: { full_name: 'owner/repo' }, issue: { number: 9 } } };
@@ -65,12 +71,13 @@ test('watcher exhaustion hands epic to human once and sweep does not duplicate i
   assert.equal(t.jobs.epicGaps.get('owner/repo#9'), record);
   assert.equal(t.calls.filter((call) => Array.isArray(call) && call[0] === 'human').length, 1);
 });
-test('real Not met review without infrastructure failure still records a gap', async () => {
-  const job = { status: 'done', started: Date.now() };
+test('watcher records a genuine Not met finding when the epic review finishes', async () => {
+  const job = { key: 'owner/repo#9', label: 'epic_done', status: 'running', started: Date.now() - 2000, conversation_id: 'conv', created: 1 };
   const t = make(job);
-  job.comments = [{ created_at: new Date().toISOString(), user: { login: 'reviewer' }, body: 'Not met: criterion' }];
-  assert.equal(await t.gaps.review(job), 'handed');
+  assert.equal(await watcherFor(t, job, { cloneFailure: false }).poll(job, Date.now()), true);
+  assert.equal(job.status, 'done');
   assert.equal(t.jobs.epicGaps.size, 1);
+  assert.ok(t.jobs.epicGaps.has('owner/repo#9'));
 });
 
 for (const infra_kind of ['clone', 'provider']) {
