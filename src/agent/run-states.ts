@@ -56,12 +56,19 @@ export function tokenUsage(data: Json): TokenTotals | null {
   return totals;
 }
 
-// Accumulated LLM cost (USD) of a conversation, summed over all of its LLMs.
+// Accumulated LLM cost (USD) of a conversation, summed over valid usage metrics.
 export function conversationCost(data: Json): number | null {
-  // OpenHands reports it under `stats`; `metrics` is null in the conversation response.
-  const usage = data?.stats?.usage_to_metrics ?? data?.metrics?.usage_to_metrics;
+  const usage = data?.stats?.usage_to_metrics;
   if (!usage || typeof usage !== 'object') return null;
-  return (Object.values(usage) as Json[]).reduce((sum: number, entry) => sum + (Number(entry?.accumulated_cost) || 0), 0);
+  let total = 0;
+  let found = false;
+  for (const entry of Object.values(usage) as Json[]) {
+    const cost = entry?.accumulated_cost;
+    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) continue;
+    total += cost;
+    found = true;
+  }
+  return found ? total : null;
 }
 
 // The idle line: how many waiting jobs wait for what (see Dispatcher.reportIdle). `could_start` is only named when it is not 0.
