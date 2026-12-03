@@ -189,6 +189,20 @@ function recorder(answers = {}) {
   };
   return { calls, call };
 }
+test('addDependency links with is_blocked_by, and a refused link (no Premium) does not throw', async () => {
+  const { calls, call } = recorder();
+  await new GitlabForge(call).addDependency(repo, 12, 3);
+  assert.deepEqual(calls, [['POST', '/issues/12/links', { target_project_id: encodeURIComponent(repo), target_issue_iid: 3, link_type: 'is_blocked_by' }]]);
+
+  const refused = async () => { throw new Error('POST /issues/12/links -> HTTP 403'); };
+  const originalError = console.error;
+  console.error = () => {};
+  try { await new GitlabForge(refused).addDependency(repo, 12, 3); }
+  finally { console.error = originalError; }
+
+  const failed = async () => { throw new Error('POST /issues/12/links -> HTTP 500'); };
+  await assert.rejects(new GitlabForge(failed).addDependency(repo, 12, 3), /HTTP 500/);
+});
 const mr = { iid: 4, title: 'Draft: Add x', description: 'text', state: 'opened', sha: 'abc', source_branch: 'ai/issue-12', target_branch: 'main', source_project_id: 7, target_project_id: 7, author: { username: 'renovate' }, labels: ['ai:approved'], web_url: 'u', updated_at: '2026-01-01T00:00:00Z', has_conflicts: false, diff_refs: { base_sha: 'b0', head_sha: 'abc', start_sha: 's0' } };
 
 test('a merge request is read as a pull request: iid as number, state, labels by name, merge base, conflict', async () => {
