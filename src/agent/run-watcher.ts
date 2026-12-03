@@ -187,7 +187,10 @@ export class RunWatcher {
       else if (done === 'sensitive_review') { if (state === 'finished') await this.host.securityReview.checkSecurityReview(job); else await this.host.securityReview.handOverAfterSecurity(job); }
       else if (state !== 'finished') { if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state); }
       else if (done === 'issue') await this.host.deliveryCheck.checkDelivery(job);
-      else if (done === 'pull_request') await this.host.checkRoundsAfterRun(job);
+      else if (done === 'pull_request') {
+        if (await this.host.deliveryCheck.judgeRoundHead(job) === 'unchanged') await this.roundWithoutCommit(job);
+        else await this.host.checkRoundsAfterRun(job);
+      }
       else if (done === 'epic_done') await this.host.epicGaps.review(job);
       // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
       await this.host.epicGaps.afterReplan(job, now);
@@ -302,6 +305,17 @@ export class RunWatcher {
     }
   }
 
+  private async roundWithoutCommit(job: Job): Promise<void> {
+    Object.assign(job, { status: 'failed', result: 'no_delivery', round_without_commit: true });
+    const { repository, pull_request: pr } = job.event;
+    try {
+      await this.host.forge.addComment(repository.full_name, pr!.number, 'ForgeHands: This follow-up finished, but no commit was pushed to the pull request.', 'pull');
+    } catch (error) {
+      this.host.logger.error('could not comment on ' + job.key + ':', error.message);
+    }
+    if (!(await this.escalateFailure(job, 'no_delivery'))) await this.reportFailure(job, 'no_delivery');
+  }
+
   // Stage B (FAILURE_ESCALATE): a round that is still stuck, timed out or out of iterations (after stage A, or at once for the iteration limit) starts
   // once more on the profile of its escalate_to route, on the same pull request and branch, with the own route's prompt and limits. It is one
   // extra try per head commit: a second failure on the same commit goes to the human, and it does not use up a MAX_ROUNDS round. The run is
@@ -310,6 +324,7 @@ export class RunWatcher {
     const route = this.host.config.routes.get(job.label);
     if (!this.host.config.failureEscalate || !route?.escalateTo || !ROUND_KINDS.has(route.kind) || !job.event.pull_request || job.escalated
       || !ESCALATABLE.has(state) || !this.host.config.forgejo) return false;
+    if (state === 'no_delivery' && (route.kind !== 'pull_request' || !job.round_without_commit || !this.host.config.routes.has(route.escalateTo))) return false;
     const repository = job.event.repository.full_name;
     const number = job.event.pull_request.number;
     let head: string;
@@ -321,8 +336,13 @@ export class RunWatcher {
       this.host.logger.error('could not read the head of #' + number + ', no escalation of ' + job.key + ':', error.message);
       return false;
     }
-    const key = this.host.issueKey(job.event) + ':' + job.label + ':' + head.slice(0, 8);
-    if (this.host.jobs.list().some((other) => other.key === key)) return false;
+    if (state === 'no_delivery' && head !== job.round_start_head) return false;
+    const prefix = this.host.issueKey(job.event) + ':' + job.label;
+    const ordinaryKey = prefix + ':' + head.slice(0, 8);
+    const escalationKey = prefix + ':escalation:' + head;
+    const key = state === 'no_delivery' ? escalationKey : ordinaryKey;
+    if (this.host.jobs.list().some((other) => other.key === escalationKey
+      || (other.key === ordinaryKey && (state !== 'no_delivery' || other.failure_escalation)))) return false;
     this.host.jobs.add({ key, label: job.label, event: { ...job.event, label: job.label }, status: 'queued', created: this.host.now(),
       escalated: true, failure_escalation: true, escalated_after: state });
     metrics.inc('forgehands_failure_escalations_total');
@@ -371,8 +391,9 @@ export class RunWatcher {
     const event = job.event;
     if (!this.host.config.forgejo || !event || state === 'deleted' || state === 'finished') return;
     const kind = this.host.config.routes.get(job.label)?.kind;
-    const what = state === 'no_delivery'
-      ? this.deliveryNotice(job)
+    const what = job.round_without_commit && state === 'no_delivery'
+      ? 'the follow-up for ' + job.label + ' pushed no commit. A human needs to take over.'
+      : state === 'no_delivery' ? this.deliveryNotice(job)
       : 'the run for ' + job.label + (event.pull_request ? ' on pull request #' + event.pull_request.number : '') + ' ended with "' + state + '"';
     try {
       const exhausted = state === 'max_iterations' || state === 'stuck' || state === 'timeout';

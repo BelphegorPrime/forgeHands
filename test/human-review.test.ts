@@ -124,7 +124,9 @@ const agentRound = (sender = 'forgehands') => ({
   issue: { number: 26, title: 'T', body: 'B', html_url: null, comments: 0, labels: ['ai:changes'] },
   pull_request: { number: 34, head_ref: 'ai/issue-26', html_url: null }, sender: { login: sender }
 });
-const finish = async (dispatcher, jobs) => { await dispatcher.tick(); states[jobs.list().at(-1).conversation_id] = 'finished'; await dispatcher.tick(); };
+// `pushed` moves the head of the pull request while the round runs: a round that pushes nothing is no delivery and counts for nothing.
+const finish = async (dispatcher, jobs, pushed) => { await dispatcher.tick(); if (pushed) pushed(); states[jobs.list().at(-1).conversation_id] = 'finished'; await dispatcher.tick(); };
+const push = (a, sha) => () => { a.state.pr = pull({ head: { ref: 'ai/issue-26', sha } }); };
 const changesJobs = (jobs) => jobs.list().filter((job) => job.key === 'owner/hello#26:ai:changes');
 
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-human-review-')); clock = 1_000_000; openhands = []; states = {}; appCount = 0; });
@@ -209,11 +211,11 @@ test('a request for changes of the operator takes ai:approved off, lifts ai:bloc
   try {
     // the one allowed round of the agent is spent, so its next request is refused
     assert.equal((await a.dispatcher.enqueue(agentRound())).status, 'queued');
-    await finish(a.dispatcher, a.jobs);
+        await finish(a.dispatcher, a.jobs, push(a, 'beef0000beef'));
     assert.equal((await a.dispatcher.enqueue(agentRound())).status, 'rounds_exceeded');
     // the operator asks for changes: his action starts the rounds again, as a label of his would
-    a.state.reviews = [rev(1, 'marcel', 'REQUEST_CHANGES')];
-    assert.equal(await a.post(CHANGES_NAME, reviewPayload('pull_request_review_rejected'), 'r-1'), 'queued');
+    a.state.reviews = [rev(1, 'marcel', 'REQUEST_CHANGES', { commit_id: 'beef0000beef' })];
+    assert.equal(await a.post(CHANGES_NAME, reviewPayload('pull_request_review_rejected', { sha: 'beef0000beef' }), 'r-1'), 'queued');
     assert.ok(a.forgejo.wrote().includes('DELETE /issues/34/labels/4'), 'approval off');
     assert.ok(a.forgejo.wrote().includes('DELETE /issues/34/labels/9'), 'block lifted');
     assert.deepEqual(a.state.labels, [], 'both labels are gone');
@@ -246,7 +248,7 @@ test('the round on the last allowed round escalates via escalate_to, a round the
   const a = await app({ MAX_ROUNDS: '2' }, { reviews: [rev(1, 'marcel', 'REQUEST_CHANGES')] });
   try {
     assert.equal(await a.post(CHANGES_NAME, reviewPayload('pull_request_review_rejected'), 'e-1'), 'queued');
-    await finish(a.dispatcher, a.jobs);
+    await finish(a.dispatcher, a.jobs, push(a, 'beef0000beef'));
     assert.equal(openhands.at(-1).agent_profile_id, CHANGES, 'the first round runs on its own profile');
     // the agent's own label is the second round: the last allowed one, so it escalates
     assert.equal((await a.dispatcher.enqueue(agentRound())).status, 'queued');

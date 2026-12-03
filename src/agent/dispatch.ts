@@ -705,7 +705,7 @@ export class Dispatcher {
 
   // A failure escalation (stage B) is an extra try on the same commit and does not spend either budget.
   countsAsRound(job: Job): boolean {
-    return ROUND_KINDS.has(this.roundKindOf(job)) && !job.round_reset && !job.failure_escalation;
+    return ROUND_KINDS.has(this.roundKindOf(job)) && !job.round_reset && !job.failure_escalation && !job.round_without_commit;
   }
 
   private countsForBudget(job: Job, conflict: boolean): boolean {
