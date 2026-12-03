@@ -231,6 +231,7 @@ export class Scheduler {
       // The nudge is once per conversation too (see nudgeIfNoBranch).
       delete job.nudged; delete job.nudge_settled; delete job.nudge_pending; delete job.nudge_gave_up; this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
+      if (job.cost !== undefined) job.cost_seen = 0;
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
     } catch (error) {
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
