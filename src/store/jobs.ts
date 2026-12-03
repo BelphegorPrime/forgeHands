@@ -303,6 +303,7 @@ function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
     && string(failure.repository) && notNegative(failure.at) && string(failure.conversation));
 }
 
+// `control` is additive ledger metadata; keep the version and migrations unchanged.
 const META: Collection = {
   file: 'meta',
   load(store, raw) {

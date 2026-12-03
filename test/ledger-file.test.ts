@@ -65,10 +65,11 @@ test('control keeps valid records and drops invalid siblings', async () => {
   const ledger = fullLedger();
   ledger.meta.control = {
     global: good, 'repository:owner/hello': repository,
-    'Global': { ...good, scope: 'Global' }, badScope: { ...good, scope: 'global' },
-    wrongAction: { ...good, scope: 'wrongAction', action: 'stop' },
-    badSince: { ...good, scope: 'badSince', since: 'not-a-date' },
-    badActor: { ...good, scope: 'badActor', actor: 2 }
+    'repository:Owner/hello': { ...good, scope: 'repository:Owner/hello' },
+    'route:bad-scope': { ...good, scope: 'route:other' },
+    'route:bad-action': { ...good, scope: 'route:bad-action', action: 'stop' },
+    'route:bad-since': { ...good, scope: 'route:bad-since', since: 'not-a-date' },
+    'route:bad-actor': { ...good, scope: 'route:bad-actor', actor: 2 }
   };
   await writeFile(file, JSON.stringify(ledger));
   const store = new JobStore(file, { error() {} });
