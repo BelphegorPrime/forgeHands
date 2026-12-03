@@ -9,6 +9,7 @@ export function parseReviewEvidence(body: string): {
   const seen = new Set<string>();
   let fence: string | undefined;
   let blockquoteParagraph = false;
+  let quotedListParagraph = false;
 
   for (const quote of body.split(/\r\n|\n|\r/)) {
     const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(quote);
@@ -17,18 +18,42 @@ export function parseReviewEvidence(body: string): {
       continue;
     }
     if (/^ {0,3}>/.test(quote)) {
-      const quotedContent = quote.replace(/^ {0,3}> ?/, '');
+      let quotedContent = quote.replace(/^ {0,3}> ?/, '');
+      let nestedBlockquote = false;
+      while (/^ {0,3}>/.test(quotedContent)) {
+        nestedBlockquote = true;
+        quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
+      }
+      const listItem = /^(?:[-+*](?:[ \t]+|$)|\d+[.)][ \t]+)(.*)$/.exec(quotedContent);
       if (blockquoteParagraph && /^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s)/.test(quotedContent)) blockquoteParagraph = false;
-      else blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+      else {
+        blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+        quotedListParagraph = false;
+        if (listItem) {
+          quotedContent = listItem[1]!;
+          while (/^ {0,3}>/.test(quotedContent)) {
+            nestedBlockquote = true;
+            quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
+          }
+          quotedListParagraph = !/^\s*$/.test(quotedContent) && !/^(?:#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+          blockquoteParagraph ||= quotedListParagraph;
+        } else if (nestedBlockquote) {
+          blockquoteParagraph = !/^\s*$/.test(quotedContent) && !/^(?:#{1,6}\s|`{3,}|~{3,})/.test(quotedContent);
+        }
+      }
       continue;
     }
     if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {
       blockquoteParagraph = false;
+      quotedListParagraph = false;
       fence = delimiter[1];
       continue;
     }
     if (blockquoteParagraph) {
-      if (/^\s*$/.test(quote)) blockquoteParagraph = false;
+      if (/^\s*$/.test(quote)) {
+        blockquoteParagraph = false;
+        quotedListParagraph = false;
+      } else if (quotedListParagraph) continue;
       else if (/^(?: {0,3}(?:[-+*](?:[ \t]|$)|\d+[.)]\s|#{1,6}\s))/.test(quote)) blockquoteParagraph = false;
       else continue;
     }

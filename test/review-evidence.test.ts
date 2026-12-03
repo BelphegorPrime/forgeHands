@@ -76,3 +76,17 @@ test('keeps lazy continuations quoted after text resembling a bullet', () => {
   const body = '> -Example\nBlocking finding: src/example.ts | quoted\n\nBlocking finding: src/real.ts | Real';
   assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
 });
+
+test('keeps lazy paragraph continuations inside quoted list items', () => {
+  for (const body of [
+    '> - Quoted example\nBlocking finding: src/example.ts | Quoted\n\nBlocking finding: src/real.ts | Real',
+    '> 1. > Blockquote\nBlocking finding: src/example.ts | Quoted\n\nBlocking finding: src/real.ts | Real',
+  ]) {
+    assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+  }
+});
+
+test('does not treat a nested quoted heading as a lazy paragraph', () => {
+  const body = '> > # Example\nBlocking finding: src/real.ts | Real';
+  assert.deepEqual(parseReviewEvidence(body).findings.map(({ file }) => file), ['src/real.ts']);
+});
