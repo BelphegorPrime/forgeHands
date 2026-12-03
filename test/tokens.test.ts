@@ -203,6 +203,12 @@ test('conversationCost distinguishes missing and empty metrics from explicit zer
   assert.equal(conversationCost({ stats: { usage_to_metrics: { model: {} } } }), null);
   assert.equal(conversationCost({ stats: { usage_to_metrics: { model: { accumulated_cost: 0 } } } }), 0);
 });
+test('conversationCost returns null when every observed cost is invalid', () => {
+  assert.equal(conversationCost({ stats: { usage_to_metrics: {
+    text: { accumulated_cost: "3" }, negative: { accumulated_cost: -4 }, nil: { accumulated_cost: null },
+    nan: { accumulated_cost: NaN }, infinity: { accumulated_cost: Infinity },
+  } } }), null);
+});
 test('conversationCost sums only finite nonnegative numeric metrics costs', () => {
   assert.equal(conversationCost({ stats: { usage_to_metrics: {
     a: { accumulated_cost: 1.25 }, b: { accumulated_cost: 2 }, c: { accumulated_cost: 0 },
