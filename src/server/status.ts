@@ -106,7 +106,7 @@ function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null, cost: numb
   sum.runs += 1;
   if (tokens) {
     const total = sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
-    for (const field of TOKEN_FIELDS) total[field] += Number.isFinite(tokens[field]) ? tokens[field]! : 0;
+    for (const field of TOKEN_FIELDS) total[field] += finiteOrZero(tokens[field]);
     sum.reported += 1;
   }
   if (cost !== null) sum.cost = Math.round(((sum.cost ?? 0) + cost) * 1000) / 1000;
@@ -213,6 +213,7 @@ function tierOfJob(config: DirectConfig, job: Job): string | undefined {
   return (job.escalated && own?.escalateTo ? config.routes.get(own.escalateTo) : own)?.tier;
 }
 
+const finiteOrZero = (value: number | undefined): number => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 // Tokens per repository and tier for the runs that started within `days` days (their totals, see Dispatcher.countTokens).
 function tokenStats(config: DirectConfig, jobs: Job[], days: number, now: number): Record<string, Record<string, TierTokens>> {
   const since = now - days * DAY_MS;
@@ -223,9 +224,9 @@ function tokenStats(config: DirectConfig, jobs: Job[], days: number, now: number
     if (!tier) continue;
     const repo = String(job.event?.repository?.full_name || job.key.split('#')[0]).toLowerCase();
     const entry = ((result[repo] ||= {})[tier] ||= emptyTokens());
-    entry.prompt += Number.isFinite(job.tokens.prompt) ? job.tokens.prompt : 0;
-    entry.completion += Number.isFinite(job.tokens.completion) ? job.tokens.completion : 0;
-    entry.cache_read += Number.isFinite(job.tokens.cache_read) ? job.tokens.cache_read : 0;
+    entry.prompt += finiteOrZero(job.tokens.prompt);
+    entry.completion += finiteOrZero(job.tokens.completion);
+    entry.cache_read += finiteOrZero(job.tokens.cache_read);
   }
   return result;
 }
