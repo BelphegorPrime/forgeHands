@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { CLONE_FAILURE_CLASSES } from '../types.ts';
-import type { AttemptRecord, CloneBreakerRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import type { AttemptRecord, CloneBreakerRecord, ControlAction, ControlRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
 import { sanitizeAttempt } from './attempts.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -20,7 +20,7 @@ export class JobStore {
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
-  meta: { digest_sent?: string; e2e?: E2eRecord; clone_breaker?: CloneBreakerRecord } = {};
+  meta: { digest_sent?: string; e2e?: E2eRecord; clone_breaker?: CloneBreakerRecord; control?: Record<string, ControlRecord> } = {};
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
   dedupe = new Map<string, number>();
   /** Two-key merges on hold (TWO_KEYS_HOLD_MINUTES), per pull request ("repo#pr<n>"). Held until merged, cleared or the pull request changes; never pruned by age. */
@@ -303,6 +303,7 @@ function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
     && string(failure.repository) && notNegative(failure.at) && string(failure.conversation));
 }
 
+// `control` is additive ledger metadata; keep the version and migrations unchanged.
 const META: Collection = {
   file: 'meta',
   load(store, raw) {
@@ -310,9 +311,21 @@ const META: Collection = {
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
     if (isObject(raw.e2e) && string(raw.e2e.version)) store.meta.e2e = raw.e2e as E2eRecord;
     if (isCloneBreaker(raw.clone_breaker)) store.meta.clone_breaker = raw.clone_breaker;
+    if (isObject(raw.control)) {
+      const control: Record<string, ControlRecord> = {};
+      for (const [key, value] of Object.entries(raw.control)) {
+        const validKey = key === 'global' || (key.startsWith('repository:') && /^[^/]+\/[^/]+$/.test(key.slice(11)) && key.slice(11) === key.slice(11).toLowerCase()) || (key.startsWith('route:') && key.length > 6);
+        const validSince = isObject(value) && string(value.since) && Number.isFinite(Date.parse(value.since)) && new Date(Date.parse(value.since)).toISOString() === value.since;
+        if (validKey && isObject(value) && value.scope === key && ['drain', 'pause', 'resume'].includes(value.action) && validSince && string(value.actor) && string(value.reason)) control[key] = value as unknown as ControlRecord;
+      }
+      if (Object.keys(control).length) store.meta.control = control;
+    }
   },
   prune() {},
-  save: (store) => store.meta
+  save: (store) => {
+    const { control, ...meta } = store.meta;
+    return control && Object.keys(control).length ? { ...meta, control } : meta;
+  }
 };
 
 // The attempts: invalid entries are dropped on load, a repeated (jobKey, conversationId) keeps its first record, and only the allowlisted fields are saved.

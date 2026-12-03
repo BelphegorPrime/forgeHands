@@ -14,6 +14,11 @@ export interface Logger {
 /** VERDICT_SOURCE: where the verdict of a review comes from. */
 export type VerdictSource = 'comment' | 'review' | 'both';
 
+export type ControlScope = { repository?: never; route?: never } | { repository: string; route?: never } | { route: string; repository?: never };
+export type ControlAction = 'drain' | 'pause' | 'resume';
+export interface ControlRecord { scope: string; action: ControlAction; since: string; actor: string; reason: string }
+export type ControlState = 'running' | 'draining' | 'drained' | 'paused';
+export interface ControlEntry { scope: string; state: ControlState; active_runs: number; since: string | null; actor: string | null; reason: string | null }
 export type RouteKind = 'issue' | 'pull_request' | 'ci_failure' | 'ci_success' | 'epic_done' | 'conflict' | 'sensitive_review' | 'main_red';
 
 export interface Route {
