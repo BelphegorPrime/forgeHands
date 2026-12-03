@@ -91,6 +91,20 @@ export class TicketCleanup {
     return jobs.length;
   }
 
+  // E2E cleanup selects only active ledger jobs belonging to the interrupted run's ticket or pull-request scope.
+  // PR events use their actual pull-request number; issue-key matching stays exact to avoid numeric substring collisions.
+  e2eJobs(repository: string, tickets: readonly number[], pulls: readonly number[]): Job[] {
+    if (!tickets.length && !pulls.length) return [];
+    const repo = repository.toLowerCase();
+    const ticketKeys = new Set(tickets.map((number) => repo + '#' + number));
+    const pullNumbers = new Set(pulls);
+    return this.host.jobs.list(true).filter((job) => {
+      if (job.status !== 'running' && job.status !== 'queued' && job.status !== 'waiting') return false;
+      if (job.event.repository.full_name.toLowerCase() !== repo) return false;
+      if (job.event.pull_request) return pullNumbers.has(job.event.pull_request.number);
+      return ticketKeys.has(job.key.toLowerCase().split(':')[0]);
+    });
+  }
   // The same for a ticket of the ledger ("repo#n" or "repo!pr<n>"), as the ledger sync names it.
   async dropDeletedTicket(ticket: string): Promise<boolean> {
     const match = /^(.+?)([#!])(?:pr)?(\d+)$/.exec(ticket);
