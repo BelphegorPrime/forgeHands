@@ -23,8 +23,8 @@ export const PAUSE_MESSAGE = 'The run was interrupted (the agent server was rest
 // A continued run is given this long before its state counts again: the state it stopped in may still be reported for a moment.
 export const RESUME_SETTLE_MS = 60000;
 // Stage B (FAILURE_ESCALATE): the states after which a round starts once more on the profile of its escalate_to route (see escalateFailure).
-// `no_delivery` is not one of them: an issue run that ends empty twice is escalated by checkDelivery instead (once, when its route has escalate_to).
-export const ESCALATABLE = new Set(['stuck', 'timeout', 'max_iterations']);
+// For issue runs, checkDelivery handles no_delivery separately.
+export const ESCALATABLE = new Set(['stuck', 'timeout', 'max_iterations', 'no_delivery']);
 // The idle line is logged again after this long when nothing about the waiting work has changed (see reportIdle).
 export const IDLE_LOG_EVERY_MS = 15 * 60000;
 // After a stall alert no other one for this long, unless nothing waits any more (see checkStall).

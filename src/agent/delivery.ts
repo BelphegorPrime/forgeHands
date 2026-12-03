@@ -32,9 +32,26 @@ type CommentReads = {
 
 export class DeliveryCheck {
   host: DeliveryCheckHost;
-
   constructor(host: DeliveryCheckHost) {
     this.host = host;
+  }
+
+  async readRoundHead(job: Job): Promise<string | undefined> {
+    const { repository, pull_request: pull } = job.event;
+    if (!pull || !this.host.config.forgejo) return undefined;
+    try {
+      const pr = await this.host.forge.getPull(repository.full_name, pull.number);
+      if (pr?.state === 'open' && !pr.merged && typeof pr.head?.sha === 'string') return pr.head.sha || undefined;
+    } catch (error) {
+      this.host.logger.error('could not read the round head of ' + job.key + ':', error.message);
+    }
+    return undefined;
+  }
+
+  async judgeRoundHead(job: Job): Promise<'unchanged' | 'changed' | 'unknown'> {
+    if (!job.round_start_head) return 'unknown';
+    const head = await this.readRoundHead(job);
+    return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
   }
 
   // A worker run on a ticket that ends as `finished` is not a delivery. A model that answers in words without a tool call can "finish" in a minute

@@ -157,6 +157,7 @@ test('a stuck round resumes once on the same conversation: one message, then the
   await t.dispatcher.tick();
   assert.equal(job.status, 'running');
   assert.equal(messages(t).length, 1);
+  t.forge.head = 'beef0000beef';
   t.oh.states['conv-1'] = 'finished';
   await t.dispatcher.tick();
   assert.equal(job.status, 'done');
