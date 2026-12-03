@@ -44,16 +44,24 @@ export function tokenUsage(data: Json): TokenTotals | null {
   const usage = data?.stats?.usage_to_metrics ?? data?.metrics?.usage_to_metrics;
   if (!usage || typeof usage !== 'object') return null;
   const totals: TokenTotals = { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 };
+  let reported = false;
+  const add = (call: Json): void => {
+    totals.prompt += Number(call?.prompt_tokens) || 0;
+    totals.completion += Number(call?.completion_tokens) || 0;
+    totals.cache_read += Number(call?.cache_read_tokens) || 0;
+    totals.cache_write += Number(call?.cache_write_tokens) || 0;
+    totals.reasoning += Number(call?.reasoning_tokens) || 0;
+    reported = true;
+  };
   for (const entry of Object.values(usage) as Json[]) {
-    for (const call of Array.isArray(entry?.token_usages) ? entry.token_usages as Json[] : []) {
-      totals.prompt += Number(call?.prompt_tokens) || 0;
-      totals.completion += Number(call?.completion_tokens) || 0;
-      totals.cache_read += Number(call?.cache_read_tokens) || 0;
-      totals.cache_write += Number(call?.cache_write_tokens) || 0;
-      totals.reasoning += Number(call?.reasoning_tokens) || 0;
-    }
+    // OpenHands (agent-canvas) keeps the running totals per LLM in accumulated_token_usage and may leave the per-call list empty;
+    // the per-call list is summed only when no totals are there (older versions).
+    const accumulated = entry?.accumulated_token_usage;
+    if (accumulated && typeof accumulated === 'object') add(accumulated);
+    else for (const call of Array.isArray(entry?.token_usages) ? entry.token_usages as Json[] : []) add(call);
   }
-  return totals;
+  // Nothing reported is unknown, not zero.
+  return reported ? totals : null;
 }
 
 // Accumulated LLM cost (USD) of a conversation, summed over valid usage metrics.

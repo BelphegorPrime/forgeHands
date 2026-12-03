@@ -191,7 +191,7 @@ test('a new conversation after an error starts its own count; the first one is k
 });
 
 test('tokenUsage sums every usage id and LLM call, and is null without usage', () => {
-  assert.equal(tokenUsage({ stats: { usage_to_metrics: {} } }).prompt, 0);
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: {} } }), null);
   assert.equal(tokenUsage({ stats: {} }), null);
   assert.deepEqual(tokenUsage({ metrics: { usage_to_metrics: { default: { token_usages: [call(1, 2, 3, 4, 5)] }, condenser: { token_usages: [call(10, 20)] } } } }),
     { prompt: 11, completion: 22, cache_read: 3, cache_write: 5, reasoning: 4 });
@@ -309,4 +309,21 @@ test('a failed pause-stop check still persists observed cost growth', async () =
   assert.equal(checks, 1);
   assert.equal(stored.status, 'running');
   assert.equal(stored.resumed_at, undefined);
+});
+
+test('tokenUsage reads accumulated_token_usage when the per-call list is empty (agent-canvas)', () => {
+  const data = { stats: { usage_to_metrics: {
+    default: { accumulated_token_usage: { prompt_tokens: 1335363, completion_tokens: 4805, cache_read_tokens: 1234688, cache_write_tokens: 0, reasoning_tokens: 150 }, token_usages: [] },
+    condenser: { accumulated_token_usage: { prompt_tokens: 0, completion_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0 }, token_usages: [] }
+  } } };
+  assert.deepEqual(tokenUsage(data), { prompt: 1335363, completion: 4805, cache_read: 1234688, cache_write: 0, reasoning: 150 });
+});
+
+test('tokenUsage does not count a call twice when both totals and the per-call list are there', () => {
+  const data = { stats: { usage_to_metrics: { default: { accumulated_token_usage: { prompt_tokens: 30, completion_tokens: 3 }, token_usages: [{ prompt_tokens: 10, completion_tokens: 1 }, { prompt_tokens: 20, completion_tokens: 2 }] } } } };
+  assert.equal(tokenUsage(data)?.prompt, 30);
+});
+
+test('tokenUsage without any reported usage is null, not zero', () => {
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: { default: { token_usages: [] } } } }), null);
 });
