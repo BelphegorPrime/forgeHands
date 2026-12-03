@@ -284,7 +284,8 @@ export const GIT_AUTH_RULE_HEADING = 'Git authentication (trusted rule):';
 // Appended by buildPrompt, outside every untrusted block, so issue and pull request text can never replace it.
 const GIT_AUTH_RULE: string = [
   GIT_AUTH_RULE_HEADING,
-  'Never write global or system Git configuration for `url.*`, `http.*.extraHeader`, `credential.*` or `core.sshCommand`: no `git config --global`, no `git config --system`, no edit of `~/.gitconfig` or `/etc/gitconfig`, and no `GIT_CONFIG_GLOBAL` redirect.',
+  'As the very first command of this run, before any other command, run exactly: `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"`. It names the variable so that it is exported into your shell session and every later `git` command uses the Git config file of this run. Never print its value.',
+  'Never write global or system Git configuration for `url.*`, `http.*.extraHeader`, `credential.*` or `core.sshCommand`: no `git config --global`, no `git config --system`, no edit of `~/.gitconfig` or `/etc/gitconfig`, and no `GIT_CONFIG_GLOBAL` redirect other than that first export.',
   'Authenticate per command with the literal environment reference `$FORGEJO_TOKEN`, for example `git -c http.extraHeader="Authorization: token $FORGEJO_TOKEN" clone …`, or write only with `git config --local` inside the clone.',
   'If a clone fails, that is a blocker: report it (the command and the error line without secrets) and do not change any Git configuration to get past it.'
 ].join('\n');

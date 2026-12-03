@@ -72,6 +72,8 @@ const assertTrustedRule = (prompt) => {
   assert.equal(prompt.split(GIT_AUTH_RULE_HEADING).length - 1, 1, 'the trusted rule occurs exactly once');
   const at = prompt.indexOf(GIT_AUTH_RULE_HEADING);
   const rule = prompt.slice(at);
+  assert.ok(rule.split("\n")[1].includes('export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"'), 'the first rule line exports the per-run config');
+  assert.ok(!rule.includes(".gitconfig.d"), 'the prompt does not contain the config path');
   for (const denied of ['url.*', 'http.*.extraHeader', 'credential.*', 'core.sshCommand']) {
     assert.ok(rule.includes(denied), 'the rule denies ' + denied);
   }
