@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { CLONE_FAILURE_CLASSES } from '../types.ts';
-import type { AttemptRecord, CloneBreakerRecord, ControlAction, ControlRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import { CLONE_FAILURE_CLASSES, REVIEW_HISTORY_LIMIT, REVIEW_FINDING_LIMIT, REVIEW_FINDING_KEY_LIMIT, REVIEW_ESCALATION_TEXT_LIMIT } from '../types.ts';
+import type { AttemptRecord, CloneBreakerRecord, ControlAction, ControlRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, ReviewRoundRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
 import { sanitizeAttempt } from './attempts.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -25,6 +25,8 @@ export class JobStore {
   dedupe = new Map<string, number>();
   /** Two-key merges on hold (TWO_KEYS_HOLD_MINUTES), per pull request ("repo#pr<n>"). Held until merged, cleared or the pull request changes; never pruned by age. */
   holds = new Map<string, Hold>();
+  reviewRounds = new Map<string, ReviewRoundRecord>();
+  reviewKey(repository: string, number: number): string { return repository.toLowerCase() + '#pr' + number; }
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
   /** Infrastructure CI retry records, keyed by "repository@sha" and kept 30 days. */
@@ -253,7 +255,7 @@ type Keep<T> = { age: (value: T) => number } | 'held' | 'kept';
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
 // A collection kept as a map in the store and as an object in the file.
-function mapOf<T>(file: string, get: (store: JobStore) => Map<string, T>, valid: (value: Json) => boolean, keep: Keep<T>): Collection {
+function mapOf<T>(file: string, get: (store: JobStore) => Map<string, T>, valid: (value: Json) => boolean, keep: Keep<T>, optional = false): Collection {
   return {
     file,
     load(store, raw, drop) {
@@ -269,7 +271,7 @@ function mapOf<T>(file: string, get: (store: JobStore) => Map<string, T>, valid:
         if (keep === 'held' ? !held.has(key) : keep.age(value) < now - KEEP_MS) get(store).delete(key);
       }
     },
-    save: (store) => Object.fromEntries(get(store))
+    save: (store) => optional && !get(store).size ? undefined : Object.fromEntries(get(store))
   };
 }
 
@@ -362,6 +364,18 @@ const COLLECTIONS: Collection[] = [
   mapOf<number>('gone_checks', (s) => s.goneChecks, number, 'held'),
   META,
   mapOf<number>('dedupe', (s) => s.dedupe, number, { age: (v) => v }),
+  mapOf<ReviewRoundRecord>('review_rounds', (s) => s.reviewRounds, (v) => {
+    if (!isObject(v) || !Number.isFinite(v.at) || !Array.isArray(v.seen) || v.seen.length > REVIEW_HISTORY_LIMIT
+      || !v.seen.every((id: unknown) => string(id) && (id as string).length <= 90)) return false;
+    const previous = v.previous;
+    if (previous !== undefined && (!isObject(previous) || !string(previous.id) || !v.seen.includes(previous.id)
+      || !string(previous.head) || previous.head.length > 64 || !['review', 'comment'].includes(previous.source)
+      || !string(previous.fingerprint) || previous.fingerprint.length > 64 || !Array.isArray(previous.keys)
+      || previous.keys.length > REVIEW_FINDING_LIMIT || !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT))) return false;
+    const escalation = v.escalation;
+    return escalation === undefined || (isObject(escalation) && string(escalation.text)
+      && escalation.text.length <= REVIEW_ESCALATION_TEXT_LIMIT && typeof escalation.posted === 'boolean');
+  }, { age: (v) => v.at }, true),
   mapOf<Hold>('holds', (s) => s.holds, (v) => isObject(v) && string(v.sha), 'kept'),
   mapOf<StuckRecord>('stuck', (s) => s.stuck, (v) => isObject(v) && string(v.sha) && number(v.issue), 'kept'),
   mapOf<EpicGapRecord>('epic_gaps', (s) => s.epicGaps, (v) => isObject(v) && number(v.issue) && number(v.replans), 'kept'),

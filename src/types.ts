@@ -664,6 +664,19 @@ export interface Job {
 
 export type NewJob = Omit<Job, 'id' | 'attempts'> & { attempts?: number };
 
+export const REVIEW_ESCALATE_LABEL = 'ai:escalate';
+export const REVIEW_HISTORY_LIMIT = 32;
+export const REVIEW_FINDING_LIMIT = 64;
+export const REVIEW_FINDING_KEY_LIMIT = 2048;
+export const REVIEW_ESCALATION_TEXT_LIMIT = 5000;
+
+export interface ReviewRoundRecord {
+  at: number;
+  seen: string[];
+  previous?: { id: string; head: string; source: 'comment' | 'review'; fingerprint: string; keys: string[] };
+  escalation?: { text: string; posted: boolean };
+}
+
 /** A NOT OK point of a reviewer verdict on a pull request head, normalized (RECURRING_REASON_MIN); kept 30 days. `url` links the verdict comment or review. */
 export interface FindingRecord {
   repository: string;

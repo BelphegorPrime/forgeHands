@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
 import { createForge, createTransport } from '../forge/index.ts';
 import { Merger } from './merge.ts';
+import type { VerdictEvidence } from './merge.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
+import { REVIEW_ESCALATE_LABEL, REVIEW_HISTORY_LIMIT, REVIEW_FINDING_LIMIT, REVIEW_FINDING_KEY_LIMIT, REVIEW_ESCALATION_TEXT_LIMIT } from '../types.ts';
 import { pullBranch } from './bot.ts';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import { Reminder } from './remind.ts';
@@ -78,6 +82,7 @@ export class Dispatcher {
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
   cloneBreaker: CloneBreaker;
   cloneBreakerHydrated = false;
+  private reviewMutations = new Map<string, Promise<string>>();
   private cloneBreakerMutations: Promise<void> = Promise.resolve();
 
   nudger: Nudger = new Nudger(this);
@@ -209,7 +214,13 @@ export class Dispatcher {
     if (!login || !event.pull_request || event.sender?.login?.toLowerCase() !== login) return;
     const base = this.issueKey(event) + ':';
     const spent = this.jobs.list().filter((job) => job.key.startsWith(base) && !job.round_reset && ROUND_KINDS.has(this.config.routes.get(job.label)?.kind));
-    if (spent.length) {
+    const review = this.jobs.reviewRounds.get(this.jobs.reviewKey(event.repository.full_name, event.pull_request.number));
+    const resetReview = Boolean(review?.previous || review?.escalation);
+    if (review) {
+      delete review.previous;
+      delete review.escalation;
+    }
+    if (spent.length || resetReview) {
       for (const job of spent) job.round_reset = true;
       await this.jobs.persist(this.now());
       this.logger.error(this.issueKey(event) + ': ' + login + ' acted on the pull request, the rounds start again');
@@ -220,8 +231,9 @@ export class Dispatcher {
     try {
       const repository = event.repository.full_name;
       const labels = await this.forge.labelsOf(repository, event.pull_request.number);
-      const blocked = (labels || []).find((label) => label.name === this.config.blockedLabel);
-      if (blocked) await this.forge.removeLabel(repository, event.pull_request.number, blocked);
+      for (const label of labels || []) {
+        if (label.name === this.config.blockedLabel || label.name === REVIEW_ESCALATE_LABEL) await this.forge.removeLabel(repository, event.pull_request.number, label);
+      }
     } catch (error) {
       this.logger.error('could not lift the block of #' + event.pull_request.number + ':', error.message);
     }
@@ -234,7 +246,20 @@ export class Dispatcher {
     if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
     if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
     if (event.type !== 'ci.success') {
-      const result = await this.enqueueOne(event);
+      const label = this.pickLabel(event);
+      const human = this.isHumanReviewAction(event);
+      if (event.pull_request && event.type === 'pull_request.labeled') {
+        if (event.label === REVIEW_ESCALATE_LABEL || (!human && event.issue.labels.includes(REVIEW_ESCALATE_LABEL)
+          && (label !== this.config.changesLabel || event.label_event && !event.previous_labels))) {
+          if (human) await this.humanTookOver(event);
+          return { status: 'review_escalated' };
+        }
+        if (!label && human && this.jobs.reviewRounds.has(this.jobs.reviewKey(event.repository.full_name, event.pull_request.number))) {
+          await this.humanTookOver(event);
+        }
+      }
+      const result = event.type === 'pull_request.labeled' && event.pull_request && !event.bot && label === this.config.changesLabel
+        ? { status: await this.startChangesRound(event) } : await this.enqueueOne(event);
       // An approval label on a pull request that did not start the merge (the event was taken for a round, or it was a duplicate): said once, so that
       // a silent drop shows in the log and on the status page. A label change that adds the approval reaches approve() (see normalizePullRequest).
       if (event.type === 'pull_request.labeled' && event.pull_request && !event.ci && event.issue.labels.includes(this.config.approvedLabel)) {
@@ -304,32 +329,115 @@ export class Dispatcher {
     // The review of HUMAN_LOGIN in comment mode (see onHumanReview). Nobody else's review is an event in comment mode.
     if (event.review?.human) return this.onHumanReview(event);
     if (event.type === 'pull_request.review_comment') return 'ignored_review';
-    if (approved) return this.merger.handle(event);
+    if (approved) return this.approve(event);
     if (!this.config.forgejo || !event.pull_request) return 'no_forgejo_access';
-    const repository = event.repository.full_name;
-    try {
-      const pr = await this.forge.getPull(repository, event.pull_request.number);
-      if (!pr || pr.state !== 'open' || pr.merged) return 'not_open';
-      const review = await this.merger.reviewOf(repository, event.pull_request.number, pr.head.sha);
-      if (review.reason !== 'changes_requested') return 'ignored_review';
-    } catch (error) {
-      this.logger.error('could not check the review of #' + event.pull_request.number + ':', error.message);
-      return 'review_unreadable';
-    }
     return this.startChangesRound(event);
   }
 
-  // The changes round of a pull request, as the changes label starts it. A bot's pull request gets none without BOT_FIX_ROUNDS: a human is called.
+  private isHumanReviewAction(event: ForgeEvent): boolean {
+    const human = this.config.humanLogin?.toLowerCase();
+    return Boolean(event.review?.human || (human && event.sender?.login?.toLowerCase() === human));
+  }
+
+  // Serialize distinct deliveries for the same PR: neither a replay nor a mirrored verdict may spend a round twice.
   async startChangesRound(event: ForgeEvent): Promise<string> {
+    if (!event.pull_request || event.bot || this.isHumanReviewAction(event)) return this.changesRound(event);
+    const key = this.jobs.reviewKey(event.repository.full_name, event.pull_request.number);
+    const active = this.reviewMutations.get(key);
+    const next = (active ? active.catch(() => {}) : Promise.resolve()).then(() => this.changesRound(event));
+    this.reviewMutations.set(key, next);
+    try { return await next; }
+    finally { if (this.reviewMutations.get(key) === next) this.reviewMutations.delete(key); }
+  }
+
+  private async changesRound(event: ForgeEvent): Promise<string> {
+    const native = event.type === 'pull_request.review_rejected' && !event.review?.human;
+    const repository = event.repository.full_name;
+    const number = event.pull_request?.number;
+    const human = this.isHumanReviewAction(event);
+    const compare = !human && !event.bot;
+    let pr: Json;
+    let evidence: VerdictEvidence | undefined;
+    if (number && this.config.forgejo && (native || compare)) {
+      try {
+        pr = await this.forge.getPull(repository, number);
+        if (pr?.state === 'open' && !pr.merged && pr.head?.sha) {
+          const review = await this.merger.reviewOf(repository, number, pr.head.sha, compare);
+          if (native && review.reason !== 'changes_requested') return 'ignored_review';
+          if (compare) evidence = review.evidence;
+        } else if (native) return 'not_open';
+      } catch (error) {
+        this.logger.error('could not check the review of #' + number + ':', error.message);
+        if (native) return 'review_unreadable';
+      }
+    }
+    if (compare && number) {
+      const key = this.jobs.reviewKey(repository, number);
+      const record = this.jobs.reviewRounds.get(key);
+      if (record?.escalation) {
+        if (!record.escalation.posted && pr?.state === 'open' && !pr.merged) await this.deliverReviewEscalation(repository, number, record.escalation);
+        return 'review_escalated';
+      }
+      if (pr?.labels?.some((label: Json) => label.name === REVIEW_ESCALATE_LABEL)) return 'review_escalated';
+      const actor = (event.review?.reviewer || event.sender?.login || '').toLowerCase();
+      if (evidence && record?.seen.includes(evidence.id)) return 'duplicate_review';
+      if (evidence && actor === evidence.author && evidence.author !== this.config.humanLogin?.toLowerCase()) {
+        const gated = await this.observeReview(repository, number, evidence);
+        if (gated) return gated;
+      }
+    }
     // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a human has to look at it.
-    if (event.bot && !this.config.botFixRounds) {
+    if (native && event.bot && !this.config.botFixRounds) {
       await this.markForHuman(event, 'ForgeHands: a review asks for changes to this dependency update, and no worker fixes bot pull requests. A human has to look at it.', 'bot_pull_request');
       return 'handed_to_human';
     }
-    if (!this.config.routes.get(this.config.changesLabel) || this.config.routes.get(this.config.changesLabel)!.kind !== 'pull_request') return 'no_round_route';
+    if (this.config.routes.get(this.config.changesLabel)?.kind !== 'pull_request') return 'no_round_route';
     // The NOT OK points of this round count towards RECURRING_REASON_MIN (off by default; best effort, it never blocks the round).
-    if (!event.bot && event.pull_request) await this.recurring.observe(event.repository.full_name, event.pull_request.number);
-    return (await this.enqueueOne({ ...event, label: this.config.changesLabel })).status;
+    if (!event.bot && number && (native || event.review?.human || compare)) await this.recurring.observe(repository, number);
+    return (await this.enqueueOne({ ...event, label: this.config.changesLabel, label_event: false })).status;
+  }
+
+  private async observeReview(repository: string, number: number, verdict: VerdictEvidence): Promise<string | undefined> {
+    const key = this.jobs.reviewKey(repository, number);
+    const record = this.jobs.reviewRounds.get(key) ?? { at: this.now(), seen: [] };
+    const previous = record.previous;
+    const fingerprint = createHash('sha256').update(verdict.author + '\0' + verdict.body.trim().replace(/\r\n/g, '\n')).digest('hex');
+    record.at = this.now();
+    record.seen = [...record.seen, verdict.id].slice(-REVIEW_HISTORY_LIMIT);
+    this.jobs.reviewRounds.set(key, record);
+    if (previous && previous.head === verdict.head && previous.source !== verdict.source && previous.fingerprint === fingerprint) {
+      // Retain the original verdict as the comparison point (and keep its identity within the bounded history).
+      record.seen = [...record.seen.filter(id => id !== previous.id), previous.id].slice(-REVIEW_HISTORY_LIMIT);
+      await this.jobs.persist(this.now());
+      return 'duplicate_review';
+    }
+    const parsed = parseReviewEvidence(verdict.body);
+    const findings = parsed.findings.filter(finding => finding.key.length <= REVIEW_FINDING_KEY_LIMIT).slice(0, REVIEW_FINDING_LIMIT);
+    const match = findings.find(finding => previous?.keys.includes(finding.key));
+    record.previous = { id: verdict.id, head: verdict.head, source: verdict.source, fingerprint, keys: findings.map(finding => finding.key) };
+    if (parsed.ticketFault || match) {
+      const quote = (text: string) => '    ' + text.replace(/[\x00-\x1f\x7f]/g, ' ').replaceAll('@', '@\u200b').slice(0, REVIEW_ESCALATION_TEXT_LIMIT / 2 - 150);
+      const text = (parsed.ticketFault ? 'the reviewer reported a ticket fault:' : 'a blocking finding repeated in consecutive verdicts:')
+        + '\n\n' + quote(parsed.ticketFault ?? match!.quote)
+        + (parsed.correctedTicket ? '\n\nProposed correction:\n\n' + quote(parsed.correctedTicket) : '');
+      record.escalation = { text, posted: false };
+      await this.jobs.persist(this.now());
+      await this.deliverReviewEscalation(repository, number, record.escalation);
+      return 'review_escalated';
+    }
+    await this.jobs.persist(this.now());
+  }
+
+  private async deliverReviewEscalation(repository: string, number: number, escalation: { text: string; posted: boolean }): Promise<void> {
+    const labels = await this.forge.labelsOf(repository, number);
+    if (!labels?.some(label => label.name === REVIEW_ESCALATE_LABEL)) {
+      const label = await this.forge.findOrCreateLabel(repository, REVIEW_ESCALATE_LABEL, '#b60205');
+      await this.forge.addLabels(repository, number, [label]);
+    }
+    await this.merger.remark(repository, number, 'This comment was created by an AI agent on behalf of the repository operator. No further changes round was started: '
+      + escalation.text, false, true);
+    escalation.posted = true;
+    await this.jobs.persist(this.now());
   }
 
   // In comment mode a review of HUMAN_LOGIN on an agent pull request (see normalizeReview). His request for changes on the
@@ -756,6 +864,17 @@ export class Dispatcher {
     if (Array.isArray(event.previous_labels) && event.previous_labels.includes(this.config.approvedLabel)) {
       this.merger.report(event.repository.full_name, event.pull_request?.number ?? 0, 'already_approved', null);
       return 'already_approved';
+    }
+    const repository = event.repository.full_name;
+    const number = event.pull_request?.number;
+    if (number && this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, number))?.previous) {
+      // A verdict can end the streak even when merge policy or a label prevents the merge check.
+      try {
+        const pr = await this.forge.getPull(repository, number);
+        if (pr?.state === 'open' && !pr.merged && pr.head?.sha) await this.merger.reviewOf(repository, number, pr.head.sha);
+      } catch (error) {
+        this.logger.error('could not check the review of #' + number + ':', error.message);
+      }
     }
     return this.merger.handle(event);
   }
