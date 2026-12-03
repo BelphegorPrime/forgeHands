@@ -574,6 +574,8 @@ export interface Job {
   created: number;
   attempts: number;
   waiting_for?: number[];
+  /** The smallest issue number on the chain of `Part of #n` parents (src/agent/root-age.ts); set only when it differs from the own number. The scheduler sorts by it. */
+  root?: number;
   /** The older issues whose files this one shares (WAIT_FOR_SAME_FILES); it starts when they are closed or their pull requests are gone. */
   waiting_for_files?: number[];
   waiting_for_run?: boolean;

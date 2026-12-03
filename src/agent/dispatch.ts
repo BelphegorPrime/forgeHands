@@ -35,6 +35,7 @@ import { DeliveryCheck } from './delivery.ts';
 import { TicketCleanup } from './ticket-cleanup.ts';
 import { IdleReporter } from './idle.ts';
 import { RunWatcher } from './run-watcher.ts';
+import { rootNumber } from './root-age.ts';
 import { Scheduler } from './scheduler.ts';
 export { conversationCost, tokenUsage } from './run-states.ts';
 
@@ -565,7 +566,8 @@ export class Dispatcher {
     if (!event.pull_request && kind === 'issue' && !this.isPlannerLabel(label) && await this.preflight.rejects(event, label)) return { status: 'ticket_rejected' };
     // An issue that depends on open issues waits until the last of them closes (Forgejo's issue dependencies).
     const open = !event.pull_request && kind === 'issue' ? await this.openDependencies(event, event.issue.number) : [];
-    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: open } : {}), created: this.now() });
+    const root = !event.pull_request && !event.ci ? await rootNumber(this.forge, event.repository.full_name, event.issue.number, event.issue.body, this.logger) : event.issue.number;
+    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: open } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
     try {
       await this.jobs.persist(this.now());
     } catch (error) {
