@@ -22,7 +22,7 @@ const FIRST_PASS_MS = 60000;
 // The names ForgeHands gives a clone directory (see workspaceName): repository, then an epic (no suffix), or an issue or a dependency bot's
 // pull request with the optional suffix of a round, a review, a fix, a conflict or a security review (at most 8 characters of a delivery id
 // or a commit). Nothing else is ever a candidate.
-const SCHEME = /^\w[\w.-]*-[\w.-]+-(?:epic-\d+|(?:issue|pr)-\d+(?:-(?:round|review|fix|conflict|security)-\w{0,8})?)$/;
+const SCHEME = /^\w[\w.-]*-[\w.-]+-(?:epic-\d+|(?:issue|pr)-\d+(?:-(?:round|review|rereview|fix|conflict|security)-\w{0,8})?)$/;
 
 // The part of the filesystem API that the cleanup uses; the tests replace it with fakes.
 export interface WorkspaceFs {

@@ -124,6 +124,13 @@ test('an orphan of the naming scheme older than WORKSPACE_ORPHAN_HOURS is delete
   assert.equal(existsSync(nearMiss), true);
   assert.equal(existsSync(hidden), true);
 });
+test('an aged re-review workspace is recognized as an orphan and deleted', async () => {
+  const s = await setup();
+  const rereview = await clone(s.root, 'owner-hello-issue-40-rereview-abcdef01', 3 * DAY);
+  await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
+  assert.equal(existsSync(rereview), false);
+  await rm(s.base, { recursive: true, force: true });
+});
 
 test('an epic without a job is an orphan once old; an epic never has a round suffix, so such a name is never touched', async () => {
   const s = await setup();

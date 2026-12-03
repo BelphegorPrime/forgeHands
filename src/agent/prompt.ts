@@ -39,7 +39,7 @@ export function workspaceName(event: ForgeEvent): string {
   const pr = event.pull_request;
   const sha = String(event.ci?.commit_sha || '').slice(0, 8);
   const mode = event.type === 'ci.failure' ? 'fix' : event.type === 'ci.success' ? 'review' : event.type === 'ci.sensitive' ? 'sensitive' : event.type === 'pull_request.conflict' ? 'conflict' : 'round';
-  const suffix = mode === 'sensitive' ? '-security-' + sha : mode === 'review' ? '-review-' + sha : mode === 'fix' ? '-fix-' + sha : mode === 'conflict' ? '-conflict-' + String(event.base_sha || '').slice(0, 8) : '-round-' + String(event.delivery_id || Date.now()).replace(/[^\w]/g, '').slice(0, 8);
+  const suffix = mode === 'sensitive' ? '-security-' + sha : mode === 'review' ? (event.rereview ? '-rereview-' : '-review-') + sha : mode === 'fix' ? '-fix-' + sha : mode === 'conflict' ? '-conflict-' + String(event.base_sha || '').slice(0, 8) : '-round-' + String(event.delivery_id || Date.now()).replace(/[^\w]/g, '').slice(0, 8);
   // A dependency bot's pull request (BOT_AUTHORS) has no ticket: it is named by its own number.
   return repo + (event.bot ? '-pr-' + pr.number : '-issue-' + issue.number) + suffix;
 }

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { normalizeEvent } from '../src/webhook/events.ts';
 import { isBodyEdit } from '../src/types.ts';
 import { buildCi, ciEvent } from './helpers/direct.ts';
+import { workspaceName } from '../src/agent/prompt.ts';
 
 const repo = 'owner/hello';
 const sha = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -74,4 +75,10 @@ test('a second re-review of the same head is a duplicate job', async () => {
   const secondRereviewEvent = ciEvent('success');
   assert.ok(['queued', 'deferred'].includes((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status));
   assert.equal((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status, 'duplicate_job');
+});
+
+test('a re-review clones into -rereview-<sha8> and a normal review into -review-<sha8>', () => {
+  assert.equal(workspaceName(ciEvent('success')), 'owner-hello-issue-26-review-abcdef01');
+  assert.equal(workspaceName({ ...ciEvent('success'), rereview: true }), 'owner-hello-issue-26-rereview-abcdef01');
+  assert.ok(workspaceName({ ...ciEvent('failure'), rereview: true }).endsWith('-fix-abcdef01'));
 });
