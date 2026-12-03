@@ -43,3 +43,13 @@ test('ignores successful and pending statuses when at least one failure exists',
 test('matches descriptions case-insensitively', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'TIMED OUT' }]), true);
 });
+
+test('does not retry test timeouts or lint errors mentioning runners as infrastructure', () => {
+  for (const description of [
+    'Test timeout of 5000ms exceeded.',
+    'expected runner to be x, timeout',
+    "5:3 error 'runner' is not defined no-undef",
+  ]) {
+    assert.equal(classifyCiStatuses([{ state: 'failure', description }]), false, description);
+  }
+});
