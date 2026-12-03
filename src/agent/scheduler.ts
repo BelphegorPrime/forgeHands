@@ -13,7 +13,7 @@ import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-s
 import type { Dispatcher } from './dispatch.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
+export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
 
 export class Scheduler {
   host: SchedulerHost;
@@ -130,6 +130,10 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    if (job.event.same_head_review && (!(await this.host.commitGreen(job.event)) || !(await this.host.sameHeadReviewEligible(job.event)))) {
+      Object.assign(job, { status: 'done', finished: now, result: 'ineligible' });
+      return true;
+    }
     // Dependencies are looked at when the job is queued, but an edge may be added afterwards (a ticket labelled before its dependencies were
     // set): look again before a worker starts, so that the order the edges give is kept.
     if (this.host.config.routes.get(job.label)?.kind === 'issue' && !job.event.pull_request && this.host.config.forgejo) {

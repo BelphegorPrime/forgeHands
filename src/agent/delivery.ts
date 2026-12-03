@@ -54,6 +54,32 @@ export class DeliveryCheck {
     return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
   }
 
+  async roundRebuttal(job: Job): Promise<number | undefined> {
+    const { repository, pull_request: pull } = job.event;
+    const { forge, config } = this.host;
+    const sha = job.round_start_head;
+    if (!pull || !sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || !job.started || !job.finished || !config.forgejo) return;
+    // The forge client can authenticate only its own token. Do not guess who used a route-specific token.
+    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets.FORGEJO_TOKEN !== config.forgejo.token) return;
+    try {
+      const login = (await forge.agentLogin?.())?.toLowerCase();
+      if (!login) return;
+      const comments = await forge.listComments(repository.full_name, pull.number, 100, 'pull');
+      for (const comment of comments) {
+        const created = Date.parse(comment.created_at);
+        if (!(created > job.started && created <= job.finished) || comment.user?.login?.toLowerCase() !== login
+          || typeof comment.id !== 'number' || !Number.isSafeInteger(comment.id) || comment.id < 1 || typeof comment.body !== 'string') continue;
+        const [title, head, finding, explanation, evidence] = comment.body.split(/\r?\n/);
+        if (title !== 'No change needed' || head !== 'Head: ' + sha || !/^Finding: \S.{11,}$/.test(finding ?? '')
+          || !/^Explanation: \S.{11,}$/.test(explanation ?? '')) continue;
+        if (/^Evidence: .*\b[\w./-]+\.[\w-]+:[1-9]\d*\b/.test(evidence ?? '')
+          || /^Evidence: `[^`\r\n]+` => \S.{7,}$/.test(evidence ?? '')) return comment.id;
+      }
+    } catch (error) {
+      this.host.logger.error('could not read rebuttal for ' + job.key + ':', error.message);
+    }
+  }
+
   // A worker run on a ticket that ends as `finished` is not a delivery. A model that answers in words without a tool call can "finish" in a minute
   // with nothing done, and the ticket then waits for ever (several tickets did). A run on an issue (not a plan or an epic) must leave a pull request
   // from the branch ai/issue-<n> that was created or changed since the run started, or a comment on the issue written since then, or close the issue.
@@ -311,6 +337,26 @@ export class DeliveryCheck {
     return null;
   }
 
+  private async hasFreshVerdict(job: Job): Promise<boolean> {
+    const { forge, config } = this.host;
+    const { repository, pull_request: pull, ci } = job.event;
+    const repo = repository.full_name;
+    const number = pull!.number;
+    const fresh = (timestamp: string | undefined) => Boolean(job.started && job.finished
+      && Date.parse(timestamp ?? '') > job.started && Date.parse(timestamp ?? '') <= job.finished);
+    if (config.verdictSource !== 'review') {
+      const comments = await forge.listComments(repo, number, 100, 'pull');
+      if (comments.some((comment) => fresh(comment.created_at) && comment.body.length >= config.minReviewChars
+        && /^## Verdict: (?:NOT OK|OK)\b/i.test(comment.body))) return true;
+    }
+    if (config.verdictSource !== 'comment') {
+      const reviews = await forge.listReviews(repo, number);
+      if (reviews.some((review) => fresh(review.submitted_at) && review.user?.login && !review.dismissed && !review.stale
+        && review.commit_id === ci!.commit_sha && (review.state === 'APPROVED' || review.state === 'REQUEST_CHANGES'))) return true;
+    }
+    return false;
+  }
+
   // A review run that ended without a verdict (neither the approval nor the changes label) would leave the pull request standing
   // for ever, green and unseen. Unless it moved on meanwhile, run it once more; after the second miss hand it to a human.
   async checkVerdict(job: Job): Promise<void> {
@@ -326,17 +372,22 @@ export class DeliveryCheck {
         await this.host.markForHuman(event, 'ForgeHands: the review of commit ' + event.ci.commit_sha.slice(0, 8) + ' asks for changes to this dependency update, and no worker fixes bot pull requests. A human has to look at it.', 'bot_pull_request');
         return;
       }
-      if ([this.host.config.approvedLabel, this.host.config.changesLabel, this.host.config.blockedLabel].some((name) => names.includes(name)) && this.host.config.verdictSource !== 'review') return;
-      // Native reviews: any approval or request for changes on the head commit is a verdict (the webhook of the review does the rest).
-      if (this.host.config.verdictSource !== 'comment' && (await this.host.merger.nativeReviews(event.repository.full_name, event.pull_request.number, event.ci.commit_sha)).any) return;
-      if (this.host.config.verdictSource === 'review' && names.includes(this.host.config.blockedLabel)) return;
+      if (event.same_head_review) {
+        if (names.includes(this.host.config.blockedLabel)) return;
+        if (await this.hasFreshVerdict(job)) return;
+      } else {
+        if ([this.host.config.approvedLabel, this.host.config.changesLabel, this.host.config.blockedLabel].some((name) => names.includes(name)) && this.host.config.verdictSource !== 'review') return;
+        // Native reviews: any approval or request for changes on the head commit is a verdict (the webhook of the review does the rest).
+        if (this.host.config.verdictSource !== 'comment' && (await this.host.merger.nativeReviews(event.repository.full_name, event.pull_request.number, event.ci.commit_sha)).any) return;
+        if (this.host.config.verdictSource === 'review' && names.includes(this.host.config.blockedLabel)) return;
+      }
       // The first time, review once more: such a run mostly ends early (a blind command, a spent iteration budget), not for good.
-      if (!job.verdict_retry) {
+      if (!event.same_head_review && !job.verdict_retry) {
         Object.assign(job, { status: 'queued', verdict_retry: 1, started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
         this.host.logger.error('review ' + job.key + ' ended without a verdict, running it once more');
         return;
       }
-      await this.host.markForHuman(event, 'ForgeHands: the review of commit ' + event.ci.commit_sha.slice(0, 8) + ' ended twice without a verdict (' + (this.host.config.verdictSource === 'review' ? 'no approving or rejecting review' : 'no ' + this.host.config.approvedLabel + ' and no ' + this.host.config.changesLabel) + '). A human has to look at this pull request, or push a commit to start the review again.', 'no_verdict');
+      await this.host.markForHuman(event, 'ForgeHands: the review of commit ' + event.ci.commit_sha.slice(0, 8) + (event.same_head_review ? ' ended without a fresh verdict (' : ' ended twice without a verdict (') + (this.host.config.verdictSource === 'review' ? 'no approving or rejecting review' : 'no ' + this.host.config.approvedLabel + ' and no ' + this.host.config.changesLabel) + '). A human has to look at this pull request, or push a commit to start the review again.', 'no_verdict');
     } catch (error) {
       this.host.logger.error('could not check the verdict of #' + event.pull_request.number + ':', error.message);
     }

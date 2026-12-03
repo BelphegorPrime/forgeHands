@@ -528,13 +528,41 @@ export class Dispatcher {
       + ' times already (COMMENT_RESTARTS=' + this.config.commentRestarts + '). Comments start no more runs of it; a human has to look at this issue.', 'issue');
   }
 
+  async enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean> {
+    const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
+    const sha = job.round_start_head;
+    if (!label || !sha || !job.event.pull_request) return false;
+    const event: ForgeEvent = {
+      ...job.event, type: 'ci.success', label, label_event: false, sender: { login: null },
+      ci: { commit_sha: sha, status: 'success', run_id: null, workflow: '', html_url: null },
+      same_head_review: { comment_id: commentId }
+    };
+    return (await this.enqueueOne(event)).status === 'queued';
+  }
+
+  async sameHeadReviewEligible(event: ForgeEvent): Promise<boolean> {
+    if (!this.config.forgejo || !event.pull_request || !event.ci) return false;
+    const repo = event.repository.full_name;
+    const number = event.pull_request.number;
+    try {
+      const pr = await this.forge.getPull(repo, number);
+      if (pr?.state !== 'open' || pr.merged || pr.head?.sha !== event.ci.commit_sha) return false;
+      const labels = await this.forge.labelsOf(repo, number);
+      return Array.isArray(labels) && !labels.some((label) => label.name === this.config.blockedLabel);
+    } catch (error) {
+      this.logger.error('could not check same-head review eligibility for #' + number + ':', error.message);
+      return false;
+    }
+  }
+
   async enqueueOne(event: ForgeEvent): Promise<{ status: string }> {
     const label = this.pickLabel(event);
     if (!label) return { status: 'duplicate_job' };
     if (!this.config.routes.get(label)) throw new Error('no route for label ' + label);
     await this.humanTookOver(event);
     // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
-    const key = this.issueKey(event) + ':' + label + (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') + (event.rereview ? ':rereview' : '');
+    const key = event.same_head_review ? this.issueKey(event) + ':same-head-review:' + event.pull_request!.number + ':' + event.ci!.commit_sha
+      : this.issueKey(event) + ':' + label + (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') + (event.rereview ? ':rereview' : '');
     if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key)) return { status: 'duplicate_job' };
     const kind = this.config.routes.get(label)!.kind;
     if (this.config.epicLabels.has(label) && !event.pull_request && !event.ci && !event.plan_answer && !event.revert_retry && event.type.startsWith('issues.')) await this.endOriginalPull(event, label);
@@ -543,6 +571,7 @@ export class Dispatcher {
       // when that run ends (see releaseDeferred), because CI often finishes seconds before the agent's last step.
       const base = this.issueKey(event) + ':';
       if (this.jobs.list(true).some((job) => job.key.startsWith(base) && !job.waiting_for_run && !this.parallelReview(job, event))) {
+        if (event.same_head_review) return { status: 'busy' };
         const deferred = this.jobs.add({ key, label, event: { ...event, label }, status: 'waiting', waiting_for_run: true, created: this.now() });
         try {
           await this.jobs.persist(this.now());
@@ -567,6 +596,7 @@ export class Dispatcher {
     // An issue that depends on open issues waits until the last of them closes (Forgejo's issue dependencies).
     const open = !event.pull_request && kind === 'issue' ? await this.openDependencies(event, event.issue.number) : [];
     const root = !event.pull_request && !event.ci ? await rootNumber(this.forge, event.repository.full_name, event.issue.number, event.issue.body, this.logger) : event.issue.number;
+    if (event.same_head_review && (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))) return { status: 'ineligible' };
     const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: open } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
     try {
       await this.jobs.persist(this.now());
