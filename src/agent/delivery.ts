@@ -3,6 +3,7 @@
 import { pullBranch } from './bot.ts';
 import { CLONE_RETRY_DELAY_MS, CLONE_RETRY_LIMIT, classifyCloneHandback } from './clone-handback.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
 import { metrics } from '../metrics.ts';
 import type { ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
@@ -10,7 +11,7 @@ import type { CloneTrialOutcome } from './clone-breaker.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What DeliveryCheck reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'settleCloneTrial' | 'tierRunEnded' | 'waitForOperator'>;
+export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'forgeLoginForToken' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'settleCloneTrial' | 'tierRunEnded' | 'waitForOperator'>;
 
 // A pull request found by its branch name counts only when its head is in this repository: a fork can carry the same branch name.
 // As evidence of a delivery, missing head data is accepted (it can only stop a report). As a source of clone failure reports it is not:
@@ -54,11 +55,49 @@ export class DeliveryCheck {
     return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
   }
 
+  async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {
+    const { forge, config } = this.host;
+    const { repository, pull_request: pull, review } = job.event;
+    if (!pull || !config.forgejo || review?.human || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return;
+    const routes = [...config.routes.values()].filter((route) => route.kind === 'ci_success');
+    if (routes.length !== 1) return;
+    const secret = routes[0]!.forgejoTokenSecret;
+    const login = await this.host.forgeLoginForToken(config.agentSecrets[secret ?? 'FORGEJO_TOKEN']);
+    if (!login) return;
+    try {
+      const candidates: { body: string; created: number; native: boolean; rejected: boolean; id?: number | string }[] = [];
+      if (config.verdictSource !== 'review') {
+        for (const comment of await forge.listComments(repository.full_name, pull.number, 100, 'pull')) {
+          if (comment.user?.login?.toLowerCase() !== login || typeof comment.body !== 'string') continue;
+          const verdict = /^## Verdict: (NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(comment.body);
+          if (!verdict || verdict[2] !== sha) continue;
+          candidates.push({ body: comment.body, created: Date.parse(comment.created_at), native: false, rejected: verdict[1] === 'NOT OK', id: comment.id });
+        }
+      }
+      if (config.verdictSource !== 'comment') {
+        for (const item of await forge.listReviews(repository.full_name, pull.number)) {
+          if (item.user?.login?.toLowerCase() !== login || item.commit_id !== sha || item.dismissed || item.stale
+            || (item.state !== 'APPROVED' && item.state !== 'REQUEST_CHANGES')) continue;
+          candidates.push({ body: item.body ?? '', created: Date.parse(item.submitted_at ?? ''), native: true, rejected: item.state === 'REQUEST_CHANGES', id: item.id });
+        }
+      }
+      if (candidates.some(({ created }) => !Number.isFinite(created))) return;
+      candidates.sort((a, b) => b.created - a.created);
+      const [latest, previous] = candidates;
+      if (!latest?.rejected || latest.created === previous?.created || (review && (!latest.native || latest.id === undefined || String(review.id) !== String(latest.id)))) return;
+      const findings = parseReviewEvidence(latest.body).findings;
+      if (findings.length !== 1) return;
+      return { file: findings[0]!.file, title: findings[0]!.title };
+    } catch (error) {
+      this.host.logger.error('could not read the triggering review for ' + job.key + ':', error.message);
+    }
+  }
+
   async roundRebuttal(job: Job): Promise<number | undefined> {
     const { repository, pull_request: pull } = job.event;
     const { forge, config } = this.host;
     const sha = job.round_start_head;
-    if (!pull || !sha || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || !job.started || !job.finished || !config.forgejo) return;
+    if (!pull || !sha || !job.round_finding || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || !job.started || !job.finished || !config.forgejo) return;
     // The forge client can authenticate only its own token. Do not guess who used a route-specific token.
     if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets.FORGEJO_TOKEN !== config.forgejo.token) return;
     try {
@@ -72,6 +111,8 @@ export class DeliveryCheck {
         const [title, head, finding, explanation, evidence] = comment.body.split(/\r?\n/);
         if (title !== 'No change needed' || head !== 'Head: ' + sha || !/^Finding: \S.{11,}$/.test(finding ?? '')
           || !/^Explanation: \S.{11,}$/.test(explanation ?? '')) continue;
+        const [submitted] = parseReviewEvidence('Blocking finding: ' + finding!.slice('Finding: '.length)).findings;
+        if (!submitted || submitted.file !== job.round_finding.file || submitted.title !== job.round_finding.title) continue;
         if (/^Evidence: .*\b[\w./-]+\.[\w-]+:[1-9]\d*\b/.test(evidence ?? '')
           || /^Evidence: `[^`\r\n]+` => \S.{7,}$/.test(evidence ?? '')) return comment.id;
       }
@@ -342,16 +383,20 @@ export class DeliveryCheck {
     const { repository, pull_request: pull, ci } = job.event;
     const repo = repository.full_name;
     const number = pull!.number;
+    const login = job.same_head_reviewer;
+    const sha = ci!.commit_sha;
+    if (!login || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return false;
     const fresh = (timestamp: string | undefined) => Boolean(job.started && job.finished
       && Date.parse(timestamp ?? '') > job.started && Date.parse(timestamp ?? '') <= job.finished);
     if (config.verdictSource !== 'review') {
       const comments = await forge.listComments(repo, number, 100, 'pull');
-      if (comments.some((comment) => fresh(comment.created_at) && comment.body.length >= config.minReviewChars
-        && /^## Verdict: (?:NOT OK|OK)\b/i.test(comment.body))) return true;
+      if (comments.some((comment) => fresh(comment.created_at) && comment.user?.login?.toLowerCase() === login
+        && typeof comment.body === 'string' && comment.body.length >= config.minReviewChars
+        && /^## Verdict: (?:NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(comment.body)?.[1] === sha)) return true;
     }
     if (config.verdictSource !== 'comment') {
       const reviews = await forge.listReviews(repo, number);
-      if (reviews.some((review) => fresh(review.submitted_at) && review.user?.login && !review.dismissed && !review.stale
+      if (reviews.some((review) => fresh(review.submitted_at) && review.user?.login?.toLowerCase() === login && !review.dismissed && !review.stale
         && review.commit_id === ci!.commit_sha && (review.state === 'APPROVED' || review.state === 'REQUEST_CHANGES'))) return true;
     }
     return false;
