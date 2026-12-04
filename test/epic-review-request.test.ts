@@ -133,6 +133,7 @@ for (const [name, change, extra] of [
   ['missing branch tip', s => { s.responses.delete(api + '/branches/release%2Fcurrent'); }],
   ['malformed branch tip', s => { s.responses.set(api + '/branches/release%2Fcurrent', { commit: { id: 'not-a-sha' } }); }],
   ['malformed default branch', s => { s.responses.set(api, { default_branch: '' }); }],
+  ['non-string default branch', s => { s.responses.set(api, { default_branch: ['release/current'] }); }],
   ['malformed issue', s => { s.issue.labels = null; }],
   ['malformed dependency', s => { delete s.dependencies[0].state; }],
   ['dependency read fails', s => { s.responses.delete(api + '/issues/10/dependencies'); }]
@@ -163,6 +164,17 @@ test('eligible repository dry run accepts empty dependencies without ledger or u
   assert.equal(await s.dispatcher.onEpicReviewRequest(comment()), 'dry_run');
   assertNoWrites(s);
   await assert.rejects(readFile(s.file), { code: 'ENOENT' });
+});
+
+
+test('manual completion records its pinned SHA when the default branch advances', async t => {
+  const s = await setup(t);
+  assert.equal(await s.dispatcher.onEpicReviewRequest(comment()), 'queued');
+  await s.dispatcher.tick();
+  s.responses.set(api + '/branches/release%2Fcurrent', { commit: { id: oldSha } });
+  await s.complete();
+  assert.equal(s.jobs.epicGaps.get(repo + '#10').sha, headSha);
+  assert.notEqual(s.jobs.epicGaps.get(repo + '#10').sha, oldSha);
 });
 
 test('manual review leaving the epic open does not reset its spent gap budget', async t => {

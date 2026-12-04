@@ -228,7 +228,8 @@ export class ForgejoForge implements Forge {
   // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.
   async getRepository(repository: string): Promise<{ default_branch: string }> {
     const info = await this.call(repository, 'GET', '');
-    return { default_branch: String(info?.default_branch || '') };
+    if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
+    return { default_branch: info.default_branch };
   }
   createIssue(repository: string, title: string, body: string): Promise<Issue> { return this.call(repository, 'POST', '/issues', { title, body }); }
   // Pages of 50 until an empty one: a server may cap the page size below the limit asked for, so a short page does not end the list.
