@@ -79,3 +79,11 @@ test('rejects missing and ambiguous file sections, ignoring fenced headings', ()
   assert.equal(extendScopeFiles('## Files\n## Exact files\n', ['a']), null);
   assert.equal(extendScopeFiles('```md\n## Files\n```\n## File list\n', ['a']), '```md\n## Files\n```\n## File list\n- `a`\n');
 });
+test('adds literal compose.yaml and only missing paths in request order', () => {
+  const body = '## Files\r\n- `src/a.ts` (existing note)';
+  const request = ['compose.yaml', 'src/a.ts', 'src/b.ts', 'compose.yaml'];
+  const expected = `${body}\r\n- \`compose.yaml\`\r\n- \`src/b.ts\``;
+  assert.equal(extendScopeFiles(body, request), expected);
+  assert.equal(extendScopeFiles(expected, request), expected);
+  assert.equal(extendScopeFiles(body, ['compose.yaml', '../outside.ts']), null);
+});
