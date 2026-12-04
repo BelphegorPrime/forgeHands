@@ -8,6 +8,7 @@ test('classifies timeout and runner failures as infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'error', description: 'No runner available' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out on the runner' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Job exceeded the timeout after 90 minutes while waiting for checkout' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Runner lost connection to Forgejo' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'runner' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'No runner available for test job' }]), true);
@@ -15,6 +16,8 @@ test('classifies timeout and runner failures as infrastructure', () => {
 });
 
 test('rejects failures not clearly caused by infrastructure', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'AssertionError: Job exceeded the timeout after 90 minutes while waiting for checkout' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'lint: Job exceeded the timeout after 90 minutes while waiting for checkout' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: '3 tests failed' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test Suites: 1 failed, 1 total; timeout waiting for checkout' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Tests failed: timeout assertion' }]), false);
