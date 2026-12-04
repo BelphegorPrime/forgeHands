@@ -1,5 +1,8 @@
 // @ts-nocheck -- fixtures are deliberately loose
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { createTransport } from '../src/forge/index.ts';
 import { test } from 'node:test';
 import {
   KNOWLEDGE_MAX_BYTES_LIMIT, isKnowledgeRequest, knowledgeResponseCap, readCappedBody, decodeBase64, decodeKnowledgeText,
@@ -91,3 +94,66 @@ test('response cap leaves room for base64', () => {
   assert.equal(knowledgeResponseCap(1), 8196);
   assert.equal(knowledgeResponseCap(30000), 48192);
 });
+
+for (const forge of ['forgejo', 'gitea'] as const) {
+  test(forge + ' transport caps successful responses without changing uncapped reads', async (t) => {
+    const value = { message: 'Grüße' };
+    const json = JSON.stringify(value);
+    const cap = Buffer.byteLength(json);
+    let destinationHits = 0;
+    let observedClose!: () => void;
+    const closed = new Promise<void>((resolve) => { observedClose = resolve; });
+    const server = createServer((req, res) => {
+      switch (req.url) {
+        case '/api/v1/repos/team/example/json':
+          res.end(json);
+          break;
+        case '/api/v1/repos/team/example/malformed':
+          res.end('{');
+          break;
+        case '/api/v1/repos/team/example/redirect':
+          res.writeHead(302, { location: '/destination' }).end();
+          break;
+        case '/destination':
+          destinationHits++;
+          res.end(json);
+          break;
+        case '/api/v1/repos/team/example/chunked': {
+          const chunk = Buffer.alloc(4096, 32);
+          const writer = setInterval(() => res.write(chunk), 20);
+          res.once('close', () => { clearInterval(writer); observedClose(); });
+          res.write(chunk);
+          break;
+        }
+        default:
+          res.writeHead(404).end();
+      }
+    });
+    t.after(() => new Promise<void>((resolve, reject) => {
+      server.close((error) => { if (error) reject(error); else resolve(); });
+      server.closeAllConnections();
+    }));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    const url = 'http://127.0.0.1:' + address.port;
+    const call = createTransport({ forge, timeoutMs: 2000, dryRun: false, dryRunRepos: new Set(), forgejo: { url, token: 'tok' } }, fetch);
+    const repository = 'team/example';
+
+    assert.deepEqual(await call(repository, 'GET', '/json', undefined, cap), value);
+    assert.equal(await call(repository, 'GET', '/malformed', undefined, cap), null);
+    assert.deepEqual(await call(repository, 'GET', '/json'), value);
+    await assert.rejects(call(repository, 'GET', '/redirect', undefined, cap));
+    assert.equal(destinationHits, 0);
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.all([
+        assert.rejects(call(repository, 'GET', '/chunked', undefined, 100), /GET \/chunked -> response too large/),
+        Promise.race([closed, new Promise<never>((_, reject) => {
+          deadline = setTimeout(() => reject(new Error('chunked response did not close within 2 seconds')), 2000);
+        })]),
+      ]);
+    } finally { clearTimeout(deadline); }
+  });
+}
