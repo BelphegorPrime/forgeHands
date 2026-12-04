@@ -331,7 +331,7 @@ export function createApp(
       },
     );
     // Body edits have no route yet in either mode.
-    if (!normalized || isBodyEdit(normalized)) {
+    if (!normalized) {
       remember();
       delivered("ignored");
       return json(res, 202, { status: "ignored" });
@@ -349,6 +349,7 @@ export function createApp(
       // Whoever closed it (HUMAN_LOGIN, or the account that merged a pull request with "Closes #n") must not keep the review from starting.
       normalized.type !== "issues.closed" &&
       !isBranchPush(normalized) &&
+      !isBodyEdit(normalized) &&
       !config.allowedSenders.has(
         String(normalized.sender.login || "").toLowerCase(),
       )
@@ -398,8 +399,10 @@ export function createApp(
                         normalized as ForgeEvent,
                       ),
                     }
-                  : isBranchPush(normalized)
-                    ? { status: await dispatcher!.onBranchPush(normalized) }
+                  : isBranchPush(normalized) || isBodyEdit(normalized)
+                    ? { status: isBranchPush(normalized)
+                        ? await dispatcher!.onBranchPush(normalized)
+                        : await dispatcher!.onBodyEdit(normalized) }
                     : isPushEvent(normalized)
                       ? {
                           status:

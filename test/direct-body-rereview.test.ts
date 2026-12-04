@@ -82,3 +82,45 @@ test('a re-review clones into -rereview-<sha8> and a normal review into -review-
   assert.equal(workspaceName({ ...ciEvent('success'), rereview: true }), 'owner-hello-issue-26-rereview-abcdef01');
   assert.ok(workspaceName({ ...ciEvent('failure'), rereview: true }).endsWith('-fix-abcdef01'));
 });
+
+async function bodyReview(finding = 'Add acceptance evidence to the PR body.') {
+  const { dispatcher, jobs } = await buildCi({ state: 'success', total_count: 1 }, { MIN_REVIEW_CHARS: '1' });
+  Object.assign(dispatcher.forge, {
+    agentLogin: async () => 'openhands',
+    getPull: async () => pull,
+  });
+  Object.assign(dispatcher.merger.forge, {
+    commitTime: async () => '2026-11-15T10:00:00Z',
+    listComments: async () => [{ user: { login: 'openhands' }, created_at: '2026-11-15T11:00:00Z', body: 'Verdict: NOT OK\n' + finding }],
+  });
+  return { dispatcher, jobs, event: normalize({ sender: { login: 'OpenHands' } }) };
+}
+
+test('agent body edit queues one same-head re-review and suppresses the stuck watchdog', async () => {
+  const { dispatcher, jobs, event } = await bodyReview();
+  assert.equal(await dispatcher.onBodyEdit(event), 'queued');
+  assert.equal(jobs.list().length, 1);
+  const [job] = jobs.list();
+  assert.equal(job.event.ci.commit_sha, sha);
+  assert.match(job.key, /:rereview$/);
+  assert.equal(await dispatcher.sweep.stuckReason(repo, pull, job.event, sha), null);
+  job.status = 'done';
+  assert.equal(await dispatcher.onBodyEdit(event), 'rereview_used');
+  assert.equal(jobs.list().length, 1);
+});
+
+test('body edits from another user or with a code finding do not queue reviews', async () => {
+  const { dispatcher, jobs, event } = await bodyReview('Add acceptance evidence for src/foo.ts.');
+  assert.equal(await dispatcher.onBodyEdit({ ...event, sender: { login: 'author' } }), 'not_agent_edit');
+  assert.equal(await dispatcher.onBodyEdit(event), 'not_body_only');
+  assert.equal(jobs.list().length, 0);
+});
+
+test('namesOnlyBody requires actual findings and rejects code references', async () => {
+  const { namesOnlyBody } = await import('../src/agent/dispatch.ts');
+  assert.equal(namesOnlyBody(['Verdict: NOT OK', 'Add acceptance evidence.']), true);
+  assert.equal(namesOnlyBody(['Update the PR body.', 'Fix the tests.']), false);
+  assert.equal(namesOnlyBody(['Update the PR body with `foo`.']), false);
+  assert.equal(namesOnlyBody(['Verdict: NOT OK']), false);
+  assert.equal(namesOnlyBody([]), false);
+});
