@@ -1017,7 +1017,7 @@ export class Dispatcher {
           if (!response.ok) throw new Error('Could not read E2E conversation state (HTTP ' + response.status + ')');
           const data = await response.json() as { execution_status?: unknown; status?: unknown } | null;
           const state = data?.execution_status || data?.status;
-          if (typeof state === 'string' && TERMINAL.has(state)) return true;
+          if (state === 'idle' || (typeof state === 'string' && TERMINAL.has(state))) return true;
           if (typeof state === 'string' && active.has(state)) return false;
           throw new Error('Cannot verify unknown E2E conversation state');
         };

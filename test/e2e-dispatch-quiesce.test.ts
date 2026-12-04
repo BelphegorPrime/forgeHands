@@ -88,6 +88,15 @@ test('inactive and absent jobs do not pause; a pause 404 requires a confirming G
   assert.equal((await f.reload()).list().filter((row) => row.status === 'deleted').length, 3);
 });
 
+test('startup recovery deletes the ledger row for an idle conversation without pausing', async (t) => {
+  const f = await fixture(t, () => ok('idle'));
+  const row = f.add('running', 5, repo, undefined, 'idle');
+  await f.jobs.persist();
+  await f.dispatcher.quiesceE2eJobs(repo, [5], []);
+  assert.deepEqual(f.calls, ['GET ' + endpoint + 'idle']);
+  assert.equal((await f.reload()).jobs.get(row.id)?.status, 'deleted');
+});
+
 test('pause failure leaves its row active while earlier confirmed cleanup is durable', async (t) => {
   const f = await fixture(t, (method) => method === 'POST' ? new Response(null, { status: 502 }) : ok('running'));
   const queued = f.add('queued');
