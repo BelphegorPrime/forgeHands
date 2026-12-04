@@ -122,38 +122,40 @@ test('a distinct rejection on a different file breaks the streak', async () => {
   assert.equal(commentsOf(f.forge).length, 0);
 });
 
-test('a signed comment-mode approval webhook breaks the streak without a merge policy', async () => {
-  const f = await fixture('comment', { MERGE_POLICY: '' });
-  f.comment(1, finding());
-  assert.equal(await f.round(), 'queued');
-  await f.finishRound();
-  f.comment(2, VERDICT_OK);
+for (const source of ['comment', 'both']) {
+  test(`a signed approval webhook breaks the streak in ${source} mode without a merge policy`, async () => {
+    const f = await fixture(source, { MERGE_POLICY: '' });
+    f.comment(1, finding());
+    assert.equal(await f.round(), 'queued');
+    await f.finishRound();
+    f.comment(2, VERDICT_OK);
 
-  const store = new DeliveryStore(f.config.dataFile);
-  await store.load();
-  const server = createApp(f.config, store, undefined, quiet, f.dispatcher);
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  try {
-    const raw = JSON.stringify({ ...prPayload(['ai:approved']), sender: { login: 'reviewer' } });
-    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
-      method: 'POST', body: raw, headers: {
-        'content-type': 'application/json', 'x-forgejo-event': 'pull_request', 'x-forgejo-delivery': 'approved-without-policy',
-        'x-forgejo-signature': createHmac('sha256', f.config.forgejoSecret).update(raw).digest('hex')
-      }
-    });
-    assert.equal(response.status, 202);
-    assert.equal((await response.json()).status, 'no_merge_policy');
-  } finally {
-    await new Promise(resolve => server.close(resolve));
-  }
+    const store = new DeliveryStore(f.config.dataFile);
+    await store.load();
+    const server = createApp(f.config, store, undefined, quiet, f.dispatcher);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const raw = JSON.stringify({ ...prPayload(['ai:approved']), sender: { login: 'reviewer' } });
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
+        method: 'POST', body: raw, headers: {
+          'content-type': 'application/json', 'x-forgejo-event': 'pull_request', 'x-forgejo-delivery': 'approved-without-policy',
+          'x-forgejo-signature': createHmac('sha256', f.config.forgejoSecret).update(raw).digest('hex')
+        }
+      });
+      assert.equal(response.status, 202);
+      assert.equal((await response.json()).status, 'no_merge_policy');
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
 
-  f.comment(3, finding());
-  assert.equal(await f.round(), 'queued');
-  assert.equal(f.rounds, 2);
-  assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
-  assert.equal(commentsOf(f.forge).length, 0);
-  assert.equal(f.forge.calls.some(call => call.method === 'POST' && call.path.endsWith('/merge')), false);
-});
+    f.comment(3, finding());
+    assert.equal(await f.round(), 'queued');
+    assert.equal(f.rounds, 2);
+    assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
+    assert.equal(commentsOf(f.forge).length, 0);
+    assert.equal(f.forge.calls.some(call => call.method === 'POST' && call.path.endsWith('/merge')), false);
+  });
+}
 
 test('stale and untrusted comments and stale native reviews cannot escalate', async () => {
   const f = await fixture('both');
