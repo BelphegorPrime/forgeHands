@@ -5,11 +5,6 @@ import { CLONE_BREAKER_WINDOW_MS } from './clone-breaker.ts';
 import type { CloneFailureReport } from './clone-breaker.ts';
 import type { CloneFailureClass } from '../types.ts';
 
-/** How long a job with a confirmed clone failure waits before it is tried again. */
-export const CLONE_RETRY_DELAY_MS = 10 * 60_000;
-/** How many confirmed clone failures may send a job back to the queue before it counts as a blocker. */
-export const CLONE_RETRY_LIMIT = 3;
-
 /** The comment a report may arrive in. `body` is untrusted and is only matched, never kept. */
 export interface CloneHandbackComment {
   login: string | null | undefined;

@@ -2,7 +2,7 @@
 // attribution rule is exercised without a forge or a running agent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CLONE_RETRY_DELAY_MS, CLONE_RETRY_LIMIT, classifyCloneHandback } from '../src/agent/clone-handback.ts';
+import { classifyCloneHandback } from '../src/agent/clone-handback.ts';
 import type { CloneHandbackInput } from '../src/agent/clone-handback.ts';
 
 const NOW = 1_700_000_000_000;
@@ -26,11 +26,6 @@ const accepted = (value: ReturnType<typeof classifyCloneHandback>) => {
   assert.ok(value);
   return value;
 };
-
-test('the retry delay and limit are the documented defaults', () => {
-  assert.equal(CLONE_RETRY_DELAY_MS, 10 * 60_000);
-  assert.equal(CLONE_RETRY_LIMIT, 3);
-});
 
 test('accepts a generic failed clone as clone_failed', () => {
   assert.deepEqual(classifyCloneHandback(input(BODY)), { class: 'clone_failed', repository: REPO, conversation: CONVERSATION });
