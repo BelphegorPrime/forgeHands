@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.ts';
-import { afterDelay, API, build, buildBranches, commentsOf, ctx, env, movedEvent, noReview, prEvent, pull, TIP, updates, withBranches } from './helpers/direct.ts';
+import { buildStatus } from '../src/server/status.ts';
+import { afterDelay, API, build, buildBranches, commentsOf, ctx, env, event, movedEvent, noReview, prEvent, pull, TIP, updates, withBranches } from './helpers/direct.ts';
 
 test('CONFLICT_ROUNDS defaults to 2 conflict rounds per issue', () => {
   assert.equal(loadConfig(env({})).conflictRounds, 2);
@@ -112,4 +113,54 @@ test('a third conflicting rebase on a moved default branch calls a human instead
   const labelWrite = forgejo.calls.find((call) => call.method === 'POST' && call.path === API + '/issues/34/labels');
   assert.deepEqual(labelWrite?.body, { labels: [9] });
   assert.match(commentsOf(forgejo).at(-1), /CONFLICT_ROUNDS=2 is used up/);
+});
+
+test('status distinguishes fix exhaustion from conflict exhaustion without counting conflicts as fixes', async () => {
+  const { config, jobs } = await build(withBranches({ MAX_ROUNDS: '1', CONFLICT_ROUNDS: '2' }));
+  const add = (issue, label, n, merged = false) => jobs.add({
+    key: 'owner/hello#' + issue + ':' + label + ':' + n,
+    label, status: 'done', created: ctx.clock - 200 + n, started: ctx.clock - 100 + n,
+    event: event(label, issue), ...(merged ? { merged_at: ctx.clock, merged_by: 'agent' } : {}),
+  });
+
+  add(1, 'ai:changes', 1, true);
+  for (const issue of [1, 2]) {
+    add(issue, 'pr:conflict', 2);
+    add(issue, 'pr:conflict', 3);
+  }
+
+  const status = buildStatus(config, jobs, ctx.clock);
+  const row = (issue) => status.issues.find((entry) => entry.issue === 'owner/hello#' + issue);
+  assert.equal(row(1).rounds, 1);
+  assert.equal(row(1).state, 'rounds used up (1/1)');
+  assert.equal(row(2).rounds, 0);
+  assert.equal(row(2).state, 'conflict rounds used up (2/2)');
+  assert.equal(status.summary['owner/hello'].last_7_days.rounds_per_merged, 1);
+});
+
+test('status shows conflict exhaustion after a started conflict run fails', async () => {
+  const { config, jobs } = await build(withBranches({ MAX_ROUNDS: '1', CONFLICT_ROUNDS: '2' }));
+  jobs.add({
+    key: 'owner/hello#3:pr:conflict:1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2,
+    event: event('pr:conflict', 3),
+  });
+  jobs.add({
+    key: 'owner/hello#3:pr:conflict:2', label: 'pr:conflict', status: 'failed', result: 'provider error', created: ctx.clock - 1, started: ctx.clock,
+    event: event('pr:conflict', 3),
+  });
+  const status = buildStatus(config, jobs, ctx.clock);
+  const row = status.issues.find((entry) => entry.issue === 'owner/hello#3');
+  assert.equal(row.state, 'conflict rounds used up (2/2)');
+});
+
+test('status preserves a failed fix run at the fix limit when conflict rounds remain', async () => {
+  const { config, jobs } = await build(withBranches({ MAX_ROUNDS: '1', CONFLICT_ROUNDS: '2' }));
+  jobs.add({
+    key: 'owner/hello#4:ai:changes:1', label: 'ai:changes', status: 'failed', created: ctx.clock - 1, started: ctx.clock,
+    event: event('ai:changes', 4),
+  });
+  const status = buildStatus(config, jobs, ctx.clock);
+  const row = status.issues.find((entry) => entry.issue === 'owner/hello#4');
+  assert.equal(row.rounds, 1);
+  assert.equal(row.state, 'follow-up round failed');
 });

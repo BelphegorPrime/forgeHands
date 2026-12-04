@@ -133,6 +133,7 @@ export function expensiveIssues(issues: { issue: string; issue_url: string | nul
 }
 
 const ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure', 'conflict']);
+const FIX_ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure']);
 
 function webUrl(value: unknown): string | null {
   try {
@@ -183,7 +184,7 @@ function summarize(config: DirectConfig, jobs: Job[], merges: MergeRecord[], day
       merged += 1;
       if (ticket.some((job) => job.merged_at === mergedAt && job.merged_by === 'agent') && !at('blocked_at')) free += 1;
       times.push(Math.max(0, Math.round((mergedAt - Math.min(...ticket.map((job) => job.created))) / 1000)));
-      rounds += ticket.filter((job) => ROUND_KINDS.has(config.routes.get(job.label)?.kind) && !job.failure_escalation && (job.started || job.status !== 'failed')).length;
+      rounds += ticket.filter((job) => FIX_ROUND_KINDS.has(config.routes.get(job.label)?.kind) && !job.failure_escalation && (job.started || job.status !== 'failed')).length;
     }
     times.sort((a, b) => a - b);
     result[repo] = {
@@ -284,7 +285,7 @@ function holdState(config: DirectConfig, jobs: JobStore, key: string, pr: number
 }
 
 // One line for the current state of an issue, from its newest relevant run.
-function stateOf(runs: Run[], maxRounds: number, rounds: number, hold: string | null = null): string {
+function stateOf(runs: Run[], maxRounds: number, rounds: number, conflictLimit: number, conflictRounds: number, hold: string | null = null): string {
   const active = runs.find((run) => run.status === 'running' || run.status === 'queued');
   // A queued run waits for the disk (DISK_MIN_FREE_GB); a running one is not touched by the hold.
   if (active && active.status === 'queued' && hold) return 'queued: ' + hold;
@@ -298,9 +299,11 @@ function stateOf(runs: Run[], maxRounds: number, rounds: number, hold: string | 
   const last = runs[0];
   if (!last) return 'idle';
   if (last.status === 'dry') return KIND_TEXT[last.kind] + ' would start (dry run)';
-  if (last.status === 'failed') return KIND_TEXT[last.kind] + ' failed' + (last.result ? ' (' + last.result + ')' : '');
+  if (last.status === 'failed' && conflictRounds < conflictLimit) return KIND_TEXT[last.kind] + ' failed' + (last.result ? ' (' + last.result + ')' : '');
   if (last.delivered_on) return KIND_TEXT[last.kind] + ' done, delivered as a comment on #' + last.delivered_on;
   if (rounds >= maxRounds) return 'rounds used up (' + rounds + '/' + maxRounds + ')';
+  if (conflictRounds >= conflictLimit) return 'conflict rounds used up (' + conflictRounds + '/' + conflictLimit + ')';
+  if (last.status === 'failed') return KIND_TEXT[last.kind] + ' failed' + (last.result ? ' (' + last.result + ')' : '');
   return KIND_TEXT[last.kind] + ' done, waiting for the next event';
 }
 
@@ -352,7 +355,10 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
   let hidden = 0;
   const issues = [...byIssue.values()].map((entry) => {
     entry.runs.sort((a, b) => b.created - a.created);
-    const rounds = entry.runs.filter((run) => (run.kind === 'pull_request' || run.kind === 'ci_failure') && !run.escalated_after && (run.started || run.status !== 'failed')).length;
+    // Conflict jobs have their own budget, but both budgets use the same accounting filters.
+    const countedRounds = entry.runs.filter((run) => ROUND_KINDS.has(run.kind) && !run.escalated_after && (run.started || run.status !== 'failed'));
+    const rounds = countedRounds.filter((run) => FIX_ROUND_KINDS.has(run.kind)).length;
+    const conflictRounds = countedRounds.filter((run) => run.kind === 'conflict').length;
     const pr = entry.runs.find((run) => run.pr)?.pr || null;
     const issueNumber = entry.key.includes('#') ? Number(entry.key.slice(entry.key.lastIndexOf('#') + 1)) : 0;
     const chain = closed.has(entry.key) ? [] : behind.get(entry.key) ?? [];
@@ -363,7 +369,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
     const epicPending = pending.has(entry.key) && !entry.runs.some((run) => run.status === 'running' || run.status === 'queued');
     const waitingPending = closed.has(entry.key) ? [] : behindPending.get(entry.key) ?? [];
     const base = jobs.isDeletedInForge(entry.key) ? 'deleted in the forge' : deletedTicket(entry.runs) ? 'deleted' : closed.has(entry.key) ? 'closed'
-      : epicPending ? 'epic review pending' : holdState(config, jobs, entry.key, pr) ?? stateOf(entry.runs, config.maxRounds, rounds, workspace?.hold ?? null);
+      : epicPending ? 'epic review pending' : holdState(config, jobs, entry.key, pr) ?? stateOf(entry.runs, config.maxRounds, rounds, config.conflictRounds, conflictRounds, workspace?.hold ?? null);
     // A ticket that waits (for a dependency or for the files of an older ticket) behind a blocked pull request says so, instead of only "waiting".
     const state = chain.length && base.startsWith('waiting for') ? 'waiting behind stuck ' + chain.map((number) => '#' + number).join(', ')
       : stalled.length && base.startsWith('waiting for') ? 'waiting behind stalled ' + stalled.map((number) => '#' + number).join(', ')
