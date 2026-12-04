@@ -6,16 +6,17 @@ function literalPath(path: string): boolean {
 }
 
 function scanLines(lines: string[]) {
-  let fence: { marker: string; indent: number } | undefined;
+  let fence: { marker: string; indent: number; openingLine: number } | undefined;
   let listIndent = 0;
-  return lines.map((original) => {
+  return lines.map((original, index) => {
     if (fence && fence.indent && /\S/.test(original) && !original.startsWith(' '.repeat(fence.indent))) {
       fence = undefined;
     }
     if (fence) {
+      const openingLine = fence.openingLine;
       const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(original.slice(fence.indent))?.[1];
       if (close && close[0] === fence.marker[0] && close.length >= fence.marker.length) fence = undefined;
-      return { plain: false, standalone: false, openFence: fence !== undefined };
+      return { plain: false, standalone: false, openFence: fence !== undefined, openingLine: fence ? openingLine : undefined };
     }
 
     let line = original;
@@ -31,9 +32,9 @@ function scanLines(lines: string[]) {
     }
     const open = /^ {0,3}(`{3,})([^`]*$)|^ {0,3}(~{3,})/.exec(line);
     const marker = open?.[1] ?? open?.[3];
-    if (marker) fence = { marker, indent: listIndent };
+    if (marker) fence = { marker, indent: listIndent, openingLine: index };
     const plain = !fence && !continued && !/^(?: {0,3}>| {4}| {0,3}\t)/.test(original);
-    return { plain, standalone: plain && !item, openFence: fence !== undefined };
+    return { plain, standalone: plain && !item, openFence: fence !== undefined, openingLine: fence?.openingLine };
   });
 }
 export function parseScopeRequest(text: string): { paths: string[]; reason: string } | null {
@@ -68,9 +69,11 @@ export function extendScopeFiles(body: string, paths: readonly string[]): string
   }));
   const additions = [...new Set(paths)].filter((path) => !existing.has(path));
   if (!additions.length) return body;
-  if (scan[end - 1].openFence) return null;
-  const last = 2 * (end - 1);
+  const openingLine = scan[end - 1].openFence ? scan[end - 1].openingLine : undefined;
+  const last = 2 * (openingLine ?? end - 1);
   const ending = parts[last + 1] ?? parts[2 * start + 1] ?? parts[1] ?? '\n';
-  parts[last] += additions.map((path) => `${ending}- \`${path}\``).join('');
+  const bullets = additions.map((path) => `- \`${path}\``).join(ending);
+  if (openingLine !== undefined) parts[last] = `${bullets}${ending}${parts[last]}`;
+  else parts[last] += `${ending}${bullets}`;
   return parts.join('');
 }
