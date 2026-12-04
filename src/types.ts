@@ -616,6 +616,8 @@ export interface Job {
    * `no_delivery` for an issue run that finished twice without a delivery, or `handback` for a worker that handed its ticket back by a comment). It is not a follow-up round: it does not count against MAX_ROUNDS. */
   failure_escalation?: boolean;
   round_start_head?: string;
+  round_finding?: { file: string; title: string };
+  same_head_reviewer?: string;
   round_without_commit?: boolean;
   escalated_after?: string;
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */
