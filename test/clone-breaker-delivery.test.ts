@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { CLONE_RETRY_DELAY_MS, CLONE_RETRY_LIMIT } from '../src/agent/clone-handback.ts';
+import { INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT } from '../src/agent/infra-failure.ts';
 import { loadConfig } from '../src/config.ts';
 import { ctx, quiet, env, fakeApi, fakeForgejo, event, buildDelivery, API } from './helpers/direct.ts';
 
@@ -56,8 +56,9 @@ test('a fresh clone handback by the agent is reported once and queues the job wi
   assert.equal(record[0].conversation, conversation);
   assert.equal(record[0].class, 'clone_failed');
   assert.equal(t.job.status, 'queued');
-  assert.equal(t.job.clone_retries, 1);
-  assert.equal(t.job.next_try, ctx.clock + CLONE_RETRY_DELAY_MS);
+  assert.equal(t.job.infra_retry, 1);
+  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
   assert.equal(t.job.attempts, attempts);
   assert.equal(t.job.escalated, undefined);
   assert.equal(t.job.failure_escalation, undefined);
@@ -77,7 +78,7 @@ test('the same text by another author keeps the ordinary delivery flow', async (
   comments.push(comment(CLONE, 'marcel', ctx.clock));
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.status, 'done');
 });
 
@@ -99,7 +100,7 @@ test('with no known agent login nothing is reported', async () => {
   comments.push(comment(CLONE, 'openhands', ctx.clock));
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.status, 'done');
 });
 
@@ -107,7 +108,7 @@ test('the same text in the issue body is no report', async () => {
   const t = await buildDelivery({ routes: { ['GET ' + API + '/issues/26']: { number: 26, state: 'open', body: CLONE, labels: [] } } });
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.delivery_retry, 1);
 });
 
@@ -117,7 +118,7 @@ test('a stale comment is no report', async () => {
   comments.push(comment(CLONE, 'openhands', ctx.clock - 20 * 60000));
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.delivery_retry, 1);
 });
 
@@ -125,7 +126,7 @@ test('a bare 404 of the comments keeps the old behaviour', async () => {
   const t = await buildDelivery({ routes: { ['GET ' + API + '/issues/26/comments']: { __status: 404 } } });
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.status, 'done');
 });
 
@@ -137,7 +138,7 @@ test('an unattributed parent comment is ignored even with two concurrent runs', 
   assert.equal(t.jobs.list('running').length, 2);
   await t.endAll();
   assert.equal(failures(t.jobs).length, 0);
-  for (const job of t.jobs.list()) assert.equal(job.clone_retries, undefined);
+  for (const job of t.jobs.list()) assert.equal(job.infra_retry, undefined);
 });
 
 test('a parent comment with owner/repo#n attribution is reported once', async () => {
@@ -151,8 +152,8 @@ test('a parent comment with owner/repo#n attribution is reported once', async ()
   assert.equal(record.length, 1);
   assert.equal(record[0].conversation, conversations.find(([number]) => number === 26)[1]);
   const byNumber = (number) => t.jobs.list().find((job) => job.event.issue.number === number);
-  assert.equal(byNumber(26).clone_retries, 1);
-  assert.equal(byNumber(27).clone_retries, undefined);
+  assert.equal(byNumber(26).infra_retry, 1);
+  assert.equal(byNumber(27).infra_retry, undefined);
 });
 
 test('a parent comment naming owner/repo#261 reports only ticket 261, not 26', async () => {
@@ -164,8 +165,8 @@ test('a parent comment naming owner/repo#261 reports only ticket 261, not 26', a
   const record = failures(t.jobs);
   assert.equal(record.length, 1);
   const byNumber = (number) => t.jobs.list().find((job) => job.event.issue.number === number);
-  assert.equal(byNumber(261).clone_retries, 1);
-  assert.equal(byNumber(26).clone_retries, undefined);
+  assert.equal(byNumber(261).infra_retry, 1);
+  assert.equal(byNumber(26).infra_retry, undefined);
 });
 
 test('the comments of a pull request whose head is in this repository are read', async () => {
@@ -174,7 +175,7 @@ test('the comments of a pull request whose head is in this repository are read',
   const t = await buildDelivery({ pulls: [pull], routes: { ['GET ' + API + '/issues/34/comments']: () => [comment(CLONE, 'openhands', started)] } });
   await t.end();
   assert.equal(failures(t.jobs).length, 1);
-  assert.equal(t.job.clone_retries, 1);
+  assert.equal(t.job.infra_retry, 1);
 });
 
 test('the comments of a fork pull request with the same branch name are not read', async () => {
@@ -183,7 +184,7 @@ test('the comments of a fork pull request with the same branch name are not read
   const t = await buildDelivery({ pulls: [pull], routes: { ['GET ' + API + '/issues/34/comments']: () => [comment(CLONE, 'openhands', started)] } });
   await t.end();
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.forgejo.calls.some((call) => call.path === API + '/issues/34/comments'), false);
   assert.equal(t.job.delivery_retry, 1);
 });
@@ -195,7 +196,7 @@ test('the comments of a pull request without head repository data are not read',
     const t = await buildDelivery({ pulls: [pull], routes: { ['GET ' + API + '/issues/34/comments']: () => [comment(CLONE, 'openhands', started)] } });
     await t.end();
     assert.equal(failures(t.jobs).length, 0);
-    assert.equal(t.job.clone_retries, undefined);
+    assert.equal(t.job.infra_retry, undefined);
     assert.equal(t.forgejo.calls.some((call) => call.path === API + '/issues/34/comments'), false);
   }
 });
@@ -219,7 +220,7 @@ test('a run replaced while its comments are read is neither requeued nor escalat
   release();
   await ended;
   assert.equal(failures(t.jobs).length, 0);
-  assert.equal(job.clone_retries, undefined);
+  assert.equal(job.infra_retry, undefined);
   assert.equal(job.status, 'done');
   assert.equal(job.delivery_retry, undefined);
 });
@@ -235,19 +236,32 @@ test('a replay of the same conversation counts once and retries again', async ()
   Object.assign(t.job, { status: 'running', started, conversation_id: conversation, finished: undefined, result: undefined });
   await t.dispatcher.tick();
   assert.equal(failures(t.jobs).length, 1);
-  assert.equal(t.job.clone_retries, 2);
+  assert.equal(t.job.infra_retry, 2);
   assert.equal(t.job.status, 'queued');
 });
 
-test('past CLONE_RETRY_LIMIT the ordinary delivery flow runs', async () => {
+test('a finished clone handback consumes the next legacy backoff slot', async () => {
+  const comments = [];
+  const t = await buildDelivery({ comments });
+  t.job.clone_retries = 2;
+  comments.push(comment(CLONE, 'openhands', ctx.clock));
+  await t.end();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.job.infra_retry, 3);
+  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[2]);
+  assert.equal(failures(t.jobs).length, 1);
+});
+
+test('past INFRA_RETRY_LIMIT the ordinary delivery flow runs', async () => {
   const comments = [];
   const logs = [];
   const t = await buildDelivery({ comments, logger: { error: (...parts) => logs.push(parts.join(' ')) } });
-  t.job.clone_retries = CLONE_RETRY_LIMIT;
+  t.job.infra_retry = INFRA_RETRY_LIMIT;
   comments.push(comment(CLONE, 'openhands', ctx.clock));
   await t.end();
   assert.equal(failures(t.jobs).length, 1);
-  assert.equal(t.job.clone_retries, CLONE_RETRY_LIMIT);
+  assert.equal(t.job.infra_retry, INFRA_RETRY_LIMIT + 1);
   assert.equal(t.job.status, 'done');
   assert.equal(logs.some((line) => line.includes('the job is queued again')), false);
 });
@@ -265,7 +279,7 @@ test('a confirmed clone handback takes precedence over the default error retry',
   assert.equal(t.job.status, 'queued');
   assert.equal(t.job.infra_retry, 1);
   assert.equal(t.job.infra_failures.clone, 1);
-  assert.equal(t.job.clone_retries, undefined);
+  assert.equal(t.job.infra_retry, undefined);
   assert.equal(t.job.error_retry ?? 0, 0);
   assert.equal(t.job.result, undefined);
   assert.equal(t.comments().some((body) => body.includes('ended with')), false);
