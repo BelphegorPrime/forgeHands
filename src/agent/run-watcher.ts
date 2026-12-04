@@ -8,7 +8,7 @@ import { classifyProviderError, detectCloneFailure, INFRA_RETRY_LIMIT, retryInfr
 import type { Dispatcher } from './dispatch.ts';
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -307,6 +307,14 @@ export class RunWatcher {
 
   private async roundWithoutCommit(job: Job): Promise<void> {
     Object.assign(job, { status: 'failed', result: 'no_delivery', round_without_commit: true });
+    const comment = await this.host.deliveryCheck.roundRebuttal(job);
+    if (comment !== undefined) {
+      try {
+        if (await this.host.enqueueSameHeadReview(job, comment)) return;
+      } catch (error) {
+        this.host.logger.error('could not queue same-head review for ' + job.key + ':', error.message);
+      }
+    }
     const { repository, pull_request: pr } = job.event;
     try {
       await this.host.forge.addComment(repository.full_name, pr!.number, 'ForgeHands: This follow-up finished, but no commit was pushed to the pull request.', 'pull');

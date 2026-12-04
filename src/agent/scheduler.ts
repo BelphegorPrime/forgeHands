@@ -13,7 +13,7 @@ import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-s
 import type { Dispatcher } from './dispatch.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
+export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
 
 export class Scheduler {
   host: SchedulerHost;
@@ -130,6 +130,10 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    if (job.event.same_head_review && (!(await this.host.commitGreen(job.event)) || !(await this.host.sameHeadReviewEligible(job.event)))) {
+      Object.assign(job, { status: 'done', finished: now, result: 'ineligible' });
+      return true;
+    }
     // Dependencies are looked at when the job is queued, but an edge may be added afterwards (a ticket labelled before its dependencies were
     // set): look again before a worker starts, so that the order the edges give is kept.
     if (this.host.config.routes.get(job.label)?.kind === 'issue' && !job.event.pull_request && this.host.config.forgejo) {
@@ -221,6 +225,8 @@ export class Scheduler {
     }
     try {
       const roundStartHead = route.kind === 'pull_request' ? await this.host.deliveryCheck.readRoundHead(job) : undefined;
+      const roundFinding = roundStartHead ? await this.host.deliveryCheck.roundFinding(job, roundStartHead) : undefined;
+      const reviewer = job.event.same_head_review ? await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value) : undefined;
       const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const created = (await response.json()) as Json;
@@ -229,7 +235,7 @@ export class Scheduler {
         confirmed = await this.host.confirmCloneTrial(job.id, created.id);
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
       }
-      Object.assign(job, { status: 'running', conversation_id: created.id, started: now, error: undefined, round_start_head: roundStartHead });
+      Object.assign(job, { status: 'running', conversation_id: created.id, started: now, error: undefined, round_start_head: roundStartHead, round_finding: roundFinding, same_head_reviewer: reviewer });
       // A new conversation gets its own resumes (the fields described Job.resumes belong to the one before).
       delete job.resumes; delete job.pause_resumes; delete job.resumed_from; delete job.resumed_at; delete job.resume_pending;
       // The nudge is once per conversation too (see nudgeIfNoBranch).

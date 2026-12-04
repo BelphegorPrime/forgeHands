@@ -196,11 +196,15 @@ export class JobStore {
   }
   persist(now = Date.now()): Promise<void> {
     this.writes = this.writes.catch(() => {}).then(async () => {
+      const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
       for (const [id, job] of this.jobs) {
-        if (!ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS) this.jobs.delete(id);
+        if (!expired(job)) continue;
+        // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
+        if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key)) continue;
+        this.jobs.delete(id);
       }
-      // The tickets the ledger still holds a job of: some records are kept only while one is held.
-      const held = new Set([...this.jobs.values()].map((job) => job.key.toLowerCase().split(':')[0]));
+      // A claim kept past normal retention must not extend the lifetime of unrelated ticket-scoped records.
+      const held = new Set([...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]));
       const content: Record<string, unknown> = { version: LEDGER_VERSION, jobs: [...this.jobs.values()] };
       for (const collection of COLLECTIONS) {
         collection.prune(this, now, held);
