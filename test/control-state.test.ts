@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
-import { applyControl, CONTROL_ACTOR, controlKey } from '../src/agent/control.ts';
+import { applyControl, CONTROL_ACTOR, controlBlocks, controlKey, controlSnapshot } from '../src/agent/control.ts';
 
 const NOW = 1_700_000_000_000;
 let dir;
@@ -52,4 +52,56 @@ test('failed first persistence removes newly created control metadata', async ()
   jobs.persist = async () => { throw new Error('write failed'); };
   await assert.rejects(applyControl(jobs, 'pause', {}, 'new', NOW), /write failed/);
   assert.deepEqual(jobs.meta, {});
+});
+
+function addJob(repository = 'Owner/Repo', label = 'ai:ready', status = 'running', number = 1) {
+  return jobs.add({ key: repository.toLowerCase() + '#' + number + ':' + label, label, status, created: NOW, event: { repository: { full_name: repository }, issue: { number } } });
+}
+test('overlapping global drain and repository pause retain independent scoped holds', async () => {
+  const job = addJob();
+  await applyControl(jobs, 'drain', {}, 'global', NOW);
+  await applyControl(jobs, 'pause', { repository: 'OWNER/REPO' }, 'repo', NOW);
+  assert.equal(controlBlocks(jobs, job), true);
+  await applyControl(jobs, 'resume', { repository: 'owner/repo' }, 'repo resume', NOW + 1);
+  assert.equal(controlBlocks(jobs, job), true);
+});
+test('route scope is exact and repository matching is case-insensitive', async () => {
+  const wanted = addJob('Owner/Repo', 'review', 'queued', 2);
+  const other = addJob('OWNER/repo', 'Review', 'queued', 3);
+  await applyControl(jobs, 'pause', { repository: 'owner/REPO' }, 'repo', NOW);
+  assert.equal(controlBlocks(jobs, wanted), true);
+  assert.equal(controlBlocks(jobs, other), true);
+  await applyControl(jobs, 'resume', { repository: 'owner/repo' }, 'clear', NOW + 1);
+  await applyControl(jobs, 'pause', { route: 'review' }, 'route', NOW + 2);
+  assert.equal(controlBlocks(jobs, wanted), true);
+  assert.equal(controlBlocks(jobs, other), false);
+});
+test('snapshot distinguishes paused, draining and drained using running jobs only', async () => {
+  const running = addJob();
+  const queued = addJob('Owner/Repo', 'ai:ready', 'waiting', 4);
+  const queued2 = addJob('Owner/Repo', 'ai:ready', 'queued', 5);
+  await applyControl(jobs, 'pause', { repository: 'owner/repo' }, 'pause', NOW);
+  await applyControl(jobs, 'drain', { route: 'ai:ready' }, 'drain', NOW + 1);
+  assert.equal(controlSnapshot(jobs).find(x => x.scope === 'repository:owner/repo').state, 'paused');
+  assert.deepEqual(controlSnapshot(jobs).find(x => x.scope === 'route:ai:ready'), { scope: 'route:ai:ready', state: 'draining', active_runs: 1, since: new Date(NOW + 1).toISOString(), actor: CONTROL_ACTOR, reason: 'drain' });
+  const before = await readFile(file, 'utf8');
+  running.status = 'done';
+  const drained = controlSnapshot(jobs).find(x => x.scope === 'route:ai:ready');
+  assert.equal(drained.state, 'drained');
+  assert.equal(drained.active_runs, 0);
+  assert.equal(queued.status, 'waiting');
+  assert.equal(queued2.status, 'queued');
+  assert.equal(await readFile(file, 'utf8'), before);
+});
+test('snapshot puts default global first then sorted scopes and reload preserves draining', async () => {
+  const job = addJob();
+  assert.deepEqual(controlSnapshot(jobs)[0], { scope: 'global', state: 'running', active_runs: 1, since: null, actor: null, reason: null });
+  await applyControl(jobs, 'pause', { route: 'z' }, 'z', NOW);
+  await applyControl(jobs, 'pause', { repository: 'b/repo' }, 'b', NOW);
+  await applyControl(jobs, 'drain', {}, 'global drain', NOW + 1);
+  assert.deepEqual(controlSnapshot(jobs).map(x => x.scope), ['global', 'repository:b/repo', 'route:z']);
+  const loaded = new JobStore(file, { error() {} }); await loaded.load();
+  assert.equal(controlSnapshot(loaded)[0].state, 'draining');
+  assert.equal(controlSnapshot(loaded)[0].active_runs, 1);
+  assert.equal(controlBlocks(loaded, loaded.list()[0]), true);
 });
