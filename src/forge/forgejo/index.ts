@@ -1,4 +1,5 @@
 import { metrics } from '../../metrics.ts';
+import { readCappedBody } from '../knowledge.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
@@ -16,7 +17,7 @@ export interface ForgejoConfig { forgejo?: ForgejoAccess | null; timeoutMs: numb
 // One call to the Forgejo API of a repository, as the Forgejo user whose token ForgeHands holds. Every Forgejo write of ForgeHands passes
 // here, so this is where a dry run (DRY_RUN) stops it: the call is logged and answered with a stand-in, never sent. Reads are real.
 // An empty repository name calls the API outside any repository (GET /user): only reads use it.
-export async function forgejoCall(config: ForgejoConfig, send: Fetch, repository: string, method: string, path: string, body?: unknown, dry: DryLog = new DryLog()): Promise<Json> {
+export async function forgejoCall(config: ForgejoConfig, send: Fetch, repository: string, method: string, path: string, body?: unknown, dry: DryLog = new DryLog(), maxBytes?: number): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
     return { id: 0, dry_run: true };
@@ -31,11 +32,14 @@ export async function forgejoCall(config: ForgejoConfig, send: Fetch, repository
   }).catch((error) => { metrics.apiError('forgejo', null); throw error; });
   // A missing workflow folder or branch is an ordinary answer of the contents and branches API, not an error worth counting.
   if (!response.ok) { if (!(response.status === 404 && (path.startsWith('/contents/') || path.startsWith('/branches/')))) metrics.apiError('forgejo', response.status); throw new Error(method + ' ' + path + ' -> HTTP ' + response.status); }
-  return response.json().catch(() => null);
+  if (maxBytes === undefined) return response.json().catch(() => null);
+  const bytes = await readCappedBody(response, maxBytes);
+  if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
+  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
 }
 
 export function forgejoTransport(config: ForgejoConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body) => forgejoCall(config, send, repository, method, path, body, dry);
+  return (repository, method, path, body, maxBytes) => forgejoCall(config, send, repository, method, path, body, dry, maxBytes);
 }
 
 // Where Forgejo looks for workflows (modules/actions/workflows.go ListWorkflows): the first of these folders that exists in the tree is the
