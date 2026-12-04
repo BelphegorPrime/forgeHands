@@ -751,7 +751,9 @@ test('a second start while a run is going is refused', async () => {
     assert.equal(first.status, 'started');
     assert.equal(controller.start('manual').status, 'busy');
     await first.done;
-    assert.equal(controller.start('manual').status, 'started');
+    const last = controller.start('manual');
+    assert.equal(last.status, 'started');
+    await last.done;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
