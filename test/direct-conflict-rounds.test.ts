@@ -137,3 +137,18 @@ test('status distinguishes fix exhaustion from conflict exhaustion without count
   assert.equal(row(2).state, 'conflict rounds used up (2/2)');
   assert.equal(status.summary['owner/hello'].last_7_days.rounds_per_merged, 1);
 });
+
+test('status shows conflict exhaustion after a started conflict run fails', async () => {
+  const { config, jobs } = await build(withBranches({ MAX_ROUNDS: '1', CONFLICT_ROUNDS: '2' }));
+  jobs.add({
+    key: 'owner/hello#3:pr:conflict:1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2,
+    event: event('pr:conflict', 3),
+  });
+  jobs.add({
+    key: 'owner/hello#3:pr:conflict:2', label: 'pr:conflict', status: 'failed', result: 'provider error', created: ctx.clock - 1, started: ctx.clock,
+    event: event('pr:conflict', 3),
+  });
+  const status = buildStatus(config, jobs, ctx.clock);
+  const row = status.issues.find((entry) => entry.issue === 'owner/hello#3');
+  assert.equal(row.state, 'conflict rounds used up (2/2)');
+});
