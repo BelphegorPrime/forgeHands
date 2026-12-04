@@ -12,8 +12,11 @@ The backend runs TypeScript directly on Node.js 26 using type stripping, without
 
 In this document "pull request" also means a GitLab **merge request**, and "Forgejo" in a name the agent sees (its secrets `FORGEJO_URL` and `FORGEJO_TOKEN`) or in the route field `forgejo_token_secret` is kept for compatibility and stands for the configured forge.
 
+**New to ForgeHands?** Follow the [Getting Started guide](docs/GETTING_STARTED.md) to start your first test run with Docker, Forgejo and OpenHands.
+
 ## Contents
 
+- [Getting Started](docs/GETTING_STARTED.md)
 - [How the loop works](#how-the-loop-works-direct-mode)
 - [Run it](#run-it)
 - [Forge setup](#forge-setup): [what works where](#what-works-where), [Forgejo](#forgejo-setup), [Gitea](#gitea-setup), [GitLab](#gitlab-setup)
