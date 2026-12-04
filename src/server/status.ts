@@ -299,7 +299,7 @@ function stateOf(runs: Run[], maxRounds: number, rounds: number, conflictLimit: 
   const last = runs[0];
   if (!last) return 'idle';
   if (last.status === 'dry') return KIND_TEXT[last.kind] + ' would start (dry run)';
-  if (last.status === 'failed' && rounds < maxRounds && conflictRounds < conflictLimit) return KIND_TEXT[last.kind] + ' failed' + (last.result ? ' (' + last.result + ')' : '');
+  if (last.status === 'failed' && conflictRounds < conflictLimit) return KIND_TEXT[last.kind] + ' failed' + (last.result ? ' (' + last.result + ')' : '');
   if (last.delivered_on) return KIND_TEXT[last.kind] + ' done, delivered as a comment on #' + last.delivered_on;
   if (rounds >= maxRounds) return 'rounds used up (' + rounds + '/' + maxRounds + ')';
   if (conflictRounds >= conflictLimit) return 'conflict rounds used up (' + conflictRounds + '/' + conflictLimit + ')';
