@@ -30,6 +30,16 @@ export const holdKey = (repository: string, number: number): string => repositor
 
 // Merges the pull request of an agent issue (or of a dependency bot, BOT_AUTHORS) once the reviewer approved it, CI is green and it touches no protected path.
 // What may merge is the operator's decision (MERGE_POLICY, per repository), never the repository's or the agent's.
+export interface VerdictEvidence {
+  source: 'review' | 'comment';
+  id: string;
+  head: string;
+  author: string;
+  body: string;
+}
+
+type ReviewResult = { ok: boolean; reason?: string; evidence?: VerdictEvidence; trustedApproval?: boolean };
+
 export class Merger {
   config: DirectConfig;
   send: Fetch;
@@ -112,10 +122,13 @@ export class Merger {
   }
 
   // `human`: the comment hands the pull request to a human, so it mentions him (and is the only kind that does).
-  async remark(repository: string, number: number, text: string, human = false): Promise<void> {
+  async remark(repository: string, number: number, text: string, human = false, retryable = false): Promise<void> {
     const mention = human ? mentionOf(this.config) : '';
     try { await this.forge.addComment(repository, number, mention + 'ForgeHands: ' + text); }
-    catch (error) { this.logger.error('could not comment on #' + number + ':', error.message); }
+    catch (error) {
+      if (retryable) throw error;
+      this.logger.error('could not comment on #' + number + ':', error.message);
+    }
   }
 
   // The message for the human about this pull request (kind: handover, blocked, conflict, failed); nothing is built when the kind is not wanted.
@@ -443,24 +456,34 @@ export class Merger {
   }
 
   // The verdict of the pull request for this commit, from the source the operator chose (VERDICT_SOURCE).
-  async reviewOf(repository: string, number: number, sha: string): Promise<{ ok: boolean; reason?: string }> {
+  async reviewOf(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
+    const record = this.ledger?.reviewRounds.get(this.ledger.reviewKey(repository, number));
+    const result = await this.selectVerdict(repository, number, sha, withEvidence || Boolean(record && record.previous));
+    if (result.ok && result.trustedApproval && this.ledger && record?.previous) {
+      delete record.previous;
+      await this.ledger.persist(this.now()).catch((error) => this.logger.error('could not save the review streak reset:', error.message));
+    }
+    return result;
+  }
+
+  private async selectVerdict(repository: string, number: number, sha: string, withEvidence: boolean): Promise<ReviewResult> {
     if (this.config.checksFromCi) {
       const refused = await this.checksVerdict(repository, sha);
       if (refused) return refused;
     }
     const source = this.config.verdictSource;
-    if (source === 'comment') return this.commentVerdict(repository, number, sha);
-    let native: { ok: boolean; reason?: string };
-    try { native = await this.nativeVerdict(repository, number, sha); }
+    if (source === 'comment') return this.commentVerdict(repository, number, sha, withEvidence);
+    let native: ReviewResult;
+    try { native = await this.nativeVerdict(repository, number, sha, withEvidence); }
     catch (error) {
       // Only `both` has another source to fall back on; `review` fails (the merge reports it) rather than guess.
       if (source === 'review') throw error;
       this.logger.error('could not read the reviews of #' + number + ', going by the verdict comment:', error.message);
-      return this.commentVerdict(repository, number, sha);
+      return this.commentVerdict(repository, number, sha, withEvidence);
     }
     if (native.ok || source === 'review' || native.reason === 'changes_requested') return native;
     // `both`: a verdict comment counts too, unless a current review asks for changes (that one wins).
-    return this.commentVerdict(repository, number, sha);
+    return this.commentVerdict(repository, number, sha, withEvidence);
   }
 
   // CHECKS_FROM_CI: a head whose recorded check failed gets no OK, whatever the reviewer wrote. A head without any CI is reported once per
@@ -483,6 +506,11 @@ export class Merger {
   // false) and an approval whose body is shorter than MIN_REVIEW_CHARS (no evidence) do not count; a request for changes always does.
   // `any`: some reviewer has given a verdict on this commit, whatever it is.
   async nativeReviews(repository: string, number: number, sha: string): Promise<{ approvals: string[]; changes: string[]; any: boolean }> {
+    const { approvals, changes, any } = await this.nativeDecisions(repository, number, sha);
+    return { approvals, changes, any };
+  }
+
+  private async nativeDecisions(repository: string, number: number, sha: string) {
     const reviews = await this.forge.listReviews(repository, number);
     const latest = new Map<string, Json>();
     for (const review of Array.isArray(reviews) ? reviews : []) {
@@ -499,35 +527,57 @@ export class Merger {
       if (review.state === 'REQUEST_CHANGES') changes.push(login);
       else if (review.official !== false && String(review.body || '').length >= this.config.minReviewChars) approvals.push(login);
     }
-    return { approvals, changes, any: latest.size > 0 };
+    const rejection = [...latest.values()].filter((review) => review.state === 'REQUEST_CHANGES')
+      .sort((a, b) => (Date.parse(a.submitted_at) || 0) - (Date.parse(b.submitted_at) || 0) || Number(a.id) - Number(b.id)).at(-1);
+    return { approvals, changes, any: latest.size > 0, rejection };
   }
 
-  async nativeVerdict(repository: string, number: number, sha: string): Promise<{ ok: boolean; reason?: string }> {
-    const { approvals, changes, any } = await this.nativeReviews(repository, number, sha);
-    if (changes.length) return { ok: false, reason: 'changes_requested' };
-    if (approvals.length >= this.config.requiredApprovals) return { ok: true };
+  async nativeVerdict(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
+    const { approvals, changes, any, rejection } = await this.nativeDecisions(repository, number, sha);
+    if (changes.length) {
+      const evidence = withEvidence && rejection?.official !== false && this.verdictEvidence('review', rejection, sha);
+      return { ok: false, reason: 'changes_requested', ...(evidence ? { evidence } : {}) };
+    }
+    if (approvals.length >= this.config.requiredApprovals) {
+      const trustedApproval = withEvidence && approvals.filter(login => this.trustedReviewer(login)).length >= this.config.requiredApprovals;
+      return { ok: true, ...(trustedApproval ? { trustedApproval } : {}) };
+    }
     return { ok: false, reason: any ? 'not_enough' : 'none' };
   }
 
   // The latest review comment of the current commit: written after the commit, long enough to hold evidence, and starting with
   // "Verdict: OK" or "Verdict: NOT OK". A comment of anybody counts (a human may review too); the latest one decides.
-  async commentVerdict(repository: string, number: number, sha: string): Promise<{ ok: boolean; reason?: string }> {
+  async commentVerdict(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
     let since = 0;
+    let knownHead = false;
     try {
       const time = Date.parse((await this.forge.commitTime(repository, sha)) || '');
-      if (Number.isFinite(time)) since = time;
+      if (Number.isFinite(time)) { since = time; knownHead = true; }
     } catch (error) {
       this.logger.error('could not read the time of commit ' + sha.slice(0, 8) + ', counting every review comment:', error.message);
     }
     const comments = await this.forge.listComments(repository, number, 100);
     const verdicts = (Array.isArray(comments) ? comments : [])
       .filter((comment: Json) => Date.parse(comment.created_at) >= since && String(comment.body || '').length >= this.config.minReviewChars)
-      .map((comment: Json) => ({ at: Date.parse(comment.created_at), match: /verdict\s*:\s*(not\s+ok|ok)\b/i.exec(String(comment.body).slice(0, 300)) }))
+      .map((comment: Json) => ({ comment, at: Date.parse(comment.created_at), match: /verdict\s*:\s*(not\s+ok|ok)\b/i.exec(String(comment.body).slice(0, 300)) }))
       .filter((entry) => entry.match)
       .sort((a, b) => a.at - b.at);
     const last = verdicts.at(-1);
     if (!last) return { ok: false, reason: 'none' };
-    return /^not/i.test(last.match![1]) ? { ok: false, reason: 'not_ok' } : { ok: true };
+    const evidence = withEvidence && knownHead && this.verdictEvidence('comment', last.comment, sha);
+    if (!/^not/i.test(last.match![1])) return { ok: true, ...(evidence ? { trustedApproval: true } : {}) };
+    return { ok: false, reason: 'not_ok', ...(evidence ? { evidence } : {}) };
+  }
+
+  private trustedReviewer(login: string): boolean {
+    return Boolean(login && (!this.config.allowedSenders || this.config.allowedSenders.has(login)));
+  }
+
+  private verdictEvidence(source: VerdictEvidence['source'], verdict: Json, head: string): VerdictEvidence | undefined {
+    const id = String(verdict?.id ?? '');
+    const author = String(verdict?.user?.login ?? '').toLowerCase();
+    if (!/^\d{1,18}$/.test(id) || !head || head.length > 64 || !this.trustedReviewer(author)) return;
+    return { source, id: source + ':' + id + ':' + head, head, author, body: String(verdict.body || '') };
   }
 
   // The first lines of the verdict the reviewer gave on this commit, for the human (the review comment that starts with `Verdict:`, else the review

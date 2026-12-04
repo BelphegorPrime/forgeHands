@@ -7,6 +7,7 @@ import { metrics } from '../metrics.ts';
 import { holdKey } from './merge.ts';
 import type { Merger } from './merge.ts';
 import type { Forge } from '../types/forge.ts';
+import { REVIEW_ESCALATE_LABEL } from '../types.ts';
 import type { DirectConfig, ForgeEvent, Json, Job, Logger, StalledRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 
@@ -184,8 +185,9 @@ export class ReviewSweep {
     if (!Number.isSafeInteger(pr.number) || pr.number <= 0) return null;
     const ref = pullBranch(pr);
     if (typeof pr.head?.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()) return null;
+    if (this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation) return null;
     const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
-    if ([this.config.approvedLabel, this.config.changesLabel, this.config.blockedLabel, this.config.holdLabel].some((name) => labels.includes(name))) return null;
+    if ([this.config.approvedLabel, this.config.changesLabel, this.config.blockedLabel, this.config.holdLabel, REVIEW_ESCALATE_LABEL].some((name) => labels.includes(name))) return null;
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || this.now() - created > MAX_AGE_MS) return null;
     const agent = /^ai\/issue-(\d+)$/.exec(ref);
@@ -415,6 +417,7 @@ export class ReviewSweep {
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || now - created > MAX_AGE_MS) return false;
     const names = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
+    if (names.includes(REVIEW_ESCALATE_LABEL) || this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation) return false;
     // An approval or a hold is somebody's decision (the merger's, or the operator's): the watchdog keeps out of it.
     if ([this.config.approvedLabel, this.config.holdLabel].some((name) => names.includes(name))) return false;
     const issue = agent ? Number(agent[1]) : (this.revertTicket(repository, pr.number) ?? 0);

@@ -35,7 +35,7 @@ In this document "pull request" also means a GitLab **merge request**, and "Forg
    - `review`: the forge's **native review** (Approve or Request changes) from a user of its own, which branch protection can enforce and which can need several approvals (`REQUIRED_APPROVALS`).
    - `both`: either of the two.
 
-   A request for changes (`ai:changes`, or a native rejection) starts the next **round** of the worker on the same branch.
+   A request for changes (`ai:changes`, or a native rejection) normally starts the next **round** of the worker on the same branch. A ticket fault or a repeated blocking finding instead [hands the pull request to a human](#when-a-review-escalates).
 
 5. An approval merges the pull request when the commit is green and **no changed file matches the repository's deny list** (`MERGE_POLICY`). Otherwise the pull request is handed to a human.
 6. Rounds are limited by `MAX_ROUNDS`. A route can name a stronger profile with `escalate_to`: the **last round runs on that profile before a human is called**. Only after that, the pull request gets `ai:blocked` and a comment that mentions the human.
@@ -518,6 +518,15 @@ The stuck-PR watchdog watches pull requests. A ticket can stall without one: its
 - **The ticket.** At the threshold one ticket is created in that repository. Its title is `Make this a check: <reason>`; its body links the verdicts, quotes the reason in a fenced block (verdict text is data: it is normalized and quoted, never used as a heading or a label) and has the sections of the ticket pre-flight (Files, Steps, Acceptance with a `npm test` command), asking the worker to add a lint rule, test or type constraint that fails on the point. With `SPLIT_LABEL` set the ticket gets that label, which sends it to the planner; without it, the ticket gets a comment that mentions `HUMAN_LOGIN` and says that nothing starts it.
 - **Once per reason.** While the ticket of a reason is open, no other is filed for it. A closed ticket does not recur for 14 days after it was filed; after that, a reason that still comes up files a new one. The filed tickets are kept in the ledger (`filed_findings`).
 - **Limits.** A forge without issue creation (GitLab) files nothing and logs that once. A dry run records and files nothing. Nothing is read or counted while the variable is `0`.
+
+### When a review escalates
+
+An accepted NOT OK on the current head can stop the ordinary worker round. Put each marker on its own line in the verdict body, outside quotes and code blocks:
+
+- `Ticket fault: <what is wrong with the ticket>` stops immediately. `Corrected ticket: <proposed change>` is optional and never edits the ticket.
+- `Blocking finding: <repo-relative file> | <short title>` stops if the same finding was in the previous distinct accepted NOT OK on this PR, even across commits. Paths must match after removing an optional `./`; title case and repeated whitespace do not matter. An accepted OK or a distinct nonmatching rejection breaks the streak.
+
+ForgeHands adds `ai:escalate` to the same PR, quotes the evidence and proposed correction as plain text in a comment, and spends no follow-up round. Comment and native review verdicts follow the configured source and are checked against the current head. The ledger survives restarts: a replay does not count as a new verdict, mirrored verdicts in `both` count once, and pending writes can retry without another round. The review sweep leaves escalated PRs alone. The existing `HUMAN_LOGIN` round reset clears the comparison and removes `ai:escalate`; automated label updates do not reset it. Bot PRs, manual human change requests and `escalate_to` keep their existing behavior.
 
 ### The review
 
