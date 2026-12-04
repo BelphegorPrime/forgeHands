@@ -528,6 +528,18 @@ export class Dispatcher {
       + ' times already (COMMENT_RESTARTS=' + this.config.commentRestarts + '). Comments start no more runs of it; a human has to look at this issue.', 'issue');
   }
 
+  async forgeLoginForToken(token: string | undefined): Promise<string | undefined> {
+    const access = this.config.forgejo;
+    if (!access || !token) return;
+    try {
+      const authenticated = token === access.token ? this.forge : createForge(this.config,
+        createTransport({ ...this.config, forgejo: { ...access, token } }, this.send, this.dry));
+      return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
+    } catch (error) {
+      this.logger.error('could not resolve configured forge identity:', error.message);
+    }
+  }
+
   async enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean> {
     const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
     const sha = job.round_start_head;
