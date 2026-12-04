@@ -7,6 +7,9 @@ test('classifies timeout and runner failures as infrastructure', () => {
   assert.equal(classifyCiStatuses([{ context: 'ci/test', state: 'failure', description: 'Has been cancelled: job timed out after 60m' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'error', description: 'No runner available' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out on the runner' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Runner lost connection to Forgejo' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'runner' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'No runner available for test job' }]), true);
   assert.equal(classifyCiStatuses([{ status: 'failure', description: 'No runner available' }]), true);
 });
