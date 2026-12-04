@@ -637,7 +637,7 @@ export interface Job {
   /** Infrastructure failures by kind, for /status. */
   infra_failures?: Record<string, number>;
   delivery_retry?: number;
-  /** CLONE_RETRY_LIMIT: how many confirmed clone handbacks already sent this job back to the queue (see DeliveryCheck.cloneHandback). */
+  /** Legacy, read only: clone hand-backs counted before they used infra_retry. retryInfra adds it to infra_retry and deletes it. */
   clone_retries?: number;
   /** A hand-back: the run was made once more because it handed the ticket back with "done, but nothing pushed" (once per job); the next run is told to push. */
   handback_retry?: boolean;
