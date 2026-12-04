@@ -68,3 +68,19 @@ test('rejects missing and ambiguous file sections, ignoring fenced headings', ()
   assert.equal(extendScopeFiles('## Files\n## Exact files\n', ['a']), null);
   assert.equal(extendScopeFiles('```md\n## Files\n```\n## File list\n', ['a']), '```md\n## Files\n```\n## File list\n- `a`\n');
 });
+
+test('extends every file-list heading alias case-insensitively with a trailing colon', () => {
+  for (const heading of ['## fIlEs:', '### EXACT FILES:', '#### File List:']) {
+    const body = heading + '\n\n## Next\nKeep this\n';
+    const expected = heading + '\n- `compose.yaml`\n\n## Next\nKeep this\n';
+    assert.equal(extendScopeFiles(body, ['compose.yaml']), expected);
+  }
+});
+
+test('ignores blockquoted file-list headings without editing the quote', () => {
+  const quoted = '> ## Files:\n> - `quoted.md`\n';
+  assert.equal(extendScopeFiles(quoted, ['quoted.md']), null);
+  const body = quoted + '\n## Files\n\n## Next\nKeep this';
+  const expected = quoted + '\n## Files\n- `quoted.md`\n\n## Next\nKeep this';
+  assert.equal(extendScopeFiles(body, ['quoted.md']), expected);
+});
