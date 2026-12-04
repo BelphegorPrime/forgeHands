@@ -188,7 +188,7 @@ test('a trial run whose clone handback was confirmed is not settled a second tim
   assert.equal(t.dispatcher.cloneBreaker.state(), 'open');
   assert.equal(t.record().incident, t.incident);
   assert.equal(t.record().retry_at, ctx.clock + CLONE_BREAKER_HOLD_MS, 'one hold from the handback');
-  assert.equal(t.jobs.list().find((job) => job.event.issue.number === 26).clone_retries, 1);
+  assert.equal(t.jobs.list().find((job) => job.event.issue.number === 26).infra_retry, 1);
   assert.deepEqual(settled.filter((outcome) => outcome === 'inconclusive'), [], 'no second settle as inconclusive');
   assert.equal(t.world.sent.length, 1);
 });
