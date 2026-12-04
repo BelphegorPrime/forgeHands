@@ -297,7 +297,11 @@ export function createApp(
               revertOnRed: config.revertOnRed,
             }
           : {},
-        approved: direct && config.mergePolicy.size ? config.approvedLabel : "",
+        // Observe comment-mode approvals even when the merger is disabled: a trusted OK ends a review streak.
+        approved:
+          direct && (config.mergePolicy.size > 0 || config.verdictSource === "comment")
+            ? config.approvedLabel
+            : "",
         pushes: direct && config.updateBranches,
         branchPushes:
           direct &&
