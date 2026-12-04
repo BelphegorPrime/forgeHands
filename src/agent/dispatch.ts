@@ -541,9 +541,12 @@ export class Dispatcher {
   }
 
   async enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean> {
-    const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
+    const label = job.round_finding?.route;
     const sha = job.round_start_head;
-    if (!label || !sha || !job.event.pull_request) return false;
+    const route = label ? this.config.routes.get(label) : undefined;
+    if (!label || route?.kind !== 'ci_success' || !sha || !job.event.pull_request || !job.round_finding?.reviewer) return false;
+    const login = await this.forgeLoginForToken(this.config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN']);
+    if (!login || login !== job.round_finding?.reviewer) return false;
     const event: ForgeEvent = {
       ...job.event, type: 'ci.success', label, label_event: false, sender: { login: null },
       ci: { commit_sha: sha, status: 'success', run_id: null, workflow: '', html_url: null },
