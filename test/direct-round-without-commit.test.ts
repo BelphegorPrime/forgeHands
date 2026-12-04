@@ -11,8 +11,8 @@ const original = 'a'.repeat(40);
 const changed = 'a'.repeat(39) + 'b';
 const pull = (sha) => ({ state: 'open', merged: false, head: { sha } });
 
-async function replay(start = pull(original), end = start, maxRounds = 2, readComments = () => []) {
-  const config = loadConfig(env({ MAX_ROUNDS: String(maxRounds), FAILURE_ESCALATE: '1', LABEL_ROUTES: JSON.stringify({
+async function replay(start = pull(original), end = start, maxRounds = 2, readComments = () => [], readReviews = () => [], verdictSource = 'comment') {
+  const config = loadConfig(env({ MAX_ROUNDS: String(maxRounds), FAILURE_ESCALATE: '1', VERDICT_SOURCE: verdictSource, LABEL_ROUTES: JSON.stringify({
     'ai:changes': { profile: CHANGES, tier: 'free', on: 'pull_request', escalate_to: 'ai:strong' },
     'ci:success': { profile: ESCALATE, tier: 'free', on: 'ci_success' },
     'ai:strong': { profile: ESCALATE, tier: 'strong' }
@@ -24,6 +24,7 @@ async function replay(start = pull(original), end = start, maxRounds = 2, readCo
   const forge = fakeForgejo({
     ['GET /api/v1/user']: { login: 'openhands' },
     ['GET ' + API + '/issues/34/comments']: readComments,
+    ['GET ' + API + '/pulls/34/reviews']: readReviews,
     ['GET ' + API + '/commits/' + original + '/status']: { state: 'success', total_count: 1 },
     ['GET ' + API + '/pulls/34']: () => response,
     ['POST ' + API + '/issues/34/comments']: { id: 1 },
@@ -106,7 +107,7 @@ test('an empty last allowed round already on the stronger profile goes to handov
 
 const rebuttal = (sha = original) => `No change needed
 Head: ${sha}
-Finding: The reviewer said the parser accepts empty names.
+Finding: src/parser.ts | Empty names accepted
 Explanation: Empty names are rejected before parsing the value.
 Evidence: src/parser.ts:42 and test/parser.test.ts:19`;
 
@@ -114,8 +115,10 @@ const prComment = (body, login = 'openhands', at = ctx.clock) => ({
   id: 8, user: { login }, created_at: new Date(at).toISOString(), body
 });
 
+const priorRejection = (sha = original) => prComment('## Verdict: NOT OK\nReviewed head: ' + sha + '\nBlocking finding: src/parser.ts | Empty names accepted');
+
 test('a worker rebuttal after NOT OK starts exactly one same-head review across restart', async () => {
-  const comments = [prComment('## Verdict: NOT OK\nThe parser accepts empty names.', 'reviewer')];
+  const comments = [priorRejection()];
   const { dispatcher, dispatch, event, file, jobs, finish, forge } = await replay(pull(original), pull(original), 2, () => comments);
   ctx.clock += 2000;
   comments.push(prComment(rebuttal()));
@@ -151,10 +154,11 @@ for (const [name, evidence, head] of [
   ['wrong head', () => prComment(rebuttal(changed)), original],
   ['bare claim', () => prComment(rebuttal().replace(/Evidence:.*/, 'Evidence: tests pass')), original],
   ['unrelated', () => prComment(rebuttal().replace('No change needed', 'Status update')), original],
+  ['unrelated finding', () => prComment(rebuttal().replace('Empty names accepted', 'Unexpected numeric value')), original],
   ['old head after advancement', () => prComment(rebuttal()), changed],
 ]) {
   test(`${name} does not start a same-head review`, async () => {
-    const comments = [];
+    const comments = [priorRejection(head)];
     const { jobs, finish } = await replay(pull(head), pull(head), 2, () => comments);
     ctx.clock += 2000;
     comments.push(evidence());
@@ -163,3 +167,30 @@ for (const [name, evidence, head] of [
     assert.ok(jobs.list().some((job) => job.failure_escalation));
   });
 }
+
+
+test('fresh verdict delivery requires the recorded reviewer and exact reviewed head', async () => {
+  const comments = [];
+  const nativeReviews = [];
+  const { dispatcher } = await replay(pull(original), pull(original), 2, () => comments, () => nativeReviews, 'both');
+  const started = ctx.clock;
+  ctx.clock += 2000;
+  const job = {
+    started, finished: ctx.clock, same_head_reviewer: 'reviewer',
+    event: { repository: { full_name: 'owner/hello' }, pull_request: { number: 34 }, ci: { commit_sha: original } }
+  };
+  const checked = dispatcher.deliveryCheck;
+  const verdict = (sha, login = 'reviewer') => prComment('## Verdict: OK\n' + (sha ? 'Reviewed head: ' + sha + '\n' : '')
+    + 'The acceptance criteria and targeted tests have been checked. '.repeat(5), login);
+  comments.push(verdict(undefined), verdict(changed));
+  assert.equal(await checked.hasFreshVerdict(job), false);
+  comments.push(verdict(original, 'unassigned'));
+  nativeReviews.push({ id: 1, user: { login: 'unassigned' }, commit_id: original, state: 'APPROVED', submitted_at: new Date(ctx.clock).toISOString() });
+  assert.equal(await checked.hasFreshVerdict(job), false);
+  comments.push(verdict(original, 'Reviewer'));
+  assert.equal(await checked.hasFreshVerdict(job), true);
+  comments.length = 0;
+  nativeReviews.push({ ...nativeReviews[0], id: 2, user: { login: 'Reviewer' } });
+  assert.equal(await checked.hasFreshVerdict(job), true);
+  assert.equal(await checked.hasFreshVerdict({ ...job, same_head_reviewer: undefined }), false);
+});
