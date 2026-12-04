@@ -57,8 +57,16 @@ test('extends a single section without disturbing CRLF or other content', () => 
   const paths = ['src/a.ts', '.forgejo/workflows/ci.yaml', '.forgejo/workflows/ci.yaml'];
   assert.equal(extendScopeFiles(body, paths), expected);
   assert.equal(extendScopeFiles(expected, paths), expected);
-  assert.equal(extendScopeFiles('## Files\n- `a`\n```\nexample', ['b']), null);
-  assert.equal(extendScopeFiles('## Files\r\n- ```\r\n  example', ['b']), null);
+  const lf = '## Files\n- `a`\n```\nexample';
+  const lfExpected = '## Files\n- `a`\n- `b`\n```\nexample';
+  assert.equal(extendScopeFiles(lf, ['b']), lfExpected);
+  assert.equal(extendScopeFiles(lfExpected, ['b']), lfExpected);
+  const crlf = '## Files\r\n- ```\r\n  example';
+  const crlfExpected = '## Files\r\n- `b`\r\n- ```\r\n  example';
+  assert.equal(extendScopeFiles(crlf, ['b']), crlfExpected);
+  assert.equal(extendScopeFiles(crlfExpected, ['b']), crlfExpected);
+  const closedThenOpen = '## Files\n```\nclosed\n```\n~~~\nopen\n';
+  assert.equal(extendScopeFiles(closedThenOpen, ['b']), '## Files\n```\nclosed\n```\n- `b`\n~~~\nopen\n');
   assert.equal(extendScopeFiles('## File list', ['a']), '## File list\n- `a`');
   assert.equal(extendScopeFiles('## Files\n- src/a.ts (new)\n', ['src/a.ts']), '## Files\n- src/a.ts (new)\n');
 });
