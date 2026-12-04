@@ -1,5 +1,9 @@
 # ForgeHands
 
+<p>
+  <img src="docs/forgeHands-logo.png" alt="ForgeHands logo" width="480">
+</p>
+
 ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **OpenHands**. In **direct mode** it runs the whole loop from a labelled ticket to a merged pull request: it starts OpenHands conversations with the agent profile that belongs to a label, follows the pull request through CI, review, follow-up rounds and merge, keeps branches current, orders tickets by their dependencies and calls a human only when one is needed. In **webhook mode** (the original, simpler use) it only verifies, filters and re-signs Forgejo issue events for an OpenHands Automation custom webhook.
 
 A small Node.js 26 service written in TypeScript (run by type stripping, no build step, no runtime dependencies).
@@ -979,3 +983,9 @@ CI runs the tests and the type check on Node.js 26. See [CONTRIBUTING.md](CONTRI
 ## License
 
 MIT (see LICENSE).
+
+## Branding
+
+[<img src="docs/forgeHands-icon.png" alt="ForgeHands square icon" width="64">](docs/forgeHands-icon.png)
+
+[Download the logo](docs/forgeHands-logo.png) or the [square icon](docs/forgeHands-icon.png).
