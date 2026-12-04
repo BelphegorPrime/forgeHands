@@ -3,7 +3,6 @@
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import type { Job, Json } from '../types.ts';
-import { ROUND_KINDS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What TicketCleanup reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
@@ -146,8 +145,11 @@ export class TicketCleanup {
       if (isDry(this.host.config, ticket.split('#')[0]) || list.every((job) => job.archived_view) || list.some((job) => job.status === 'running' || job.status === 'queued')) return false;
       const checked = this.closedChecked.get(ticket);
       if (checked !== undefined && now - checked < 86400000) return false;
-      const rounds = list.filter((job) => ROUND_KINDS.has(this.host.config.routes.get(job.label)?.kind) && (job.started || job.status !== 'failed')).length;
-      return list.some((job) => job.status === 'failed' || job.status === 'waiting') || rounds >= this.host.config.maxRounds;
+      const countedKinds = list.filter((job) => job.started || job.status !== 'failed').map((job) => this.host.config.routes.get(job.label)?.kind);
+      const rounds = countedKinds.filter((kind) => kind === 'pull_request' || kind === 'ci_failure').length;
+      const conflictRounds = countedKinds.filter((kind) => kind === 'conflict').length;
+      return list.some((job) => job.status === 'failed' || job.status === 'waiting')
+        || rounds >= this.host.config.maxRounds || conflictRounds >= this.host.config.conflictRounds;
     });
     this.nextClosedSweep = now + (candidates.length > 20 ? 3600000 : 86400000);
     let changed = false;
