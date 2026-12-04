@@ -616,7 +616,7 @@ export interface Job {
    * `no_delivery` for an issue run that finished twice without a delivery, or `handback` for a worker that handed its ticket back by a comment). It is not a follow-up round: it does not count against MAX_ROUNDS. */
   failure_escalation?: boolean;
   round_start_head?: string;
-  round_finding?: { file: string; title: string };
+  round_finding?: { file: string; title: string; route?: string; reviewer?: string };
   same_head_reviewer?: string;
   round_without_commit?: boolean;
   escalated_after?: string;
