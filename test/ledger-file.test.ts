@@ -196,3 +196,43 @@ test('invalid attempts are dropped on load and logged', async () => {
 });
 
 assert.ok(sanitizeAttempt(attempt()));
+
+test('attempt age pruning uses finish time for terminal attempts and start time for unfinished attempts', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  store.attempts = [
+    attempt({ conversationId: 'old-terminal', startedAt: NOW - 32 * DAY, finishedAt: NOW - 31 * DAY }),
+    attempt({ conversationId: 'old-running', startedAt: NOW - 31 * DAY, finishedAt: null }),
+    attempt({ conversationId: 'kept-terminal', startedAt: NOW - 40 * DAY, finishedAt: NOW - 29 * DAY }),
+    attempt({ conversationId: 'kept-running', startedAt: NOW - 29 * DAY, finishedAt: null })
+  ];
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(store.attempts.map(row => row.conversationId), ['kept-terminal', 'kept-running']);
+  assert.deepEqual(saved.attempts, store.attempts);
+});
+
+test('attempt count pruning keeps the newest 10,000 attempts in order', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  const records = Array.from({ length: 10_005 }, (_, i) => attempt({ conversationId: 'c' + i, startedAt: NOW - DAY + i, finishedAt: NOW - DAY + i + 1 }));
+  store.attempts = records.slice();
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(store.attempts, records.slice(5));
+  assert.deepEqual(saved.attempts, records.slice(5));
+});
+
+test('attempt count pruning keeps the later record when start times tie', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  const records = Array.from({ length: 10_001 }, (_, i) => attempt({ conversationId: 't' + i }));
+  store.attempts = records.slice();
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(store.attempts, records.slice(1));
+  assert.deepEqual(saved.attempts, records.slice(1));
+});
