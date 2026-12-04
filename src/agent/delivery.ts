@@ -1,7 +1,8 @@
 // What a run that ended left behind: a worker run must leave a pull request, a comment or a closed issue (else it runs once more, escalates or
 // goes to the human), and a review run must leave a verdict.
 import { pullBranch } from './bot.ts';
-import { CLONE_RETRY_DELAY_MS, CLONE_RETRY_LIMIT, classifyCloneHandback } from './clone-handback.ts';
+import { classifyCloneHandback } from './clone-handback.ts';
+import { retryInfra } from './infra-failure.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
 import { metrics } from '../metrics.ts';
 import type { ForgeEvent, Job, Json } from '../types.ts';
@@ -254,9 +255,7 @@ export class DeliveryCheck {
           this.host.logger.error('could not report the clone failure of ' + job.key + ':', error.message);
         }
         if (this.superseded(job)) return true;
-        if ((job.clone_retries ?? 0) >= CLONE_RETRY_LIMIT) return false;
-        Object.assign(job, { status: 'queued', next_try: now + CLONE_RETRY_DELAY_MS, started: undefined, conversation_id: undefined,
-          finished: undefined, result: undefined, clone_retries: (job.clone_retries ?? 0) + 1 });
+        if (!(await retryInfra(this.host, job, 'clone', now))) return false;
         this.host.logger.error(repository + '#' + issue + ': a confirmed clone failure (' + report.class + '), the job is queued again');
         return true;
       }
