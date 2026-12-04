@@ -135,8 +135,13 @@ test('a worker rebuttal after NOT OK starts exactly one same-head review across 
   assert.equal(reviews(jobs)[0].verdict_retry, undefined);
   assert.ok(commentsOf(forge).some((text) => /without a fresh verdict/.test(text)));
 
+  // Old ordinary jobs expire, but the dedicated same-head claim survives pruning and reload.
+  ctx.clock += 31 * 24 * 60 * 60 * 1000;
+  await jobs.persist(ctx.clock);
   const disk = new JobStore(file);
   await disk.load();
+  assert.equal(disk.list().some((job) => job.round_without_commit), false);
+  assert.equal(reviews(disk).length, 1);
   const restarted = dispatch(disk);
   ctx.clock += 2000;
   assert.equal((await restarted.enqueue({ ...event, label_event: false })).status, 'queued');
