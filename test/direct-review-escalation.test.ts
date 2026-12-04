@@ -2,10 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
+import { createHmac } from 'node:crypto';
+import { createApp } from '../src/server/app.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { API, HEAD, VERDICT_OK, commentsOf, ctx, env, event, fakeForgejo, goodRoutes, quiet, rev, reviewEnv, verdict } from './helpers/direct.ts';
+import { API, HEAD, VERDICT_OK, commentsOf, ctx, env, event, fakeForgejo, goodRoutes, prPayload, quiet, rev, reviewEnv, verdict } from './helpers/direct.ts';
 
 const negative = (marker) => '## Verdict: NOT OK\n' + VERDICT_OK.slice(16) + '\n' + marker;
 const label = { id: 319, name: 'ai:escalate' };
@@ -41,7 +44,7 @@ async function fixture(source = 'comment', settings = {}) {
   const config = loadConfig(env(reviewEnv({ VERDICT_SOURCE: source, ALLOWED_SENDERS: 'reviewer,marcel', HUMAN_LOGIN: 'marcel', ...settings })));
   const file = join(ctx.dir, 'escalation.json');
   const f = {
-    pr, forge, comments, reviews,
+    config, pr, forge, comments, reviews,
     async restart() {
       if (this.jobs) await this.jobs.writes;
       this.jobs = new JobStore(file, quiet);
@@ -119,16 +122,37 @@ test('a distinct rejection on a different file breaks the streak', async () => {
   assert.equal(commentsOf(f.forge).length, 0);
 });
 
-test('an accepted OK breaks the streak, even with no merge policy', async () => {
+test('a signed comment-mode approval webhook breaks the streak without a merge policy', async () => {
   const f = await fixture('comment', { MERGE_POLICY: '' });
   f.comment(1, finding());
   assert.equal(await f.round(), 'queued');
   await f.finishRound();
   f.comment(2, VERDICT_OK);
-  await f.dispatcher.approve({ ...changes(), label: 'ai:approved', type: 'pull_request.approved' });
+
+  const store = new DeliveryStore(f.config.dataFile);
+  await store.load();
+  const server = createApp(f.config, store, undefined, quiet, f.dispatcher);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const raw = JSON.stringify({ ...prPayload(['ai:approved']), sender: { login: 'reviewer' } });
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
+      method: 'POST', body: raw, headers: {
+        'content-type': 'application/json', 'x-forgejo-event': 'pull_request', 'x-forgejo-delivery': 'approved-without-policy',
+        'x-forgejo-signature': createHmac('sha256', f.config.forgejoSecret).update(raw).digest('hex')
+      }
+    });
+    assert.equal(response.status, 202);
+    assert.equal((await response.json()).status, 'no_merge_policy');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+
   f.comment(3, finding());
   assert.equal(await f.round(), 'queued');
+  assert.equal(f.rounds, 2);
+  assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
   assert.equal(commentsOf(f.forge).length, 0);
+  assert.equal(f.forge.calls.some(call => call.method === 'POST' && call.path.endsWith('/merge')), false);
 });
 
 test('stale and untrusted comments and stale native reviews cannot escalate', async () => {
