@@ -10,6 +10,8 @@ test('classifies timeout and runner failures as infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test job timed out on the runner' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Job exceeded the timeout after 90 minutes while waiting for checkout' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Runner lost connection to Forgejo' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Runner error: failed to start the job' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Job timed out while waiting for an available runner' }]), true);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'runner' }]), false);
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'No runner available for test job' }]), true);
   assert.equal(classifyCiStatuses([{ status: 'failure', description: 'No runner available' }]), true);
@@ -54,6 +56,9 @@ test('does not retry test timeouts or lint errors mentioning runners as infrastr
   for (const description of [
     'Test timeout of 5000ms exceeded.',
     'expected runner to be x, timeout',
+    'Runner error: assertion failed',
+    'Runner error: lint failed',
+    'not ok 3 - Job timed out while waiting for an available runner',
     "5:3 error 'runner' is not defined no-undef",
   ]) {
     assert.equal(classifyCiStatuses([{ state: 'failure', description }]), false, description);
