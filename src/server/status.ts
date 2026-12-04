@@ -319,7 +319,7 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       cost: typeof job.cost === 'number' ? Math.round(job.cost * 1000) / 1000 : null,
       retry_at: job.retry_at, waiting_for: job.waiting_for, waiting_for_files: job.waiting_for_files, waiting_for_run: job.waiting_for_run || undefined, escalated: job.escalated ? route?.escalateTo || undefined : undefined, fell_back: job.status === 'running' ? job.fell_back : undefined, delivered_on: job.delivered_on, created: job.created,
       resumes: job.status === 'running' && (job.resumes || job.pause_resumes) ? (job.resumes || 0) + (job.pause_resumes || 0) : undefined, escalated_after: job.escalated_after,
-      tokens: job.tokens ? { prompt: Number.isFinite(job.tokens.prompt) ? job.tokens.prompt : 0, completion: Number.isFinite(job.tokens.completion) ? job.tokens.completion : 0, cache_read: Number.isFinite(job.tokens.cache_read) ? job.tokens.cache_read : 0, cache_write: Number.isFinite(job.tokens.cache_write) ? job.tokens.cache_write : 0, reasoning: Number.isFinite(job.tokens.reasoning) ? job.tokens.reasoning : 0 } : null
+      tokens: job.tokens ? { prompt: finiteOrZero(job.tokens.prompt), completion: finiteOrZero(job.tokens.completion), cache_read: finiteOrZero(job.tokens.cache_read), cache_write: finiteOrZero(job.tokens.cache_write), reasoning: finiteOrZero(job.tokens.reasoning) } : null
     };
     const pullTicket = base.includes('!pr');
     const entry = byIssue.get(base) || {
