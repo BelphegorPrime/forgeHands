@@ -36,10 +36,10 @@ AGENT_SECRETS=FORGE_TOKEN,FORGE_URL
 LABEL_ROUTES={"ai:ready":{"profile":"22222222-2222-4222-8222-222222222222","tier":"demo"}}
 MAX_CONCURRENT=1
 DRY_RUN=1
-FORGEHANDS_IMAGE=ghcr.io/belphegorprime/forgehands:v1.0.0-rc.6
+FORGEHANDS_IMAGE=ghcr.io/belphegorprime/forgehands:1.0.0-rc.6
 ```
 
-The versioned image tag is an example of a pinned prerelease; check the [available tags](https://github.com/BelphegorPrime/ForgeHands/tags) before choosing a version. The `demo` tier is a scheduling name, not a model or price setting; the OpenHands profile selects the model.
+The versioned image tag is an example of a pinned prerelease; check the [published container tags](https://github.com/BelphegorPrime/forgeHands/pkgs/container/forgehands/versions?filters%5Bversion_type%5D=tagged) before choosing a version. The Git tag for this prerelease has a leading `v`, but the published container tag does not. The `demo` tier is a scheduling name, not a model or price setting; the OpenHands profile selects the model.
 
 ```sh
 docker compose pull
