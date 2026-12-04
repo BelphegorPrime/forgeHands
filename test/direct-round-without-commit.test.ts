@@ -11,11 +11,12 @@ const original = 'a'.repeat(40);
 const changed = 'a'.repeat(39) + 'b';
 const pull = (sha) => ({ state: 'open', merged: false, head: { sha } });
 
-async function replay(start = pull(original), end = start, maxRounds = 2, readComments = () => [], readReviews = () => [], verdictSource = 'comment') {
-  const config = loadConfig(env({ MAX_ROUNDS: String(maxRounds), FAILURE_ESCALATE: '1', VERDICT_SOURCE: verdictSource, LABEL_ROUTES: JSON.stringify({
+async function replay(start = pull(original), end = start, maxRounds = 2, readComments = () => [], readReviews = () => [], verdictSource = 'comment', settings = {}) {
+  const config = loadConfig(env({ ...settings.env, MAX_ROUNDS: String(maxRounds), FAILURE_ESCALATE: '1', VERDICT_SOURCE: verdictSource, LABEL_ROUTES: JSON.stringify({
     'ai:changes': { profile: CHANGES, tier: 'free', on: 'pull_request', escalate_to: 'ai:strong' },
     'ci:success': { profile: ESCALATE, tier: 'free', on: 'ci_success' },
-    'ai:strong': { profile: ESCALATE, tier: 'strong' }
+    'ai:strong': { profile: ESCALATE, tier: 'strong' },
+    ...settings.routes
   }) }));
   const file = join(ctx.dir, 'jobs.json');
   const jobs = new JobStore(file);
@@ -33,9 +34,17 @@ async function replay(start = pull(original), end = start, maxRounds = 2, readCo
     ['POST ' + API + '/issues/34/labels']: [{ id: 9, name: 'ai:blocked' }]
   });
   const api = fakeApi();
-  const dispatch = (store) => new Dispatcher(config, store, (url, request) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request), quiet, () => ctx.clock);
+  const dispatch = (store) => new Dispatcher(config, store, (url, request) => {
+    const authorization = new Headers(request?.headers).get('authorization');
+    if (String(url).endsWith('/api/v1/user') && settings.reviewers && authorization) {
+      const login = settings.reviewers[authorization.split(/\s+/).at(-1)];
+      if (login) return Promise.resolve(Response.json({ login }));
+    }
+    return String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
+  }, quiet, () => ctx.clock);
   const dispatcher = dispatch(jobs);
   const event = prEvent();
+  if (settings.review) event.review = settings.review;
   event.pull_request.head_sha = 'f'.repeat(40);
   assert.equal((await dispatcher.enqueue(event)).status, 'queued');
   await dispatcher.tick();
@@ -198,4 +207,35 @@ test('fresh verdict delivery requires the recorded reviewer and exact reviewed h
   nativeReviews.push({ ...nativeReviews[0], id: 2, user: { login: 'Reviewer' } });
   assert.equal(await checked.hasFreshVerdict(job), true);
   assert.equal(await checked.hasFreshVerdict({ ...job, same_head_reviewer: undefined }), false);
+});
+
+
+test('native rejection from the second configured reviewer uses its own same-head route', async () => {
+  const comments = [];
+  const submitted = new Date(ctx.clock).toISOString();
+  const nativeReviews = [
+    { id: 21, user: { login: 'reviewer-one' }, commit_id: original, state: 'APPROVED', submitted_at: submitted },
+    { id: 22, user: { login: 'reviewer-two' }, commit_id: original, state: 'REQUEST_CHANGES', submitted_at: submitted,
+      body: '## Verdict: NOT OK\nBlocking finding: src/parser.ts | Empty names accepted' }
+  ];
+  const opts = {
+    env: { AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,REVIEWER_TOKEN,REVIEWER2_TOKEN', REVIEWER_TOKEN: 'test-review-one', REVIEWER2_TOKEN: 'test-review-two' },
+    reviewers: { 'test-review-one': 'reviewer-one', 'test-review-two': 'reviewer-two' },
+    routes: {
+      'ci:success': { profile: ESCALATE, tier: 'free', on: 'ci_success', forgejo_token_secret: 'REVIEWER_TOKEN' },
+      'ci:success-second': { profile: ESCALATE, tier: 'free', on: 'ci_success', forgejo_token_secret: 'REVIEWER2_TOKEN' }
+    },
+    review: { id: 22, reviewer: 'reviewer-two', commit: original }
+  };
+  const { dispatcher, jobs, finish } = await replay(pull(original), pull(original), 2, () => comments, () => nativeReviews, 'review', opts);
+  ctx.clock += 2000;
+  comments.push(prComment(rebuttal()));
+  await finish();
+  await dispatcher.tick();
+  const reviews = jobs.list().filter((job) => job.event.same_head_review);
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].label, 'ci:success-second');
+  assert.equal(reviews[0].event.ci.commit_sha, original);
+  assert.equal(reviews[0].same_head_reviewer, 'reviewer-two');
+  assert.equal(jobs.list().some((job) => job.failure_escalation), false);
 });
