@@ -297,9 +297,9 @@ export function createApp(
               revertOnRed: config.revertOnRed,
             }
           : {},
-        // Observe comment-mode approvals even when the merger is disabled: a trusted OK ends a review streak.
+        // A trusted OK from either comment-capable source ends a streak even when merging is disabled.
         approved:
-          direct && (config.mergePolicy.size > 0 || config.verdictSource === "comment")
+          direct && (config.mergePolicy.size > 0 || config.verdictSource !== "review")
             ? config.approvedLabel
             : "",
         pushes: direct && config.updateBranches,
