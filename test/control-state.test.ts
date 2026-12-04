@@ -85,8 +85,12 @@ test('snapshot distinguishes paused, draining and drained using running jobs onl
   assert.equal(controlSnapshot(jobs).find(x => x.scope === 'repository:owner/repo').state, 'paused');
   assert.deepEqual(controlSnapshot(jobs).find(x => x.scope === 'route:ai:ready'), { scope: 'route:ai:ready', state: 'draining', active_runs: 1, since: new Date(NOW + 1).toISOString(), actor: CONTROL_ACTOR, reason: 'drain' });
   const before = await readFile(file, 'utf8');
-  running.status = 'done'; queued.status = 'done'; queued2.status = 'done';
-  assert.equal(controlSnapshot(jobs).find(x => x.scope === 'route:ai:ready').state, 'drained');
+  running.status = 'done';
+  const drained = controlSnapshot(jobs).find(x => x.scope === 'route:ai:ready');
+  assert.equal(drained.state, 'drained');
+  assert.equal(drained.active_runs, 0);
+  assert.equal(queued.status, 'waiting');
+  assert.equal(queued2.status, 'queued');
   assert.equal(await readFile(file, 'utf8'), before);
 });
 test('snapshot puts default global first then sorted scopes and reload preserves draining', async () => {
