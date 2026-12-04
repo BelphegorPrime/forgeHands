@@ -58,36 +58,45 @@ export class DeliveryCheck {
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {
     const { forge, config } = this.host;
     const { repository, pull_request: pull, review } = job.event;
-    if (!pull || !config.forgejo || review?.human || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return;
-    const routes = [...config.routes.values()].filter((route) => route.kind === 'ci_success');
-    if (routes.length !== 1) return;
-    const secret = routes[0]!.forgejoTokenSecret;
-    const login = await this.host.forgeLoginForToken(config.agentSecrets[secret ?? 'FORGEJO_TOKEN']);
-    if (!login) return;
+    if (!pull || !config.forgejo || review?.human || (review?.commit && review.commit !== sha) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return;
+    const routes = [...config.routes].filter(([, route]) => route.kind === 'ci_success');
+    const identities = await Promise.all(routes.map(async ([label, route]) => ({
+      label, login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN'])
+    })));
+    // An unresolved identity could be another route for the same reviewer. Never guess a route.
+    if (!identities.length || identities.some(({ login }) => !login)) return;
+    const routeFor = (login: string | undefined) => {
+      const matches = login ? identities.filter((entry) => entry.login === login.toLowerCase()) : [];
+      return matches.length === 1 ? matches[0]!.label : undefined;
+    };
     try {
-      const candidates: { body: string; created: number; native: boolean; rejected: boolean; id?: number | string }[] = [];
-      if (config.verdictSource !== 'review') {
+      const candidates: { body: string; created: number; native: boolean; rejected: boolean; route: string | undefined; login: string; id?: number | string }[] = [];
+      if (!review && config.verdictSource !== 'review') {
         for (const comment of await forge.listComments(repository.full_name, pull.number, 100, 'pull')) {
-          if (comment.user?.login?.toLowerCase() !== login || typeof comment.body !== 'string') continue;
+          const login = comment.user?.login?.toLowerCase();
+          if (!login || !identities.some((entry) => entry.login === login) || typeof comment.body !== 'string') continue;
           const verdict = /^## Verdict: (NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(comment.body);
           if (!verdict || verdict[2] !== sha) continue;
-          candidates.push({ body: comment.body, created: Date.parse(comment.created_at), native: false, rejected: verdict[1] === 'NOT OK', id: comment.id });
+          candidates.push({ body: comment.body, created: Date.parse(comment.created_at), native: false, rejected: verdict[1] === 'NOT OK', route: routeFor(login), login, id: comment.id });
         }
       }
       if (config.verdictSource !== 'comment') {
         for (const item of await forge.listReviews(repository.full_name, pull.number)) {
-          if (item.user?.login?.toLowerCase() !== login || item.commit_id !== sha || item.dismissed || item.stale
+          const login = item.user?.login?.toLowerCase();
+          if (!login || !identities.some((entry) => entry.login === login) || item.commit_id !== sha || item.dismissed || item.stale
             || (item.state !== 'APPROVED' && item.state !== 'REQUEST_CHANGES')) continue;
-          candidates.push({ body: item.body ?? '', created: Date.parse(item.submitted_at ?? ''), native: true, rejected: item.state === 'REQUEST_CHANGES', id: item.id });
+          candidates.push({ body: item.body ?? '', created: Date.parse(item.submitted_at ?? ''), native: true, rejected: item.state === 'REQUEST_CHANGES', route: routeFor(login), login, id: item.id });
         }
       }
       if (candidates.some(({ created }) => !Number.isFinite(created))) return;
       candidates.sort((a, b) => b.created - a.created);
-      const [latest, previous] = candidates;
-      if (!latest?.rejected || latest.created === previous?.created || (review && (!latest.native || latest.id === undefined || String(review.id) !== String(latest.id)))) return;
+      const triggered = review ? candidates.filter((item) => item.native && item.id !== undefined && String(item.id) === String(review.id)) : [];
+      if (review && (triggered.length !== 1 || (review.reviewer && review.reviewer.toLowerCase() !== triggered[0]!.login))) return;
+      const [latest, previous] = review ? candidates.filter((item) => item.login === triggered[0]!.login) : candidates;
+      if (!latest?.rejected || !latest.route || latest.created === previous?.created || (review && latest !== triggered[0])) return;
       const findings = parseReviewEvidence(latest.body).findings;
       if (findings.length !== 1) return;
-      return { file: findings[0]!.file, title: findings[0]!.title };
+      return { file: findings[0]!.file, title: findings[0]!.title, route: latest.route, reviewer: latest.login };
     } catch (error) {
       this.host.logger.error('could not read the triggering review for ' + job.key + ':', error.message);
     }
