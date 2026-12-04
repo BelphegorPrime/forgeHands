@@ -63,6 +63,17 @@ test('extends a single section without disturbing CRLF or other content', () => 
   assert.equal(extendScopeFiles('## Files\n- src/a.ts (new)\n', ['src/a.ts']), '## Files\n- src/a.ts (new)\n');
 });
 
+test('recognizes file-list heading aliases with mixed casing and trailing colons', () => {
+  for (const heading of ['fIlEs:', 'eXaCt FiLeS:', 'fIlE LiSt:']) {
+    const body = `## ${heading}\n\n## Steps\nKeep this text.`;
+    assert.equal(extendScopeFiles(body, ['src/a.ts']), `## ${heading}\n- ` + '`src/a.ts`' + `\n\n## Steps\nKeep this text.`);
+  }
+});
+test('rejects quoted file headings and inserts only under the real heading', () => {
+  assert.equal(extendScopeFiles('> ## Files\n', ['src/a.ts']), null);
+  const body = '> ## Files\n```md\n## Exact files\n```\n## File list\n\n## Steps\nKeep this text.';
+  assert.equal(extendScopeFiles(body, ['src/a.ts']), '> ## Files\n```md\n## Exact files\n```\n## File list\n- `src/a.ts`\n\n## Steps\nKeep this text.');
+});
 test('rejects missing and ambiguous file sections, ignoring fenced headings', () => {
   assert.equal(extendScopeFiles('```md\n## Files\n```', ['a']), null);
   assert.equal(extendScopeFiles('## Files\n## Exact files\n', ['a']), null);
