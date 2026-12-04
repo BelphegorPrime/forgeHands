@@ -19,7 +19,9 @@ async function fixture(t: TestContext, reply: (method: string, path: string) => 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'jobs.json');
   const config = loadConfig({ FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery', OPENHANDS_API_URL: 'https://openhands.example',
-    OPENHANDS_API_KEY: 'k'.repeat(24), ALLOWED_REPOS: repo, ...(dry ? { DRY_RUN: '1' } : {}) });
+    OPENHANDS_API_KEY: 'k'.repeat(24), ALLOWED_REPOS: repo,
+    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
+    ...(dry ? { DRY_RUN: '1' } : {}) });
   if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const jobs = new JobStore(file, logger);
   const calls: string[] = [];
