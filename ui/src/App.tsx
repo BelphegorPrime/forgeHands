@@ -469,6 +469,7 @@ function App() {
                         <TableHead>Repository</TableHead>
                         <TableHead>Merged</TableHead>
                         <TableHead>Blocked</TableHead>
+                        <TableHead>Rounds without commit</TableHead>
                         <TableHead>Retries</TableHead>
                         <TableHead>Infrastructure failures</TableHead>
                         <TableHead className="align-right">Cost</TableHead>
@@ -501,6 +502,7 @@ function App() {
                                 {summary.blocked}
                               </Badge>
                             </TableCell>
+                            <TableCell>{summary.rounds_without_commit}</TableCell>
                             <TableCell>
                               {summary.review_retries} / {summary.error_retries}
                             </TableCell>

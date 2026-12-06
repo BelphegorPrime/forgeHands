@@ -5,6 +5,7 @@ export interface Summary {
   split: number;
   merge_seconds: { median: number | null; p90: number | null };
   rounds_per_merged: number | null;
+  rounds_without_commit: number;
   review_retries: number;
   error_retries: number;
   infra_failures: number;
