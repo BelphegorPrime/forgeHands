@@ -2,6 +2,18 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Open dependencies keep a ticket waiting (2026-12-06, #315)
+A ticket with a known open dependency keeps waiting and starts automatically when the last blocker closes; the guard is checked again just before the worker starts. `ai:escalate` is for scope gaps in the ticket body only.
+
+## Phase 1 does not wait for the Phase 3 workflow engine (2026-12-06, #183, #188)
+#188 (audit trail, replay) ships with current routing and run provenance and leaves workflow revision and stage unset; #183 (risk gates) uses existing mechanisms (exact-head named CI checks, the independent security review, the human hand-off) and stays advisory, with no existing merge guard relaxed. Workflow-specific parts follow with #177/#178.
+
+## #175 owns the shared decision contract (2026-12-06, #175, #162)
+The first #175 sub-issue defines the typed decision request/result types; #162 depends on #175 and reuses them.
+
+## Project bootstrap uses a dedicated provisioning identity (2026-12-06, #155)
+Repositories are created and seeded by a dedicated provisioning account with its own least-privilege token, limited to approved namespaces and available only to the provisioning service; never an agent token. The operator sets it up when that work starts.
+
 ## Tickets held until roadmap phase 4 (2026-12-01, #168, #169, #172, #173, #174)
 Held until roadmap phase 4 (order agreed 2026-12-01). The `ai:ready` label comes back when phase 4 starts.
 
