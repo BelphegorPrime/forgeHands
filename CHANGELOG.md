@@ -4,10 +4,81 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ## Unreleased
 
+### Added
+
+- **Scheduling by root ticket.** A queued job stores the issue number of the root of its `Part of` chain, and the queue sorts by that root after begun work, so the sub-issues of an older epic go before those of a newer one. The setters of priority labels are recorded in the ledger (`PRIORITY_LABELS` still does not change the order).
+- **Control records.** Scoped control decisions (hold, drain) are persisted in the ledger and drain snapshots are derived from them; the HTTP control API follows in a later release.
+- **Ledger v3** with a validated, pruned `attempts` collection (per-attempt telemetry).
+- **Early escalation.** A review that blames the ticket (`Ticket fault:`) or repeats the same blocking finding escalates instead of starting another round. A follow-up round that leaves the pull request head unchanged is not a delivery; `rounds_without_commit` appears in status and metrics.
+- **Structured review evidence.** The reviewer names the reviewed head and each finding in a fixed form; mirrored verdicts are matched by that evidence, and a same-head re-review is evidenced and done once.
+- **Release requests.** A release request is parsed from an issue title and body and resolved against the existing tags (SemVer); nothing publishes yet.
+- **Forge adapters:** GitLab issue dependencies, an issue dependency method, shared knowledge read helpers, and response size caps for Forgejo and Gitea transports.
+- **E2E recovery.** At startup, conversations of an interrupted end-to-end run are checked inactive and its unstarted jobs are dropped before recovery touches branches.
+- Docs: a first-run guide for Docker and Forgejo, the ForgeHands logo, and a README synced with the current features.
+
+### Fixed
+
 - **One retry path for clone failures.** finished run that hands back clone failure now uses infrastructure retry (`infra_retry`, 10/30/80 minute backoff) like run that ends in error; `clone_retries` is read for old jobs and no longer written, and the constants `CLONE_RETRY_LIMIT` and `CLONE_RETRY_DELAY_MS` are no longer used for retry scheduling.
 - The shipped trusted prompt instructs the agent to run `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"` before any other command, making the per-conversation Git config available to later Git commands in the same persistent shell. Container-level cleanup limits rewrite persistence, not exposure before cleanup.
-
 - End-to-end clone breaker coverage and operator documentation for its hold, recovery trial, handover alert, and transition metric.
+- Token totals that OpenHands reports sparsely are parsed per observed key, with high-water marks across polls; status handles missing fields.
+- Reviews: approvals in comments are observed in both verdict modes and without a merge policy; a re-review runs on the route that triggered it; review claims for the same head survive ledger pruning and restarts.
+- Re-review workspaces get their own directory and are cleaned up.
+- Conflict rounds: exhaustion is reported on its own, and a failed fix keeps its status while conflict rounds remain.
+- Epic reviews: retries exhausted in older reviews no longer suppress a newer stall decision; infrastructure failures of an epic review stay out of the gap handling.
+- Scope hand-backs insert their bullets before an open code fence.
+
+## 1.0.0-rc.6 (2026-12-03)
+
+### Fixed
+
+- **Token counts.** OpenHands keeps the totals of a conversation in `accumulated_token_usage` and leaves the per-call list empty, so every run since about 2026-11-21 recorded 0 tokens. The totals are read again; a conversation without any report counts as unknown, not as 0.
+- Conversation costs are parsed strictly, their growth persists across polls, and a replacement conversation starts a new cost baseline.
+- Scope hand-backs: fenced requests and lists, indented fences and fences inside list items are handled.
+- Synchronous dependency lookup failures are classified; an invalid GitLab project identity is rejected for links.
+
+### Added
+
+- **Scope hand-backs** are parsed from a worker's comment and can extend the declared file list of its ticket.
+
+## 1.0.0-rc.5 (2026-12-02)
+
+### Added
+
+- **Token and cost usage per ticket** in `/status.json`: per run (`tokens`), per ticket and run kind (`usage`), and the ten most expensive open tickets (`expensive`).
+- **Priority scheduling settings** (`PRIORITY_LABELS`, `PRIORITY_AGING_HOURS`, `PRIORITY_INHERIT`): validated and stored; they do not change the order yet.
+- Release basics: SemVer parsing and ordering and tag pattern matching.
+- Forge adapters: a paged issue inventory for Forgejo, `Issue.dependencyRepository` for linked issues, issue body updates on Forgejo, Gitea and GitLab, and a re-review marker on forge events.
+- Infrastructure CI retry records in the ledger and sanitized attempt records.
+
+### Fixed
+
+- Conflict rounds are counted apart from fix rounds and capped by `CONFLICT_ROUNDS`, also in the branch refresher.
+- A review that runs out of infrastructure retries reports the pull request as not checkable instead of a verdict; queued clone retries skip verdict handling; legacy clone retry counts are preserved.
+- Re-review jobs for the same commit are allowed; native dependency blockers are classified.
+
+### Changed
+
+- Dependency updates (`lucide-react`, `tailwind-merge`, `@vitejs/plugin-react`).
+
+## 1.0.0-rc.4 (2026-12-02)
+
+The same code as 1.0.0-rc.3, released again because the 1.0.0-rc.3 image was not built (the version in `openapi.yaml` did not match the tag). The release command now bumps both.
+
+## 1.0.0-rc.3 (2026-12-02, no image)
+
+### Added
+
+- **Infrastructure failures cost no round.** A classifier tells provider, clone and CI failures from code failures; they are retried with a bounded backoff, recorded in the ledger, counted in `forgehands_infra_failures_total` and shown in status.
+- **The clone breaker** settles its half-open trial from the run outcome and detects clone failures from run comments.
+- **`CONFLICT_ROUNDS`**, a limit of its own for conflict rounds.
+- **Epic gaps:** `EPIC_GAP_REPLAN` defaults to 2 with narrower later replans while the gaps shrink, `EPIC_GAP_MAX_TICKETS`, and the replan progress on status; a later replan needs usable reviewer evidence.
+- **OpenAPI:** `GET /openapi.yaml` without a token, shipped in the image, with a test that every served route is documented.
+- Pull request body edits are normalized; tag names are read through the Forge interface.
+
+### Changed
+
+- Vite 8 and `@vitejs/plugin-react` 6; dependency updates.
 
 ## 1.0.0-rc.2 (2026-11-30)
 
