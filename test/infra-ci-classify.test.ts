@@ -64,3 +64,14 @@ test('does not retry test timeouts or lint errors mentioning runners as infrastr
     assert.equal(classifyCiStatuses([{ state: 'failure', description }]), false, description);
   }
 });
+
+test('classifyCiStatuses accepts a job timeout with explanatory context around the phrase', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Job exceeded the timeout after 90 minutes while waiting for the runner to start' }]), true);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'The job running on runner forgejo-2 has exceeded the maximum execution time; timed out' }]), true);
+});
+
+test('classifyCiStatuses does not count a bare runner mention or a test timeout assertion as infrastructure', () => {
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'runner: 3 tests failed' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'AssertionError: request timed out' }]), false);
+  assert.equal(classifyCiStatuses([{ state: 'failure', description: 'not ok 4 - fetch timeout is honoured' }]), false);
+});
