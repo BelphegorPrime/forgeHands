@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 // @ts-ignore -- the helper module is untyped
-import { ctx, buildQueue } from './helpers/direct.ts';
+import { ctx, buildQueue, startOrder } from './helpers/direct.ts';
 
 let dir: string;
 afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
@@ -113,4 +113,66 @@ test('without PRIORITY_LABELS no setter is recorded, the snapshot still is', asy
   await jobs.persist(ctx.clock);
   assert.equal(jobs.prioritySetters.size, 0);
   assert.deepEqual(jobs.getLabels('o/a#11'), ['bug']);
+});
+
+// ---- the scheduler sorts by label priority after begun work (#357)
+const tenAndEleven: Array<[string, number]> = Array.from({ length: 11 }, (_, i) => ['o/a', i + 1]);
+const queueWith = (extra: Record<string, string> = {}) =>
+  buildQueue({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}', ...extra }, tenAndEleven);
+const mark = (jobs: JobStore, number: number, labels: string[], setter?: string) => {
+  jobs.setLabels('o/a#' + number, labels);
+  if (setter !== undefined) for (const label of labels) jobs.setPrioritySetter('o/a#' + number, label, setter);
+};
+
+test('(a) a priority label set by HUMAN_LOGIN starts its ticket first', async () => {
+  const { jobs, dispatcher } = await queueWith();
+  mark(jobs, 11, ['bug'], 'marcel');
+  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#11', 'o/a#1']);
+});
+
+test('(b) a priority label set by an agent is ignored and logged once', async () => {
+  const { jobs, dispatcher } = await queueWith();
+  const lines: string[] = [];
+  dispatcher.logger = { error: (...args: unknown[]) => { lines.push(args.join(' ')); } };
+  mark(jobs, 11, ['bug'], 'openhands-agent');
+  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#2']);
+  assert.deepEqual(lines.filter((line) => line.startsWith('priority label')), ['priority label bug on o/a#11 was added by openhands-agent, not by HUMAN_LOGIN: ignored']);
+});
+
+test('(c) a label set through the control API counts without HUMAN_LOGIN', async () => {
+  const { jobs, dispatcher } = await buildQueue({ ALLOWED_REPOS: 'o/a', PRIORITY_LABELS: '{"bug":30}' }, tenAndEleven);
+  mark(jobs, 11, ['bug'], '@control');
+  assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#11']);
+});
+
+test('(d) a removed label no longer counts, even though the queued event still carries it', async () => {
+  const { jobs, dispatcher } = await queueWith();
+  const job = jobs.list('queued').find((entry) => entry.event.issue.number === 11)!;
+  job.event.issue.labels = ['bug'];
+  mark(jobs, 11, ['bug'], 'marcel');
+  jobs.clearPrioritySetter('o/a#11', 'bug');
+  jobs.setLabels('o/a#11', []);
+  assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#1']);
+});
+
+test('(e) the highest counting value wins and a negative one sorts after zero', async () => {
+  const { jobs, dispatcher } = await queueWith({ PRIORITY_LABELS: '{"prio:high":50,"bug":30,"prio:low":-20}' });
+  mark(jobs, 1, ['prio:low'], 'marcel');
+  mark(jobs, 10, ['bug'], 'marcel');
+  mark(jobs, 11, ['bug', 'prio:high', 'prio:low'], 'marcel');
+  assert.deepEqual(await startOrder(dispatcher, jobs, 3), ['o/a#11', 'o/a#10', 'o/a#2']);
+});
+
+test('(f) without PRIORITY_LABELS the order stays by number', async () => {
+  const { jobs, dispatcher } = await buildQueue({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel' }, tenAndEleven);
+  mark(jobs, 11, ['bug'], 'marcel');
+  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#2']);
+});
+
+test('(g) begun work of lower priority still goes first', async () => {
+  const { jobs, dispatcher } = await queueWith();
+  mark(jobs, 11, ['bug'], 'marcel');
+  const begun = jobs.list('queued').find((entry) => entry.event.issue.number === 5)!;
+  begun.event.pull_request = { number: 40, head_ref: 'ai/issue-5', html_url: '' };
+  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#5', 'o/a#11']);
 });
