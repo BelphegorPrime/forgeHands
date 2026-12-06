@@ -1,0 +1,27 @@
+# Decisions
+
+Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
+
+## Tickets held until roadmap phase 4 (2026-12-01, #168, #169, #172, #173, #174)
+Held until roadmap phase 4 (order agreed 2026-12-01). The `ai:ready` label comes back when phase 4 starts.
+
+## Release gating and artifact verification (2026-12-01, #3, #8)
+A release needs an explicit operator-authorized trigger, separate from ordinary merges; coding agents never get publication credentials. Versions follow SemVer with the prerelease identifier and tag pattern of `RELEASE_REPOS`. Artifacts are verified by exact version or tag and immutable digest (or npm integrity); missing, mismatched or unverified artifacts block downstream deployment. Repositories without `RELEASE_REPOS` are unaffected and a dry run performs no writes.
+
+## Clone failure at the end of an error run is an infrastructure retry (2026-12-01, #92)
+Such a clone failure is `infra_retry` (`infra_failures.clone`, backoff of `INFRA_RETRY_DELAYS_MS`), not `clone_retries` and not an error retry. The clone breaker still counts it once per conversation. A run that finishes and hands back with a clone comment keeps `clone_retries` until a follow-up unifies the two paths.
+
+## Provider failures are infrastructure, not quota (2026-12-01, #92)
+`LLMServiceUnavailableError`, `BadGatewayError` and `LLMTimeoutError` without a rate-limit signal are provider failures with the infrastructure backoff. Only errors that state a rate limit (or carry `retry_after` or a reset time) keep the quota hold and `QUOTA_GIVE_UP_HOURS`.
+
+## Transport byte cap is signature only for now (2026-12-02, #224, #300)
+#224 adds the optional `maxBytes` parameter to the Forge and Transport signatures only. Runtime enforcement and overflow tests are deferred to the adapter tickets.
+
+## Git global config is cleaned, not hand-edited (2026-12-02, #269)
+A URL rewrite that an agent wrote into the shared Git global config broke clone. Global Git config lives in a host folder that `git-config-guard` cleans every minute: give credentials per command.
+
+## CONTROL_TOKEN is staged outside AGENT_SECRETS (2026-12-02, #263)
+The ForgeHands control bearer `CONTROL_TOKEN` is staged in Infisical, is not in `AGENT_SECRETS` and is not reused from another credential. Injection into the forgehands service waits for the first release that contains #105; the post-rollout check is tracked on epic #103.
+
+## OpenHands API key stays away from agents (2026-12-02, #211, #277)
+Agents get no OpenHands API key: with the backend key a run could read and steer other conversations. E2E quiescence is verified against the fake OpenHands API of the replay harness; the live check is done by the operator at rollout.
