@@ -190,7 +190,23 @@ export class Dispatcher {
   // retried delivery still sees what changed.
   recordLabels(payload: Json, allowedRepos: Set<string>): void {
     const seen = Dispatcher.labelsOf(payload, allowedRepos);
-    if (seen && this.jobs.setLabels(seen.key, seen.labels, this.now())) {
+    if (!seen) return;
+    // Who added a priority label: compared with the snapshot before this event, so an unchanged label keeps its first setter.
+    let attributed = false;
+    if (this.config.priorityLabels.size > 0) {
+      const previous = this.jobs.getLabels(seen.key);
+      const before = new Set((previous ?? []).map((name) => name.toLowerCase()));
+      const now = new Set(seen.labels.map((name) => name.toLowerCase()));
+      const sender = String(payload?.sender?.login || '').toLowerCase();
+      for (const name of now) {
+        if (this.config.priorityLabels.has(name) && !before.has(name)) attributed = this.jobs.setPrioritySetter(seen.key, name, sender) || attributed;
+      }
+      for (const name of before) {
+        if (!now.has(name)) attributed = this.jobs.clearPrioritySetter(seen.key, name) || attributed;
+      }
+    }
+    const changed = this.jobs.setLabels(seen.key, seen.labels, this.now());
+    if (changed || attributed) {
       this.jobs.persist(this.now()).catch((error) => this.logger.error('persist failed:', error.message));
     }
   }
