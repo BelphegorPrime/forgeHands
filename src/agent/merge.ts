@@ -583,7 +583,7 @@ export class Merger {
   // The first lines of the verdict the reviewer gave on this commit, for the human (the review comment that starts with `Verdict:`, else the review
   // that asks for changes). Empty when none is found; a read that fails throws, and the caller decides.
   async verdictLines(repository: string, number: number, sha: string): Promise<string[]> {
-    const firstLines = (body: unknown): string[] => String(body || '').split('\n').map((line) => line.trim()).filter(Boolean);
+    const firstLines = (body: unknown): string[] => String(body || '').split('\n').map((line) => line.trim().slice(0, 200)).filter(Boolean);
     if (this.config.verdictSource !== 'review') {
       const time = Date.parse((await this.forge.commitTime(repository, sha)) || '');
       const since = Number.isFinite(time) ? time : 0;
