@@ -1149,21 +1149,81 @@ export class Dispatcher {
   }
 
   // All dependencies of the epic are closed: have it reviewed (and closed when its criteria are met). Once per run.
-  async startEpicReview(event: ForgeEvent, epic: Json): Promise<boolean> {
-    const route = [...this.config.routes].find(([, entry]) => entry.kind === 'epic_done')?.[0];
-    if (!route) return false;
-    const key = event.repository.full_name.toLowerCase() + '#' + epic.number + ':' + route;
-    if (this.jobs.activeByKey(key)) return false;
-    let children: { number: number; title: string }[] = [];
+  async onEpicReviewRequest(event: ForgeEvent): Promise<string> {
+    const human = this.config.humanLogin?.toLowerCase();
+    if (event.type !== 'issues.commented' || event.pull_request || !human || !event.comment?.id
+      || event.comment.login?.toLowerCase() !== human || !this.config.forgejo || !this.epicReviewRoute()) return 'ignored';
+    const repository = event.repository.full_name;
+    const number = event.issue.number;
+    const commentKey = 'epic-review-request:' + this.issueKey(event) + '#' + event.comment.id;
+    if (this.jobs.noted(commentKey) || this.epicReviewActive(repository, number)) return 'ignored';
+
+    let epic: Json;
+    let children: { number: number; title: string }[];
+    let branch: string;
+    let headSha: string;
     try {
-      children = (await this.forge.dependencies(event.repository.full_name, epic.number)).map((issue: Json) => ({ number: issue.number, title: String(issue.title || '').slice(0, 200) }));
-    } catch (error) { this.logger.error('could not list the sub-issues of #' + epic.number + ':', error.message); }
+      epic = await this.forge.getIssue(repository, number);
+      if (!epic || epic.number !== number || !['open', 'closed'].includes(epic.state)) throw new Error('invalid issue response');
+      if (epic.state !== 'open' || epic.pull_request || epic.is_pull) return 'ignored';
+      if (!Array.isArray(epic.labels) || epic.labels.some((label: Json) => typeof label?.name !== 'string')) throw new Error('invalid issue labels');
+      if (!this.isEpic(repository, epic) || epic.labels.some((label: Json) =>
+        label.name === this.config.blockedLabel || label.name === this.config.holdLabel)) return 'ignored';
+      const dependencies = await this.forge.dependencies(repository, number);
+      if (!Array.isArray(dependencies)) throw new Error('invalid dependency response');
+      children = dependencies.map(issue => {
+        if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || typeof issue.title !== 'string' || !['open', 'closed'].includes(issue.state)) {
+          throw new Error('invalid dependency response');
+        }
+        return { number: issue.number, title: issue.title.slice(0, 200) };
+      });
+      if (dependencies.some(issue => issue.state !== 'closed')) return 'ignored';
+      const repo = await this.forge.getRepository?.(repository);
+      if (typeof repo?.default_branch !== 'string' || !repo.default_branch.trim()) throw new Error('missing default branch');
+      branch = repo.default_branch;
+      const tip = await this.forge.branchTip(repository, branch);
+      if (typeof tip !== 'string' || !/^[0-9a-f]{40,64}$/.test(tip)) throw new Error('missing or invalid default-branch commit');
+      headSha = tip;
+    } catch (error) {
+      this.logger.error('Could not verify epic review request for ' + repository + '#' + number + ':', (error as Error).message);
+      return 'ignored';
+    }
+
+    if (this.jobs.noted(commentKey) || this.epicReviewActive(repository, number)) return 'ignored';
+    if (isDry(this.config, repository)) return 'dry_run';
+    if (!await this.startEpicReview({ ...event, repository: { ...event.repository, default_branch: branch } }, epic, { headSha, children })) return 'ignored';
+    this.jobs.note(commentKey, this.now());
+    await this.jobs.persist(this.now());
+    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+    return 'queued';
+  }
+  private epicReviewRoute(): string | undefined {
+    return [...this.config.routes].find(([, entry]) => entry.kind === 'epic_done')?.[0];
+  }
+  private epicReviewActive(repository: string, number: number): boolean {
+    const ticket = repository.toLowerCase() + '#' + number + ':';
+    return this.jobs.list(true).some(job => job.key.startsWith(ticket) &&
+      (job.event.type === 'epic.done' || this.config.routes.get(job.label)?.kind === 'epic_done'));
+  }
+  async startEpicReview(event: ForgeEvent, epic: Json, manual?: { headSha: string; children: { number: number; title: string }[] }): Promise<boolean> {
+    const route = this.epicReviewRoute();
+    if (!route) return false;
+    const repository = event.repository.full_name;
+    const key = repository.toLowerCase() + '#' + epic.number + ':' + route;
+    if (this.epicReviewActive(repository, epic.number)) return false;
+    let children = manual?.children ?? [];
+    if (!manual) {
+      try {
+        children = (await this.forge.dependencies(repository, epic.number)).map((issue: Json) => ({ number: issue.number, title: String(issue.title || '').slice(0, 200) }));
+      } catch (error) { this.logger.error('could not list the sub-issues of #' + epic.number + ':', error.message); }
+      if (this.epicReviewActive(repository, epic.number)) return false;
+    }
     this.jobs.add({
       key, label: route, status: 'queued', created: this.now(),
       event: {
         type: 'epic.done', source: this.forge.kind, action: 'dependencies_closed', label: route, repository: event.repository,
         issue: { number: epic.number, title: String(epic.title || '').slice(0, 1000), body: String(epic.body || '').slice(0, 50000), html_url: epic.html_url || null, comments: epic.comments || 0, labels: (epic.labels || []).map((label: Json) => label.name) },
-        epic: { children }, sender: event.sender
+        epic: { children, ...(manual && { head_sha: manual.headSha }) }, sender: event.sender
       }
     });
     return true;

@@ -374,7 +374,7 @@ export interface ForgeEvent extends BaseEvent {
   ci?: CiInfo;
   /** A pull request of a dependency bot (BOT_AUTHORS): there is no ticket, `issue` carries the pull request's own number, title and text. */
   bot?: boolean;
-  epic?: { children: { number: number; title: string }[] };
+  epic?: { children: { number: number; title: string }[]; head_sha?: string };
   base_sha?: string;
   /** A native review (VERDICT_SOURCE review or both) that triggered this event: who wrote it. */
   review?: { reviewer: string | null; human?: boolean; id?: string; commit?: string };

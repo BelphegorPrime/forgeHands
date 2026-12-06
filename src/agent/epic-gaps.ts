@@ -124,9 +124,9 @@ export class EpicGaps {
     // The default branch's head is the decision's key: one decision per head, however often the review ends on it. A review that was started
     // once more after a replan (rereview) decides on any head: the replan may have changed nothing on the default branch.
     const branch = event.repository.default_branch || null;
-    let sha: string | null = null;
+    let sha: string | null = event.epic?.head_sha || null;
     let headFailed = false;
-    if (branch) {
+    if (!sha && branch) {
       try { sha = await this.forge.branchTip(repository, branch); }
       catch (error) {
         headFailed = true;
