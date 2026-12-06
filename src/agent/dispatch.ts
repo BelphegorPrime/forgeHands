@@ -1515,7 +1515,7 @@ export class Dispatcher {
 }
 
 export function namesOnlyBody(lines: string[]): boolean {
-  const findings = /^Verdict:/i.test(lines[0] ?? '') ? lines.slice(1) : lines;
+  const findings = lines.filter((line) => !/^\s*(?:##\s*)?Verdict:/i.test(line) && !/^Reviewed head:\s*[a-f0-9]{40,64}$/i.test(line));
   return findings.length > 0 && findings.every((line) =>
     /\b(pr|pull request)?\s*(body|description)\b|acceptance evidence/i.test(line) &&
     !/[\w./-]+\.(ts|js|json|md|yml|yaml|sh)\b|`[^`]+`/.test(line));

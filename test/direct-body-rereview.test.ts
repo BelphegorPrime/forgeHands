@@ -91,7 +91,7 @@ async function bodyReview(finding = 'Add acceptance evidence to the PR body.') {
   });
   Object.assign(dispatcher.merger.forge, {
     commitTime: async () => '2026-11-15T10:00:00Z',
-    listComments: async () => [{ user: { login: 'openhands' }, created_at: '2026-11-15T11:00:00Z', body: 'Verdict: NOT OK\n' + finding }],
+    listComments: async () => [{ user: { login: 'openhands' }, created_at: '2026-11-15T11:00:00Z', body: '## Verdict: NOT OK\nReviewed head: ' + sha + '\n' + finding }],
   });
   return { dispatcher, jobs, event: normalize({ sender: { login: 'OpenHands' } }) };
 }
@@ -118,9 +118,12 @@ test('body edits from another user or with a code finding do not queue reviews',
 
 test('namesOnlyBody requires actual findings and rejects code references', async () => {
   const { namesOnlyBody } = await import('../src/agent/dispatch.ts');
-  assert.equal(namesOnlyBody(['Verdict: NOT OK', 'Add acceptance evidence.']), true);
+  assert.equal(namesOnlyBody(['## Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence.']), true);
+  assert.equal(namesOnlyBody(['Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence to src/foo.ts.']), false);
   assert.equal(namesOnlyBody(['Update the PR body.', 'Fix the tests.']), false);
   assert.equal(namesOnlyBody(['Update the PR body with `foo`.']), false);
   assert.equal(namesOnlyBody(['Verdict: NOT OK']), false);
+  assert.equal(namesOnlyBody(['## Verdict: NOT OK', 'Reviewed head: ' + sha]), false);
+
   assert.equal(namesOnlyBody([]), false);
 });
