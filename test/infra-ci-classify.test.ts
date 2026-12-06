@@ -34,6 +34,15 @@ test('rejects failures not clearly caused by infrastructure', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'job timeout' }, { state: 'failure', description: 'lint: 2 errors' }]), false);
 });
 
+for (const [reporter, description] of [
+  ['Node test spec', '✖ checkout respects timeout (5.2ms)'],
+  ['ESLint stylish', 'src/runner.ts\n  5:3  error  timeout is not defined  no-undef'],
+]) {
+  test(`rejects ${reporter} diagnostics containing timeout wording`, () => {
+    assert.equal(classifyCiStatuses([{ state: 'failure', description }]), false);
+  });
+}
+
 test('rejects failed test-file summaries containing timeout wording', () => {
   assert.equal(classifyCiStatuses([{ state: 'failure', description: 'Test Files  1 failed | 2 passed; timeout assertion' }]), false);
 });

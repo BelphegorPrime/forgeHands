@@ -30,7 +30,11 @@ export function classifyCiStatuses(statuses: { context?: string; status?: string
   // a code diagnostic can name the runner too, and the vetoes below win over any of these phrases.
   const infrastructure = /\b(?:timed out|timeout|exceeded the timeout|lost connection|no runners?(?: available)?|cancelled by the runner|internal error|runner (?:error|lost connection|disconnected|was lost|is unavailable))\b/i;
   const codeFailure = (description: string): boolean => /\b(?:Test Suites:\s*|Test Files\s+)[1-9]\d*\s+failed\b|^\s*\S+\.[cm]?[jt]sx?(?::\d+){0,2}:\s+[^\r\n]+\(@?[\w-]+\/[\w-]+\)\s*$|\bAssertionError\b|\bassertion (?:failed|error)\b|^\s*not ok\b|\b(?:test|hook) timeout\b|\btimeout of \d+\s*ms\b|\bexpected\b.{0,80}\bto (?:be|equal|have|include|match|throw)\b|\b(?:AssertionError\s*:|ESLint found \d+ problems?\b|(?:lint|linter|eslint|typecheck|type checking)\s*:)/i.test(description) || /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(description);
-  return failed.every(item => item.description !== undefined && !codeFailure(item.description) && infrastructure.test(item.description.trim()));
+  const nodeTestFailure = /^[ \t]*✖[ \t]+[^\r\n]+[ \t]+\(\d+(?:\.\d+)?ms\)[ \t]*$/m;
+  const eslintStylishDiagnostic = /^[ \t]*\d+:\d+[ \t]+(?:error|warning)[ \t]+[^\r\n]+[ \t]{2,}@?[\w-]+(?:\/[\w-]+)?[ \t]*$/m;
+  return failed.every(({ description }) => description !== undefined &&
+    !codeFailure(description) && !nodeTestFailure.test(description) && !eslintStylishDiagnostic.test(description) &&
+    infrastructure.test(description.trim()));
 }
 
 export function classifyProviderError(code: string | undefined): boolean {
