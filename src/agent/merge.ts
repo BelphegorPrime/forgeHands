@@ -583,20 +583,20 @@ export class Merger {
   // The first lines of the verdict the reviewer gave on this commit, for the human (the review comment that starts with `Verdict:`, else the review
   // that asks for changes). Empty when none is found; a read that fails throws, and the caller decides.
   async verdictLines(repository: string, number: number, sha: string): Promise<string[]> {
-    const firstLines = (body: unknown): string[] => String(body || '').split('\n').map((line) => line.trim()).filter(Boolean).map((line) => line.slice(0, 200));
+    const firstLines = (body: unknown): string[] => String(body || '').split('\n').map((line) => line.trim().slice(0, 200)).filter(Boolean);
     if (this.config.verdictSource !== 'review') {
       const time = Date.parse((await this.forge.commitTime(repository, sha)) || '');
       const since = Number.isFinite(time) ? time : 0;
       const comments = await this.forge.listComments(repository, number, 100);
       const last = (Array.isArray(comments) ? comments : [])
-        .filter((comment: Json) => Date.parse(comment.created_at) >= since && /verdict\s*:\s*(not\s+ok|ok)\b/i.test(String(comment.body || '').slice(0, 300)))
+        .filter((comment: Json) => Date.parse(comment.created_at) >= since && String(comment.body || '').length >= this.config.minReviewChars && /verdict\s*:\s*(not\s+ok|ok)\b/i.test(String(comment.body || '').slice(0, 300)))
         .sort((a: Json, b: Json) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
       if (last) return firstLines(last.body);
     }
     if (this.config.verdictSource !== 'comment') {
       const reviews = await this.forge.listReviews(repository, number);
       const last = (Array.isArray(reviews) ? reviews : [])
-        .filter((review: Json) => review.commit_id === sha && review.state === 'REQUEST_CHANGES' && !review.dismissed && !review.stale)
+        .filter((review: Json) => review.commit_id === sha && review.state === 'REQUEST_CHANGES' && !review.dismissed && !review.stale && String(review.body || '').length >= this.config.minReviewChars)
         .sort((a: Json, b: Json) => (Date.parse(a.submitted_at || '') || 0) - (Date.parse(b.submitted_at || '') || 0)).at(-1);
       if (last) return firstLines(last.body);
     }
