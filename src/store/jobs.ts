@@ -231,7 +231,7 @@ const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => co
 // and the next save would write that loss to disk.
 function migrate(content: Json, file: string): Json {
   if (!isObject(content) || Array.isArray(content)) return content;
-  let version = content.version ?? LEDGER_VERSION;
+  let version = content.version ?? 2;
   if (!Number.isSafeInteger(version) || version < 1) throw Error('Invalid job store: version ' + JSON.stringify(content.version));
   if (version > LEDGER_VERSION) {
     throw Error('The ledger ' + file + ' was written by a newer ForgeHands (version ' + version + ', this one reads up to ' + LEDGER_VERSION + '). '
