@@ -36,6 +36,7 @@ test('rejects failures not clearly caused by infrastructure', () => {
 
 for (const [reporter, description] of [
   ['Node test spec', '✖ checkout respects timeout (5.2ms)'],
+  ['Node test TAP', 'TAP version 13\n# Subtest: checkout respects timeout\nnot ok 1 - checkout respects timeout'],
   ['ESLint stylish', 'src/runner.ts\n  5:3  error  timeout is not defined  no-undef'],
 ]) {
   test(`rejects ${reporter} diagnostics containing timeout wording`, () => {
