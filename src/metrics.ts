@@ -13,6 +13,7 @@ interface Sample { name: string; labels: Labels; value: number }
 const COUNTERS: Record<string, string> = {
   forgehands_webhook_deliveries_total: 'Webhook deliveries by Forgejo event and result (accepted, ignored, duplicate, rejected_signature, failed).',
   forgehands_runs_started_total: 'Agent runs started, by route kind.',
+  forgehands_rounds_without_commit_total: 'Follow-up attempts that finished with the same pull request head, by repository.',
   forgehands_runs_finished_total: 'Agent runs that ended, by route kind and end state (finished, error, stuck, paused, deleted, timeout).',
   forgehands_merges_total: 'Pull requests merged by ForgeHands, by repository.',
   forgehands_merge_refusals_total: 'Merges ForgeHands did not do, by reason (protected_paths, no_valid_review, ci_not_green, not_mergeable, blocked, held_label, merge_failed).',
@@ -162,7 +163,7 @@ class Metrics {
   }
 }
 // Counters that always carry labels: without a sample they show no line (a bare `name 0` would be a series of its own).
-const LABELLED: Record<string, true> = Object.fromEntries(['forgehands_webhook_deliveries_total', 'forgehands_runs_started_total', 'forgehands_runs_finished_total', 'forgehands_merges_total',
+const LABELLED: Record<string, true> = Object.fromEntries(['forgehands_webhook_deliveries_total', 'forgehands_runs_started_total', 'forgehands_runs_finished_total', 'forgehands_rounds_without_commit_total', 'forgehands_merges_total',
   'forgehands_merge_refusals_total', 'forgehands_blocks_total', 'forgehands_tier_runs_total', 'forgehands_openhands_api_errors_total', 'forgehands_forgejo_api_errors_total', 'forgehands_notifications_total', 'forgehands_resumes_total', 'forgehands_nudges_total', 'forgehands_tokens_total', 'forgehands_wait_cycles_broken_total', 'forgehands_stuck_pr_blocks_total', 'forgehands_epic_gaps_total', 'forgehands_stalled_ticket_actions_total', 'forgehands_merges_reverted_total', 'forgehands_reverts_needing_human_total', 'forgehands_comment_ignored_total', 'forgehands_preflight_total', 'forgehands_clone_breaker_transitions_total'].map((name) => [name, true]));
 
 export const metrics = new Metrics();

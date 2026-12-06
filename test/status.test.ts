@@ -50,7 +50,7 @@ const basic = (user, password) =>
 //  #4 created 3d ago, split after 1h, one error retry, cost 0.5
 //  #5 created 2d ago, blocked, cost 0.25
 //  #6 created 40d ago, merged: outside both windows
-function ledger() {
+function ledger(withEmpty = false) {
   const jobs = new JobStore(join(dir, "jobs.json"));
   const add = (issue, label, ago, fields = {}, repository = repo) =>
     jobs.add({
@@ -103,6 +103,13 @@ function ledger() {
     merged_at: NOW - 40 * DAY + HOUR,
     merged_by: "agent",
   });
+  if (withEmpty) {
+    const empty = { started: 1, status: "failed", result: "no_delivery", round_without_commit: true };
+    add(1, "ai:changes", 4 * DAY, empty);
+    add(7, "ai:changes", DAY, empty);
+    add(8, "ai:changes", 12 * DAY, empty);
+    add(9, "ai:changes", 40 * DAY, empty);
+  }
   return jobs;
 }
 
@@ -114,7 +121,7 @@ afterEach(() =>
 );
 
 test("the summary counts a fixed ledger per repository for 7 and 30 days", () => {
-  const { summary } = buildStatus(loadConfig(env()), ledger(), NOW);
+  const { summary } = buildStatus(loadConfig(env()), ledger(true), NOW);
   const week = summary[repo].last_7_days;
   assert.deepEqual(week, {
     merged: 1,
@@ -124,6 +131,7 @@ test("the summary counts a fixed ledger per repository for 7 and 30 days", () =>
     revert_rate: { merges: 0, reverted: 0, needed_human: 0, ratio: null },
     merge_seconds: { median: 7200, p90: 7200 },
     rounds_per_merged: 1,
+    rounds_without_commit: 2,
     review_retries: 0,
     error_retries: 1,
     infra_failures: 0,
@@ -137,6 +145,7 @@ test("the summary counts a fixed ledger per repository for 7 and 30 days", () =>
   assert.equal(month.split, 1);
   assert.deepEqual(month.merge_seconds, { median: 4 * 3600, p90: 6 * 3600 });
   assert.equal(month.rounds_per_merged, 1); // (1 + 2 + 0) / 3
+  assert.equal(month.rounds_without_commit, 3);
   assert.equal(month.review_retries, 1);
   assert.equal(month.error_retries, 1);
   assert.equal(month.cost, 6.75); // #6 is older than 30 days
@@ -152,6 +161,7 @@ test("a repository without work shows zeros and no times", () => {
     revert_rate: { merges: 0, reverted: 0, needed_human: 0, ratio: null },
     merge_seconds: { median: null, p90: null },
     rounds_per_merged: null,
+    rounds_without_commit: 0,
     review_retries: 0,
     error_retries: 0,
     infra_failures: 0,
@@ -232,9 +242,22 @@ test("STATUS_TOKEN must be long enough", () => {
   assert.equal(loadConfig(env()).statusToken, null);
 });
 
-async function serve(extra) {
+test("status publishes unchanged-head counts in JSON and the summary table", async () => {
+  const { base, close } = await serve(undefined, true);
+  try {
+    const json = await (await fetch(base + "/status.json")).json();
+    assert.equal(json.summary[repo].last_7_days.rounds_without_commit, 2);
+    const html = await (await fetch(base + "/status")).text();
+    assert.match(html, /<th>Rounds per merged<\/th><th>Rounds without commit<\/th>/);
+    assert.match(html, /<td>1<\/td><td>2<\/td><td>0 \/ 1<\/td>/);
+  } finally {
+    await close();
+  }
+});
+
+async function serve(extra, withEmpty = false) {
   const config = loadConfig(env(extra));
-  const jobs = ledger();
+  const jobs = ledger(withEmpty);
   const dispatcher = new Dispatcher(
     config,
     jobs,

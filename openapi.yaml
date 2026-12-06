@@ -731,6 +731,7 @@ components:
           split,
           merge_seconds,
           rounds_per_merged,
+          rounds_without_commit,
           review_retries,
           error_retries,
           infra_failures,
@@ -750,6 +751,7 @@ components:
             median: { type: [number, "null"] }
             p90: { type: [number, "null"] }
         rounds_per_merged: { type: [number, "null"] }
+        rounds_without_commit: { type: integer, minimum: 0 }
         review_retries: { type: number }
         error_retries: { type: number }
         infra_failures: { type: number }

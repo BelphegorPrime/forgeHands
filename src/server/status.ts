@@ -31,7 +31,7 @@ export interface Summary {
   // The merges ForgeHands made in the window and how many of them a merged revert undid (see revert-rate.ts); ratio is 0 to 1, null without merges.
   revert_rate: RevertRate;
   merge_seconds: { median: number | null; p90: number | null };
-  rounds_per_merged: number | null; review_retries: number; error_retries: number; infra_failures: number; infra_by_kind: Record<string, number>; cost: number;
+  rounds_per_merged: number | null; rounds_without_commit: number; review_retries: number; error_retries: number; infra_failures: number; infra_by_kind: Record<string, number>; cost: number;
 }
 // Runs of one tier in a window, counted from the ledger. `failed` has one entry per reason; `merged_share` is the share of the finished
 // worker runs (kind issue) whose ticket has a merged pull request so far, null without such a run.
@@ -184,7 +184,7 @@ function summarize(config: DirectConfig, jobs: Job[], merges: MergeRecord[], day
       merged += 1;
       if (ticket.some((job) => job.merged_at === mergedAt && job.merged_by === 'agent') && !at('blocked_at')) free += 1;
       times.push(Math.max(0, Math.round((mergedAt - Math.min(...ticket.map((job) => job.created))) / 1000)));
-      rounds += ticket.filter((job) => FIX_ROUND_KINDS.has(config.routes.get(job.label)?.kind) && !job.failure_escalation && (job.started || job.status !== 'failed')).length;
+      rounds += ticket.filter((job) => FIX_ROUND_KINDS.has(config.routes.get(job.label)?.kind) && !job.failure_escalation && !job.round_without_commit && (job.started || job.status !== 'failed')).length;
     }
     times.sort((a, b) => a - b);
     result[repo] = {
@@ -192,6 +192,7 @@ function summarize(config: DirectConfig, jobs: Job[], merges: MergeRecord[], day
       revert_rate: revertRate(merges, repo, now, days * DAY_MS),
       merge_seconds: { median: percentile(times, 0.5), p90: percentile(times, 0.9) },
       rounds_per_merged: merged ? Math.round(rounds / merged * 100) / 100 : null,
+      rounds_without_commit: list.filter((job) => job.round_without_commit && (job.finished ?? job.created) >= since).length,
       review_retries: fresh.reduce((sum, job) => sum + (job.verdict_retry || 0), 0),
       error_retries: fresh.reduce((sum, job) => sum + (job.error_retry || 0), 0),
       infra_failures: fresh.reduce((sum, job) => sum + (job.infra_retry ?? 0), 0),
@@ -441,10 +442,10 @@ function renderSummary(status: Status): string {
     const reverted = sum.revert_rate.ratio === null ? '-' : sum.revert_rate.reverted + ' of ' + sum.revert_rate.merges + ' (' + Math.round(sum.revert_rate.ratio * 1000) / 10 + ' %)'
       + (sum.revert_rate.needed_human ? ', ' + sum.revert_rate.needed_human + ' needed a human' : '');
     return '<tr><td>' + escape(repo) + '</td><td>' + name + '</td><td>' + sum.merged + ' (' + sum.merged_without_human + ')</td><td>' + reverted + '</td><td>' + sum.blocked + '</td><td>' + sum.split + '</td><td>'
-      + duration(sum.merge_seconds.median) + ' / ' + duration(sum.merge_seconds.p90) + '</td><td>' + (sum.rounds_per_merged ?? '-') + '</td><td>' + sum.review_retries + ' / ' + sum.error_retries + '</td><td>' + sum.infra_failures
+      + duration(sum.merge_seconds.median) + ' / ' + duration(sum.merge_seconds.p90) + '</td><td>' + (sum.rounds_per_merged ?? '-') + '</td><td>' + sum.rounds_without_commit + '</td><td>' + sum.review_retries + ' / ' + sum.error_retries + '</td><td>' + sum.infra_failures
       + '</td><td>$' + sum.cost.toFixed(2) + '</td></tr>';
   }));
-  return '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Review / error retries</th><th>Infrastructure failures</th><th>Cost</th></tr>\n' + rows.join('\n') + '</table>';
+  return '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Rounds without commit</th><th>Review / error retries</th><th>Infrastructure failures</th><th>Cost</th></tr>\n' + rows.join('\n') + '</table>';
 }
 
 // Per repository, tier and window: runs started and finished, the failed ones by reason, split tickets, fallback and escalated runs, and the share

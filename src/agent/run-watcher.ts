@@ -307,6 +307,7 @@ export class RunWatcher {
 
   private async roundWithoutCommit(job: Job): Promise<void> {
     Object.assign(job, { status: 'failed', result: 'no_delivery', round_without_commit: true });
+    metrics.inc('forgehands_rounds_without_commit_total', { repository: job.event.repository.full_name });
     const comment = await this.host.deliveryCheck.roundRebuttal(job);
     if (comment !== undefined) {
       try {

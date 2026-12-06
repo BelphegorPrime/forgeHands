@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { createApp } from '../src/server/app.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { API, CHANGES, ESCALATE, ctx, env, fakeApi, fakeForgejo, commentsOf, prEvent, quiet, starts } from './helpers/direct.ts';
 
@@ -11,6 +13,22 @@ const original = 'a'.repeat(40);
 const changed = 'a'.repeat(39) + 'b';
 const pull = (sha) => ({ state: 'open', merged: false, head: { sha } });
 
+async function roundMetrics(dispatcher, event) {
+  const config = loadConfig(env());
+  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/metrics`);
+    assert.equal(response.status, 200);
+    const lines = (await response.text()).split('\n');
+    const prefix = 'forgehands_rounds_without_commit_total';
+    const series = `${prefix}{repository="${event.repository.full_name}"} `;
+    assert.deepEqual(lines.filter((line) => line.startsWith(prefix) && !line.startsWith(series)), []);
+    return Number(lines.find((line) => line.startsWith(series))?.slice(series.length) ?? 0);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
 async function replay(start = pull(original), end = start, maxRounds = 2, readComments = () => [], readReviews = () => [], verdictSource = 'comment', settings = {}) {
   const config = loadConfig(env({ ...settings.env, MAX_ROUNDS: String(maxRounds), FAILURE_ESCALATE: '1', VERDICT_SOURCE: verdictSource, LABEL_ROUTES: JSON.stringify({
     'ai:changes': { profile: CHANGES, tier: 'free', on: 'pull_request', escalate_to: 'ai:strong' },
@@ -61,7 +79,9 @@ async function replay(start = pull(original), end = start, maxRounds = 2, readCo
 test('an empty round costs no budget and retries once before handover', async () => {
   const { dispatcher, event, jobs, finish, file, forge } = await replay();
   assert.equal(dispatcher.rounds(event), 1);
+  const before = await roundMetrics(dispatcher, event);
   await finish();
+  assert.equal(await roundMetrics(dispatcher, event), before + 1);
   const disk = new JobStore(file);
   await disk.load();
   const [first, retry] = disk.list();
@@ -75,6 +95,8 @@ test('an empty round costs no budget and retries once before handover', async ()
   assert.equal(dispatcher.rounds(event), 0);
   await dispatcher.tick();
   await finish();
+  await dispatcher.tick();
+  assert.equal(await roundMetrics(dispatcher, event), before + 2);
   assert.equal(jobs.list().length, 2);
   assert.equal(jobs.list()[1].result, 'no_delivery');
   assert.equal(jobs.list()[1].round_start_head, original);
@@ -92,7 +114,9 @@ for (const [name, start, end] of [
 ]) {
   test(`${name} preserves ordinary round handling`, async () => {
     const { dispatcher, event, jobs, finish, forge } = await replay(start, end);
+    const before = await roundMetrics(dispatcher, event);
     await finish();
+    assert.equal(await roundMetrics(dispatcher, event), before);
     assert.equal(jobs.list().length, 1);
     assert.equal(jobs.list()[0].result, 'finished');
     assert.equal(jobs.list()[0].round_without_commit, undefined);
@@ -131,8 +155,10 @@ test('a worker rebuttal after NOT OK starts exactly one same-head review across 
   const { dispatcher, dispatch, event, file, jobs, finish, forge } = await replay(pull(original), pull(original), 2, () => comments);
   ctx.clock += 2000;
   comments.push(prComment(rebuttal()));
+  const before = await roundMetrics(dispatcher, event);
   await finish();
   await dispatcher.tick();
+  assert.equal(await roundMetrics(dispatcher, event), before + 1);
   const reviews = (store) => store.list().filter((job) => job.event.type === 'ci.success');
   assert.equal(reviews(jobs).length, 1);
   assert.equal(reviews(jobs)[0].event.ci.commit_sha, original);
