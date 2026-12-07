@@ -2,6 +2,9 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Run history: digests in the workspace, not transcripts (2026-12-07, #502)
+Agents read compact, redacted digests of earlier runs from files that ForgeHands writes under `WORKSPACE_DIR/.forgehands/history/` (variant a). No full transcripts, no new token or endpoint; agents keep having no OpenHands API key.
+
 ## Open dependencies keep a ticket waiting (2026-12-06, #315)
 A ticket with a known open dependency keeps waiting and starts automatically when the last blocker closes; the guard is checked again just before the worker starts. `ai:escalate` is for scope gaps in the ticket body only.
 
