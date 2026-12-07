@@ -136,7 +136,7 @@ export class RunWatcher {
         // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
         const base = infra === 'provider' ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label)) : undefined;
         const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
-        if (infra === 'provider' && !job.fell_back && (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT && base && fallback && (this.host.cooldowns.get(fallback.tier) || 0) <= now) {
+        if (infra === 'provider' && !job.fell_back && (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT && base && fallback && fallback.tier !== base.tier && (this.host.cooldowns.get(fallback.tier) || 0) <= now) {
           const until = now + PROVIDER_FALLBACK_HOLD_MS;
           this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
           this.host.logger.error(job.key + ': provider of tier ' + base.tier + ' failed, holding it until ' + new Date(until).toISOString() + ' and starting on ' + base.fallbackTo);

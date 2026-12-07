@@ -11,8 +11,8 @@ import { ctx, env, event, fakeApi, fakeForgejo, falling, quiet, FREE, WORKER } f
 
 const unavailable = [{ kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: 'Maximum combo retry limit reached' }];
 
-async function build(extra = {}, route = {}) {
-  const config = loadConfig(env(falling(extra, route)));
+async function build(extra = {}, route = {}, free = {}) {
+  const config = loadConfig(env(falling(extra, route, free)));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
@@ -79,4 +79,14 @@ test('the moves are capped per job', async () => {
   ctx.states['conv-1'] = 'error';
   await dispatcher.tick();
   assert.equal(job.infra_retry, 1);
+});
+
+test('a fallback on the same tier is no fallback: ordinary retry, no move, no hold', async () => {
+  const { jobs, dispatcher } = await build({}, {}, { tier: 'cheap' });
+  const job = running(jobs);
+  ctx.states['conv-1'] = 'error';
+  await dispatcher.tick();
+  assert.equal(job.infra_retry, 1);
+  assert.equal(job.provider_fallbacks, undefined);
+  assert.equal(dispatcher.scheduler.cooldowns.get('cheap'), undefined);
 });
