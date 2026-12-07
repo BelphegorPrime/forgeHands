@@ -33,3 +33,15 @@ export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; log
   }
   return best ?? 0;
 }
+
+// The priority a queued job starts with: priorityOf plus aging. Every full PRIORITY_AGING_HOURS it waited adds 10 points, so a low-priority
+// ticket is not held behind newer work for ever. Aging never lowers a priority and stops one below the highest configured value, so a
+// ticket that waited long does not reach the level of a label. Nothing ages when no PRIORITY_LABELS are set.
+export function effectivePriority(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, now: number): number {
+  const configured = host.config.priorityLabels;
+  if (configured.size === 0) return 0;
+  const base = priorityOf(job, host, now);
+  const steps = Math.floor(Math.max(0, now - job.created) / (host.config.priorityAgingHours * 3600000));
+  const cap = Math.max(...configured.values()) - 1;
+  return Math.max(base, Math.min(base + 10 * steps, cap));
+}
