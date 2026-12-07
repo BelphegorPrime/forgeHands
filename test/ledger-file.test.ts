@@ -106,7 +106,7 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
 
 test('the ledger file keeps its keys in a fixed order', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.deepEqual(Object.keys(saved), ['version', 'jobs', 'operator_tickets', 'labels', 'priority_setters', 'deleted_in_forge', 'gone_checks', 'meta', 'dedupe', 'holds', 'stuck',
+  assert.deepEqual(Object.keys(saved), ['version', 'jobs', 'operator_tickets', 'labels', 'priority_setters_proven', 'deleted_in_forge', 'gone_checks', 'meta', 'dedupe', 'holds', 'stuck',
     'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings', 'infra_retries', 'attempts']);
 });
 
