@@ -18,7 +18,6 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
-- **A CI review no longer waits for a worker job that never started.** A green or red CI outcome was kept back while any other job of the issue existed, also a worker job waiting on a dependency; when that dependency closed only after the pull request, the review never ran (#499).
 - **One retry path for clone failures.** finished run that hands back clone failure now uses infrastructure retry (`infra_retry`, 10/30/80 minute backoff) like run that ends in error; `clone_retries` is read for old jobs and no longer written, and the constants `CLONE_RETRY_LIMIT` and `CLONE_RETRY_DELAY_MS` are no longer used for retry scheduling.
 - The shipped trusted prompt instructs the agent to run `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"` before any other command, making the per-conversation Git config available to later Git commands in the same persistent shell. Container-level cleanup limits rewrite persistence, not exposure before cleanup.
 - End-to-end clone breaker coverage and operator documentation for its hold, recovery trial, handover alert, and transition metric.

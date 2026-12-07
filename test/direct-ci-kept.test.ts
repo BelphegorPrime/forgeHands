@@ -97,10 +97,20 @@ test('a kept CI outcome does not hold the issue for ever', async () => {
 // ---- a worker job that never started and waits on a dependency does not keep a CI outcome back (#499)
 test('a green CI run starts the review when the only other job of the issue waits on a dependency and never started', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
-  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
+  const worker = jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'queued');
   await dispatcher.tick();
-  assert.equal(starts().at(-1).body.agent_profile_id, REVIEWER);
+  assert.equal(starts().length, 1);
+  assert.equal(starts()[0].body.agent_profile_id, REVIEWER);
+  assert.equal(worker.status, 'waiting');
+  assert.deepEqual(worker.waiting_for, [20]);
+  assert.equal(jobs.list().filter((job) => job.waiting_for_run).length, 0);
+});
+
+test('a file-only wait still keeps the CI outcome back', async () => {
+  const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
+  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for_files: [27], created: ctx.clock });
+  assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'deferred');
 });
 
 test('a CI outcome kept earlier is released when the other job only waits on a dependency', async () => {

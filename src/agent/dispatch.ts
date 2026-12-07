@@ -31,7 +31,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../forge/index.ts';
 import type { Issue } from '../types/forge.ts';
 import { Nudger } from './nudge.ts';
-import { ROUND_KINDS, ACTIVE_STATUSES, TERMINAL } from './run-states.ts';
+import { ROUND_KINDS, ACTIVE_STATUSES, TERMINAL, isUnstartedDependencyWait } from './run-states.ts';
 import { WaitKeeper } from './wait-keeper.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { BranchRefresher } from './branch-refresh.ts';
@@ -962,11 +962,10 @@ export class Dispatcher {
   }
 
   // Whether another job of the issue keeps a CI outcome back (see releaseDeferred): an agent that works or is about to work on it will push
-  // again. A kept outcome, a review that may run beside it and a job that never started because it waits on a dependency or on files do not:
+  // again. A kept outcome, a review that may run beside it and a job that never started because it waits on open dependencies do not:
   // such a job may wait for a ticket that only closes after this pull request is reviewed.
   holdsCiOutcome(job: Job, event: ForgeEvent): boolean {
-    if (job.waiting_for_run || this.parallelReview(job, event)) return false;
-    return !(job.status === 'waiting' && !job.started && !job.conversation_id && (job.waiting_for?.length || job.waiting_for_files?.length));
+    return !job.waiting_for_run && !this.parallelReview(job, event) && !isUnstartedDependencyWait(job);
   }
 
   // The route a job starts with: the escalation target or its own route; when the tier of that is on a quota hold and the route has a
