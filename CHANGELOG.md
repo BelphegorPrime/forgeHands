@@ -2,7 +2,7 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
-## Unreleased
+## 1.0.0-rc.7 (2026-12-07)
 
 ### Added
 
