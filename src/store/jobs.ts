@@ -11,6 +11,7 @@ const ATTEMPTS_MAX = 10_000;
 export const ACTIVE = new Set<JobStatus>(['waiting', 'queued', 'running']);
 
 interface SeenLabels { labels: string[]; seen: number }
+type AttemptPatch = Partial<Pick<AttemptRecord, 'finishedAt' | 'terminalReason' | 'infrastructureKind' | 'requestedModel' | 'actualModel' | 'actualProvider' | 'tokens' | 'costAmount' | 'costCurrency' | 'reviewVerdict'>>;
 
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 export class JobStore {
@@ -208,6 +209,39 @@ export class JobStore {
   remove(id: string): void {
     this.jobs.delete(id);
   }
+  recordAttempt(attempt: AttemptRecord): void {
+    const record = sanitizeAttempt(attempt);
+    if (record === null) {
+      this.logger.error('ledger: refused an invalid attempt');
+      return;
+    }
+    if (this.attempts.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId)) return;
+    this.attempts.push(record);
+  }
+  updateAttempt(jobKey: string, conversationId: string, patch: AttemptPatch): void {
+    const index = this.attempts.findIndex((record) => record.jobKey === jobKey && record.conversationId === conversationId);
+    if (index < 0) return;
+    const record = this.attempts[index];
+    const candidate = sanitizeAttempt({
+      ...record,
+      ...(record.finishedAt === null ? {
+        finishedAt: patch.finishedAt ?? record.finishedAt,
+        terminalReason: patch.terminalReason ?? record.terminalReason,
+        infrastructureKind: patch.infrastructureKind ?? record.infrastructureKind,
+        tokens: patch.tokens ?? record.tokens,
+        costAmount: patch.costAmount ?? record.costAmount,
+        costCurrency: patch.costCurrency ?? record.costCurrency,
+      } : {}),
+      requestedModel: record.requestedModel ?? patch.requestedModel ?? null,
+      actualModel: record.actualModel ?? patch.actualModel ?? null,
+      actualProvider: record.actualProvider ?? patch.actualProvider ?? null,
+      reviewVerdict: record.reviewVerdict ?? patch.reviewVerdict ?? null,
+    });
+    if (candidate !== null) this.attempts[index] = candidate;
+  }
+  listAttempts(now = Date.now()): AttemptRecord[] {
+    return retainedAttempts(this.attempts, now).map((record) => ({ ...record, tokens: record.tokens === null ? null : { ...record.tokens } }));
+  }
   persist(now = Date.now()): Promise<void> {
     this.writes = this.writes.catch(() => {}).then(async () => {
       const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
@@ -348,8 +382,15 @@ const META: Collection = {
   }
 };
 
+// Beyond the cap, keep the newest starts (later insertion wins ties), but return them in insertion order.
+function retainedAttempts(attempts: AttemptRecord[], now: number): AttemptRecord[] {
+  const recent = attempts.filter((record) => (record.finishedAt ?? record.startedAt) >= now - KEEP_MS);
+  if (recent.length <= ATTEMPTS_MAX) return recent;
+  const newest = recent.map((record, index) => ({ record, index })).sort((a, b) => b.record.startedAt - a.record.startedAt || b.index - a.index).slice(0, ATTEMPTS_MAX);
+  const survivors = new Set(newest.map((entry) => entry.index));
+  return recent.filter((_, index) => survivors.has(index));
+}
 // The attempts: invalid entries are dropped on load, a repeated (jobKey, conversationId) keeps its first record, and only the allowlisted fields are saved.
-// A record goes after KEEP_MS (from its end, or from its start while it has not ended); beyond ATTEMPTS_MAX the oldest by start go, a later position winning a tie.
 const ATTEMPTS: Collection = {
   file: 'attempts',
   load(store, raw, drop) {
@@ -363,14 +404,7 @@ const ATTEMPTS: Collection = {
     });
     store.attempts = kept;
   },
-  prune(store, now) {
-    const recent = store.attempts.filter((record) => (record.finishedAt !== null ? record.finishedAt : record.startedAt) >= now - KEEP_MS);
-    if (recent.length > ATTEMPTS_MAX) {
-      const newest = recent.map((record, index) => ({ record, index })).sort((a, b) => b.record.startedAt - a.record.startedAt || b.index - a.index).slice(0, ATTEMPTS_MAX);
-      const survivors = new Set(newest.map((entry) => entry.index));
-      store.attempts = recent.filter((_, index) => survivors.has(index));
-    } else store.attempts = recent;
-  },
+  prune: (store, now) => { store.attempts = retainedAttempts(store.attempts, now); },
   save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean)
 };
 // Every collection of the ledger file, in the order the file lists them. A new collection is one line here (and its field on JobStore).
