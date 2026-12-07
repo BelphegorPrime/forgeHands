@@ -245,7 +245,7 @@ export interface Forge {
   issuesWithLabel?(repository: string, label: string, limit: number): Promise<Issue[]>;
 
   // Comments and labels (issues and pull requests alike)
-  listComments(repository: string, number: number, limit: number, on?: Subject): Promise<Comment[]>;
+  listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]>;
   addComment(repository: string, number: number, body: string, on?: Subject): Promise<void>;
   /** The label of the repository with this name, created with this colour when it does not exist. */
   findOrCreateLabel(repository: string, name: string, color: string): Promise<Label>;

@@ -120,6 +120,14 @@ test('the dry run stops a forge write below the interface: the transport logs it
   assert.equal(sent.length, 1, 'only the read went out');
 });
 
+test('Forgejo listComments keeps the old limit-only URL and appends page when given', async () => {
+  const sent = [];
+  const forge = createForge({ forge: 'forgejo' }, async (_repository, _method, path) => { sent.push(path); return []; });
+  await forge.listComments(repo, 3, 100);
+  await forge.listComments(repo, 3, 100, 'issue', 2);
+  assert.deepEqual(sent, ['/issues/3/comments?limit=100', '/issues/3/comments?limit=100&page=2']);
+});
+
 // A forge that is not Forgejo: the dispatcher and the merger must work against the interface alone.
 function fakeForge(state) {
   const calls = [];
