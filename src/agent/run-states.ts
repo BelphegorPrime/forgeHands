@@ -1,5 +1,5 @@
 // The states of a run and the limits the dispatcher and its collaborators share, with the helpers that read a conversation's usage.
-import type { IdleCounts, TokenTotals, Json } from '../types.ts';
+import type { IdleCounts, TokenTotals, Json, Job } from '../types.ts';
 
 // `paused` counts: the run stopped (an OpenHands restart, or POST /pause). It is an interruption, so it is resumed (see resume), not a verdict on the ticket.
 export const TERMINAL = new Set(['finished', 'error', 'stuck', 'deleted', 'paused', 'max_iterations']);
@@ -100,3 +100,9 @@ export const RUN_UNFINISHED = new Set(['running', 'waiting', 'queued', 'pending'
 // The verdict of preExistingFailure (REVERT_ON_RED): regression, a check that was green before the merge and is red after it; pre_existing, a red
 // check that was not green before it; unknown, the commit before the merge could not be read; recovered, the commit is green on the second read.
 export type PreExisting = { verdict: 'regression' | 'pre_existing' | 'unknown' | 'recovered'; parent?: string; checks: string[] };
+
+// A job that never started because it waits on open issue dependencies (not a file-only wait): it does not keep a CI outcome back, since its
+// dependency may close only after the pull request is reviewed (#499).
+export function isUnstartedDependencyWait(job: Job): boolean {
+  return job.status === 'waiting' && Boolean(job.waiting_for?.length) && !job.started;
+}
