@@ -149,8 +149,7 @@ export class Scheduler {
       // The ticket was found deleted (and its jobs dropped): nothing starts for it.
       if (job.status === 'deleted') return true;
       if (open.length) {
-        Object.assign(job, { status: 'waiting', waiting_for: [...open] });
-        if (open.foreign?.length) job.waiting_for_foreign = open.foreign; else delete job.waiting_for_foreign;
+        Object.assign(job, { status: 'waiting', waiting_for: [...open], waiting_for_local: open.local ?? [] });
         this.host.logger.error(job.key + ' waits for ' + open.map((number) => '#' + number).join(', ') + ' (dependencies added after it was queued)');
         return true;
       }

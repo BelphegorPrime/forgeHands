@@ -32,15 +32,16 @@ function waiting(jobs, number, waitingFor, created, label) {
   }
 }
 // The forge says these issues are open dependencies of the given tickets; everything else goes to the usual fake.
+const dependency = (number, repository) => ({ number, state: 'open', ...(repository ? { repository: { full_name: repository } } : {}) });
 const forgeSays = (open) => async (url, request) => {
   const path = new URL(url).pathname;
   const match = path.match(/\/issues\/(\d+)\/dependencies$/);
-  if (request.method === 'GET' && match) return { ok: true, status: 200, json: async () => (open[match[1]] ?? []).map((number) => ({ number, state: 'open' })) };
+  if (request.method === 'GET' && match) return { ok: true, status: 200, json: async () => (open[match[1]] ?? []).map((entry) => typeof entry === 'number' ? dependency(entry, 'o/a') : entry) };
   return fakeApi()(url, request);
 };
 
 test('with PRIORITY_INHERIT the blocker of an urgent ticket starts before an older routine ticket', async () => {
-  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' });
+  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 9: [3] }));
   queued(jobs, 1, ctx.clock);
   queued(jobs, 3, ctx.clock + 1);
   waiting(jobs, 9, [3], ctx.clock + 2, 'prio:urgent');
@@ -71,7 +72,7 @@ test('a prioritized ticket never starts while its dependency is open', async () 
 
 test('inheritance is transitive: the blocker of a blocker sorts with the urgent ticket too', async () => {
   // 9 waits for 5 and 5 waits for 3: ticket 3 inherits 100 through 5, so it goes before the older routine ticket 1.
-  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' });
+  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 5: [3], 9: [5] }));
   queued(jobs, 1, ctx.clock);
   queued(jobs, 3, ctx.clock + 1);
   waiting(jobs, 5, [3], ctx.clock + 2);
@@ -97,24 +98,30 @@ test('the blocker is no longer boosted once the waiting ticket is gone', async (
   assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#3']);
 });
 
-test('a dependency of another repository lends nothing to a local ticket with the same number', async () => {
-  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' });
+for (const { name, dependencies, wait, order } of [
+  { name: 'a foreign blocker with the same number does not mask a verified local blocker', dependencies: [dependency(3, 'o/b'), dependency(3, 'O/A')], wait: [3, 3], order: [3, 1] },
+  { name: 'a dependency of another repository lends nothing to a local ticket with the same number', dependencies: [dependency(3, 'o/b')], wait: [3], order: [1, 3] },
+  { name: 'a dependency with no repository identity holds the donor but does not lend priority', dependencies: [dependency(3)], wait: [3], order: [1, 3] },
+]) {
+  test(name, async () => {
+    const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 9: dependencies }));
+    queued(jobs, 1, ctx.clock);
+    queued(jobs, 3, ctx.clock + 1);
+    jobs.setLabels('o/a#9', ['prio:urgent']);
+    jobs.setPrioritySetter('o/a#9', 'prio:urgent', 'marcel');
+    assert.equal((await dispatcher.enqueueOne(ticket(9))).status, 'waiting');
+    assert.deepEqual(jobs.list('waiting')[0].waiting_for, wait);
+    assert.deepEqual(await startOrder(dispatcher, jobs, 2), order.map((number) => `o/a#${number}`));
+  });
+}
+
+test('legacy wait numbers are refreshed from the forge before they can lend priority', async () => {
+  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 9: [dependency(3), dependency(4, 'o/a')] }));
   queued(jobs, 1, ctx.clock);
   queued(jobs, 3, ctx.clock + 1);
-  waiting(jobs, 9, [3], ctx.clock + 2, 'prio:urgent');
-  jobs.list('waiting')[0].waiting_for_foreign = [3]; // #3 is o/b#3, not the local o/a#3
-  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#3']);
-});
-
-test('openDependencies marks the dependencies the forge names in another repository', async () => {
-  const api = async (url, request) => {
-    if (request.method === 'GET' && new URL(url).pathname.endsWith('/issues/9/dependencies')) {
-      return { ok: true, status: 200, json: async () => [{ number: 3, state: 'open', repository: { full_name: 'o/b' } }, { number: 4, state: 'open', repository: { full_name: 'O/A' } }, { number: 5, state: 'open' }] };
-    }
-    return fakeApi()(url, request);
-  };
-  const { dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, api);
-  const open = await dispatcher.openDependencies(ticket(9), 9);
-  assert.deepEqual([...open], [3, 4, 5]);
-  assert.deepEqual(open.foreign, [3]);
+  queued(jobs, 4, ctx.clock + 2);
+  waiting(jobs, 9, [3, 4], ctx.clock + 3, 'prio:urgent');
+  assert.equal(dispatcher.pickNext(ctx.clock, new Set()).event.issue.number, 1);
+  assert.deepEqual(await startOrder(dispatcher, jobs, 3), ['o/a#4', 'o/a#1', 'o/a#3']);
+  assert.deepEqual(jobs.list('waiting')[0].waiting_for, [3, 4]);
 });
