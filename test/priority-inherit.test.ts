@@ -96,3 +96,25 @@ test('the blocker is no longer boosted once the waiting ticket is gone', async (
   jobs.remove(jobs.list(true).find((job) => job.event.issue.number === 9).id);
   assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#3']);
 });
+
+test('a dependency of another repository lends nothing to a local ticket with the same number', async () => {
+  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' });
+  queued(jobs, 1, ctx.clock);
+  queued(jobs, 3, ctx.clock + 1);
+  waiting(jobs, 9, [3], ctx.clock + 2, 'prio:urgent');
+  jobs.list('waiting')[0].waiting_for_foreign = [3]; // #3 is o/b#3, not the local o/a#3
+  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#3']);
+});
+
+test('openDependencies marks the dependencies the forge names in another repository', async () => {
+  const api = async (url, request) => {
+    if (request.method === 'GET' && new URL(url).pathname.endsWith('/issues/9/dependencies')) {
+      return { ok: true, status: 200, json: async () => [{ number: 3, state: 'open', repository: { full_name: 'o/b' } }, { number: 4, state: 'open', repository: { full_name: 'O/A' } }, { number: 5, state: 'open' }] };
+    }
+    return fakeApi()(url, request);
+  };
+  const { dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, api);
+  const open = await dispatcher.openDependencies(ticket(9), 9);
+  assert.deepEqual([...open], [3, 4, 5]);
+  assert.deepEqual(open.foreign, [3]);
+});

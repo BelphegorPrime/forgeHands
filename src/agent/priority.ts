@@ -48,7 +48,7 @@ export function effectivePriority(job: Job, host: { config: Config; jobs: JobSto
 
 // The priority a waiting ticket lends to the open dependencies it waits for (PRIORITY_INHERIT): a blocker sorts with the ticket it holds back,
 // so a dependency of an urgent ticket is not queued behind routine work. A chain of waits passes the value on; the passes are capped so that
-// a cycle of waits ends. Keys are "repo#n" in lower case. Empty unless PRIORITY_INHERIT is set and PRIORITY_LABELS are configured.
+// a cycle of waits ends. Dependencies of another repository (`waiting_for_foreign`) lend nothing. Keys are "repo#n" in lower case. Empty unless PRIORITY_INHERIT is set and PRIORITY_LABELS are configured.
 export function inheritedPriorities(host: { config: Config; jobs: JobStore; logger: Logger }, now: number): Map<string, number> {
   const inherited = new Map<string, number>();
   if (!host.config.priorityInherit || host.config.priorityLabels.size === 0) return inherited;
@@ -59,6 +59,7 @@ export function inheritedPriorities(host: { config: Config; jobs: JobStore; logg
       const own = Math.max(effectivePriority(job, host, now), inherited.get(String(job.event.repository.full_name).toLowerCase() + '#' + job.event.issue.number) ?? -Infinity);
       if (!(own > 0)) continue;
       for (const number of job.waiting_for!) {
+        if (job.waiting_for_foreign?.includes(number)) continue; // another repository's issue with this number is not the local ticket
         const key = String(job.event.repository.full_name).toLowerCase() + '#' + number;
         if ((inherited.get(key) ?? -Infinity) < own) { inherited.set(key, own); changed = true; }
       }

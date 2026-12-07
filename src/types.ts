@@ -581,6 +581,8 @@ export interface Job {
   created: number;
   attempts: number;
   waiting_for?: number[];
+  /** The numbers of `waiting_for` that belong to another repository: PRIORITY_INHERIT lends them nothing. */
+  waiting_for_foreign?: number[];
   /** The smallest issue number on the chain of `Part of #n` parents (src/agent/root-age.ts); set only when it differs from the own number. The scheduler sorts by it. */
   root?: number;
   /** The older issues whose files this one shares (WAIT_FOR_SAME_FILES); it starts when they are closed or their pull requests are gone. */

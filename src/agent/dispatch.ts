@@ -49,6 +49,9 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
+/** Open dependency numbers; `foreign` lists those of another repository. */
+export type OpenDependencies = number[] & { foreign?: number[] };
+
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobStore;
@@ -799,7 +802,7 @@ export class Dispatcher {
     const open = !event.pull_request && kind === 'issue' ? await this.openDependencies(event, event.issue.number) : [];
     const root = !event.pull_request && !event.ci ? await rootNumber(this.forge, event.repository.full_name, event.issue.number, event.issue.body, this.logger) : event.issue.number;
     if (event.same_head_review && (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))) return { status: 'ineligible' };
-    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: open } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
+    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: [...open] } : {}), ...(open.foreign?.length ? { waiting_for_foreign: open.foreign } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
     try {
       await this.jobs.persist(this.now());
     } catch (error) {
@@ -1013,13 +1016,19 @@ export class Dispatcher {
   // The open issues the given issue depends on. Without Forgejo access, or when the call fails, none: the issue is not held back.
   // A 404 here is not a read error: the ticket's own read tells a deleted ticket (its waiting jobs are dropped, and a job of it is `deleted` when the
   // caller looks again) from a ticket without dependencies (nothing to wait for). Only a 404 of the ticket itself counts as deleted.
-  async openDependencies(event: NormalizedEvent, number: number): Promise<number[]> {
+  // The numbers carry `foreign`: those that belong to another repository (or one the forge did not name), which PRIORITY_INHERIT must not
+  // lend priority to; the wait itself treats every number alike.
+  async openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies> {
     if (!this.config.forgejo) return [];
     try {
       const dependencies = await this.forge.dependencies(event.repository.full_name, number);
       // An issue marked deleted in the forge (see LedgerSync) cannot be waited for, whatever the dependency list still says.
-      return (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open' && !this.jobs.isDeletedInForge(event.repository.full_name + '#' + issue.number))
-        .map((issue) => issue.number);
+      const open = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open' && !this.jobs.isDeletedInForge(event.repository.full_name + '#' + issue.number));
+      const own = event.repository.full_name.toLowerCase();
+      const foreign = open.filter((issue) => issue.dependencyRepository !== undefined && issue.dependencyRepository !== own).map((issue) => issue.number);
+      const numbers: OpenDependencies = open.map((issue) => issue.number);
+      if (foreign.length) numbers.foreign = foreign;
+      return numbers;
     } catch (error) {
       if (/HTTP 404\b/.test(error.message) && !('pull_request' in event && event.pull_request)) {
         await this.ticketCleanup.checkAndDropDeleted(event.repository.full_name, number);
