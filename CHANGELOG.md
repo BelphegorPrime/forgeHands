@@ -2,6 +2,13 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+### Added
+
+- **Label priority aging and inheritance.** `PRIORITY_AGING_HOURS` (default 24) lets a waiting queued ticket gain 10 points for every full period, capped below the highest `PRIORITY_LABELS` value, so it cannot be starved; `PRIORITY_INHERIT=1` lets an open dependency take the priority of the waiting ticket it blocks.
+- Docs: README Scheduling describes the five-key order, aging and inheritance; `test/priority-order.test.ts` checks the order end to end.
+
 ## 1.0.0-rc.7 (2026-12-07)
 
 ### Added
