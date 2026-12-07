@@ -49,6 +49,14 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
+/** Open dependency numbers; `local` records the ones verified to belong to this repository. */
+export type OpenDependencies = number[] & { local?: number[] };
+
+function localDependencyNumbers(repository: string, dependencies: Issue[]): number[] {
+  const own = repository.toLowerCase();
+  return dependencies.filter((issue) => issue.dependencyRepository === own).map((issue) => issue.number);
+}
+
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobStore;
@@ -799,7 +807,7 @@ export class Dispatcher {
     const open = !event.pull_request && kind === 'issue' ? await this.openDependencies(event, event.issue.number) : [];
     const root = !event.pull_request && !event.ci ? await rootNumber(this.forge, event.repository.full_name, event.issue.number, event.issue.body, this.logger) : event.issue.number;
     if (event.same_head_review && (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))) return { status: 'ineligible' };
-    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: open } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
+    const job = this.jobs.add({ key, label, event: { ...event, label }, status: open.length ? 'waiting' : 'queued', ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}), ...(root !== event.issue.number ? { root } : {}), created: this.now() });
     try {
       await this.jobs.persist(this.now());
     } catch (error) {
@@ -908,7 +916,7 @@ export class Dispatcher {
     for (const issue of prerequisites) {
       if (this.noteOperator(repository, issue.number, issue.title ?? '')) this.tellOperator(repository, issue.number, issue.title ?? '', issue.html_url ?? null);
     }
-    Object.assign(job, { status: 'waiting', waiting_for: prerequisites.map((issue) => issue.number), started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+    Object.assign(job, { status: 'waiting', waiting_for: prerequisites.map((issue) => issue.number), waiting_for_local: localDependencyNumbers(repository, prerequisites), started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
     await this.jobs.persist(this.now());
   }
 
@@ -1013,13 +1021,15 @@ export class Dispatcher {
   // The open issues the given issue depends on. Without Forgejo access, or when the call fails, none: the issue is not held back.
   // A 404 here is not a read error: the ticket's own read tells a deleted ticket (its waiting jobs are dropped, and a job of it is `deleted` when the
   // caller looks again) from a ticket without dependencies (nothing to wait for). Only a 404 of the ticket itself counts as deleted.
-  async openDependencies(event: NormalizedEvent, number: number): Promise<number[]> {
+  async openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies> {
     if (!this.config.forgejo) return [];
     try {
       const dependencies = await this.forge.dependencies(event.repository.full_name, number);
       // An issue marked deleted in the forge (see LedgerSync) cannot be waited for, whatever the dependency list still says.
-      return (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open' && !this.jobs.isDeletedInForge(event.repository.full_name + '#' + issue.number))
-        .map((issue) => issue.number);
+      const open = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open' && !this.jobs.isDeletedInForge(event.repository.full_name + '#' + issue.number));
+      const numbers: OpenDependencies = open.map((issue) => issue.number);
+      numbers.local = localDependencyNumbers(event.repository.full_name, open);
+      return numbers;
     } catch (error) {
       if (/HTTP 404\b/.test(error.message) && !('pull_request' in event && event.pull_request)) {
         await this.ticketCleanup.checkAndDropDeleted(event.repository.full_name, number);
@@ -1028,6 +1038,25 @@ export class Dispatcher {
       this.logger.error('could not read the dependencies of #' + number + ':', error.message);
       return [];
     }
+  }
+
+  // Legacy jobs only have numbers. Verify their repository before ranking without using the read to release or extend any waits.
+  private async refreshLegacyDependencyPriority(): Promise<boolean> {
+    if (!this.config.forgejo || !this.config.priorityInherit || !this.config.priorityLabels.size) return false;
+    let changed = false;
+    for (const job of this.jobs.list('waiting')) {
+      if (job.event.pull_request || !job.waiting_for?.length || job.waiting_for_local !== undefined) continue;
+      const repository = job.event.repository.full_name;
+      try {
+        const dependencies = await this.forge.dependencies(repository, job.event.issue.number);
+        if (job.status !== 'waiting' || !job.waiting_for?.length || job.waiting_for_local !== undefined) continue;
+        job.waiting_for_local = localDependencyNumbers(repository, dependencies.filter((issue) => issue.state === 'open' && job.waiting_for!.includes(issue.number)));
+        changed = true;
+      } catch (error) {
+        this.logger.error('could not verify dependency repositories for ' + job.key + ':', error.message);
+      }
+    }
+    return changed;
   }
 
   private e2eQuiescing = false;
@@ -1492,6 +1521,7 @@ export class Dispatcher {
     }
     this.waitKeeper.depReads = 0;
     if (await this.waitKeeper.breakWaitCycles()) changed = true;
+    if (await this.refreshLegacyDependencyPriority()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
     const tried = new Set<string>();
     let started = 0;

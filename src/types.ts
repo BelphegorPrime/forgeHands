@@ -581,6 +581,8 @@ export interface Job {
   created: number;
   attempts: number;
   waiting_for?: number[];
+  /** Verified same-repository numbers in `waiting_for`; absent on legacy jobs, empty if none are verified. */
+  waiting_for_local?: number[];
   /** The smallest issue number on the chain of `Part of #n` parents (src/agent/root-age.ts); set only when it differs from the own number. The scheduler sorts by it. */
   root?: number;
   /** The older issues whose files this one shares (WAIT_FOR_SAME_FILES); it starts when they are closed or their pull requests are gone. */

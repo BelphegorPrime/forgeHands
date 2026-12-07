@@ -180,7 +180,7 @@ export class JobStore {
     for (const job of this.jobs.values()) {
       if (job.key.toLowerCase().split(':')[0] !== name || (job.status !== 'waiting' && job.status !== 'queued')) continue;
       Object.assign(job, { status: 'deleted', finished: now, result: 'deleted' });
-      delete job.waiting_for; delete job.waiting_for_files;
+      delete job.waiting_for; delete job.waiting_for_local; delete job.waiting_for_files;
       dropped += 1;
     }
     this.markClosed(ticket);
@@ -191,7 +191,10 @@ export class JobStore {
       if (!waitingFor.includes(number) && !waitingFiles.includes(number)) continue;
       const left = waitingFor.filter((n) => n !== number);
       const leftFiles = waitingFiles.filter((n) => n !== number);
-      if (left.length) job.waiting_for = left; else delete job.waiting_for;
+      if (left.length) {
+        job.waiting_for = left;
+        if (job.waiting_for_local) job.waiting_for_local = job.waiting_for_local.filter((n) => n !== number);
+      } else { delete job.waiting_for; delete job.waiting_for_local; }
       if (leftFiles.length) job.waiting_for_files = leftFiles; else delete job.waiting_for_files;
       if (!left.length && !leftFiles.length) job.status = 'queued';
     }
