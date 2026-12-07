@@ -4,7 +4,8 @@ import type { JobStore } from '../store/jobs.ts';
 // The priority of a queued job from its issue's labels (PRIORITY_LABELS). A label counts only when HUMAN_LOGIN or the control API added it
 // (setters recorded by Dispatcher.recordLabels); the highest counting value wins, negative included; 0 when none counts or nothing is configured.
 // A label added by someone else is ignored and logged once per issue, label and setter.
-export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, now: number): number {
+// `now` is unused: the dedupe note takes the store's own clock, so a persist does not prune it.
+export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, _now: number): number {
   const configured = host.config.priorityLabels;
   if (configured.size === 0) return 0;
   const key = String(job.event.repository.full_name).toLowerCase() + '#' + job.event.issue.number;
@@ -26,7 +27,7 @@ export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; log
     }
     const note = 'priority-ignored:' + key + ':' + label + ':' + (setter || 'unknown');
     if (!host.jobs.noted(note)) {
-      host.jobs.note(note, now);
+      host.jobs.note(note);
       host.logger.error('priority label ' + label + ' on ' + key + ' was added by ' + (setter || 'unknown') + ', not by HUMAN_LOGIN: ignored');
     }
   }

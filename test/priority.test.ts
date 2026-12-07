@@ -135,7 +135,9 @@ test('(b) a priority label set by an agent is ignored and logged once', async ()
   const lines: string[] = [];
   dispatcher.logger = { error: (...args: unknown[]) => { lines.push(args.join(' ')); } };
   mark(jobs, 11, ['bug'], 'openhands-agent');
-  assert.deepEqual(await startOrder(dispatcher, jobs, 2), ['o/a#1', 'o/a#2']);
+  assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#1']);
+  await jobs.persist(Date.now()); // a normal persist must not prune the once-only note
+  assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#2']);
   assert.deepEqual(lines.filter((line) => line.startsWith('priority label')), ['priority label bug on o/a#11 was added by openhands-agent, not by HUMAN_LOGIN: ignored']);
 });
 
