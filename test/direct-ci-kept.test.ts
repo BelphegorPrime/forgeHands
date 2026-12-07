@@ -93,3 +93,27 @@ test('a kept CI outcome does not hold the issue for ever', async () => {
   await dispatcher.tick(); // the worker run times out, the kept outcome is looked at once
   assert.ok(jobs.list().every((job) => job.status !== 'waiting' || !job.waiting_for_run));
 });
+
+// ---- a worker job that never started and waits on a dependency does not keep a CI outcome back (#499)
+test('a green CI run starts the review when the only other job of the issue waits on a dependency and never started', async () => {
+  const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
+  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
+  assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'queued');
+  await dispatcher.tick();
+  assert.equal(starts().at(-1).body.agent_profile_id, REVIEWER);
+});
+
+test('a CI outcome kept earlier is released when the other job only waits on a dependency', async () => {
+  const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
+  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
+  const kept = jobs.add({ key: 'owner/hello#26:ci:success:abcdef01', label: 'ci:success', event: { ...ciEvent('success'), label: 'ci:success' }, status: 'waiting', waiting_for_run: true, created: ctx.clock });
+  await dispatcher.tick();
+  assert.equal(kept.waiting_for_run, undefined);
+  assert.equal(starts().at(-1).body.agent_profile_id, REVIEWER);
+});
+
+test('a queued worker job still keeps the CI outcome back', async () => {
+  const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
+  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'queued', created: ctx.clock });
+  assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'deferred');
+});

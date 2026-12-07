@@ -766,7 +766,7 @@ export class Dispatcher {
       // While an agent still works on the issue (it will push again) the outcome is not acted on, but kept: it is looked at again
       // when that run ends (see releaseDeferred), because CI often finishes seconds before the agent's last step.
       const base = this.issueKey(event) + ':';
-      if (this.jobs.list(true).some((job) => job.key.startsWith(base) && !job.waiting_for_run && !this.parallelReview(job, event))) {
+      if (this.jobs.list(true).some((job) => job.key.startsWith(base) && this.holdsCiOutcome(job, event))) {
         if (event.same_head_review) return { status: 'busy' };
         const deferred = this.jobs.add({ key, label, event: { ...event, label }, status: 'waiting', waiting_for_run: true, created: this.now() });
         try {
@@ -959,6 +959,14 @@ export class Dispatcher {
   tierOf(job: Job): string | undefined {
     if (job.fell_back) return this.config.routes.get(job.fell_back)?.tier;
     return (this.escalationTarget(job) ?? this.config.routes.get(job.label))?.tier;
+  }
+
+  // Whether another job of the issue keeps a CI outcome back (see releaseDeferred): an agent that works or is about to work on it will push
+  // again. A kept outcome, a review that may run beside it and a job that never started because it waits on a dependency or on files do not:
+  // such a job may wait for a ticket that only closes after this pull request is reviewed.
+  holdsCiOutcome(job: Job, event: ForgeEvent): boolean {
+    if (job.waiting_for_run || this.parallelReview(job, event)) return false;
+    return !(job.status === 'waiting' && !job.started && !job.conversation_id && (job.waiting_for?.length || job.waiting_for_files?.length));
   }
 
   // The route a job starts with: the escalation target or its own route; when the tier of that is on a quota hold and the route has a
