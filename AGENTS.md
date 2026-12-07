@@ -34,3 +34,7 @@ ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHa
 ## Working unattended
 
 Nobody answers questions while an agent runs. Take the most reasonable reading of the issue, record that reading and any open question in the pull request body, and say what you could not verify. When a reviewer asks for a change in a file outside the ticket's file list, say so in the pull request instead of working around it: the operator extends the ticket.
+
+## Operator decisions
+
+Read [docs/decisions.md](docs/decisions.md) before asking the operator anything: decisions recorded there are binding and are not asked again. New operator decisions are added there.
