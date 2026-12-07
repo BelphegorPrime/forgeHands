@@ -20,6 +20,9 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 ### Fixed
 
 - **One retry path for clone failures.** finished run that hands back clone failure now uses infrastructure retry (`infra_retry`, 10/30/80 minute backoff) like run that ends in error; `clone_retries` is read for old jobs and no longer written, and the constants `CLONE_RETRY_LIMIT` and `CLONE_RETRY_DELAY_MS` are no longer used for retry scheduling.
+
+- Conflict rounds use `CONFLICT_ROUNDS` rather than `MAX_ROUNDS`, and the README documents the separate limit and blocked status.
+
 - The shipped trusted prompt instructs the agent to run `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"` before any other command, making the per-conversation Git config available to later Git commands in the same persistent shell. Container-level cleanup limits rewrite persistence, not exposure before cleanup.
 - End-to-end clone breaker coverage and operator documentation for its hold, recovery trial, handover alert, and transition metric.
 - Token totals that OpenHands reports sparsely are parsed per observed key, with high-water marks across polls; status handles missing fields.
