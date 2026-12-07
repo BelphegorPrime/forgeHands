@@ -46,7 +46,7 @@ const METRICS = [
   'forgehands_failure_escalations_total', 'forgehands_forgejo_api_errors_total', 'forgehands_handbacks_total', 'forgehands_idle_jobs', 'forgehands_infra_failures_total', 'forgehands_jobs',
   'forgehands_jobs_waiting', 'forgehands_ledger_sync_closed_total', 'forgehands_merge_decisions_total', 'forgehands_merge_refusals_total',
   'forgehands_merges_reverted_ratio', 'forgehands_merges_reverted_total', 'forgehands_merges_total', 'forgehands_notifications_total', 'forgehands_nudges_total',
-  'forgehands_openhands_api_errors_total', 'forgehands_plan_answer_restarts_total', 'forgehands_preflight_total', 'forgehands_queued_jobs',
+  'forgehands_openhands_api_errors_total', 'forgehands_plan_answer_restarts_total', 'forgehands_preflight_total', 'forgehands_provider_fallbacks_total', 'forgehands_queued_jobs',
   'forgehands_reminders_total', 'forgehands_resumes_total', 'forgehands_revert_retries_total', 'forgehands_reverts_needing_human_total',
   'forgehands_review_sweep_starts_total', 'forgehands_run_duration_seconds', 'forgehands_rounds_without_commit_total', 'forgehands_runs_finished_total', 'forgehands_runs_started_total',
   'forgehands_stalled_ticket_actions_total', 'forgehands_stalled_tickets', 'forgehands_stuck_pr_blocks_total', 'forgehands_stuck_pull_requests',
