@@ -137,7 +137,7 @@ export class JobStore {
   }
   // A fact about a ticket (merged, blocked, split) is kept on its newest job; the summary on the status page reads it from there.
   // `ticket` is the ledger key without the label: "repo#issue", or "repo!pr<n>" for a dependency bot's pull request.
-  noteTicket(ticket: string, patch: Partial<Pick<Job, 'merged_at' | 'merged_by' | 'blocked_at' | 'split_at'>>): boolean {
+  noteTicket(ticket: string, patch: Partial<Pick<Job, 'merged_at' | 'merged_by' | 'blocked_at' | 'split_at' | 'closed_seen_at'>>): boolean {
     const prefix = ticket + ':';
     const jobsOfTicket = this.list().filter((job) => job.key.startsWith(prefix));
     const newest = jobsOfTicket.at(-1);

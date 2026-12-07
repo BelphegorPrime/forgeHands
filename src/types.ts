@@ -662,6 +662,9 @@ export interface Job {
   /** When the pull request of the ticket was merged, and by whom: ForgeHands itself ('agent') or somebody else ('human'). Kept on the newest job of the ticket. */
   merged_at?: number;
   merged_by?: 'agent' | 'human';
+  /** When ForgeHands last saw the ticket closed (its close event, or a closed read after a push). A ticket that is open again after its merge was
+   *  closed and reopened by somebody: a later push does not close it again (Dispatcher.closeMergedTickets). Kept on the newest job of the ticket. */
+  closed_seen_at?: number;
   /** When the ticket was handed to a human (BLOCKED_LABEL), and when it was sent to the planner to be split (SPLIT_LABEL). */
   blocked_at?: number;
   split_at?: number;

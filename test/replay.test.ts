@@ -81,12 +81,14 @@ const env = (file, mode = 'comment') => ({
 
 // The seeds a run tries: FUZZ_SEED replays one, FUZZ_SEEDS sets how many (a handful by default, so that npm test stays fast), and FUZZ_OFFSET
 // shifts them, so that the nightly run looks at other seeds each night.
+const REGRESSION_SEEDS = [951388661];
 function seeds() {
   if (process.env.FUZZ_SEED) return [Number(process.env.FUZZ_SEED)];
   const count = Number(process.env.FUZZ_SEEDS || 8);
   const offset = Number(process.env.FUZZ_OFFSET || 0);
-  return Array.from({ length: count }, (_, index) => 1 + (index + offset) * 7919);
+  return [...Array.from({ length: count }, (_, index) => 1 + (index + offset) * 7919), ...REGRESSION_SEEDS];
 }
+// Seeds a nightly run found failing, kept so that their sequences stay green: 951388661 reclosed a reopened ticket on a later push.
 
 // One step of a sequence: what a human, an agent, CI or the forge does, a conversation that ends, time that passes, or (with restarts)
 // ForgeHands restarting.
