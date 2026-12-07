@@ -6,8 +6,9 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Label priorities.** `PRIORITY_LABELS` now orders queued work within a repository, after begun work and before the root ticket. A label counts only when `HUMAN_LOGIN` or `@control` added it, proven by a label-change delivery against a known snapshot; other setters are ignored and logged once. Setters stored by earlier versions are dropped on upgrade (except `@control`), so existing priority labels must be removed and added again.
 - **Fallback while a provider is down.** When a run fails because the model provider of its tier is unavailable (`LLMServiceUnavailableError` and the other provider codes) and its route has `fallback_to`, ForgeHands holds that tier for 15 minutes like a quota hold and starts the job again at once on the fallback route, without spending an infrastructure retry (at most 8 times per job). New metric `forgehands_provider_fallbacks_total`.
-- **Scheduling by root ticket.** A queued job stores the issue number of the root of its `Part of` chain, and the queue sorts by that root after begun work, so the sub-issues of an older epic go before those of a newer one. The setters of priority labels are recorded in the ledger (`PRIORITY_LABELS` still does not change the order).
+- **Scheduling by root ticket.** A queued job stores the issue number of the root of its `Part of` chain, and the queue sorts by that root after begun work, so the sub-issues of an older epic go before those of a newer one. The setters of priority labels are recorded in the ledger.
 - **Control records.** Scoped control decisions (hold, drain) are persisted in the ledger and drain snapshots are derived from them; the HTTP control API follows in a later release.
 - **Ledger v3** with a validated, pruned `attempts` collection (per-attempt telemetry).
 - **Early escalation.** A review that blames the ticket (`Ticket fault:`) or repeats the same blocking finding escalates instead of starting another round. A follow-up round that leaves the pull request head unchanged is not a delivery; `rounds_without_commit` appears in status and metrics.
@@ -19,6 +20,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- **A CI review no longer waits for a worker job that never started.** A worker job that waits on open issue dependencies no longer keeps a CI outcome back, so a pull request whose ticket waits for its own epic gets reviewed (#499).
 - **One retry path for clone failures.** finished run that hands back clone failure now uses infrastructure retry (`infra_retry`, 10/30/80 minute backoff) like run that ends in error; `clone_retries` is read for old jobs and no longer written, and the constants `CLONE_RETRY_LIMIT` and `CLONE_RETRY_DELAY_MS` are no longer used for retry scheduling.
 
 - Conflict rounds use `CONFLICT_ROUNDS` rather than `MAX_ROUNDS`, and the README documents the separate limit and blocked status.
