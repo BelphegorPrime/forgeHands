@@ -4,7 +4,7 @@ import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
 import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
-import type { AgentApi, BranchRef, ChangedFile, Comment, CommitStatus, Compare, FileAt, FileDelete, FileWrite, Forge, ForgeKind, Issue, Label, ListPullsOptions, MergeOptions, PullRequest, Review, ReviewVerdict, Transport, UpdateBranchResult } from '../../types/forge.ts';
+import type { AgentApi, BranchRef, ChangedFile, Comment, CommitStatus, Compare, FileAt, FileDelete, FileWrite, Forge, ForgeKind, Issue, Label, ListPullsOptions, MergeOptions, PullRequest, Review, ReviewVerdict, Subject, Transport, UpdateBranchResult } from '../../types/forge.ts';
 
 function dependencyRepositoryOf(raw: Json): string | undefined {
   if (raw === null || typeof raw !== 'object') return '';
@@ -217,7 +217,7 @@ export class ForgejoForge implements Forge {
       && Array.isArray(issue.labels) && issue.labels.some((entry: Json) => entry?.name === label));
   }
 
-  listComments(repository: string, number: number, limit: number): Promise<Comment[]> { return this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + limit); }
+  listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]> { return this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + limit + (page === undefined ? '' : '&page=' + page)); }
   async addComment(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'POST', '/issues/' + number + '/comments', { body }); }
   async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
     const known = await this.call(repository, 'GET', '/labels?limit=100');
