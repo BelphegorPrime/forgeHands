@@ -7,8 +7,14 @@ import { TERMINAL, ROUND_KINDS, ERROR_RETRY_DELAY_MS, RESUMABLE, PAUSE_MESSAGE, 
 import { classifyProviderError, detectCloneFailure, INFRA_RETRY_LIMIT, retryInfra } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 
+// How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
+// the own tier is tried again (and held again if it still fails).
+export const PROVIDER_FALLBACK_HOLD_MS = 15 * 60000;
+// At most this many such moves per job (two hours of holds); then the ordinary infrastructure retries apply.
+export const PROVIDER_FALLBACK_LIMIT = 8;
+
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'escalationTarget' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -126,6 +132,19 @@ export class RunWatcher {
       if (infra) {
         this.countTokens(job, usage);
         await this.settleTrial(job, 'error');
+        // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
+        // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
+        const base = infra === 'provider' ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label)) : undefined;
+        const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
+        if (infra === 'provider' && !job.fell_back && (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT && base && fallback && fallback.tier !== base.tier && (this.host.cooldowns.get(fallback.tier) || 0) <= now) {
+          const until = now + PROVIDER_FALLBACK_HOLD_MS;
+          this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
+          this.host.logger.error(job.key + ': provider of tier ' + base.tier + ' failed, holding it until ' + new Date(until).toISOString() + ' and starting on ' + base.fallbackTo);
+          metrics.inc('forgehands_provider_fallbacks_total');
+          Object.assign(job, { status: 'queued', started: undefined, fell_back: undefined, conversation_id: undefined, finished: undefined, result: undefined, next_try: now, retry_at: now,
+            provider_fallbacks: (job.provider_fallbacks || 0) + 1 });
+          return true;
+        }
         if (await retryInfra(this.host, job, infra, now)) {
           this.host.logger.error(job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString());
         } else {

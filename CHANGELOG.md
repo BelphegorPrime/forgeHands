@@ -6,6 +6,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Fallback while a provider is down.** When a run fails because the model provider of its tier is unavailable (`LLMServiceUnavailableError` and the other provider codes) and its route has `fallback_to`, ForgeHands holds that tier for 15 minutes like a quota hold and starts the job again at once on the fallback route, without spending an infrastructure retry (at most 8 times per job). New metric `forgehands_provider_fallbacks_total`.
 - **Scheduling by root ticket.** A queued job stores the issue number of the root of its `Part of` chain, and the queue sorts by that root after begun work, so the sub-issues of an older epic go before those of a newer one. The setters of priority labels are recorded in the ledger (`PRIORITY_LABELS` still does not change the order).
 - **Control records.** Scoped control decisions (hold, drain) are persisted in the ledger and drain snapshots are derived from them; the HTTP control API follows in a later release.
 - **Ledger v3** with a validated, pruned `attempts` collection (per-attempt telemetry).

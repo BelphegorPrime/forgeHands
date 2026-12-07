@@ -600,6 +600,7 @@ export interface Job {
   next_try?: number;
   retry_at?: number;
   rate_limited?: number;
+  provider_fallbacks?: number; // runs moved to the fallback route because the own tier's provider failed (PROVIDER_FALLBACK_HOLD_MS)
   rate_limited_since?: number;
   verdict_retry?: number;
   round_reset?: boolean;
