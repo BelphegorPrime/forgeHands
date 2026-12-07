@@ -76,15 +76,35 @@ async function labelled(extra: Record<string, string> = { PRIORITY_LABELS: '{"bu
   return { dispatcher, jobs };
 }
 
-test('a new priority label is attributed to the sender of its first event', async () => {
+const payloadAs = (action: string, labels: string[], login?: string) => ({ ...payloadFor(labels, login), action });
+
+test('a label-change delivery after a known snapshot attributes the added label to its sender', async () => {
   const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadAs('opened', ['ai:ready'], 'openhands'), allowA);
   dispatcher.recordLabels(payloadFor(['Bug', 'ai:ready'], 'Marcel'), allowA);
   await jobs.persist(ctx.clock);
   assert.deepEqual(jobs.prioritySetters.get('o/a#11'), { bug: 'marcel' });
 });
 
+test('first sight of a label is no proof: no setter without a previous snapshot', async () => {
+  const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadFor(['bug'], 'marcel'), allowA);
+  await jobs.persist(ctx.clock);
+  assert.equal(jobs.prioritySetters.has('o/a#11'), false);
+  assert.deepEqual(jobs.getLabels('o/a#11'), ['bug']);
+});
+
+test('a human edit of an already labelled issue does not make the human its setter', async () => {
+  const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadAs('opened', [], 'openhands'), allowA);
+  dispatcher.recordLabels(payloadAs('edited', ['bug'], 'marcel'), allowA);
+  await jobs.persist(ctx.clock);
+  assert.equal(jobs.prioritySetters.has('o/a#11'), false);
+});
+
 test('an unchanged label keeps its first setter when another sender edits the issue', async () => {
   const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadAs('opened', [], 'openhands'), allowA);
   dispatcher.recordLabels(payloadFor(['bug'], 'marcel'), allowA);
   dispatcher.recordLabels(payloadFor(['bug', 'ai:ready'], 'openhands-agent'), allowA);
   await jobs.persist(ctx.clock);
@@ -93,6 +113,7 @@ test('an unchanged label keeps its first setter when another sender edits the is
 
 test('removing a priority label clears its setter', async () => {
   const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadAs('opened', [], 'openhands'), allowA);
   dispatcher.recordLabels(payloadFor(['bug'], 'marcel'), allowA);
   dispatcher.recordLabels(payloadFor([], 'marcel'), allowA);
   await jobs.persist(ctx.clock);
@@ -102,6 +123,7 @@ test('removing a priority label clears its setter', async () => {
 
 test('a payload without a sender records an empty setter', async () => {
   const { dispatcher, jobs } = await labelled();
+  dispatcher.recordLabels(payloadAs('opened', [], 'openhands'), allowA);
   dispatcher.recordLabels(payloadFor(['bug']), allowA);
   await jobs.persist(ctx.clock);
   assert.deepEqual(jobs.prioritySetters.get('o/a#11'), { bug: '' });
