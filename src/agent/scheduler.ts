@@ -11,7 +11,7 @@ import { metrics } from '../metrics.ts';
 import type { Job, Json } from '../types.ts';
 import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
-import { priorityOf } from './priority.ts';
+import { effectivePriority, inheritedPriorities } from './priority.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
@@ -73,13 +73,15 @@ export class Scheduler {
   // means more of the starts): the repository with the fewest recent starts per unit of weight goes first, so weights 2, 1 and 5 give 2 of 8,
   // 1 of 8 and 5 of 8 starts when all three have work. Within a repository see `before`: begun tickets first, then the oldest ticket (lowest
   // issue number) that can start now, not the one that was queued first. A repository without a startable job does not take a share: the others use it.
+  // The priorities that waiting tickets lend to their open dependencies (PRIORITY_INHERIT, see inheritedPriorities) are read once per pass.
   pickNext(now: number, tried: Set<string>): Job | null {
     const heads = new Map<string, Job>();
+    const inherited = inheritedPriorities(this.host, now);
     for (const job of this.host.jobs.list('queued')) {
       if (tried.has(job.id) || (job.next_try && job.next_try > now) || !this.hasRoom(job, now)) continue;
       const repo = job.event.repository.full_name.toLowerCase();
       const best = heads.get(repo);
-      if (!best || this.before(job, best)) heads.set(repo, job);
+      if (!best || this.before(job, best, now, inherited)) heads.set(repo, job);
     }
     if (!heads.size) return null;
     const recent = new Map<string, number>();
@@ -98,12 +100,14 @@ export class Scheduler {
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so
   // that what was started gets finished; then the root request number (the oldest ticket of its `Part of #n` chain, so sub-issues of an old epic
-  // go before a newer standalone ticket); between those two the label priority (priorityOf: PRIORITY_LABELS set by HUMAN_LOGIN or the control API,
-  // the higher first); then the lowest own issue number; then the job that was queued first.
-  before(a: Job, b: Job): boolean {
+  // go before a newer standalone ticket); between those two the label priority with aging (effectivePriority: PRIORITY_LABELS set by HUMAN_LOGIN or
+  // the control API, the higher first, and a waiting ticket gains priority over time so it cannot be starved); then the lowest own issue number;
+  // then the job that was queued first. With PRIORITY_INHERIT a queued ticket that a waiting ticket is held back by ranks with that waiting ticket's
+  // priority (`inherited`, keyed "repo#n", see inheritedPriorities): the blocker goes ahead of routine work instead of behind it.
+  before(a: Job, b: Job, now: number, inherited: Map<string, number> = new Map()): boolean {
     const begun = (job: Job) => (job.event.pull_request || job.event.type === 'epic.done' ? 0 : 1);
     if (begun(a) !== begun(b)) return begun(a) < begun(b);
-    const priority = (job: Job) => priorityOf(job, this.host, 0);
+    const priority = (job: Job) => Math.max(effectivePriority(job, this.host, now), inherited.get(job.event.repository.full_name.toLowerCase() + '#' + job.event.issue.number) ?? -Infinity);
     if (priority(a) !== priority(b)) return priority(a) > priority(b);
     const root = (job: Job) => job.root ?? job.event.issue.number;
     if (root(a) !== root(b)) return root(a) < root(b);

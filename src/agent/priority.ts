@@ -33,3 +33,37 @@ export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; log
   }
   return best ?? 0;
 }
+
+// The priority a queued job starts with: priorityOf plus aging. Every full PRIORITY_AGING_HOURS it waited adds 10 points, so a low-priority
+// ticket is not held behind newer work for ever. Aging never lowers a priority and stops one below the highest configured value, so a
+// ticket that waited long does not reach the level of a label. Nothing ages when no PRIORITY_LABELS are set.
+export function effectivePriority(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, now: number): number {
+  const configured = host.config.priorityLabels;
+  if (configured.size === 0) return 0;
+  const base = priorityOf(job, host, now);
+  const steps = Math.floor(Math.max(0, now - job.created) / (host.config.priorityAgingHours * 3600000));
+  const cap = Math.max(...configured.values()) - 1;
+  return Math.max(base, Math.min(base + 10 * steps, cap));
+}
+
+// The priority a waiting ticket lends to the open dependencies it waits for (PRIORITY_INHERIT): a blocker sorts with the ticket it holds back,
+// so a dependency of an urgent ticket is not queued behind routine work. A chain of waits passes the value on; the passes are capped so that
+// a cycle of waits ends. Keys are "repo#n" in lower case. Empty unless PRIORITY_INHERIT is set and PRIORITY_LABELS are configured.
+export function inheritedPriorities(host: { config: Config; jobs: JobStore; logger: Logger }, now: number): Map<string, number> {
+  const inherited = new Map<string, number>();
+  if (!host.config.priorityInherit || host.config.priorityLabels.size === 0) return inherited;
+  const waiting = host.jobs.list('waiting').filter((job) => !job.event.pull_request && job.waiting_for?.length);
+  for (let pass = 0; pass < 10; pass += 1) {
+    let changed = false;
+    for (const job of waiting) {
+      const own = Math.max(effectivePriority(job, host, now), inherited.get(String(job.event.repository.full_name).toLowerCase() + '#' + job.event.issue.number) ?? -Infinity);
+      if (!(own > 0)) continue;
+      for (const number of job.waiting_for!) {
+        const key = String(job.event.repository.full_name).toLowerCase() + '#' + number;
+        if ((inherited.get(key) ?? -Infinity) < own) { inherited.set(key, own); changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+  return inherited;
+}
