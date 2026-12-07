@@ -236,3 +236,76 @@ test('attempt count pruning keeps the later record when start times tie', async 
   assert.deepEqual(store.attempts, records.slice(1));
   assert.deepEqual(saved.attempts, records.slice(1));
 });
+
+test('recordAttempt keeps each conversation and refuses duplicate or invalid starts', async () => {
+  const file = join(dir, 'jobs.json');
+  const lines = [];
+  const store = new JobStore(file, { error: (...args) => lines.push(args.join(' ')) });
+  const first = attempt({ finishedAt: null });
+  const retry = attempt({ conversationId: 'c2', retry: 1, finishedAt: null });
+  store.recordAttempt(first);
+  store.recordAttempt(retry);
+  store.recordAttempt({ ...first, requestedModel: 'replacement' });
+  store.recordAttempt({ ...first, conversationId: 'c3', requestedModel: 'm'.repeat(129) });
+  assert.deepEqual(lines, ['ledger: refused an invalid attempt']);
+  assert.deepEqual(store.listAttempts(NOW), [first, retry]);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.listAttempts(NOW), [first, retry]);
+});
+
+test('updateAttempt applies only valid allowed fields to the exact attempt and preserves its first terminal write and verdict', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  const first = attempt({ finishedAt: null });
+  const retry = attempt({ conversationId: 'c2', finishedAt: null, retry: 1 });
+  const otherJob = attempt({ jobKey: repo + '#2:ai:ready', finishedAt: null });
+  for (const row of [first, retry, otherJob]) store.recordAttempt(row);
+  const update = (patch) => store.updateAttempt(first.jobKey, first.conversationId, patch);
+  store.updateAttempt(first.jobKey, 'unknown', { finishedAt: NOW });
+  store.updateAttempt('unknown', first.conversationId, { finishedAt: NOW });
+  update({ requestedModel: 'm'.repeat(129), finishedAt: NOW });
+  assert.deepEqual(store.listAttempts(NOW), [first, retry, otherJob]);
+
+  const usage = { tokens: { prompt: 10, completion: 20, cache_read: 0, cache_write: 0, reasoning: 0 }, costAmount: 0, costCurrency: 'USD' };
+  const reported = { ...usage, requestedModel: 'requested', actualProvider: 'provider' };
+  update({ ...reported, schemaVersion: 42, jobKey: 'new-job', conversationId: 'new-id', startedAt: 0, retry: 9 });
+  update({ tokens: null, costAmount: null, costCurrency: undefined, requestedModel: null, actualProvider: null });
+  assert.deepEqual(store.listAttempts(NOW), [{ ...first, ...reported }, retry, otherJob]);
+
+  const terminal = { finishedAt: NOW - 1000, terminalReason: 'failed', infrastructureKind: 'provider' };
+  update(terminal);
+  update({ finishedAt: NOW, terminalReason: 'done', infrastructureKind: 'clone', tokens: { ...usage.tokens, prompt: 50 }, costAmount: 2, costCurrency: 'EUR' });
+  update({ terminalReason: 'done', costAmount: 3, actualModel: 'actual', reviewVerdict: 'approved' });
+  update({ requestedModel: 'different', actualModel: null, actualProvider: undefined, reviewVerdict: 'changes_requested' });
+  const expected = [{ ...first, ...reported, ...terminal, actualModel: 'actual', reviewVerdict: 'approved' }, retry, otherJob];
+  assert.deepEqual(store.listAttempts(NOW), expected);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.listAttempts(NOW), expected);
+});
+
+test('listAttempts returns retained copies in insertion order without pruning the store', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  const tokens = { prompt: 10, completion: 20, cache_read: 0, cache_write: 0, reasoning: 0 };
+  const records = Array.from({ length: 10_001 }, (_, i) => attempt({ conversationId: 't' + i, tokens: { ...tokens } }));
+  const expired = attempt({ conversationId: 'expired', startedAt: OLD, finishedAt: null });
+  const original = [records[0], expired, ...records.slice(1)];
+  store.attempts = original;
+  const listed = store.listAttempts(NOW);
+  assert.deepEqual(listed, records.slice(1));
+  assert.equal(store.attempts, original);
+  assert.equal(store.attempts.length, 10_002);
+  listed[0].conversationId = 'mutated';
+  listed[0].tokens.prompt = 99;
+  assert.equal(store.attempts[2].conversationId, 't1');
+  assert.equal(store.attempts[2].tokens.prompt, 10);
+  await store.persist(NOW);
+  assert.deepEqual(store.attempts, records.slice(1));
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.listAttempts(NOW), records.slice(1));
+});
