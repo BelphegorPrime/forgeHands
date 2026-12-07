@@ -11,6 +11,7 @@ import { metrics } from '../metrics.ts';
 import type { Job, Json } from '../types.ts';
 import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
+import { priorityOf } from './priority.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
@@ -97,10 +98,13 @@ export class Scheduler {
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so
   // that what was started gets finished; then the root request number (the oldest ticket of its `Part of #n` chain, so sub-issues of an old epic
-  // go before a newer standalone ticket); then the lowest own issue number; then the job that was queued first.
+  // go before a newer standalone ticket); between those two the label priority (priorityOf: PRIORITY_LABELS set by HUMAN_LOGIN or the control API,
+  // the higher first); then the lowest own issue number; then the job that was queued first.
   before(a: Job, b: Job): boolean {
     const begun = (job: Job) => (job.event.pull_request || job.event.type === 'epic.done' ? 0 : 1);
     if (begun(a) !== begun(b)) return begun(a) < begun(b);
+    const priority = (job: Job) => priorityOf(job, this.host, 0);
+    if (priority(a) !== priority(b)) return priority(a) > priority(b);
     const root = (job: Job) => job.root ?? job.event.issue.number;
     if (root(a) !== root(b)) return root(a) < root(b);
     if (a.event.issue.number !== b.event.issue.number) return a.event.issue.number < b.event.issue.number;

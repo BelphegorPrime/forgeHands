@@ -46,6 +46,9 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
+// Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
+const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
+
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobStore;
@@ -191,15 +194,18 @@ export class Dispatcher {
   recordLabels(payload: Json, allowedRepos: Set<string>): void {
     const seen = Dispatcher.labelsOf(payload, allowedRepos);
     if (!seen) return;
-    // Who added a priority label: compared with the snapshot before this event, so an unchanged label keeps its first setter.
+    // Who added a priority label: compared with the snapshot before this event, so an unchanged label keeps its first setter. Only a
+    // label-change delivery with a known previous snapshot proves an addition and its actor; a first sight (no snapshot) or another event
+    // (an edit, an opened or reopened issue) leaves the label without a setter, so it does not count (see priorityOf). Removals always clear.
     let attributed = false;
     if (this.config.priorityLabels.size > 0) {
       const previous = this.jobs.getLabels(seen.key);
+      const proves = previous !== null && LABEL_CHANGE_ACTIONS.has(String(payload?.action ?? ''));
       const before = new Set((previous ?? []).map((name) => name.toLowerCase()));
       const now = new Set(seen.labels.map((name) => name.toLowerCase()));
       const sender = String(payload?.sender?.login || '').toLowerCase();
       for (const name of now) {
-        if (this.config.priorityLabels.has(name) && !before.has(name)) attributed = this.jobs.setPrioritySetter(seen.key, name, sender) || attributed;
+        if (proves && this.config.priorityLabels.has(name) && !before.has(name)) attributed = this.jobs.setPrioritySetter(seen.key, name, sender) || attributed;
       }
       for (const name of before) {
         if (!now.has(name)) attributed = this.jobs.clearPrioritySetter(seen.key, name) || attributed;

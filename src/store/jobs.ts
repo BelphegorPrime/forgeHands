@@ -101,6 +101,17 @@ export class JobStore {
       else drop('jobs', String(index));
     });
     for (const collection of COLLECTIONS) collection.load(this, content?.[collection.file], drop);
+    // Setters recorded before #357 (`priority_setters`) may name a human who only edited an issue that already had the label, so they carry
+    // no proof: only `@control` entries are taken over. A human label counts again once it is removed and added.
+    const legacy = content?.priority_setters;
+    if (isObject(legacy) && !Array.isArray(legacy)) {
+      for (const [issue, setters] of Object.entries(legacy as Record<string, unknown>)) {
+        if (!isObject(setters) || Array.isArray(setters)) continue;
+        for (const [label, by] of Object.entries(setters as Record<string, unknown>)) {
+          if (by === '@control' && !Object.hasOwn(this.prioritySetters.get(issue.toLowerCase()) ?? {}, label.toLowerCase())) this.setPrioritySetter(issue, label, by);
+        }
+      }
+    }
   }
   list(status?: JobStatus | true): Job[] {
     const all = [...this.jobs.values()].sort((a, b) => a.created - b.created);
@@ -363,7 +374,8 @@ const ATTEMPTS: Collection = {
 const COLLECTIONS: Collection[] = [
   mapOf<OperatorRecord>('operator_tickets', (s) => s.operatorTickets, (v) => isObject(v) && number(v.issue) && string(v.title), 'kept'),
   mapOf<SeenLabels>('labels', (s) => s.labels, (v) => isObject(v) && Array.isArray(v.labels), { age: (v) => v.seen }),
-  mapOf<Record<string, string>>('priority_setters', (s) => s.prioritySetters, (v) => isObject(v) && !Array.isArray(v) && Object.values(v).every(string), 'kept'),
+  // Only setters proven by a label-change delivery (#357) are kept under this name; see load() for the older `priority_setters`.
+  mapOf<Record<string, string>>('priority_setters_proven', (s) => s.prioritySetters, (v) => isObject(v) && !Array.isArray(v) && Object.values(v).every(string), 'kept'),
   mapOf<number>('deleted_in_forge', (s) => s.deletedInForge, number, 'held'),
   mapOf<number>('gone_checks', (s) => s.goneChecks, number, 'held'),
   META,
