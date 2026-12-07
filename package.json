@@ -1,6 +1,6 @@
 {
   "name": "forgehands",
-  "version": "1.0.0-rc.6",
+  "version": "1.0.0-rc.7",
   "description": "Forgejo to OpenHands Automation webhook bridge",
   "type": "module",
   "private": true,
