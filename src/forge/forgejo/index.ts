@@ -1,5 +1,5 @@
 import { metrics } from '../../metrics.ts';
-import { readCappedBody } from '../knowledge.ts';
+import { decodeBase64, decodeKnowledgeText, isKnowledgeRequest, knowledgeResponseCap, readCappedBody } from '../knowledge.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
@@ -271,6 +271,17 @@ export class ForgejoForge implements Forge {
     if (entry.type !== 'file') throw new Error('GET /contents/' + path + ' at ' + ref.slice(0, 8) + ': not a regular file (' + String(entry.type) + ')');
     if (typeof entry.content !== 'string' || typeof entry.sha !== 'string') throw new Error('GET /contents/' + path + ': no content in the answer');
     return { sha: entry.sha, content: entry.content };
+  }
+  // Knowledge reads are best-effort and must not weaken release/revert readFile's fail-loud safety contract.
+  async readKnowledgeFile(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null> {
+    if (!isKnowledgeRequest(path, commit, maxBytes)) return null;
+    try {
+      const entry = await this.call(repository, 'GET', '/contents/' + encodePath(path) + '?ref=' + encodeURIComponent(commit), undefined, knowledgeResponseCap(maxBytes));
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.path !== path || entry.type !== 'file' || entry.encoding !== 'base64'
+        || typeof entry.content !== 'string' || (typeof entry.size === 'number' && entry.size > maxBytes)) return null;
+      const bytes = decodeBase64(entry.content);
+      return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
+    } catch { return null; }
   }
   // Create (POST) when there is no blob id, update (PUT) when there is one. The answer names the commit the write made.
   async writeFile(repository: string, path: string, { message, branch, content, sha }: FileWrite): Promise<string | null> {
