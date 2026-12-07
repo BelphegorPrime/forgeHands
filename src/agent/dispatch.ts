@@ -1133,6 +1133,7 @@ export class Dispatcher {
     const ticket = event.repository.full_name.toLowerCase() + '#' + event.issue.number;
     if (this.jobs.operatorTickets.delete(ticket)) await this.jobs.persist(this.now());
     await this.ticketCleanup.markClosed(ticket);
+    this.noteTicket(ticket, { closed_seen_at: this.now() });
     if (!this.config.forgejo) return 'no_forgejo_access';
     await this.waitKeeper.releaseFileWaitsNow();
     let blocked: Json;
@@ -1184,8 +1185,13 @@ export class Dispatcher {
         if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
         const number = Number(match[1]);
         const issue = await this.forge.getIssue(repository, number);
-        if (issue && issue.state === 'closed' && !issue.pull_request) await this.ticketCleanup.markClosed(repository.toLowerCase() + '#' + number);
+        if (issue && issue.state === 'closed' && !issue.pull_request) {
+          await this.ticketCleanup.markClosed(repository.toLowerCase() + '#' + number);
+          this.noteTicket(repository.toLowerCase() + '#' + number, { closed_seen_at: this.now() });
+        }
         if (!issue || issue.state !== 'open' || issue.pull_request) continue;
+        // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
+        if (this.closedSinceMerge(repository.toLowerCase() + '#' + number, Date.parse(pr.merged_at as string))) continue;
         // A forge may refuse to close the ticket (Forgejo answers 412 while issues it depends on are open). That must neither stop the other
         // tickets of this pass nor repeat every push (and comment every time): the refusal is remembered for six hours.
         const ticket = repository.toLowerCase() + '#' + number;
@@ -1199,6 +1205,7 @@ export class Dispatcher {
         }
         await this.forge.addComment(repository, number, 'ForgeHands: closed, the pull request #' + pr.number + ' for this ticket is merged.', 'issue');
         await this.ticketCleanup.markClosed(ticket);
+        this.noteTicket(ticket, { closed_seen_at: this.now() });
         this.noteTicket(ticket, { merged_at: Date.parse(pr.merged_at as string) || this.now(), merged_by: 'human' });
         closed += 1;
       }
@@ -1206,6 +1213,12 @@ export class Dispatcher {
       this.logger.error('could not close the tickets of merged pull requests:', error.message);
     }
     return closed;
+  }
+
+  // Whether the ledger saw the ticket closed after its pull request was merged at `mergedAt`.
+  private closedSinceMerge(ticket: string, mergedAt: number): boolean {
+    if (!Number.isFinite(mergedAt)) return false;
+    return this.jobs.list().some((job) => job.key.toLowerCase().startsWith(ticket + ':') && (job.closed_seen_at ?? 0) >= mergedAt);
   }
 
   // The worker label of the ticket's last run: the trigger that starts it again (an issue route, not a planner's label; the newest run wins).
