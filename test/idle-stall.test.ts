@@ -269,13 +269,13 @@ test('the status JSON carries the idle state only while work waits, with the tie
   assert.equal('idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() }), false);
 });
 
-test('the idle gauge carries the nine reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
+test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
   const t = await setup();
   t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   await t.dispatcher.tick();
   const samples = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, t.dispatcher.idleState()).filter((sample) => sample.name === 'forgehands_idle_jobs');
-  assert.deepEqual(samples.map((sample) => [sample.labels.reason, sample.value]), [['dependencies', 0], ['files', 0], ['quota', 1], ['disk', 0], ['hourly', 0], ['concurrency', 0], ['clone_breaker', 0], ['cycle', 0], ['stuck', 0]]);
+  assert.deepEqual(samples.map((sample) => [sample.labels.reason, sample.value]), [['dependencies', 0], ['files', 0], ['quota', 1], ['disk', 0], ['hourly', 0], ['concurrency', 0], ['clone_breaker', 0], ['control', 0], ['cycle', 0], ['stuck', 0]]);
   const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, null).filter((sample) => sample.name === 'forgehands_idle_jobs');
   assert.equal(idle.every((sample) => sample.value === 0), true);
 });
