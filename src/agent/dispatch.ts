@@ -40,6 +40,7 @@ import { DeliveryCheck } from './delivery.ts';
 import { TicketCleanup } from './ticket-cleanup.ts';
 import { IdleReporter } from './idle.ts';
 import { RunWatcher } from './run-watcher.ts';
+import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import { rootNumber } from './root-age.ts';
 import { Scheduler } from './scheduler.ts';
 export { conversationCost, tokenUsage } from './run-states.ts';
@@ -797,6 +798,11 @@ export class Dispatcher {
     if (kind === 'ci_success' && !(await this.commitGreen(event))) return { status: 'ci_not_green' };
     // A run killed from outside is reported as failure; if the commit is pending or green again there is nothing to fix.
     if (kind === 'ci_failure' && (await this.commitRecovered(event))) return { status: 'ci_not_red' };
+    // A red run whose checks failed on a timeout or a runner error says nothing about the code: rerun it a bounded number of times, then hand over once.
+    if (kind === 'ci_failure') {
+      const handled = await this.handleCiInfrastructure(event);
+      if (handled) return handled;
+    }
     if (event.pull_request && ROUND_KINDS.has(kind) && this.usedFor(event, kind) >= this.limitFor(event, kind)) {
       await this.roundsUsedUp(event, kind === 'conflict' ? 'CONFLICT_ROUNDS' : 'MAX_ROUNDS');
       return { status: 'rounds_exceeded' };
@@ -1381,6 +1387,50 @@ export class Dispatcher {
       this.logger.error('commit status failed:', error.message);
       return false;
     }
+  }
+
+  // A failed run whose failed checks name a timeout or a runner error is rerun up to INFRA_RETRY_LIMIT times per commit, then handed to a human once.
+  // Null means the failure is not infrastructure (or cannot be told): a fix round starts as before. The status text is never stored or logged.
+  async handleCiInfrastructure(event: ForgeEvent): Promise<{ status: string } | null> {
+    if (!this.config.forgejo || !event.ci) return null;
+    const repository = event.repository.full_name;
+    const sha = event.ci.commit_sha;
+    let statuses;
+    try {
+      statuses = (await this.forge.commitStatus(repository, sha))?.statuses ?? [];
+    } catch (error) {
+      this.logger.error('commit status failed:', error.message);
+      return null;
+    }
+    if (!classifyCiStatuses(statuses)) return null;
+    const key = repository + '@' + sha;
+    const record = this.jobs.infraRetries.get(key) ?? { repository, sha, retries: 0, handed: false, at: this.now() };
+    if (record.handed) return { status: 'ci_infra' };
+    const store = async (): Promise<void> => {
+      this.jobs.infraRetries.set(key, record);
+      try { await this.jobs.persist(this.now()); } catch (error) { this.logger.error('persist failed:', error.message); }
+    };
+    if (record.retries < INFRA_RETRY_LIMIT && this.forge.rerunRun && event.ci.run_id !== null) {
+      let rerun = false;
+      try {
+        await this.forge.rerunRun(repository, event.ci.run_id);
+        rerun = true;
+      } catch (error) {
+        this.logger.error('could not rerun run ' + event.ci.run_id + ' of ' + repository + ':', error.message);
+      }
+      if (rerun) {
+        record.retries += 1;
+        record.at = this.now();
+        countInfraFailure('ci');
+        await store();
+        return { status: 'ci_infra' };
+      }
+    }
+    record.handed = true;
+    record.at = this.now();
+    await store();
+    await this.markForHuman(event, 'ForgeHands: CI failed on the infrastructure (a timeout or a runner error), not on the code, and the reruns are used up. A human has to look at the runner.', 'infrastructure');
+    return { status: 'ci_infra' };
   }
 
   // The last allowed round has ended. Nothing else looks at a pull request whose round pushed nothing: the next round is what would call the human
