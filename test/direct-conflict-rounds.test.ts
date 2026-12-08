@@ -164,3 +164,19 @@ test('status preserves a failed fix run at the fix limit when conflict rounds re
   assert.equal(row.rounds, 1);
   assert.equal(row.state, 'follow-up round failed');
 });
+
+test('a reset fix run stays in the status history but does not spend the displayed fix budget', async () => {
+  const { config, jobs } = await build(withBranches({ MAX_ROUNDS: '2' }));
+  config.routes.set('ci:failure', { ...config.routes.get('ai:changes'), kind: 'ci_failure' });
+  const issue = 'owner/hello#1';
+  for (const [i, label] of ['ai:changes', 'ci:failure'].entries()) {
+    jobs.add({ key: `${issue}:${label}:1`, label, status: 'done',
+      created: ctx.clock - 20 + i, started: ctx.clock - 10 + i,
+      ...(i === 0 ? { round_reset: true } : {}) });
+  }
+  const row = buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === issue);
+  assert.equal(row.rounds, 1);
+  assert.equal(row.state, 'fix after red CI done, waiting for the next event');
+  assert.deepEqual(row.runs.map((run) => run.kind), ['ci_failure', 'pull_request']);
+  assert.ok(JSON.parse(JSON.stringify(row.runs)).every((run) => !Object.hasOwn(run, 'round_reset')));
+});

@@ -132,7 +132,6 @@ export function expensiveIssues(issues: { issue: string; issue_url: string | nul
     .map((issue) => ({ issue: issue.issue, issue_url: issue.issue_url, title: issue.title, rounds: issue.rounds, tokens: spent(issue.usage.tokens), cost: issue.usage.cost, runs: issue.usage.runs }));
 }
 
-const ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure', 'conflict']);
 const FIX_ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure']);
 
 function webUrl(value: unknown): string | null {
@@ -311,7 +310,7 @@ function stateOf(runs: Run[], maxRounds: number, rounds: number, conflictLimit: 
 export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now(), dry?: DryLog, waiting: { repository: string; issue: number; pr: number | null; since: number; reason: string; title?: string }[] = [], workspace: WorkspaceState | null = null,
   options: { all?: boolean; idle?: IdleState | null; decisions?: Map<string, { reason: string; at: number }>; preflight?: TicketPreflight | null } = {}): Status {
 
-  const byIssue = new Map<string, { key: string; title: string; issueUrl: string | null; prUrl: string | null; runs: Run[]; last: number }>();
+  const byIssue = new Map<string, { key: string; title: string; issueUrl: string | null; prUrl: string | null; runs: Run[]; fixRounds: number; last: number }>();
   for (const job of jobs.list()) {
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
@@ -332,10 +331,12 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
       issueUrl: null,
       prUrl: null,
       runs: [],
+      fixRounds: 0,
       last: 0
     };
     if (!pullTicket) entry.issueUrl ||= webUrl(job.event?.issue?.html_url);
     entry.prUrl ||= webUrl(job.event?.pull_request?.html_url) || (pullTicket ? webUrl(job.event?.issue?.html_url) : null);
+    if (FIX_ROUND_KINDS.has(run.kind) && !job.round_reset && !job.escalated_after && (run.started || run.status !== 'failed')) entry.fixRounds += 1;
     entry.runs.push(run);
     entry.last = Math.max(entry.last, job.finished || job.started || job.created);
     byIssue.set(base, entry);
@@ -356,10 +357,8 @@ export function buildStatus(config: DirectConfig, jobs: JobStore, now = Date.now
   let hidden = 0;
   const issues = [...byIssue.values()].map((entry) => {
     entry.runs.sort((a, b) => b.created - a.created);
-    // Conflict jobs have their own budget, but both budgets use the same accounting filters.
-    const countedRounds = entry.runs.filter((run) => ROUND_KINDS.has(run.kind) && !run.escalated_after && (run.started || run.status !== 'failed'));
-    const rounds = countedRounds.filter((run) => FIX_ROUND_KINDS.has(run.kind)).length;
-    const conflictRounds = countedRounds.filter((run) => run.kind === 'conflict').length;
+    const rounds = entry.fixRounds;
+    const conflictRounds = entry.runs.filter((run) => run.kind === 'conflict' && !run.escalated_after && (run.started || run.status !== 'failed')).length;
     const pr = entry.runs.find((run) => run.pr)?.pr || null;
     const issueNumber = entry.key.includes('#') ? Number(entry.key.slice(entry.key.lastIndexOf('#') + 1)) : 0;
     const chain = closed.has(entry.key) ? [] : behind.get(entry.key) ?? [];
