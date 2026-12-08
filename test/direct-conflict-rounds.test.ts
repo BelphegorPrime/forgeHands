@@ -180,3 +180,21 @@ test('a reset fix run stays in the status history but does not spend the display
   assert.deepEqual(row.runs.map((run) => run.kind), ['ci_failure', 'pull_request']);
   assert.ok(JSON.parse(JSON.stringify(row.runs)).every((run) => !Object.hasOwn(run, 'round_reset')));
 });
+
+test('status resets the fix budget on human takeover without losing run history', async () => {
+  const { config, dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1', HUMAN_LOGIN: 'marcel' }));
+  await finishRound(dispatcher, jobs, prEvent());
+  const find = () => buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === dispatcher.issueKey(prEvent()));
+  const before = find();
+  assert.ok(before);
+  assert.deepEqual(before.runs.map((run) => run.kind), ['pull_request']);
+  assert.equal(before.rounds, 1);
+  assert.equal(before.state, 'rounds used up (1/1)');
+  await dispatcher.humanTookOver(prEvent([], { sender: { login: 'Marcel' } }));
+  const after = find();
+  assert.ok(after);
+  assert.equal(after.rounds, 0);
+  assert.equal(after.state, 'follow-up round done, waiting for the next event');
+  assert.deepEqual(after.runs, before.runs);
+  for (const run of JSON.parse(JSON.stringify(after.runs))) assert.equal(Object.hasOwn(run, 'round_reset'), false);
+});
