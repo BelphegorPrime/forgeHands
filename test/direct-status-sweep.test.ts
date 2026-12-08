@@ -138,7 +138,7 @@ async function resetConflictSweepSetup() {
   const { config, jobs, forgejo, dispatcher } = await buildBranches([], routes, { HUMAN_LOGIN: 'marcel' });
   assert.equal(config.conflictRounds, 2);
 
-  const seedEvent26 = prEvent([], { sender: { login: 'marcel' } });
+  const seedEvent26 = prEvent();
   const seedEvent27 = event('pr:conflict', 27);
 
   const base26 = dispatcher.issueKey(seedEvent26) + ':pr:conflict:';
