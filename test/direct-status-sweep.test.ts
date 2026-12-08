@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStatus, renderStatus } from '../src/server/status.ts';
 import { metrics as tierMetrics } from '../src/metrics.ts';
-import { ctx, repo, build, event, API, issue, closedEvent, tierEnv, TIER_DAY, tierJob, closedSetup } from './helpers/direct.ts';
+import { ctx, repo, build, event, API, issue, closedEvent, tierEnv, TIER_DAY, tierJob, closedSetup, buildBranches, prEvent } from './helpers/direct.ts';
 
 test('the summary counts runs per repository, tier, reason and window, on the tier a run really ran on', async () => {
   const { config, jobs } = await build(tierEnv());
@@ -127,4 +127,44 @@ test('the sweep runs with the pass at start and does nothing without forge acces
   offline.dispatcher.config = { ...offline.config, forgejo: null };
   offline.add(1, 'ai:ready', 'failed', { result: 'error' });
   assert.equal(await offline.dispatcher.sweepClosed(ctx.clock), false);
+});
+
+async function resetConflictSweepSetup() {
+  const routes = {
+    ['GET ' + API + '/issues/26']: issue(26, 'closed'),
+    ['GET ' + API + '/issues/27']: issue(27, 'closed'),
+    ['GET ' + API + '/issues/34/labels']: [],
+  };
+  const { config, jobs, forgejo, dispatcher } = await buildBranches([], routes, { HUMAN_LOGIN: 'marcel' });
+  assert.equal(config.conflictRounds, 2);
+
+  const seedEvent26 = prEvent();
+  const seedEvent27 = event('pr:conflict', 27);
+
+  const base26 = dispatcher.issueKey(seedEvent26) + ':pr:conflict:';
+  const base27 = dispatcher.issueKey(seedEvent27) + ':pr:conflict:';
+
+  const resetJobs = [
+    jobs.add({ key: base26 + '1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent26 }),
+    jobs.add({ key: base26 + '2', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent26 }),
+  ];
+
+  const controlJobs = [
+    jobs.add({ key: base27 + '1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent27 }),
+    jobs.add({ key: base27 + '2', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent27 }),
+  ];
+
+  await dispatcher.humanTookOver(prEvent([], { sender: { login: 'marcel' } }));
+
+  return { jobs, dispatcher, forgejo, resetJobs, controlJobs, resetNumber: 26, controlNumber: 27 };
+}
+
+test('human takeover resets only the linked conflict history', async () => {
+  const { resetJobs, controlJobs } = await resetConflictSweepSetup();
+  for (const job of resetJobs) {
+    assert.equal(job.round_reset, true, '#26 job should have round_reset=true');
+  }
+  for (const job of controlJobs) {
+    assert.equal(job.round_reset, undefined, '#27 job should have round_reset=undefined');
+  }
 });
