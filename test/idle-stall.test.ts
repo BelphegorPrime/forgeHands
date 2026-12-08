@@ -11,6 +11,7 @@ import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
 import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { idleLine } from '../src/agent/run-states.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -132,6 +133,13 @@ test('every wait the dispatcher decides is counted once: dependencies, files, qu
   assert.equal(lastIdle(), 'idle: 5 waiting: 1 on dependencies, 1 on files of older tickets, 2 held (quota free), 0 held (low disk), 1 over the hourly limit, 0 over a concurrency limit');
 });
 
+const zeroCounts = { dependencies: 0, files: 0, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, control: 0, could_start: 0, cycle: 0, stuck: 0 };
+
+test('idleLine names control holds and reports none without them', async () => {
+  assert.match(idleLine({ ...zeroCounts, control: 2 }, []), /, 2 held \(control\)$/);
+  assert.equal(idleLine(zeroCounts, []).includes('held (control)'), false);
+});
+
 test('disk, global and per-tier concurrency holds are counted as their own reasons', async () => {
   const disk = await setup();
   addJob(disk, 'ai:ready', 57);
@@ -179,6 +187,15 @@ test('pure dependency waits do not raise the stall alert', async () => {
   clock += 2 * HOUR;
   await t.dispatcher.tick();
   assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(stallLines().length, 0);
+});
+
+test('a control hold raises no stall alert', async () => {
+  const t = await setup({ STALL_ALERT_MINUTES: '1' });
+  t.dispatcher.idleReporter.idle = { since: clock, reasons: { ...zeroCounts, control: 3 }, tiers: [], cycles: [] };
+  clock += 2 * HOUR;
+  t.dispatcher.idleReporter.checkStall(clock);
   assert.equal(sent.length, 0);
   assert.equal(stallLines().length, 0);
 });
