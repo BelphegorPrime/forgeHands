@@ -129,7 +129,7 @@ test('the sweep runs with the pass at start and does nothing without forge acces
   assert.equal(await offline.dispatcher.sweepClosed(ctx.clock), false);
 });
 
-async function resetConflictSweepSetup() {
+async function seedConflictSweepSetup() {
   const routes = {
     ['GET ' + API + '/issues/26']: issue(26, 'closed'),
     ['GET ' + API + '/issues/27']: issue(27, 'closed'),
@@ -154,9 +154,13 @@ async function resetConflictSweepSetup() {
     jobs.add({ key: base27 + '2', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent27 }),
   ];
 
-  await dispatcher.humanTookOver(prEvent([], { sender: { login: 'marcel' } }));
-
   return { jobs, dispatcher, forgejo, resetJobs, controlJobs, resetNumber: 26, controlNumber: 27 };
+}
+
+async function resetConflictSweepSetup() {
+  const setup = await seedConflictSweepSetup();
+  await setup.dispatcher.humanTookOver(prEvent([], { sender: { login: 'marcel' } }));
+  return setup;
 }
 
 test('human takeover resets only the linked conflict history', async () => {
