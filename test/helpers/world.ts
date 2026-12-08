@@ -20,7 +20,10 @@ export function createWorld(issueCount, clock) {
     // Epics: an issue's dependencies (its sub-issues). Commits: the first parent of a merge commit. Action runs: their state by id.
     deps: {}, parents: {}, runs: {},
     // What happened to the pull requests, in order: pushes, labels on and off, merges. The invariants read it.
-    history: []
+    history: [],
+    // Every request to OpenHands in order, GETs included (world.writes holds only the writes). Pause control by conversation id, off by default:
+    // { settle: n } makes n GETs after an accepted pause still say running before the conversation reads paused; { fail: status } refuses the pause.
+    openhands: [], pauses: {}, settling: {}
   };
   for (let n = 1; n <= issueCount; n += 1) world.issues[n] = { number: n, state: 'open', labels: new Set(), comments: [] };
   const labelId = (name) => {
@@ -116,6 +119,7 @@ export function createWorld(issueCount, clock) {
     const u = new URL(url);
     const body = request.body ? JSON.parse(request.body) : undefined;
     if (u.host !== 'forge.example') {
+      world.openhands.push(request.method + ' ' + u.pathname);
       if (request.method === 'POST' && u.pathname === '/api/conversations') {
         const id = 'conv-' + (world.started.length + 1);
         world.started.push({ id, body, at: clock() });
@@ -123,10 +127,20 @@ export function createWorld(issueCount, clock) {
         return answer({ id }, 201);
       }
       const id = u.pathname.split('/').filter(Boolean)[2];
+      if (request.method === 'GET' && world.conversations[id] && u.pathname.endsWith('/' + id)) {
+        if (world.settling[id] === 0) { delete world.settling[id]; world.conversations[id] = 'paused'; }
+        else if (world.settling[id] > 0) { world.settling[id] -= 1; return answer({ id, execution_status: 'running', metrics: null, tags: {} }); }
+      }
       if (request.method === 'GET' && world.conversations[id] && u.pathname.endsWith('/' + id)) return answer({ id, execution_status: world.conversations[id], metrics: null, tags: {} });
       if (request.method === 'GET' && world.conversations[id] && u.pathname.includes('/events/count')) return answer(1);
       if (request.method === 'GET' && world.conversations[id] && u.pathname.includes('/events')) return answer({ items: [] });
-      if (world.conversations[id]) { world.writes.push(request.method + ' ' + u.pathname); return answer({}); }
+      if (world.conversations[id]) {
+        world.writes.push(request.method + ' ' + u.pathname);
+        const pause = request.method === 'POST' && u.pathname.endsWith('/' + id + '/pause') ? world.pauses[id] : undefined;
+        if (pause?.fail) return answer({}, pause.fail);
+        if (pause) world.settling[id] = pause.settle ?? 0;
+        return answer({});
+      }
       world.unknown.add(request.method + ' openhands ' + u.pathname);
       return answer({}, 404);
     }
