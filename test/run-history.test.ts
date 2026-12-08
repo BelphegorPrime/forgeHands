@@ -78,12 +78,14 @@ test('ignores dry-run and unrelated evidence but reads a real porcelain push upd
   assert.match(push ?? '', /ai\/actual/);
   assert.doesNotMatch(push ?? '', /ai\/unrelated/);
 
-  for (const option of ['--dry-ru', '--dry-run', '--dry-r', '--dry-', '--dry', '--dr', '-n']) {
+  for (const invocation of ['git push --dry-ru', 'git push --dry-run', 'git push --dry-r', 'git push --dry-', 'git push --dry', 'git push --dr', 'git push -n',
+    'git push -un', 'git push --dry\\-run', 'git push "--dry-run"', "git push '--dr'", 'git push $DRY', 'git -c push.default=current push', 'GIT_X=1 git push',
+    'git push --porcelain origin HEAD:refs/heads/review-demo; true']) {
     const dryRun = buildDigest(run, [
-      command('dry', `git push ${option} --porcelain origin HEAD:refs/heads/review-demo`),
+      command('dry', invocation.includes('review-demo') ? invocation : `${invocation} --porcelain origin HEAD:refs/heads/review-demo`),
       observation('dry', 0, report('review-demo')),
     ]);
-    assert.doesNotMatch(dryRun, /^## Push$/m, option);
+    assert.doesNotMatch(dryRun, /^## Push$/m, invocation);
   }
 });
 

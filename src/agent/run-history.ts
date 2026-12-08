@@ -63,15 +63,16 @@ function exitCode(observation: Fields | undefined): number | undefined {
   return typeof code === 'number' && Number.isInteger(code) && code !== -1 ? code : undefined;
 }
 
+// The options of `git push` a digest still reads a push from; any other option, abbreviated or not, makes the push unproven.
+const SAFE_PUSH_OPTIONS = new Set(['-u', '--set-upstream', '--porcelain', '-f', '--force', '--force-with-lease', '--force-if-includes', '-q', '--quiet', '-v', '--verbose', '--no-verify', '--progress', '--no-progress']);
+
 function pushed(command: string, observation: Fields | undefined): string | undefined {
-  // A zero shell status is not proof of a ref update. Require Git's status report as well,
-  // and avoid attributing output from compound shell commands to Git.
-  const invocation = command.trim();
-  const args = /^(?:[A-Za-z_][\w]*=[^\s]+\s+)*git\s+(?:-c\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)\s+)*push(?:\s+|$)(.*)$/.exec(invocation)?.[1];
-  // Git accepts --dr and longer prefixes of --dry-run.
-  if (exitCode(observation) !== 0 || args === undefined || /[\r\n;&|<>`]/.test(invocation) ||
-    args.replace(/["']/g, '').split(/\s+/).some((arg) =>
-      (arg.startsWith('--dr') && '--dry-run'.startsWith(arg)) || /^-[^-]*n/.test(arg))) return;
+  // A zero shell status is not proof of a ref update. Require Git's status report as well, and attribute a push only to a plain
+  // `git push` whose argv is literal: no quoting, escapes, expansions or compound shell syntax, and only options that cannot turn the push
+  // into a dry run (Git accepts abbreviations, `-n` and clusters of short options, so options are allowed by list, not refused by pattern).
+  const words = command.trim().split(/\s+/);
+  if (exitCode(observation) !== 0 || words[0] !== 'git' || words[1] !== 'push' || !words.every((word) => /^[\w./:@=+,-]+$/.test(word)) ||
+    !words.slice(2).every((word) => !word.startsWith('-') || SAFE_PUSH_OPTIONS.has(word.split('=')[0]!))) return;
   let report = false;
   let update: string | undefined;
   for (const line of textParts(observation?.content).join('\n').split(/\r?\n/)) {
