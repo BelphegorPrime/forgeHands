@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions } from '../webhook/events.ts';
+import type { RiskDiff } from '../agent/risk-rules.ts';
 
 /** The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). */
 export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab';
@@ -181,6 +182,8 @@ export interface Forge {
   pullFiles(repository: string, number: number, limit: number, page?: number): Promise<ChangedFile[]>;
   /** The files that changed between two commits. */
   compare(repository: string, base: string, head: string): Promise<Compare>;
+  /** The risk-relevant diff of a pull request (head vs its merge base). Absent where the provider cannot prove completeness. */
+  riskDiff?(repository: string, number: number, head: string): Promise<RiskDiff>;
   /** Rebase the branch of a pull request onto its base. `conflict` when it does not apply cleanly. Other failures throw. */
   updateBranch(repository: string, number: number): Promise<UpdateBranchResult>;
   /** Merge; throws when the forge refuses (head moved, conflict, checks missing). */
