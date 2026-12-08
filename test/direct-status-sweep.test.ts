@@ -157,6 +157,28 @@ async function seedConflictSweepSetup() {
   return { jobs, dispatcher, forgejo, resetJobs, controlJobs, resetNumber: 26, controlNumber: 27 };
 }
 
+test('sweep fixture seeds two exhausted conflict histories', async () => {
+  const { dispatcher, resetNumber, controlNumber, resetJobs, controlJobs } = await seedConflictSweepSetup();
+  assert.equal(resetNumber, 26);
+  assert.equal(controlNumber, 27);
+
+  for (const [issueKey, jobs] of [
+    [dispatcher.issueKey(prEvent()), resetJobs],
+    [dispatcher.issueKey(event('pr:conflict', 27)), controlJobs],
+  ] as const) {
+    assert.equal(jobs.length, 2);
+    for (const [index, job] of jobs.entries()) {
+      assert.equal(job.key, `${issueKey}:pr:conflict:${index + 1}`);
+      assert.equal(job.status, 'done');
+      assert.equal(job.label, 'pr:conflict');
+      assert.equal(job.created, ctx.clock - 3);
+      assert.equal(job.started, ctx.clock - 2);
+      assert.equal(job.round_reset, undefined);
+      assert.equal(job.archived_view, undefined);
+    }
+  }
+});
+
 async function resetConflictSweepSetup() {
   const setup = await seedConflictSweepSetup();
   await setup.dispatcher.humanTookOver(prEvent([], { sender: { login: 'marcel' } }));
