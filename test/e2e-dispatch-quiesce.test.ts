@@ -8,6 +8,7 @@ import { loadConfig } from '../src/config.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import type { Fetch, JobStatus } from '../src/types.ts';
+import { createWorld } from './helpers/world.ts';
 
 const repo = 'owner/e2e';
 const endpoint = '/api/conversations/';
@@ -149,4 +150,112 @@ test('failed persistence restores selection and retry safely commits the same tr
   await f.dispatcher.quiesceE2eJobs(repo, [5], []);
   assert.equal((await f.reload()).jobs.get(active.id)?.status, 'deleted');
   assert.deepEqual(f.calls, ['GET ' + endpoint + 'repeat', 'GET ' + endpoint + 'repeat']);
+});
+
+// The restart cases: a ledger seeded and persisted by one store, loaded by a new one, and a dispatcher built only from the loaded store that
+// talks to the replay harness's shared OpenHands fake instead of a private responder.
+async function restarted(t: TestContext, seed: (add: ReturnType<typeof seeder>) => void) {
+  const dir = await mkdtemp(join(tmpdir(), 'forgehands-quiesce-restart-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'jobs.json');
+  const config = loadConfig({ FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery', OPENHANDS_API_URL: 'https://openhands.example',
+    OPENHANDS_API_KEY: 'k'.repeat(24), ALLOWED_REPOS: repo,
+    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }) });
+  if (config.mode !== 'direct') throw new Error('test requires direct mode');
+  const before = new JobStore(file, logger);
+  const rows = new Map<string, string>();
+  seed(seeder(before, rows));
+  await before.persist();
+  const jobs = new JobStore(file, logger);
+  await jobs.load();
+  const world = createWorld(0, () => Date.now()) as unknown as {
+    send: Fetch; openhands: string[]; writes: string[]; conversations: Record<string, string>; pauses: Record<string, { settle?: number; fail?: number }>;
+  };
+  const dispatcher = new Dispatcher(config, jobs, world.send, logger);
+  const reopen = async () => { const disk = new JobStore(file, logger); await disk.load(); return (name: string) => disk.jobs.get(rows.get(name)!)?.status; };
+  return { dispatcher, world, jobs, reopen };
+}
+function seeder(store: JobStore, rows: Map<string, string>) {
+  return (name: string, status: JobStatus, number = 5, repository = repo, pull?: number, id?: string) => {
+    const job = store.add({
+      status, created: Date.now(), key: repository + '#' + number + ':ai:ready', label: 'ai:ready', conversation_id: id,
+      event: { type: 'issues.labeled', source: 'forgejo', sender: { login: null },
+        repository: { full_name: repository, clone_url: null, html_url: null, default_branch: 'main' },
+        issue: { number, title: 'fixture', body: '', html_url: null, comments: 0, labels: [] },
+        ...(pull === undefined ? {} : { pull_request: { number: pull, head_ref: 'ai/issue-' + number, html_url: null } }) }
+    });
+    rows.set(name, job.id);
+    return job;
+  };
+}
+const openhands = (world: { openhands: string[] }) => world.openhands.map((call) => call.replace(/^(\w+) \/api\/conversations\//, '$1 '));
+
+test('after a restart the reloaded ledger is quiesced through the replay fake: scoped rows drop, a running owned job is paused until GET reads inactive', async (t) => {
+  const f = await restarted(t, (add) => {
+    add('queued', 'queued');
+    const waiting = add('waiting', 'waiting', 5, repo, undefined, 'conv-w');
+    waiting.waiting_for = [4]; waiting.waiting_for_run = true;
+    add('owned', 'running', 5, repo, 27, 'conv-w');
+    add('otherRepo', 'queued', 5, 'owner/other');
+    add('otherPull', 'queued', 5, repo, 28);
+    add('collidingRunning', 'running', 6, 'owner/other', undefined, 'conv-other');
+  });
+  f.world.conversations['conv-w'] = 'running';
+  f.world.conversations['conv-other'] = 'running';
+  f.world.pauses['conv-w'] = { settle: 2 };
+  await f.dispatcher.quiesceE2eJobs(repo, [5], [27]);
+  assert.deepEqual(openhands(f.world), ['GET conv-w', 'POST conv-w/pause', 'GET conv-w', 'GET conv-w', 'GET conv-w']);
+  assert.equal(f.world.conversations['conv-w'], 'paused');
+  assert.equal(f.world.conversations['conv-other'], 'running');
+  assert.deepEqual(f.world.writes, ['POST /api/conversations/conv-w/pause']);
+  const status = await f.reopen();
+  for (const name of ['queued', 'waiting', 'owned']) assert.equal(status(name), 'deleted', name);
+  assert.equal(status('otherRepo'), 'queued');
+  assert.equal(status('otherPull'), 'queued');
+  assert.equal(status('collidingRunning'), 'running');
+});
+
+test('after a restart an already finished conversation is cleaned up without a pause', async (t) => {
+  const f = await restarted(t, (add) => { add('done', 'running', 5, repo, undefined, 'conv-done'); add('kept', 'running', 6, repo, 30, 'conv-kept'); });
+  f.world.conversations['conv-done'] = 'finished';
+  f.world.conversations['conv-kept'] = 'running';
+  await f.dispatcher.quiesceE2eJobs(repo, [5], []);
+  assert.deepEqual(openhands(f.world), ['GET conv-done']);
+  assert.deepEqual(f.world.writes, []);
+  const status = await f.reopen();
+  assert.equal(status('done'), 'deleted');
+  assert.equal(status('kept'), 'running');
+});
+
+test('after a restart an empty OpenHands inventory answers 404 and cleanup succeeds without a pause', async (t) => {
+  const f = await restarted(t, (add) => { add('gone', 'running', 5, repo, undefined, 'conv-gone'); add('unstarted', 'queued'); add('other', 'queued', 5, 'owner/other'); });
+  assert.deepEqual(f.world.conversations, {});
+  await f.dispatcher.quiesceE2eJobs(repo, [5], []);
+  assert.deepEqual(openhands(f.world), ['GET conv-gone']);
+  assert.deepEqual(f.world.writes, []);
+  const status = await f.reopen();
+  assert.equal(status('gone'), 'deleted');
+  assert.equal(status('unstarted'), 'deleted');
+  assert.equal(status('other'), 'queued');
+});
+
+test('after a restart a pause error that leaves the conversation running rejects, never resumes and keeps the row active', async (t) => {
+  const f = await restarted(t, (add) => {
+    add('unstarted', 'queued');
+    add('stuck', 'running', 5, repo, undefined, 'conv-stuck');
+    add('later', 'running', 5, repo, undefined, 'conv-later');
+    add('other', 'running', 6, 'owner/other', undefined, 'conv-other');
+  });
+  for (const id of ['conv-stuck', 'conv-later', 'conv-other']) f.world.conversations[id] = 'running';
+  f.world.pauses['conv-stuck'] = { fail: 502 };
+  await assert.rejects(f.dispatcher.quiesceE2eJobs(repo, [5], []), /Could not pause E2E conversation \(HTTP 502\)/);
+  const calls = openhands(f.world);
+  assert.equal(calls.filter((call) => call.startsWith('POST')).length, 1);
+  assert.ok(calls.includes('POST conv-stuck/pause'));
+  assert.equal(calls.some((call) => /resume/.test(call)), false);
+  assert.equal(f.world.conversations['conv-stuck'], 'running');
+  const status = await f.reopen();
+  assert.equal(status('unstarted'), 'deleted');
+  assert.equal(status('stuck'), 'running');
+  assert.equal(status('other'), 'running');
 });
