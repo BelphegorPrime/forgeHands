@@ -940,6 +940,7 @@ components:
           hourly,
           concurrency,
           clone_breaker,
+          control,
           could_start,
           cycle,
           stuck,
@@ -952,6 +953,7 @@ components:
         hourly: { type: number }
         concurrency: { type: number }
         clone_breaker: { type: number }
+        control: { type: number }
         could_start: { type: number }
         cycle: { type: number }
         stuck: { type: number }
