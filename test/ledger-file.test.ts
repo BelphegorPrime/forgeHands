@@ -52,7 +52,10 @@ async function roundTrip(content) {
   return { store, saved: JSON.parse(await readFile(file, 'utf8')) };
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-ledger-file-')); });
+beforeEach(async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-ledger-file-'));
+});
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 test('a version 2 ledger without meta.control stays without control', async () => {
