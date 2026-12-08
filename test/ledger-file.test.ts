@@ -128,6 +128,61 @@ test('a ledger file without a version is read as version 2, as before versions w
   assert.equal(saved.version, 3);
 });
 
+test('a ledger without orphan_heads loads with an empty map', async () => {
+  const { store } = await roundTrip(fullLedger());
+  assert.deepEqual([...store.orphanHeads.entries()], []);
+});
+test('orphan_heads round trip: save head, reload, same value', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 2, jobs: [] }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  store.orphanHeads.set(repo.toLowerCase() + '#pr' + 4, 'abcdef0123456789abcdef0123456789abcdef01');
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.orphanHeads.get(repo.toLowerCase() + '#pr' + 4), 'abcdef0123456789abcdef0123456789abcdef01');
+});
+test('orphan_heads replacement keeps only the new head for a PR', async () => {
+  const file = join(dir, 'jobs.json');
+  const head4 = '0000000000000000000000000000000000000000';
+  const head4New = '1111111111111111111111111111111111111111';
+  await writeFile(file, JSON.stringify({ version: 2, jobs: [], orphan_heads: { [repo.toLowerCase() + '#pr' + 4]: head4 } }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  assert.equal(store.orphanHeads.get(repo.toLowerCase() + '#pr' + 4), head4);
+  store.orphanHeads.set(repo.toLowerCase() + '#pr' + 4, head4New);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.equal(reloaded.orphanHeads.get(repo.toLowerCase() + '#pr' + 4), head4New);
+  assert.deepEqual([...reloaded.orphanHeads.keys()], [repo.toLowerCase() + '#pr' + 4]);
+});
+test('orphan_heads covers different PRs independently', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 2, jobs: [], orphan_heads: { [repo.toLowerCase() + '#pr' + 4]: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  store.orphanHeads.set(repo.toLowerCase() + '#pr' + 7, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.equal(reloaded.orphanHeads.get(repo.toLowerCase() + '#pr' + 4), 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+  assert.equal(reloaded.orphanHeads.get(repo.toLowerCase() + '#pr' + 7), 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+});
+test('orphan_heads drops malformed stored values without dropping valid entries', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 2, jobs: [], orphan_heads: {
+    [repo.toLowerCase() + '#pr' + 4]: 'abcdef0123456789abcdef0123456789abcdef01',
+    [repo.toLowerCase() + '#pr' + 5]: 'not-a-sha',
+    [repo.toLowerCase() + '#pr' + 6]: 'ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ'
+  } }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  assert.equal(store.orphanHeads.get(repo.toLowerCase() + '#pr' + 4), 'abcdef0123456789abcdef0123456789abcdef01');
+  assert.equal(store.orphanHeads.has(repo.toLowerCase() + '#pr' + 5), false);
+  assert.equal(store.orphanHeads.has(repo.toLowerCase() + '#pr' + 6), false);
+});
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
   const text = JSON.stringify({ ...fullLedger(), version: 4 });

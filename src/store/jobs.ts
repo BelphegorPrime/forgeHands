@@ -28,6 +28,8 @@ export class JobStore {
   holds = new Map<string, Hold>();
   reviewRounds = new Map<string, ReviewRoundRecord>();
   reviewKey(repository: string, number: number): string { return repository.toLowerCase() + '#pr' + number; }
+  /** Latest head handled by the orphan PR sweep per pull request ("repo#pr<n>" -> lowercase head SHA). Kept, never pruned by age. */
+  orphanHeads = new Map<string, string>();
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
   /** Infrastructure CI retry records, keyed by "repository@sha" and kept 30 days. */
@@ -431,6 +433,7 @@ const COLLECTIONS: Collection[] = [
       && escalation.text.length <= REVIEW_ESCALATION_TEXT_LIMIT && typeof escalation.posted === 'boolean');
   }, { age: (v) => v.at }, true),
   mapOf<Hold>('holds', (s) => s.holds, (v) => isObject(v) && string(v.sha), 'kept'),
+  mapOf<string>('orphan_heads', (s) => s.orphanHeads, (v) => string(v) && /^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(v), 'kept', true),
   mapOf<StuckRecord>('stuck', (s) => s.stuck, (v) => isObject(v) && string(v.sha) && number(v.issue), 'kept'),
   mapOf<EpicGapRecord>('epic_gaps', (s) => s.epicGaps, (v) => isObject(v) && number(v.issue) && number(v.replans), 'kept'),
   mapOf<EpicSweepRecord>('epic_sweeps', (s) => s.epicSweeps, (v) => isObject(v) && number(v.issue) && number(v.last_closed) && Array.isArray(v.open), 'kept'),
