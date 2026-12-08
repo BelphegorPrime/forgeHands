@@ -16,6 +16,11 @@ export const INFRA_RETRY_LIMIT = INFRA_RETRY_DELAYS_MS.length;
 // Codes that say the model provider could not be reached, on top of the gateway codes of UNAVAILABLE_CODES.
 const PROVIDER_CODES = new Set(['LLMServiceUnavailableError', 'LLMConnectionError', 'APIConnectionError', 'InternalServerError', 'ServiceUnavailableError']);
 
+// A provider outage is not a defect of the ticket: once the three retries are used, a provider failure is tried again every two hours, for
+// up to seven days from its first failure, and only then reaches a human. Clone and CI failures keep the three retries.
+export const PROVIDER_RETRY_INTERVAL_MS = 120 * 60_000;
+export const PROVIDER_RETRY_WINDOW_MS = 7 * 24 * 3600_000;
+
 /** Delay before the next infrastructure retry, or null once the retries are used up. */
 export function infraBackoff(retries: number): number | null {
   return Number.isInteger(retries) && retries >= 0 && retries < INFRA_RETRY_LIMIT ? INFRA_RETRY_DELAYS_MS[retries] : null;
@@ -55,9 +60,12 @@ export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now:
   failures[kind] = (failures[kind] ?? 0) + 1;
   job.infra_kind = kind;
   countInfraFailure(kind);
-  const delay = infraBackoff(retries);
+  job.infra_since ??= now;
+  let delay = infraBackoff(retries);
+  if (delay === null && kind === 'provider' && now - job.infra_since < PROVIDER_RETRY_WINDOW_MS) delay = PROVIDER_RETRY_INTERVAL_MS;
   if (delay === null) return false;
-  Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined,
+  // The next try starts on the job's own route again, so that it can fall back once more when that provider is still down.
+  Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined, fell_back: undefined,
     result: undefined, next_try: now + delay, retry_at: now + delay });
   return true;
 }

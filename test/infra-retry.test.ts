@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_RETRY_DELAYS_MS, retryInfra } from '../src/agent/infra-failure.ts';
+import { INFRA_RETRY_DELAYS_MS, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS, retryInfra } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
 import { buildQuota, ctx, event, reviewJob } from './helpers/direct.ts';
 
@@ -66,7 +66,7 @@ for (const state of ['error', 'finished']) {
   });
 }
 
-test('fourth infrastructure failure hands over once', async () => {
+test('a provider failure after the three retries is retried every two hours and hands over once its seven days are over', async () => {
   const { dispatcher, job } = await replay();
   const reasons = [];
   dispatcher.markForHuman = async (_event, _text, reason) => { reasons.push(reason); };
@@ -80,10 +80,19 @@ test('fourth infrastructure failure hands over once', async () => {
     ctx.states[job.conversation_id] = 'error';
   }
   await dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.next_try, ctx.clock + PROVIDER_RETRY_INTERVAL_MS);
+  assert.deepEqual(reasons, []);
+  ctx.clock = job.next_try;
+  await dispatcher.tick();
+  assert.equal(job.status, 'running');
+  ctx.states[job.conversation_id] = 'error';
+  job.infra_since = ctx.clock - PROVIDER_RETRY_WINDOW_MS;
+  await dispatcher.tick();
   await dispatcher.tick();
   assert.equal(job.status, 'failed');
   assert.equal(job.result, 'error');
-  assert.equal(job.infra_retry, 4);
+  assert.equal(job.infra_retry, 5);
   assert.deepEqual(reasons, ['infrastructure']);
 });
 

@@ -10,7 +10,7 @@ import type { Dispatcher } from './dispatch.ts';
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
 export const PROVIDER_FALLBACK_HOLD_MS = 15 * 60000;
-// At most this many such moves per job (two hours of holds); then the ordinary infrastructure retries apply.
+// At most this many such moves per job; then the infrastructure retries apply (each of which starts on the own route and may fall back again).
 export const PROVIDER_FALLBACK_LIMIT = 8;
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
@@ -150,7 +150,7 @@ export class RunWatcher {
         } else {
           Object.assign(job, { status: 'failed', result: 'error', finished: now });
           await this.host.jobs.persist(now);
-          if (job.infra_retry === INFRA_RETRY_LIMIT + 1) {
+          if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
             const message = kind === 'epic_done'
               ? 'ForgeHands: the epic could not be checked because of an infrastructure failure and the retries are used up; criteria below are not assessed.'
               : kind === 'ci_success' || kind === 'sensitive_review'
