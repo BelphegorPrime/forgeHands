@@ -6,6 +6,7 @@ import type { ForgeKind } from './types/forge.ts';
 import { parseNotify } from './notify/config.ts';
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
+import { parseRiskPolicy } from './agent/risk-config.ts';
 import type { Config, DirectConfig, E2eConfig, Json, Logger, MergeRule, ReleaseFieldContext, ReleaseRepoSettings, Route, RouteKind } from './types.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -105,8 +106,10 @@ function parseMergePolicy(text: string | undefined): Map<string, MergeRule> {
       throw new Error('MERGE_POLICY: reasons of ' + name + ' must map patterns of its deny list to a text');
     }
     const twoKeys = parseTwoKeys(name, rule?.two_keys, deny);
-    policy.set(name.toLowerCase(), { deny: deny.map(globToRegExp), patterns: [...deny], reasons: deny.map((pattern: string) => (reasons as Record<string, string>)[pattern]?.trim() || null),
-      twoKeys: twoKeys.map(globToRegExp), twoKeyPatterns: twoKeys });
+    const legacyReasons = deny.map((pattern: string) => (reasons as Record<string, string>)[pattern]?.trim() || null);
+    const risk = parseRiskPolicy(name, rule?.risk, { deny: [...deny], reasons: legacyReasons, twoKeys });
+    policy.set(name.toLowerCase(), { deny: deny.map(globToRegExp), patterns: [...deny], reasons: legacyReasons,
+      twoKeys: twoKeys.map(globToRegExp), twoKeyPatterns: twoKeys, ...(risk === undefined ? {} : { risk }) });
   }
   return policy;
 }
