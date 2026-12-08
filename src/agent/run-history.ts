@@ -120,8 +120,9 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
       if (message?.role !== 'assistant') continue;
       const body = textParts(message.content).join('\n');
       if (!body.trim()) continue;
-      finalMessage = body;
-      for (const line of body.split(/\r?\n/)) {
+      // A configured secret can cross the boundary of a verdict line.
+      finalMessage = clean(body);
+      for (const line of finalMessage.split(/\r?\n/)) {
         if (/^## (?:Verdict|Security review):/.test(line)) verdict = line;
       }
     } else if (event.kind === 'ConversationErrorEvent') {
@@ -149,8 +150,8 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
 
   let digest = header;
   const section = (title: string, body: string): void => { digest += `\n\n## ${title}\n\n${block(body)}`; };
-  if (finalMessage) digest += '\n\n## Final message\n\n' + clip(block(clip(clean(finalMessage), 2_048)), 3_072);
-  if (verdict) section('Review', short(verdict));
+  if (finalMessage) digest += '\n\n## Final message\n\n' + clip(block(clip(finalMessage, 2_048)), 3_072);
+  if (verdict) section('Review', clip(singleLine(verdict), 256));
   if (lastError) section('Last error', `${short(lastError.code)}: ${clip(singleLine(clean(lastError.detail)), 512)}`);
   if (push) section('Push', short(push));
   const edits = [...paths].filter(Boolean).join('\n');

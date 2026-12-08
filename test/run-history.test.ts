@@ -122,3 +122,12 @@ test('empty or malformed events yield only the metadata header', () => {
     { kind: 'ActionEvent', action: { kind: 'TerminalAction', command: {} } }, { kind: 'ConversationErrorEvent', detail: 42 },
     { kind: 'UnknownAction', command: 'not a command' }]), header);
 });
+
+test('redacts multiline secrets before extracting the latest source verdict', () => {
+  const secret = 'alpha-123\nomega-456';
+  const digest = buildDigest(run, [message(`## Verdict: old\ncontext ${secret}\n## Verdict: ${secret}\nfollow-up`),
+    message(`final summary: ${secret}`)], [secret]);
+  assert.doesNotMatch(digest, /alpha-123|omega-456/);
+  assert.match(digest, /\n## Final message\n\n    final summary: \[redacted\]/);
+  assert.match(digest, /\n## Review\n\n    ## Verdict: \[redacted\](?:\n|$)/);
+});
