@@ -740,6 +740,16 @@ Within a repository the startable jobs are ordered by five keys, in this order. 
 
 Between repositories the starts are shared by `REPO_WEIGHTS` (default weight 1; a higher weight means more of them): weights 2, 1 and 5 give 2 of 8, 1 of 8 and 5 of 8 of the starts while all three have work. The repository with the fewest starts per unit of weight among the last 50 started runs goes first; one with nothing that can start gives its share to the others. `MAX_CONCURRENT`, `MAX_CONCURRENT_PER_TIER` and `MAX_RUNS_PER_HOUR` stay global.
 
+### Infrastructure failures
+
+Some failures say nothing about the ticket or the code: the environment failed, and the same work may succeed a little later. ForgeHands treats three kinds this way. A `provider` failure is a model provider error, such as `LLMServiceUnavailableError`. A `clone` failure is a confirmed clone failure of one of the classes the clone breaker counts (see [The clone breaker](#the-clone-breaker)): the run could not get its checkout. A `ci` failure is a CI job that failed on a timeout or a runner error named in the description of the failed check, not on the code.
+
+These failures cost no follow-up round, no review retry, no escalation step and no error retry. The job is queued again for a later try instead, and a CI failure reruns the failed run instead of starting a fix round. Provider and clone failures wait 10, 30 and then 80 minutes before the next try: three retries over about two hours. A provider failure is then tried again every two hours for up to seven days from its first failure; clone and CI failures keep their three retries. A CI rerun happens when the failed check is seen again, up to three times for the same commit, rather than after those waits.
+
+When the retries are used up, a human is called once, with the hand-over reason `infrastructure`. There is no new environment variable for these bounds: they are constants in the code.
+
+A review, a security review or an epic review that cannot run because there is no checkout is "not checkable". The epic stays as it is, no gap record is written, nothing is marked "not met", and no approval is withdrawn. The review runs again later, once its infrastructure retry comes due.
+
 ### Humans and failures
 
 **Mail only when a human is needed.** With `HUMAN_LOGIN=<login>` the comments that hand something to a human start with `@<login>`: a pull request approved and green on a protected path, a conflict, a failed merge, a pull request marked `BLOCKED_LABEL`, a failed run, and an epic that its review found open after the planner had its try (see [Epics that stay open after their review](#epics-that-stay-open-after-their-review)). Nothing else mentions him (not a merge, not a round, not a rejection the worker fixes). Forges mail a mentioned user whose setting is "only on mention", but not the **actor** of an action, so the agents and ForgeHands must act as a forge user of their own.
