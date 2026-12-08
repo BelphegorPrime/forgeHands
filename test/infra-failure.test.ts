@@ -71,3 +71,22 @@ test('a real store round trip keeps the infrastructure fields of a job', async (
   assert.equal(stored.infra_kind, 'provider');
   assert.deepEqual(stored.infra_failures, { provider: 2, ci: 1 });
 });
+
+test('a provider failure is retried every two hours for seven days, clone and CI failures only three times', async () => {
+  const { retryInfra, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS } = await import('../src/agent/infra-failure.ts');
+  const start = 1_700_000_000_000;
+  const provider: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, fell_back: 'ai:ready-free', infra_since: start };
+  assert.equal(await retryInfra(null, provider, 'provider', start + 3600_000), true);
+  assert.equal(provider.next_try, start + 3600_000 + PROVIDER_RETRY_INTERVAL_MS);
+  assert.equal(provider.status, 'queued');
+  assert.equal(provider.fell_back, undefined, 'the next try starts on the own route and can fall back again');
+  const late: any = { status: 'running', infra_retry: 20, infra_since: start };
+  assert.equal(await retryInfra(null, late, 'provider', start + PROVIDER_RETRY_WINDOW_MS), false);
+  for (const kind of ['clone', 'ci'] as const) {
+    const job: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start };
+    assert.equal(await retryInfra(null, job, kind, start + MINUTE), false, kind);
+  }
+  const first: any = { status: 'running' };
+  await retryInfra(null, first, 'provider', start);
+  assert.equal(first.infra_since, start);
+});
