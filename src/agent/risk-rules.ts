@@ -22,7 +22,7 @@ export type RiskRule = {
   min_changed_files?: number;
   gates?: RiskRuleGates;
 };
-export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[] };
+export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[]; trustedCheckPublishers?: string[] };
 export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
 export type RiskDiff =
   | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }

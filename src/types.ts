@@ -3,6 +3,7 @@ export type Json = any;
 
 import type { ForgeKind } from './types/forge.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
+import type { RiskPolicy } from './agent/risk-rules.ts';
 
 export type Fetch = typeof fetch;
 
@@ -42,6 +43,8 @@ export interface MergeRule {
   /** Deny paths that may merge with an independent security review instead of a human (`two_keys`); empty by default. */
   twoKeys: RegExp[];
   twoKeyPatterns: string[];
+  /** Optional `risk` policy of this entry (see agent/risk-config.ts); absent on legacy entries. */
+  risk?: RiskPolicy;
 }
 
 export type NotifyLanguage = 'en' | 'de';
