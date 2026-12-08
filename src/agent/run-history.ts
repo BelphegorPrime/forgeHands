@@ -68,8 +68,10 @@ function pushed(command: string, observation: Fields | undefined): string | unde
   // and avoid attributing output from compound shell commands to Git.
   const invocation = command.trim();
   const args = /^(?:[A-Za-z_][\w]*=[^\s]+\s+)*git\s+(?:-c\s+(?:"[^"\r\n]*"|'[^'\r\n]*'|\S+)\s+)*push(?:\s+|$)(.*)$/.exec(invocation)?.[1];
+  // Git accepts --dr and longer prefixes of --dry-run.
   if (exitCode(observation) !== 0 || args === undefined || /[\r\n;&|<>`]/.test(invocation) ||
-    args.replace(/["']/g, '').split(/\s+/).some((arg) => arg === '--dry-run' || /^-[^-]*n/.test(arg))) return;
+    args.replace(/["']/g, '').split(/\s+/).some((arg) =>
+      (arg.startsWith('--dr') && '--dry-run'.startsWith(arg)) || /^-[^-]*n/.test(arg))) return;
   let report = false;
   let update: string | undefined;
   for (const line of textParts(observation?.content).join('\n').split(/\r?\n/)) {

@@ -71,14 +71,20 @@ test('ignores dry-run and unrelated evidence but reads a real porcelain push upd
   const digest = buildDigest(run, [
     command('actual', 'git push --porcelain origin HEAD:ai/actual'),
     observation('actual', 0, report('ai/actual')),
-    command('dry', 'git push --dry-run origin HEAD:ai/dry'),
-    observation('dry', 0, report('ai/dry')),
     command('mismatch', 'git push origin HEAD'),
     { ...observation('different', 0, report('ai/unrelated')), tool_call_id: 'call-mismatch' },
   ]);
   const push = digest.split('## Push\n')[1]?.split('## Commands')[0];
   assert.match(push ?? '', /ai\/actual/);
-  assert.doesNotMatch(push ?? '', /ai\/(?:dry|unrelated)/);
+  assert.doesNotMatch(push ?? '', /ai\/unrelated/);
+
+  for (const option of ['--dry-ru', '--dry-run', '--dry-r', '--dry-', '--dry', '--dr', '-n']) {
+    const dryRun = buildDigest(run, [
+      command('dry', `git push ${option} --porcelain origin HEAD:refs/heads/review-demo`),
+      observation('dry', 0, report('review-demo')),
+    ]);
+    assert.doesNotMatch(dryRun, /^## Push$/m, option);
+  }
 });
 
 test('retains only the last 30 commands and caps each at 200 Unicode characters', () => {
