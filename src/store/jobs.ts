@@ -402,7 +402,7 @@ const ATTEMPTS: Collection = {
       if (kept.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId)) return;
       kept.push(record);
     });
-    store.attempts = kept;
+    store.attempts = retainedAttempts(kept, Date.now());
   },
   prune: (store, now) => { store.attempts = retainedAttempts(store.attempts, now); },
   save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean)

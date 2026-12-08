@@ -240,6 +240,23 @@ test('attempt count pruning keeps the later record when start times tie', async 
   assert.deepEqual(saved.attempts, records.slice(1));
 });
 
+test('attempt age retention applies on load of a raw v3 file', async () => {
+  const file = join(dir, 'jobs.json');
+  const attempts = [
+    attempt({ conversationId: 'expired-finished', startedAt: NOW - DAY, finishedAt: NOW - 30 * DAY - 1 }),
+    attempt({ conversationId: 'expired-unfinished', startedAt: NOW - 30 * DAY - 1, finishedAt: null }),
+    attempt({ conversationId: 'recent-finish-old-start', startedAt: NOW - 60 * DAY, finishedAt: NOW - DAY }),
+    attempt({ conversationId: 'recent-unfinished', startedAt: NOW - DAY, finishedAt: null }),
+    attempt({ conversationId: 'boundary-finished', startedAt: NOW - 40 * DAY, finishedAt: NOW - 30 * DAY }),
+    attempt({ conversationId: 'boundary-unfinished', startedAt: NOW - 30 * DAY, finishedAt: null }),
+    attempt({ jobKey: 'k', conversationId: 'dup', startedAt: NOW - 40 * DAY, finishedAt: NOW - 31 * DAY }),
+    attempt({ jobKey: 'k', conversationId: 'dup', startedAt: NOW - DAY, finishedAt: null })
+  ];
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [], attempts }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  assert.deepEqual(store.attempts.map(r => r.conversationId), ['recent-finish-old-start', 'recent-unfinished', 'boundary-finished', 'boundary-unfinished']);
+});
 test('recordAttempt keeps each conversation and refuses duplicate or invalid starts', async () => {
   const file = join(dir, 'jobs.json');
   const lines = [];
