@@ -12,6 +12,7 @@ import type { Job, Json } from '../types.ts';
 import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
+import { controlBlocks } from './control.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
@@ -119,10 +120,11 @@ export class Scheduler {
     return this.holdOf(job, now) === null;
   }
 
-  // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: the clone breaker (no start while it
+  // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: a `pause` or `drain` control hold that matches the job, the clone breaker (no start while it
   // is open, and only the one half-open trial when its hold has passed), low disk space (DISK_MIN_FREE_GB, running jobs are not touched), the
   // global concurrency, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
-  holdOf(job: Job, now: number): { reason: 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly'; tier?: string } | null {
+  holdOf(job: Job, now: number): { reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly'; tier?: string } | null {
+    if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
     if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
