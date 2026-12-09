@@ -102,3 +102,70 @@ test('(h) the result is sorted by key and the store facts are left unchanged', (
   assert.deepEqual(store.merges, mergesBefore);
   assert.deepEqual(store.reverts, revertsBefore);
 });
+test('(b) a merged revert record for the latest merge makes verifiedCompletions 0 and reverted true', () => {
+  store.recordAttempt(attempt({ conversationId: 'c1' }));
+  store.recordAttempt(attempt({ conversationId: 'c2' }));
+  store.merges.push(merge());
+  const before = attemptOutcomes(store, NOW);
+  assert.equal(before[0].verifiedCompletions, 1);
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW });
+  const after = attemptOutcomes(store, NOW);
+  assert.equal(after.length, 1);
+  assert.deepEqual(after[0].pullRequests, [50]);
+  assert.deepEqual(after[0].attemptIds, [repo + '#5:ai:ready|c1', repo + '#5:ai:ready|c2']);
+  assert.equal(after[0].verifiedCompletions, 0);
+  assert.equal(after[0].reverted, true);
+  assert.equal(after[0].reopened, null);
+});
+test('(i) a revert record with state started leaves reverted null and verifiedCompletions 1', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'started', at: NOW });
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reverted, null);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+});
+test('(j) a merge record with reverted_by set makes reverted true and verifiedCompletions 0', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge({ reverted_by: 51 }));
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes[0].reverted, true);
+  assert.equal(outcomes[0].verifiedCompletions, 0);
+});
+test('(k) a revert followed by a later merge keeps reverted for the latest merge only', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW });
+  store.merges.push(merge({ number: 60, merged_at: NOW + 1000 }));
+  let outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.deepEqual(outcomes[0].pullRequests, [50, 60]);
+  assert.equal(outcomes[0].reverted, null);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+  store.reverts.push({ repository: repo, number: 60, issue: 5, sha: 'def', state: 'merged', revert: 61, at: NOW + 2000 });
+  outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reverted, true);
+  assert.equal(outcomes[0].verifiedCompletions, 0);
+});
+test('(l) a revert record with reopened true makes reopened true', () => {
+  store.recordAttempt(attempt());
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'handled', reopened: true, at: NOW });
+  let outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes[0].reopened, true);
+  store.reverts.length = 0;
+  outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes[0].reopened, null);
+});
+test('(m) a replayed revert record changes nothing versus one record', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  const record = { repository: repo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW };
+  store.reverts.push(record, record);
+  const duplicated = attemptOutcomes(store, NOW);
+  store.reverts.length = 0;
+  store.reverts.push(record);
+  const single = attemptOutcomes(store, NOW);
+  assert.deepEqual(single, duplicated);
+});
