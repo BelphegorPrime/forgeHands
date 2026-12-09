@@ -225,3 +225,16 @@ for (const [name, set] of Object.entries(listLocations)) {
   });
 }
 
+for (const [name, set] of Object.entries(listLocations)) {
+  test(`${name}: 101-char name returns null`, () => {
+    const input = structuredClone(valid);
+    set(input, ['a'.repeat(101)]);
+    assert.equal(sanitizeRiskRecord(input), null);
+  });
+  test(`${name}: 100-char name accepted`, () => {
+    const input = structuredClone(valid);
+    set(input, ['a'.repeat(100)]);
+    assert.notEqual(sanitizeRiskRecord(input), null);
+  });
+}
+
