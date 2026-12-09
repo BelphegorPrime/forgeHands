@@ -101,3 +101,15 @@ If the interface itself has to change (GitLab needed a `Subject` because it numb
 ## Reporting what is not forge-neutral
 
 Some comments, error messages and metric names still say "Forgejo" where they mean the configured forge (for example `forgehands_forgejo_api_errors_total` and `FORGEJO_WEBHOOK_SECRET must be at least 16 characters`). Renaming a metric or a variable is a breaking change: open an issue before you do.
+
+
+## Lint and formatting
+
+Use `npm run lint` for the same checks as Forgejo CI. Biome is a development
+dependency. The initial rule set catches common code errors without reformatting
+existing files; two legacy test files temporarily opt out of the duplicate-key
+rule. TypeScript's typecheck still runs separately.
+
+Use `npm run format -- <file>` to format an explicitly selected file and
+`npm run format:check -- <file>` to check without writing. Do not mix a tree-wide
+format with a behavior change. Formatting is not a CI gate yet.
