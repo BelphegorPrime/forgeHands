@@ -127,3 +127,70 @@ test('normalizeListedFiles returns null for non-array input', () => {
 test('normalizeListedFiles empty array returns empty array', () => {
   assert.deepEqual(normalizeListedFiles([]), []);
 });
+
+test('both normalize functions return null for duplicate filename', () => {
+  const dup = [
+    { filename: 'a.ts', status: 'added' },
+    { filename: 'a.ts', status: 'modified' },
+  ];
+  assert.equal(normalizeCompareFiles(dup), null);
+  assert.equal(normalizeListedFiles(dup), null);
+});
+
+test('both normalize functions return null when a previous_filename equals another entry filename', () => {
+  const rename = [
+    { filename: 'b.ts', status: 'renamed', previous_filename: 'a.ts' },
+    { filename: 'a.ts', status: 'added' },
+  ];
+  assert.equal(normalizeCompareFiles(rename), null);
+  assert.equal(normalizeListedFiles(rename), null);
+});
+
+test('both normalize functions return null for two renames with the same previous_filename', () => {
+  const dup = [
+    { filename: 'b.ts', status: 'renamed', previous_filename: 'a.ts' },
+    { filename: 'c.ts', status: 'renamed', previous_filename: 'a.ts' },
+  ];
+  assert.equal(normalizeCompareFiles(dup), null);
+  assert.equal(normalizeListedFiles(dup), null);
+});
+
+test('output is sorted by path regardless of input order', () => {
+  const a = [
+    { filename: 'b.ts', status: 'added' },
+    { filename: 'a.ts', status: 'added' },
+  ];
+  assert.deepEqual(normalizeCompareFiles(a), [
+    { path: 'a.ts', kind: 'added' },
+    { path: 'b.ts', kind: 'added' },
+  ]);
+  assert.deepEqual(normalizeListedFiles(a), [
+    { path: 'a.ts', kind: 'added' },
+    { path: 'b.ts', kind: 'added' },
+  ]);
+});
+
+test('output is sorted by path across mixed entries regardless of input order', () => {
+  const input = [
+    { filename: 'c.ts', status: 'renamed', previous_filename: 'a.ts' },
+    { filename: 'b.ts', status: 'modified' },
+    { filename: 'a.ts', status: 'added' },
+  ];
+  // 'a.ts' is the rename's previous_filename, so this is rejected; use a non-colliding rename instead
+  const input2 = [
+    { filename: 'c.ts', status: 'renamed', previous_filename: 'd.ts' },
+    { filename: 'b.ts', status: 'modified' },
+    { filename: 'a.ts', status: 'added' },
+  ];
+  assert.equal(normalizeCompareFiles(input), null);
+  assert.deepEqual(normalizeCompareFiles(input2), [
+    { path: 'a.ts', kind: 'added' },
+    { path: 'b.ts', kind: 'modified' },
+    { path: 'c.ts', previousPath: 'd.ts', kind: 'renamed' },
+  ]);
+  assert.deepEqual(normalizeListedFiles(input2), [
+    { path: 'a.ts', kind: 'added' },
+    { path: 'b.ts', kind: 'modified' },
+    { path: 'c.ts', previousPath: 'd.ts', kind: 'renamed' },
+  ]);
+});

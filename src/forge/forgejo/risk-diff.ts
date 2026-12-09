@@ -20,6 +20,18 @@ function isSafePath(value: unknown): value is string {
   return true;
 }
 
+// Exported so the next task can reuse the same order. Missing previousPath
+// sorts as empty string; code-unit comparison, not localeCompare.
+export function compareChanges(a: RiskChange, b: RiskChange): number {
+  if (a.path < b.path) return -1;
+  if (a.path > b.path) return 1;
+  const aPrev = a.previousPath ?? '';
+  const bPrev = b.previousPath ?? '';
+  if (aPrev < bPrev) return -1;
+  if (aPrev > bPrev) return 1;
+  return 0;
+}
+
 function normalize(
   files: unknown,
   statuses: Record<string, RiskChangeKind>,
@@ -44,7 +56,20 @@ function normalize(
     }
     result.push({ path: filename, kind });
   }
-  return result;
+  const paths = new Set<string>();
+  const prevPaths = new Set<string>();
+  for (const change of result) {
+    if (paths.has(change.path)) return null;
+    paths.add(change.path);
+    if (change.previousPath !== undefined) {
+      if (prevPaths.has(change.previousPath)) return null;
+      prevPaths.add(change.previousPath);
+    }
+  }
+  for (const change of result) {
+    if (change.previousPath !== undefined && paths.has(change.previousPath)) return null;
+  }
+  return result.sort(compareChanges);
 }
 
 // The pull-files list API sends `changed` where the compare API sends `modified`,
