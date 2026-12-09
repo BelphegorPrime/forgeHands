@@ -52,6 +52,13 @@ export function countInfraFailure(kind: string): void {
   metrics.inc('forgehands_infra_failures_total', { kind: known(kind, INFRA_KINDS) });
 }
 
+/** Shorten an existing scheduled provider retry window in place, never extend it or remove it. */
+export function clipProviderRetryWait(job: Job, now: number): void {
+  const wait = job.provider_retry_wait;
+  if (wait === undefined) return;
+  wait.until = Math.max(wait.from, Math.min(wait.until, now));
+}
+
 export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now: number): Promise<boolean> {
   const retries = (job.infra_retry ?? 0) + (job.clone_retries ?? 0);
   job.infra_retry = retries + 1;
