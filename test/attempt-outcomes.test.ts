@@ -169,3 +169,19 @@ test('(m) a replayed revert record changes nothing versus one record', () => {
   const single = attemptOutcomes(store, NOW);
   assert.deepEqual(single, duplicated);
 });
+test('(n) later attempt reviewVerdict wins for an outcome', () => {
+  store.recordAttempt(attempt({ conversationId: 'c1', issue: 5, pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: 'changes_requested' }));
+  store.recordAttempt(attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: 'approved' }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, 'approved');
+});
+test('(o) earlier attempt reviewVerdict used when later one is null', () => {
+  store.recordAttempt(attempt({ conversationId: 'c1', issue: 5, pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: 'changes_requested' }));
+  store.recordAttempt(attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: null }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, 'changes_requested');
+});
