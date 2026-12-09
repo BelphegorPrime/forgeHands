@@ -64,6 +64,7 @@ export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now:
   let delay = infraBackoff(retries);
   if (delay === null && kind === 'provider' && now - job.infra_since < PROVIDER_RETRY_WINDOW_MS) delay = PROVIDER_RETRY_INTERVAL_MS;
   if (delay === null) return false;
+  if (kind === 'provider') job.provider_retry_wait = { from: now, until: now + delay };
   // The next try starts on the job's own route again, so that it can fall back once more when that provider is still down.
   Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined, fell_back: undefined,
     result: undefined, next_try: now + delay, retry_at: now + delay });
