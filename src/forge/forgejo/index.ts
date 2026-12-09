@@ -218,6 +218,13 @@ export class ForgejoForge implements Forge {
   }
 
   listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]> { return this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + limit + (page === undefined ? '' : '&page=' + page)); }
+  async listIssueCommentPage(repository: string, number: number, limit: number, page: number): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0) throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
+    const size = Math.min(limit, 50);
+    const result = await this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + size + '&page=' + page);
+    if (!Array.isArray(result)) throw new Error('GET /issues/' + number + '/comments did not answer with a list');
+    return { comments: result, hasMore: result.length >= size };
+  }
   async addComment(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'POST', '/issues/' + number + '/comments', { body }); }
   async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
     const known = await this.call(repository, 'GET', '/labels?limit=100');

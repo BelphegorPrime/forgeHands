@@ -249,6 +249,8 @@ export interface Forge {
 
   // Comments and labels (issues and pull requests alike)
   listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]>;
+  /** One page (1-based) of issue `number`'s comments; `hasMore` is true when the raw page was full. */
+  listIssueCommentPage?(repository: string, number: number, limit: number, page: number): Promise<{ comments: Comment[]; hasMore: boolean }>;
   addComment(repository: string, number: number, body: string, on?: Subject): Promise<void>;
   /** The label of the repository with this name, created with this colour when it does not exist. */
   findOrCreateLabel(repository: string, name: string, color: string): Promise<Label>;

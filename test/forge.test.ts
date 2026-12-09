@@ -277,3 +277,59 @@ test('gitea inherits', async () => {
   assert.deepEqual(gitea, await depForge('forgejo', answer).dependencies('marcel/a', 1));
   assert.equal(gitea[0].dependencyRepository, 'marcel/other');
 });
+
+test('Forgejo listIssueCommentPage paginates issue comments', async () => {
+  const sent = [];
+  const forge = createForge({ forge: 'forgejo' }, async (_repository, _method, path) => {
+    sent.push(path);
+    if (path === '/issues/7/comments?limit=2&page=1') return [{ id: 1, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z', body: 'first' }, { id: 2, user: { login: 'bob' }, created_at: '2026-01-02T00:00:00Z', body: 'second' }];
+    if (path === '/issues/7/comments?limit=2&page=2') return [{ id: 3, user: { login: 'carol' }, created_at: '2026-01-03T00:00:00Z', body: 'third' }];
+    return [];
+  });
+  const page1 = await forge.listIssueCommentPage(repo, 7, 2, 1);
+  assert.deepEqual(page1.comments, [{ id: 1, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z', body: 'first' }, { id: 2, user: { login: 'bob' }, created_at: '2026-01-02T00:00:00Z', body: 'second' }]);
+  assert.equal(page1.hasMore, true);
+  const page2 = await forge.listIssueCommentPage(repo, 7, 2, 2);
+  assert.deepEqual(page2.comments, [{ id: 3, user: { login: 'carol' }, created_at: '2026-01-03T00:00:00Z', body: 'third' }]);
+  assert.equal(page2.hasMore, false);
+  assert.deepEqual(sent, ['/issues/7/comments?limit=2&page=1', '/issues/7/comments?limit=2&page=2']);
+});
+
+test('Forgejo listIssueCommentPage caps limit at 50', async () => {
+  const sent = [];
+  const forge = createForge({ forge: 'forgejo' }, async (_repository, _method, path) => { sent.push(path); return []; });
+  await forge.listIssueCommentPage(repo, 7, 500, 1);
+  assert.deepEqual(sent, ['/issues/7/comments?limit=50&page=1']);
+});
+
+test('Forgejo listIssueCommentPage rejects non-array answers', async () => {
+  for (const answer of [{}, null]) {
+    const forge = createForge({ forge: 'forgejo' }, async () => answer);
+    await assert.rejects(forge.listIssueCommentPage(repo, 7, 2, 1), /did not answer with a list/);
+  }
+});
+
+test('Forgejo listIssueCommentPage rejects invalid limit and page', async () => {
+  const forge = createForge({ forge: 'forgejo' }, async () => []);
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, 0, 1), /limit and page must be positive safe integers/);
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, -1, 1), /limit and page must be positive safe integers/);
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, 1.5, 1), /limit and page must be positive safe integers/);
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, 2, 0), /limit and page must be positive safe integers/);
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, 2, -1), /limit and page must be positive safe integers/);
+});
+
+test('Forgejo listIssueCommentPage rejects transport errors', async () => {
+  const forge = createForge({ forge: 'forgejo' }, async () => { throw new Error('GET /issues/7/comments?limit=2&page=1 -> HTTP 500'); });
+  await assert.rejects(forge.listIssueCommentPage(repo, 7, 2, 1), /HTTP 500/);
+});
+
+test('gitea inherits listIssueCommentPage', async () => {
+  const answer = [{ id: 1, user: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z', body: 'first' }, { id: 2, user: { login: 'bob' }, created_at: '2026-01-02T00:00:00Z', body: 'second' }];
+  const gitea = createForge({ forge: 'gitea' }, async (_repository, _method, path) => path === '/issues/7/comments?limit=2&page=1' ? answer : []);
+  const forgejo = createForge({ forge: 'forgejo' }, async (_repository, _method, path) => path === '/issues/7/comments?limit=2&page=1' ? answer : []);
+  const giteaResult = await gitea.listIssueCommentPage(repo, 7, 2, 1);
+  const forgejoResult = await forgejo.listIssueCommentPage(repo, 7, 2, 1);
+  assert.deepEqual(giteaResult, forgejoResult);
+  assert.equal(giteaResult.hasMore, true);
+  assert.equal(giteaResult.comments.length, 2);
+});
