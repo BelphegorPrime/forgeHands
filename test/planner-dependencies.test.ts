@@ -129,3 +129,12 @@ const noRestart = (labels) => async () => {
 };
 test('stall watchdog does not restart a planner with an open dependency', noRestart([{ name: 'ai:plan' }]));
 test('stall watchdog does not restart a planner whose issue lost the planner label while a dependency is open', noRestart([]));
+
+test('stall watchdog retry of a planner that is not an epic label waits for the open dependency', async () => {
+  const { dispatcher, jobs } = await finishedPlanner([{ name: 'ai:plan' }], { EPIC_LABEL: 'epic:x' });
+  assert.equal(await dispatcher.sweep.watchStalled('owner/hello', [], ctx.clock), 1);
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:plan', 'waiting']]);
+  assert.deepEqual(jobs.list()[1].waiting_for, [1]);
+});
