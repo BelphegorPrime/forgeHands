@@ -1,5 +1,6 @@
 // A run that is going: its conversation is polled, and when it ends it is continued (stuck, timeout, paused), escalated, retried after an
 // error or a quota, or reported, and the follow-up checks of what it left behind start.
+import { isDry } from '../dry.ts';
 import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
 import type { TokenTotals, Job, Json } from '../types.ts';
@@ -14,7 +15,7 @@ export const PROVIDER_FALLBACK_HOLD_MS = 15 * 60000;
 export const PROVIDER_FALLBACK_LIMIT = 8;
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'escalationTarget' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'recordProviderHold' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'escalationTarget' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'isPlannerLabel' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'recordProviderHold' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -206,7 +207,10 @@ export class RunWatcher {
       if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
       else if (done === 'sensitive_review') { if (state === 'finished') await this.host.securityReview.checkSecurityReview(job); else await this.host.securityReview.handOverAfterSecurity(job); }
       else if (state !== 'finished') { if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state); }
-      else if (done === 'issue') await this.host.deliveryCheck.checkDelivery(job);
+      else if (done === 'issue') {
+        if (await this.recoverSilentPlanner(job, now)) return true;
+        await this.host.deliveryCheck.checkDelivery(job);
+      }
       else if (done === 'pull_request') {
         if (await this.host.deliveryCheck.judgeRoundHead(job) === 'unchanged') await this.roundWithoutCommit(job);
         else await this.host.checkRoundsAfterRun(job);
@@ -226,6 +230,48 @@ export class RunWatcher {
       return this.failed(job, 'timeout', now);
     }
     return costChanged;
+  }
+
+  // A planner can finish without creating a child or leaving even a question. Give an ordinary plan one more try;
+  // an existing epic replan has its own recovery policy. An unreadable issue, dependency list, or comment list is not proof of silence.
+  async recoverSilentPlanner(job: Job, now: number): Promise<boolean> {
+    const { config, forge, jobs } = this.host;
+    const event = job.event;
+    if (!config.forgejo || config.forge === 'gitlab' || !job.started || event.pull_request || !this.host.isPlannerLabel(job.label)) return false;
+    const repository = event.repository.full_name;
+    if (isDry(config, repository) || jobs.epicGaps.has(this.host.issueKey(event))) return false;
+    const number = event.issue.number;
+    try {
+      const issue = await forge.getIssue(repository, number);
+      if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
+      const labels = issue.labels.map((entry) => entry?.name);
+      if (!labels.includes(job.label) || labels.includes(config.blockedLabel) || labels.includes(config.holdLabel)) return false;
+
+      const dependencies = await forge.dependencies(repository, number);
+      if (!Array.isArray(dependencies) || dependencies.some((child) => child?.state !== 'closed')) return false;
+      const comments = await forge.listComments(repository, number, 50, 'issue');
+      if (!Array.isArray(comments) || comments.length >= 50) return false;
+      // Allow for skew with forge timestamps, as with ordinary delivery. A comment without a usable date might be a live question.
+      const since = job.started - 60000;
+      if (comments.some((comment) => !(Date.parse(comment.created_at) < since))) return false;
+    } catch (error) {
+      this.host.logger.error('could not check whether planner ' + job.key + ' was silent:', error.message);
+      return false;
+    }
+
+    await this.settleTrial(job, 'finished');
+    if (this.host.deliveryCheck.superseded(job)) return true;
+    if (!job.delivery_retry) {
+      Object.assign(job, { status: 'queued', delivery_retry: 1, started: undefined,
+        conversation_id: undefined, finished: undefined, result: undefined });
+      this.host.logger.error(job.key + ' finished without a sub-issue or a comment, running the planner once more');
+    } else {
+      Object.assign(job, { status: 'failed', result: 'no_delivery' });
+      this.tierRunEnded(job, 'no_delivery');
+      await this.host.markForHuman(event, 'ForgeHands: the planner finished twice without an open sub-issue or a comment. A human has to look at this issue.', 'plan_no_delivery');
+    }
+    await jobs.persist(now);
+    return true;
   }
 
   // Why a paused run stays stopped, or null when it may be resumed. The operator stops a run by removing its trigger label (or closing the ticket):
