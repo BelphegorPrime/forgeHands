@@ -221,9 +221,12 @@ export class ForgejoForge implements Forge {
   async listIssueCommentPage(repository: string, number: number, limit: number, page: number): Promise<{ comments: Comment[]; hasMore: boolean }> {
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0) throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
     const size = Math.min(limit, 50);
-    const result = await this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + size + '&page=' + page);
+    // Forgejo's issue comments endpoint ignores limit and page and answers with the whole ordered list (checked on Forgejo 17.0.2), so the
+    // page is cut here: one read, a bounded page, and pages that never overlap.
+    const result = await this.call(repository, 'GET', '/issues/' + number + '/comments');
     if (!Array.isArray(result)) throw new Error('GET /issues/' + number + '/comments did not answer with a list');
-    return { comments: result, hasMore: result.length >= size };
+    const start = (page - 1) * size;
+    return { comments: result.slice(start, start + size), hasMore: result.length > start + size };
   }
   async addComment(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'POST', '/issues/' + number + '/comments', { body }); }
   async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
