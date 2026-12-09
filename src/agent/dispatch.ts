@@ -364,7 +364,7 @@ export class Dispatcher {
 
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
   // the first one; the others are the same event under their own label.
-  async enqueue(event: ForgeEvent): Promise<{ status: string }> {
+  async enqueue(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
     // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
     if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
     if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
@@ -392,7 +392,7 @@ export class Dispatcher {
       const result =
         event.type === 'pull_request.labeled' && event.pull_request && !event.bot && label === this.config.changesLabel
           ? { status: await this.startChangesRound(event) }
-          : await this.enqueueOne(event);
+          : await this.enqueueOne(event, { wake });
       // An approval label on a pull request that did not start the merge (the event was taken for a round, or it was a duplicate): said once, so that
       // a silent drop shows in the log and on the status page. A label change that adds the approval reaches approve() (see normalizePullRequest).
       if (
@@ -1070,7 +1070,7 @@ export class Dispatcher {
     }
   }
 
-  async enqueueOne(event: ForgeEvent): Promise<{ status: string }> {
+  async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
     const label = this.pickLabel(event);
     if (!label) return { status: 'duplicate_job' };
     if (!this.config.routes.get(label)) throw new Error('no route for label ' + label);
@@ -1151,6 +1151,8 @@ export class Dispatcher {
       (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))
     )
       return { status: 'ineligible' };
+    // A label webhook and an internally scheduled issue can both pass the first check while the forge reads are in flight.
+    if (!event.ci && this.jobs.activeByKey(key)) return { status: 'duplicate_job' };
     const job = this.jobs.add({
       key,
       label,
@@ -1170,7 +1172,7 @@ export class Dispatcher {
     // The earlier approval does not cover what this run will push or review.
     if (event.pull_request) await this.merger.clearApproval(event);
     if (kind === 'ci_success') await this.securityReview.startSecurityReview(event);
-    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+    if (wake) this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
     return { status: 'queued' };
   }
 

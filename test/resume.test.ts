@@ -427,7 +427,10 @@ test('an issue run that is stuck resumes once and then still goes to the planner
   clock += 61000;
   t.oh.states[job.conversation_id] = 'stuck';
   await t.dispatcher.tick();
-  assert.equal(t.jobs.list().length, 1, 'stage B does not apply to a worker run on an issue');
+  assert.deepEqual(
+    t.jobs.list().map((entry) => entry.label),
+    ['ai:ready', 'ai:plan'],
+  );
   assert.equal(t.forge.comments().length, 1);
   assert.match(
     t.forge.comments()[0],
