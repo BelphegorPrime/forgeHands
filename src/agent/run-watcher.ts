@@ -55,6 +55,8 @@ export type RunWatcherHost = Pick<
   | 'logger'
   | 'markForHuman'
   | 'noteTicket'
+  | 'plannerReturnedToWorker'
+  | 'plannerWorkerLabel'
   | 'now'
   | 'nudger'
   | 'recordProviderHold'
@@ -394,6 +396,7 @@ export class RunWatcher {
     const previousLabels = jobs.getLabels(key);
     let infra: 'clone' | 'provider' | null = null;
     let questionLabels: string[] | null = null;
+    let handBack = false;
     try {
       const issue = await forge.getIssue(repository, number);
       if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
@@ -421,8 +424,11 @@ export class RunWatcher {
         if (!final) return false;
         infra = classifyPlannerInfraComment(final);
         if (!infra) {
-          if (!isPlannerQuestion(final)) return false;
-          questionLabels = labels.filter((label): label is string => typeof label === 'string');
+          if (isPlannerQuestion(final)) {
+            questionLabels = labels.filter((label): label is string => typeof label === 'string');
+          } else if (/^no split (?:is )?needed[.!]?$/i.test(final[0].trimEnd())) {
+            handBack = true;
+          } else return false;
         }
       }
     } catch (error) {
@@ -457,6 +463,7 @@ export class RunWatcher {
       metrics.inc('forgehands_planner_outcomes_total', { outcome: 'question' });
       return true;
     }
+    if (handBack) return this.returnPlannerToWorker(job, previousLabels, now);
     if (!job.delivery_retry) {
       Object.assign(job, {
         status: 'queued',
@@ -478,6 +485,70 @@ export class RunWatcher {
       );
     }
     await jobs.persist(now);
+    return true;
+  }
+
+  // A positive no-split report is not silence. Re-read before swapping labels so an intervening hold or manual reroute wins.
+  async returnPlannerToWorker(job: Job, previousLabels: string[] | null, now: number): Promise<boolean> {
+    const { config, forge, jobs } = this.host;
+    const event = job.event;
+    const key = this.host.issueKey(event);
+    const repository = event.repository.full_name;
+    const number = event.issue.number;
+    const busy = () => jobs.list(true).some((run) => run.key.startsWith(key + ':'));
+    const target = this.host.plannerWorkerLabel(job);
+    const returned = this.host.plannerReturnedToWorker(job);
+    try {
+      const issue = await forge.getIssue(repository, number);
+      if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return true;
+      const labels = issue.labels.map((label) => label?.name).filter((name) => typeof name === 'string');
+      const planner = issue.labels.find((label) => label?.name === job.label);
+      const competingRoute = labels.some((name) => name !== job.label && config.routes.get(name)?.kind === 'issue');
+      const stopped = [config.blockedLabel, config.holdLabel, config.operatorLabel].some((name) =>
+        labels.includes(name),
+      );
+      if (!planner?.id || stopped || competingRoute || busy() || jobs.getLabels(key) !== previousLabels) return true;
+      if (!target || returned) {
+        await this.host.markForHuman(
+          event,
+          returned
+            ? 'ForgeHands: the planner already returned this issue to a worker. A human has to decide the next step.'
+            : 'ForgeHands: the planner found no split, but there is no unambiguous worker route. A human has to choose one.',
+          'plan_no_worker',
+        );
+        return true;
+      }
+      const worker = await forge.findOrCreateLabel(repository, target, '#0e8a16');
+      if (!worker?.id || busy() || jobs.getLabels(key) !== previousLabels) return true;
+      // Apply the worker trigger first: a failed label write must not leave the issue without a route.
+      await forge.addLabels(repository, number, [worker], 'issue');
+      await forge.removeLabel(repository, number, planner, 'issue');
+      const next = [...labels.filter((name) => name !== job.label), target];
+      job.result = 'plan_back_to_worker';
+      if (jobs.getLabels(key) === previousLabels) jobs.setLabels(key, next, now);
+      await jobs.persist(now);
+      await this.host.enqueue(
+        {
+          source: event.source,
+          type: 'issues.labeled',
+          repository: event.repository,
+          sender: { login: null },
+          label: target,
+          issue: {
+            ...event.issue,
+            title: issue.title ?? event.issue.title,
+            body: issue.body ?? event.issue.body,
+            comments: issue.comments ?? event.issue.comments,
+            html_url: issue.html_url ?? event.issue.html_url,
+            labels: next,
+          },
+        },
+        { wake: false },
+      );
+      metrics.inc('forgehands_planner_outcomes_total', { outcome: 'back_to_worker' });
+    } catch (error) {
+      this.host.logger.error('could not return planner ' + job.key + ' to a worker:', (error as Error).message);
+    }
     return true;
   }
 
@@ -785,6 +856,7 @@ export class RunWatcher {
         !event.pull_request &&
         exhausted &&
         job.label !== splitLabel &&
+        !this.host.plannerReturnedToWorker(job) &&
         !this.host.config.epicLabels.has(job.label)
       ) {
         const number = event.issue.number;

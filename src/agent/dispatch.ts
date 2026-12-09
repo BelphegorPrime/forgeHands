@@ -1760,6 +1760,41 @@ export class Dispatcher {
     return runs.at(-1)?.label;
   }
 
+  // Prefer the previous worker on this issue. Otherwise prefer the configured normal entry route, not a fallback or escalation.
+  plannerWorkerLabel(planner: Job): string | undefined {
+    const prefix = this.issueKey(planner.event) + ':';
+    const eligible = (label: string) => this.config.routes.get(label)?.kind === 'issue' && !this.isPlannerLabel(label);
+    const previous = this.jobs
+      .list()
+      .findLast(
+        (run) =>
+          run.key.startsWith(prefix) &&
+          run.started !== undefined &&
+          run.created <= planner.created &&
+          eligible(run.label),
+      );
+    if (previous) return previous.label;
+    if (eligible('ai:ready')) return 'ai:ready';
+    const secondary = new Set(
+      [...this.config.routes.values()].flatMap((route) => [route.fallbackTo, route.escalateTo]),
+    );
+    const defaults = [...this.config.routes.keys()].filter((label) => eligible(label) && !secondary.has(label));
+    return defaults.length === 1 ? defaults[0] : undefined;
+  }
+
+  plannerReturnedToWorker(job: Job): boolean {
+    const prefix = this.issueKey(job.event) + ':';
+    return this.jobs
+      .list()
+      .some(
+        (run) =>
+          run !== job &&
+          run.key.startsWith(prefix) &&
+          run.result === 'plan_back_to_worker' &&
+          run.created <= job.created,
+      );
+  }
+
   // The secret values a comment must not contain (AGENT_SECRETS and the forge token).
   secretValues(): string[] {
     return [...Object.values(this.config.agentSecrets || {}), this.config.forgejo?.token].filter(

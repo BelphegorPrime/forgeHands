@@ -22,28 +22,52 @@ import {
   webhook,
 } from './helpers/direct.ts';
 
-async function startPlanner() {
+async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
   metrics.reset();
   let dependencies = [issue(25, 'closed')];
   let comments = [];
-  let labels = [{ name: 'ai:plan' }];
+  let labels = [{ id: 2, name: 'ai:plan' }];
+  const knownLabels = [
+    { id: 9, name: 'ai:blocked' },
+    { id: 3, name: 'ai:ready' },
+    { id: 4, name: 'ai:escalate' },
+  ];
   const forge = fakeForgejo({
     ['GET /api/v1/user']: { login: 'openhands' },
     ['GET ' + API + '/issues/26']: () => issue(26, 'open', { labels }),
     ['GET ' + API + '/issues/26/dependencies']: () => dependencies,
     ['GET ' + API + '/issues/26/comments']: () => comments,
     ['GET ' + API + '/pulls']: [],
-    ['GET ' + API + '/labels']: [{ id: 9, name: 'ai:blocked' }],
+    ['GET ' + API + '/labels']: knownLabels,
     ['POST ' + API + '/issues/26/comments']: {},
-    ['POST ' + API + '/issues/26/labels']: {},
+    ['POST ' + API + '/issues/26/labels']: (_url, body) => {
+      labels = [...labels, ...knownLabels.filter((label) => body.labels.includes(label.id))];
+      return labels;
+    },
+    ['DELETE ' + API + '/issues/26/labels/2']: () => {
+      labels = labels.filter((label) => label.id !== 2);
+      return {};
+    },
   });
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
-  const config = loadConfig(env({ HUMAN_LOGIN: 'marcel' }));
+  const config = loadConfig(env({ HUMAN_LOGIN: 'marcel', ...configExtra }));
   const file = join(ctx.dir, 'jobs.json');
   let jobs = new JobStore(file);
   await jobs.load();
+  if (previousWorker) {
+    jobs.add({
+      key: 'owner/hello#26:ai:escalate',
+      label: 'ai:escalate',
+      event: event('ai:escalate', 26),
+      created: ctx.clock - 20000,
+      started: ctx.clock - 19000,
+      finished: ctx.clock - 10000,
+      status: 'failed',
+      result: 'timeout',
+    });
+  }
   let dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:plan', 26));
   await dispatcher.tick();
@@ -51,6 +75,16 @@ async function startPlanner() {
   return {
     forge,
     status: () => buildStatus(config, jobs, ctx.clock),
+    trigger: (label) => dispatcher.enqueue(event(label, 26)),
+    labelWebhook: async () => {
+      const current = labels.map((label) => label.name);
+      const e = event(current.at(-1), 26, { label_event: true, previous_labels: jobs.getLabels('owner/hello#26') });
+      return dispatcher.enqueue({ ...e, issue: { ...e.issue, labels: current } });
+    },
+    async timeoutWorker() {
+      ctx.clock += config.maxRunMs + 1;
+      await dispatcher.tick();
+    },
     answer: (login, id = '100') =>
       dispatcher.onComment({
         ...event('ai:plan', 26),
@@ -367,6 +401,65 @@ for (const [description, changeIssue] of [
 ]) {
   test('the worker-to-planner handoff leaves ' + description + ' alone', async () => {
     const run = await exhaustWorker({ changeIssue });
+    assert.equal(starts().length, 1);
+    assert.deepEqual(run.forge.wrote(), []);
+  });
+}
+
+for (const [description, previousWorker, label, labelId] of [
+  ['the configured default worker', false, 'ai:ready', 3],
+  ['the previous worker', true, 'ai:escalate', 4],
+]) {
+  test('a trusted no-split report queues ' + description + ' and removes the planner label', async () => {
+    const run = await startPlanner({ previousWorker, configExtra: { RESUME_ATTEMPTS: '0' } });
+    run.setComments([plannerComment('No split needed.\nThis fits in one change.')]);
+    await run.finish();
+    assert.equal(run.jobs.list().find((job) => job.label === 'ai:plan').result, 'plan_back_to_worker');
+    assert.equal(run.jobs.list().at(-1).label, label);
+    assert.deepEqual(run.jobs.getLabels('owner/hello#26'), [label]);
+    assert.deepEqual(run.forge.wrote(), ['POST /issues/26/labels', 'DELETE /issues/26/labels/2']);
+    assert.deepEqual(run.forge.calls.find((call) => call.method === 'POST').body, { labels: [labelId] });
+    assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [
+      { labels: { outcome: 'back_to_worker' }, value: 1 },
+    ]);
+    await run.restart();
+    await run.labelWebhook();
+    await run.tick();
+    assert.equal(starts().length, 2);
+    assert.equal(run.jobs.list().filter((job) => job.label === label).length, previousWorker ? 2 : 1);
+    await run.timeoutWorker();
+    assert.equal(run.jobs.list().filter((job) => job.label === 'ai:plan').length, 1);
+  });
+}
+
+for (const [description, labels] of [
+  ['a stranger says no split'],
+  ['a quotation says no split'],
+  [
+    'the issue has been held',
+    [
+      { id: 2, name: 'ai:plan' },
+      { id: 7, name: 'ai:hold' },
+    ],
+  ],
+  [
+    'another worker route is already set',
+    [
+      { id: 2, name: 'ai:plan' },
+      { id: 3, name: 'ai:ready' },
+    ],
+  ],
+]) {
+  test('a no-split report does not relabel when ' + description, async () => {
+    const run = await startPlanner();
+    run.setComments([
+      plannerComment(
+        description.includes('quotation') ? '> No split needed.' : 'No split needed.',
+        description.includes('stranger') ? 'not-openhands' : 'openhands',
+      ),
+    ]);
+    if (labels) run.setLabels(labels);
+    await run.finish();
     assert.equal(starts().length, 1);
     assert.deepEqual(run.forge.wrote(), []);
   });
