@@ -207,6 +207,7 @@ export class EpicGaps {
     const where = sha ? ' of ' + (branch || 'the default branch') + ' at ' + sha.slice(0, 8) : '';
 
     let plannerFailed = false;
+    let labelFiltered = false;
     if (
       !review.unreadable &&
       !headFailed &&
@@ -222,6 +223,11 @@ export class EpicGaps {
         this.logger.error('could not read the labels of epic #' + number + ':', (error as Error).message);
       }
       if (planner) {
+        const allowed = this.config.epicGapLabels;
+        const labels = this.jobs.getLabels(key) ?? event.issue.labels;
+        labelFiltered = allowed.length > 0 && !labels.some((name) => allowed.includes(name.toLowerCase()));
+      }
+      if (planner && !labelFiltered) {
         try {
           await this.replan(repository, number, planner, review.quote, where, replans + 1, max);
           this.store(key, { ...base, replans: replans + 1 }, dry);
@@ -270,6 +276,11 @@ export class EpicGaps {
         review.lines.length +
         ' now).';
     } else if (plannerFailed) why = 'The epic could not be sent back to the planner.';
+    else if (labelFiltered)
+      why =
+        'The epic was not sent back to the planner (EPIC_GAP_LABELS: only epics labelled ' +
+        this.config.epicGapLabels.join(', ') +
+        ' are replanned).';
     else why = 'No planner label is there to send the epic back to.';
     const text =
       'ForgeHands: epic #' +
