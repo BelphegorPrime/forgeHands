@@ -45,6 +45,9 @@ export interface MergeRule {
 }
 
 export type NotifyLanguage = 'en' | 'de';
+
+/** Actual scheduled provider infrastructure retry window (epoch milliseconds). */
+export interface ProviderWait { from: number; until: number }
 export const NOTIFY_KINDS = ['handover', 'blocked', 'conflict', 'failed', 'reminder', 'stalled', 'checks'] as const;
 
 /** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
@@ -641,6 +644,8 @@ export interface Job {
   infra_kind?: string;
   /** Infrastructure failures by kind, for /status. */
   infra_failures?: Record<string, number>;
+  /** Actual scheduled provider infrastructure retry window; replaced by each newly scheduled provider retry. */
+  provider_retry_wait?: ProviderWait;
   delivery_retry?: number;
   /** Legacy, read only: clone hand-backs counted before they used infra_retry. retryInfra adds it to infra_retry and deletes it. */
   clone_retries?: number;
