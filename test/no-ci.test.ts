@@ -18,8 +18,16 @@ const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';
 const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 const SHA2 = '0123456789abcdef0123456789abcdef01234567';
-let dir; let clock; let logs; let openhands; let world;
-const logger = { error(...args) { logs.push(args.join(' ')); } };
+let dir;
+let clock;
+let logs;
+let openhands;
+let world;
+const logger = {
+  error(...args) {
+    logs.push(args.join(' '));
+  },
+};
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -29,7 +37,7 @@ const env = (extra = {}) => ({
   LABEL_ROUTES: JSON.stringify({
     'ai:ready': { profile: REVIEWER, tier: 'free' },
     'ci:success': { profile: REVIEWER, tier: 'strong', on: 'ci_success' },
-    'ci:failure': { profile: REVIEWER, tier: 'free', on: 'ci_failure' }
+    'ci:failure': { profile: REVIEWER, tier: 'free', on: 'ci_failure' },
   }),
   MAX_CONCURRENT_PER_TIER: '4',
   ERROR_RETRIES: '0',
@@ -37,19 +45,38 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
-const pull = (over = {}) => ({ number: 34, state: 'open', merged: false, title: 'Fix it', body: 'Closes #26', user: { login: 'forgehands' },
-  head: { ref: 'ai/issue-26', sha: SHA }, labels: [], ...over });
+const pull = (over = {}) => ({
+  number: 34,
+  state: 'open',
+  merged: false,
+  title: 'Fix it',
+  body: 'Closes #26',
+  user: { login: 'forgehands' },
+  head: { ref: 'ai/issue-26', sha: SHA },
+  labels: [],
+  ...over,
+});
 
 // A fake Forgejo and a fake OpenHands. `world` says what the repository looks like; a value { __status } answers with that HTTP status.
-const freshWorld = () => ({ pulls: [pull()], status: { state: 'pending', total_count: 0 }, workflows: {}, files: [{ filename: 'README.md' }], calls: [] });
-const answer = (value) => value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
+const freshWorld = () => ({
+  pulls: [pull()],
+  status: { state: 'pending', total_count: 0 },
+  workflows: {},
+  files: [{ filename: 'README.md' }],
+  calls: [],
+});
+const answer = (value) =>
+  value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
 async function send(url, request) {
   const u = new URL(url);
   if (u.host !== 'forge.example') {
-    if (request.method === 'POST') { openhands.push(JSON.parse(request.body)); return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) }; }
+    if (request.method === 'POST') {
+      openhands.push(JSON.parse(request.body));
+      return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) };
+    }
     return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null }) };
   }
   const path = u.pathname.replace(API, '');
@@ -57,9 +84,15 @@ async function send(url, request) {
   if (request.method === 'GET') {
     if (path === '/pulls') return answer(world.pulls);
     const one = /^\/pulls\/(\d+)$/.exec(path);
-    if (one) return answer(Array.isArray(world.pulls) ? world.pulls.find((entry) => entry.number === Number(one[1])) ?? { __status: 404 } : world.pulls);
+    if (one)
+      return answer(
+        Array.isArray(world.pulls)
+          ? (world.pulls.find((entry) => entry.number === Number(one[1])) ?? { __status: 404 })
+          : world.pulls,
+      );
     if (/^\/commits\/[0-9a-f]+\/status$/.test(path)) return answer(world.status);
-    if (path.startsWith('/contents/')) return answer(world.workflows[path.slice('/contents/'.length)] ?? { __status: 404 });
+    if (path.startsWith('/contents/'))
+      return answer(world.workflows[path.slice('/contents/'.length)] ?? { __status: 404 });
     if (/^\/pulls\/\d+\/files$/.test(path)) return answer(world.files);
     if (path.endsWith('/labels')) return answer([]);
   }
@@ -74,12 +107,30 @@ async function build(extra = {}) {
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher };
 }
-const branchPush = (options = {}, payload = {}) => normalizeEvent('push', { ref: 'refs/heads/ai/issue-26', after: SHA, sender: { login: 'forgehands' },
-  repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' }, ...payload }, new Set([repo]), [], { branchPushes: true, ...options });
+const branchPush = (options = {}, payload = {}) =>
+  normalizeEvent(
+    'push',
+    {
+      ref: 'refs/heads/ai/issue-26',
+      after: SHA,
+      sender: { login: 'forgehands' },
+      repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
+      ...payload,
+    },
+    new Set([repo]),
+    [],
+    { branchPushes: true, ...options },
+  );
 const contentsCalls = () => world.calls.filter((call) => call.startsWith('GET /contents/'));
 const reviews = () => openhands.filter((body) => body.agent_profile_id === REVIEWER);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-noci-')); clock = 1_000_000; logs = []; openhands = []; world = freshWorld(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-noci-'));
+  clock = 1_000_000;
+  logs = [];
+  openhands = [];
+  world = freshWorld();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('a push to an agent branch in a repository without workflows starts the review once per commit', async () => {
@@ -93,11 +144,24 @@ test('a push to an agent branch in a repository without workflows starts the rev
   assert.equal(jobs.list()[0].key, 'owner/hello#26:ci:success:abcdef01');
   assert.equal(jobs.list()[0].event.ci.status, 'no_ci');
   assert.match(reviews()[0].initial_message.content[0].text, /Its CI is green/);
-  assert.deepEqual(logs.filter((line) => /no CI in/.test(line)), ['owner/hello#34: no CI in owner/hello, reviewing abcdef0 without it']);
+  assert.deepEqual(
+    logs.filter((line) => /no CI in/.test(line)),
+    ['owner/hello#34: no CI in owner/hello, reviewing abcdef0 without it'],
+  );
   // the same commit again, whether as a push or as a pull request event, starts nothing more
   assert.equal(await dispatcher.onBranchPush(branchPush()), 'duplicate_job');
-  const synchronized = normalizeEvent('pull_request', { action: 'synchronized', repository: { full_name: repo, default_branch: 'main' }, sender: { login: 'forgehands' },
-    pull_request: pull() }, new Set([repo]), [], { branchPushes: true });
+  const synchronized = normalizeEvent(
+    'pull_request',
+    {
+      action: 'synchronized',
+      repository: { full_name: repo, default_branch: 'main' },
+      sender: { login: 'forgehands' },
+      pull_request: pull(),
+    },
+    new Set([repo]),
+    [],
+    { branchPushes: true },
+  );
   assert.equal(synchronized.pull_request, 34);
   assert.equal(await dispatcher.onBranchPush(synchronized), 'duplicate_job');
   await dispatcher.tick();
@@ -127,7 +191,12 @@ test('where Forgejo looks: the first workflow folder that exists decides, and on
   assert.deepEqual(contentsCalls(), ['GET /contents/.forgejo/workflows?ref=' + SHA]);
   world.workflows = { '.gitea/workflows': WORKFLOW };
   assert.equal(await dispatcher.merger.noWorkflows(repo, SHA2), false);
-  world.workflows = { '.github/workflows': [{ type: 'file', name: 'README.md' }, { type: 'dir', name: 'ci.yaml' }] };
+  world.workflows = {
+    '.github/workflows': [
+      { type: 'file', name: 'README.md' },
+      { type: 'dir', name: 'ci.yaml' },
+    ],
+  };
   assert.equal(await dispatcher.merger.noWorkflows(repo, SHA2), true);
 });
 
@@ -141,9 +210,25 @@ test('a repository with workflows that has not reported yet waits; its green run
   assert.equal(reviews().length, 0);
   // the run turns green and Forgejo says so: the review starts through action_run_success
   world.status = { state: 'success', total_count: 1 };
-  const run = normalizeEvent('action_run_success', { action: 'success', run: { id: 9, workflow_id: 'ci.yaml', commit_sha: SHA, event: 'pull_request', status: 'success',
-    repository: { full_name: repo, default_branch: 'main' }, trigger_user: { login: 'forgehands' },
-    event_payload: JSON.stringify({ pull_request: pull() }) } }, new Set([repo]), [], { ci: { success: 'ci:success', failure: 'ci:failure' } });
+  const run = normalizeEvent(
+    'action_run_success',
+    {
+      action: 'success',
+      run: {
+        id: 9,
+        workflow_id: 'ci.yaml',
+        commit_sha: SHA,
+        event: 'pull_request',
+        status: 'success',
+        repository: { full_name: repo, default_branch: 'main' },
+        trigger_user: { login: 'forgehands' },
+        event_payload: JSON.stringify({ pull_request: pull() }),
+      },
+    },
+    new Set([repo]),
+    [],
+    { ci: { success: 'ci:success', failure: 'ci:failure' } },
+  );
   assert.equal((await dispatcher.enqueue(run)).status, 'queued');
   await dispatcher.tick();
   assert.equal(reviews().length, 1);
@@ -194,7 +279,11 @@ test('an unreadable Forgejo starts no review and the next event tries again', as
 });
 
 test('only the head of an open pull request of an agent or a bot counts, and only from a sender who may trigger', async () => {
-  const { dispatcher } = await build({ ALLOWED_SENDERS: 'forgehands', BOT_AUTHORS: 'renovate', BOT_BRANCH_PREFIXES: 'renovate/' });
+  const { dispatcher } = await build({
+    ALLOWED_SENDERS: 'forgehands',
+    BOT_AUTHORS: 'renovate',
+    BOT_BRANCH_PREFIXES: 'renovate/',
+  });
   world.pulls = [];
   assert.equal(await dispatcher.onBranchPush(branchPush()), 'no_open_pull');
   world.pulls = [pull({ head: { ref: 'ai/issue-26', sha: SHA2 } })];
@@ -215,8 +304,19 @@ test('only the head of an open pull request of an agent or a bot counts, and onl
 });
 
 test('the pull request of a dependency bot without CI is reviewed as a bot pull request, without a sender check', async () => {
-  const { dispatcher, jobs } = await build({ ALLOWED_SENDERS: 'marcel', BOT_AUTHORS: 'renovate', BOT_BRANCH_PREFIXES: 'renovate/' });
-  world.pulls = [pull({ number: 40, title: 'Update dep', user: { login: 'renovate' }, head: { ref: 'renovate/dep-1.x', sha: SHA2 } })];
+  const { dispatcher, jobs } = await build({
+    ALLOWED_SENDERS: 'marcel',
+    BOT_AUTHORS: 'renovate',
+    BOT_BRANCH_PREFIXES: 'renovate/',
+  });
+  world.pulls = [
+    pull({
+      number: 40,
+      title: 'Update dep',
+      user: { login: 'renovate' },
+      head: { ref: 'renovate/dep-1.x', sha: SHA2 },
+    }),
+  ];
   const bots = { authors: new Set(['renovate']), prefixes: ['renovate/'], fixRounds: 0 };
   const push = branchPush({ bots }, { ref: 'refs/heads/renovate/dep-1.x', after: SHA2, sender: { login: 'renovate' } });
   assert.equal(push.branch, 'renovate/dep-1.x');
@@ -225,38 +325,83 @@ test('the pull request of a dependency bot without CI is reviewed as a bot pull 
   assert.equal(job.key, 'owner/hello!pr40:ci:success:01234567');
   assert.equal(job.event.bot, true);
   assert.equal(job.event.issue.number, 40);
-  assert.equal(branchPush({}, { ref: 'refs/heads/renovate/dep-1.x', after: SHA2 }), null, 'a bot branch needs BOT_AUTHORS');
-  assert.equal(branchPush({ bots: { ...bots, prefixes: ['deps/'] } }, { ref: 'refs/heads/renovate/dep-1.x', after: SHA2 }), null);
+  assert.equal(
+    branchPush({}, { ref: 'refs/heads/renovate/dep-1.x', after: SHA2 }),
+    null,
+    'a bot branch needs BOT_AUTHORS',
+  );
+  assert.equal(
+    branchPush({ bots: { ...bots, prefixes: ['deps/'] } }, { ref: 'refs/heads/renovate/dep-1.x', after: SHA2 }),
+    null,
+  );
   await dispatcher.tick();
   assert.equal(reviews().length, 1);
   // a pull request of somebody else on a branch with the bot's name is not a bot's
   world.pulls = [pull({ number: 41, user: { login: 'mallory' }, head: { ref: 'renovate/evil', sha: SHA2 } })];
-  assert.equal(await dispatcher.onBranchPush(branchPush({ bots }, { ref: 'refs/heads/renovate/evil', after: SHA2 })), 'not_an_agent_branch');
+  assert.equal(
+    await dispatcher.onBranchPush(branchPush({ bots }, { ref: 'refs/heads/renovate/evil', after: SHA2 })),
+    'not_an_agent_branch',
+  );
   // a new head commit of the bot's pull request arrives as a pull request event
   world.pulls = [pull({ number: 40, user: { login: 'renovate' }, head: { ref: 'renovate/dep-1.x', sha: SHA } })];
-  const updated = normalizeEvent('pull_request', { action: 'synchronized', repository: { full_name: repo, default_branch: 'main' }, sender: { login: 'renovate' }, pull_request: world.pulls[0] },
-    new Set([repo]), [], { branchPushes: true, bots });
-  assert.equal(await dispatcher.onBranchPush(updated), 'deferred', 'kept until the review of the earlier commit has ended, as for a CI outcome');
+  const updated = normalizeEvent(
+    'pull_request',
+    {
+      action: 'synchronized',
+      repository: { full_name: repo, default_branch: 'main' },
+      sender: { login: 'renovate' },
+      pull_request: world.pulls[0],
+    },
+    new Set([repo]),
+    [],
+    { branchPushes: true, bots },
+  );
+  assert.equal(
+    await dispatcher.onBranchPush(updated),
+    'deferred',
+    'kept until the review of the earlier commit has ended, as for a CI outcome',
+  );
 });
 
 test('a protected path of a pull request without CI also gets the security review, once', async () => {
   world.files = [{ filename: 'compose.yaml' }];
   const { dispatcher, jobs } = await build({
     MERGE_POLICY: JSON.stringify({ [repo]: { deny: ['compose.yaml'] } }),
-    LABEL_ROUTES: JSON.stringify({ 'ci:success': { profile: REVIEWER, tier: 'strong', on: 'ci_success' }, 'ai:security': { profile: SECURITY, tier: 'strong', on: 'sensitive_review' } })
+    LABEL_ROUTES: JSON.stringify({
+      'ci:success': { profile: REVIEWER, tier: 'strong', on: 'ci_success' },
+      'ai:security': { profile: SECURITY, tier: 'strong', on: 'sensitive_review' },
+    }),
   });
   assert.equal(await dispatcher.onBranchPush(branchPush()), 'queued');
-  assert.deepEqual(jobs.list().map((job) => job.key).sort(), ['owner/hello#26:ai:security:abcdef01', 'owner/hello#26:ci:success:abcdef01']);
+  assert.deepEqual(
+    jobs
+      .list()
+      .map((job) => job.key)
+      .sort(),
+    ['owner/hello#26:ai:security:abcdef01', 'owner/hello#26:ci:success:abcdef01'],
+  );
   assert.equal(await dispatcher.onBranchPush(branchPush()), 'duplicate_job');
   assert.equal(jobs.list().length, 2);
 });
 
 test('end to end: the push webhook of an agent branch starts the review, a stranger as sender does not', async () => {
   const hook = async (target, login, delivery) => {
-    const raw = JSON.stringify({ ref: 'refs/heads/ai/issue-26', after: SHA, sender: { login }, repository: { full_name: repo, default_branch: 'main' } });
-    const response = await fetch('http://127.0.0.1:' + target.address().port + '/webhooks/forgejo', { method: 'POST', body: raw, headers: {
-      'content-type': 'application/json', 'x-forgejo-event': 'push', 'x-forgejo-delivery': delivery,
-      'x-forgejo-signature': createHmac('sha256', loadConfig(env()).forgejoSecret).update(raw).digest('hex') } });
+    const raw = JSON.stringify({
+      ref: 'refs/heads/ai/issue-26',
+      after: SHA,
+      sender: { login },
+      repository: { full_name: repo, default_branch: 'main' },
+    });
+    const response = await fetch('http://127.0.0.1:' + target.address().port + '/webhooks/forgejo', {
+      method: 'POST',
+      body: raw,
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'push',
+        'x-forgejo-delivery': delivery,
+        'x-forgejo-signature': createHmac('sha256', loadConfig(env()).forgejoSecret).update(raw).digest('hex'),
+      },
+    });
     return [response.status, (await response.json()).status];
   };
   const serve = async (extra) => {

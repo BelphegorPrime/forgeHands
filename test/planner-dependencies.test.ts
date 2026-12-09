@@ -7,21 +7,54 @@ import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { ctx, PLANNER, WORKER, REVIEWER, ESCALATE, repo, quiet, env, fakeApi, event, starts, API, fakeForgejo, issue, closedEvent } from './helpers/direct.ts';
+import {
+  ctx,
+  PLANNER,
+  WORKER,
+  REVIEWER,
+  ESCALATE,
+  repo,
+  quiet,
+  env,
+  fakeApi,
+  event,
+  starts,
+  API,
+  fakeForgejo,
+  issue,
+  closedEvent,
+} from './helpers/direct.ts';
 
-beforeEach(async () => { ctx.dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-')); ctx.clock = 1_000_000; ctx.calls = []; ctx.states = {}; ctx.costs = {}; ctx.failStarts = false; });
+beforeEach(async () => {
+  ctx.dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-'));
+  ctx.clock = 1_000_000;
+  ctx.calls = [];
+  ctx.states = {};
+  ctx.costs = {};
+  ctx.failStarts = false;
+});
 
 async function buildPlanner(routes, extra = {}) {
-  const config = loadConfig(env({ ...extra, LABEL_ROUTES: JSON.stringify(extra.LABEL_ROUTES ? JSON.parse(extra.LABEL_ROUTES) : {
-    'ai:ready': { profile: WORKER, tier: 'free' },
-    'ai:plan': { profile: PLANNER, tier: 'strong' },
-    'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' }
-  }) }));
+  const config = loadConfig(
+    env({
+      ...extra,
+      LABEL_ROUTES: JSON.stringify(
+        extra.LABEL_ROUTES
+          ? JSON.parse(extra.LABEL_ROUTES)
+          : {
+              'ai:ready': { profile: WORKER, tier: 'free' },
+              'ai:plan': { profile: PLANNER, tier: 'strong' },
+              'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' },
+            },
+      ),
+    }),
+  );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const forgejo = fakeForgejo(routes);
   const api = fakeApi();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
   return { jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 
@@ -57,10 +90,17 @@ test('closing last dependency starts waiting planner', async () => {
   let dependencies = [issue(1, 'open')];
   const routes = {
     ['GET ' + API + '/issues/4/dependencies']: () => dependencies,
-    ['GET ' + API + '/issues/1/blocks']: [issue(4, 'open')]
+    ['GET ' + API + '/issues/1/blocks']: [issue(4, 'open')],
   };
   const { dispatcher, jobs } = await buildPlanner(routes);
-  jobs.add({ key: 'owner/hello#4:ai:plan', label: 'ai:plan', event: { ...event('ai:plan', 4), label: 'ai:plan' }, status: 'waiting', waiting_for: [1], created: ctx.clock });
+  jobs.add({
+    key: 'owner/hello#4:ai:plan',
+    label: 'ai:plan',
+    event: { ...event('ai:plan', 4), label: 'ai:plan' },
+    status: 'waiting',
+    waiting_for: [1],
+    created: ctx.clock,
+  });
   dependencies = [issue(1, 'closed')];
   assert.equal(await dispatcher.onClosed(closedEvent(1)), 'started #4');
   await dispatcher.tick();
@@ -72,11 +112,14 @@ test('answer of operator on planner with open dependency waits, and starts when 
   // Reopen a known dependency so the answer is not mistaken for a planner-created sub-issue.
   let dependencyState = 'closed';
   const plannerIssue = issue(26, 'open', { labels: [{ name: 'ai:plan' }] });
-  const { dispatcher, jobs } = await buildPlanner({
-    ['GET ' + API + '/issues/26']: plannerIssue,
-    ['GET ' + API + '/issues/26/dependencies']: () => [issue(25, dependencyState)],
-    ['GET ' + API + '/issues/25/blocks']: [plannerIssue],
-  }, { HUMAN_LOGIN: 'marcel' });
+  const { dispatcher, jobs } = await buildPlanner(
+    {
+      ['GET ' + API + '/issues/26']: plannerIssue,
+      ['GET ' + API + '/issues/26/dependencies']: () => [issue(25, dependencyState)],
+      ['GET ' + API + '/issues/25/blocks']: [plannerIssue],
+    },
+    { HUMAN_LOGIN: 'marcel' },
+  );
 
   const first = event('ai:plan', 26);
   assert.equal((await dispatcher.enqueue(first)).status, 'queued');
@@ -88,7 +131,13 @@ test('answer of operator on planner with open dependency waits, and starts when 
   assert.deepEqual(initial.deps_before, [25]);
 
   dependencyState = 'open';
-  const answer = { ...first, type: 'issues.commented', action: 'created', source: 'forgejo', comment: { id: '601', login: 'marcel' } };
+  const answer = {
+    ...first,
+    type: 'issues.commented',
+    action: 'created',
+    source: 'forgejo',
+    comment: { id: '601', login: 'marcel' },
+  };
   assert.equal(await dispatcher.onComment(answer), 'waiting');
   assert.equal(starts().length, 1);
   const waiting = jobs.list().at(-1);
@@ -108,7 +157,11 @@ test('answer of operator on planner with open dependency waits, and starts when 
 // The stall watchdog (ReviewSweep.watchStalled) next to a planner ticket with an open dependency.
 async function finishedPlanner(labels, extra = {}) {
   let deps = [issue(1, 'closed')];
-  const routes = { ['GET ' + API + '/issues/4/dependencies']: () => deps, ['GET ' + API + '/issues/4']: () => ({ number: 4, state: 'open', labels }), ['GET ' + API + '/pulls']: [] };
+  const routes = {
+    ['GET ' + API + '/issues/4/dependencies']: () => deps,
+    ['GET ' + API + '/issues/4']: () => ({ number: 4, state: 'open', labels }),
+    ['GET ' + API + '/pulls']: [],
+  };
   const t = await buildPlanner(routes, { TICKET_STALL_MINUTES: '60', ...extra });
   await t.dispatcher.enqueue(event('ai:plan', 4));
   await t.dispatcher.tick();
@@ -128,27 +181,45 @@ const noRestart = (labels) => async () => {
   assert.equal(jobs.stalled.size, 0);
 };
 test('stall watchdog does not restart a planner with an open dependency', noRestart([{ name: 'ai:plan' }]));
-test('stall watchdog does not restart a planner whose issue lost the planner label while a dependency is open', noRestart([]));
+test(
+  'stall watchdog does not restart a planner whose issue lost the planner label while a dependency is open',
+  noRestart([]),
+);
 
 test('stall watchdog retry of a planner that is not an epic label waits for the open dependency', async () => {
   const { dispatcher, jobs } = await finishedPlanner([{ name: 'ai:plan' }], { EPIC_LABEL: 'epic:x' });
   assert.equal(await dispatcher.sweep.watchStalled('owner/hello', [], ctx.clock), 1);
   await dispatcher.tick();
   assert.equal(starts().length, 1);
-  assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:plan', 'waiting']]);
+  assert.deepEqual(
+    jobs.list().map((job) => [job.label, job.status]),
+    [
+      ['ai:plan', 'done'],
+      ['ai:plan', 'waiting'],
+    ],
+  );
   assert.deepEqual(jobs.list()[1].waiting_for, [1]);
 });
 
 test('stall watchdog escalation of a planner waits for the open dependency', async () => {
-  const { dispatcher, jobs } = await finishedPlanner([{ name: 'ai:plan' }], { EPIC_LABEL: 'epic:x', LABEL_ROUTES: JSON.stringify({
-    'ai:ready': { profile: WORKER, tier: 'free' },
-    'ai:plan': { profile: PLANNER, tier: 'strong', escalate_to: 'ai:escalate' },
-    'ai:escalate': { profile: ESCALATE, tier: 'strong' }
-  }) });
+  const { dispatcher, jobs } = await finishedPlanner([{ name: 'ai:plan' }], {
+    EPIC_LABEL: 'epic:x',
+    LABEL_ROUTES: JSON.stringify({
+      'ai:ready': { profile: WORKER, tier: 'free' },
+      'ai:plan': { profile: PLANNER, tier: 'strong', escalate_to: 'ai:escalate' },
+      'ai:escalate': { profile: ESCALATE, tier: 'strong' },
+    }),
+  });
   assert.equal(await dispatcher.sweep.watchStalled('owner/hello', [], ctx.clock), 1);
   await dispatcher.tick();
   assert.equal(starts().length, 1);
-  assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:escalate', 'waiting']]);
+  assert.deepEqual(
+    jobs.list().map((job) => [job.label, job.status]),
+    [
+      ['ai:plan', 'done'],
+      ['ai:escalate', 'waiting'],
+    ],
+  );
   assert.deepEqual(jobs.list()[1].waiting_for, [1]);
 });
 
@@ -159,7 +230,7 @@ test('epic replan waits for open dependency', async () => {
     ['GET ' + API + '/labels']: [{ id: 1, name: 'ai:plan' }],
     ['POST ' + API + '/issues/4/comments']: {},
     ['DELETE ' + API + '/issues/4/labels/1']: {},
-    ['POST ' + API + '/issues/4/labels']: {}
+    ['POST ' + API + '/issues/4/labels']: {},
   });
   await dispatcher.epicGaps.replan('owner/hello', 4, 'ai:plan', 'criterion 2 missing', ' of main at aaaa1111', 1, 1);
   assert.deepEqual(forgejo.wrote(), ['POST /issues/4/comments', 'DELETE /issues/4/labels/1', 'POST /issues/4/labels']);

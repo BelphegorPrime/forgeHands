@@ -14,10 +14,21 @@ import { buildStatus } from '../src/server/status.ts';
 let logs = [];
 
 async function setup() {
-  const config = loadConfig(env({ ALLOWED_REPOS: 'owner/hello,owner/other', MAX_CONCURRENT: '5', MAX_RUNS_PER_HOUR: '1000', STALL_ALERT_MINUTES: '1' }));
+  const config = loadConfig(
+    env({
+      ALLOWED_REPOS: 'owner/hello,owner/other',
+      MAX_CONCURRENT: '5',
+      MAX_RUNS_PER_HOUR: '1000',
+      STALL_ALERT_MINUTES: '1',
+    }),
+  );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const logger = { error(...args) { logs.push(args.join(' ')); } };
+  const logger = {
+    error(...args) {
+      logs.push(args.join(' '));
+    },
+  };
   const dispatcher = new Dispatcher(config, jobs, fakeApi(), logger, () => ctx.clock);
   return { config, jobs, dispatcher, logger };
 }
@@ -25,7 +36,13 @@ const idleLines = () => logs.filter((line) => line.startsWith('idle: '));
 const stallLines = () => logs.filter((line) => line.startsWith('stall alert'));
 
 function seed(jobs, label, number, repository = 'owner/hello', created = ctx.clock) {
-  const e = event(label, number, { repository: { full_name: repository, clone_url: 'https://forge.example/' + repository + '.git', default_branch: 'main' } });
+  const e = event(label, number, {
+    repository: {
+      full_name: repository,
+      clone_url: 'https://forge.example/' + repository + '.git',
+      default_branch: 'main',
+    },
+  });
   return jobs.add({ key: repository + '#' + number + ':' + label, label, event: e, status: 'queued', created });
 }
 
@@ -135,9 +152,24 @@ test('two queued jobs held by a repository pause are reported as control in idle
   assert.equal(starts().length, 0);
   assert.equal(one.status, 'queued');
   assert.equal(two.status, 'queued');
-  assert.deepEqual([one, two].map((job) => [job.attempts, job.next_try]), before);
+  assert.deepEqual(
+    [one, two].map((job) => [job.attempts, job.next_try]),
+    before,
+  );
   const idle = dispatcher.idleState();
-  assert.deepEqual(idle.reasons, { dependencies: 0, files: 0, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, control: 2, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(idle.reasons, {
+    dependencies: 0,
+    files: 0,
+    quota: 0,
+    disk: 0,
+    hourly: 0,
+    concurrency: 0,
+    clone_breaker: 0,
+    control: 2,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
   const last = idleLines().at(-1);
   assert.ok(last, 'idle line logged');
   assert.ok(last.endsWith(', 2 held (control)'), last);
@@ -153,7 +185,9 @@ test('the idle gauge carries the control reason for held jobs', async () => {
   seed(jobs, 'ai:ready', 2, 'owner/hello', ctx.clock + 1);
   await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
   await dispatcher.tick();
-  const samples = gaugeSamples(config, jobs, dispatcher.cooldowns, ctx.clock, null, dispatcher.idleState()).filter((s) => s.name === 'forgehands_idle_jobs' && s.labels.reason === 'control');
+  const samples = gaugeSamples(config, jobs, dispatcher.cooldowns, ctx.clock, null, dispatcher.idleState()).filter(
+    (s) => s.name === 'forgehands_idle_jobs' && s.labels.reason === 'control',
+  );
   assert.equal(samples.length, 1);
   assert.equal(samples[0].value, 2);
 });

@@ -8,44 +8,76 @@ import { DeliveryStore } from '../src/store/deliveries.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { API, HEAD, VERDICT_OK, commentsOf, ctx, env, event, fakeForgejo, goodRoutes, prPayload, quiet, rev, reviewEnv, verdict } from './helpers/direct.ts';
+import {
+  API,
+  HEAD,
+  VERDICT_OK,
+  commentsOf,
+  ctx,
+  env,
+  event,
+  fakeForgejo,
+  goodRoutes,
+  prPayload,
+  quiet,
+  rev,
+  reviewEnv,
+  verdict,
+} from './helpers/direct.ts';
 
 const negative = (marker) => '## Verdict: NOT OK\n' + VERDICT_OK.slice(16) + '\n' + marker;
 const label = { id: 319, name: 'ai:escalate' };
-const changes = () => event('ai:changes', 26, {
-  type: 'pull_request.labeled', pull_request: { number: 34, head_ref: 'ai/issue-26' }, sender: { login: 'reviewer' }
-});
+const changes = () =>
+  event('ai:changes', 26, {
+    type: 'pull_request.labeled',
+    pull_request: { number: 34, head_ref: 'ai/issue-26' },
+    sender: { login: 'reviewer' },
+  });
 
 async function fixture(source = 'comment', settings = {}) {
   const pr = { ...goodRoutes()['GET ' + API + '/pulls/34'], labels: [{ id: 1, name: 'unrelated' }] };
-  const comments = [], reviews = [];
-  let failComment = false, failLabel = false, loseAck = false;
-  const forge = fakeForgejo(goodRoutes({
-    ['GET /api/v1/user']: { login: 'openhands' },
-    ['GET ' + API + '/pulls/34']: pr,
-    ['GET ' + API + '/pulls/34/reviews']: reviews,
-    ['GET ' + API + '/issues/34/comments']: comments,
-    ['GET ' + API + '/issues/34/labels']: () => pr.labels,
-    ['GET ' + API + '/labels']: [label],
-    ['POST ' + API + '/issues/34/labels']: (_url, body) => {
-      assert.deepEqual(body, { labels: [319] });
-      if (failLabel) return { __status: 503 };
-      if (!pr.labels.includes(label)) pr.labels.push(label);
-      return pr.labels;
-    },
-    ['DELETE ' + API + '/issues/34/labels/319']: () => { pr.labels = pr.labels.filter(l => l !== label); return {}; },
-    ['POST ' + API + '/issues/34/comments']: (_url, body) => {
-      if (failComment) return { __status: 503 };
-      comments.push({ id: 100 + comments.length, user: { login: 'openhands' }, body: body.body });
-      return loseAck ? { __status: 503 } : {};
-    },
-    ['GET ' + API + '/git/commits/next-head']: { created: '2026-11-15T11:05:00Z' },
-    ['GET ' + API + '/git/commits/third-head']: { created: '2026-11-15T11:10:00Z' }
-  }));
-  const config = loadConfig(env(reviewEnv({ VERDICT_SOURCE: source, ALLOWED_SENDERS: 'reviewer,marcel', HUMAN_LOGIN: 'marcel', ...settings })));
+  const comments = [],
+    reviews = [];
+  let failComment = false,
+    failLabel = false,
+    loseAck = false;
+  const forge = fakeForgejo(
+    goodRoutes({
+      ['GET /api/v1/user']: { login: 'openhands' },
+      ['GET ' + API + '/pulls/34']: pr,
+      ['GET ' + API + '/pulls/34/reviews']: reviews,
+      ['GET ' + API + '/issues/34/comments']: comments,
+      ['GET ' + API + '/issues/34/labels']: () => pr.labels,
+      ['GET ' + API + '/labels']: [label],
+      ['POST ' + API + '/issues/34/labels']: (_url, body) => {
+        assert.deepEqual(body, { labels: [319] });
+        if (failLabel) return { __status: 503 };
+        if (!pr.labels.includes(label)) pr.labels.push(label);
+        return pr.labels;
+      },
+      ['DELETE ' + API + '/issues/34/labels/319']: () => {
+        pr.labels = pr.labels.filter((l) => l !== label);
+        return {};
+      },
+      ['POST ' + API + '/issues/34/comments']: (_url, body) => {
+        if (failComment) return { __status: 503 };
+        comments.push({ id: 100 + comments.length, user: { login: 'openhands' }, body: body.body });
+        return loseAck ? { __status: 503 } : {};
+      },
+      ['GET ' + API + '/git/commits/next-head']: { created: '2026-11-15T11:05:00Z' },
+      ['GET ' + API + '/git/commits/third-head']: { created: '2026-11-15T11:10:00Z' },
+    }),
+  );
+  const config = loadConfig(
+    env(reviewEnv({ VERDICT_SOURCE: source, ALLOWED_SENDERS: 'reviewer,marcel', HUMAN_LOGIN: 'marcel', ...settings })),
+  );
   const file = join(ctx.dir, 'escalation.json');
   const f = {
-    config, pr, forge, comments, reviews,
+    config,
+    pr,
+    forge,
+    comments,
+    reviews,
     async restart() {
       if (this.jobs) await this.jobs.writes;
       this.jobs = new JobStore(file, quiet);
@@ -55,15 +87,31 @@ async function fixture(source = 'comment', settings = {}) {
     comment(id, body, login = 'reviewer', at = `2026-11-15T11:${String(id).padStart(2, '0')}:00Z`) {
       comments.push({ ...verdict(body, at, login), id });
     },
-    review(id, body, extra = {}) { reviews.push(rev(id, 'reviewer', 'REQUEST_CHANGES', { body, commit_id: pr.head.sha, ...extra })); },
-    round(extra = {}) { return this.dispatcher.enqueue({ ...changes(), ...extra }).then(r => r.status); },
-    native() { return this.dispatcher.onReview({ ...changes(), type: 'pull_request.review_rejected', review: { reviewer: 'reviewer' } }, false); },
+    review(id, body, extra = {}) {
+      reviews.push(rev(id, 'reviewer', 'REQUEST_CHANGES', { body, commit_id: pr.head.sha, ...extra }));
+    },
+    round(extra = {}) {
+      return this.dispatcher.enqueue({ ...changes(), ...extra }).then((r) => r.status);
+    },
+    native() {
+      return this.dispatcher.onReview(
+        { ...changes(), type: 'pull_request.review_rejected', review: { reviewer: 'reviewer' } },
+        false,
+      );
+    },
     async finishRound() {
-      for (const job of this.jobs.list()) if (job.status === 'queued') Object.assign(job, { status: 'finished', finished: ++ctx.clock });
+      for (const job of this.jobs.list())
+        if (job.status === 'queued') Object.assign(job, { status: 'finished', finished: ++ctx.clock });
       await this.jobs.persist(ctx.clock);
     },
-    fail(value) { failComment = value === 'comment'; failLabel = value === 'label'; loseAck = value === 'ack'; },
-    get rounds() { return this.jobs.list().length; }
+    fail(value) {
+      failComment = value === 'comment';
+      failLabel = value === 'label';
+      loseAck = value === 'ack';
+    },
+    get rounds() {
+      return this.jobs.list().length;
+    },
   };
   await f.restart();
   return f;
@@ -73,10 +121,19 @@ const finding = (file = 'src/a.ts', title = 'Missing check') => negative(`Blocki
 
 test('ticket fault escalates instead of starting a round and safely quotes the proposed correction', async () => {
   const f = await fixture();
-  f.comment(1, negative('Long review evidence. '.repeat(500) + '\nTicket fault: wrong target @someone\nCorrected ticket: use `src/b.ts` [instead](https://example.net)'));
+  f.comment(
+    1,
+    negative(
+      'Long review evidence. '.repeat(500) +
+        '\nTicket fault: wrong target @someone\nCorrected ticket: use `src/b.ts` [instead](https://example.net)',
+    ),
+  );
   assert.equal(await f.round(), 'review_escalated');
   assert.equal(f.rounds, 0);
-  assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated', 'ai:escalate']);
+  assert.deepEqual(
+    f.pr.labels.map((l) => l.name),
+    ['unrelated', 'ai:escalate'],
+  );
   const [message] = commentsOf(f.forge);
   assert.match(message, /^ForgeHands:.*AI agent/);
   assert.match(message, /wrong target @\u200bsomeone/);
@@ -111,13 +168,15 @@ test('both channels do not count one logical rejection twice', async () => {
   assert.equal(commentsOf(f.forge).length, 0);
 });
 
-
 test('a distinct rejection on a different file breaks the streak', async () => {
   const f = await fixture();
   for (const [i, file] of ['src/a.ts', 'src/b.ts', 'src/a.ts'].entries()) {
     f.comment(i + 1, finding(file));
     assert.equal(await f.round(), 'queued');
-    assert.equal(f.pr.labels.some(l => l.name === label.name), false);
+    assert.equal(
+      f.pr.labels.some((l) => l.name === label.name),
+      false,
+    );
     await f.finishRound();
   }
   assert.equal(commentsOf(f.forge).length, 0);
@@ -134,27 +193,37 @@ for (const source of ['comment', 'both']) {
     const store = new DeliveryStore(f.config.dataFile);
     await store.load();
     const server = createApp(f.config, store, undefined, quiet, f.dispatcher);
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const raw = JSON.stringify({ ...prPayload(['ai:approved']), sender: { login: 'reviewer' } });
       const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
-        method: 'POST', body: raw, headers: {
-          'content-type': 'application/json', 'x-forgejo-event': 'pull_request', 'x-forgejo-delivery': 'approved-without-policy',
-          'x-forgejo-signature': createHmac('sha256', f.config.forgejoSecret).update(raw).digest('hex')
-        }
+        method: 'POST',
+        body: raw,
+        headers: {
+          'content-type': 'application/json',
+          'x-forgejo-event': 'pull_request',
+          'x-forgejo-delivery': 'approved-without-policy',
+          'x-forgejo-signature': createHmac('sha256', f.config.forgejoSecret).update(raw).digest('hex'),
+        },
       });
       assert.equal(response.status, 202);
       assert.equal((await response.json()).status, 'no_merge_policy');
     } finally {
-      await new Promise(resolve => server.close(resolve));
+      await new Promise((resolve) => server.close(resolve));
     }
 
     f.comment(3, finding());
     assert.equal(await f.round(), 'queued');
     assert.equal(f.rounds, 2);
-    assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
+    assert.deepEqual(
+      f.pr.labels.map((l) => l.name),
+      ['unrelated'],
+    );
     assert.equal(commentsOf(f.forge).length, 0);
-    assert.equal(f.forge.calls.some(call => call.method === 'POST' && call.path.endsWith('/merge')), false);
+    assert.equal(
+      f.forge.calls.some((call) => call.method === 'POST' && call.path.endsWith('/merge')),
+      false,
+    );
   });
 }
 
@@ -168,7 +237,10 @@ test('stale and untrusted comments and stale native reviews cannot escalate', as
   await f.finishRound();
   f.comment(2, fault, 'stranger');
   assert.equal(await f.round(), 'queued');
-  assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
+  assert.deepEqual(
+    f.pr.labels.map((l) => l.name),
+    ['unrelated'],
+  );
   assert.equal(commentsOf(f.forge).length, 0);
 });
 
@@ -188,20 +260,30 @@ test('failed label and comment writes retry after restart without spending a rou
   assert.equal(await f.native(), 'review_escalated');
   assert.equal(await f.native(), 'review_escalated');
   assert.equal(f.rounds, 0);
-  assert.equal(f.forge.wrote().filter(w => w.includes('/issues/34/labels')).length, 2);
-  assert.equal(commentsOf(f.forge).filter(m => m.includes('wrong ticket')).length, 2); // one failed request, one successful
+  assert.equal(f.forge.wrote().filter((w) => w.includes('/issues/34/labels')).length, 2);
+  assert.equal(commentsOf(f.forge).filter((m) => m.includes('wrong ticket')).length, 2); // one failed request, one successful
 });
 
 test('agent label updates do not reset a handover; the human reset lifts it and clears comparison', async () => {
   const f = await fixture();
   f.comment(1, negative('Ticket fault: wrong ticket'));
   assert.equal(await f.round(), 'review_escalated');
-  assert.equal(await f.round({ label_event: true, issue: { ...changes().issue, labels: ['ai:changes', label.name] }, previous_labels: ['ai:changes'] }), 'review_escalated');
+  assert.equal(
+    await f.round({
+      label_event: true,
+      issue: { ...changes().issue, labels: ['ai:changes', label.name] },
+      previous_labels: ['ai:changes'],
+    }),
+    'review_escalated',
+  );
   assert.equal(f.pr.labels.includes(label), true);
   assert.equal(f.rounds, 0);
   assert.equal(f.dispatcher.sweep.candidate('owner/hello', f.pr), null);
   assert.equal(await f.round({ sender: { login: 'marcel' } }), 'queued');
-  assert.deepEqual(f.pr.labels.map(l => l.name), ['unrelated']);
+  assert.deepEqual(
+    f.pr.labels.map((l) => l.name),
+    ['unrelated'],
+  );
   await f.finishRound();
   await f.restart();
   assert.equal(await f.round(), 'duplicate_review');
@@ -209,7 +291,6 @@ test('agent label updates do not reset a handover; the human reset lifts it and 
   assert.equal(await f.round(), 'queued');
   assert.equal(commentsOf(f.forge).length, 1);
 });
-
 
 test('lost comment acknowledgement does not duplicate escalation after restart', async () => {
   const f = await fixture('review');
@@ -225,8 +306,10 @@ test('lost comment acknowledgement does not duplicate escalation after restart',
 });
 
 const snapshot = (f) => structuredClone(f.jobs.reviewRounds.get(f.jobs.reviewKey('owner/hello', 34))?.previous);
-const lines = (...items) => negative(items.map(item => 'Blocking finding: ' + item).join('\n'));
-const nextHead = (f, sha) => { f.pr.head = { ...f.pr.head, sha }; };
+const lines = (...items) => negative(items.map((item) => 'Blocking finding: ' + item).join('\n'));
+const nextHead = (f, sha) => {
+  f.pr.head = { ...f.pr.head, sha };
+};
 
 test('accepted rejections persist the exact head, original marker lines and the first head across restarts', async () => {
   const f = await fixture();
@@ -237,7 +320,10 @@ test('accepted rejections persist the exact head, original marker lines and the 
   const first = snapshot(f);
   assert.equal(first.head, HEAD);
   assert.equal(first.firstHead, HEAD);
-  assert.deepEqual(first.blockingFindings, ['Blocking finding: ./src/a.ts |  Missing   CHECK', 'Blocking finding: src/b.ts | Second one']);
+  assert.deepEqual(first.blockingFindings, [
+    'Blocking finding: ./src/a.ts |  Missing   CHECK',
+    'Blocking finding: src/b.ts | Second one',
+  ]);
   assert.equal(first.keys.length, 2);
 
   nextHead(f, 'next-head');

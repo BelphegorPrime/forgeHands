@@ -4,9 +4,7 @@ import { normalizeCompareFiles, normalizeListedFiles, sameChanges } from '../src
 import type { RiskChange } from '../src/agent/risk-rules.ts';
 
 test('normalizeCompareFiles maps added status to kind added', () => {
-  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [
-    { path: 'a.ts', kind: 'added' },
-  ]);
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [{ path: 'a.ts', kind: 'added' }]);
 });
 
 test('normalizeCompareFiles maps modified status to kind modified', () => {
@@ -87,9 +85,7 @@ test('normalizeListedFiles returns null for changed in normalizeCompareFiles', (
 });
 
 test('normalizeListedFiles maps the four normal statuses', () => {
-  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'added' }]), [
-    { path: 'a.ts', kind: 'added' },
-  ]);
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'added' }]), [{ path: 'a.ts', kind: 'added' }]);
   assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'modified' }]), [
     { path: 'a.ts', kind: 'modified' },
   ]);

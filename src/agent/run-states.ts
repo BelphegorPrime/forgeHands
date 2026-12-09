@@ -19,7 +19,8 @@ export const ACTIVE_STATUSES = new Set(['waiting', 'queued', 'running']);
 // them: nothing in the API raises that limit of a conversation, so the same run would end the same way (see resume).
 export const RESUMABLE = new Set(['stuck', 'timeout']);
 // A paused run (PAUSE_RESUMES) is continued with its own message: nothing went wrong with the ticket, the agent was interrupted.
-export const PAUSE_MESSAGE = 'The run was interrupted (the agent server was restarted or the conversation was paused). Continue from where you stopped: check the state of the branch and of your last step, then finish the task and end with the finish tool.';
+export const PAUSE_MESSAGE =
+  'The run was interrupted (the agent server was restarted or the conversation was paused). Continue from where you stopped: check the state of the branch and of your last step, then finish the task and end with the finish tool.';
 // A continued run is given this long before its state counts again: the state it stopped in may still be reported for a moment.
 export const RESUME_SETTLE_MS = 60000;
 // Stage B (FAILURE_ESCALATE): the states after which a round starts once more on the profile of its escalate_to route (see escalateFailure).
@@ -35,7 +36,16 @@ export const DEP_CACHE_MS = 10 * 60000;
 export const DEP_READS_PER_PASS = 40;
 
 // The route kinds, as the token counter labels them (a known set, see metrics.known).
-export const ROUTE_KINDS = ['issue', 'pull_request', 'ci_failure', 'ci_success', 'epic_done', 'conflict', 'sensitive_review', 'main_red'];
+export const ROUTE_KINDS = [
+  'issue',
+  'pull_request',
+  'ci_failure',
+  'ci_success',
+  'epic_done',
+  'conflict',
+  'sensitive_review',
+  'main_red',
+];
 export const TOKEN_TYPES = ['prompt', 'completion', 'cache_read', 'reasoning'] as const;
 
 export const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
@@ -48,7 +58,8 @@ export function tokenUsage(data: Json): TokenTotals | null {
   const add = (call: Json): void => {
     for (const field of TOKEN_FIELDS) {
       const value = call?.[field + '_tokens'];
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) totals[field] = (totals[field] ?? 0) + value;
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+        totals[field] = (totals[field] ?? 0) + value;
     }
   };
   for (const entry of Object.values(usage) as Json[]) {
@@ -56,7 +67,7 @@ export function tokenUsage(data: Json): TokenTotals | null {
     // the per-call list is summed only when no totals are there (older versions).
     const accumulated = entry?.accumulated_token_usage;
     if (accumulated && typeof accumulated === 'object') add(accumulated);
-    else for (const call of Array.isArray(entry?.token_usages) ? entry.token_usages as Json[] : []) add(call);
+    else for (const call of Array.isArray(entry?.token_usages) ? (entry.token_usages as Json[]) : []) add(call);
   }
   // Nothing observed is unknown, not zero.
   return Object.keys(totals).length ? totals : null;
@@ -79,28 +90,48 @@ export function conversationCost(data: Json): number | null {
 // The idle line: how many waiting jobs wait for what (see Dispatcher.reportIdle). `could_start` is only named when it is not 0.
 export function idleLine(reasons: IdleCounts, tiers: string[]): string {
   const total = Object.values(reasons).reduce((sum, count) => sum + count, 0);
-  return 'idle: ' + total + ' waiting: ' + reasons.dependencies + ' on dependencies, ' + reasons.files + ' on files of older tickets, '
-    + reasons.quota + ' held (quota ' + (tiers.join('/') || 'none') + '), ' + reasons.disk + ' held (low disk), '
-    + reasons.hourly + ' over the hourly limit, ' + reasons.concurrency + ' over a concurrency limit'
-    + (reasons.clone_breaker ? ', ' + reasons.clone_breaker + ' held (clone breaker)' : '')
-    + (reasons.control ? ', ' + reasons.control + ' held (control)' : '')
-    + (reasons.could_start ? ', ' + reasons.could_start + ' could start but did not' : '')
-    + (reasons.cycle ? ', ' + reasons.cycle + ' in a dependency cycle' : '')
-    + (reasons.stuck ? ', ' + reasons.stuck + ' behind a blocked pull request' : '');
+  return (
+    'idle: ' +
+    total +
+    ' waiting: ' +
+    reasons.dependencies +
+    ' on dependencies, ' +
+    reasons.files +
+    ' on files of older tickets, ' +
+    reasons.quota +
+    ' held (quota ' +
+    (tiers.join('/') || 'none') +
+    '), ' +
+    reasons.disk +
+    ' held (low disk), ' +
+    reasons.hourly +
+    ' over the hourly limit, ' +
+    reasons.concurrency +
+    ' over a concurrency limit' +
+    (reasons.clone_breaker ? ', ' + reasons.clone_breaker + ' held (clone breaker)' : '') +
+    (reasons.control ? ', ' + reasons.control + ' held (control)' : '') +
+    (reasons.could_start ? ', ' + reasons.could_start + ' could start but did not' : '') +
+    (reasons.cycle ? ', ' + reasons.cycle + ' in a dependency cycle' : '') +
+    (reasons.stuck ? ', ' + reasons.stuck + ' behind a blocked pull request' : '')
+  );
 }
 
 // The note a revert's comment carries when the failed run could not turn green on a rerun (RERUN_TIMEOUT_MINUTES).
 export const RERUN_NOTE: Record<'red' | 'timeout' | 'unavailable', string> = {
   red: 'A rerun of the failed run did not turn it green.',
   timeout: 'A rerun of the failed run did not finish within RERUN_TIMEOUT_MINUTES.',
-  unavailable: 'No rerun of the failed run could be started.'
+  unavailable: 'No rerun of the failed run could be started.',
 };
 // Action run states that are not finished yet: a rerun is waited for while its run is in one of them.
 export const RUN_UNFINISHED = new Set(['running', 'waiting', 'queued', 'pending', 'blocked']);
 
 // The verdict of preExistingFailure (REVERT_ON_RED): regression, a check that was green before the merge and is red after it; pre_existing, a red
 // check that was not green before it; unknown, the commit before the merge could not be read; recovered, the commit is green on the second read.
-export type PreExisting = { verdict: 'regression' | 'pre_existing' | 'unknown' | 'recovered'; parent?: string; checks: string[] };
+export type PreExisting = {
+  verdict: 'regression' | 'pre_existing' | 'unknown' | 'recovered';
+  parent?: string;
+  checks: string[];
+};
 
 // A job that never started because it waits on open issue dependencies (not a file-only wait): it does not keep a CI outcome back, since its
 // dependency may close only after the pull request is reviewed (#499).

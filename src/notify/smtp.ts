@@ -52,7 +52,10 @@ export function encodeSubject(subject: string): string {
   const words: string[] = [];
   let current = '';
   for (const char of Array.from(clean)) {
-    if (Buffer.byteLength(current + char) > 42) { words.push(current); current = ''; }
+    if (Buffer.byteLength(current + char) > 42) {
+      words.push(current);
+      current = '';
+    }
     current += char;
   }
   if (current) words.push(current);
@@ -76,7 +79,10 @@ export function quotedPrintable(text: string): string {
     let row = '';
     for (const token of tokens) {
       // 75 characters plus the soft line break "=" stay within 76.
-      if (row.length + token.length > 75) { out.push(row + '='); row = ''; }
+      if (row.length + token.length > 75) {
+        out.push(row + '=');
+        row = '';
+      }
       row += token;
     }
     out.push(row);
@@ -85,7 +91,12 @@ export function quotedPrintable(text: string): string {
 }
 
 // The whole message as it goes over the wire in DATA (before dot-stuffing).
-export function buildMessage(options: Pick<SmtpOptions, 'from' | 'to'>, message: Notification, now = new Date(), hostPart?: string): string {
+export function buildMessage(
+  options: Pick<SmtpOptions, 'from' | 'to'>,
+  message: Notification,
+  now = new Date(),
+  hostPart?: string,
+): string {
   const domain = hostPart || options.from.split('@')[1] || 'localhost';
   const body = message.text + (message.link ? '\n\n' + headerless(message.link) : '');
   const head = [
@@ -94,15 +105,35 @@ export function buildMessage(options: Pick<SmtpOptions, 'from' | 'to'>, message:
     'To: ' + options.to.join(', '),
     'Subject: ' + encodeSubject(message.subject),
     'Message-ID: <' + randomBytes(12).toString('hex') + '@' + domain + '>',
-    'MIME-Version: 1.0'
+    'MIME-Version: 1.0',
   ];
-  if (!message.html) return [...head, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', quotedPrintable(body)].join('\r\n');
+  if (!message.html)
+    return [
+      ...head,
+      'Content-Type: text/plain; charset=utf-8',
+      'Content-Transfer-Encoding: quoted-printable',
+      '',
+      quotedPrintable(body),
+    ].join('\r\n');
   // Plain text and HTML in one mail (multipart/alternative): a client shows the HTML, the plain text is for the rest.
   const boundary = '=_fh_' + randomBytes(12).toString('hex');
-  return [...head, 'Content-Type: multipart/alternative; boundary="' + boundary + '"', '',
-    '--' + boundary, 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', quotedPrintable(body),
-    '--' + boundary, 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '', quotedPrintable(message.html),
-    '--' + boundary + '--', ''].join('\r\n');
+  return [
+    ...head,
+    'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+    '',
+    '--' + boundary,
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: quoted-printable',
+    '',
+    quotedPrintable(body),
+    '--' + boundary,
+    'Content-Type: text/html; charset=utf-8',
+    'Content-Transfer-Encoding: quoted-printable',
+    '',
+    quotedPrintable(message.html),
+    '--' + boundary + '--',
+    '',
+  ].join('\r\n');
 }
 
 // The link is on a line of its own in the body; one line, no control characters.
@@ -113,7 +144,10 @@ export function dotStuff(data: string): string {
   return data.replace(/(^|\r\n)\./g, '$1..') + '\r\n.\r\n';
 }
 
-interface Reply { code: number; lines: string[] }
+interface Reply {
+  code: number;
+  lines: string[];
+}
 
 // Reads the replies of a socket, a reply being one or more lines "250-..." ending with "250 ...".
 class Wire {
@@ -125,13 +159,19 @@ class Wire {
   waiter: { resolve: (reply: Reply) => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null = null;
   data = (chunk: string) => {
     this.buffer += chunk;
-    if (this.buffer.length > 1_000_000) { this.fail(new Error('SMTP server sent too much data')); return; }
+    if (this.buffer.length > 1_000_000) {
+      this.fail(new Error('SMTP server sent too much data'));
+      return;
+    }
     let end: number;
     while ((end = this.buffer.indexOf('\n')) >= 0) {
       const line = this.buffer.slice(0, end).replace(/\r$/, '');
       this.buffer = this.buffer.slice(end + 1);
       const match = /^(\d{3})([ -])(.*)$/.exec(line) || /^(\d{3})()$/.exec(line);
-      if (!match) { this.fail(new Error('SMTP server sent a line that is not a reply')); return; }
+      if (!match) {
+        this.fail(new Error('SMTP server sent a line that is not a reply'));
+        return;
+      }
       this.pending.push(match[3] ?? '');
       if (match[2] !== '-') {
         this.replies.push({ code: Number(match[1]), lines: this.pending });
@@ -157,16 +197,29 @@ class Wire {
   }
   fail(error: Error): void {
     this.failure ||= error;
-    if (this.waiter) { clearTimeout(this.waiter.timer); const { reject } = this.waiter; this.waiter = null; reject(this.failure); }
+    if (this.waiter) {
+      clearTimeout(this.waiter.timer);
+      const { reject } = this.waiter;
+      this.waiter = null;
+      reject(this.failure);
+    }
   }
   flush(): void {
-    if (this.waiter && this.replies.length) { clearTimeout(this.waiter.timer); const { resolve } = this.waiter; this.waiter = null; resolve(this.replies.shift()!); }
+    if (this.waiter && this.replies.length) {
+      clearTimeout(this.waiter.timer);
+      const { resolve } = this.waiter;
+      this.waiter = null;
+      resolve(this.replies.shift()!);
+    }
   }
   read(timeoutMs: number): Promise<Reply> {
     if (this.replies.length) return Promise.resolve(this.replies.shift()!);
     if (this.failure) return Promise.reject(this.failure);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.waiter = null; reject(new Error('the SMTP server did not answer within ' + Math.round(timeoutMs / 1000 * 10) / 10 + ' s')); }, timeoutMs);
+      const timer = setTimeout(() => {
+        this.waiter = null;
+        reject(new Error('the SMTP server did not answer within ' + Math.round((timeoutMs / 1000) * 10) / 10 + ' s'));
+      }, timeoutMs);
       this.waiter = { resolve, reject, timer };
     });
   }
@@ -175,10 +228,23 @@ class Wire {
 // Waits for one event of a socket, an error or the time limit, whichever comes first.
 function once(socket: net.Socket, event: string, ms: number, what: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { cleanup(); reject(new Error(what + ' timed out after ' + Math.round(ms / 1000 * 10) / 10 + ' s')); }, ms);
-    const done = () => { cleanup(); resolve(); };
-    const fail = (error: Error) => { cleanup(); reject(error); };
-    const cleanup = () => { clearTimeout(timer); socket.off(event, done); socket.off('error', fail); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(what + ' timed out after ' + Math.round((ms / 1000) * 10) / 10 + ' s'));
+    }, ms);
+    const done = () => {
+      cleanup();
+      resolve();
+    };
+    const fail = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off(event, done);
+      socket.off('error', fail);
+    };
     socket.once(event, done);
     socket.once('error', fail);
   });
@@ -200,8 +266,11 @@ export class SmtpChannel implements Channel {
   }
 
   async send(message: Notification): Promise<void> {
-    try { await this.deliver(message); }
-    catch (error) { throw new Error(this.scrub(String(error?.message || error))); }
+    try {
+      await this.deliver(message);
+    } catch (error) {
+      throw new Error(this.scrub(String(error?.message || error)));
+    }
   }
 
   async deliver(message: Notification): Promise<void> {
@@ -212,12 +281,18 @@ export class SmtpChannel implements Channel {
     const sender = headerValue(from);
     const recipients = to.map(headerValue);
     if (sender !== from || !isAddress(sender)) throw new Error('SMTP_FROM is not a plain address');
-    if (!recipients.length || recipients.some((address, i) => address !== to[i] || !isAddress(address))) throw new Error('SMTP_TO holds an address that is not a plain address');
-    if (user !== null && security === 'none' && !isLoopback(host)) throw new Error('refusing to send the SMTP password in clear text to ' + host + ' (use starttls or tls)');
+    if (!recipients.length || recipients.some((address, i) => address !== to[i] || !isAddress(address)))
+      throw new Error('SMTP_TO holds an address that is not a plain address');
+    if (user !== null && security === 'none' && !isLoopback(host))
+      throw new Error('refusing to send the SMTP password in clear text to ' + host + ' (use starttls or tls)');
     const data = dotStuff(buildMessage({ from: sender, to: recipients }, message));
 
     const wire = new Wire();
-    const tlsOptions = { rejectUnauthorized: this.options.tlsVerify, ...(this.options.ca ? { ca: this.options.ca } : {}), ...(net.isIP(host) ? {} : { servername: host }) };
+    const tlsOptions = {
+      rejectUnauthorized: this.options.tlsVerify,
+      ...(this.options.ca ? { ca: this.options.ca } : {}),
+      ...(net.isIP(host) ? {} : { servername: host }),
+    };
     let socket: net.Socket;
     if (security === 'tls') {
       socket = tls.connect({ host, port, ...tlsOptions });
@@ -231,7 +306,8 @@ export class SmtpChannel implements Channel {
     try {
       const expect = async (label: string, ok: number[], ms = commandMs): Promise<Reply> => {
         const reply = await wire.read(ms);
-        if (!ok.includes(reply.code)) throw new Error('SMTP ' + label + ' was refused: ' + reply.code + ' ' + reply.lines.join(' ').slice(0, 200));
+        if (!ok.includes(reply.code))
+          throw new Error('SMTP ' + label + ' was refused: ' + reply.code + ' ' + reply.lines.join(' ').slice(0, 200));
         return reply;
       };
       const command = async (line: string, label: string, ok: number[]): Promise<Reply> => {
@@ -244,7 +320,8 @@ export class SmtpChannel implements Channel {
       let capabilities = (await hello()).lines.map((line) => line.toUpperCase());
       if (security === 'starttls') {
         // No fallback to clear text: a server without STARTTLS is an error, never a reason to send the password openly.
-        if (!capabilities.some((line) => line === 'STARTTLS')) throw new Error('the SMTP server does not offer STARTTLS');
+        if (!capabilities.some((line) => line === 'STARTTLS'))
+          throw new Error('the SMTP server does not offer STARTTLS');
         await command('STARTTLS', 'STARTTLS', [220]);
         wire.socket.on('error', () => {}); // an error of the raw socket is reported through the TLS socket that wraps it
         wire.detach();
@@ -257,10 +334,14 @@ export class SmtpChannel implements Channel {
         capabilities = (await hello()).lines.map((line) => line.toUpperCase());
       }
       if (user !== null) {
-        if (!encrypted && !isLoopback(host)) throw new Error('refusing to send the SMTP password in clear text to ' + host);
-        const mechanisms = capabilities.filter((line) => /^AUTH[ =]/.test(line)).flatMap((line) => line.slice(5).split(/\s+/));
+        if (!encrypted && !isLoopback(host))
+          throw new Error('refusing to send the SMTP password in clear text to ' + host);
+        const mechanisms = capabilities
+          .filter((line) => /^AUTH[ =]/.test(line))
+          .flatMap((line) => line.slice(5).split(/\s+/));
         const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
-        if (mechanisms.includes('PLAIN')) await command('AUTH PLAIN ' + b64('\u0000' + user + '\u0000' + (password ?? '')), 'AUTH PLAIN', [235]);
+        if (mechanisms.includes('PLAIN'))
+          await command('AUTH PLAIN ' + b64('\u0000' + user + '\u0000' + (password ?? '')), 'AUTH PLAIN', [235]);
         else if (mechanisms.includes('LOGIN')) {
           await command('AUTH LOGIN', 'AUTH LOGIN', [334]);
           await command(b64(user), 'AUTH LOGIN user', [334]);
@@ -272,7 +353,11 @@ export class SmtpChannel implements Channel {
       await command('DATA', 'DATA', [354]);
       wire.socket.write(data);
       await expect('message', [250]);
-      try { wire.socket.write('QUIT\r\n'); } catch { /* the message is delivered; QUIT is a courtesy */ }
+      try {
+        wire.socket.write('QUIT\r\n');
+      } catch {
+        /* the message is delivered; QUIT is a courtesy */
+      }
     } finally {
       wire.detach();
       wire.socket.on('error', () => {});

@@ -19,7 +19,11 @@ const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';
 const quiet = { error() {} };
-let dir; let clock; let runs; let states; let counter = 0;
+let dir;
+let clock;
+let runs;
+let states;
+let counter = 0;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -29,7 +33,7 @@ const env = (extra = {}) => ({
   ALLOWED_REPOS: repo,
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80 },
-    'ai:ready': { profile: WORKER, tier: 'free' }
+    'ai:ready': { profile: WORKER, tier: 'free' },
   }),
   ERROR_RETRIES: '0',
   AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
@@ -38,7 +42,7 @@ const env = (extra = {}) => ({
   DATA_FILE: join(dir, 'deliveries.json'),
   HUMAN_LOGIN: 'marcel',
   RESUME_ATTEMPTS: '0',
-  ...extra
+  ...extra,
 });
 
 // A fake Forgejo: `routes` maps "METHOD path" to a value, a function, or {__status}; unknown calls answer 404.
@@ -60,31 +64,50 @@ function fakeForgejo(routes) {
 // The forge's view of issue 26 (state, labels, sub-issues) can be changed by a test; OpenHands answers as a running conversation.
 async function build(extra = {}, logger = quiet) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (counter++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const issue = { state: 'open', labels: ['ai:plan'], dependencies: [], blocks: [] };
   const forgejo = fakeForgejo({
-    ['GET ' + API + '/issues/26']: () => ({ number: 26, state: issue.state, labels: issue.labels.map((name) => ({ name })) }),
+    ['GET ' + API + '/issues/26']: () => ({
+      number: 26,
+      state: issue.state,
+      labels: issue.labels.map((name) => ({ name })),
+    }),
     ['GET ' + API + '/issues/26/dependencies']: () => issue.dependencies,
     ['GET ' + API + '/issues/26/blocks']: () => issue.blocks,
     ['POST ' + API + '/issues/26/comments']: {},
     ['GET ' + API + '/pulls']: [],
-    ['GET ' + API + '/labels']: []
+    ['GET ' + API + '/labels']: [],
   });
   const api = async (url, request) => {
     runs.push({ method: request.method, path: new URL(url).pathname, body: request.body && JSON.parse(request.body) });
     if (request.method === 'POST') return { ok: true, status: 201, json: async () => ({ id: 'conv-' + runs.length }) };
-    return { ok: true, status: 200, json: async () => ({ execution_status: states[new URL(url).pathname.split('/').pop()] || 'running', stats: { usage_to_metrics: {} } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        execution_status: states[new URL(url).pathname.split('/').pop()] || 'running',
+        stats: { usage_to_metrics: {} },
+      }),
+    };
   };
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, issue, forgejo };
 }
 const event = (label, number = 26) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'Epic', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'Epic',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 const starts = () => runs.filter((call) => call.method === 'POST' && call.path.startsWith('/api/conversations'));
 // Ends the last run of the ledger with `end` ("finished" makes it done).
@@ -102,25 +125,57 @@ async function postComment(t, { login = 'marcel', id = 601, number = 26, action 
   const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    const raw = JSON.stringify({ action, sender: { login }, repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-      issue: { number, title: 'Epic', body: 'B', state: 'open', labels: t.issue.labels.map((name) => ({ name })), ...(pull ? { pull_request: { merged: false } } : {}) },
-      comment: { id, body: 'my answers', user: { login } } });
-    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', { method: 'POST', body: raw, headers: {
-      'content-type': 'application/json', 'x-forgejo-event': 'issue_comment', 'x-gitea-delivery': 'pa-' + (++deliveries),
-      'x-forgejo-signature': createHmac('sha256', t.config.forgejoSecret).update(raw).digest('hex') } });
+    const raw = JSON.stringify({
+      action,
+      sender: { login },
+      repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
+      issue: {
+        number,
+        title: 'Epic',
+        body: 'B',
+        state: 'open',
+        labels: t.issue.labels.map((name) => ({ name })),
+        ...(pull ? { pull_request: { merged: false } } : {}),
+      },
+      comment: { id, body: 'my answers', user: { login } },
+    });
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
+      method: 'POST',
+      body: raw,
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'issue_comment',
+        'x-gitea-delivery': 'pa-' + ++deliveries,
+        'x-forgejo-signature': createHmac('sha256', t.config.forgejoSecret).update(raw).digest('hex'),
+      },
+    });
     return (await response.json()).status;
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
 }
 // The same comment straight to the dispatcher (what the webhook hands it after normalizing).
-const answer = (t, { login = 'marcel', id = 601, label, number = 26 } = {}) => t.dispatcher.onComment({
-  type: 'issues.commented', source: 'forgejo', action: 'created', repository: { full_name: repo, default_branch: 'main' },
-  issue: { number, title: 'Epic', body: 'B', html_url: null, comments: 0, labels: label ? [label] : [] }, comment: { id: String(id), login }, sender: { login }
-});
-const notices = (t) => t.forgejo.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/comments') && c.body.body.includes('PLAN_ANSWER_RESTARTS='));
+const answer = (t, { login = 'marcel', id = 601, label, number = 26 } = {}) =>
+  t.dispatcher.onComment({
+    type: 'issues.commented',
+    source: 'forgejo',
+    action: 'created',
+    repository: { full_name: repo, default_branch: 'main' },
+    issue: { number, title: 'Epic', body: 'B', html_url: null, comments: 0, labels: label ? [label] : [] },
+    comment: { id: String(id), login },
+    sender: { login },
+  });
+const notices = (t) =>
+  t.forgejo.calls.filter(
+    (c) => c.method === 'POST' && c.path.endsWith('/comments') && c.body.body.includes('PLAN_ANSWER_RESTARTS='),
+  );
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-plan-answers-')); clock = Date.parse('2026-11-18T12:00:00Z'); runs = []; states = {}; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-plan-answers-'));
+  clock = Date.parse('2026-11-18T12:00:00Z');
+  runs = [];
+  states = {};
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('a planner that finished without sub-issues starts again on the answer of the operator, and the run is told so', async () => {
@@ -136,7 +191,8 @@ test('a planner that finished without sub-issues starts again on the answer of t
   assert.equal(job.label, 'ai:plan');
   assert.equal(job.event.plan_answer, true);
   assert.equal(job.event.comment, undefined, 'the comment does not count as a COMMENT_RESTARTS restart');
-  const line = 'You are started again because the operator commented. Read ALL comments of the epic first; his answers are binding; do not ask a question that was answered; ask only what is still open.';
+  const line =
+    'You are started again because the operator commented. Read ALL comments of the epic first; his answers are binding; do not ask a question that was answered; ask only what is still open.';
   assert.match(again.body.initial_message.content[0].text, new RegExp(line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.ok(!again.body.initial_message.content[0].text.includes('This run starts again because'));
   assert.equal(t.jobs.noted('comment:owner/hello#26#601'), true);
@@ -147,7 +203,10 @@ test('the message of the restarted planner has the line, and a first run has non
   const first = buildPrompt(event('ai:plan'), config);
   assert.ok(!first.includes('You are started again'));
   const answered = buildPrompt({ ...event('ai:plan'), plan_answer: true }, config);
-  assert.match(answered, /You are started again because the operator commented\. Read ALL comments of the epic first; his answers are binding;/);
+  assert.match(
+    answered,
+    /You are started again because the operator commented\. Read ALL comments of the epic first; his answers are binding;/,
+  );
 });
 
 test('no restart when the planner created sub-issues', async () => {
@@ -163,8 +222,14 @@ test('no restart when the planner created sub-issues', async () => {
 test('a planner that blocks other issues, and has dependencies from before it ran, is restarted by the answer', async () => {
   const t = await build();
   // #26 depends on two earlier tickets of its epic (closed, so the planner is not held back) and blocks the next ticket and its epic
-  t.issue.dependencies = [{ number: 56, state: 'closed' }, { number: 57, state: 'closed' }];
-  t.issue.blocks = [{ number: 60, state: 'open' }, { number: 47, state: 'open' }];
+  t.issue.dependencies = [
+    { number: 56, state: 'closed' },
+    { number: 57, state: 'closed' },
+  ];
+  t.issue.blocks = [
+    { number: 60, state: 'open' },
+    { number: 47, state: 'open' },
+  ];
   await t.dispatcher.enqueue(event('ai:plan'));
   assert.equal((await endLast(t)).status, 'done');
   assert.deepEqual(t.jobs.list().at(-1).deps_before, [56, 57]);
@@ -180,7 +245,10 @@ test('a planner that created sub-issues is not restarted, even with blocks and e
   t.issue.blocks = [{ number: 60, state: 'open' }];
   await t.dispatcher.enqueue(event('ai:plan'));
   await endLast(t);
-  t.issue.dependencies = [{ number: 56, state: 'closed' }, { number: 58, state: 'open' }];
+  t.issue.dependencies = [
+    { number: 56, state: 'closed' },
+    { number: 58, state: 'open' },
+  ];
   assert.equal(await answer(t, { label: 'ai:plan' }), 'has_sub_issues');
   assert.equal(starts().length, 1);
 });
@@ -208,8 +276,15 @@ test('a job from before the snapshot: dependencies created after its run started
   assert.equal(await answer(t, { label: 'ai:plan' }), 'queued', 'an earlier dependency is not a sub-issue of this run');
   await endLast(t); // the restarted run (its snapshot is taken again) ends
   delete t.jobs.list().at(-1).deps_before;
-  t.issue.dependencies = [{ number: 56, state: 'closed', created_at: '2026-11-18T11:00:00Z' }, { number: 58, state: 'open', created_at: '2026-11-18T13:00:00Z' }];
-  assert.equal(await answer(t, { id: 610, label: 'ai:plan' }), 'has_sub_issues', 'a dependency created after the run started is one');
+  t.issue.dependencies = [
+    { number: 56, state: 'closed', created_at: '2026-11-18T11:00:00Z' },
+    { number: 58, state: 'open', created_at: '2026-11-18T13:00:00Z' },
+  ];
+  assert.equal(
+    await answer(t, { id: 610, label: 'ai:plan' }),
+    'has_sub_issues',
+    'a dependency created after the run started is one',
+  );
   assert.equal(starts().length, 2);
 });
 
@@ -220,7 +295,11 @@ test('a job from before the snapshot without creation times: every dependency co
   await t.dispatcher.enqueue(event('ai:plan'));
   await endLast(t);
   delete t.jobs.list().at(-1).deps_before;
-  assert.equal(await answer(t, { label: 'ai:plan' }), 'has_sub_issues', 'no time to tell, so the dependency counts as a sub-issue');
+  assert.equal(
+    await answer(t, { label: 'ai:plan' }),
+    'has_sub_issues',
+    'no time to tell, so the dependency counts as a sub-issue',
+  );
   t.issue.dependencies = [];
   assert.equal(await answer(t, { id: 611, label: 'ai:plan' }), 'queued', 'blocks alone never stop an answer');
 });
@@ -231,7 +310,10 @@ test('an ignored answer after a finished planner is logged in one line and count
   const t = await build({}, logger);
   await t.dispatcher.enqueue(event('ai:plan'));
   await endLast(t);
-  const count = (reason) => [...metrics.counters].filter(([key]) => key.startsWith('forgehands_comment_ignored_total') && key.includes('reason="' + reason + '"')).reduce((sum, [, value]) => sum + value, 0);
+  const count = (reason) =>
+    [...metrics.counters]
+      .filter(([key]) => key.startsWith('forgehands_comment_ignored_total') && key.includes('reason="' + reason + '"'))
+      .reduce((sum, [, value]) => sum + value, 0);
   const before = count('has_sub_issues');
   t.issue.dependencies = [{ number: 27, state: 'open' }];
   assert.equal(await answer(t, { label: 'ai:plan' }), 'has_sub_issues');
@@ -298,7 +380,10 @@ test('the limit is PLAN_ANSWER_RESTARTS per ticket and label: then one notice on
   await endLast(t);
   assert.equal(await answer(t, { id: 606, label: 'ai:plan' }), 'plan_answers_used_up');
   assert.equal(notices(t).length, 1);
-  assert.match(notices(t)[0].body.body, /@marcel ForgeHands: ai:plan was started again by answers 1 times already \(PLAN_ANSWER_RESTARTS=1\)/);
+  assert.match(
+    notices(t)[0].body.body,
+    /@marcel ForgeHands: ai:plan was started again by answers 1 times already \(PLAN_ANSWER_RESTARTS=1\)/,
+  );
   assert.equal(await answer(t, { id: 607, label: 'ai:plan' }), 'plan_answers_used_up');
   assert.equal(notices(t).length, 1, 'one notice only');
   assert.equal(t.jobs.list().at(-1).blocked_at, undefined, 'the notice does not mark the planner run blocked');
@@ -311,14 +396,21 @@ test('PLAN_ANSWER_RESTARTS=0 switches the answers off, and COMMENT_RESTARTS stil
   await endLast(off);
   assert.equal(await answer(off, { label: 'ai:plan' }), 'plan_answers_off');
   assert.equal(starts().length, 1);
-  assert.throws(() => loadConfig(env({ PLAN_ANSWER_RESTARTS: '21' })), /PLAN_ANSWER_RESTARTS must be an integer between 0 and 20/);
+  assert.throws(
+    () => loadConfig(env({ PLAN_ANSWER_RESTARTS: '21' })),
+    /PLAN_ANSWER_RESTARTS must be an integer between 0 and 20/,
+  );
   assert.equal(loadConfig(env()).planAnswerRestarts, 5);
   const failed = await build({ PLAN_ANSWER_RESTARTS: '0' });
   failed.issue.labels = ['ai:ready'];
   await failed.dispatcher.enqueue(event('ai:ready'));
   const job = await endLast(failed, 'stuck');
   assert.equal(job.status, 'failed');
-  assert.equal(await answer(failed, { id: 608, label: 'ai:ready' }), 'queued', 'the comment restart of a failed run is unchanged');
+  assert.equal(
+    await answer(failed, { id: 608, label: 'ai:ready' }),
+    'queued',
+    'the comment restart of a failed run is unchanged',
+  );
 });
 
 test('an unreadable forge means nothing happens: no restart, no notice', async () => {
@@ -328,13 +420,24 @@ test('an unreadable forge means nothing happens: no restart, no notice', async (
   const broken = fakeForgejo({
     ['GET ' + API + '/issues/26']: { number: 26, state: 'open', labels: [{ name: 'ai:plan' }] },
     ['GET ' + API + '/issues/26/dependencies']: { __status: 500 },
-    ['GET ' + API + '/issues/26/blocks']: []
+    ['GET ' + API + '/issues/26/blocks']: [],
   });
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? broken.send(url, request) : t.dispatcher.send(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? broken.send(url, request) : t.dispatcher.send(url, request);
   // the same ledger, the same clock, a forge whose sub-issue read fails
   const again = new Dispatcher(t.config, t.jobs, send, quiet, () => clock);
-  assert.equal(await again.onComment({ type: 'issues.commented', source: 'forgejo', action: 'created', repository: { full_name: repo, default_branch: 'main' },
-    issue: { number: 26, title: 'Epic', body: 'B', html_url: null, comments: 0, labels: ['ai:plan'] }, comment: { id: '609', login: 'marcel' }, sender: { login: 'marcel' } }), 'issue_unreadable');
+  assert.equal(
+    await again.onComment({
+      type: 'issues.commented',
+      source: 'forgejo',
+      action: 'created',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 26, title: 'Epic', body: 'B', html_url: null, comments: 0, labels: ['ai:plan'] },
+      comment: { id: '609', login: 'marcel' },
+      sender: { login: 'marcel' },
+    }),
+    'issue_unreadable',
+  );
   assert.equal(t.jobs.list().length, 1);
   assert.equal(broken.calls.filter((c) => c.method === 'POST').length, 0);
 });

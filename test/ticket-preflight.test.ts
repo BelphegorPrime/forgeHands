@@ -15,7 +15,9 @@ const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
 const quiet = { error() {} };
-let dir; let clock; let calls;
+let dir;
+let clock;
+let calls;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -24,37 +26,76 @@ const env = (extra = {}) => ({
   ALLOWED_REPOS: repo,
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong' },
-    'ai:ready': { profile: WORKER, tier: 'free' }
+    'ai:ready': { profile: WORKER, tier: 'free' },
   }),
   ERROR_RETRIES: '0',
   AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // A ticket that passes every rule when src/a.ts exists.
-const GOOD = ['## Steps', '1. Change `src/a.ts`.', '', '## Files', '- `src/a.ts`', '', '## Acceptance', '```sh', 'npm test -- a', '```'].join('\n');
+const GOOD = [
+  '## Steps',
+  '1. Change `src/a.ts`.',
+  '',
+  '## Files',
+  '- `src/a.ts`',
+  '',
+  '## Acceptance',
+  '```sh',
+  'npm test -- a',
+  '```',
+].join('\n');
 
 // What the forge says in the pre-flight: a fake of the writes and reads the pre-flight uses.
 // `pulls` are the open pull requests of the repository (listPulls); `closed` collects every pull request the pre-flight closes (none must be).
 function fakeForge(labels = ['ai:ready'], missing = [], pulls = []) {
   return {
-    comments: [], removed: [], added: [], closed: [], labels: [...labels],
-    async addComment(repository, number, body, on) { this.comments.push({ number, body, on }); },
-    async labelsOf() { return this.labels.map((name) => ({ id: name, name })); },
-    async removeLabel(repository, number, label) { this.removed.push(label.name); this.labels = this.labels.filter((name) => name !== label.name); },
-    async findOrCreateLabel(repository, name) { return { id: name, name }; },
-    async addLabels(repository, number, list) { for (const label of list) { this.added.push(label.name); this.labels.push(label.name); } },
-    async fileExists(repository, path) { return !missing.includes(path); },
-    async listPulls() { return pulls; },
-    async closePull(repository, number) { this.closed.push(number); }
+    comments: [],
+    removed: [],
+    added: [],
+    closed: [],
+    labels: [...labels],
+    async addComment(repository, number, body, on) {
+      this.comments.push({ number, body, on });
+    },
+    async labelsOf() {
+      return this.labels.map((name) => ({ id: name, name }));
+    },
+    async removeLabel(repository, number, label) {
+      this.removed.push(label.name);
+      this.labels = this.labels.filter((name) => name !== label.name);
+    },
+    async findOrCreateLabel(repository, name) {
+      return { id: name, name };
+    },
+    async addLabels(repository, number, list) {
+      for (const label of list) {
+        this.added.push(label.name);
+        this.labels.push(label.name);
+      }
+    },
+    async fileExists(repository, path) {
+      return !missing.includes(path);
+    },
+    async listPulls() {
+      return pulls;
+    },
+    async closePull(repository, number) {
+      this.closed.push(number);
+    },
   };
 }
 
 // An open pull request of a ticket's agent branch, as Forgejo lists it.
-const pullOf = (number, issue) => ({ number, state: 'open', head: { ref: 'ai/issue-' + issue, label: 'ai/issue-' + issue } });
+const pullOf = (number, issue) => ({
+  number,
+  state: 'open',
+  head: { ref: 'ai/issue-' + issue, label: 'ai/issue-' + issue },
+});
 
 // OpenHands: every start is a POST to /api/conversations; the forge is not reached through this fake.
 function fakeSend() {
@@ -64,7 +105,15 @@ function fakeSend() {
     if (request.method === 'POST') return { ok: true, status: 201, json: async () => ({ id: 'conv-' + calls.length }) };
     if (path.endsWith('/labels')) return { ok: true, status: 200, json: async () => [] };
     if (path.endsWith('/pulls')) return { ok: true, status: 200, json: async () => [] };
-    return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        execution_status: 'running',
+        metrics: null,
+        stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } },
+      }),
+    };
   };
 }
 
@@ -79,10 +128,12 @@ async function build(extra = {}, labels = ['ai:ready'], missing = [], pulls = []
 }
 
 const ticket = (label, body, number = 1, extra = {}) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
   issue: { number, title: 'T', body, html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }, ...extra
+  sender: { login: 'marcel' },
+  ...extra,
 });
 const starts = () => calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/conversations'));
 const rulesOf = (list) => list.map((v) => v.rule);
@@ -91,13 +142,26 @@ const blockingRules = (list, block = [2, 3]) => splitViolations(list, block).blo
 // A forge answer for a repository: a path answers false when it is in `absent`, true otherwise.
 const notOnBranch = (absent) => async (path) => !absent.includes(path);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-preflight-')); clock = 1_000_000; calls = []; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-preflight-'));
+  clock = 1_000_000;
+  calls = [];
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
 
 // The rules, read from a ticket body.
 
 test('rule 1 advises: a path named in Steps but not listed in Files does not block by default, and blocks when TICKET_PREFLIGHT_BLOCK lists 1', async () => {
-  const body = ['## Steps', '1. Change `src/a.ts` and `src/b.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    '1. Change `src/a.ts` and `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const found = await ticketViolations(body);
   assert.deepEqual(rulesOf(found), [1]);
   assert.match(found[0].text, /`src\/b\.ts` is named in Steps but not listed in Files/);
@@ -107,17 +171,44 @@ test('rule 1 advises: a path named in Steps but not listed in Files does not blo
 });
 
 test('a bare slash path in Steps counts for rule 1 as well as a code span', async () => {
-  const body = ['## Steps', 'Edit src/c.ts after that.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    'Edit src/c.ts after that.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(rulesOf(await ticketViolations(body)), [1]);
 });
 
 test('a version number or a dotted value in backticks is not a path, so it breaks no rule', async () => {
-  const body = ['## Steps', 'Pin `v0.9.7` and set `max_budget` to `1.5`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    'Pin `v0.9.7` and set `max_budget` to `1.5`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(await ticketViolations(body, async () => true), []);
 });
 
 test('Steps that name only listed files pass rule 1, and the Exact files heading is read as Files', async () => {
-  const body = ['## Steps', '1. Change `src/a.ts`.', '## Exact files', '- `src/a.ts` (new)', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    '1. Change `src/a.ts`.',
+    '## Exact files',
+    '- `src/a.ts` (new)',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(await ticketViolations(body), []);
 });
 
@@ -161,7 +252,17 @@ test('rule 3 is not fooled by an apostrophe in a comment, and reads a quote that
 });
 
 test('rule 4 breaks when no listed file exists and nothing in the ticket says that it creates one', async () => {
-  const body = ['## Steps', '1. Change `src/gone.ts`.', '## Files', '- `src/gone.ts`', '- `src/also-gone.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    '1. Change `src/gone.ts`.',
+    '## Files',
+    '- `src/gone.ts`',
+    '- `src/also-gone.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const found = await ticketViolations(body, async () => false);
   assert.deepEqual(rulesOf(found), [4, 4]);
   // Blocking only in this form (no listed file exists, nothing says it is created), and only when TICKET_PREFLIGHT_BLOCK lists 4.
@@ -174,8 +275,21 @@ test('rule 4 breaks when no listed file exists and nothing in the ticket says th
 test('rule 4 is advisory when Steps say the ticket creates a file or when one listed file exists; a file marked new is not read', async () => {
   const acceptance = ['## Acceptance', '```sh', 'npm test', '```'];
   const marked = ['## Steps', '1. Change `src/new.ts`.', '## Files', '- `src/new.ts` (new)', ...acceptance].join('\n');
-  const created = ['## Steps', '1. Create `src/gone.ts` with the rule.', '## Files', '- `src/gone.ts`', ...acceptance].join('\n');
-  const oneExists = ['## Steps', '1. Change `src/a.ts`.', '## Files', '- `src/a.ts`', '- `src/gone.ts`', ...acceptance].join('\n');
+  const created = [
+    '## Steps',
+    '1. Create `src/gone.ts` with the rule.',
+    '## Files',
+    '- `src/gone.ts`',
+    ...acceptance,
+  ].join('\n');
+  const oneExists = [
+    '## Steps',
+    '1. Change `src/a.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '- `src/gone.ts`',
+    ...acceptance,
+  ].join('\n');
   const answers = { 'src/a.ts': true };
   const exists = async (path) => answers[path] ?? false;
   assert.deepEqual(await ticketViolations(marked, exists), []);
@@ -191,14 +305,31 @@ test('rule 4 is advisory when Steps say the ticket creates a file or when one li
 });
 
 test('rule 4 is not broken when the forge cannot say whether a listed file exists', async () => {
-  const body = ['## Steps', '1. Change `src/gone.ts`.', '## Files', '- `src/gone.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    '1. Change `src/gone.ts`.',
+    '## Files',
+    '- `src/gone.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(await ticketViolations(body, async () => null), []);
 });
 
 test('a ticket that marks one file new is not read for rule 4 at all', async () => {
-  const body = ['## Files', '- `src/a.ts`', '- `src/new.ts` (new)', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = ['## Files', '- `src/a.ts`', '- `src/new.ts` (new)', '## Acceptance', '```sh', 'npm test', '```'].join(
+    '\n',
+  );
   const asked = [];
-  assert.deepEqual(await ticketViolations(body, async (path) => { asked.push(path); return true; }), []);
+  assert.deepEqual(
+    await ticketViolations(body, async (path) => {
+      asked.push(path);
+      return true;
+    }),
+    [],
+  );
   assert.deepEqual(asked, []); // a marked-new file says the ticket creates files, so nothing is read
 });
 
@@ -220,9 +351,22 @@ test('the revision of a ticket is the hash of its title and body: an edit is a n
 // The dispatcher: a worker run does not start, the ticket goes back, once per revision.
 
 test('a worker ticket that breaks a blocking rule starts no run, gets one comment and goes back to the planner', async () => {
-  const broken = ['## Steps', '1. Change `src/b.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const broken = [
+    '## Steps',
+    '1. Change `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   // src/b.ts is not in the repository (the fake says so), so it is no file that exists: rule 1 breaks, because TICKET_PREFLIGHT_BLOCK lists it.
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' }, ['ai:ready'], ['src/b.ts']);
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
+    ['ai:ready'],
+    ['src/b.ts'],
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(result.status, 'ticket_rejected');
@@ -283,7 +427,11 @@ test('a ticket that passes starts normally: one run, no comment, the label stays
 });
 
 test('a ticket whose file is missing on the default branch starts no run when TICKET_PREFLIGHT_BLOCK lists rule 4', async () => {
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3,4' }, ['ai:ready'], ['src/a.ts']);
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3,4' },
+    ['ai:ready'],
+    ['src/a.ts'],
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', GOOD));
   assert.equal(result.status, 'ticket_rejected');
   assert.match(forge.comments[0].body, /rule 4: `src\/a\.ts` is listed in Files but does not exist/);
@@ -298,7 +446,15 @@ test('rule 4 reads the Forgejo contents API: a 404 breaks the ticket, a file tha
     if (path.endsWith('/pulls')) return { ok: true, status: 200, json: async () => [] };
     if (request.method === 'POST') return { ok: true, status: 201, json: async () => ({ id: 1 }) };
     if (path.endsWith('/labels')) return { ok: true, status: 200, json: async () => [] };
-    return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        execution_status: 'running',
+        metrics: null,
+        stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } },
+      }),
+    };
   };
   const config = loadConfig(env({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3,4' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
@@ -382,7 +538,13 @@ const OPENAPI_53 = [
 ].join('\n');
 // The default branch of openapi-generator: the generator files that the ticket names and that exist there, and src/models.ts which Steps names.
 // test/ts-models.test.ts is created by the ticket (Steps say so) and does not exist yet.
-const OPENAPI_REPO = { 'src/targets/typescript/index.ts': true, 'src/targets/typescript/models.ts': true, 'src/targets/index.ts': true, 'package.json': true, 'src/models.ts': true };
+const OPENAPI_REPO = {
+  'src/targets/typescript/index.ts': true,
+  'src/targets/typescript/models.ts': true,
+  'src/targets/index.ts': true,
+  'package.json': true,
+  'src/models.ts': true,
+};
 const onOpenapi = async (path) => OPENAPI_REPO[path] ?? false;
 
 const LEVEL_UP_75 = [
@@ -429,7 +591,8 @@ test('the openapi-generator#53 ticket is not blocked: its names are listed, code
 });
 
 test('code, URLs, versions, prose words and fenced code are not paths for rule 1', async () => {
-  const body = ['## Steps',
+  const body = [
+    '## Steps',
     '1. Read `process.env.OUTPUT_DIR` and call `Array.isArray` on the list.',
     '2. Follow https://forge.example/docs/guide.md and forge.example/docs/format.md for the format.',
     '3. Pin `v1.2.3`; the target is Node.js 22 and users-3.1.yaml is the fixture.',
@@ -437,21 +600,57 @@ test('code, URLs, versions, prose words and fenced code are not paths for rule 1
     '```ts',
     'const dir = path.dirname(fileURLToPath(import.meta.url));',
     '```',
-    '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(await ticketViolations(body), []);
 });
 
 test('a bare file name in Steps is a violation unless a listed file has that basename or the repository has it', async () => {
-  const unlisted = ['## Steps', '1. Edit utils.ts after that.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const unlisted = [
+    '## Steps',
+    '1. Edit utils.ts after that.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(rulesOf(await ticketViolations(unlisted)), [1]);
   assert.match((await ticketViolations(unlisted))[0].text, /`utils\.ts` is named in Steps but not listed in Files/);
   assert.deepEqual(await ticketViolations(unlisted, async (path) => path === 'utils.ts' || path === 'src/a.ts'), []);
-  const suffix = ['## Steps', '1. Change `targets/typescript/models.ts`.', '## Files', '- `src/targets/typescript/models.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const suffix = [
+    '## Steps',
+    '1. Change `targets/typescript/models.ts`.',
+    '## Files',
+    '- `src/targets/typescript/models.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   assert.deepEqual(await ticketViolations(suffix), []);
 });
 
 test('a path inside a fenced block of Steps counts only with a slash', async () => {
-  const fenced = ['## Steps', '```sh', 'cat models.ts', 'cat src/x.ts', '```', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const fenced = [
+    '## Steps',
+    '```sh',
+    'cat models.ts',
+    'cat src/x.ts',
+    '```',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const found = await ticketViolations(fenced);
   assert.deepEqual(rulesOf(found), [1]);
   assert.match(found[0].text, /`src\/x\.ts`/);
@@ -472,7 +671,12 @@ test('the levelUp#76 ticket breaks rule 4 for each file when no listed file exis
 
 test('the openapi-generator#53 ticket starts with its open pull request #85 and nothing is closed or commented; its advisory finding is counted', async () => {
   metrics.reset();
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['test/ts-models.test.ts'], [pullOf(85, 1)]);
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan' },
+    ['ai:ready'],
+    ['test/ts-models.test.ts'],
+    [pullOf(85, 1)],
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', OPENAPI_53));
   assert.equal(result.status, 'queued');
   assert.deepEqual(forge.comments, []);
@@ -484,8 +688,22 @@ test('the openapi-generator#53 ticket starts with its open pull request #85 and 
 
 test('a rejected ticket with an open pull request is skipped: no comment, no label change, no close call', async () => {
   metrics.reset();
-  const broken = ['## Steps', '1. Change `src/b.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' }, ['ai:ready'], ['src/b.ts'], [pullOf(85, 1)]);
+  const broken = [
+    '## Steps',
+    '1. Change `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
+    ['ai:ready'],
+    ['src/b.ts'],
+    [pullOf(85, 1)],
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.notEqual(result.status, 'ticket_rejected');
   assert.deepEqual(forge.comments, []);
@@ -499,7 +717,14 @@ test('a rejected ticket with an open pull request is skipped: no comment, no lab
 test('a ticket that was worked on before is skipped even when its pull request is gone', async () => {
   const broken = ['## Steps', '1. Do it.'].join('\n');
   const { dispatcher, forge, jobs } = await build({ SPLIT_LABEL: 'ai:plan' });
-  jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', event: ticket('ai:ready', GOOD), status: 'done', created: clock - 1, finished: clock - 1 });
+  jobs.add({
+    key: 'owner/hello#1:ai:ready',
+    label: 'ai:ready',
+    event: ticket('ai:ready', GOOD),
+    status: 'done',
+    created: clock - 1,
+    finished: clock - 1,
+  });
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'queued');
   assert.deepEqual(forge.comments, []);
@@ -509,7 +734,9 @@ test('a ticket that was worked on before is skipped even when its pull request i
 test('when the open pull requests cannot be read, a ticket is not rejected', async () => {
   const broken = ['## Steps', '1. Do it.'].join('\n');
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' });
-  dispatcher.preflight.forge.listPulls = async () => { throw new Error('forge down'); };
+  dispatcher.preflight.forge.listPulls = async () => {
+    throw new Error('forge down');
+  };
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'queued');
   assert.deepEqual(forge.comments, []);
@@ -517,8 +744,21 @@ test('when the open pull requests cannot be read, a ticket is not rejected', asy
 });
 
 test('a rejected ticket without a pull request is routed to the planner and no pull request is closed', async () => {
-  const broken = ['## Steps', '1. Change `src/b.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' }, ['ai:ready'], ['src/b.ts']);
+  const broken = [
+    '## Steps',
+    '1. Change `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
+    ['ai:ready'],
+    ['src/b.ts'],
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'ticket_rejected');
   assert.deepEqual(forge.added, ['ai:plan']);
@@ -527,9 +767,22 @@ test('a rejected ticket without a pull request is routed to the planner and no p
 
 test('the rejection comment names at most six violations and counts the rest', async () => {
   const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => '`src/x' + i + '.ts`');
-  const broken = ['## Steps', '1. Touch ' + names.join(', ') + '.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const broken = [
+    '## Steps',
+    '1. Touch ' + names.join(', ') + '.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const missing = names.map((name) => name.slice(1, -1));
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' }, ['ai:ready'], missing);
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
+    ['ai:ready'],
+    missing,
+  );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'ticket_rejected');
   const body = forge.comments[0].body;
@@ -554,7 +807,14 @@ test('the pre-flight counts its results and the rules it rejects', async () => {
 
 // openapi-generator: the generator's Steps name the files it emits (commands.ts, models.ts, src/models.ts, dist/index.js, dist/index.d.ts) and a
 // helper script (scripts/update-golden.sh). The ticket changes only the template and the fixture, which are listed.
-const EMITTED = ['commands.ts', 'models.ts', 'src/models.ts', 'dist/index.js', 'dist/index.d.ts', 'scripts/update-golden.sh'];
+const EMITTED = [
+  'commands.ts',
+  'models.ts',
+  'src/models.ts',
+  'dist/index.js',
+  'dist/index.d.ts',
+  'scripts/update-golden.sh',
+];
 const GENERATOR_TICKET = [
   '## Steps',
   '1. In `src/generators/typescript/index.ts` render the discriminator of a oneOf schema.',
@@ -570,7 +830,7 @@ const GENERATOR_TICKET = [
   '## Acceptance',
   '```sh',
   'npm test -- golden',
-  '```'
+  '```',
 ].join('\n');
 
 // homegraf#235: a helper script that the Steps read for the output format; it lives in another repository.
@@ -586,7 +846,7 @@ const HOMEGRAF_235 = [
   '## Acceptance',
   '```sh',
   'npm test -- smoke',
-  '```'
+  '```',
 ].join('\n');
 
 // levelUp#61: the CI file and the architecture note are named in Steps; the ticket changes neither.
@@ -603,7 +863,7 @@ const LEVEL_UP_61 = [
   '## Acceptance',
   '```sh',
   'npm test -- level-up',
-  '```'
+  '```',
 ].join('\n');
 
 test('openapi-generator tickets: the names of the emitted files and of the helper script are advisory, and the ticket is not rejected', async () => {
@@ -628,15 +888,32 @@ test('levelUp#61: the CI file and the architecture note named in Steps are advis
 
 test('an advisory finding goes into the worker prompt as one pre-flight note: the run starts, with no comment and no label change', async () => {
   metrics.reset();
-  const body = ['## Steps', '1. Change `src/a.ts` and emit `commands.ts` from it.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const body = [
+    '## Steps',
+    '1. Change `src/a.ts` and emit `commands.ts` from it.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['commands.ts']);
   const result = await dispatcher.enqueue(ticket('ai:ready', body));
   await dispatcher.tick();
   assert.equal(result.status, 'queued');
   assert.equal(starts().length, 1);
   const text = starts()[0].body.initial_message.content[0].text;
-  assert.ok(text.includes('Pre-flight notes, not blockers: the Steps name `commands.ts`, which the Files list does not contain. Stay within the Files list unless the step clearly needs it, and say so in the pull request.'), text);
-  assert.ok(text.indexOf('Pre-flight notes, not blockers:') < text.indexOf('<<<UNTRUSTED_ISSUE_TEXT'), 'the note comes before the untrusted ticket text');
+  assert.ok(
+    text.includes(
+      'Pre-flight notes, not blockers: the Steps name `commands.ts`, which the Files list does not contain. Stay within the Files list unless the step clearly needs it, and say so in the pull request.',
+    ),
+    text,
+  );
+  assert.ok(
+    text.indexOf('Pre-flight notes, not blockers:') < text.indexOf('<<<UNTRUSTED_ISSUE_TEXT'),
+    'the note comes before the untrusted ticket text',
+  );
   assert.deepEqual(forge.comments, []);
   assert.deepEqual(forge.removed, []);
   assert.deepEqual(forge.added, []);
@@ -645,13 +922,25 @@ test('an advisory finding goes into the worker prompt as one pre-flight note: th
 });
 
 test('rule 1 advises by default on the same ticket as before: the run starts and the prompt names the file', async () => {
-  const broken = ['## Steps', '1. Change `src/b.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const broken = [
+    '## Steps',
+    '1. Change `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['src/b.ts']);
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(result.status, 'queued');
   assert.equal(starts().length, 1);
-  assert.match(starts()[0].body.initial_message.content[0].text, /Pre-flight notes, not blockers: the Steps name `src\/b\.ts`, which the Files list does not contain\./);
+  assert.match(
+    starts()[0].body.initial_message.content[0].text,
+    /Pre-flight notes, not blockers: the Steps name `src\/b\.ts`, which the Files list does not contain\./,
+  );
   assert.deepEqual(forge.comments, []);
 });
 
@@ -660,13 +949,32 @@ test('rule 4 in its strict form starts the run by default, with a note; the note
   const result = await dispatcher.enqueue(ticket('ai:ready', GOOD));
   await dispatcher.tick();
   assert.equal(result.status, 'queued');
-  assert.match(starts()[0].body.initial_message.content[0].text, /Pre-flight notes, not blockers: `src\/a\.ts` is listed in Files but does not exist on the default branch and is not marked new\./);
+  assert.match(
+    starts()[0].body.initial_message.content[0].text,
+    /Pre-flight notes, not blockers: `src\/a\.ts` is listed in Files but does not exist on the default branch and is not marked new\./,
+  );
   assert.deepEqual(forge.comments, []);
 });
 
 test('rule 2 and rule 3 still block by default: no run starts, and the comment names only the blocking rule', async () => {
-  const noCommand = ['## Steps', '1. Change `src/a.ts` and emit `commands.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', 'Run the tests and read the output.'].join('\n');
-  const placeholder = ['## Steps', '1. Change `src/a.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', '<command>', '```'].join('\n');
+  const noCommand = [
+    '## Steps',
+    '1. Change `src/a.ts` and emit `commands.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    'Run the tests and read the output.',
+  ].join('\n');
+  const placeholder = [
+    '## Steps',
+    '1. Change `src/a.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    '<command>',
+    '```',
+  ].join('\n');
   assert.deepEqual(blockingRules(await ticketViolations(noCommand, notOnBranch(['commands.ts']))), [2]);
   assert.deepEqual(blockingRules(await ticketViolations(placeholder)), [3]);
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['commands.ts']);
@@ -687,19 +995,38 @@ test('TICKET_PREFLIGHT_BLOCK is a comma list of rule numbers from 1 to 4 (defaul
   assert.deepEqual(loadConfig(env({ TICKET_PREFLIGHT_BLOCK: '1,2,3,4' })).ticketPreflightBlock, [1, 2, 3, 4]);
   assert.deepEqual(loadConfig(env({ TICKET_PREFLIGHT_BLOCK: 'none' })).ticketPreflightBlock, []);
   for (const bad of ['5', '0', '2,,3', '2;3', 'two', '1.5', 'none,2', '2,3,']) {
-    assert.throws(() => loadConfig(env({ TICKET_PREFLIGHT_BLOCK: bad })), /TICKET_PREFLIGHT_BLOCK must be a comma list of rule numbers from 1 to 4/, bad);
+    assert.throws(
+      () => loadConfig(env({ TICKET_PREFLIGHT_BLOCK: bad })),
+      /TICKET_PREFLIGHT_BLOCK must be a comma list of rule numbers from 1 to 4/,
+      bad,
+    );
   }
 });
 
 test('the pre-flight notes: none for no findings; at most six named, then the count', () => {
   assert.deepEqual(preflightNoteLines([]), []);
   const notes = [1, 2, 3, 4, 5, 6, 7].map((i) => 'note ' + i);
-  assert.deepEqual(preflightNoteLines(notes), ['Pre-flight notes, not blockers: note 1; note 2; note 3; note 4; note 5; note 6 (and 1 more). Stay within the Files list unless the step clearly needs it, and say so in the pull request.']);
+  assert.deepEqual(preflightNoteLines(notes), [
+    'Pre-flight notes, not blockers: note 1; note 2; note 3; note 4; note 5; note 6 (and 1 more). Stay within the Files list unless the step clearly needs it, and say so in the pull request.',
+  ]);
 });
 
 test('TICKET_PREFLIGHT=0 gives no notes and no rejection: the advisory findings are not read at all', async () => {
-  const { dispatcher, forge } = await build({ TICKET_PREFLIGHT: '0', SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['commands.ts']);
-  const body = ['## Steps', '1. Emit `commands.ts`.', '## Files', '- `src/a.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const { dispatcher, forge } = await build(
+    { TICKET_PREFLIGHT: '0', SPLIT_LABEL: 'ai:plan' },
+    ['ai:ready'],
+    ['commands.ts'],
+  );
+  const body = [
+    '## Steps',
+    '1. Emit `commands.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
   const result = await dispatcher.enqueue(ticket('ai:ready', body));
   await dispatcher.tick();
   assert.equal(result.status, 'queued');

@@ -43,7 +43,10 @@ export class TicketCleanup {
     try {
       if (!(await this.ticketGone(repository, number))) return false;
     } catch (error) {
-      this.host.logger.error('could not check whether #' + number + ' of ' + repository + ' still exists:', error.message);
+      this.host.logger.error(
+        'could not check whether #' + number + ' of ' + repository + ' still exists:',
+        error.message,
+      );
       return false;
     }
     return this.dropDeleted(repository, number, false);
@@ -56,18 +59,26 @@ export class TicketCleanup {
     if (isDry(this.host.config, repository)) return false;
     const name = repository.toLowerCase();
     const ticket = name + '#' + number;
-    const jobs = this.host.jobs.list(true).filter((job) => (job.status === 'waiting' || job.status === 'queued')
-      && job.event.repository.full_name.toLowerCase() === name
-      && (pull ? job.event.pull_request?.number === number : job.key.split(':')[0] === ticket));
+    const jobs = this.host.jobs
+      .list(true)
+      .filter(
+        (job) =>
+          (job.status === 'waiting' || job.status === 'queued') &&
+          job.event.repository.full_name.toLowerCase() === name &&
+          (pull ? job.event.pull_request?.number === number : job.key.split(':')[0] === ticket),
+      );
     if (!jobs.length) return false;
     const now = this.host.now();
     for (const job of jobs) {
       Object.assign(job, { status: 'deleted', finished: now, result: 'deleted' });
-      delete job.waiting_for; delete job.waiting_for_files;
+      delete job.waiting_for;
+      delete job.waiting_for_files;
     }
     if (!pull) this.host.jobs.markClosed(ticket);
     metrics.inc('forgehands_deleted_tickets_total');
-    this.host.logger.error(repository + (pull ? '!pr' : '#') + number + ': deleted in the forge, its waiting jobs are dropped');
+    this.host.logger.error(
+      repository + (pull ? '!pr' : '#') + number + ': deleted in the forge, its waiting jobs are dropped',
+    );
     await this.host.jobs.persist(now);
     return true;
   }
@@ -78,14 +89,24 @@ export class TicketCleanup {
   async dropQueuedOf(repository: string, number: number): Promise<number> {
     if (isDry(this.host.config, repository)) return 0;
     const ticket = repository.toLowerCase() + '#' + number;
-    const jobs = this.host.jobs.list(true).filter((job) => (job.status === 'waiting' || job.status === 'queued') && job.key.toLowerCase().split(':')[0] === ticket);
+    const jobs = this.host.jobs
+      .list(true)
+      .filter(
+        (job) =>
+          (job.status === 'waiting' || job.status === 'queued') && job.key.toLowerCase().split(':')[0] === ticket,
+      );
     if (!jobs.length) return 0;
     const now = this.host.now();
     for (const job of jobs) {
       // A dropped job accrued no provider wait after the drop; the capped window stays as evidence.
       clipProviderRetryWait(job, now);
-      Object.assign(job, { status: 'deleted', finished: now, result: 'dropped: the ticket was closed before the run started' });
-      delete job.waiting_for; delete job.waiting_for_files;
+      Object.assign(job, {
+        status: 'deleted',
+        finished: now,
+        result: 'dropped: the ticket was closed before the run started',
+      });
+      delete job.waiting_for;
+      delete job.waiting_for_files;
     }
     this.host.jobs.markClosed(ticket);
     this.host.logger.error(ticket + ': closed while its runs were queued, ' + jobs.length + ' queued run(s) dropped');
@@ -116,8 +137,14 @@ export class TicketCleanup {
     let changed = false;
     for (const job of kept) {
       if (isDry(this.host.config, job.event.repository.full_name)) continue;
-      Object.assign(job, { status: 'deleted', finished: now, result: 'dropped: the end-to-end run was interrupted before this run started' });
-      delete job.waiting_for; delete job.waiting_for_files; delete job.waiting_for_run;
+      Object.assign(job, {
+        status: 'deleted',
+        finished: now,
+        result: 'dropped: the end-to-end run was interrupted before this run started',
+      });
+      delete job.waiting_for;
+      delete job.waiting_for_files;
+      delete job.waiting_for_run;
       changed = true;
     }
     if (changed) await this.host.jobs.persist(now);
@@ -133,7 +160,9 @@ export class TicketCleanup {
   // The issue ("repo#number") is closed in the forge: its jobs leave the waiting and failed lists of the status page (see JobStore.markClosed).
   async markClosed(ticket: string): Promise<boolean> {
     if (isDry(this.host.config, ticket.split('#')[0]) || !this.host.jobs.markClosed(ticket)) return false;
-    await this.host.jobs.persist(this.host.now()).catch((error) => this.host.logger.error('persist failed:', error.message));
+    await this.host.jobs
+      .persist(this.host.now())
+      .catch((error) => this.host.logger.error('persist failed:', error.message));
     return true;
   }
 
@@ -143,16 +172,28 @@ export class TicketCleanup {
   async sweepClosed(now: number): Promise<boolean> {
     if (!this.host.config.forgejo || now < this.nextClosedSweep) return false;
     const tickets = new Map<string, Job[]>();
-    for (const job of this.host.jobs.list()) if (!job.key.split(':')[0].includes('!')) tickets.set(job.key.split(':')[0], [...(tickets.get(job.key.split(':')[0]) || []), job]);
+    for (const job of this.host.jobs.list())
+      if (!job.key.split(':')[0].includes('!'))
+        tickets.set(job.key.split(':')[0], [...(tickets.get(job.key.split(':')[0]) || []), job]);
     const candidates = [...tickets].filter(([ticket, list]) => {
-      if (isDry(this.host.config, ticket.split('#')[0]) || list.every((job) => job.archived_view) || list.some((job) => job.status === 'running' || job.status === 'queued')) return false;
+      if (
+        isDry(this.host.config, ticket.split('#')[0]) ||
+        list.every((job) => job.archived_view) ||
+        list.some((job) => job.status === 'running' || job.status === 'queued')
+      )
+        return false;
       const checked = this.closedChecked.get(ticket);
       if (checked !== undefined && now - checked < 86400000) return false;
-      const countedKinds = list.filter((job) => job.started || job.status !== 'failed').map((job) => this.host.config.routes.get(job.label)?.kind);
+      const countedKinds = list
+        .filter((job) => job.started || job.status !== 'failed')
+        .map((job) => this.host.config.routes.get(job.label)?.kind);
       const rounds = countedKinds.filter((kind) => kind === 'pull_request' || kind === 'ci_failure').length;
       const conflictRounds = countedKinds.filter((kind) => kind === 'conflict').length;
-      return list.some((job) => job.status === 'failed' || job.status === 'waiting')
-        || rounds >= this.host.config.maxRounds || conflictRounds >= this.host.config.conflictRounds;
+      return (
+        list.some((job) => job.status === 'failed' || job.status === 'waiting') ||
+        rounds >= this.host.config.maxRounds ||
+        conflictRounds >= this.host.config.conflictRounds
+      );
     });
     this.nextClosedSweep = now + (candidates.length > 20 ? 3600000 : 86400000);
     let changed = false;
@@ -161,11 +202,15 @@ export class TicketCleanup {
       try {
         const issue = await this.host.forge.getIssue(repository, number);
         if (!issue) continue;
-        if (issue.state === 'closed') { if (await this.markClosed(ticket)) changed = true; }
-        else this.closedChecked.set(ticket, now);
+        if (issue.state === 'closed') {
+          if (await this.markClosed(ticket)) changed = true;
+        } else this.closedChecked.set(ticket, now);
       } catch (error) {
         // A 404 is the ledger sync's to decide (it marks an issue deleted in the forge after two passes): the sweep does not log it again and again.
-        if (/HTTP 404\b/.test(error.message)) { this.closedChecked.set(ticket, now); continue; }
+        if (/HTTP 404\b/.test(error.message)) {
+          this.closedChecked.set(ticket, now);
+          continue;
+        }
         this.host.logger.error('could not read #' + number + ' of ' + repository + ':', error.message);
       }
     }
@@ -182,16 +227,32 @@ export class TicketCleanup {
     let changed = false;
     let done = 0;
     for (const job of this.host.jobs.list()) {
-      if (job.archived || !job.conversation_id || !job.finished || job.finished > before || (job.status !== 'done' && job.status !== 'failed')) continue;
+      if (
+        job.archived ||
+        !job.conversation_id ||
+        !job.finished ||
+        job.finished > before ||
+        (job.status !== 'done' && job.status !== 'failed')
+      )
+        continue;
       if (isDry(this.host.config, job.event.repository.full_name)) continue; // a dry run archives nothing, and must not mark it as done
       if (done++ >= 20) break;
       try {
         const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id));
-        if (response.status === 404) { job.archived = true; changed = true; continue; }
+        if (response.status === 404) {
+          job.archived = true;
+          changed = true;
+          continue;
+        }
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const data = (await response.json()) as Json;
         if ((data.execution_status || data.status) === 'running') continue;
-        const patched = await this.host.api('PATCH', '/api/conversations/' + encodeURIComponent(job.conversation_id), { tags: { ...(data.tags || {}), archived: 'true' } }, job.event.repository.full_name);
+        const patched = await this.host.api(
+          'PATCH',
+          '/api/conversations/' + encodeURIComponent(job.conversation_id),
+          { tags: { ...(data.tags || {}), archived: 'true' } },
+          job.event.repository.full_name,
+        );
         if (!patched.ok) throw new Error('HTTP ' + patched.status);
         job.archived = true;
         changed = true;
@@ -207,27 +268,47 @@ export class TicketCleanup {
     if (!days || (this.lastDelete && now - this.lastDelete < 3600000)) return false;
     this.lastDelete = now;
     const perPass = 40;
-    const cutoff = (status: string) => now - (status === 'done' ? days : this.host.config.deleteFailedAfterDays) * 86400000;
+    const cutoff = (status: string) =>
+      now - (status === 'done' ? days : this.host.config.deleteFailedAfterDays) * 86400000;
     const all = this.host.jobs.list();
     // The tickets with a nudge or a resume pending, and the tickets that are closed (every job of them marked archived_view).
-    const pending = new Set(all.filter((job) => job.nudge_pending || job.resume_pending).map((job) => job.key.split(':')[0]));
+    const pending = new Set(
+      all.filter((job) => job.nudge_pending || job.resume_pending).map((job) => job.key.split(':')[0]),
+    );
     const closed = new Set(all.filter((job) => job.archived_view).map((job) => job.key.split(':')[0]));
     const byConversation = new Map<string, Job[]>();
-    for (const job of all) if (job.conversation_id) byConversation.set(job.conversation_id, [...(byConversation.get(job.conversation_id) || []), job]);
+    for (const job of all)
+      if (job.conversation_id)
+        byConversation.set(job.conversation_id, [...(byConversation.get(job.conversation_id) || []), job]);
     let deleted = 0;
     let kept = 0;
     let changed = false;
     for (const [conversation, jobs] of byConversation) {
       if (jobs.every((job) => job.conversation_deleted)) continue;
       // Every job of the conversation must be finished with it (terminal, archived, old enough), else a run still needs it.
-      const aged = (job: Job) => !!job.archived && !!job.finished && (job.status === 'done' || job.status === 'failed' || job.status === 'deleted') && job.finished <= cutoff(job.status);
+      const aged = (job: Job) =>
+        !!job.archived &&
+        !!job.finished &&
+        (job.status === 'done' || job.status === 'failed' || job.status === 'deleted') &&
+        job.finished <= cutoff(job.status);
       if (!jobs.every((job) => job.conversation_deleted || aged(job))) continue;
       const ticket = jobs[0].key.split(':')[0];
-      if (pending.has(ticket) && !closed.has(ticket)) { kept += 1; continue; }
-      if (deleted >= perPass) { kept += 1; continue; }
+      if (pending.has(ticket) && !closed.has(ticket)) {
+        kept += 1;
+        continue;
+      }
+      if (deleted >= perPass) {
+        kept += 1;
+        continue;
+      }
       if (isDry(this.host.config, jobs[0].event.repository.full_name)) continue; // a dry run deletes nothing, and marks nothing
       try {
-        const response = await this.host.api('DELETE', '/api/conversations/' + encodeURIComponent(conversation), undefined, jobs[0].event.repository.full_name);
+        const response = await this.host.api(
+          'DELETE',
+          '/api/conversations/' + encodeURIComponent(conversation),
+          undefined,
+          jobs[0].event.repository.full_name,
+        );
         if (response.status !== 404 && !response.ok) throw new Error('HTTP ' + response.status);
         for (const job of jobs) job.conversation_deleted = true;
         deleted += 1;
@@ -236,7 +317,10 @@ export class TicketCleanup {
         this.host.logger.log?.(jobs[0].key + ': conversation deleted');
       } catch (error) {
         kept += 1;
-        this.host.logger.error('could not delete the conversation of ' + jobs[0].key + ', trying again on the next pass:', error.message);
+        this.host.logger.error(
+          'could not delete the conversation of ' + jobs[0].key + ', trying again on the next pass:',
+          error.message,
+        );
       }
     }
     this.host.logger.error('conversations: ' + deleted + ' deleted, ' + kept + ' kept');

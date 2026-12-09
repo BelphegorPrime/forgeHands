@@ -33,7 +33,11 @@ export function reviewRouteOf(config: DirectConfig): string | undefined {
 
 // The epics of a repository the ledger knows: a ticket that had a run of an epic label, or of the epic review, or an epic review record. The default
 // branch is the one the events of the repository carry (null when the ledger has none of them).
-export function ledgerEpics(config: DirectConfig, jobs: JobStore, repository: string): { numbers: Set<number>; branch: string | null } {
+export function ledgerEpics(
+  config: DirectConfig,
+  jobs: JobStore,
+  repository: string,
+): { numbers: Set<number>; branch: string | null } {
   const name = repository.toLowerCase();
   const review = reviewRouteOf(config);
   const numbers = new Set<number>();
@@ -72,7 +76,10 @@ export function pendingEpics(config: DirectConfig, jobs: JobStore): Set<string> 
 
 // The epic sweep of one repository. Returns true when the ledger changed (the caller persists it). Never throws: a failed read is logged and the
 // epic is looked at in the next pass.
-export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; forge: Forge; logger: Logger; now: number; hooks: EpicSweepHooks }, repository: string): Promise<boolean> {
+export async function sweepEpics(
+  deps: { config: DirectConfig; jobs: JobStore; forge: Forge; logger: Logger; now: number; hooks: EpicSweepHooks },
+  repository: string,
+): Promise<boolean> {
   const { config, jobs, forge, logger, now, hooks } = deps;
   if (isDry(config, repository)) return false;
   const name = repository.toLowerCase();
@@ -84,9 +91,13 @@ export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; f
   if (forge.issuesWithLabel) {
     for (const label of labels) {
       try {
-        for (const issue of (await forge.issuesWithLabel(repository, label, MAX_LISTED)) || []) if (Number.isSafeInteger(issue?.number)) listed.add(issue.number);
+        for (const issue of (await forge.issuesWithLabel(repository, label, MAX_LISTED)) || [])
+          if (Number.isSafeInteger(issue?.number)) listed.add(issue.number);
       } catch (error) {
-        logger.error('epic sweep: could not list the open issues with ' + label + ' in ' + repository + ':', (error as Error).message);
+        logger.error(
+          'epic sweep: could not list the open issues with ' + label + ' in ' + repository + ':',
+          (error as Error).message,
+        );
       }
     }
   }
@@ -100,11 +111,18 @@ export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; f
   const numbers = new Set([...listed, ...[...known.numbers].filter((number) => !closedInLedger.has(number))]);
   // Records of epics that are no longer candidates (no label, no run) are dropped.
   for (const [key, record] of [...jobs.epicSweeps]) {
-    if (record.repository === name && !numbers.has(record.issue)) { jobs.epicSweeps.delete(key); changed = true; }
+    if (record.repository === name && !numbers.has(record.issue)) {
+      jobs.epicSweeps.delete(key);
+      changed = true;
+    }
   }
   if (!numbers.size) return changed;
   // The oldest look first; an epic never looked at comes before all of them.
-  const order = [...numbers].sort((a, b) => (jobs.epicSweeps.get(epicKeyOf(repository, a))?.checked_at ?? 0) - (jobs.epicSweeps.get(epicKeyOf(repository, b))?.checked_at ?? 0));
+  const order = [...numbers].sort(
+    (a, b) =>
+      (jobs.epicSweeps.get(epicKeyOf(repository, a))?.checked_at ?? 0) -
+      (jobs.epicSweeps.get(epicKeyOf(repository, b))?.checked_at ?? 0),
+  );
   let reads = 0;
   let starts = 0;
   for (const number of order) {
@@ -127,7 +145,8 @@ export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; f
       reads += 1;
       subs = await forge.dependencies(repository, number);
     } catch (error) {
-      if (!/HTTP 404\b/.test((error as Error).message)) logger.error('epic sweep: could not read #' + number + ' of ' + repository + ':', (error as Error).message);
+      if (!/HTTP 404\b/.test((error as Error).message))
+        logger.error('epic sweep: could not read #' + number + ' of ' + repository + ':', (error as Error).message);
       continue;
     }
     const list = Array.isArray(subs) ? subs : [];
@@ -135,8 +154,14 @@ export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; f
     // The latest close of the sub-issues; a close the forge does not date counts as seen now.
     const closes = list.filter((sub) => sub?.state !== 'open').map((sub) => Date.parse(String(sub.closed_at ?? '')));
     const record: EpicSweepRecord = {
-      repository: name, issue: number, deps: list.length, open, last_closed: closes.length ? Math.max(...closes.map((at) => Number.isFinite(at) ? at : now)) : now,
-      checked_at: now, sha: previous?.sha ?? null, started_at: previous?.started_at ?? null
+      repository: name,
+      issue: number,
+      deps: list.length,
+      open,
+      last_closed: closes.length ? Math.max(...closes.map((at) => (Number.isFinite(at) ? at : now))) : now,
+      checked_at: now,
+      sha: previous?.sha ?? null,
+      started_at: previous?.started_at ?? null,
     };
     jobs.epicSweeps.set(key, record);
     changed = true;
@@ -155,22 +180,53 @@ export async function sweepEpics(deps: { config: DirectConfig; jobs: JobStore; f
       reads += 1;
       sha = await forge.branchTip(repository, branch);
     } catch (error) {
-      logger.error('epic sweep: could not read the head of ' + repository + ' ' + branch + ' for #' + number + ':', (error as Error).message);
+      logger.error(
+        'epic sweep: could not read the head of ' + repository + ' ' + branch + ' for #' + number + ':',
+        (error as Error).message,
+      );
       continue;
     }
     if (!sha || previous?.sha === sha) continue; // one start per head: started on this head already
     const event = {
-      type: 'epic.done', source: forge.kind, action: 'sweep', label: route,
+      type: 'epic.done',
+      source: forge.kind,
+      action: 'sweep',
+      label: route,
       repository: { full_name: repository, clone_url: null, html_url: null, default_branch: branch },
-      issue: { number, title: String(issue.title || '').slice(0, 1000), body: String(issue.body || '').slice(0, 50000), html_url: issue.html_url || null, comments: issue.comments || 0, labels: names },
-      sender: { login: null }
+      issue: {
+        number,
+        title: String(issue.title || '').slice(0, 1000),
+        body: String(issue.body || '').slice(0, 50000),
+        html_url: issue.html_url || null,
+        comments: issue.comments || 0,
+        labels: names,
+      },
+      sender: { login: null },
     } as unknown as ForgeEvent;
-    if (!(await hooks.startReview(event, { number, title: issue.title, body: issue.body, html_url: issue.html_url || null, comments: issue.comments || 0, labels: issue.labels || [] }))) continue;
+    if (
+      !(await hooks.startReview(event, {
+        number,
+        title: issue.title,
+        body: issue.body,
+        html_url: issue.html_url || null,
+        comments: issue.comments || 0,
+        labels: issue.labels || [],
+      }))
+    )
+      continue;
     starts += 1;
     record.sha = sha;
     record.started_at = now;
     metrics.inc('forgehands_epic_sweep_starts_total');
-    logger.error(repository + '#' + number + ': all ' + list.length + ' sub-issue(s) closed and no epic review since, starting it on head ' + sha.slice(0, 7));
+    logger.error(
+      repository +
+        '#' +
+        number +
+        ': all ' +
+        list.length +
+        ' sub-issue(s) closed and no epic review since, starting it on head ' +
+        sha.slice(0, 7),
+    );
   }
   return changed;
 }

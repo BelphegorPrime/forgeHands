@@ -14,12 +14,22 @@ const AGENT = 'forgehands-agent';
 const BODY = 'git clone https://forge.example/owner/hello.git failed: fatal: transport error';
 
 const comment = (body: unknown, patch: Partial<CloneHandbackInput['comment']> = {}): CloneHandbackInput['comment'] => ({
-  login: AGENT, created_at: new Date(NOW - 3 * 60_000).toISOString(), body, ...patch
+  login: AGENT,
+  created_at: new Date(NOW - 3 * 60_000).toISOString(),
+  body,
+  ...patch,
 });
 
 const input = (body: unknown, patch: Partial<CloneHandbackInput> = {}): CloneHandbackInput => ({
-  comment: comment(body), agentLogin: AGENT, runStarted: STARTED, now: NOW, repository: REPO, issue: ISSUE,
-  conversation: CONVERSATION, scope: 'ticket', ...patch
+  comment: comment(body),
+  agentLogin: AGENT,
+  runStarted: STARTED,
+  now: NOW,
+  repository: REPO,
+  issue: ISSUE,
+  conversation: CONVERSATION,
+  scope: 'ticket',
+  ...patch,
 });
 
 const accepted = (value: ReturnType<typeof classifyCloneHandback>) => {
@@ -28,27 +38,58 @@ const accepted = (value: ReturnType<typeof classifyCloneHandback>) => {
 };
 
 test('accepts a generic failed clone as clone_failed', () => {
-  assert.deepEqual(classifyCloneHandback(input(BODY)), { class: 'clone_failed', repository: REPO, conversation: CONVERSATION });
+  assert.deepEqual(classifyCloneHandback(input(BODY)), {
+    class: 'clone_failed',
+    repository: REPO,
+    conversation: CONVERSATION,
+  });
 });
 
 test('accepts repository not found as repository_not_found', () => {
-  assert.equal(accepted(classifyCloneHandback(input("git clone https://forge.example/o/r.git failed: remote: Repository not found"))).class, 'repository_not_found');
+  assert.equal(
+    accepted(
+      classifyCloneHandback(input('git clone https://forge.example/o/r.git failed: remote: Repository not found')),
+    ).class,
+    'repository_not_found',
+  );
 });
 
 test('accepts a doubled host as host_misconfigured', () => {
-  assert.equal(accepted(classifyCloneHandback(input('git clone https://forge.example/https://forge.example/o/r.git'))).class, 'host_misconfigured');
+  assert.equal(
+    accepted(classifyCloneHandback(input('git clone https://forge.example/https://forge.example/o/r.git'))).class,
+    'host_misconfigured',
+  );
 });
 
 test('accepts a could-not-resolve host as host_misconfigured', () => {
-  assert.equal(accepted(classifyCloneHandback(input('git clone: could not resolve host: forge.example'))).class, 'host_misconfigured');
+  assert.equal(
+    accepted(classifyCloneHandback(input('git clone: could not resolve host: forge.example'))).class,
+    'host_misconfigured',
+  );
 });
 
 test('accepts authentication failed as auth_failed', () => {
-  assert.equal(accepted(classifyCloneHandback(input("git clone https://forge.example/o/r.git: authentication failed for 'https://forge.example/o/r.git'"))).class, 'auth_failed');
+  assert.equal(
+    accepted(
+      classifyCloneHandback(
+        input("git clone https://forge.example/o/r.git: authentication failed for 'https://forge.example/o/r.git'"),
+      ),
+    ).class,
+    'auth_failed',
+  );
 });
 
 test('accepts could not read username as auth_failed', () => {
-  assert.equal(accepted(classifyCloneHandback(input("git clone failed: fatal: could not read Username for 'https://forge.example': terminal prompts disabled"))).class, 'auth_failed');
+  assert.equal(
+    accepted(
+      classifyCloneHandback(
+        input(
+          "git clone failed: fatal: could not read Username for 'https://forge.example': terminal prompts disabled",
+        ),
+      ),
+    ).class,
+    'auth_failed',
+  );
 });
 
 test('treats a differently cased agent login as the same identity', () => {
@@ -99,19 +140,31 @@ test('rejects a parent comment with no attribution', () => {
 });
 
 test('accepts a parent comment attributed by repository and issue', () => {
-  assert.notEqual(classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE, { scope: 'parent' })), null);
+  assert.notEqual(
+    classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE, { scope: 'parent' })),
+    null,
+  );
 });
 
 test('rejects a parent comment that names only a longer ticket number', () => {
-  assert.equal(classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE + '0', { scope: 'parent' })), null);
+  assert.equal(
+    classifyCloneHandback(input('git clone failed: fatal: x ' + REPO + '#' + ISSUE + '0', { scope: 'parent' })),
+    null,
+  );
 });
 
 test('rejects a parent comment that names only a longer conversation id', () => {
-  assert.equal(classifyCloneHandback(input('git clone failed: fatal: ' + CONVERSATION + '9', { scope: 'parent' })), null);
+  assert.equal(
+    classifyCloneHandback(input('git clone failed: fatal: ' + CONVERSATION + '9', { scope: 'parent' })),
+    null,
+  );
 });
 
 test('accepts a parent comment attributed by conversation id, case-insensitively', () => {
-  assert.notEqual(classifyCloneHandback(input('git clone failed: fatal: x ' + CONVERSATION.toUpperCase(), { scope: 'parent' })), null);
+  assert.notEqual(
+    classifyCloneHandback(input('git clone failed: fatal: x ' + CONVERSATION.toUpperCase(), { scope: 'parent' })),
+    null,
+  );
 });
 
 test('rejects an ambiguous concurrent parent report', () => {
@@ -130,7 +183,8 @@ test('returns only class, repository and conversation and never the comment text
 });
 
 test('a parent comment counts only for the exact repository and issue, not for a longer owner or issue number', () => {
-  const on = (reference: string) => classifyCloneHandback(input(BODY + ' (ticket ' + reference + ')', { scope: 'parent' }))?.class ?? null;
+  const on = (reference: string) =>
+    classifyCloneHandback(input(BODY + ' (ticket ' + reference + ')', { scope: 'parent' }))?.class ?? null;
   assert.equal(on('owner/hello#7'), 'clone_failed');
   assert.equal(on('owner/hello#7.'), 'clone_failed', 'a full stop after the reference still names it');
   assert.equal(on('owner/hello#71'), null);

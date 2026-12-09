@@ -41,7 +41,13 @@ export function sanitizeRiskRecord(value: unknown): RiskRecord | null {
     const input = value as Record<string, unknown>;
 
     const repository = input.repository;
-    if (typeof repository !== 'string' || repository.length < 1 || repository.length > 200 || !REPOSITORY.test(repository)) return null;
+    if (
+      typeof repository !== 'string' ||
+      repository.length < 1 ||
+      repository.length > 200 ||
+      !REPOSITORY.test(repository)
+    )
+      return null;
 
     const pullRequest = input.pullRequest;
     if (typeof pullRequest !== 'number' || !Number.isSafeInteger(pullRequest) || pullRequest <= 0) return null;
@@ -95,5 +101,7 @@ export function sanitizeRiskRecord(value: unknown): RiskRecord | null {
       },
       missingEvidence,
     };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }

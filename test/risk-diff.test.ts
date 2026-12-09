@@ -107,4 +107,3 @@ test('a mergeBase that is not a 40-hex SHA answers unknown as malformed', async 
     reason: 'malformed diff',
   });
 });
-

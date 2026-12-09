@@ -30,7 +30,7 @@ const baseEnv = (extra = {}) => ({
   LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: WORKER, tier: 'free' } }),
   FORGE_TOKEN: 'tok',
   FORGE_URL: 'https://forge.example',
-  ...extra
+  ...extra,
 });
 
 // A fresh cleanup root (a real temp directory) and a ledger, both owned by the test.
@@ -38,7 +38,9 @@ async function setup(extra = {}) {
   const base = await mkdtemp(join(tmpdir(), 'forgehands-ws-'));
   const root = join(base, 'workspace');
   await mkdir(root);
-  const config = loadConfig(baseEnv({ DATA_FILE: join(base, 'deliveries.json'), WORKSPACE_CLEANUP_DIR: root, ...extra }));
+  const config = loadConfig(
+    baseEnv({ DATA_FILE: join(base, 'deliveries.json'), WORKSPACE_CLEANUP_DIR: root, ...extra }),
+  );
   const jobs = new JobStore(join(base, 'jobs.json'));
   await jobs.load();
   const logs = [];
@@ -47,15 +49,27 @@ async function setup(extra = {}) {
 }
 
 const issueEvent = (number, extra = {}) => ({
-  type: 'issues.labeled', source: 'forgejo', label: 'ai:ready', delivery_id: 'delivery' + number,
-  repository: { full_name: repo, clone_url: null, html_url: null, default_branch: 'main' }, sender: { login: 'marcel' },
-  issue: { number, title: 'Task ' + number, body: 'Do it', html_url: null, comments: 0, labels: ['ai:ready'] }, ...extra
+  type: 'issues.labeled',
+  source: 'forgejo',
+  label: 'ai:ready',
+  delivery_id: 'delivery' + number,
+  repository: { full_name: repo, clone_url: null, html_url: null, default_branch: 'main' },
+  sender: { login: 'marcel' },
+  issue: { number, title: 'Task ' + number, body: 'Do it', html_url: null, comments: 0, labels: ['ai:ready'] },
+  ...extra,
 });
 
 // A job in the ledger. `ended` is how long before NOW it finished (null: it did not finish).
 function addJob(jobs, event, status, { ended = null, created = NOW - 2 * DAY, label = 'ai:ready' } = {}) {
-  return jobs.add({ key: repo.toLowerCase() + '#' + event.issue.number + ':' + label, label, event, status, created,
-    ...(ended === null ? {} : { finished: NOW - ended }), ...(status === 'running' ? { started: created } : {}) });
+  return jobs.add({
+    key: repo.toLowerCase() + '#' + event.issue.number + ':' + label,
+    label,
+    event,
+    status,
+    created,
+    ...(ended === null ? {} : { finished: NOW - ended }),
+    ...(status === 'running' ? { started: created } : {}),
+  });
 }
 
 // A clone directory as OpenHands leaves it: some files, and a modification time `age` before NOW.
@@ -102,7 +116,11 @@ test('a directory of a queued, waiting or running job is never deleted, however 
   addJob(s.jobs, events[1], 'queued', { created: NOW - 10 * DAY });
   addJob(s.jobs, events[2], 'waiting', { created: NOW - 10 * DAY });
   // A round on the pull request of issue 10: its own directory, held by its own running job.
-  const round = { ...issueEvent(10), pull_request: { number: 40, head_ref: 'ai/issue-10', html_url: null }, delivery_id: 'abcdef12' };
+  const round = {
+    ...issueEvent(10),
+    pull_request: { number: 40, head_ref: 'ai/issue-10', html_url: null },
+    delivery_id: 'abcdef12',
+  };
   addJob(s.jobs, round, 'running', { created: NOW - 10 * DAY, label: 'ai:changes' });
   const dirs = [];
   for (const event of [...events, round]) dirs.push(await clone(s.root, workspaceName(event), 10 * DAY));
@@ -150,7 +168,9 @@ test('a symlink inside the tree that points outside is not followed: the target 
   await symlink(outside, join(s.root, 'owner-hello-issue-50'));
   await symlink(outside, join(s.root, 'misc'));
   // The link goes in before the age is set: a new entry would make the directory look young again.
-  const dir = await clone(s.root, 'owner-hello-issue-51', 3 * DAY, async (path) => symlink(join(outside, 'precious'), join(path, 'link')));
+  const dir = await clone(s.root, 'owner-hello-issue-51', 3 * DAY, async (path) =>
+    symlink(join(outside, 'precious'), join(path, 'link')),
+  );
   await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
   assert.equal(existsSync(join(outside, 'precious', 'keep.txt')), true);
   assert.equal(existsSync(dir), false, 'the clone itself is an orphan and goes, its link with it');
@@ -169,7 +189,10 @@ test('an empty WORKSPACE_CLEANUP_DIR switches the cleanup off; "/", a relative p
   assert.equal(ws.state(), null);
   assert.throws(() => loadConfig(baseEnv({ WORKSPACE_CLEANUP_DIR: '/' })), /root directory/);
   assert.throws(() => loadConfig(baseEnv({ WORKSPACE_CLEANUP_DIR: 'relative/dir' })), /absolute/);
-  assert.throws(() => loadConfig(baseEnv({ WORKSPACE_CLEANUP_DIR: '/srv/ws', WORKSPACE_CLEANUP_DRY: 'yes' })), /WORKSPACE_CLEANUP_DRY/);
+  assert.throws(
+    () => loadConfig(baseEnv({ WORKSPACE_CLEANUP_DIR: '/srv/ws', WORKSPACE_CLEANUP_DRY: 'yes' })),
+    /WORKSPACE_CLEANUP_DRY/,
+  );
   assert.equal(loadConfig(baseEnv({ WORKSPACE_CLEANUP_DIR: '/srv/ws/' })).workspaceCleanupDir, '/srv/ws');
   await rm(s.base, { recursive: true, force: true });
 });
@@ -184,7 +207,10 @@ test('WORKSPACE_CLEANUP_DRY=1 and DRY_RUN=1 log what would be deleted and delete
     await new Workspace(s.config, s.jobs, { now: () => NOW, logger: s.logger }).run();
     assert.equal(existsSync(orphan), true);
     assert.equal(existsSync(finished), true);
-    assert.ok(s.logs.some((line) => line.includes('owner-hello-issue-70: would be cleaned (orphan)')), s.logs.join('\n'));
+    assert.ok(
+      s.logs.some((line) => line.includes('owner-hello-issue-70: would be cleaned (orphan)')),
+      s.logs.join('\n'),
+    );
     assert.ok(s.logs.some((line) => line.includes('dry run')));
     await rm(s.base, { recursive: true, force: true });
   }
@@ -195,10 +221,13 @@ test('a failing delete is logged, the pass goes on, and the directory is tried a
   const failing = await clone(s.root, 'owner-hello-issue-80', 3 * DAY);
   const fine = await clone(s.root, 'owner-hello-issue-81', 3 * DAY);
   let refuse = true;
-  const fs = { ...nodeFs, rm: async (path, options) => {
-    if (refuse && path.endsWith('owner-hello-issue-80')) throw new Error('EACCES: permission denied');
-    return nodeFs.rm(path, options);
-  } };
+  const fs = {
+    ...nodeFs,
+    rm: async (path, options) => {
+      if (refuse && path.endsWith('owner-hello-issue-80')) throw new Error('EACCES: permission denied');
+      return nodeFs.rm(path, options);
+    },
+  };
   const ws = new Workspace(s.config, s.jobs, { now: () => NOW, logger: s.logger, fs });
   await ws.run();
   assert.equal(existsSync(fine), false);
@@ -232,7 +261,12 @@ test('the disk warning is sent once per 24 hours while the usage is at or above 
 test('a statfs failure is logged and does not stop the pass', async () => {
   const s = await setup();
   const dir = await clone(s.root, 'owner-hello-issue-90', 3 * DAY);
-  const fs = { ...nodeFs, statfs: async () => { throw new Error('ESTALE'); } };
+  const fs = {
+    ...nodeFs,
+    statfs: async () => {
+      throw new Error('ESTALE');
+    },
+  };
   const ws = new Workspace(s.config, s.jobs, { now: () => NOW, logger: s.logger, fs });
   await ws.run();
   assert.equal(existsSync(dir), false, 'the cleanup still ran');
@@ -247,11 +281,21 @@ test('below DISK_MIN_FREE_GB no new run starts and the status says why; a cleanu
   addJob(s.jobs, issueEvent(101), 'queued', { created: NOW - HOUR });
   // 2 GB free until the directory of the finished run is removed; then 20 GB.
   let free = 2 * GB;
-  const fs = { ...nodeFs,
+  const fs = {
+    ...nodeFs,
     statfs: async () => ({ bsize: 1, blocks: 100e9, bfree: free, bavail: free }),
-    rm: async (path, options) => { await nodeFs.rm(path, options); free = 20 * GB; } };
-  const send = async () => { throw new Error('no request expected: nothing may start'); };
-  const dispatcher = new Dispatcher(s.config, s.jobs, send, s.logger, () => NOW, { wants: () => false, notify: () => {} });
+    rm: async (path, options) => {
+      await nodeFs.rm(path, options);
+      free = 20 * GB;
+    },
+  };
+  const send = async () => {
+    throw new Error('no request expected: nothing may start');
+  };
+  const dispatcher = new Dispatcher(s.config, s.jobs, send, s.logger, () => NOW, {
+    wants: () => false,
+    notify: () => {},
+  });
   dispatcher.workspace.fs = fs;
   await dispatcher.workspace.poll();
   await dispatcher.workspace.run();
@@ -281,10 +325,37 @@ test('the name the prompt uses is the name the cleanup matches, for every kind o
     ['round', { ...issueEvent(11), pull_request: pull, delivery_id: 'deliv-42' }],
     ['fix', { ...issueEvent(11), type: 'ci.failure', pull_request: pull, ci, delivery_id: 'x' }],
     ['review', { ...issueEvent(11), type: 'ci.success', pull_request: pull, ci, delivery_id: 'x' }],
-    ['security', { ...issueEvent(11), type: 'ci.sensitive', pull_request: pull, ci, protected_files: ['infra/a'], delivery_id: 'x' }],
-    ['conflict', { ...issueEvent(11), type: 'pull_request.conflict', pull_request: pull, base_sha: 'feedface00', delivery_id: 'x' }],
+    [
+      'security',
+      {
+        ...issueEvent(11),
+        type: 'ci.sensitive',
+        pull_request: pull,
+        ci,
+        protected_files: ['infra/a'],
+        delivery_id: 'x',
+      },
+    ],
+    [
+      'conflict',
+      {
+        ...issueEvent(11),
+        type: 'pull_request.conflict',
+        pull_request: pull,
+        base_sha: 'feedface00',
+        delivery_id: 'x',
+      },
+    ],
     ['epic', { ...issueEvent(11), type: 'epic.done', epic: { children: [] } }],
-    ['bot', { ...issueEvent(11), bot: true, pull_request: { number: 77, head_ref: 'renovate/x', html_url: null }, delivery_id: 'x' }]
+    [
+      'bot',
+      {
+        ...issueEvent(11),
+        bot: true,
+        pull_request: { number: 77, head_ref: 'renovate/x', html_url: null },
+        delivery_id: 'x',
+      },
+    ],
   ];
   const config = s.config;
   for (const [kind, event] of events) {
@@ -308,7 +379,12 @@ test('the disk gauges and the cleanup counter are exported only while the cleanu
   const value = (name) => samples.find((sample) => sample.name === name)?.value;
   assert.equal(value('forgehands_workspace_disk_used_percent'), 91.5);
   assert.equal(value('forgehands_workspace_disk_free_bytes'), 4 * GB);
-  assert.equal(gaugeSamples(s.config, s.jobs, new Map(), NOW, null).some((sample) => sample.name.startsWith('forgehands_workspace_')), false);
+  assert.equal(
+    gaugeSamples(s.config, s.jobs, new Map(), NOW, null).some((sample) =>
+      sample.name.startsWith('forgehands_workspace_'),
+    ),
+    false,
+  );
   const text = metrics.render(samples);
   assert.ok(text.includes('# TYPE forgehands_workspace_disk_free_bytes gauge'));
   // The counter lives in the process (earlier tests of this file deleted directories), so only its line shape is checked.
@@ -318,7 +394,13 @@ test('the disk gauges and the cleanup counter are exported only while the cleanu
 
 test('a finished re-review workspace is eligible for cleanup after WORKSPACE_KEEP_HOURS', async () => {
   const s = await setup();
-  const event = { ...issueEvent(11), type: 'ci.success', pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null }, ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null }, rereview: true };
+  const event = {
+    ...issueEvent(11),
+    type: 'ci.success',
+    pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null },
+    ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null },
+    rereview: true,
+  };
   addJob(s.jobs, event, 'done', { ended: 30 * HOUR, label: 'ci:success' });
   const dir = await clone(s.root, 'owner-hello-issue-11-rereview-abcdef12', 2 * DAY);
   await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();
@@ -327,7 +409,13 @@ test('a finished re-review workspace is eligible for cleanup after WORKSPACE_KEE
 
 test('a running re-review workspace stays protected however old', async () => {
   const s = await setup();
-  const event = { ...issueEvent(11), type: 'ci.success', pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null }, ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null }, rereview: true };
+  const event = {
+    ...issueEvent(11),
+    type: 'ci.success',
+    pull_request: { number: 40, head_ref: 'ai/issue-11', html_url: null },
+    ci: { run_id: 1, workflow: 'ci', commit_sha: 'abcdef1234567890', status: 'success', html_url: null },
+    rereview: true,
+  };
   addJob(s.jobs, event, 'running', { created: NOW - 10 * DAY, label: 'ci:success' });
   const dir = await clone(s.root, 'owner-hello-issue-11-rereview-abcdef12', 10 * DAY);
   await new Workspace(s.config, s.jobs, { now: () => NOW, logger: quietLog }).run();

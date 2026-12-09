@@ -13,9 +13,60 @@ const repo = 'owner/hello';
 let dir;
 let store;
 
-const attempt = (over = {}) => ({ schemaVersion: 1, jobKey: repo + '#5:ai:ready', conversationId: 'c1', repository: repo, issue: 5, pullRequest: null, route: 'ai:ready', profile: 'smart', tier: 'smart', workflowKind: 'issue', workflowStage: 'work', round: 0, retry: 0, queuedAt: null, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000, terminalReason: null, infrastructureKind: null, requestedModel: null, actualModel: null, actualProvider: null, tokens: null, costAmount: null, costCurrency: null, reviewVerdict: null, ...over });
-const merge = (over = {}) => ({ repository: repo, number: 50, branch: 'ai/issue-5', sha: 'abc', merged_at: NOW, two_keys: false, ...over });
-const job = (over = {}) => ({ key: repo + '#8:ai:ready', label: 'ai:ready', event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo }, issue: { number: 8, title: 'T', body: '', labels: [] }, sender: { login: 'marcel' } }, status: 'done', created: NOW - DAY, finished: NOW - DAY, merged_at: NOW, merged_by: 'human', ...over });
+const attempt = (over = {}) => ({
+  schemaVersion: 1,
+  jobKey: repo + '#5:ai:ready',
+  conversationId: 'c1',
+  repository: repo,
+  issue: 5,
+  pullRequest: null,
+  route: 'ai:ready',
+  profile: 'smart',
+  tier: 'smart',
+  workflowKind: 'issue',
+  workflowStage: 'work',
+  round: 0,
+  retry: 0,
+  queuedAt: null,
+  startedAt: NOW - DAY,
+  finishedAt: NOW - DAY + 1000,
+  terminalReason: null,
+  infrastructureKind: null,
+  requestedModel: null,
+  actualModel: null,
+  actualProvider: null,
+  tokens: null,
+  costAmount: null,
+  costCurrency: null,
+  reviewVerdict: null,
+  ...over,
+});
+const merge = (over = {}) => ({
+  repository: repo,
+  number: 50,
+  branch: 'ai/issue-5',
+  sha: 'abc',
+  merged_at: NOW,
+  two_keys: false,
+  ...over,
+});
+const job = (over = {}) => ({
+  key: repo + '#8:ai:ready',
+  label: 'ai:ready',
+  event: {
+    type: 'issues.labeled',
+    label: 'ai:ready',
+    repository: { full_name: repo },
+    issue: { number: 8, title: 'T', body: '', labels: [] },
+    sender: { login: 'marcel' },
+  },
+  status: 'done',
+  created: NOW - DAY,
+  finished: NOW - DAY,
+  merged_at: NOW,
+  merged_by: 'human',
+  ...over,
+});
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-attempt-outcomes-'));
@@ -97,7 +148,10 @@ test('(h) the result is sorted by key and the store facts are left unchanged', (
   const revertsBefore = structuredClone(store.reverts);
   const first = attemptOutcomes(store, NOW);
   const second = attemptOutcomes(store, NOW);
-  assert.deepEqual(first.map((outcome) => outcome.key), ['owner/hello#5', 'owner/hello#6', 'owner/hello#8']);
+  assert.deepEqual(
+    first.map((outcome) => outcome.key),
+    ['owner/hello#5', 'owner/hello#6', 'owner/hello#8'],
+  );
   assert.deepEqual(second, first);
   assert.deepEqual(store.merges, mergesBefore);
   assert.deepEqual(store.reverts, revertsBefore);
@@ -143,7 +197,15 @@ test('(k) a revert followed by a later merge keeps reverted for the latest merge
   assert.deepEqual(outcomes[0].pullRequests, [50, 60]);
   assert.equal(outcomes[0].reverted, null);
   assert.equal(outcomes[0].verifiedCompletions, 1);
-  store.reverts.push({ repository: repo, number: 60, issue: 5, sha: 'def', state: 'merged', revert: 61, at: NOW + 2000 });
+  store.reverts.push({
+    repository: repo,
+    number: 60,
+    issue: 5,
+    sha: 'def',
+    state: 'merged',
+    revert: 61,
+    at: NOW + 2000,
+  });
   outcomes = attemptOutcomes(store, NOW);
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].reverted, true);
@@ -170,16 +232,36 @@ test('(m) a replayed revert record changes nothing versus one record', () => {
   assert.deepEqual(single, duplicated);
 });
 test('(n) later attempt reviewVerdict wins for an outcome', () => {
-  store.recordAttempt(attempt({ conversationId: 'c1', issue: 5, pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: 'changes_requested' }));
-  store.recordAttempt(attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: 'approved' }));
+  store.recordAttempt(
+    attempt({
+      conversationId: 'c1',
+      issue: 5,
+      pullRequest: 50,
+      startedAt: NOW - 2 * DAY,
+      reviewVerdict: 'changes_requested',
+    }),
+  );
+  store.recordAttempt(
+    attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: 'approved' }),
+  );
   store.merges.push(merge());
   const outcomes = attemptOutcomes(store, NOW);
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].reviewVerdict, 'approved');
 });
 test('(o) earlier attempt reviewVerdict used when later one is null', () => {
-  store.recordAttempt(attempt({ conversationId: 'c1', issue: 5, pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: 'changes_requested' }));
-  store.recordAttempt(attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: null }));
+  store.recordAttempt(
+    attempt({
+      conversationId: 'c1',
+      issue: 5,
+      pullRequest: 50,
+      startedAt: NOW - 2 * DAY,
+      reviewVerdict: 'changes_requested',
+    }),
+  );
+  store.recordAttempt(
+    attempt({ conversationId: 'c2', issue: 5, pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: null }),
+  );
   store.merges.push(merge());
   const outcomes = attemptOutcomes(store, NOW);
   assert.equal(outcomes.length, 1);

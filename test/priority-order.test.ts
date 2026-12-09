@@ -15,24 +15,43 @@ const REPO = { full_name: 'o/a', clone_url: 'https://forge.example/o/a.git', def
 
 // A label snapshot or label change as the forge delivers it, through the dispatcher (recordLabels).
 const delivery = (action, number, labels, login) => ({
-  action, repository: { full_name: 'o/a' }, issue: { number, labels: labels.map((name) => ({ name })) }, sender: { login }
+  action,
+  repository: { full_name: 'o/a' },
+  issue: { number, labels: labels.map((name) => ({ name })) },
+  sender: { login },
 });
-const seen = (dispatcher, number, labels, action, login) => dispatcher.recordLabels(delivery(action, number, labels, login), new Set(['o/a']));
+const seen = (dispatcher, number, labels, action, login) =>
+  dispatcher.recordLabels(delivery(action, number, labels, login), new Set(['o/a']));
 
 // A queue of o/a tickets with their own `created` times, one start at a time.
 async function queueAt(extra, tickets) {
-  const config = loadConfig(env({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', MAX_CONCURRENT: '1', MAX_RUNS_PER_HOUR: '1000', ...extra }));
+  const config = loadConfig(
+    env({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', MAX_CONCURRENT: '1', MAX_RUNS_PER_HOUR: '1000', ...extra }),
+  );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   for (const [number, created] of tickets) {
-    jobs.add({ key: 'o/a#' + number + ':ai:ready', label: 'ai:ready', event: event('ai:ready', number, { repository: REPO }), status: 'queued', created });
+    jobs.add({
+      key: 'o/a#' + number + ':ai:ready',
+      label: 'ai:ready',
+      event: event('ai:ready', number, { repository: REPO }),
+      status: 'queued',
+      created,
+    });
   }
   return { jobs, dispatcher: new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
 }
 
 // A ticket held back by open dependencies (`waitingFor`), optionally with a priority label set by HUMAN_LOGIN.
 function waiting(jobs, number, waitingFor, created, label) {
-  jobs.add({ key: 'o/a#' + number + ':ai:ready', label: 'ai:ready', event: event('ai:ready', number, { repository: REPO }), status: 'waiting', waiting_for: waitingFor, created });
+  jobs.add({
+    key: 'o/a#' + number + ':ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', number, { repository: REPO }),
+    status: 'waiting',
+    waiting_for: waitingFor,
+    created,
+  });
   if (label) {
     jobs.setLabels('o/a#' + number, [label]);
     jobs.setPrioritySetter('o/a#' + number, label, 'marcel');
@@ -42,13 +61,21 @@ function waiting(jobs, number, waitingFor, created, label) {
 // The forge reports these open dependencies; every other forge call goes to the usual fake.
 const forgeSays = (open) => async (url, request) => {
   const match = new URL(url).pathname.match(/\/issues\/(\d+)\/dependencies$/);
-  if (request.method === 'GET' && match) return { ok: true, status: 200, json: async () => (open[match[1]] ?? []).map((number) => ({ number, state: 'open' })) };
+  if (request.method === 'GET' && match)
+    return {
+      ok: true,
+      status: 200,
+      json: async () => (open[match[1]] ?? []).map((number) => ({ number, state: 'open' })),
+    };
   return fakeApi()(url, request);
 };
 
 test('a bug ticket created after ten routine tickets starts first', async () => {
   const tickets = Array.from({ length: 10 }, (_, i) => ['o/a', i + 1]);
-  const { jobs, dispatcher } = await buildQueue({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}' }, tickets);
+  const { jobs, dispatcher } = await buildQueue(
+    { ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}' },
+    tickets,
+  );
   // The ticket arrives after the ten; its label comes in a label-change delivery after a known snapshot.
   const late = event('ai:ready', 11, { repository: REPO });
   jobs.add({ key: 'o/a#11:ai:ready', label: 'ai:ready', event: late, status: 'queued', created: ctx.clock + 100 });
@@ -59,7 +86,10 @@ test('a bug ticket created after ten routine tickets starts first', async () => 
 
 test('a priority label by the agent user is ignored', async () => {
   const tickets = Array.from({ length: 11 }, (_, i) => ['o/a', i + 1]);
-  const { jobs, dispatcher } = await buildQueue({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}' }, tickets);
+  const { jobs, dispatcher } = await buildQueue(
+    { ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}' },
+    tickets,
+  );
   seen(dispatcher, 11, [], 'opened', 'openhands');
   seen(dispatcher, 11, ['bug'], 'label_updated', 'openhands-agent');
   assert.equal(jobs.prioritySetters.get('o/a#11')?.bug, 'openhands-agent');
@@ -75,7 +105,8 @@ test('sub-issues of an old epic start before a newer standalone ticket', async (
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
-    if (path.endsWith('/issues/5')) return { ok: true, status: 200, json: async () => ({ number: 5, state: 'open', body: 'An old epic' }) };
+    if (path.endsWith('/issues/5'))
+      return { ok: true, status: 200, json: async () => ({ number: 5, state: 'open', body: 'An old epic' }) };
     if (path.endsWith('/dependencies')) return { ok: true, status: 200, json: async () => [] };
     return api(url, request);
   };
@@ -96,13 +127,23 @@ test('sub-issues of an old epic start before a newer standalone ticket', async (
 test('aging lets a low-priority ticket start eventually', async () => {
   const LABELS = { PRIORITY_LABELS: '{"prio:urgent":100,"prio:low":-20}', PRIORITY_AGING_HOURS: '24' };
   // Ticket 1 is prio:low. After an hour it has no step yet, so the fresh ticket 2 (0) goes first.
-  const early = await queueAt(LABELS, [[1, T], [2, T + HOUR]]);
+  const early = await queueAt(LABELS, [
+    [1, T],
+    [2, T + HOUR],
+  ]);
   early.jobs.setLabels('o/a#1', ['prio:low']);
   early.jobs.setPrioritySetter('o/a#1', 'prio:low', 'marcel');
   ctx.clock = T + HOUR;
   assert.deepEqual(await startOrder(early.dispatcher, early.jobs, 2), ['o/a#2', 'o/a#1']);
   // After 72 hours it has three steps: -20 + 30 = 10, above the fresh ticket 3 (0), so it goes first.
-  const late = await queueAt(LABELS, [[1, T], [3, T + 72 * HOUR]], 'late.json');
+  const late = await queueAt(
+    LABELS,
+    [
+      [1, T],
+      [3, T + 72 * HOUR],
+    ],
+    'late.json',
+  );
   late.jobs.setLabels('o/a#1', ['prio:low']);
   late.jobs.setPrioritySetter('o/a#1', 'prio:low', 'marcel');
   ctx.clock = T + 72 * HOUR;
@@ -111,10 +152,25 @@ test('aging lets a low-priority ticket start eventually', async () => {
 
 test('a prioritized ticket never overtakes its open dependency', async () => {
   // Ticket 3 is queued and open. Ticket 9 is urgent and waits for 3; the forge keeps 3 open, so 9 never starts.
-  const config = loadConfig(env({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', MAX_CONCURRENT: '1', MAX_RUNS_PER_HOUR: '1000', PRIORITY_LABELS: '{"prio:urgent":100}', PRIORITY_INHERIT: '1' }));
+  const config = loadConfig(
+    env({
+      ALLOWED_REPOS: 'o/a',
+      HUMAN_LOGIN: 'marcel',
+      MAX_CONCURRENT: '1',
+      MAX_RUNS_PER_HOUR: '1000',
+      PRIORITY_LABELS: '{"prio:urgent":100}',
+      PRIORITY_INHERIT: '1',
+    }),
+  );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  jobs.add({ key: 'o/a#3:ai:ready', label: 'ai:ready', event: event('ai:ready', 3, { repository: REPO }), status: 'queued', created: ctx.clock });
+  jobs.add({
+    key: 'o/a#3:ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', 3, { repository: REPO }),
+    status: 'queued',
+    created: ctx.clock,
+  });
   waiting(jobs, 9, [3], ctx.clock + 1, 'prio:urgent');
   const dispatcher = new Dispatcher(config, jobs, forgeSays({ 9: [3] }), quiet, () => ctx.clock);
   for (let i = 0; i < 4; i++) {
@@ -124,23 +180,48 @@ test('a prioritized ticket never overtakes its open dependency', async () => {
   }
   assert.deepEqual(jobs.list('running').length, 0);
   assert.equal(jobs.list(true).find((job) => job.event.issue.number === 9).status, 'waiting');
-  assert.deepEqual(ctx.calls.filter((call) => call.method === 'POST').map((call) => call.body.tags.issue), ['3']);
+  assert.deepEqual(
+    ctx.calls.filter((call) => call.method === 'POST').map((call) => call.body.tags.issue),
+    ['3'],
+  );
 });
 
 test('repository weights are unchanged with priorities on', async () => {
   // The REPO_WEIGHTS scenario of test/direct-queue.test.ts, with PRIORITY_LABELS set and one labelled ticket in o/c.
   const tickets = [];
   for (let n = 1; n <= 24; n++) for (const full of ['o/a', 'o/b', 'o/c']) tickets.push([full, n]);
-  const { jobs, dispatcher } = await buildQueue({ ALLOWED_REPOS: 'o/a,o/b,o/c', HUMAN_LOGIN: 'marcel', PRIORITY_LABELS: '{"bug":30}', REPO_WEIGHTS: JSON.stringify({ 'o/a': 2, 'O/C': 5 }) }, tickets);
+  const { jobs, dispatcher } = await buildQueue(
+    {
+      ALLOWED_REPOS: 'o/a,o/b,o/c',
+      HUMAN_LOGIN: 'marcel',
+      PRIORITY_LABELS: '{"bug":30}',
+      REPO_WEIGHTS: JSON.stringify({ 'o/a': 2, 'O/C': 5 }),
+    },
+    tickets,
+  );
   jobs.setLabels('o/c#24', ['bug']);
   jobs.setPrioritySetter('o/c#24', 'bug', 'marcel');
   const order = await startOrder(dispatcher, jobs, 24);
   const share = (list, repo) => list.filter((entry) => entry.startsWith(repo + '#')).length;
-  assert.deepEqual([share(order.slice(0, 8), 'o/a'), share(order.slice(0, 8), 'o/b'), share(order.slice(0, 8), 'o/c')], [2, 1, 5], 'the first eight');
+  assert.deepEqual(
+    [share(order.slice(0, 8), 'o/a'), share(order.slice(0, 8), 'o/b'), share(order.slice(0, 8), 'o/c')],
+    [2, 1, 5],
+    'the first eight',
+  );
   assert.deepEqual([share(order, 'o/a'), share(order, 'o/b'), share(order, 'o/c')], [6, 3, 15], 'all 24 starts');
-  assert.equal(order.find((entry) => entry.startsWith('o/c#')), 'o/c#24', 'the labelled ticket goes first within o/c');
+  assert.equal(
+    order.find((entry) => entry.startsWith('o/c#')),
+    'o/c#24',
+    'the labelled ticket goes first within o/c',
+  );
   for (const repo of ['o/a', 'o/b', 'o/c']) {
-    const numbers = order.filter((entry) => entry.startsWith(repo + '#')).map((entry) => Number(entry.split('#')[1])).filter((n) => !(repo === 'o/c' && n === 24));
-    assert.deepEqual(numbers, [...numbers].sort((a, b) => a - b));
+    const numbers = order
+      .filter((entry) => entry.startsWith(repo + '#'))
+      .map((entry) => Number(entry.split('#')[1]))
+      .filter((n) => !(repo === 'o/c' && n === 24));
+    assert.deepEqual(
+      numbers,
+      [...numbers].sort((a, b) => a - b),
+    );
   }
 });

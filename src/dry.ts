@@ -14,7 +14,13 @@ export function isDry(config: Pick<Config, 'dryRun' | 'dryRunRepos'>, repository
 
 export const isWrite = (method: string): boolean => !READ_ONLY.has(method.toUpperCase());
 
-export interface DryWrite { at: string; target: string; method: string; path: string; body: string | null }
+export interface DryWrite {
+  at: string;
+  target: string;
+  method: string;
+  path: string;
+  body: string | null;
+}
 
 // The would-be writes of a dry run: logged as they happen, and the latest ones kept (in memory only) for /status.json.
 export class DryLog {

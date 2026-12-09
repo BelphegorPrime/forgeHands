@@ -12,7 +12,7 @@ function interfaceMembers(source: string) {
     tokens.lastIndex = match.index + match[0].length;
     let depth = 0;
     let start = true;
-    for (let token; (token = tokens.exec(text));) {
+    for (let token; (token = tokens.exec(text)); ) {
       const value = token[0];
       if (value === '}' && depth === 0) break;
       if (depth === 0 && start && !/^\s/.test(value)) {
@@ -33,7 +33,20 @@ function interfaceMembers(source: string) {
 const { schemas } = (await loadOpenapi()).components;
 for (const [file, names] of [
   ['src/server/status.ts', ['Status', 'Summary', 'TierStats', 'TierTokens', 'CloneBreakerStatus']],
-  ['ui/src/types.ts', ['DashboardStatus', 'Summary', 'RevertRate', 'TierStats', 'Run', 'Issue', 'FactoryStatus', 'E2eStatus', 'CloneBreakerStatus']],
+  [
+    'ui/src/types.ts',
+    [
+      'DashboardStatus',
+      'Summary',
+      'RevertRate',
+      'TierStats',
+      'Run',
+      'Issue',
+      'FactoryStatus',
+      'E2eStatus',
+      'CloneBreakerStatus',
+    ],
+  ],
 ] as const) {
   const interfaces = interfaceMembers(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
   for (const name of new Set([...names, ...[...interfaces.keys()].filter((key) => Object.hasOwn(schemas, key))])) {
@@ -45,7 +58,14 @@ for (const [file, names] of [
       if (name === 'Status') assert.ok(members.has('e2e'), 'Missing e2e on Status');
       assert.ok(schemas[schema]?.properties, `Missing properties for ${schema}`);
       assert.deepEqual(Object.keys(schemas[schema].properties).sort(), [...members.keys()].sort(), 'properties');
-      assert.deepEqual([...schemas[schema].required].sort(), [...members].filter(([key, required]) => required || (name === 'Status' && key === 'e2e')).map(([key]) => key).sort(), 'required');
+      assert.deepEqual(
+        [...schemas[schema].required].sort(),
+        [...members]
+          .filter(([key, required]) => required || (name === 'Status' && key === 'e2e'))
+          .map(([key]) => key)
+          .sort(),
+        'required',
+      );
     });
   }
 }

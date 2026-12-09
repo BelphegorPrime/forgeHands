@@ -17,9 +17,13 @@ const repo = 'owner/hello';
 const quiet = { error() {} };
 // Label ids of the fake forge: a label's id is what the forge writes and deletes by.
 const IDS = { 'ai:ready': 3, 'ai:plan': 8, 'ai:blocked': 9, 'ai:escalate': 4 };
-const LEVELUP = 'Blocked by conflicting scope and acceptance requirements. A fresh checkout has no CDK npm lockfile, and npm ci exits with EUSAGE.';
-const NOT_PUSHED = 'Implementation complete in working tree at packages/api. I could not run the optional lint step, so nothing is pushed.';
-let dir; let clock; let n = 0;
+const LEVELUP =
+  'Blocked by conflicting scope and acceptance requirements. A fresh checkout has no CDK npm lockfile, and npm ci exits with EUSAGE.';
+const NOT_PUSHED =
+  'Implementation complete in working tree at packages/api. I could not run the optional lint step, so nothing is pushed.';
+let dir;
+let clock;
+let n = 0;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -31,7 +35,7 @@ const env = (extra = {}) => ({
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong' },
     'ai:ready': { profile: WORKER, tier: 'free', escalate_to: 'ai:escalate' },
-    'ai:escalate': { profile: ESCALATE, tier: 'strong' }
+    'ai:escalate': { profile: ESCALATE, tier: 'strong' },
   }),
   MAX_CONCURRENT_PER_TIER: '2',
   ERROR_RETRIES: '0',
@@ -39,15 +43,22 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 const ok = (value) => ({ ok: true, status: 200, json: async () => value });
 const event = (label, number = 26) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 
 // The Forgejo calls a hand-back makes, answered from the state of the test. Unrouted reads are 404, as in test/direct.test.ts.
@@ -67,7 +78,9 @@ function fakeForge(state) {
     if (get && p === API + '/issues/26/comments') return ok(state.comments);
     if (request.method === 'POST' && p === API + '/issues/26/comments') return ok({});
     if (request.method === 'POST' && p === API + '/issues/26/labels') {
-      for (const id of body.labels) if (!state.labels.some((label) => label.id === id)) state.labels.push({ id, name: Object.keys(IDS).find((name) => IDS[name] === id) });
+      for (const id of body.labels)
+        if (!state.labels.some((label) => label.id === id))
+          state.labels.push({ id, name: Object.keys(IDS).find((name) => IDS[name] === id) });
       return ok([]);
     }
     if (request.method === 'DELETE' && p.startsWith(API + '/issues/26/labels/')) {
@@ -95,34 +108,62 @@ function fakeApi(state, runs) {
 // wrote that comment while it ran (so it counts as written since the run began).
 async function setup({ extra = {}, comments = [], pulls = [], labels = ['ai:ready'] } = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const state = { comments, pulls, labels: labels.map((name) => ({ id: IDS[name], name })), states: {} };
   const runs = [];
   const forge = fakeForge(state);
   const api = fakeApi(state, runs);
-  const send = (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request));
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
   await dispatcher.enqueue(event('ai:ready', 26));
   await dispatcher.tick();
   const job = jobs.list()[0];
   const end = async (text) => {
-    if (text !== undefined) state.comments.push({ created_at: new Date(clock + 1000).toISOString(), body: text, user: { login: 'openhands' } });
+    if (text !== undefined)
+      state.comments.push({
+        created_at: new Date(clock + 1000).toISOString(),
+        body: text,
+        user: { login: 'openhands' },
+      });
     clock += 5 * 60000;
     state.states[job.conversation_id] = 'finished';
     await dispatcher.tick();
   };
   const starts = () => runs.filter((call) => call.method === 'POST' && call.path.startsWith('/api/conversations'));
-  const posted = () => forge.calls.filter((call) => call.method === 'POST' && call.path.endsWith('/comments')).map((call) => call.body.body);
-  return { config, jobs, dispatcher, job, end, starts, posted, forge, state, comments: state.comments, pulls: state.pulls };
+  const posted = () =>
+    forge.calls
+      .filter((call) => call.method === 'POST' && call.path.endsWith('/comments'))
+      .map((call) => call.body.body);
+  return {
+    config,
+    jobs,
+    dispatcher,
+    job,
+    end,
+    starts,
+    posted,
+    forge,
+    state,
+    comments: state.comments,
+    pulls: state.pulls,
+  };
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-handback-')); clock = 1_000_000; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-handback-'));
+  clock = 1_000_000;
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
 
 test('the classifier reads blockers and "done but not pushed" in English and German, and leaves questions, plans and progress alone', () => {
   assert.equal(classifyHandback(LEVELUP), 'blocker');
-  assert.equal(classifyHandback(NOT_PUSHED), 'pushed_nothing', 'done but nothing pushed wins over the blocker words of the same comment');
+  assert.equal(
+    classifyHandback(NOT_PUSHED),
+    'pushed_nothing',
+    'done but nothing pushed wins over the blocker words of the same comment',
+  );
   assert.equal(classifyHandback('Implementation complete, no pull request exists.'), 'pushed_nothing');
   assert.equal(classifyHandback('Work is done, but I have not pushed the branch.'), 'pushed_nothing');
   assert.equal(classifyHandback('Blockiert: der Lockfile fehlt im Checkout.'), 'blocker');
@@ -131,7 +172,11 @@ test('the classifier reads blockers and "done but not pushed" in English and Ger
   assert.equal(classifyHandback('Should I use Vitest or node:test for the new tests?'), 'other');
   assert.equal(classifyHandback('Plan: first the parser, then the tests, then the docs.'), 'other');
   assert.equal(classifyHandback('Progress: 3 of 5 steps done, continuing with the tests.'), 'other');
-  assert.equal(classifyHandback('Unblocked the import, continuing.'), 'other', 'a word that contains a blocker word is not one');
+  assert.equal(
+    classifyHandback('Unblocked the import, continuing.'),
+    'other',
+    'a word that contains a blocker word is not one',
+  );
   assert.equal(classifyHandback(''), 'other');
   assert.equal(classifyHandback(undefined), 'other');
 });
@@ -148,7 +193,10 @@ test('the quote of a hand-back is cut, has no mentions and no secrets, and the p
   assert.match(quoteOf('token hunter2hunter2 left', ['hunter2hunter2']), /\[redacted\]/);
   assert.doesNotMatch(quoteOf('token hunter2hunter2 left', ['hunter2hunter2']), /hunter2hunter2/);
   assert.ok(quoteOf('x'.repeat(2000), []).length < 700, 'the quote is cut');
-  assert.equal(pushLine(26), 'Your last run reported work but pushed nothing and opened no pull request: push the branch ai/issue-26 and open the pull request, even if an optional check could not run.');
+  assert.equal(
+    pushLine(26),
+    'Your last run reported work but pushed nothing and opened no pull request: push the branch ai/issue-26 and open the pull request, even if an optional check could not run.',
+  );
 });
 
 test('a run that says the work is done but nothing was pushed is run once more, told to push the branch', async () => {
@@ -158,8 +206,15 @@ test('a run that says the work is done but nothing was pushed is run once more, 
   assert.equal(t.job.handback_retry, true);
   assert.equal(t.starts().length, 2);
   assert.equal(t.starts()[1].body.agent_profile_id, WORKER, 'the same route, the same profile');
-  assert.ok(t.starts()[1].body.initial_message.content[0].text.endsWith(pushLine(26)), 'the extra prompt line is there');
-  assert.equal(t.starts()[0].body.initial_message.content[0].text.includes(pushLine(26)), false, 'the first run is not told');
+  assert.ok(
+    t.starts()[1].body.initial_message.content[0].text.endsWith(pushLine(26)),
+    'the extra prompt line is there',
+  );
+  assert.equal(
+    t.starts()[0].body.initial_message.content[0].text.includes(pushLine(26)),
+    false,
+    'the first run is not told',
+  );
   assert.equal(t.job.escalated, undefined);
   assert.deepEqual(t.posted(), [], 'no comment of ForgeHands yet');
 });
@@ -178,7 +233,7 @@ test('a blocker is escalated once to escalate_to, and the escalated run is not t
   assert.deepEqual(t.posted(), [], 'no notice yet');
 });
 
-test('a second blocker with no planner route goes to the human: the label, the mention and the worker\'s words', async () => {
+test("a second blocker with no planner route goes to the human: the label, the mention and the worker's words", async () => {
   const t = await setup();
   await t.end(LEVELUP);
   await t.end('Blocked again: the lockfile is still missing.');
@@ -186,9 +241,15 @@ test('a second blocker with no planner route goes to the human: the label, the m
   assert.equal(t.job.status, 'failed');
   assert.equal(t.job.result, 'handback');
   assert.equal(t.posted().length, 1);
-  assert.match(t.posted()[0], /^@marcel ForgeHands: the worker reported a blocker after a run was handed back, and no planner \(SPLIT_LABEL\) takes it\. A human has to look at the ticket\./);
+  assert.match(
+    t.posted()[0],
+    /^@marcel ForgeHands: the worker reported a blocker after a run was handed back, and no planner \(SPLIT_LABEL\) takes it\. A human has to look at the ticket\./,
+  );
   assert.match(t.posted()[0], /> Blocked again: the lockfile is still missing\./);
-  assert.ok(t.state.labels.some((label) => label.name === 'ai:blocked'), 'BLOCKED_LABEL is on the ticket');
+  assert.ok(
+    t.state.labels.some((label) => label.name === 'ai:blocked'),
+    'BLOCKED_LABEL is on the ticket',
+  );
   assert.ok(!t.state.labels.some((label) => label.name === 'ai:ready'), 'the trigger label comes off');
 });
 
@@ -198,24 +259,43 @@ test('a second hand-back of a route without escalate_to goes to the planner, quo
   await t.end(LEVELUP);
   assert.equal(t.starts().length, 2);
   assert.equal(t.job.result, 'handback');
-  assert.match(t.posted()[0], /^ForgeHands: the worker reported a blocker after a run was handed back, so the ticket goes back to the planner \(ai:plan\)/);
+  assert.match(
+    t.posted()[0],
+    /^ForgeHands: the worker reported a blocker after a run was handed back, so the ticket goes back to the planner \(ai:plan\)/,
+  );
   assert.match(t.posted()[0], /> Blocked by conflicting scope and acceptance requirements\./);
   assert.doesNotMatch(t.posted()[0], /^@marcel/, 'no mention when the planner takes the ticket');
-  assert.deepEqual(t.state.labels.map((label) => label.name), ['ai:plan']);
+  assert.deepEqual(
+    t.state.labels.map((label) => label.name),
+    ['ai:plan'],
+  );
 });
 
 test('a route without escalate_to sends its first blocker straight to the planner', async () => {
-  const extra = { SPLIT_LABEL: 'ai:plan', LABEL_ROUTES: JSON.stringify({ 'ai:plan': { profile: PLANNER, tier: 'strong' }, 'ai:ready': { profile: WORKER, tier: 'free' } }) };
+  const extra = {
+    SPLIT_LABEL: 'ai:plan',
+    LABEL_ROUTES: JSON.stringify({
+      'ai:plan': { profile: PLANNER, tier: 'strong' },
+      'ai:ready': { profile: WORKER, tier: 'free' },
+    }),
+  };
   const t = await setup({ extra });
   await t.end(LEVELUP);
   assert.equal(t.starts().length, 1, 'no escalation without escalate_to');
   assert.equal(t.job.escalated, undefined);
   assert.equal(t.job.result, 'handback');
-  assert.deepEqual(t.state.labels.map((label) => label.name), ['ai:plan']);
+  assert.deepEqual(
+    t.state.labels.map((label) => label.name),
+    ['ai:plan'],
+  );
 });
 
 test('a question, a plan or progress comment is a delivery, as before', async () => {
-  const texts = ['Should I use Vitest or node:test for the new tests?', 'Plan: first the parser, then the tests, then the docs.', 'Progress: 3 of 5 steps done, continuing with the tests.'];
+  const texts = [
+    'Should I use Vitest or node:test for the new tests?',
+    'Plan: first the parser, then the tests, then the docs.',
+    'Progress: 3 of 5 steps done, continuing with the tests.',
+  ];
   for (const text of texts) {
     const t = await setup();
     await t.end(text);
@@ -230,7 +310,13 @@ test('a question, a plan or progress comment is a delivery, as before', async ()
 
 test('a run that opened or updated its pull request is a delivery, even if it also comments a blocker', async () => {
   const t = await setup();
-  t.pulls.push({ number: 5, head: { ref: 'ai/issue-26' }, updated_at: new Date(clock + 60000).toISOString(), state: 'open', merged: false });
+  t.pulls.push({
+    number: 5,
+    head: { ref: 'ai/issue-26' },
+    updated_at: new Date(clock + 60000).toISOString(),
+    state: 'open',
+    merged: false,
+  });
   await t.end(LEVELUP);
   assert.equal(t.job.status, 'done');
   assert.equal(t.job.result, 'finished');
@@ -265,17 +351,28 @@ test('DRY_RUN: a hand-back that reaches the human decides in the ledger, but not
 // webhook can arrive in between, as one does in production.
 function holdComments(t) {
   const send = t.forge.send;
-  let release; let reached;
-  const gate = new Promise((resolve) => { release = resolve; });
-  const arrived = new Promise((resolve) => { reached = resolve; });
+  let release;
+  let reached;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const arrived = new Promise((resolve) => {
+    reached = resolve;
+  });
   t.forge.send = async (url, request) => {
-    if (request.method === 'GET' && new URL(url).pathname === API + '/issues/26/comments') { reached(); await gate; }
+    if (request.method === 'GET' && new URL(url).pathname === API + '/issues/26/comments') {
+      reached();
+      await gate;
+    }
     return send(url, request);
   };
   return { arrived, release };
 }
 
-for (const [what, text] of [['an empty run', undefined], ['a hand-back', NOT_PUSHED]]) {
+for (const [what, text] of [
+  ['an empty run', undefined],
+  ['a hand-back', NOT_PUSHED],
+]) {
   test(`a label set while ${what} is looked at queues the one fresh run, and the old run is not run again`, async () => {
     const t = await setup();
     const held = holdComments(t);
@@ -287,7 +384,11 @@ for (const [what, text] of [['an empty run', undefined], ['a hand-back', NOT_PUS
     await ending;
     await t.dispatcher.tick();
     const active = t.jobs.list(true);
-    assert.equal(active.length, 1, 'one active run on the ticket: ' + active.map((job) => job.id + ' ' + job.status).join(', '));
+    assert.equal(
+      active.length,
+      1,
+      'one active run on the ticket: ' + active.map((job) => job.id + ' ' + job.status).join(', '),
+    );
     assert.notEqual(active[0].id, t.job.id, 'the fresh run is the one that goes on');
     assert.equal(t.job.status, 'done');
     assert.equal(t.job.delivery_retry, undefined);

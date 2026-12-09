@@ -22,7 +22,7 @@ const config = loadConfig({
   OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
   OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/v1/events/org/forgehands',
   ALLOWED_REPOS: repo,
-  DATA_FILE: join(tmpdir(), 'forgehands-fixture-placeholder.json')
+  DATA_FILE: join(tmpdir(), 'forgehands-fixture-placeholder.json'),
 });
 config.timeoutMs = 500;
 function fixture(overrides = {}) {
@@ -32,7 +32,7 @@ function fixture(overrides = {}) {
     repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello-world.git' },
     issue: { number: 12, title: 'Add greeting', body: 'Implement hello', labels: [{ name: 'ai:ready' }] },
     sender: { login: 'tester' },
-    ...overrides
+    ...overrides,
   };
 }
 async function post(body, opts = {}) {
@@ -44,9 +44,9 @@ async function post(body, opts = {}) {
       'content-type': 'application/json',
       'x-forgejo-event': opts.event || 'issues',
       'x-forgejo-signature': opts.signature ?? signature,
-      'x-gitea-delivery': opts.delivery || 'delivery-001'
+      'x-gitea-delivery': opts.delivery || 'delivery-001',
     },
-    body: raw
+    body: raw,
   });
 }
 before(async () => {

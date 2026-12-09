@@ -64,9 +64,11 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     outcome.pullRequests.push(merge.number);
     markMerged(outcome, merge.merged_at);
     const latest = latestMerge.get(outcome.key);
-    if (latest === undefined
-      || merge.merged_at > latest.merged_at
-      || (merge.merged_at === latest.merged_at && merge.number > latest.number)) {
+    if (
+      latest === undefined ||
+      merge.merged_at > latest.merged_at ||
+      (merge.merged_at === latest.merged_at && merge.number > latest.number)
+    ) {
       latestMerge.set(outcome.key, merge);
     }
   }
@@ -86,7 +88,11 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
         outcome.reverted = true;
       } else {
         const revert = revertIndex.get(outcome.repository.toLowerCase() + '#' + latest.number);
-        if (revert !== undefined && (revert.state === 'merged' || revert.state === 'handled') && typeof revert.revert === 'number') {
+        if (
+          revert !== undefined &&
+          (revert.state === 'merged' || revert.state === 'handled') &&
+          typeof revert.revert === 'number'
+        ) {
           outcome.reverted = true;
         }
       }
@@ -126,9 +132,11 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
       if (attempt.reviewVerdict === null) continue;
       if (attempt.issue !== outcome.issue && attempt.issue !== null) continue;
       const id = attempt.jobKey + '|' + attempt.conversationId;
-      if (best === null
-        || attempt.startedAt > best.startedAt
-        || (attempt.startedAt === best.startedAt && id > best.jobKey + '|' + best.conversationId)) {
+      if (
+        best === null ||
+        attempt.startedAt > best.startedAt ||
+        (attempt.startedAt === best.startedAt && id > best.jobKey + '|' + best.conversationId)
+      ) {
         best = attempt;
       }
     }

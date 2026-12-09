@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -14,81 +14,54 @@ import {
   Sparkles,
   Wifi,
   WifiOff,
-} from "lucide-react";
-import { Badge } from "./components/ui/badge.tsx";
-import { Button } from "./components/ui/button.tsx";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "./components/ui/card.tsx";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "./components/ui/table.tsx";
-import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.tsx";
-import {
-  FactoryHealth,
-  OperatorCard,
-  WaitingForHuman,
-} from "./components/factory-health.tsx";
-import { LinkedText } from "./components/forge-link.tsx";
-import { listedIssues } from "./factory-view.ts";
-import { matchesFilter } from "./ticket-filter.ts";
-import type { IssueFilter } from "./ticket-filter.ts";
-import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from "./types.ts";
+} from 'lucide-react';
+import { Badge } from './components/ui/badge.tsx';
+import { Button } from './components/ui/button.tsx';
+import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card.tsx';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
+import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
+import { LinkedText } from './components/forge-link.tsx';
+import { listedIssues } from './factory-view.ts';
+import { matchesFilter } from './ticket-filter.ts';
+import type { IssueFilter } from './ticket-filter.ts';
+import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from './types.ts';
 
-type WindowKey = "last_7_days" | "last_30_days";
-type Connection = "connecting" | "live" | "reconnecting";
+type WindowKey = 'last_7_days' | 'last_30_days';
+type Connection = 'connecting' | 'live' | 'reconnecting';
 
 const money = (amount: number) =>
   new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: "USD",
+    style: 'currency',
+    currency: 'USD',
     maximumFractionDigits: 2,
   }).format(amount);
 const shortDate = (value: string | null) =>
   value
     ? new Intl.DateTimeFormat(undefined, {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
       }).format(new Date(value))
-    : "—";
+    : '—';
 const timeLabel = (value: string) =>
   new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
   }).format(new Date(value));
 
 function connectionText(connection: Connection): string {
-  return connection === "live"
-    ? "Live updates"
-    : connection === "connecting"
-      ? "Connecting"
-      : "Reconnecting";
+  return connection === 'live' ? 'Live updates' : connection === 'connecting' ? 'Connecting' : 'Reconnecting';
 }
 
-function issueVariant(
-  issue: Issue,
-): "success" | "warning" | "danger" | "secondary" {
+function issueVariant(issue: Issue): 'success' | 'warning' | 'danger' | 'secondary' {
   const state = issue.state.toLowerCase();
-  if (
-    state.includes("failed") ||
-    state.includes("blocked") ||
-    state.includes("used up")
-  )
-    return "danger";
-  if (state.includes("waiting") || state.includes("queued")) return "warning";
-  if (issue.closed || state.includes("done")) return "secondary";
-  return "success";
+  if (state.includes('failed') || state.includes('blocked') || state.includes('used up')) return 'danger';
+  if (state.includes('waiting') || state.includes('queued')) return 'warning';
+  if (issue.closed || state.includes('done')) return 'secondary';
+  return 'success';
 }
 
 function Metric({
@@ -107,7 +80,7 @@ function Metric({
   return (
     <Card className="metric-card">
       <CardContent className="metric-content">
-        <div className={"metric-icon " + tone}>
+        <div className={'metric-icon ' + tone}>
           <Icon size={18} strokeWidth={1.8} />
         </div>
         <div className="metric-copy">
@@ -121,26 +94,21 @@ function Metric({
 }
 
 function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
-  const variant =
-    breaker.state === "closed"
-      ? "success"
-      : breaker.state === "open"
-        ? "danger"
-        : "warning";
+  const variant = breaker.state === 'closed' ? 'success' : breaker.state === 'open' ? 'danger' : 'warning';
   const detail =
-    breaker.state === "closed"
-      ? "New starts run normally. Only positive checkout evidence from a half-open trial closes it; time alone never does."
-      : breaker.state === "open"
-        ? "Held since " +
+    breaker.state === 'closed'
+      ? 'New starts run normally. Only positive checkout evidence from a half-open trial closes it; time alone never does.'
+      : breaker.state === 'open'
+        ? 'Held since ' +
           shortDate(breaker.since) +
-          ". New starts wait until " +
+          '. New starts wait until ' +
           shortDate(breaker.retry_at) +
-          "; then one half-open trial may start. A failed or inconclusive trial holds them again for ten minutes."
+          '; then one half-open trial may start. A failed or inconclusive trial holds them again for ten minutes.'
         : breaker.trial_until
-          ? "One trial is running and may still show a checkout until " +
+          ? 'One trial is running and may still show a checkout until ' +
             shortDate(breaker.trial_until) +
-            ". Without that evidence the breaker reopens for ten minutes."
-          : "The hold has passed: the next start claims the single trial. Only a positive checkout closes the breaker; time alone never does.";
+            '. Without that evidence the breaker reopens for ten minutes.'
+          : 'The hold has passed: the next start claims the single trial. Only a positive checkout closes the breaker; time alone never does.';
   return (
     <Card className="panel" id="clone-breaker">
       <CardHeader className="panel-header">
@@ -148,20 +116,14 @@ function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
           <CardTitle>Clone breaker</CardTitle>
           <p className="panel-subtitle">{detail}</p>
         </div>
-        <Badge variant={variant}>{breaker.state.replace("_", " ")}</Badge>
+        <Badge variant={variant}>{breaker.state.replace('_', ' ')}</Badge>
       </CardHeader>
-      {breaker.state !== "closed" && (
+      {breaker.state !== 'closed' && (
         <CardContent className="capacity-content">
           <div className="capacity-meta">
-            <span>
-              {breaker.state === "open" ? "Next trial" : "Trial until"}
-            </span>
+            <span>{breaker.state === 'open' ? 'Next trial' : 'Trial until'}</span>
             <strong>
-              {shortDate(
-                breaker.state === "open"
-                  ? breaker.retry_at
-                  : (breaker.trial_until ?? breaker.retry_at),
-              )}
+              {shortDate(breaker.state === 'open' ? breaker.retry_at : (breaker.trial_until ?? breaker.retry_at))}
             </strong>
           </div>
         </CardContent>
@@ -172,11 +134,11 @@ function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
 
 function App() {
   const [status, setStatus] = useState<DashboardStatus | null>(null);
-  const [error, setError] = useState("");
-  const [connection, setConnection] = useState<Connection>("connecting");
-  const [windowKey, setWindowKey] = useState<WindowKey>("last_7_days");
-  const [filter, setFilter] = useState<IssueFilter>("all");
-  const [query, setQuery] = useState("");
+  const [error, setError] = useState('');
+  const [connection, setConnection] = useState<Connection>('connecting');
+  const [windowKey, setWindowKey] = useState<WindowKey>('last_7_days');
+  const [filter, setFilter] = useState<IssueFilter>('all');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let stopped = false;
@@ -187,56 +149,51 @@ function App() {
 
     const load = async () => {
       try {
-        const response = await fetch("/api/dashboard", {
-          credentials: "same-origin",
-          headers: { accept: "application/json" },
+        const response = await fetch('/api/dashboard', {
+          credentials: 'same-origin',
+          headers: { accept: 'application/json' },
         });
         if (!response.ok)
           throw new Error(
             response.status === 401
-              ? "Authentication required. Open this page again and sign in."
-              : "Dashboard data is unavailable (" + response.status + ").",
+              ? 'Authentication required. Open this page again and sign in.'
+              : 'Dashboard data is unavailable (' + response.status + ').',
           );
         const data = (await response.json()) as DashboardStatus;
         if (!stopped) {
           setStatus(data);
-          setError("");
+          setError('');
         }
       } catch (cause) {
-        if (!stopped)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "Dashboard data is unavailable.",
-          );
+        if (!stopped) setError(cause instanceof Error ? cause.message : 'Dashboard data is unavailable.');
       }
     };
 
     const connect = () => {
       if (stopped) return;
-      setConnection((current) => (current === "live" ? current : "connecting"));
-      const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-      socket = new WebSocket(scheme + "//" + location.host + "/dashboard/ws");
+      setConnection((current) => (current === 'live' ? current : 'connecting'));
+      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      socket = new WebSocket(scheme + '//' + location.host + '/dashboard/ws');
       socket.onopen = () => {
         if (stopped) {
           socket?.close();
           return;
         }
         retryDelay = 1000;
-        setConnection("live");
+        setConnection('live');
       };
       socket.onmessage = (event) => {
         try {
           setStatus(JSON.parse(String(event.data)) as DashboardStatus);
-          setError("");
+          setError('');
         } catch {
-          setError("Received an unreadable dashboard update.");
+          setError('Received an unreadable dashboard update.');
         }
       };
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         if (stopped) return;
-        setConnection("reconnecting");
+        setConnection('reconnecting');
         retryTimer = window.setTimeout(connect, retryDelay);
         retryDelay = Math.min(30000, retryDelay * 2);
       };
@@ -254,9 +211,7 @@ function App() {
 
   const entries = status ? Object.entries(status.summary) : [];
   const waitingForHuman = new Set(
-    status?.waiting_for_human.map(
-      (entry) => entry.repository.toLowerCase() + "#" + entry.issue,
-    ),
+    status?.waiting_for_human.map((entry) => entry.repository.toLowerCase() + '#' + entry.issue),
   );
   const totals = entries.reduce(
     (result, [, repository]) => {
@@ -272,30 +227,18 @@ function App() {
     listedIssues(status?.issues ?? []).filter(
       (issue) =>
         matchesFilter(issue, filter, waitingForHuman) &&
-        (
-          issue.issue +
-          " " +
-          issue.title +
-          " " +
-          issue.state +
-          " " +
-          issue.runs.map((run) => run.label).join(" ")
-        )
+        (issue.issue + ' ' + issue.title + ' ' + issue.state + ' ' + issue.runs.map((run) => run.label).join(' '))
           .toLowerCase()
           .includes(query.toLowerCase()),
     ) || [];
-  const activeTickets =
-    status?.issues.filter((issue) =>
-      matchesFilter(issue, "active", waitingForHuman),
-    ).length ||
-    0;
-  const updatedAt = status ? timeLabel(status.generated) : "—";
+  const activeTickets = status?.issues.filter((issue) => matchesFilter(issue, 'active', waitingForHuman)).length || 0;
+  const updatedAt = status ? timeLabel(status.generated) : '—';
   const filterTabs: { value: IssueFilter; label: string; title?: string }[] = [
-    { value: "all", label: "Open" },
-    { value: "active", label: "Active" },
-    { value: "waiting", label: "Waiting" },
-    { value: "human", label: "For human", title: "Waiting for a human" },
-    { value: "closed", label: "Closed" },
+    { value: 'all', label: 'Open' },
+    { value: 'active', label: 'Active' },
+    { value: 'waiting', label: 'Waiting' },
+    { value: 'human', label: 'For human', title: 'Waiting for a human' },
+    { value: 'closed', label: 'Closed' },
   ];
 
   return (
@@ -315,10 +258,8 @@ function App() {
           <Activity size={17} /> Overview
         </a>
         <a className="nav-item" href="#tickets">
-          <GitPullRequest size={17} /> Tickets{" "}
-          <span>
-            {status?.issues.filter((issue) => !issue.closed).length || 0}
-          </span>
+          <GitPullRequest size={17} /> Tickets{' '}
+          <span>{status?.issues.filter((issue) => !issue.closed).length || 0}</span>
         </a>
         <a className="nav-item" href="#repositories">
           <Layers3 size={17} /> Repositories <span>{entries.length}</span>
@@ -339,16 +280,8 @@ function App() {
             ForgeHands <span>/</span> Overview
           </div>
           <div className="topbar-right">
-            <Badge
-              variant={connection === "live" ? "success" : "warning"}
-              className="connection-badge"
-            >
-              {connection === "live" ? (
-                <Wifi size={13} />
-              ) : (
-                <WifiOff size={13} />
-              )}{" "}
-              {connectionText(connection)}
+            <Badge variant={connection === 'live' ? 'success' : 'warning'} className="connection-badge">
+              {connection === 'live' ? <Wifi size={13} /> : <WifiOff size={13} />} {connectionText(connection)}
             </Badge>
             <span className="updated-at">Updated {updatedAt}</span>
           </div>
@@ -359,22 +292,20 @@ function App() {
             <div>
               <p className="eyebrow">OPERATIONS OVERVIEW</p>
               <h1>Agent activity</h1>
-              <p className="page-subtitle">
-                Current runs, merge outcomes, and ticket queues.
-              </p>
+              <p className="page-subtitle">Current runs, merge outcomes, and ticket queues.</p>
             </div>
             <div className="window-control" aria-label="Summary time window">
               <Button
-                variant={windowKey === "last_7_days" ? "default" : "outline"}
+                variant={windowKey === 'last_7_days' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setWindowKey("last_7_days")}
+                onClick={() => setWindowKey('last_7_days')}
               >
                 7 days
               </Button>
               <Button
-                variant={windowKey === "last_30_days" ? "default" : "outline"}
+                variant={windowKey === 'last_30_days' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setWindowKey("last_30_days")}
+                onClick={() => setWindowKey('last_30_days')}
               >
                 30 days
               </Button>
@@ -387,11 +318,8 @@ function App() {
               <div>
                 <strong>Dry run is active</strong>
                 <span>
-                  Writes are simulated for{" "}
-                  {status.dry_run.repositories === "all"
-                    ? "all repositories"
-                    : status.dry_run.repositories.join(", ")}
-                  .
+                  Writes are simulated for{' '}
+                  {status.dry_run.repositories === 'all' ? 'all repositories' : status.dry_run.repositories.join(', ')}.
                 </span>
               </div>
             </div>
@@ -409,41 +337,29 @@ function App() {
             <Metric
               icon={Activity}
               label="Running now"
-              value={String(status?.limits.running ?? "—")}
-              detail={
-                status
-                  ? "of " + status.limits.max_concurrent + " concurrent slots"
-                  : "Connecting to the ledger"
-              }
+              value={String(status?.limits.running ?? '—')}
+              detail={status ? 'of ' + status.limits.max_concurrent + ' concurrent slots' : 'Connecting to the ledger'}
               tone="tone-red"
             />
             <Metric
               icon={CircleCheck}
               label="Merged tickets"
               value={String(totals.merged)}
-              detail={
-                status
-                  ? String(entries.length) + " repositories in this window"
-                  : "Last 7 days"
-              }
+              detail={status ? String(entries.length) + ' repositories in this window' : 'Last 7 days'}
               tone="tone-green"
             />
             <Metric
               icon={Clock3}
               label="Waiting for a human"
-              value={String(status?.waiting_for_human.length ?? "—")}
-              detail={String(activeTickets) + " tickets actively moving"}
+              value={String(status?.waiting_for_human.length ?? '—')}
+              detail={String(activeTickets) + ' tickets actively moving'}
               tone="tone-amber"
             />
             <Metric
               icon={Coins}
               label="Run cost"
               value={money(totals.cost)}
-              detail={
-                windowKey === "last_7_days"
-                  ? "Across the last 7 days"
-                  : "Across the last 30 days"
-              }
+              detail={windowKey === 'last_7_days' ? 'Across the last 7 days' : 'Across the last 30 days'}
               tone="tone-rose"
             />
           </section>
@@ -453,9 +369,7 @@ function App() {
               <CardHeader className="panel-header">
                 <div>
                   <CardTitle>Repository health</CardTitle>
-                  <p className="panel-subtitle">
-                    Merge outcomes and retries in the selected window
-                  </p>
+                  <p className="panel-subtitle">Merge outcomes and retries in the selected window</p>
                 </div>
                 <span className="panel-icon">
                   <Layers3 size={17} />
@@ -488,28 +402,17 @@ function App() {
                             </TableCell>
                             <TableCell>
                               <strong>{summary.merged}</strong>
-                              <span className="table-muted">
-                                {" "}
-                                ({summary.merged_without_human} automatic)
-                              </span>
+                              <span className="table-muted"> ({summary.merged_without_human} automatic)</span>
                             </TableCell>
                             <TableCell>
-                              <Badge
-                                variant={
-                                  summary.blocked ? "danger" : "secondary"
-                                }
-                              >
-                                {summary.blocked}
-                              </Badge>
+                              <Badge variant={summary.blocked ? 'danger' : 'secondary'}>{summary.blocked}</Badge>
                             </TableCell>
                             <TableCell>{summary.rounds_without_commit}</TableCell>
                             <TableCell>
                               {summary.review_retries} / {summary.error_retries}
                             </TableCell>
                             <TableCell>{summary.infra_failures}</TableCell>
-                            <TableCell className="align-right">
-                              {money(summary.cost)}
-                            </TableCell>
+                            <TableCell className="align-right">{money(summary.cost)}</TableCell>
                           </TableRow>
                         );
                       })}
@@ -523,8 +426,7 @@ function App() {
                 )}
               </CardContent>
               <div className="panel-footer">
-                <Sparkles size={14} /> Median merge time is shown from ledger
-                history
+                <Sparkles size={14} /> Median merge time is shown from ledger history
               </div>
             </Card>
 
@@ -540,22 +442,15 @@ function App() {
               </CardHeader>
               <CardContent className="capacity-content">
                 <div className="capacity-number">
-                  <strong>{status?.limits.running ?? "—"}</strong>
-                  <span>
-                    active / {status?.limits.max_concurrent ?? "—"} slots
-                  </span>
+                  <strong>{status?.limits.running ?? '—'}</strong>
+                  <span>active / {status?.limits.max_concurrent ?? '—'} slots</span>
                 </div>
                 <div className="capacity-track">
                   <span
                     style={{
                       width: status
-                        ? Math.min(
-                            100,
-                            (status.limits.running /
-                              Math.max(1, status.limits.max_concurrent)) *
-                              100,
-                          ) + "%"
-                        : "0%",
+                        ? Math.min(100, (status.limits.running / Math.max(1, status.limits.max_concurrent)) * 100) + '%'
+                        : '0%',
                     }}
                   />
                 </div>
@@ -563,13 +458,13 @@ function App() {
                   <span>
                     <CircleDashed size={14} /> Max rounds
                   </span>
-                  <strong>{status?.limits.max_rounds ?? "—"}</strong>
+                  <strong>{status?.limits.max_rounds ?? '—'}</strong>
                 </div>
                 <div className="capacity-meta">
                   <span>
                     <ArrowUpRight size={14} /> Starts per hour
                   </span>
-                  <strong>{status?.limits.max_runs_per_hour ?? "—"}</strong>
+                  <strong>{status?.limits.max_runs_per_hour ?? '—'}</strong>
                 </div>
                 <div className="capacity-meta">
                   <span>
@@ -589,9 +484,7 @@ function App() {
             <CardHeader className="tickets-header">
               <div>
                 <CardTitle>Ticket activity</CardTitle>
-                <p className="panel-subtitle">
-                  Latest known work from the job ledger
-                </p>
+                <p className="panel-subtitle">Latest known work from the job ledger</p>
               </div>
               <label className="search-box">
                 <Search size={16} />
@@ -604,17 +497,10 @@ function App() {
               </label>
             </CardHeader>
             <CardContent className="tickets-content">
-              <Tabs
-                value={filter}
-                onValueChange={(value) => setFilter(value as IssueFilter)}
-              >
+              <Tabs value={filter} onValueChange={(value) => setFilter(value as IssueFilter)}>
                 <TabsList>
                   {filterTabs.map((tab) => (
-                    <TabsTrigger
-                      key={tab.value}
-                      value={tab.value}
-                      title={tab.title}
-                    >
+                    <TabsTrigger key={tab.value} value={tab.value} title={tab.title}>
                       {tab.label}
                     </TabsTrigger>
                   ))}
@@ -622,8 +508,7 @@ function App() {
               </Tabs>
               {status && status.factory.deleted_in_forge > 0 && (
                 <p className="table-muted deleted-note">
-                  {status.factory.deleted_in_forge} deleted in the forge, not
-                  listed
+                  {status.factory.deleted_in_forge} deleted in the forge, not listed
                 </p>
               )}
               {visibleIssues.length ? (
@@ -659,23 +544,15 @@ function App() {
                                   issue.issue
                                 )}
                               </strong>
-                              {issue.pr && (
-                                issue.pr_url ? (
-                                  <a
-                                    className="pr-tag"
-                                    href={issue.pr_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
+                              {issue.pr &&
+                                (issue.pr_url ? (
+                                  <a className="pr-tag" href={issue.pr_url} target="_blank" rel="noopener noreferrer">
                                     PR #{issue.pr}
                                   </a>
                                 ) : (
-                                  <span className="pr-tag">
-                                    PR #{issue.pr}
-                                  </span>
-                                )
-                              )}
-                              <span>{issue.title || "Untitled ticket"}</span>
+                                  <span className="pr-tag">PR #{issue.pr}</span>
+                                ))}
+                              <span>{issue.title || 'Untitled ticket'}</span>
                             </div>
                           </TableCell>
                           <TableCell>
@@ -686,33 +563,19 @@ function App() {
                           <TableCell>
                             <div className="run-labels">
                               {issue.runs.slice(0, 3).map((item) => (
-                                <span
-                                  key={item.label + item.kind}
-                                  className={"run-chip run-" + item.status}
-                                >
+                                <span key={item.label + item.kind} className={'run-chip run-' + item.status}>
                                   {item.label} · {item.status}
                                 </span>
                               ))}
-                              {issue.runs.length > 3 && (
-                                <span className="table-muted">
-                                  +{issue.runs.length - 3}
-                                </span>
-                              )}
+                              {issue.runs.length > 3 && <span className="table-muted">+{issue.runs.length - 3}</span>}
                             </div>
                           </TableCell>
                           <TableCell>
-                            {issue.rounds}/{status?.limits.max_rounds ?? "—"}
+                            {issue.rounds}/{status?.limits.max_rounds ?? '—'}
                           </TableCell>
-                          <TableCell className="nowrap">
-                            {shortDate(run?.started || null)}
-                          </TableCell>
+                          <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
                           <TableCell className="align-right">
-                            {money(
-                              issue.runs.reduce(
-                                (sum, item) => sum + (item.cost || 0),
-                                0,
-                              ),
-                            )}
+                            {money(issue.runs.reduce((sum, item) => sum + (item.cost || 0), 0))}
                           </TableCell>
                         </TableRow>
                       );
@@ -734,13 +597,12 @@ function App() {
               <span className="live-dot" /> {connectionText(connection)}
             </span>
             <span>
-              <Clock3 size={13} /> Snapshot{" "}
-              {status ? timeLabel(status.generated) : "pending"}
+              <Clock3 size={13} /> Snapshot {status ? timeLabel(status.generated) : 'pending'}
             </span>
             <span>
               {status?.notify.channels.length
-                ? "Notifications: " + status.notify.channels.join(", ")
-                : "No notification channels configured"}
+                ? 'Notifications: ' + status.notify.channels.join(', ')
+                : 'No notification channels configured'}
             </span>
           </footer>
         </div>

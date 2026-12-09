@@ -21,9 +21,11 @@ const DAY = 24 * 60 * MINUTE;
 const ROUTES = {
   'ai:ready': { profile: WORKER, tier: 'free', max_iterations: 40 },
   'ai:cheap': { profile: WORKER, tier: 'cheap', max_iterations: 40 },
-  'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' }
+  'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
 };
-let dir; let clock; let n = 0;
+let dir;
+let clock;
+let n = 0;
 
 const env = () => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -36,12 +38,16 @@ const env = () => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   ERROR_RETRIES: '1',
-  DATA_FILE: join(dir, 'deliveries.json')
+  DATA_FILE: join(dir, 'deliveries.json'),
 });
 
 // One LLM call of a conversation, as OpenHands reports it.
 const call = (prompt, completion, cache = 0, reasoning = 0, cacheWrite = 0) => ({
-  prompt_tokens: prompt, completion_tokens: completion, cache_read_tokens: cache, cache_write_tokens: cacheWrite, reasoning_tokens: reasoning
+  prompt_tokens: prompt,
+  completion_tokens: completion,
+  cache_read_tokens: cache,
+  cache_write_tokens: cacheWrite,
+  reasoning_tokens: reasoning,
 });
 
 // OpenHands: each conversation has a state, a usage (stats.usage_to_metrics) and can answer a read with an error (`failRead`).
@@ -50,12 +56,18 @@ function openhands() {
   world.send = async (url, request) => {
     const path = new URL(url).pathname;
     const reply = (status, value) => ({ ok: status >= 200 && status < 300, status, json: async () => value });
-    if (request.method === 'POST' && path === '/api/conversations') { world.started += 1; return reply(201, { id: 'conv-' + world.started }); }
+    if (request.method === 'POST' && path === '/api/conversations') {
+      world.started += 1;
+      return reply(201, { id: 'conv-' + world.started });
+    }
     const [, id, action] = /^\/api\/conversations\/([^/]+)(?:\/(.+))?$/.exec(path) || [];
     if (!id) return reply(404, {});
     if (request.method === 'GET' && !action) {
       if (world.failRead) return reply(500, {});
-      return reply(200, { execution_status: world.states[id] || 'running', stats: { usage_to_metrics: world.usage[id] || {} } });
+      return reply(200, {
+        execution_status: world.states[id] || 'running',
+        stats: { usage_to_metrics: world.usage[id] || {} },
+      });
     }
     if (action === 'events/search') return reply(200, { items: [] });
     return reply(200, {});
@@ -71,33 +83,60 @@ const forgeSend = async (url, request) => {
 
 async function setup(sendForge = forgeSend) {
   const config = loadConfig(env());
-  const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? sendForge(url, request) : oh.send(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? sendForge(url, request) : oh.send(url, request);
   const logger = { error() {} };
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh };
 }
 
 const event = (label, number = 57) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 // A running job on a conversation, inserted directly (a round of a pull request: it ends without a delivery check).
 function addRunning(t, label, conversation, patch = {}) {
-  return t.jobs.add({ key: repo + '#26:' + label, label, event: { ...event(label, 26), pull_request: { number: 34, head_ref: 'ai/issue-26', html_url: null }, label },
-    status: 'running', created: clock, started: clock, conversation_id: conversation, attempts: 0, ...patch });
+  return t.jobs.add({
+    key: repo + '#26:' + label,
+    label,
+    event: { ...event(label, 26), pull_request: { number: 34, head_ref: 'ai/issue-26', html_url: null }, label },
+    status: 'running',
+    created: clock,
+    started: clock,
+    conversation_id: conversation,
+    attempts: 0,
+    ...patch,
+  });
 }
 const counter = (labels) => {
-  const key = 'forgehands_tokens_total{' + Object.entries(labels).sort(([a], [b]) => a < b ? -1 : 1).map(([k, v]) => k + '="' + v + '"').join(',') + '}';
+  const key =
+    'forgehands_tokens_total{' +
+    Object.entries(labels)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([k, v]) => k + '="' + v + '"')
+      .join(',') +
+    '}';
   return metrics.counters.get(key) || 0;
 };
 const tokens = (type, extra = {}) => counter({ kind: 'pull_request', repository: repo, tier: 'free', type, ...extra });
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-tokens-')); clock = 1_000_000; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-tokens-'));
+  clock = 1_000_000;
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('the counters add up the LLM calls of two usage ids, per type, when the run ends', async () => {
@@ -105,7 +144,7 @@ test('the counters add up the LLM calls of two usage ids, per type, when the run
   const job = addRunning(t, 'ai:changes', 'conv-r1');
   t.oh.usage['conv-r1'] = {
     default: { token_usages: [call(1000, 100, 400, 0, 7), call(1200, 150, 900, 30, 0)] },
-    condenser: { token_usages: [call(300, 20, 0, 5, 3)] }
+    condenser: { token_usages: [call(300, 20, 0, 5, 3)] },
   };
   clock += 5 * MINUTE;
   await t.dispatcher.tick();
@@ -119,7 +158,13 @@ test('the counters add up the LLM calls of two usage ids, per type, when the run
   assert.equal(tokens('cache_read'), 1300);
   assert.equal(tokens('reasoning'), 35);
   assert.deepEqual(job.tokens, { prompt: 2500, completion: 270, cache_read: 1300, cache_write: 10, reasoning: 35 });
-  assert.deepEqual(job.tokens_seen, { prompt: 2500, completion: 270, cache_read: 1300, cache_write: 10, reasoning: 35 });
+  assert.deepEqual(job.tokens_seen, {
+    prompt: 2500,
+    completion: 270,
+    cache_read: 1300,
+    cache_write: 10,
+    reasoning: 35,
+  });
 });
 
 test('the tier of a fallback run is the tier it really ran on, and the kind is the route kind', async () => {
@@ -193,8 +238,17 @@ test('a new conversation after an error starts its own count; the first one is k
 test('tokenUsage sums every usage id and LLM call, and is null without usage', () => {
   assert.equal(tokenUsage({ stats: { usage_to_metrics: {} } }), null);
   assert.equal(tokenUsage({ stats: {} }), null);
-  assert.deepEqual(tokenUsage({ metrics: { usage_to_metrics: { default: { token_usages: [call(1, 2, 3, 4, 5)] }, condenser: { token_usages: [call(10, 20)] } } } }),
-    { prompt: 11, completion: 22, cache_read: 3, cache_write: 5, reasoning: 4 });
+  assert.deepEqual(
+    tokenUsage({
+      metrics: {
+        usage_to_metrics: {
+          default: { token_usages: [call(1, 2, 3, 4, 5)] },
+          condenser: { token_usages: [call(10, 20)] },
+        },
+      },
+    }),
+    { prompt: 11, completion: 22, cache_read: 3, cache_write: 5, reasoning: 4 },
+  );
 });
 
 test('conversationCost distinguishes missing and empty metrics from explicit zero', () => {
@@ -204,43 +258,126 @@ test('conversationCost distinguishes missing and empty metrics from explicit zer
   assert.equal(conversationCost({ stats: { usage_to_metrics: { model: { accumulated_cost: 0 } } } }), 0);
 });
 test('conversationCost returns null when every observed cost is invalid', () => {
-  assert.equal(conversationCost({ stats: { usage_to_metrics: {
-    text: { accumulated_cost: "3" }, negative: { accumulated_cost: -4 }, nil: { accumulated_cost: null },
-    nan: { accumulated_cost: NaN }, infinity: { accumulated_cost: Infinity },
-  } } }), null);
+  assert.equal(
+    conversationCost({
+      stats: {
+        usage_to_metrics: {
+          text: { accumulated_cost: '3' },
+          negative: { accumulated_cost: -4 },
+          nil: { accumulated_cost: null },
+          nan: { accumulated_cost: NaN },
+          infinity: { accumulated_cost: Infinity },
+        },
+      },
+    }),
+    null,
+  );
 });
 test('conversationCost sums only finite nonnegative numeric metrics costs', () => {
-  assert.equal(conversationCost({ stats: { usage_to_metrics: {
-    a: { accumulated_cost: 1.25 }, b: { accumulated_cost: 2 }, c: { accumulated_cost: 0 },
-    text: { accumulated_cost: "3" }, negative: { accumulated_cost: -4 }, nil: { accumulated_cost: null },
-    nan: { accumulated_cost: NaN }, infinity: { accumulated_cost: Infinity },
-  } } }), 3.25);
+  assert.equal(
+    conversationCost({
+      stats: {
+        usage_to_metrics: {
+          a: { accumulated_cost: 1.25 },
+          b: { accumulated_cost: 2 },
+          c: { accumulated_cost: 0 },
+          text: { accumulated_cost: '3' },
+          negative: { accumulated_cost: -4 },
+          nil: { accumulated_cost: null },
+          nan: { accumulated_cost: NaN },
+          infinity: { accumulated_cost: Infinity },
+        },
+      },
+    }),
+    3.25,
+  );
   assert.equal(conversationCost({ metrics: { usage_to_metrics: { a: { accumulated_cost: 4 } } } }), null);
 });
 test('/status.json adds the tokens of the last 7 days per repository and tier, and leaves older runs out', async () => {
   const t = await setup();
   const eventOf = (label, number) => ({ ...event(label, number), label });
-  t.jobs.add({ key: repo + '#57:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 57), status: 'done', created: clock - 2 * DAY, started: clock - 2 * DAY, finished: clock - 2 * DAY + MINUTE,
-    tokens: { prompt: 100, completion: 10, cache_read: 5, cache_write: 1, reasoning: 2 }, attempts: 0 });
-  t.jobs.add({ key: repo + '#58:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 58), status: 'done', created: clock - 3 * DAY, started: clock - 3 * DAY, finished: clock - 3 * DAY + MINUTE,
-    tokens: { prompt: 50, completion: 5 }, attempts: 0 });
-  t.jobs.add({ key: repo + '#61:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 61), status: 'done', created: clock - DAY, started: clock - DAY, finished: clock - DAY + MINUTE, attempts: 0 });
-  t.jobs.add({ key: repo + '#59:ai:ready', label: 'ai:ready', event: eventOf('ai:ready', 59), status: 'done', created: clock - 10 * DAY, started: clock - 10 * DAY, finished: clock - 10 * DAY + MINUTE,
-    tokens: { prompt: 9999, completion: 9999, cache_read: 9999, cache_write: 0, reasoning: 0 }, attempts: 0 });
-  t.jobs.add({ key: repo + '#60:ai:cheap', label: 'ai:cheap', event: eventOf('ai:cheap', 60), status: 'done', created: clock - DAY, started: clock - DAY, finished: clock - DAY + MINUTE,
-    tokens: { prompt: 7, completion: 1, cache_read: 2, cache_write: 0, reasoning: 0 }, attempts: 0 });
+  t.jobs.add({
+    key: repo + '#57:ai:ready',
+    label: 'ai:ready',
+    event: eventOf('ai:ready', 57),
+    status: 'done',
+    created: clock - 2 * DAY,
+    started: clock - 2 * DAY,
+    finished: clock - 2 * DAY + MINUTE,
+    tokens: { prompt: 100, completion: 10, cache_read: 5, cache_write: 1, reasoning: 2 },
+    attempts: 0,
+  });
+  t.jobs.add({
+    key: repo + '#58:ai:ready',
+    label: 'ai:ready',
+    event: eventOf('ai:ready', 58),
+    status: 'done',
+    created: clock - 3 * DAY,
+    started: clock - 3 * DAY,
+    finished: clock - 3 * DAY + MINUTE,
+    tokens: { prompt: 50, completion: 5 },
+    attempts: 0,
+  });
+  t.jobs.add({
+    key: repo + '#61:ai:ready',
+    label: 'ai:ready',
+    event: eventOf('ai:ready', 61),
+    status: 'done',
+    created: clock - DAY,
+    started: clock - DAY,
+    finished: clock - DAY + MINUTE,
+    attempts: 0,
+  });
+  t.jobs.add({
+    key: repo + '#59:ai:ready',
+    label: 'ai:ready',
+    event: eventOf('ai:ready', 59),
+    status: 'done',
+    created: clock - 10 * DAY,
+    started: clock - 10 * DAY,
+    finished: clock - 10 * DAY + MINUTE,
+    tokens: { prompt: 9999, completion: 9999, cache_read: 9999, cache_write: 0, reasoning: 0 },
+    attempts: 0,
+  });
+  t.jobs.add({
+    key: repo + '#60:ai:cheap',
+    label: 'ai:cheap',
+    event: eventOf('ai:cheap', 60),
+    status: 'done',
+    created: clock - DAY,
+    started: clock - DAY,
+    finished: clock - DAY + MINUTE,
+    tokens: { prompt: 7, completion: 1, cache_read: 2, cache_write: 0, reasoning: 0 },
+    attempts: 0,
+  });
   const status = buildStatus(t.config, t.jobs, clock);
   const tiers = status.summary[repo].tiers;
   assert.deepEqual(tiers.free.tokens, { prompt: 150, completion: 15, cache_read: 5 });
   assert.deepEqual(tiers.cheap.tokens, { prompt: 7, completion: 1, cache_read: 2 });
-  assert.deepEqual(status.issues.find((issue) => issue.issue === repo + '#58').runs[0].tokens, { prompt: 50, completion: 5, cache_read: 0, cache_write: 0, reasoning: 0 });
+  assert.deepEqual(status.issues.find((issue) => issue.issue === repo + '#58').runs[0].tokens, {
+    prompt: 50,
+    completion: 5,
+    cache_read: 0,
+    cache_write: 0,
+    reasoning: 0,
+  });
   assert.equal(status.issues.find((issue) => issue.issue === repo + '#61').runs[0].tokens, null);
-  assert.deepEqual([...t.jobs.jobs.values()].find((job) => job.key === repo + '#58:ai:ready').tokens, { prompt: 50, completion: 5 }, 'projection does not densify stored source');
-  const usage = issueUsage([{ kind: 'worker', tokens: { prompt: 12 }, cost: null }, { kind: 'worker', tokens: null, cost: null }]);
+  assert.deepEqual(
+    [...t.jobs.jobs.values()].find((job) => job.key === repo + '#58:ai:ready').tokens,
+    { prompt: 50, completion: 5 },
+    'projection does not densify stored source',
+  );
+  const usage = issueUsage([
+    { kind: 'worker', tokens: { prompt: 12 }, cost: null },
+    { kind: 'worker', tokens: null, cost: null },
+  ]);
   assert.deepEqual(usage.tokens, { prompt: 12, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
   assert.equal(usage.runs, 2);
   assert.equal(usage.reported, 1);
-  const zeroUsage = issueUsage([{ kind: 'worker', tokens: { prompt: 0 }, cost: null }, { kind: 'worker', tokens: null, cost: null }]);
+  const zeroUsage = issueUsage([
+    { kind: 'worker', tokens: { prompt: 0 }, cost: null },
+    { kind: 'worker', tokens: null, cost: null },
+  ]);
   assert.deepEqual(zeroUsage.tokens, { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
   assert.equal(zeroUsage.reported, 1);
   assert.equal(tiers.free.last_30_days.started, 4, 'the runs of 30 days are still counted in the window');
@@ -311,7 +448,7 @@ test('running polls ignore invalid-only costs and persist mixed valid costs acro
   t.oh.usage[job.conversation_id] = {
     first: { accumulated_cost: '9' },
     second: { accumulated_cost: -1 },
-    third: { accumulated_cost: null }
+    third: { accumulated_cost: null },
   };
   await t.dispatcher.tick();
   let reloaded = new JobStore(t.jobs.file);
@@ -324,7 +461,7 @@ test('running polls ignore invalid-only costs and persist mixed valid costs acro
   t.oh.usage[job.conversation_id] = {
     first: { accumulated_cost: 1.25 },
     second: { accumulated_cost: 2.5 },
-    third: { accumulated_cost: '9' }
+    third: { accumulated_cost: '9' },
   };
   await t.dispatcher.tick();
   reloaded = new JobStore(t.jobs.file);
@@ -366,7 +503,6 @@ test('cost growth does not defer timeout handling on an overdue running poll', a
   assert.equal(stored.resumed_from, 'timeout');
 });
 
-
 test('a failed pause-stop check still persists observed cost growth', async () => {
   let checks = 0;
   const t = await setup((url, request) => {
@@ -386,15 +522,55 @@ test('a failed pause-stop check still persists observed cost growth', async () =
 });
 
 test('tokenUsage reads accumulated_token_usage when the per-call list is empty (agent-canvas)', () => {
-  const data = { stats: { usage_to_metrics: {
-    default: { accumulated_token_usage: { prompt_tokens: 1335363, completion_tokens: 4805, cache_read_tokens: 1234688, cache_write_tokens: 0, reasoning_tokens: 150 }, token_usages: [] },
-    condenser: { accumulated_token_usage: { prompt_tokens: 0, completion_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0 }, token_usages: [] }
-  } } };
-  assert.deepEqual(tokenUsage(data), { prompt: 1335363, completion: 4805, cache_read: 1234688, cache_write: 0, reasoning: 150 });
+  const data = {
+    stats: {
+      usage_to_metrics: {
+        default: {
+          accumulated_token_usage: {
+            prompt_tokens: 1335363,
+            completion_tokens: 4805,
+            cache_read_tokens: 1234688,
+            cache_write_tokens: 0,
+            reasoning_tokens: 150,
+          },
+          token_usages: [],
+        },
+        condenser: {
+          accumulated_token_usage: {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+          },
+          token_usages: [],
+        },
+      },
+    },
+  };
+  assert.deepEqual(tokenUsage(data), {
+    prompt: 1335363,
+    completion: 4805,
+    cache_read: 1234688,
+    cache_write: 0,
+    reasoning: 150,
+  });
 });
 
 test('tokenUsage does not count a call twice when both totals and the per-call list are there', () => {
-  const data = { stats: { usage_to_metrics: { default: { accumulated_token_usage: { prompt_tokens: 30, completion_tokens: 3 }, token_usages: [{ prompt_tokens: 10, completion_tokens: 1 }, { prompt_tokens: 20, completion_tokens: 2 }] } } } };
+  const data = {
+    stats: {
+      usage_to_metrics: {
+        default: {
+          accumulated_token_usage: { prompt_tokens: 30, completion_tokens: 3 },
+          token_usages: [
+            { prompt_tokens: 10, completion_tokens: 1 },
+            { prompt_tokens: 20, completion_tokens: 2 },
+          ],
+        },
+      },
+    },
+  };
   assert.equal(tokenUsage(data)?.prompt, 30);
 });
 
@@ -402,35 +578,66 @@ test('tokenUsage without any reported usage is null, not zero', () => {
   assert.equal(tokenUsage({ stats: { usage_to_metrics: { default: { token_usages: [] } } } }), null);
 });
 test('tokenUsage keeps only observed keys, sums them across calls and entries, and keeps explicit zero', () => {
-  const data = { stats: { usage_to_metrics: {
-    a: { token_usages: [{ prompt_tokens: 5 }, { prompt_tokens: 7, reasoning_tokens: 0 }] },
-    b: { token_usages: [{ completion_tokens: 2 }, { cache_write_tokens: 0 }] }
-  } } };
+  const data = {
+    stats: {
+      usage_to_metrics: {
+        a: { token_usages: [{ prompt_tokens: 5 }, { prompt_tokens: 7, reasoning_tokens: 0 }] },
+        b: { token_usages: [{ completion_tokens: 2 }, { cache_write_tokens: 0 }] },
+      },
+    },
+  };
   const totals = tokenUsage(data);
   assert.deepEqual(totals, { prompt: 12, reasoning: 0, completion: 2, cache_write: 0 });
   assert.equal(Object.hasOwn(totals, 'reasoning'), true);
   assert.equal(Object.hasOwn(totals, 'cache_read'), false);
 });
 test('tokenUsage ignores strings, negatives, NaN and Infinity, and is null when nothing else is observed', () => {
-  const invalid = { prompt_tokens: '5', completion_tokens: -1, cache_read_tokens: NaN, cache_write_tokens: Infinity, reasoning_tokens: -Infinity };
+  const invalid = {
+    prompt_tokens: '5',
+    completion_tokens: -1,
+    cache_read_tokens: NaN,
+    cache_write_tokens: Infinity,
+    reasoning_tokens: -Infinity,
+  };
   assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid] } } } }), null);
-  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: { accumulated_token_usage: invalid, token_usages: [] } } } }), null);
-  assert.deepEqual(tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid, { prompt_tokens: 3 }] } } } }), { prompt: 3 });
+  assert.equal(
+    tokenUsage({ stats: { usage_to_metrics: { a: { accumulated_token_usage: invalid, token_usages: [] } } } }),
+    null,
+  );
+  assert.deepEqual(
+    tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid, { prompt_tokens: 3 }] } } } }),
+    { prompt: 3 },
+  );
 });
 test('tokenUsage is null for empty entries, empty calls and no observation', () => {
-  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: {}, b: { token_usages: [{}] }, c: { accumulated_token_usage: {} } } } }), null);
+  assert.equal(
+    tokenUsage({
+      stats: { usage_to_metrics: { a: {}, b: { token_usages: [{}] }, c: { accumulated_token_usage: {} } } },
+    }),
+    null,
+  );
   assert.equal(tokenUsage({}), null);
 });
 test('tokenUsage prefers accumulated_token_usage per entry and falls back to the per-call list of older versions', () => {
-  const data = { stats: { usage_to_metrics: {
-    new: { accumulated_token_usage: { prompt_tokens: 30 }, token_usages: [{ prompt_tokens: 10, completion_tokens: 9 }] },
-    old: { token_usages: [{ prompt_tokens: 1 }, { completion_tokens: 4 }] }
-  } } };
+  const data = {
+    stats: {
+      usage_to_metrics: {
+        new: {
+          accumulated_token_usage: { prompt_tokens: 30 },
+          token_usages: [{ prompt_tokens: 10, completion_tokens: 9 }],
+        },
+        old: { token_usages: [{ prompt_tokens: 1 }, { completion_tokens: 4 }] },
+      },
+    },
+  };
   assert.deepEqual(tokenUsage(data), { prompt: 31, completion: 4 });
 });
 test('countTokens touches only observed keys, keeps a high-water mark and does not add a field that was not observed', async () => {
   const t = await setup();
-  const job = addRunning(t, 'ai:changes', 'conv-sparse', { tokens: { prompt: 100, completion: 0, reasoning: 8 }, tokens_seen: { prompt: 40, cache_write: 3 } });
+  const job = addRunning(t, 'ai:changes', 'conv-sparse', {
+    tokens: { prompt: 100, completion: 0, reasoning: 8 },
+    tokens_seen: { prompt: 40, cache_write: 3 },
+  });
   t.oh.usage['conv-sparse'] = { default: { token_usages: [{ prompt_tokens: 60, reasoning_tokens: 0 }] } };
   t.oh.states['conv-sparse'] = 'finished';
   clock += 5 * MINUTE;

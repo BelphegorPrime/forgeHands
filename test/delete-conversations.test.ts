@@ -15,7 +15,9 @@ const repo = 'owner/hello';
 const quiet = { error() {} };
 const DAY = 86400000;
 const HOUR = 3600000;
-let dir; let clock; let counter = 0;
+let dir;
+let clock;
+let counter = 0;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -27,7 +29,7 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // A fake OpenHands: GET answers a finished conversation, DELETE answers `answer(id)` (a status number, default 200) and is recorded.
@@ -41,14 +43,18 @@ function openhands(answer = () => 200) {
       const status = answer(id, deletes.length);
       return { ok: status >= 200 && status < 300, status, json: async () => ({}) };
     }
-    return { ok: true, status: 200, json: async () => ({ execution_status: 'finished', tags: {}, stats: { usage_to_metrics: {} } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ execution_status: 'finished', tags: {}, stats: { usage_to_metrics: {} } }),
+    };
   };
   return { deletes, send };
 }
 
 async function build(extra = {}, answer) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (counter++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const api = openhands(answer);
   const dispatcher = new Dispatcher(config, jobs, api.send, quiet, () => clock);
@@ -56,14 +62,43 @@ async function build(extra = {}, answer) {
 }
 
 // One job of issue n. Old (finished `ago` days before the clock) and archived unless said otherwise.
-function addJob(jobs, n, { status = 'done', ago = 2, conv = 'conv-' + n + '-' + jobs.list().length, archived = true, extra = {}, label = 'ai:ready' } = {}) {
-  return jobs.add({ key: repo + '#' + n + ':' + label, label, status, created: clock - (ago + 1) * DAY, started: clock - (ago + 1) * DAY,
+function addJob(
+  jobs,
+  n,
+  {
+    status = 'done',
+    ago = 2,
+    conv = 'conv-' + n + '-' + jobs.list().length,
+    archived = true,
+    extra = {},
+    label = 'ai:ready',
+  } = {},
+) {
+  return jobs.add({
+    key: repo + '#' + n + ':' + label,
+    label,
+    status,
+    created: clock - (ago + 1) * DAY,
+    started: clock - (ago + 1) * DAY,
     finished: status === 'running' || status === 'queued' || status === 'waiting' ? undefined : clock - ago * DAY,
-    conversation_id: conv, archived, attempts: 0, ...extra,
-    event: { type: 'issues.labeled', label, repository: { full_name: repo, default_branch: 'main' }, issue: { number: n, title: 'T', body: '', labels: [] }, sender: { login: 'marcel' } } });
+    conversation_id: conv,
+    archived,
+    attempts: 0,
+    ...extra,
+    event: {
+      type: 'issues.labeled',
+      label,
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: n, title: 'T', body: '', labels: [] },
+      sender: { login: 'marcel' },
+    },
+  });
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-delete-')); clock = Date.parse('2026-11-18T12:00:00Z'); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-delete-'));
+  clock = Date.parse('2026-11-18T12:00:00Z');
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('off by default: nothing is deleted and the pass does nothing', async () => {
@@ -179,7 +214,11 @@ test('a failing delete is logged and tried again on the next pass', async () => 
   const job = addJob(t.jobs, 1, { ago: 3, conv: 'retry-1' });
   assert.equal(await t.dispatcher.deleteOld(clock), false);
   assert.equal(job.conversation_deleted, undefined);
-  assert.ok(errors.some((line) => /could not delete the conversation of owner\/hello#1:ai:ready, trying again on the next pass/.test(line)));
+  assert.ok(
+    errors.some((line) =>
+      /could not delete the conversation of owner\/hello#1:ai:ready, trying again on the next pass/.test(line),
+    ),
+  );
   fail = false;
   assert.equal(await t.dispatcher.deleteOld(clock + HOUR), true);
   assert.equal(job.conversation_deleted, true);
@@ -188,12 +227,19 @@ test('a failing delete is logged and tried again on the next pass', async () => 
 
 test('the status page shows no conversation link for a deleted conversation, and the job keeps its numbers', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1' });
-  const gone = addJob(t.jobs, 1, { ago: 3, conv: 'status-gone', extra: { result: 'finished', cost: 0.42, tokens_seen: { prompt: 10 } } });
+  const gone = addJob(t.jobs, 1, {
+    ago: 3,
+    conv: 'status-gone',
+    extra: { result: 'finished', cost: 0.42, tokens_seen: { prompt: 10 } },
+  });
   addJob(t.jobs, 2, { ago: 0.2, conv: 'status-kept' });
   await t.dispatcher.deleteOld(clock);
   const status = buildStatus(t.config, t.jobs, clock);
   const runs = status.issues.flatMap((issue) => issue.runs);
-  assert.equal(runs.find((run) => run.conversation === null && run.label === 'ai:ready' && run.cost === 0.42).conversation, null);
+  assert.equal(
+    runs.find((run) => run.conversation === null && run.label === 'ai:ready' && run.cost === 0.42).conversation,
+    null,
+  );
   assert.equal(t.jobs.list().find((job) => job.conversation_id === 'status-kept').conversation_deleted, undefined);
   assert.ok(runs.every((run) => run.conversation === null));
   assert.equal(gone.result, 'finished');
@@ -201,10 +247,22 @@ test('the status page shows no conversation link for a deleted conversation, and
 });
 
 test('settings: validated, and DELETE_FAILED_AFTER_DAYS defaults to DELETE_AFTER_DAYS', () => {
-  assert.throws(() => loadConfig(env({ DELETE_AFTER_DAYS: '-1' })), /DELETE_AFTER_DAYS must be an integer between 0 and 3650/);
-  assert.throws(() => loadConfig(env({ DELETE_AFTER_DAYS: '3651' })), /DELETE_AFTER_DAYS must be an integer between 0 and 3650/);
-  assert.throws(() => loadConfig(env({ DELETE_FAILED_AFTER_DAYS: 'x' })), /DELETE_FAILED_AFTER_DAYS must be an integer/);
-  assert.throws(() => loadConfig(env({ DELETE_AFTER_DAYS: '10', DELETE_FAILED_AFTER_DAYS: '3' })), /DELETE_FAILED_AFTER_DAYS must not be lower than DELETE_AFTER_DAYS/);
+  assert.throws(
+    () => loadConfig(env({ DELETE_AFTER_DAYS: '-1' })),
+    /DELETE_AFTER_DAYS must be an integer between 0 and 3650/,
+  );
+  assert.throws(
+    () => loadConfig(env({ DELETE_AFTER_DAYS: '3651' })),
+    /DELETE_AFTER_DAYS must be an integer between 0 and 3650/,
+  );
+  assert.throws(
+    () => loadConfig(env({ DELETE_FAILED_AFTER_DAYS: 'x' })),
+    /DELETE_FAILED_AFTER_DAYS must be an integer/,
+  );
+  assert.throws(
+    () => loadConfig(env({ DELETE_AFTER_DAYS: '10', DELETE_FAILED_AFTER_DAYS: '3' })),
+    /DELETE_FAILED_AFTER_DAYS must not be lower than DELETE_AFTER_DAYS/,
+  );
   const off = loadConfig(env());
   assert.equal(off.deleteAfterDays, 0);
   assert.equal(off.deleteFailedAfterDays, 0);

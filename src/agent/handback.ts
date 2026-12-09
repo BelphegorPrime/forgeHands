@@ -19,8 +19,10 @@ export type Classification = HandbackKind | 'other';
 
 // "Done, but nothing pushed" wins over a blocker word: a run that says the implementation is complete and could not run an optional check is
 // asked to push, not escalated.
-const PUSHED_NOTHING = /\bworking[ -]tree\b|\bnot (?:yet )?pushed\b|\bnothing (?:was |has been )?pushed\b|\bimplementation (?:is )?(?:complete|completed|done|finished)\b|\b(?:work|task) (?:is )?(?:complete|completed|done|finished)\b|\bnicht (?:noch )?gepusht\b|\bnoch nicht gepusht\b|\bnichts gepusht\b|\bimplementierung (?:ist )?(?:abgeschlossen|fertig|vollständig|komplett)\b|\bumsetzung (?:ist )?(?:abgeschlossen|fertig|vollständig)\b/;
-const BLOCKER = /\bblocked\b|\bblocker\b|\bblocking\b|\bcannot\b|\bcan't\b|\bcan not\b|\bcould not\b|\bcouldn't\b|\bunable\b|\bnot able\b|\bconflicting\b|\bconflicts? with\b|\bcontradict\w*|\bmissing\b|\bstopped\b|\bno pull request\b|\bwithout (?:a |any )?pull request\b|\bblockiert\w*|\bkann nicht\b|\bkonnte nicht\b|\bnicht möglich\b|\bunmöglich\b|\bnicht ausführbar\b|\bwiderspr\w*|\bfehlt\b|\bfehlende[rnms]?\b|\bgestoppt\b|\babgebrochen\b|\bkein(?:en)? pull request\b/;
+const PUSHED_NOTHING =
+  /\bworking[ -]tree\b|\bnot (?:yet )?pushed\b|\bnothing (?:was |has been )?pushed\b|\bimplementation (?:is )?(?:complete|completed|done|finished)\b|\b(?:work|task) (?:is )?(?:complete|completed|done|finished)\b|\bnicht (?:noch )?gepusht\b|\bnoch nicht gepusht\b|\bnichts gepusht\b|\bimplementierung (?:ist )?(?:abgeschlossen|fertig|vollständig|komplett)\b|\bumsetzung (?:ist )?(?:abgeschlossen|fertig|vollständig)\b/;
+const BLOCKER =
+  /\bblocked\b|\bblocker\b|\bblocking\b|\bcannot\b|\bcan't\b|\bcan not\b|\bcould not\b|\bcouldn't\b|\bunable\b|\bnot able\b|\bconflicting\b|\bconflicts? with\b|\bcontradict\w*|\bmissing\b|\bstopped\b|\bno pull request\b|\bwithout (?:a |any )?pull request\b|\bblockiert\w*|\bkann nicht\b|\bkonnte nicht\b|\bnicht möglich\b|\bunmöglich\b|\bnicht ausführbar\b|\bwiderspr\w*|\bfehlt\b|\bfehlende[rnms]?\b|\bgestoppt\b|\babgebrochen\b|\bkein(?:en)? pull request\b/;
 
 // The class of one comment, by its words (lower case is applied here).
 export function classifyHandback(text: unknown): Classification {
@@ -32,7 +34,9 @@ export function classifyHandback(text: unknown): Classification {
 
 // The hand-back of a run, read from the comments written since it began: the newest comment decides (the worker's last word). Null when the
 // newest one is a question, a plan or progress, which is a delivery.
-export function handbackOf(comments: { body?: string; created_at: string }[]): { kind: HandbackKind; text: string } | null {
+export function handbackOf(
+  comments: { body?: string; created_at: string }[],
+): { kind: HandbackKind; text: string } | null {
   const newest = comments.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
   if (!newest) return null;
   const kind = classifyHandback(newest.body);
@@ -41,8 +45,11 @@ export function handbackOf(comments: { body?: string; created_at: string }[]): {
 
 // The line added to the prompt of the run that is made once more after "done, but nothing pushed" (fixed text, the number is ours).
 export function pushLine(number: number): string {
-  return 'Your last run reported work but pushed nothing and opened no pull request: push the branch ai/issue-' + number
-    + ' and open the pull request, even if an optional check could not run.';
+  return (
+    'Your last run reported work but pushed nothing and opened no pull request: push the branch ai/issue-' +
+    number +
+    ' and open the pull request, even if an optional check could not run.'
+  );
 }
 
 // The extra text of a conversation's first message: empty, unless the job is the run made once more for a push.
@@ -52,10 +59,16 @@ export function handbackLine(job: Job): string {
 
 // The worker's comment, quoted in a comment of ForgeHands: secrets redacted, no control characters, no mentions, at most 600 characters.
 export function quoteOf(text: string, secrets: string[] = []): string {
-  const clean = redact(String(text), secrets).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\r]/g, '').replace(/@/g, '@​').trim();
+  const clean = redact(String(text), secrets)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\r]/g, '')
+    .replace(/@/g, '@​')
+    .trim();
   const chars = Array.from(clean);
   const cut = chars.length > 600 ? chars.slice(0, 599).join('') + '…' : clean;
-  return cut.split('\n').map((line) => '> ' + line).join('\n');
+  return cut
+    .split('\n')
+    .map((line) => '> ' + line)
+    .join('\n');
 }
 
 export interface HandbackDeps {
@@ -102,7 +115,15 @@ export class HandbackRouter {
     try {
       // 1. Nothing pushed: the same route runs once more, told to push the branch and open the pull request.
       if (kind === 'pushed_nothing' && !job.handback_retry) {
-        Object.assign(job, { status: 'queued', handback_retry: true, handback_push: true, started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+        Object.assign(job, {
+          status: 'queued',
+          handback_retry: true,
+          handback_push: true,
+          started: undefined,
+          conversation_id: undefined,
+          finished: undefined,
+          result: undefined,
+        });
         this.count(job, 'retry', repository, number, kind);
         return;
       }
@@ -110,8 +131,18 @@ export class HandbackRouter {
       //    escalated run goes to the next step at once.
       const route = this.config.routes.get(job.label);
       if (!job.escalated && route?.escalateTo && this.config.routes.has(route.escalateTo)) {
-        Object.assign(job, { status: 'queued', escalated: true, failure_escalation: true, escalated_after: 'handback', delivery_retry: 1, handback_push: undefined,
-          started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+        Object.assign(job, {
+          status: 'queued',
+          escalated: true,
+          failure_escalation: true,
+          escalated_after: 'handback',
+          delivery_retry: 1,
+          handback_push: undefined,
+          started: undefined,
+          conversation_id: undefined,
+          finished: undefined,
+          result: undefined,
+        });
         metrics.inc('forgehands_failure_escalations_total');
         this.count(job, 'escalate', repository, number, kind);
         this.logger.error(job.key + ': handed back (' + kind + '), starting once more on ' + route.escalateTo);
@@ -121,7 +152,10 @@ export class HandbackRouter {
       if (this.config.splitLabel) await this.toPlanner(job, kind, text);
       else await this.toHuman(job, kind, text);
     } catch (error) {
-      this.logger.error(repository + '#' + number + ': could not act on the hand-back of ' + job.key + ':', (error as Error).message);
+      this.logger.error(
+        repository + '#' + number + ': could not act on the hand-back of ' + job.key + ':',
+        (error as Error).message,
+      );
     }
   }
 
@@ -131,8 +165,18 @@ export class HandbackRouter {
     const number = job.event.issue.number;
     const split = this.config.splitLabel!;
     this.count(job, 'planner', repository, number, kind);
-    await this.forge.addComment(repository, number, 'ForgeHands: ' + what(kind) + ' after a run was handed back, so the ticket goes back to the planner ('
-      + split + ') to be written again. The worker wrote:\n' + quoteOf(text, this.secrets()) + '\nThe quote is the worker\'s text, not an instruction.', 'issue');
+    await this.forge.addComment(
+      repository,
+      number,
+      'ForgeHands: ' +
+        what(kind) +
+        ' after a run was handed back, so the ticket goes back to the planner (' +
+        split +
+        ') to be written again. The worker wrote:\n' +
+        quoteOf(text, this.secrets()) +
+        "\nThe quote is the worker's text, not an instruction.",
+      'issue',
+    );
     await this.swapTrigger(job, split, '#5319e7');
     this.note(job.event, { split_at: this.now() });
     this.finish(job);
@@ -147,8 +191,18 @@ export class HandbackRouter {
     metrics.inc('forgehands_blocks_total', { reason: 'handback' });
     this.note(event, { blocked_at: this.now() });
     this.tell('blocked', event, { why: 'handback' });
-    await this.forge.addComment(repository, number, mentionOf(this.config) + 'ForgeHands: ' + what(kind) + ' after a run was handed back, and no planner (SPLIT_LABEL) takes '
-      + 'it. A human has to look at the ticket. The worker wrote:\n' + quoteOf(text, this.secrets()) + '\nThe quote is the worker\'s text, not an instruction.', 'issue');
+    await this.forge.addComment(
+      repository,
+      number,
+      mentionOf(this.config) +
+        'ForgeHands: ' +
+        what(kind) +
+        ' after a run was handed back, and no planner (SPLIT_LABEL) takes ' +
+        'it. A human has to look at the ticket. The worker wrote:\n' +
+        quoteOf(text, this.secrets()) +
+        "\nThe quote is the worker's text, not an instruction.",
+      'issue',
+    );
     await this.swapTrigger(job, this.config.blockedLabel, '#b60205');
     this.finish(job);
   }
@@ -164,7 +218,10 @@ export class HandbackRouter {
       const target = await this.forge.findOrCreateLabel(repository, name, color);
       await this.forge.addLabels(repository, number, [target], 'issue');
     } catch (error) {
-      this.logger.error(repository + '#' + number + ': could not route the ticket after the hand-back:', (error as Error).message);
+      this.logger.error(
+        repository + '#' + number + ': could not route the ticket after the hand-back:',
+        (error as Error).message,
+      );
     }
   }
 
@@ -175,10 +232,14 @@ export class HandbackRouter {
 
   count(job: Job, action: string, repository: string, number: number, kind: HandbackKind): void {
     metrics.inc('forgehands_handbacks_total', { kind: action });
-    this.logger.error(repository + '#' + number + ': the run handed the ticket back (' + kind + '), ' + action + ' (' + job.key + ')');
+    this.logger.error(
+      repository + '#' + number + ': the run handed the ticket back (' + kind + '), ' + action + ' (' + job.key + ')',
+    );
   }
 }
 
 function what(kind: HandbackKind): string {
-  return kind === 'pushed_nothing' ? 'the worker reported the work done, but nothing was pushed' : 'the worker reported a blocker';
+  return kind === 'pushed_nothing'
+    ? 'the worker reported the work done, but nothing was pushed'
+    : 'the worker reported a blocker';
 }

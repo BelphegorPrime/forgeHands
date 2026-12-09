@@ -5,11 +5,37 @@ import type { Forge } from '../types/forge.ts';
 import type { JobStatus, ProviderWait } from '../types.ts';
 
 /** The forge operations the suite uses. Every one is part of the Forge interface; the fixtures are required here. */
-export type E2eForge = Pick<Forge, 'getIssue' | 'closeIssue' | 'dependencies' | 'listComments' | 'addComment' | 'getPull' | 'listPulls' | 'closePull' | 'branchTip'
-  | 'commitStatus' | 'compare' | 'createIssue' | 'findOrCreateLabel' | 'addLabels' | 'listBranches' | 'deleteBranch' | 'readFile' | 'writeFile'
-  | 'deleteFile' | 'getRepository'> & { createIssue: NonNullable<Forge['createIssue']>; listBranches: NonNullable<Forge['listBranches']>;
-  deleteBranch: NonNullable<Forge['deleteBranch']>; readFile: NonNullable<Forge['readFile']>; writeFile: NonNullable<Forge['writeFile']>;
-  deleteFile: NonNullable<Forge['deleteFile']>; getRepository: NonNullable<Forge['getRepository']> };
+export type E2eForge = Pick<
+  Forge,
+  | 'getIssue'
+  | 'closeIssue'
+  | 'dependencies'
+  | 'listComments'
+  | 'addComment'
+  | 'getPull'
+  | 'listPulls'
+  | 'closePull'
+  | 'branchTip'
+  | 'commitStatus'
+  | 'compare'
+  | 'createIssue'
+  | 'findOrCreateLabel'
+  | 'addLabels'
+  | 'listBranches'
+  | 'deleteBranch'
+  | 'readFile'
+  | 'writeFile'
+  | 'deleteFile'
+  | 'getRepository'
+> & {
+  createIssue: NonNullable<Forge['createIssue']>;
+  listBranches: NonNullable<Forge['listBranches']>;
+  deleteBranch: NonNullable<Forge['deleteBranch']>;
+  readFile: NonNullable<Forge['readFile']>;
+  writeFile: NonNullable<Forge['writeFile']>;
+  deleteFile: NonNullable<Forge['deleteFile']>;
+  getRepository: NonNullable<Forge['getRepository']>;
+};
 
 /** One run of an issue in the ledger: the route it ran under, its state and times (ms since the epoch). */
 export interface TicketRun {
@@ -51,7 +77,15 @@ export interface LedgerPort {
 
 /** The forge as the suite needs it, or null when the forge lacks a fixture (GitLab): the suite then cannot run there. */
 export function e2eForgeOf(forge: Forge): E2eForge | null {
-  const required = ['createIssue', 'listBranches', 'deleteBranch', 'readFile', 'writeFile', 'deleteFile', 'getRepository'] as const;
+  const required = [
+    'createIssue',
+    'listBranches',
+    'deleteBranch',
+    'readFile',
+    'writeFile',
+    'deleteFile',
+    'getRepository',
+  ] as const;
   if (required.some((name) => typeof forge[name] !== 'function')) return null;
   return forge as E2eForge;
 }

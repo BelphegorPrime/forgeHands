@@ -9,7 +9,9 @@ import { loadConfig } from '../src/config.ts';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '../src/agent/run-watcher.ts';
 import { ctx, env, event, fakeApi, fakeForgejo, falling, quiet, FREE, WORKER } from './helpers/direct.ts';
 
-const unavailable = [{ kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: 'Maximum combo retry limit reached' }];
+const unavailable = [
+  { kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: 'Maximum combo retry limit reached' },
+];
 
 async function build(extra = {}, route = {}, free = {}) {
   const config = loadConfig(env(falling(extra, route, free)));
@@ -20,14 +22,25 @@ async function build(extra = {}, route = {}, free = {}) {
   const send = async (url, request) => {
     const u = new URL(url);
     if (String(url).startsWith('https://forge.example/')) return forgejo.send(url, request);
-    if (u.pathname.endsWith('/events/search')) return { ok: true, status: 200, json: async () => ({ items: unavailable }) };
+    if (u.pathname.endsWith('/events/search'))
+      return { ok: true, status: 200, json: async () => ({ items: unavailable }) };
     return api(url, request);
   };
   return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
-const running = (jobs, extra = {}) => jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', status: 'running', created: ctx.clock, started: ctx.clock,
-  conversation_id: 'conv-1', event: event('ai:ready', 26), ...extra });
-const profileOf = (call) => JSON.stringify(call.body ?? '').match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}/g) ?? [];
+const running = (jobs, extra = {}) =>
+  jobs.add({
+    key: 'owner/hello#26:ai:ready',
+    label: 'ai:ready',
+    status: 'running',
+    created: ctx.clock,
+    started: ctx.clock,
+    conversation_id: 'conv-1',
+    event: event('ai:ready', 26),
+    ...extra,
+  });
+const profileOf = (call) =>
+  JSON.stringify(call.body ?? '').match(/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}/g) ?? [];
 
 test('a provider failure on the own tier holds it and restarts on the fallback route without spending a retry', async () => {
   const { jobs, dispatcher } = await build();
@@ -92,7 +105,15 @@ test('a fallback on the same tier is no fallback: ordinary retry, no move, no ho
 });
 // ---- provider attribution (#550): scheduler.providerHoldOf / dispatcher.providerHoldOf, Job.provider_fell_back ----
 
-const queuedJob = (jobs, number, extra = {}) => jobs.add({ key: 'owner/hello#' + number + ':ai:ready', label: 'ai:ready', status: 'queued', created: ctx.clock, event: event('ai:ready', number), ...extra });
+const queuedJob = (jobs, number, extra = {}) =>
+  jobs.add({
+    key: 'owner/hello#' + number + ':ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: ctx.clock,
+    event: event('ai:ready', number),
+    ...extra,
+  });
 const tripCheap = async (dispatcher, jobs) => {
   const tripper = running(jobs);
   ctx.states['conv-1'] = 'error';
@@ -145,10 +166,16 @@ test('with no available fallback a job sees only its own tier provider interval,
   dispatcher.scheduler.recordProviderHold('cheap', created, created + PROVIDER_FALLBACK_HOLD_MS);
   dispatcher.scheduler.cooldowns.set('cheap', created + PROVIDER_FALLBACK_HOLD_MS);
   const job = queuedJob(jobs, 29, { created: created + 120000 });
-  assert.deepEqual(dispatcher.providerHoldOf(job, created + 180000), { from: created + 120000, until: created + PROVIDER_FALLBACK_HOLD_MS });
+  assert.deepEqual(dispatcher.providerHoldOf(job, created + 180000), {
+    from: created + 120000,
+    until: created + PROVIDER_FALLBACK_HOLD_MS,
+  });
   // A retry eligibility later than creation clips the start further.
   const retrying = queuedJob(jobs, 30, { created, next_try: created + 300000, retry_at: created + 300000 });
-  assert.deepEqual(dispatcher.providerHoldOf(retrying, created + 360000), { from: created + 300000, until: created + PROVIDER_FALLBACK_HOLD_MS });
+  assert.deepEqual(dispatcher.providerHoldOf(retrying, created + 360000), {
+    from: created + 300000,
+    until: created + PROVIDER_FALLBACK_HOLD_MS,
+  });
 });
 
 test('an active retry or a higher-priority blocker gives no provider hold', async () => {
@@ -158,7 +185,15 @@ test('an active retry or a higher-priority blocker gives no provider hold', asyn
   const retrying = queuedJob(jobs, 31, { next_try: ctx.clock + 60000, retry_at: ctx.clock + 60000 });
   assert.equal(dispatcher.providerHoldOf(retrying, ctx.clock), undefined, 'retry timer still running');
   const blocked = queuedJob(jobs, 32);
-  jobs.meta.control = { global: { scope: 'global', action: 'pause', since: new Date(ctx.clock).toISOString(), actor: 'CONTROL_TOKEN', reason: 'test' } };
+  jobs.meta.control = {
+    global: {
+      scope: 'global',
+      action: 'pause',
+      since: new Date(ctx.clock).toISOString(),
+      actor: 'CONTROL_TOKEN',
+      reason: 'test',
+    },
+  };
   assert.equal(dispatcher.holdOf(blocked, ctx.clock)?.reason, 'control');
   assert.equal(dispatcher.providerHoldOf(blocked, ctx.clock), undefined, 'control blocker outranks quota');
 });
@@ -173,7 +208,8 @@ test('provider hold ends on expiry or successful start even when quota outlasts 
   assert.equal(dispatcher.providerHoldOf(job, ctx.clock + 120000), undefined, 'still expired though quota hold lasts');
   // Lookup is read-only: fresh object, no mutation of job, cooldowns or interval.
   const hold = dispatcher.providerHoldOf(job, ctx.clock + 30000);
-  hold.from = 0; hold.until = 0;
+  hold.from = 0;
+  hold.until = 0;
   assert.deepEqual(dispatcher.providerHoldOf(job, ctx.clock + 30000), { from: ctx.clock, until: ctx.clock + 60000 });
   assert.equal(job.status, 'queued');
   assert.equal(dispatcher.scheduler.cooldowns.get('cheap'), ctx.clock + 3600000);
@@ -190,6 +226,8 @@ test('recording a hold preserves the continuous outage start and never welds an 
   dispatcher.scheduler.recordProviderHold('cheap', ctx.clock + 600000, ctx.clock + 900000);
   dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 900000);
   const late = queuedJob(jobs, 35, { created: ctx.clock + 600000 });
-  assert.deepEqual(dispatcher.providerHoldOf(late, ctx.clock + 660000), { from: ctx.clock + 600000, until: ctx.clock + 900000 });
+  assert.deepEqual(dispatcher.providerHoldOf(late, ctx.clock + 660000), {
+    from: ctx.clock + 600000,
+    until: ctx.clock + 900000,
+  });
 });
-

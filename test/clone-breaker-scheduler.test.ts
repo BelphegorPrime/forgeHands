@@ -35,14 +35,14 @@ const env = (extra = {}) => ({
   ALLOWED_REPOS: repo,
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80, max_budget: 1.5 },
-    'ai:ready': { profile: WORKER, tier: 'free' }
+    'ai:ready': { profile: WORKER, tier: 'free' },
   }),
   ERROR_RETRIES: '1',
   AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // OpenHands: one conversation per accepted start, every other call answers 200 with an empty body.
@@ -57,7 +57,8 @@ function openhands() {
       world.started += 1;
       return reply(201, { id: 'conv-' + world.started });
     }
-    if (request.method === 'GET' && /^\/api\/conversations\/[^/]+$/.test(path)) return reply(200, { execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } });
+    if (request.method === 'GET' && /^\/api\/conversations\/[^/]+$/.test(path))
+      return reply(200, { execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } });
     return reply(200, {});
   };
   return world;
@@ -68,46 +69,99 @@ const forgeSend = async (url, request) => {
   const path = new URL(url).pathname;
   forgeCalls.push({ method: request.method, path });
   const reply = (value) => ({ ok: true, status: 200, json: async () => value });
-  if (request.method === 'GET' && /\/pulls\/\d+$/.test(path)) return reply({ number: 34, state: 'open', title: 'Fix', head: { ref: 'ai/issue-1', sha: 'cafe' } });
-  if (request.method === 'GET' && /\/issues\/\d+$/.test(path)) return reply({ number: 57, state: 'open', labels: [{ name: 'ai:ready' }] });
+  if (request.method === 'GET' && /\/pulls\/\d+$/.test(path))
+    return reply({ number: 34, state: 'open', title: 'Fix', head: { ref: 'ai/issue-1', sha: 'cafe' } });
+  if (request.method === 'GET' && /\/issues\/\d+$/.test(path))
+    return reply({ number: 57, state: 'open', labels: [{ name: 'ai:ready' }] });
   if (request.method === 'GET' && /\/issues\/\d+\/dependencies$/.test(path)) return reply([]);
   return reply(request.method === 'GET' ? [] : { id: 77 });
 };
 
 const issueEvent = (label, number = 57) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 
-async function setup(extra = {}, file = 'jobs-' + (++fileCount) + '.json') {
+async function setup(extra = {}, file = 'jobs-' + ++fileCount + '.json') {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, file));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
-  const logger = { error(...args) { logs.push(args.join(' ')); } };
-  const notifier = new Notifier([{ name: 'test', send: async (message) => { sent.push(message); } }], ['handover'], () => false, logger, () => {});
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
+  const logger = {
+    error(...args) {
+      logs.push(args.join(' '));
+    },
+  };
+  const notifier = new Notifier(
+    [
+      {
+        name: 'test',
+        send: async (message) => {
+          sent.push(message);
+        },
+      },
+    ],
+    ['handover'],
+    () => false,
+    logger,
+    () => {},
+  );
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher, oh, logger };
 }
 
 function addJob(t, label, number, patch = {}) {
-  return t.jobs.add({ key: repo + '#' + number + ':' + label, label, event: { ...issueEvent(label, number), label }, status: 'queued', created: clock, attempts: 0, ...patch });
+  return t.jobs.add({
+    key: repo + '#' + number + ':' + label,
+    label,
+    event: { ...issueEvent(label, number), label },
+    status: 'queued',
+    created: clock,
+    attempts: 0,
+    ...patch,
+  });
 }
 
 // Three confirmed failures in three conversations of two repositories open the breaker (CLONE_BREAKER_MIN_*).
 async function trip(dispatcher) {
-  await dispatcher.reportCloneFailure({ class: 'clone_failed', repository: 'owner/a', conversation: 'conv-1' }, 'owner/a');
-  await dispatcher.reportCloneFailure({ class: 'clone_failed', repository: 'owner/a', conversation: 'conv-2' }, 'owner/a');
-  return dispatcher.reportCloneFailure({ class: 'repository_not_found', repository: 'owner/b', conversation: 'conv-3' }, 'owner/b');
+  await dispatcher.reportCloneFailure(
+    { class: 'clone_failed', repository: 'owner/a', conversation: 'conv-1' },
+    'owner/a',
+  );
+  await dispatcher.reportCloneFailure(
+    { class: 'clone_failed', repository: 'owner/a', conversation: 'conv-2' },
+    'owner/a',
+  );
+  return dispatcher.reportCloneFailure(
+    { class: 'repository_not_found', repository: 'owner/b', conversation: 'conv-3' },
+    'owner/b',
+  );
 }
 
 const starts = () => apiCalls.filter((call) => call.method === 'POST' && call.path === '/api/conversations');
 const idleLines = () => logs.filter((line) => line.startsWith('idle: '));
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-clone-scheduler-')); clock = 1_000_000; logs = []; sent = []; apiCalls = []; forgeCalls = []; fileCount = 0; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-clone-scheduler-'));
+  clock = 1_000_000;
+  logs = [];
+  sent = [];
+  apiCalls = [];
+  forgeCalls = [];
+  fileCount = 0;
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('an open breaker holds the queued jobs of every route, without touching them, and counts the reason clone_breaker', async () => {
@@ -134,13 +188,35 @@ test('an open breaker holds the queued jobs of every route, without touching the
 test('a running job is still polled and a deferred run is released while the breaker holds', async () => {
   const t = await setup();
   await trip(t.dispatcher);
-  const running = t.jobs.add({ key: repo + '#60:ai:ready', label: 'ai:ready', event: issueEvent('ai:ready', 60), status: 'running', created: clock, started: clock, conversation_id: 'conv-run', attempts: 0 });
-  const deferred = t.jobs.add({ key: repo + '#72:ai:ready', label: 'ai:ready', event: { ...issueEvent('ai:ready', 72), pull_request: { number: 34 } },
-    status: 'waiting', waiting_for_run: true, created: clock, started: clock, conversation_id: 'conv-wait', attempts: 0 });
+  const running = t.jobs.add({
+    key: repo + '#60:ai:ready',
+    label: 'ai:ready',
+    event: issueEvent('ai:ready', 60),
+    status: 'running',
+    created: clock,
+    started: clock,
+    conversation_id: 'conv-run',
+    attempts: 0,
+  });
+  const deferred = t.jobs.add({
+    key: repo + '#72:ai:ready',
+    label: 'ai:ready',
+    event: { ...issueEvent('ai:ready', 72), pull_request: { number: 34 } },
+    status: 'waiting',
+    waiting_for_run: true,
+    created: clock,
+    started: clock,
+    conversation_id: 'conv-wait',
+    attempts: 0,
+  });
 
   await t.dispatcher.tick();
 
-  assert.equal(apiCalls.some((call) => call.method === 'GET' && call.path === '/api/conversations/conv-run'), true, 'the running job is polled during the hold');
+  assert.equal(
+    apiCalls.some((call) => call.method === 'GET' && call.path === '/api/conversations/conv-run'),
+    true,
+    'the running job is polled during the hold',
+  );
   assert.equal(running.status, 'running');
   assert.equal(deferred.waiting_for_run, undefined, 'releaseDeferred ran while the breaker held');
   assert.equal(deferred.status, 'queued');

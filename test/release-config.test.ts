@@ -144,18 +144,30 @@ test('an invalid repository key is rejected without echoing it', () => {
 });
 
 test('unsafe version files, changelog and upgrade notes are rejected under their field', () => {
-  const unsafe = (field: string) => new RegExp('RELEASE_REPOS\\[team/app\\]\\.' + field + ': must be a safe relative file path');
+  const unsafe = (field: string) =>
+    new RegExp('RELEASE_REPOS\\[team/app\\]\\.' + field + ': must be a safe relative file path');
   for (const file of ['../secret.yml', '/etc/secret', 'C:\\secret', '\\\\secret', '   ']) {
-    assert.throws(() => load({ RELEASE_REPOS: release({ 'team/app': { version_files: [file] } }) }), unsafe('version_files'));
-    assert.throws(() => load({ RELEASE_REPOS: release({ 'team/app': { changelog_path: file } }) }), unsafe('changelog_path'));
-    assert.throws(() => load({ RELEASE_REPOS: release({ 'team/app': { upgrade_notes_path: file } }) }), unsafe('upgrade_notes_path'));
+    assert.throws(
+      () => load({ RELEASE_REPOS: release({ 'team/app': { version_files: [file] } }) }),
+      unsafe('version_files'),
+    );
+    assert.throws(
+      () => load({ RELEASE_REPOS: release({ 'team/app': { changelog_path: file } }) }),
+      unsafe('changelog_path'),
+    );
+    assert.throws(
+      () => load({ RELEASE_REPOS: release({ 'team/app': { upgrade_notes_path: file } }) }),
+      unsafe('upgrade_notes_path'),
+    );
   }
 });
 
 test('a path diagnostic names the field and never echoes the rejected path', () => {
-  const message = messageOf(() => load({
-    RELEASE_REPOS: release({ 'team/app': { changelog_path: '../secret-token-42' } }),
-  }));
+  const message = messageOf(() =>
+    load({
+      RELEASE_REPOS: release({ 'team/app': { changelog_path: '../secret-token-42' } }),
+    }),
+  );
   assert.match(message, /RELEASE_REPOS\[team\/app\]\.changelog_path: must be a safe relative file path/);
   assert.ok(!message.includes('secret-token-42'));
 });
@@ -204,27 +216,41 @@ test('a deployment of the wrong shape is rejected under deployment', () => {
 });
 
 test('artifact diagnostics name the field and never echo credentials or the kind', () => {
-  const registryMessage = messageOf(() => load({
-    RELEASE_REPOS: release({
-      'team/app': { artifact_check: { kind: 'npm', package: 'app', registry: 'https://user:pass-secret@registry.example' } },
+  const registryMessage = messageOf(() =>
+    load({
+      RELEASE_REPOS: release({
+        'team/app': {
+          artifact_check: { kind: 'npm', package: 'app', registry: 'https://user:pass-secret@registry.example' },
+        },
+      }),
     }),
-  }));
-  assert.match(registryMessage, /RELEASE_REPOS\[team\/app\]\.artifact_check\.registry: must be an http\(s\) URL without credentials/);
+  );
+  assert.match(
+    registryMessage,
+    /RELEASE_REPOS\[team\/app\]\.artifact_check\.registry: must be an http\(s\) URL without credentials/,
+  );
   assert.ok(!registryMessage.includes('pass-secret'));
 
-  const kindMessage = messageOf(() => load({
-    RELEASE_REPOS: release({ 'team/app': { artifact_check: { kind: 'secret-kind-3' } } }),
-  }));
+  const kindMessage = messageOf(() =>
+    load({
+      RELEASE_REPOS: release({ 'team/app': { artifact_check: { kind: 'secret-kind-3' } } }),
+    }),
+  );
   assert.match(kindMessage, /RELEASE_REPOS\[team\/app\]\.artifact_check\.kind: must be "container" or "npm"/);
   assert.ok(!kindMessage.includes('secret-kind-3'));
 });
 
 test('deployment diagnostics name the field and never echo the repository key', () => {
-  const message = messageOf(() => load({
-    RELEASE_REPOS: release({
-      'team/app': { deployment: { repository: 'bad secret-8', file: 'deploy/app.yml', pin_pattern: 'x' } },
+  const message = messageOf(() =>
+    load({
+      RELEASE_REPOS: release({
+        'team/app': { deployment: { repository: 'bad secret-8', file: 'deploy/app.yml', pin_pattern: 'x' } },
+      }),
     }),
-  }));
-  assert.match(message, /RELEASE_REPOS\[team\/app\]\.deployment\.repository: must be a repository key such as owner\/name/);
+  );
+  assert.match(
+    message,
+    /RELEASE_REPOS\[team\/app\]\.deployment\.repository: must be a repository key such as owner\/name/,
+  );
   assert.ok(!message.includes('secret-8'));
 });

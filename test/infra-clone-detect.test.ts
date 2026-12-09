@@ -6,11 +6,14 @@ import { detectCloneFailure } from '../src/agent/infra-failure.ts';
 const started = Date.parse('2026-11-30T20:00:00Z');
 const repository = 'owner/repo';
 const job = {
-  key: repository + '#91:ai:ready', started, conversation_id: 'conv-91',
+  key: repository + '#91:ai:ready',
+  started,
+  conversation_id: 'conv-91',
   event: { repository: { full_name: repository }, issue: { number: 91 } },
 };
 const failedClone = {
-  user: { login: 'openhands' }, created_at: new Date(started + 1_000).toISOString(),
+  user: { login: 'openhands' },
+  created_at: new Date(started + 1_000).toISOString(),
   body: "fatal: could not read Username for 'https://x' ... git clone failed",
 };
 
@@ -24,9 +27,15 @@ function fixture(comments = [failedClone]) {
     logger: { error: (...args) => logs.push(args) },
     forge: {
       agentLogin: async () => 'openhands',
-      listComments: async (...args) => { reads.push(args); return comments; },
+      listComments: async (...args) => {
+        reads.push(args);
+        return comments;
+      },
     },
-    reportCloneFailure: async (...args) => { reports.push(args); return false; },
+    reportCloneFailure: async (...args) => {
+      reports.push(args);
+      return false;
+    },
   };
   return { host, reports, reads, logs };
 }
@@ -61,7 +70,9 @@ test('a clone failure written before this run started does not count', async () 
 for (const method of ['agentLogin', 'listComments']) {
   test(`a failed ${method} read logs no forge data and does not report`, async () => {
     const { host, reports, logs } = fixture();
-    host.forge[method] = async () => { throw new Error(failedClone.body); };
+    host.forge[method] = async () => {
+      throw new Error(failedClone.body);
+    };
     assert.equal(await detectCloneFailure(host, job), false);
     assert.deepEqual(reports, []);
     assert.equal(logs.length, 1);

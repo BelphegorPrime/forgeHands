@@ -1,8 +1,10 @@
 function literalPath(path: string): boolean {
-  return path === path.trim()
-    && !/^[a-z]:/i.test(path)
-    && !/[\\,`*?\[\]{}\p{Cc}]/u.test(path)
-    && path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
+  return (
+    path === path.trim() &&
+    !/^[a-z]:/i.test(path) &&
+    !/[\\,`*?\[\]{}\p{Cc}]/u.test(path) &&
+    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git')
+  );
 }
 
 function scanLines(lines: string[]) {
@@ -16,7 +18,12 @@ function scanLines(lines: string[]) {
       const openingLine = fence.openingLine;
       const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(original.slice(fence.indent))?.[1];
       if (close && close[0] === fence.marker[0] && close.length >= fence.marker.length) fence = undefined;
-      return { plain: false, standalone: false, openFence: fence !== undefined, openingLine: fence ? openingLine : undefined };
+      return {
+        plain: false,
+        standalone: false,
+        openFence: fence !== undefined,
+        openingLine: fence ? openingLine : undefined,
+      };
     }
 
     let line = original;
@@ -55,18 +62,24 @@ export function extendScopeFiles(body: string, paths: readonly string[]): string
   const parts = body.split(/(\r?\n)/);
   const lines = parts.filter((_, i) => i % 2 === 0);
   const scan = scanLines(lines);
-  const headings = lines.map((line, i) => scan[i].standalone ? /^ {0,3}#{1,6}[ \t]+(.+?)\s*$/.exec(line)?.[1] : undefined);
-  const sections = headings.flatMap((heading, i) => heading && /^(?:exact files|files|file list)\s*:?$/i.test(heading.replace(/\s+#+$/, '')) ? [i] : []);
+  const headings = lines.map((line, i) =>
+    scan[i].standalone ? /^ {0,3}#{1,6}[ \t]+(.+?)\s*$/.exec(line)?.[1] : undefined,
+  );
+  const sections = headings.flatMap((heading, i) =>
+    heading && /^(?:exact files|files|file list)\s*:?$/i.test(heading.replace(/\s+#+$/, '')) ? [i] : [],
+  );
   if (sections.length !== 1) return null;
   const start = sections[0];
   const next = headings.findIndex((heading, i) => i > start && heading !== undefined);
   let end = next < 0 ? lines.length : next;
   while (end > start + 1 && /^\s*$/.test(lines[end - 1])) end--;
-  const existing = new Set(lines.slice(start + 1, end).flatMap((line, i) => {
-    if (!scan[start + 1 + i].plain) return [];
-    const match = /^ {0,3}[-*+][ \t]+(?:`([^`]+)`|(.+?)(?:\s+\([^()]*\))?\s*$)/.exec(line);
-    return match ? [(match[1] ?? match[2]).trim()] : [];
-  }));
+  const existing = new Set(
+    lines.slice(start + 1, end).flatMap((line, i) => {
+      if (!scan[start + 1 + i].plain) return [];
+      const match = /^ {0,3}[-*+][ \t]+(?:`([^`]+)`|(.+?)(?:\s+\([^()]*\))?\s*$)/.exec(line);
+      return match ? [(match[1] ?? match[2]).trim()] : [];
+    }),
+  );
   const additions = [...new Set(paths)].filter((path) => !existing.has(path));
   if (!additions.length) return body;
   const openingLine = scan[end - 1].openFence ? scan[end - 1].openingLine : undefined;

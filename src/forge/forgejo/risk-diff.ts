@@ -47,10 +47,7 @@ export function sameChanges(a: RiskChange[], b: RiskChange[]): boolean {
   return true;
 }
 
-function normalize(
-  files: unknown,
-  statuses: Record<string, RiskChangeKind>,
-): RiskChange[] | null {
+function normalize(files: unknown, statuses: Record<string, RiskChangeKind>): RiskChange[] | null {
   if (!Array.isArray(files)) return null;
   const result: RiskChange[] = [];
   for (const entry of files) {

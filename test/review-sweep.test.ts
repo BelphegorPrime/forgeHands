@@ -16,8 +16,17 @@ const DAY = 86400000;
 const MINUTE = 60000;
 const HOUR = 3600000;
 const quiet = { error() {} };
-let dir; let clock; let logs; let openhands; let world; let counter = 0;
-const logger = { error(...args) { logs.push(args.join(' ')); } };
+let dir;
+let clock;
+let logs;
+let openhands;
+let world;
+let counter = 0;
+const logger = {
+  error(...args) {
+    logs.push(args.join(' '));
+  },
+};
 // A 40 hex commit id from a short prefix.
 const sha = (prefix) => (prefix + '0'.repeat(40)).slice(0, 40);
 const OLD = sha('f1720071');
@@ -32,31 +41,60 @@ const env = (extra = {}) => ({
     'ai:ready': { profile: REVIEWER, tier: 'free' },
     'ai:changes': { profile: REVIEWER, tier: 'free', on: 'pull_request' },
     'pr:conflict': { profile: REVIEWER, tier: 'free', on: 'conflict' },
-    'ci:success': { profile: REVIEWER, tier: 'strong', max_iterations: 60, on: 'ci_success' }
+    'ci:success': { profile: REVIEWER, tier: 'strong', max_iterations: 60, on: 'ci_success' },
   }),
   ERROR_RETRIES: '0',
   AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // A pull request as Forgejo lists it (created `ageDays` ago; a repository without CI unless `world.workflows` says so).
-const pull = (number, head, over = {}) => ({ number, state: 'open', merged: false, title: 'Fix it', body: 'B', html_url: 'https://forge.example/owner/hello/pulls/' + number,
-  user: { login: 'forgehands' }, head: { ref: 'ai/issue-' + (number + 20), sha: head, repo: { full_name: repo } },
-  base: { repo: { full_name: repo, default_branch: 'main', clone_url: 'https://forge.example/owner/hello.git', html_url: 'https://forge.example/owner/hello' } },
-  labels: [], created_at: new Date(clock - 2 * DAY).toISOString(), ...over });
-const answer = (value) => value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
+const pull = (number, head, over = {}) => ({
+  number,
+  state: 'open',
+  merged: false,
+  title: 'Fix it',
+  body: 'B',
+  html_url: 'https://forge.example/owner/hello/pulls/' + number,
+  user: { login: 'forgehands' },
+  head: { ref: 'ai/issue-' + (number + 20), sha: head, repo: { full_name: repo } },
+  base: {
+    repo: {
+      full_name: repo,
+      default_branch: 'main',
+      clone_url: 'https://forge.example/owner/hello.git',
+      html_url: 'https://forge.example/owner/hello',
+    },
+  },
+  labels: [],
+  created_at: new Date(clock - 2 * DAY).toISOString(),
+  ...over,
+});
+const answer = (value) =>
+  value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
 
 // A fake Forgejo (pulls, commit statuses, workflow folders, labels) and a fake OpenHands; `world` is changed by the tests.
 function freshWorld() {
-  return { pulls: [], statuses: {}, status: { state: 'pending', total_count: 0 }, workflows: {}, pullsStatus: null, calls: [], routes: {} };
+  return {
+    pulls: [],
+    statuses: {},
+    status: { state: 'pending', total_count: 0 },
+    workflows: {},
+    pullsStatus: null,
+    calls: [],
+    routes: {},
+  };
 }
 async function send(url, request) {
   const u = new URL(url);
   if (u.host !== 'forge.example') {
-    if (request.method === 'POST') { openhands.push(JSON.parse(request.body)); return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) }; }
+    if (request.method === 'POST') {
+      openhands.push(JSON.parse(request.body));
+      return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) };
+    }
     return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null }) };
   }
   const path = u.pathname.replace(API, '');
@@ -70,7 +108,8 @@ async function send(url, request) {
     if (one) return answer(world.pulls.find((entry) => entry.number === Number(one[1])) ?? { __status: 404 });
     const status = /^\/commits\/([0-9a-f]+)\/status$/.exec(path);
     if (status) return answer(world.statuses[status[1]] || world.status);
-    if (path.startsWith('/contents/')) return answer(world.workflows[path.slice('/contents/'.length).split('?')[0]] ?? { __status: 404 });
+    if (path.startsWith('/contents/'))
+      return answer(world.workflows[path.slice('/contents/'.length).split('?')[0]] ?? { __status: 404 });
     if (path.endsWith('/labels')) return answer([]);
   }
   return answer({ __status: 404 });
@@ -78,7 +117,7 @@ async function send(url, request) {
 
 async function build(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (counter++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher };
@@ -86,14 +125,33 @@ async function build(extra = {}) {
 // A ledger job: a run on issue `issue` (or on the pull request `pr` with the commit `commit` of a review), in `status`.
 function addJob(jobs, { label, status = 'done', issue = 56, pr, commit, key } = {}) {
   return jobs.add({
-    key: key || repo + '#' + issue + ':' + label + (commit ? ':' + commit.slice(0, 8) : ''), label, status, created: clock - HOUR, started: clock - HOUR, finished: status === 'running' || status === 'queued' ? undefined : clock - HOUR / 2,
-    attempts: 0, event: { type: commit ? 'ci.success' : 'issues.labeled', label, repository: { full_name: repo, default_branch: 'main' }, issue: { number: issue, title: 'T', body: '', labels: [] }, sender: { login: 'marcel' },
-      ...(pr ? { pull_request: { number: pr, head_ref: 'ai/issue-' + issue } } : {}), ...(commit ? { ci: { run_id: null, workflow: '', commit_sha: commit, status: 'success', html_url: null } } : {}) }
+    key: key || repo + '#' + issue + ':' + label + (commit ? ':' + commit.slice(0, 8) : ''),
+    label,
+    status,
+    created: clock - HOUR,
+    started: clock - HOUR,
+    finished: status === 'running' || status === 'queued' ? undefined : clock - HOUR / 2,
+    attempts: 0,
+    event: {
+      type: commit ? 'ci.success' : 'issues.labeled',
+      label,
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: issue, title: 'T', body: '', labels: [] },
+      sender: { login: 'marcel' },
+      ...(pr ? { pull_request: { number: pr, head_ref: 'ai/issue-' + issue } } : {}),
+      ...(commit ? { ci: { run_id: null, workflow: '', commit_sha: commit, status: 'success', html_url: null } } : {}),
+    },
   });
 }
 const reviews = () => openhands.filter((body) => body.agent_profile_id === REVIEWER);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-sweep-')); clock = Date.parse('2026-11-18T12:00:00Z'); logs = []; openhands = []; world = freshWorld(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-sweep-'));
+  clock = Date.parse('2026-11-18T12:00:00Z');
+  logs = [];
+  openhands = [];
+  world = freshWorld();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('levelUp #71: a round that rebased and ended without a commit leaves the new head unreviewed; the sweep starts exactly one review for it', async () => {
@@ -178,17 +236,20 @@ test('a fork, a pull request older than 30 days, and a draft are not swept', asy
   world = freshWorld();
   world.pulls = [
     pull(34, NEW, { head: { ref: 'ai/issue-56', sha: NEW, repo: { full_name: 'other/hello' } } }),
-    pull(35, sha('aaaa'), { created_at: new Date(clock - 31 * DAY).toISOString(), head: { ref: 'ai/issue-57', sha: sha('aaaa'), repo: { full_name: repo } } }),
-    pull(36, sha('bbbb'), { draft: true, head: { ref: 'ai/issue-58', sha: sha('bbbb'), repo: { full_name: repo } } })
+    pull(35, sha('aaaa'), {
+      created_at: new Date(clock - 31 * DAY).toISOString(),
+      head: { ref: 'ai/issue-57', sha: sha('aaaa'), repo: { full_name: repo } },
+    }),
+    pull(36, sha('bbbb'), { draft: true, head: { ref: 'ai/issue-58', sha: sha('bbbb'), repo: { full_name: repo } } }),
   ];
   assert.equal(await t.dispatcher.sweep.run(), 0);
 });
 
-test('a WIP-titled agent pull request that Forgejo reports as a draft is swept; the author\'s own draft is not', async () => {
+test("a WIP-titled agent pull request that Forgejo reports as a draft is swept; the author's own draft is not", async () => {
   const wip = await build();
   world = freshWorld();
   world.pulls = [pull(34, NEW, { title: 'WIP: Fix it', draft: true })];
-  assert.equal(await wip.dispatcher.sweep.run(), 1, 'the WIP marker is the agent\'s normal state');
+  assert.equal(await wip.dispatcher.sweep.run(), 1, "the WIP marker is the agent's normal state");
   const own = await build();
   world = freshWorld();
   world.pulls = [pull(34, NEW, { title: 'Fix it', draft: true })];
@@ -198,7 +259,9 @@ test('a WIP-titled agent pull request that Forgejo reports as a draft is swept; 
 test('at most 5 reviews per pass; the rest follows on the next pass', async () => {
   const t = await build();
   world = freshWorld();
-  world.pulls = Array.from({ length: 7 }, (_, i) => pull(40 + i, sha('c' + i), { head: { ref: 'ai/issue-' + (60 + i), sha: sha('c' + i), repo: { full_name: repo } } }));
+  world.pulls = Array.from({ length: 7 }, (_, i) =>
+    pull(40 + i, sha('c' + i), { head: { ref: 'ai/issue-' + (60 + i), sha: sha('c' + i), repo: { full_name: repo } } }),
+  );
   assert.equal(await t.dispatcher.sweep.run(), 5);
   assert.equal(await t.dispatcher.sweep.run(), 2);
   assert.equal(t.jobs.list().filter((job) => job.event.action === 'sweep').length, 7);
@@ -235,8 +298,14 @@ test('REVERT_SWEEP: REVIEW_SWEEP_MINUTES=0 switches the sweep off; the default i
   off.dispatcher.sweep.start();
   assert.equal(off.dispatcher.sweep.firstTimer, undefined);
   assert.equal((await build()).config.reviewSweepMinutes, 10);
-  assert.throws(() => loadConfig(env({ REVIEW_SWEEP_MINUTES: '-1' })), /REVIEW_SWEEP_MINUTES must be an integer between 0 and 1440/);
-  assert.throws(() => loadConfig(env({ REVIEW_SWEEP_MINUTES: '1441' })), /REVIEW_SWEEP_MINUTES must be an integer between 0 and 1440/);
+  assert.throws(
+    () => loadConfig(env({ REVIEW_SWEEP_MINUTES: '-1' })),
+    /REVIEW_SWEEP_MINUTES must be an integer between 0 and 1440/,
+  );
+  assert.throws(
+    () => loadConfig(env({ REVIEW_SWEEP_MINUTES: '1441' })),
+    /REVIEW_SWEEP_MINUTES must be an integer between 0 and 1440/,
+  );
 });
 
 test('the sweep starts its first pass about 90 seconds after start, and stop clears the timers', async () => {
@@ -261,14 +330,22 @@ test('a late webhook for the same commit does not start a second review', async 
   world = freshWorld();
   world.pulls = [pull(34, NEW)];
   assert.equal(await t.dispatcher.sweep.run(), 1);
-  const late = t.dispatcher.sweep.eventOf(repo, world.pulls[0], t.dispatcher.sweep.candidate(repo, world.pulls[0]), NEW, 'ci:success', 'no_ci');
+  const late = t.dispatcher.sweep.eventOf(
+    repo,
+    world.pulls[0],
+    t.dispatcher.sweep.candidate(repo, world.pulls[0]),
+    NEW,
+    'ci:success',
+    'no_ci',
+  );
   assert.equal((await t.dispatcher.enqueue(late)).status, 'duplicate_job');
   assert.equal(t.jobs.list().filter((job) => job.event.ci?.commit_sha === NEW).length, 1);
 });
 
 // The approval safety net (sweepApproved): an approved, green, OK-verdict pull request that is not merged is handed to the merger once per head and 30 minutes.
 const APPROVAL_ENV = { MERGE_POLICY: JSON.stringify({ [repo]: { deny: ['compose.yaml'] } }) };
-const VERDICT = '## Verdict: OK\n' + 'Evidence: criterion met at src/a.mjs line 12, check bash validate.sh exit 0. '.repeat(8);
+const VERDICT =
+  '## Verdict: OK\n' + 'Evidence: criterion met at src/a.mjs line 12, check bash validate.sh exit 0. '.repeat(8);
 // An approved agent pull request with an OK verdict on NEW, green CI and the given files; the merge calls are recorded in `merges`.
 function approvedWorld(files = ['src/a.mjs'], labels = ['ai:approved']) {
   const merges = [];
@@ -278,7 +355,10 @@ function approvedWorld(files = ['src/a.mjs'], labels = ['ai:approved']) {
     ['GET /issues/34/comments']: [{ created_at: '2026-11-15T11:00:00Z', user: { login: 'reviewer' }, body: VERDICT }],
     ['GET /git/commits/' + NEW]: { created: '2026-11-15T10:00:00Z' },
     ['GET /pulls/34/files']: files.map((filename) => ({ filename })),
-    ['POST /pulls/34/merge']: () => { merges.push(clock); return {}; }
+    ['POST /pulls/34/merge']: () => {
+      merges.push(clock);
+      return {};
+    },
   };
   return merges;
 }
@@ -288,7 +368,15 @@ test('approval safety net: an approved, green pull request with an OK verdict th
   const merges = approvedWorld();
   await t.dispatcher.sweep.run();
   assert.equal(merges.length, 1, 'the pull request is merged');
-  assert.ok(logs.some((line) => line === 'owner/hello#34: approved and green at head ' + NEW.slice(0, 7) + ' but not merged, the approval sweep hands it to the merger'));
+  assert.ok(
+    logs.some(
+      (line) =>
+        line ===
+        'owner/hello#34: approved and green at head ' +
+          NEW.slice(0, 7) +
+          ' but not merged, the approval sweep hands it to the merger',
+    ),
+  );
   assert.ok(logs.includes('owner/hello#34: merged (' + NEW.slice(0, 7) + ')'));
   assert.equal(reviews().length, 0, 'an approved pull request starts no review');
 });
@@ -296,7 +384,10 @@ test('approval safety net: an approved, green pull request with an OK verdict th
 test('approval safety net: once per head per 30 minutes; the next look comes after that', async () => {
   const t = await build(APPROVAL_ENV);
   const merges = approvedWorld(['src/a.mjs']);
-  world.routes['POST /pulls/34/merge'] = () => { merges.push(clock); return { __status: 405 }; };
+  world.routes['POST /pulls/34/merge'] = () => {
+    merges.push(clock);
+    return { __status: 405 };
+  };
   await t.dispatcher.sweep.run();
   clock += 10 * MINUTE;
   await t.dispatcher.sweep.run();
@@ -307,7 +398,10 @@ test('approval safety net: once per head per 30 minutes; the next look comes aft
 });
 
 test('approval safety net: a held, blocked, protected or unverdicted pull request is not merged', async () => {
-  for (const labels of [['ai:approved', 'ai:hold'], ['ai:approved', 'ai:blocked']]) {
+  for (const labels of [
+    ['ai:approved', 'ai:hold'],
+    ['ai:approved', 'ai:blocked'],
+  ]) {
     const t = await build(APPROVAL_ENV);
     const merges = approvedWorld(['src/a.mjs'], labels);
     await t.dispatcher.sweep.run();
@@ -316,7 +410,11 @@ test('approval safety net: a held, blocked, protected or unverdicted pull reques
   const protectedTest = await build(APPROVAL_ENV);
   const protectedMerges = approvedWorld(['compose.yaml']);
   await protectedTest.dispatcher.sweep.run();
-  assert.equal(protectedMerges.length, 0, 'a protected path is handed over by the dispatcher, never merged by the sweep');
+  assert.equal(
+    protectedMerges.length,
+    0,
+    'a protected path is handed over by the dispatcher, never merged by the sweep',
+  );
   assert.ok(!world.calls.includes('POST /issues/34/comments'), 'and no hand-over comment is written by the sweep');
   const unverdicted = await build(APPROVAL_ENV);
   const noVerdict = approvedWorld(['src/a.mjs']);
@@ -328,7 +426,14 @@ test('approval safety net: a held, blocked, protected or unverdicted pull reques
 test('approval safety net: a pull request whose ledger hold is running is left to the hold timer', async () => {
   const t = await build(APPROVAL_ENV);
   const merges = approvedWorld(['src/a.mjs']);
-  t.jobs.holds.set('owner/hello#pr34', { repository: repo, number: 34, sha: NEW, since: clock - MINUTE, merge_after: clock + HOUR, check_at: clock + HOUR });
+  t.jobs.holds.set('owner/hello#pr34', {
+    repository: repo,
+    number: 34,
+    sha: NEW,
+    since: clock - MINUTE,
+    merge_after: clock + HOUR,
+    check_at: clock + HOUR,
+  });
   await t.dispatcher.sweep.run();
   assert.equal(merges.length, 0);
 });

@@ -11,8 +11,11 @@ const sha = 'abcdef0123456789abcdef0123456789abcdef01';
 const head = { ref: 'ai/issue-5', sha, repo: { full_name: repo } };
 const pull = { number: 12, state: 'open', merged: false, head };
 const payload = {
-  action: 'edited', changes: { body: { from: 'old body' } },
-  repository: { full_name: repo }, pull_request: pull, sender: { login: 'author' },
+  action: 'edited',
+  changes: { body: { from: 'old body' } },
+  repository: { full_name: repo },
+  pull_request: pull,
+  sender: { login: 'author' },
 };
 const normalize = (overrides = {}, allowed = new Set([repo])) =>
   normalizeEvent('pull_request', { ...payload, ...overrides }, allowed, [], { branchPushes: true });
@@ -48,9 +51,11 @@ test('body edits require an allowed repository, an open unmerged pull request an
   assert.equal(normalize({ pull_request: { ...pull, state: 'closed' } }), null);
   assert.equal(normalize({ pull_request: { ...pull, merged: true } }), null);
   assert.equal(normalize({ pull_request: { ...pull, head: { ...head, sha: 'bad' } } }), null);
-  assert.equal(normalize({ pull_request: { ...pull, head: { ref: head.ref, sha } } })?.type, 'pull_request.body_edited');
+  assert.equal(
+    normalize({ pull_request: { ...pull, head: { ref: head.ref, sha } } })?.type,
+    'pull_request.body_edited',
+  );
 });
-
 
 test('a second review of the same head is a duplicate job', async () => {
   const { dispatcher: dispatchReview, jobs: reviewJobs } = await buildCi({ state: 'success', total_count: 1 });
@@ -65,7 +70,9 @@ test('a re-review of a head that has a review is queued under a :rereview key', 
   const rereviewEvent = ciEvent('success');
   assert.ok(['queued', 'deferred'].includes((await dispatchRereview.enqueue(rereviewEvent)).status));
   const originalKey = rereviewJobs.list()[0].key;
-  assert.ok(['queued', 'deferred'].includes((await dispatchRereview.enqueue({ ...rereviewEvent, rereview: true })).status));
+  assert.ok(
+    ['queued', 'deferred'].includes((await dispatchRereview.enqueue({ ...rereviewEvent, rereview: true })).status),
+  );
   assert.equal(rereviewJobs.list()[0].key, originalKey);
   assert.ok(rereviewJobs.list().some((job) => job.key.endsWith(':abcdef01:rereview')));
 });
@@ -73,8 +80,15 @@ test('a re-review of a head that has a review is queued under a :rereview key', 
 test('a second re-review of the same head is a duplicate job', async () => {
   const { dispatcher: secondRereviewDispatcher } = await buildCi({ state: 'success', total_count: 1 });
   const secondRereviewEvent = ciEvent('success');
-  assert.ok(['queued', 'deferred'].includes((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status));
-  assert.equal((await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status, 'duplicate_job');
+  assert.ok(
+    ['queued', 'deferred'].includes(
+      (await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status,
+    ),
+  );
+  assert.equal(
+    (await secondRereviewDispatcher.enqueue({ ...secondRereviewEvent, rereview: true })).status,
+    'duplicate_job',
+  );
 });
 
 test('a re-review clones into -rereview-<sha8> and a normal review into -review-<sha8>', () => {
@@ -93,7 +107,14 @@ async function bodyReview(finding = 'Add acceptance evidence to the PR body.', h
   });
   Object.assign(dispatcher.merger.forge, {
     commitTime: async () => '2026-11-15T10:00:00Z',
-    listComments: async () => [{ id: 1, user: { login: author }, created_at: '2026-11-15T11:00:00Z', body: '## Verdict: NOT OK\nReviewed head: ' + head + '\n' + disclosure + '\n' + finding }],
+    listComments: async () => [
+      {
+        id: 1,
+        user: { login: author },
+        created_at: '2026-11-15T11:00:00Z',
+        body: '## Verdict: NOT OK\nReviewed head: ' + head + '\n' + disclosure + '\n' + finding,
+      },
+    ],
   });
   return { dispatcher, jobs, event: normalize({ sender: { login: 'OpenHands' } }) };
 }
@@ -121,7 +142,10 @@ test('body edits from another user or with a code finding do not queue reviews',
 test('namesOnlyBody requires actual findings and rejects code references', async () => {
   const { namesOnlyBody } = await import('../src/agent/dispatch.ts');
   assert.equal(namesOnlyBody(['## Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence.']), true);
-  assert.equal(namesOnlyBody(['Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence to src/foo.ts.']), false);
+  assert.equal(
+    namesOnlyBody(['Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence to src/foo.ts.']),
+    false,
+  );
   assert.equal(namesOnlyBody(['Update the PR body.', 'Fix the tests.']), false);
   assert.equal(namesOnlyBody(['Update the PR body with `foo`.']), false);
   assert.equal(namesOnlyBody(['Verdict: NOT OK']), false);
@@ -130,9 +154,12 @@ test('namesOnlyBody requires actual findings and rejects code references', async
   assert.equal(namesOnlyBody([]), false);
 });
 
-
 test('body re-review requires a trusted verdict with matching head metadata', async () => {
-  for (const [head, author] of [['a'.repeat(40), 'openhands'], ['', 'openhands'], [sha, 'stranger']]) {
+  for (const [head, author] of [
+    ['a'.repeat(40), 'openhands'],
+    ['', 'openhands'],
+    [sha, 'stranger'],
+  ]) {
     const { dispatcher, jobs, event } = await bodyReview(undefined, head, author);
     assert.equal(await dispatcher.onBodyEdit(event), 'not_body_only');
     assert.equal(jobs.list().length, 0);
@@ -145,7 +172,8 @@ test('body re-review uses one verdict snapshot and sees code references beyond t
   const forge = dispatcher.merger.forge;
   const comments = await forge.listComments(repo, pull.number, 100);
   let reads = 0;
-  forge.listComments = async () => ++reads === 1 ? comments : [{ ...comments[0], body: 'Verdict: NOT OK\nAdd acceptance evidence to the PR body.' }];
+  forge.listComments = async () =>
+    ++reads === 1 ? comments : [{ ...comments[0], body: 'Verdict: NOT OK\nAdd acceptance evidence to the PR body.' }];
   assert.equal(await dispatcher.onBodyEdit(event), 'not_body_only');
   assert.equal(reads, 1);
   assert.equal(jobs.list().length, 0);

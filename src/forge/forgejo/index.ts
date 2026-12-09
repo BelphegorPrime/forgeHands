@@ -1,10 +1,38 @@
 import { metrics } from '../../metrics.ts';
-import { decodeBase64, decodeKnowledgeText, isKnowledgeRequest, knowledgeResponseCap, readCappedBody } from '../knowledge.ts';
+import {
+  decodeBase64,
+  decodeKnowledgeText,
+  isKnowledgeRequest,
+  knowledgeResponseCap,
+  readCappedBody,
+} from '../knowledge.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
 import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
-import type { AgentApi, BranchRef, ChangedFile, Comment, CommitStatus, Compare, FileAt, FileDelete, FileWrite, Forge, ForgeKind, Issue, Label, ListPullsOptions, MergeOptions, PullRequest, Review, ReviewVerdict, Subject, Transport, UpdateBranchResult } from '../../types/forge.ts';
+import type {
+  AgentApi,
+  BranchRef,
+  ChangedFile,
+  Comment,
+  CommitStatus,
+  Compare,
+  FileAt,
+  FileDelete,
+  FileWrite,
+  Forge,
+  ForgeKind,
+  Issue,
+  Label,
+  ListPullsOptions,
+  MergeOptions,
+  PullRequest,
+  Review,
+  ReviewVerdict,
+  Subject,
+  Transport,
+  UpdateBranchResult,
+} from '../../types/forge.ts';
 
 function dependencyRepositoryOf(raw: Json): string | undefined {
   if (raw === null || typeof raw !== 'object') return '';
@@ -12,12 +40,26 @@ function dependencyRepositoryOf(raw: Json): string | undefined {
   const name = raw.repository?.full_name;
   return typeof name === 'string' && name.trim() !== '' ? name.trim().toLowerCase() : '';
 }
-export interface ForgejoConfig { forgejo?: ForgejoAccess | null; timeoutMs: number; dryRun: Config['dryRun']; dryRunRepos: Config['dryRunRepos'] }
+export interface ForgejoConfig {
+  forgejo?: ForgejoAccess | null;
+  timeoutMs: number;
+  dryRun: Config['dryRun'];
+  dryRunRepos: Config['dryRunRepos'];
+}
 
 // One call to the Forgejo API of a repository, as the Forgejo user whose token ForgeHands holds. Every Forgejo write of ForgeHands passes
 // here, so this is where a dry run (DRY_RUN) stops it: the call is logged and answered with a stand-in, never sent. Reads are real.
 // An empty repository name calls the API outside any repository (GET /user): only reads use it.
-export async function forgejoCall(config: ForgejoConfig, send: Fetch, repository: string, method: string, path: string, body?: unknown, dry: DryLog = new DryLog(), maxBytes?: number): Promise<Json> {
+export async function forgejoCall(
+  config: ForgejoConfig,
+  send: Fetch,
+  repository: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  dry: DryLog = new DryLog(),
+  maxBytes?: number,
+): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
     return { id: 0, dry_run: true };
@@ -28,18 +70,30 @@ export async function forgejoCall(config: ForgejoConfig, send: Fetch, repository
     headers: { authorization: 'token ' + token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(config.timeoutMs),
-    redirect: 'error'
-  }).catch((error) => { metrics.apiError('forgejo', null); throw error; });
+    redirect: 'error',
+  }).catch((error) => {
+    metrics.apiError('forgejo', null);
+    throw error;
+  });
   // A missing workflow folder or branch is an ordinary answer of the contents and branches API, not an error worth counting.
-  if (!response.ok) { if (!(response.status === 404 && (path.startsWith('/contents/') || path.startsWith('/branches/')))) metrics.apiError('forgejo', response.status); throw new Error(method + ' ' + path + ' -> HTTP ' + response.status); }
+  if (!response.ok) {
+    if (!(response.status === 404 && (path.startsWith('/contents/') || path.startsWith('/branches/'))))
+      metrics.apiError('forgejo', response.status);
+    throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
+  }
   if (maxBytes === undefined) return response.json().catch(() => null);
   const bytes = await readCappedBody(response, maxBytes);
   if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
-  try { return JSON.parse(new TextDecoder().decode(bytes)); } catch { return null; }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
 }
 
 export function forgejoTransport(config: ForgejoConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body, maxBytes) => forgejoCall(config, send, repository, method, path, body, dry, maxBytes);
+  return (repository, method, path, body, maxBytes) =>
+    forgejoCall(config, send, repository, method, path, body, dry, maxBytes);
 }
 
 // Where Forgejo looks for workflows (modules/actions/workflows.go ListWorkflows): the first of these folders that exists in the tree is the
@@ -48,7 +102,11 @@ const WORKFLOW_DIRS = ['.forgejo/workflows', '.gitea/workflows', '.github/workfl
 
 export const FORGEJO_WIP = /^\s*(?:\[WIP\]|WIP:)\s*/i;
 
-const REVIEW_EVENT: Record<ReviewVerdict, string> = { approve: 'APPROVED', request_changes: 'REQUEST_CHANGES', comment: 'COMMENT' };
+const REVIEW_EVENT: Record<ReviewVerdict, string> = {
+  approve: 'APPROVED',
+  request_changes: 'REQUEST_CHANGES',
+  comment: 'COMMENT',
+};
 
 // The API paths an agent calls itself: the same API as ForgeHands uses, with the base in the agent's FORGEJO_URL secret.
 export function forgejoAgentApi(repository: string): AgentApi {
@@ -77,7 +135,12 @@ export function forgejoAgentApi(repository: string): AgentApi {
     issues: () => api + '/issues',
     issueCreateBody: '{"title":"<title>","body":"<body>","labels":[<label id>]}',
     dependencyAdd: (number) => api + '/issues/' + number + '/dependencies',
-    dependencyBody: '{"index":<the issue it depends on>,"owner":"' + repository.split('/')[0] + '","repo":"' + repository.split('/').slice(1).join('/') + '"}'
+    dependencyBody:
+      '{"index":<the issue it depends on>,"owner":"' +
+      repository.split('/')[0] +
+      '","repo":"' +
+      repository.split('/').slice(1).join('/') +
+      '"}',
   };
 }
 
@@ -91,48 +154,95 @@ export class ForgejoForge implements Forge {
     this.call = call;
   }
 
-  agent(repository: string): AgentApi { return forgejoAgentApi(repository); }
+  agent(repository: string): AgentApi {
+    return forgejoAgentApi(repository);
+  }
 
   verifyWebhook(secret: string, raw: Buffer, headers: Parameters<Forge['verifyWebhook']>[2]): boolean {
     return verifyForgejoSignature(secret, raw, headers['x-forgejo-signature']);
   }
-  eventName(headers: Parameters<Forge['eventName']>[0]): unknown { return headers['x-forgejo-event']; }
-  deliveryId(headers: Parameters<Forge['deliveryId']>[0], raw: Buffer, event: unknown): string { return deliveryId(headers, raw, event); }
-  normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> { return normalizeEvent(...args); }
+  eventName(headers: Parameters<Forge['eventName']>[0]): unknown {
+    return headers['x-forgejo-event'];
+  }
+  deliveryId(headers: Parameters<Forge['deliveryId']>[0], raw: Buffer, event: unknown): string {
+    return deliveryId(headers, raw, event);
+  }
+  normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> {
+    return normalizeEvent(...args);
+  }
 
-  getPull(repository: string, number: number): Promise<PullRequest> { return this.call(repository, 'GET', '/pulls/' + number); }
+  getPull(repository: string, number: number): Promise<PullRequest> {
+    return this.call(repository, 'GET', '/pulls/' + number);
+  }
   listPulls(repository: string, { state, limit, sort, page }: ListPullsOptions): Promise<PullRequest[]> {
-    return this.call(repository, 'GET', '/pulls?state=' + state + (sort ? '&sort=' + sort : '') + '&limit=' + limit + (page ? '&page=' + page : ''));
+    return this.call(
+      repository,
+      'GET',
+      '/pulls?state=' + state + (sort ? '&sort=' + sort : '') + '&limit=' + limit + (page ? '&page=' + page : ''),
+    );
   }
   pullFiles(repository: string, number: number, limit: number, page?: number): Promise<ChangedFile[]> {
-    return this.call(repository, 'GET', '/pulls/' + number + '/files?limit=' + limit + (page === undefined ? '' : '&page=' + page));
+    return this.call(
+      repository,
+      'GET',
+      '/pulls/' + number + '/files?limit=' + limit + (page === undefined ? '' : '&page=' + page),
+    );
   }
-  compare(repository: string, base: string, head: string): Promise<Compare> { return this.call(repository, 'GET', '/compare/' + base + '...' + head); }
+  compare(repository: string, base: string, head: string): Promise<Compare> {
+    return this.call(repository, 'GET', '/compare/' + base + '...' + head);
+  }
   // Forgejo answers 409 when the rebase does not apply.
   async updateBranch(repository: string, number: number): Promise<UpdateBranchResult> {
-    try { await this.call(repository, 'POST', '/pulls/' + number + '/update?style=rebase'); }
-    catch (error) {
+    try {
+      await this.call(repository, 'POST', '/pulls/' + number + '/update?style=rebase');
+    } catch (error) {
       if (/HTTP 409\b/.test(error.message)) return 'conflict';
       throw error;
     }
     return 'updated';
   }
   async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
-    await this.call(repository, 'POST', '/pulls/' + number + '/merge', { Do: method, head_commit_id: headSha, delete_branch_after_merge: deleteBranch });
+    await this.call(repository, 'POST', '/pulls/' + number + '/merge', {
+      Do: method,
+      head_commit_id: headSha,
+      delete_branch_after_merge: deleteBranch,
+    });
   }
-  isWip(title: string): boolean { return FORGEJO_WIP.test(title); }
-  stripWip(title: string): string { return title.replace(FORGEJO_WIP, ''); }
-  async closePull(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/pulls/' + number, { state: 'closed' }); }
-  async setPullTitle(repository: string, number: number, title: string): Promise<void> { await this.call(repository, 'PATCH', '/pulls/' + number, { title }); }
-  listReviews(repository: string, number: number): Promise<Review[]> { return this.call(repository, 'GET', '/pulls/' + number + '/reviews'); }
+  isWip(title: string): boolean {
+    return FORGEJO_WIP.test(title);
+  }
+  stripWip(title: string): string {
+    return title.replace(FORGEJO_WIP, '');
+  }
+  async closePull(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/pulls/' + number, { state: 'closed' });
+  }
+  async setPullTitle(repository: string, number: number, title: string): Promise<void> {
+    await this.call(repository, 'PATCH', '/pulls/' + number, { title });
+  }
+  listReviews(repository: string, number: number): Promise<Review[]> {
+    return this.call(repository, 'GET', '/pulls/' + number + '/reviews');
+  }
   listReviewComments(repository: string, number: number, reviewId: Review['id']): Promise<Comment[]> {
     return this.call(repository, 'GET', '/pulls/' + number + '/reviews/' + reviewId + '/comments');
   }
-  async submitReview(repository: string, number: number, verdict: ReviewVerdict, body: string, commitSha?: string): Promise<void> {
-    await this.call(repository, 'POST', '/pulls/' + number + '/reviews', { event: REVIEW_EVENT[verdict], body, ...(commitSha ? { commit_id: commitSha } : {}) });
+  async submitReview(
+    repository: string,
+    number: number,
+    verdict: ReviewVerdict,
+    body: string,
+    commitSha?: string,
+  ): Promise<void> {
+    await this.call(repository, 'POST', '/pulls/' + number + '/reviews', {
+      event: REVIEW_EVENT[verdict],
+      body,
+      ...(commitSha ? { commit_id: commitSha } : {}),
+    });
   }
 
-  commitStatus(repository: string, sha: string): Promise<CommitStatus> { return this.call(repository, 'GET', '/commits/' + encodeURIComponent(sha) + '/status'); }
+  commitStatus(repository: string, sha: string): Promise<CommitStatus> {
+    return this.call(repository, 'GET', '/commits/' + encodeURIComponent(sha) + '/status');
+  }
   async commitTime(repository: string, sha: string): Promise<string | null> {
     const commit = await this.call(repository, 'GET', '/git/commits/' + encodeURIComponent(sha));
     return commit?.created || commit?.commit?.committer?.date || null;
@@ -155,8 +265,9 @@ export class ForgejoForge implements Forge {
   async hasWorkflows(repository: string, sha: string): Promise<boolean> {
     for (const dir of WORKFLOW_DIRS) {
       let listing: Json;
-      try { listing = await this.call(repository, 'GET', '/contents/' + dir + '?ref=' + encodeURIComponent(sha)); }
-      catch (error) {
+      try {
+        listing = await this.call(repository, 'GET', '/contents/' + dir + '?ref=' + encodeURIComponent(sha));
+      } catch (error) {
         if (/HTTP 404\b/.test(error.message)) continue;
         throw error;
       }
@@ -182,8 +293,13 @@ export class ForgejoForge implements Forge {
     return head?.commit?.id || null;
   }
 
-  getIssue(repository: string, number: number): Promise<Issue> { return this.call(repository, 'GET', '/issues/' + number); }
-  listIssues(repository: string, { state, limit, page }: Parameters<NonNullable<Forge['listIssues']>>[1]): Promise<Issue[]> {
+  getIssue(repository: string, number: number): Promise<Issue> {
+    return this.call(repository, 'GET', '/issues/' + number);
+  }
+  listIssues(
+    repository: string,
+    { state, limit, page }: Parameters<NonNullable<Forge['listIssues']>>[1],
+  ): Promise<Issue[]> {
     return this.call(repository, 'GET', '/issues?state=' + state + '&type=issues&limit=' + limit + '&page=' + page);
   }
   // The user of the token, read once. A failed read is not remembered, so the next check asks again.
@@ -194,9 +310,15 @@ export class ForgejoForge implements Forge {
     this.login = String(user?.login || '').toLowerCase() || null;
     return this.login;
   }
-  async updateIssueBody(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { body }); }
-  async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'closed' }); }
-  async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PATCH', '/issues/' + number, { state: 'open' }); }
+  async updateIssueBody(repository: string, number: number, body: string): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + number, { body });
+  }
+  async closeIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + number, { state: 'closed' });
+  }
+  async reopenIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + number, { state: 'open' });
+  }
   async dependencies(repository: string, number: number): Promise<Issue[]> {
     const list = await this.call(repository, 'GET', '/issues/' + number + '/dependencies');
     if (!Array.isArray(list)) throw new Error('GET /issues/' + number + '/dependencies did not answer with a list');
@@ -205,21 +327,49 @@ export class ForgejoForge implements Forge {
       return dependencyRepository === undefined ? { ...raw } : { ...raw, dependencyRepository };
     });
   }
-  blocks(repository: string, number: number): Promise<Issue[]> { return this.call(repository, 'GET', '/issues/' + number + '/blocks'); }
+  blocks(repository: string, number: number): Promise<Issue[]> {
+    return this.call(repository, 'GET', '/issues/' + number + '/blocks');
+  }
   async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
     const cut = repository.indexOf('/');
-    await this.call(repository, 'POST', '/issues/' + number + '/dependencies', { index: dependsOn, owner: repository.slice(0, cut), repo: repository.slice(cut + 1) });
+    await this.call(repository, 'POST', '/issues/' + number + '/dependencies', {
+      index: dependsOn,
+      owner: repository.slice(0, cut),
+      repo: repository.slice(cut + 1),
+    });
   }
   // Forgejo answers every issue for a label the repository does not have, so the answer is filtered here: open, no pull request, carrying the label.
   async issuesWithLabel(repository: string, label: string, limit: number): Promise<Issue[]> {
-    const issues: Json[] = await this.call(repository, 'GET', '/issues?state=open&type=issues&labels=' + encodeURIComponent(label) + '&limit=' + limit);
-    return (Array.isArray(issues) ? issues : []).filter((issue) => issue && issue.state === 'open' && !issue.pull_request
-      && Array.isArray(issue.labels) && issue.labels.some((entry: Json) => entry?.name === label));
+    const issues: Json[] = await this.call(
+      repository,
+      'GET',
+      '/issues?state=open&type=issues&labels=' + encodeURIComponent(label) + '&limit=' + limit,
+    );
+    return (Array.isArray(issues) ? issues : []).filter(
+      (issue) =>
+        issue &&
+        issue.state === 'open' &&
+        !issue.pull_request &&
+        Array.isArray(issue.labels) &&
+        issue.labels.some((entry: Json) => entry?.name === label),
+    );
   }
 
-  listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]> { return this.call(repository, 'GET', '/issues/' + number + '/comments?limit=' + limit + (page === undefined ? '' : '&page=' + page)); }
-  async listIssueCommentPage(repository: string, number: number, limit: number, page: number): Promise<{ comments: Comment[]; hasMore: boolean }> {
-    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0) throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
+  listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]> {
+    return this.call(
+      repository,
+      'GET',
+      '/issues/' + number + '/comments?limit=' + limit + (page === undefined ? '' : '&page=' + page),
+    );
+  }
+  async listIssueCommentPage(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0)
+      throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
     const size = Math.min(limit, 50);
     // Forgejo's issue comments endpoint ignores limit and page and answers with the whole ordered list (checked on Forgejo 17.0.2), so the
     // page is cut here: one read, a bounded page, and pages that never overlap.
@@ -228,16 +378,25 @@ export class ForgejoForge implements Forge {
     const start = (page - 1) * size;
     return { comments: result.slice(start, start + size), hasMore: result.length > start + size };
   }
-  async addComment(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'POST', '/issues/' + number + '/comments', { body }); }
+  async addComment(repository: string, number: number, body: string): Promise<void> {
+    await this.call(repository, 'POST', '/issues/' + number + '/comments', { body });
+  }
   async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
     const known = await this.call(repository, 'GET', '/labels?limit=100');
-    return (known || []).find((entry: Json) => entry.name === name) || await this.call(repository, 'POST', '/labels', { name, color });
+    return (
+      (known || []).find((entry: Json) => entry.name === name) ||
+      (await this.call(repository, 'POST', '/labels', { name, color }))
+    );
   }
-  labelsOf(repository: string, number: number): Promise<Label[]> { return this.call(repository, 'GET', '/issues/' + number + '/labels'); }
+  labelsOf(repository: string, number: number): Promise<Label[]> {
+    return this.call(repository, 'GET', '/issues/' + number + '/labels');
+  }
   async addLabels(repository: string, number: number, labels: Label[]): Promise<void> {
     await this.call(repository, 'POST', '/issues/' + number + '/labels', { labels: labels.map((label) => label.id) });
   }
-  async removeLabel(repository: string, number: number, label: Label): Promise<void> { await this.call(repository, 'DELETE', '/issues/' + number + '/labels/' + label.id); }
+  async removeLabel(repository: string, number: number, label: Label): Promise<void> {
+    await this.call(repository, 'DELETE', '/issues/' + number + '/labels/' + label.id);
+  }
 
   // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.
   async getRepository(repository: string): Promise<{ default_branch: string }> {
@@ -245,7 +404,9 @@ export class ForgejoForge implements Forge {
     if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
     return { default_branch: info.default_branch };
   }
-  createIssue(repository: string, title: string, body: string): Promise<Issue> { return this.call(repository, 'POST', '/issues', { title, body }); }
+  createIssue(repository: string, title: string, body: string): Promise<Issue> {
+    return this.call(repository, 'POST', '/issues', { title, body });
+  }
   // Pages of 50 until an empty one: a server may cap the page size below the limit asked for, so a short page does not end the list.
   async listTags(repository: string): Promise<string[]> {
     const names: string[] = [];
@@ -261,40 +422,69 @@ export class ForgejoForge implements Forge {
     for (let page = 1; ; page++) {
       const list: Json = await this.call(repository, 'GET', '/branches?limit=50&page=' + page);
       const entries = Array.isArray(list) ? list : [];
-      for (const entry of entries) branches.push({ name: String(entry?.name || ''), sha: String(entry?.commit?.id || '') });
+      for (const entry of entries)
+        branches.push({ name: String(entry?.name || ''), sha: String(entry?.commit?.id || '') });
       if (entries.length < 50) break;
     }
     return branches;
   }
-  async deleteBranch(repository: string, branch: string): Promise<void> { await this.call(repository, 'DELETE', '/branches/' + encodeURIComponent(branch)); }
+  async deleteBranch(repository: string, branch: string): Promise<void> {
+    await this.call(repository, 'DELETE', '/branches/' + encodeURIComponent(branch));
+  }
   // A missing file is an ordinary answer of the contents API (the 404 is not counted as an error). Something that exists but is not a
   // regular file (a symlink, a submodule, a folder) throws: read as "missing" it would be restored as a deletion, or left unexplained.
   // A file without content throws too: written back as "" it would destroy the file.
   async readFile(repository: string, path: string, ref: string): Promise<FileAt | null> {
     let entry: Json;
-    try { entry = await this.call(repository, 'GET', '/contents/' + encodePath(path) + '?ref=' + encodeURIComponent(ref)); }
-    catch (error) {
+    try {
+      entry = await this.call(repository, 'GET', '/contents/' + encodePath(path) + '?ref=' + encodeURIComponent(ref));
+    } catch (error) {
       if (/HTTP 404\b/.test(error.message)) return null;
       throw error;
     }
     if (!entry) return null;
-    if (entry.type !== 'file') throw new Error('GET /contents/' + path + ' at ' + ref.slice(0, 8) + ': not a regular file (' + String(entry.type) + ')');
-    if (typeof entry.content !== 'string' || typeof entry.sha !== 'string') throw new Error('GET /contents/' + path + ': no content in the answer');
+    if (entry.type !== 'file')
+      throw new Error(
+        'GET /contents/' + path + ' at ' + ref.slice(0, 8) + ': not a regular file (' + String(entry.type) + ')',
+      );
+    if (typeof entry.content !== 'string' || typeof entry.sha !== 'string')
+      throw new Error('GET /contents/' + path + ': no content in the answer');
     return { sha: entry.sha, content: entry.content };
   }
   // Knowledge reads are best-effort and must not weaken release/revert readFile's fail-loud safety contract.
   async readKnowledgeFile(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null> {
     if (!isKnowledgeRequest(path, commit, maxBytes)) return null;
     try {
-      const entry = await this.call(repository, 'GET', '/contents/' + encodePath(path) + '?ref=' + encodeURIComponent(commit), undefined, knowledgeResponseCap(maxBytes));
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.path !== path || entry.type !== 'file' || entry.encoding !== 'base64'
-        || typeof entry.content !== 'string' || (typeof entry.size === 'number' && entry.size > maxBytes)) return null;
+      const entry = await this.call(
+        repository,
+        'GET',
+        '/contents/' + encodePath(path) + '?ref=' + encodeURIComponent(commit),
+        undefined,
+        knowledgeResponseCap(maxBytes),
+      );
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        Array.isArray(entry) ||
+        entry.path !== path ||
+        entry.type !== 'file' ||
+        entry.encoding !== 'base64' ||
+        typeof entry.content !== 'string' ||
+        (typeof entry.size === 'number' && entry.size > maxBytes)
+      )
+        return null;
       const bytes = decodeBase64(entry.content);
       return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   }
   // Create (POST) when there is no blob id, update (PUT) when there is one. The answer names the commit the write made.
-  async writeFile(repository: string, path: string, { message, branch, content, sha }: FileWrite): Promise<string | null> {
+  async writeFile(
+    repository: string,
+    path: string,
+    { message, branch, content, sha }: FileWrite,
+  ): Promise<string | null> {
     const body = { content, message, branch, ...(sha ? { sha } : {}) };
     return commitIdOf(await this.call(repository, sha ? 'PUT' : 'POST', '/contents/' + encodePath(path), body));
   }
@@ -304,7 +494,12 @@ export class ForgejoForge implements Forge {
 }
 
 // Each segment of a repository path is encoded, the slashes between them are kept.
-function encodePath(path: string): string { return path.split('/').map((segment) => encodeURIComponent(segment)).join('/'); }
+function encodePath(path: string): string {
+  return path
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
 
 // The commit a contents write answers with (`commit.sha`); null when the answer names none.
 function commitIdOf(answer: Json): string | null {

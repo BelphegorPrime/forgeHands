@@ -7,7 +7,25 @@ import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { loadConfig } from '../src/config.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
-import { ctx, repo, quiet, env, event, starts, webhook, CHANGES, prEvent, REVIEWER, withCi, CI_ROUTES, runPayload, ciEvent, buildCi, issue, pull } from './helpers/direct.ts';
+import {
+  ctx,
+  repo,
+  quiet,
+  env,
+  event,
+  starts,
+  webhook,
+  CHANGES,
+  prEvent,
+  REVIEWER,
+  withCi,
+  CI_ROUTES,
+  runPayload,
+  ciEvent,
+  buildCi,
+  issue,
+  pull,
+} from './helpers/direct.ts';
 
 test('CI runs: route kinds, event shape and everything that is ignored', () => {
   const routes = loadConfig(env(withCi())).routes;
@@ -24,9 +42,24 @@ test('CI runs: route kinds, event shape and everything that is ignored', () => {
   assert.equal(ciEvent('failure', { state: 'closed' }), null);
   assert.equal(ciEvent('failure', { merged: true }), null);
   assert.equal(ciEvent('failure', { event: 'push' }), null);
-  assert.equal(normalizeEvent('action_run_failure', runPayload('failure'), new Set([repo]), [], { ci: { success: 'ci:success' } }), null);
-  assert.equal(normalizeEvent('action_run_failure', runPayload('failure'), new Set(['other/repo']), [], { ci: CI_ROUTES }), null);
-  assert.equal(normalizeEvent('action_run_failure', { run: { ...runPayload('failure').run, event_payload: 'not json' } }, new Set([repo]), [], { ci: CI_ROUTES }), null);
+  assert.equal(
+    normalizeEvent('action_run_failure', runPayload('failure'), new Set([repo]), [], { ci: { success: 'ci:success' } }),
+    null,
+  );
+  assert.equal(
+    normalizeEvent('action_run_failure', runPayload('failure'), new Set(['other/repo']), [], { ci: CI_ROUTES }),
+    null,
+  );
+  assert.equal(
+    normalizeEvent(
+      'action_run_failure',
+      { run: { ...runPayload('failure').run, event_payload: 'not json' } },
+      new Set([repo]),
+      [],
+      { ci: CI_ROUTES },
+    ),
+    null,
+  );
 });
 
 test('a failed CI run starts a fix round on the same branch, once per commit', async () => {
@@ -71,7 +104,12 @@ test('a green commit starts the review; it needs all workflows green and never c
 });
 
 test('no review while another workflow is pending or failed, on an unknown status or without Forgejo access', async () => {
-  for (const status of [{ state: 'pending', total_count: 2 }, { state: 'failure', total_count: 2 }, { state: 'success', total_count: 0 }, 'error']) {
+  for (const status of [
+    { state: 'pending', total_count: 2 },
+    { state: 'failure', total_count: 2 },
+    { state: 'success', total_count: 0 },
+    'error',
+  ]) {
     const { dispatcher } = await buildCi(status);
     assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'ci_not_green');
   }
@@ -83,7 +121,11 @@ test('no review while another workflow is pending or failed, on an unknown statu
 
 test('fix rounds share the round limit with label rounds', async () => {
   const { dispatcher, jobs } = await buildCi({}, { MAX_ROUNDS: '2' });
-  const finish = async () => { await dispatcher.tick(); ctx.states[jobs.list().at(-1).conversation_id] = 'finished'; await dispatcher.tick(); };
+  const finish = async () => {
+    await dispatcher.tick();
+    ctx.states[jobs.list().at(-1).conversation_id] = 'finished';
+    await dispatcher.tick();
+  };
   assert.equal((await dispatcher.enqueue(ciEvent('failure', { sha: '1111111100' }))).status, 'queued');
   await finish();
   assert.equal((await dispatcher.enqueue(prEvent())).status, 'queued');
@@ -101,9 +143,13 @@ test('the webhook delivers a CI outcome of an agent pull request', async () => {
     const raw = Buffer.from(JSON.stringify(runPayload('failure')));
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forgejo-event': 'action_run_failure', 'x-forgejo-delivery': 'd-ci-1',
-        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex') },
-      body: raw
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'action_run_failure',
+        'x-forgejo-delivery': 'd-ci-1',
+        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
+      },
+      body: raw,
     });
     assert.equal(response.status, 202);
     assert.equal((await response.json()).status, 'queued');

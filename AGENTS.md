@@ -14,7 +14,7 @@ ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHa
 
 ## Code style
 
-- Comments explain *why* in one or two plain English sentences above the function or branch. The existing comments in `src/agent/dispatch.ts` set the tone.
+- Comments explain _why_ in one or two plain English sentences above the function or branch. The existing comments in `src/agent/dispatch.ts` set the tone.
 - Functions take their collaborators (`fetch`, clock, logger, config) as parameters so tests can pass doubles. Follow that seam in new code instead of reaching for globals.
 - Every new environment variable is validated in `src/config.ts` with a clear error message, typed in `src/types.ts` and documented in a README table and in `.env.example`.
 

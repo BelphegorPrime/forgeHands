@@ -5,7 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, PROVIDER_RETRY_WINDOW_MS, classifyProviderError, clipProviderRetryWait, countInfraFailure, infraBackoff, retryInfra } from '../src/agent/infra-failure.ts';
+import {
+  INFRA_KINDS,
+  INFRA_RETRY_DELAYS_MS,
+  INFRA_RETRY_LIMIT,
+  PROVIDER_RETRY_WINDOW_MS,
+  classifyProviderError,
+  clipProviderRetryWait,
+  countInfraFailure,
+  infraBackoff,
+  retryInfra,
+} from '../src/agent/infra-failure.ts';
 import { UNAVAILABLE_CODES } from '../src/agent/run-states.ts';
 import { build, ctx, event } from './helpers/direct.ts';
 
@@ -23,7 +33,10 @@ test('the backoff is 10, 30 and 80 minutes, then null', () => {
   assert.equal(infraBackoff(INFRA_RETRY_LIMIT), null);
   assert.equal(infraBackoff(7), null);
   assert.equal(INFRA_RETRY_LIMIT, 3);
-  assert.equal(INFRA_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0), 120 * MINUTE);
+  assert.equal(
+    INFRA_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0),
+    120 * MINUTE,
+  );
 });
 
 test('a negative or fractional retry count has no delay', () => {
@@ -37,7 +50,14 @@ test('the kinds are provider, clone and ci', () => {
 });
 
 test('provider outages are infrastructure, rate limit, iteration limit and unknown codes are not', () => {
-  for (const code of [...UNAVAILABLE_CODES, 'LLMServiceUnavailableError', 'LLMConnectionError', 'APIConnectionError', 'InternalServerError', 'ServiceUnavailableError']) {
+  for (const code of [
+    ...UNAVAILABLE_CODES,
+    'LLMServiceUnavailableError',
+    'LLMConnectionError',
+    'APIConnectionError',
+    'InternalServerError',
+    'ServiceUnavailableError',
+  ]) {
     assert.equal(classifyProviderError(code), true, code);
   }
   for (const code of ['MaxIterationsReached', 'LLMRateLimitError', 'SomethingElse', '', undefined]) {
@@ -63,8 +83,17 @@ test('a real store round trip keeps the infrastructure fields of a job', async (
   const retryAt = 1_700_000_102_000;
   const file = join(dir, 'jobs.json');
   const first = new JobStore(file, quiet);
-  const job = first.add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'queued', created: 1_700_000_000_000, infra_retry: 2, infra_kind: 'provider', infra_failures: { provider: 2, ci: 1 }, retry_at: retryAt,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
+  const job = first.add({
+    key: 'owner/a#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: 1_700_000_000_000,
+    infra_retry: 2,
+    infra_kind: 'provider',
+    infra_failures: { provider: 2, ci: 1 },
+    retry_at: retryAt,
+    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } },
+  } as any);
   await first.persist();
   const second = new JobStore(file, quiet);
   await second.load();
@@ -77,9 +106,16 @@ test('a real store round trip keeps the infrastructure fields of a job', async (
 });
 
 test('a provider failure is retried every two hours for seven days, clone and CI failures only three times', async () => {
-  const { retryInfra, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS } = await import('../src/agent/infra-failure.ts');
+  const { retryInfra, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS } = await import(
+    '../src/agent/infra-failure.ts'
+  );
   const start = 1_700_000_000_000;
-  const provider: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, fell_back: 'ai:ready-free', infra_since: start };
+  const provider: any = {
+    status: 'running',
+    infra_retry: INFRA_RETRY_LIMIT,
+    fell_back: 'ai:ready-free',
+    infra_since: start,
+  };
   assert.equal(await retryInfra(null, provider, 'provider', start + 3600_000), true);
   assert.equal(provider.next_try, start + 3600_000 + PROVIDER_RETRY_INTERVAL_MS);
   assert.equal(provider.status, 'queued');
@@ -100,8 +136,13 @@ test('a scheduled provider retry persists its exact window and a later provider 
   const now = 1_700_000_000_000;
   const secondNow = 1_700_100_000_000;
   const first = new JobStore(file, quiet);
-  const job = first.add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'running', created: now,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
+  const job = first.add({
+    key: 'owner/a#1:ai:ready',
+    label: 'ai:ready',
+    status: 'running',
+    created: now,
+    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } },
+  } as any);
   assert.equal(await retryInfra(null, job, 'provider', now), true);
   assert.deepEqual(job.provider_retry_wait, { from: now, until: now + 600_000 });
   assert.equal(job.retry_at, now + 600_000);
@@ -136,13 +177,24 @@ test('provider exhaustion creates no window on a fresh job and preserves a prior
   const fresh: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start };
   assert.equal(await retryInfra(null, fresh, 'provider', now), false);
   assert.equal(Object.hasOwn(fresh, 'provider_retry_wait'), false);
-  const seeded: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start, provider_retry_wait: { ...prior } };
+  const seeded: any = {
+    status: 'running',
+    infra_retry: INFRA_RETRY_LIMIT,
+    infra_since: start,
+    provider_retry_wait: { ...prior },
+  };
   assert.equal(await retryInfra(null, seeded, 'provider', now), false);
   assert.deepEqual(seeded.provider_retry_wait, prior);
 });
 
-const storedJob = (name: string) => new JobStore(join(dir, `${name}.json`), quiet).add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'running', created: 1_700_000_000_000,
-  event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
+const storedJob = (name: string) =>
+  new JobStore(join(dir, `${name}.json`), quiet).add({
+    key: 'owner/a#1:ai:ready',
+    label: 'ai:ready',
+    status: 'running',
+    created: 1_700_000_000_000,
+    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } },
+  } as any);
 test('clipProviderRetryWait leaves absent metadata absent', () => {
   const job = storedJob('absent');
   const before = structuredClone(job);
@@ -188,8 +240,13 @@ test('clipProviderRetryWait does not touch other job fields', () => {
 async function providerWaitJob(extra = {}) {
   const clock = ctx.clock!;
   const { jobs, dispatcher } = await build(extra);
-  const job = jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', status: 'queued', created: clock,
-    event: event('ai:ready', 1) } as any);
+  const job = jobs.add({
+    key: 'owner/hello#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: clock,
+    event: event('ai:ready', 1),
+  } as any);
   assert.equal(await retryInfra(null, job, 'provider', clock), true);
   assert.deepEqual(job.provider_retry_wait, { from: clock, until: clock + 600_000 });
   return { jobs, dispatcher, job, clock };
@@ -238,21 +295,37 @@ test('clearQuotaHolds with no argument uses the dispatcher clock, retains the ca
   const { jobs, dispatcher } = await build({});
   const clock = ctx.clock!;
   // A queued job whose provider retry was scheduled at the fake clock, still waiting in the future.
-  const held = jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', status: 'queued', created: clock,
-    event: event('ai:ready', 1) } as any);
+  const held = jobs.add({
+    key: 'owner/hello#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: clock,
+    event: event('ai:ready', 1),
+  } as any);
   assert.equal(await retryInfra(null, held, 'provider', clock), true);
   assert.deepEqual(held.provider_retry_wait, { from: clock, until: clock + 600_000 });
   assert.equal(held.retry_at, clock + 600_000);
   assert.equal(held.next_try, clock + 600_000);
   const infraRetry = held.infra_retry;
   // A next_try-only job (a failed-start wait, no retry_at) must be left alone by the clear.
-  const other = jobs.add({ key: 'owner/hello#2:ai:ready', label: 'ai:ready', status: 'queued', attempts: 1, next_try: clock + 120_000, created: clock,
-    event: event('ai:ready', 2) } as any);
+  const other = jobs.add({
+    key: 'owner/hello#2:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    attempts: 1,
+    next_try: clock + 120_000,
+    created: clock,
+    event: event('ai:ready', 2),
+  } as any);
   const otherBefore = structuredClone(other);
   // Advance the fake clock part-way into the provider wait, then clear with no argument.
   (ctx as any).clock = clock + 120_000;
   assert.equal(dispatcher.clearQuotaHolds(), 1);
-  assert.deepEqual(held.provider_retry_wait, { from: clock, until: clock + 120_000 }, 'capped at the fake-clock clear time, not wall clock');
+  assert.deepEqual(
+    held.provider_retry_wait,
+    { from: clock, until: clock + 120_000 },
+    'capped at the fake-clock clear time, not wall clock',
+  );
   assert.equal(held.next_try, undefined);
   assert.equal(held.retry_at, undefined);
   assert.equal(held.infra_retry, infraRetry, 'counters are preserved');
@@ -263,12 +336,24 @@ test('clearQuotaHolds with no argument uses the dispatcher clock, retains the ca
 test('startup clears quota holds, persists the capped provider wait, and the cap survives a reload', async () => {
   const { jobs, dispatcher } = await build({});
   const clock = ctx.clock!;
-  const held = jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', status: 'queued', created: clock,
-    event: event('ai:ready', 1) } as any);
+  const held = jobs.add({
+    key: 'owner/hello#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: clock,
+    event: event('ai:ready', 1),
+  } as any);
   assert.equal(await retryInfra(null, held, 'provider', clock), true);
   assert.deepEqual(held.provider_retry_wait, { from: clock, until: clock + 600_000 });
-  const other = jobs.add({ key: 'owner/hello#2:ai:ready', label: 'ai:ready', status: 'queued', attempts: 1, next_try: clock + 120_000, created: clock,
-    event: event('ai:ready', 2) } as any);
+  const other = jobs.add({
+    key: 'owner/hello#2:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    attempts: 1,
+    next_try: clock + 120_000,
+    created: clock,
+    event: event('ai:ready', 2),
+  } as any);
   (ctx as any).clock = clock + 120_000;
   try {
     await dispatcher.start(60000);
@@ -282,7 +367,11 @@ test('startup clears quota holds, persists the capped provider wait, and the cap
   await reloadedStore.load();
   const reloaded = reloadedStore.jobs.get(held.id)!;
   assert.ok(reloaded, 'the cleared job was persisted by startup');
-  assert.deepEqual(reloaded.provider_retry_wait, { from: clock, until: clock + 120_000 }, 'startup-persisted cap survives a reload');
+  assert.deepEqual(
+    reloaded.provider_retry_wait,
+    { from: clock, until: clock + 120_000 },
+    'startup-persisted cap survives a reload',
+  );
   assert.equal(reloaded.retry_at, undefined);
   assert.equal(reloaded.next_try, undefined);
   const reloadedOther = reloadedStore.jobs.get(other.id)!;
@@ -295,8 +384,13 @@ test('dropQueuedOf caps provider waits on dropped queued and waiting jobs, leave
   const { jobs, dispatcher } = await build({});
   const clock = ctx.clock!;
   const mk = async (number: number, status: string, startOffset = 0) => {
-    const job = jobs.add({ key: `owner/hello#${number}:ai:ready`, label: 'ai:ready', status, created: clock + startOffset,
-      event: event('ai:ready', number) } as any);
+    const job = jobs.add({
+      key: `owner/hello#${number}:ai:ready`,
+      label: 'ai:ready',
+      status,
+      created: clock + startOffset,
+      event: event('ai:ready', number),
+    } as any);
     assert.equal(await retryInfra(null, job, 'provider', clock + startOffset), true);
     // retryInfra queues the job; restore the status under test.
     job.status = status as any;
@@ -321,7 +415,10 @@ test('dropQueuedOf caps provider waits on dropped queued and waiting jobs, leave
   const reloadedStore = new JobStore(file, quiet);
   await reloadedStore.load();
   assert.deepEqual(reloadedStore.jobs.get(queued.id)!.provider_retry_wait, { from: clock, until: clock + 120_000 });
-  assert.deepEqual(reloadedStore.jobs.get(waiting.id)!.provider_retry_wait, { from: clock + 1000, until: clock + 120_000 });
+  assert.deepEqual(reloadedStore.jobs.get(waiting.id)!.provider_retry_wait, {
+    from: clock + 1000,
+    until: clock + 120_000,
+  });
   assert.equal(reloadedStore.jobs.get(queued.id)!.status, 'deleted');
   assert.equal(reloadedStore.jobs.get(waiting.id)!.status, 'deleted');
   assert.deepEqual(reloadedStore.jobs.get(running.id)!.provider_retry_wait, runningBefore.provider_retry_wait);
@@ -329,8 +426,13 @@ test('dropQueuedOf caps provider waits on dropped queued and waiting jobs, leave
   // Dry run: dropQueuedOf changes nothing, so it must not clip either.
   const dry = await build({ DRY_RUN: '1' });
   const dryClock = ctx.clock!;
-  const dryJob = dry.jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', status: 'queued', created: dryClock,
-    event: event('ai:ready', 1) } as any);
+  const dryJob = dry.jobs.add({
+    key: 'owner/hello#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: dryClock,
+    event: event('ai:ready', 1),
+  } as any);
   assert.equal(await retryInfra(null, dryJob, 'provider', dryClock), true);
   const dryBefore = structuredClone(dryJob);
   (ctx as any).clock = dryClock + 120_000;

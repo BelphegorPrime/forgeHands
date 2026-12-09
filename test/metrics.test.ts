@@ -18,7 +18,11 @@ const PLANNER = '11111111-1111-4111-8111-111111111111';
 const TOKEN = 'status-token-long-enough';
 const repo = 'owner/hello';
 const quiet = { error() {} };
-let dir; let clock; let states; let failStarts; let forgejoStatus;
+let dir;
+let clock;
+let states;
+let failStarts;
+let forgejoStatus;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -26,7 +30,10 @@ const env = (extra = {}) => ({
   OPENHANDS_API_KEY: 'k'.repeat(24),
   TICKET_PREFLIGHT: '0', // these tests are about other features: their tickets have no Steps, Files or Acceptance (test/ticket-preflight.test.ts)
   ALLOWED_REPOS: repo + ',owner/quiet',
-  LABEL_ROUTES: JSON.stringify({ 'ai:plan': { profile: PLANNER, tier: 'strong' }, 'ai:ready': { profile: WORKER, tier: 'free' } }),
+  LABEL_ROUTES: JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong' },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+  }),
   ERROR_RETRIES: '1',
   FORGE_URL: 'https://forge.example',
   FORGE_TOKEN: 'tok-secret-value',
@@ -34,13 +41,26 @@ const env = (extra = {}) => ({
   DATA_FILE: join(dir, 'deliveries.json'),
   // The status page is closed without STATUS_TOKEN; these tests read it, so it is opened unless a test sets a token.
   ...(extra.STATUS_TOKEN ? {} : { STATUS_PUBLIC: '1' }),
-  ...extra
+  ...extra,
 });
 function fakeApi() {
   return async (url, request) => {
     const { pathname, hostname } = new URL(url);
-    if (hostname === 'forge.example') return { ok: forgejoStatus === 200, status: forgejoStatus, json: async () => ({ labels: [{ name: 'ai:approved' }, { name: 'ai:blocked' }], state: 'open', merged: false, head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' } }) };
-    if (request.method === 'POST') return failStarts ? { ok: false, status: 503 } : { ok: true, status: 201, json: async () => ({ id: 'conv-' + pathname.length + clock }) };
+    if (hostname === 'forge.example')
+      return {
+        ok: forgejoStatus === 200,
+        status: forgejoStatus,
+        json: async () => ({
+          labels: [{ name: 'ai:approved' }, { name: 'ai:blocked' }],
+          state: 'open',
+          merged: false,
+          head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+        }),
+      };
+    if (request.method === 'POST')
+      return failStarts
+        ? { ok: false, status: 503 }
+        : { ok: true, status: 201, json: async () => ({ id: 'conv-' + pathname.length + clock }) };
     const id = pathname.split('/').pop();
     return { ok: true, status: 200, json: async () => ({ execution_status: states[id] || 'running' }) };
   };
@@ -53,20 +73,38 @@ async function build(extra) {
   return { config, jobs, dispatcher };
 }
 const event = (label, number = 1) => ({
-  type: 'issues.labeled', label, repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'x', labels: [label] }, sender: { login: 'marcel' }
+  type: 'issues.labeled',
+  label,
+  repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
+  issue: { number, title: 'T', body: 'B', html_url: 'x', labels: [label] },
+  sender: { login: 'marcel' },
 });
 // The value of one series of an exposition text, or undefined.
-const sample = (text, series) => { const line = text.split('\n').find((entry) => entry.startsWith(series + ' ')); return line === undefined ? undefined : Number(line.slice(series.length + 1)); };
+const sample = (text, series) => {
+  const line = text.split('\n').find((entry) => entry.startsWith(series + ' '));
+  return line === undefined ? undefined : Number(line.slice(series.length + 1));
+};
 async function serve(extra) {
   const built = await build(extra);
   const server = createApp(built.config, new DeliveryStore(built.config.dataFile), undefined, quiet, built.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
-  return { ...built, base, scrape: async (headers) => (await fetch(base + '/metrics', { headers })).text(), close: () => new Promise((resolve) => server.close(resolve)) };
+  return {
+    ...built,
+    base,
+    scrape: async (headers) => (await fetch(base + '/metrics', { headers })).text(),
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-metrics-')); clock = 1_000_000; states = {}; failStarts = false; forgejoStatus = 200; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-metrics-'));
+  clock = 1_000_000;
+  states = {};
+  failStarts = false;
+  forgejoStatus = 200;
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('the text format has HELP and TYPE for every metric, escapes label values and keeps label order stable', () => {
@@ -127,15 +165,29 @@ test('/metrics follows STATUS_TOKEN like the status page', async () => {
     assert.match(text, /# TYPE forgehands_jobs gauge/);
     const response = await fetch(open.base + '/metrics');
     assert.match(response.headers.get('content-type'), /^text\/plain; version=0\.0\.4/);
-  } finally { await open.close(); }
+  } finally {
+    await open.close();
+  }
   const closed = await serve({ STATUS_TOKEN: TOKEN });
   try {
     assert.equal((await fetch(closed.base + '/metrics')).status, 401);
     assert.equal((await fetch(closed.base + '/metrics', { headers: { authorization: 'Bearer nope' } })).status, 401);
-    assert.equal((await fetch(closed.base + '/metrics', { headers: { authorization: 'Bearer ' + TOKEN } })).status, 200);
-    assert.equal((await fetch(closed.base + '/metrics', { headers: { authorization: 'Basic ' + Buffer.from('prometheus:' + TOKEN).toString('base64') } })).status, 200);
+    assert.equal(
+      (await fetch(closed.base + '/metrics', { headers: { authorization: 'Bearer ' + TOKEN } })).status,
+      200,
+    );
+    assert.equal(
+      (
+        await fetch(closed.base + '/metrics', {
+          headers: { authorization: 'Basic ' + Buffer.from('prometheus:' + TOKEN).toString('base64') },
+        })
+      ).status,
+      200,
+    );
     assert.doesNotMatch(await closed.scrape(), /forgehands_jobs/);
-  } finally { await closed.close(); }
+  } finally {
+    await closed.close();
+  }
 });
 
 test('gauges come from the ledger: jobs by status and kind, waiting, queued per repository, tier cooldown', async () => {
@@ -144,7 +196,13 @@ test('gauges come from the ledger: jobs by status and kind, waiting, queued per 
     await dispatcher.enqueue(event('ai:ready', 1));
     await dispatcher.enqueue(event('ai:plan', 2));
     await dispatcher.tick(); // MAX_CONCURRENT 1: one runs, one stays queued
-    jobs.add({ key: repo + '#3:ai:ready', label: 'ai:ready', status: 'waiting', created: clock, event: event('ai:ready', 3) });
+    jobs.add({
+      key: repo + '#3:ai:ready',
+      label: 'ai:ready',
+      status: 'waiting',
+      created: clock,
+      event: event('ai:ready', 3),
+    });
     dispatcher.cooldowns.set('strong', Date.now() + 60000);
     const text = await scrape();
     assert.equal(sample(text, 'forgehands_jobs{kind="issue",status="running"}'), 1);
@@ -159,15 +217,33 @@ test('gauges come from the ledger: jobs by status and kind, waiting, queued per 
     assert.equal(sample(text, 'forgehands_tier_cooldown_active{tier="free"}'), 0);
     assert.doesNotMatch(text, /weekly|budget/i);
     assert.doesNotMatch(text, /issue="|#\d/); // no issue numbers in labels
-  } finally { await close(); }
+  } finally {
+    await close();
+  }
 });
 
 test('webhook deliveries count by event and result', async () => {
   const { config, scrape, base, close } = await serve({ ALLOWED_SENDERS: 'marcel' });
   const post = async (login, delivery, signed = true, event = 'issues') => {
-    const raw = JSON.stringify({ action: 'labeled', label: { name: 'ai:plan' }, sender: { login }, repository: { full_name: repo }, issue: { number: 9, labels: [{ name: 'ai:plan' }] } });
-    return (await fetch(base + '/webhooks/forgejo', { method: 'POST', body: raw, headers: { 'content-type': 'application/json', 'x-forgejo-event': event, 'x-gitea-delivery': delivery,
-      'x-forgejo-signature': signed ? createHmac('sha256', config.forgejoSecret).update(raw).digest('hex') : 'bad' } })).status;
+    const raw = JSON.stringify({
+      action: 'labeled',
+      label: { name: 'ai:plan' },
+      sender: { login },
+      repository: { full_name: repo },
+      issue: { number: 9, labels: [{ name: 'ai:plan' }] },
+    });
+    return (
+      await fetch(base + '/webhooks/forgejo', {
+        method: 'POST',
+        body: raw,
+        headers: {
+          'content-type': 'application/json',
+          'x-forgejo-event': event,
+          'x-gitea-delivery': delivery,
+          'x-forgejo-signature': signed ? createHmac('sha256', config.forgejoSecret).update(raw).digest('hex') : 'bad',
+        },
+      })
+    ).status;
   };
   try {
     assert.equal(await post('mallory', 'd1'), 202);
@@ -176,14 +252,17 @@ test('webhook deliveries count by event and result', async () => {
     assert.equal(await post('marcel', 'd3', false), 401);
     assert.equal(await post('marcel', 'd4', false, 'made-up-event-' + 'x'.repeat(40)), 401);
     const text = await scrape();
-    const series = (event, result) => 'forgehands_webhook_deliveries_total{event="' + event + '",result="' + result + '"}';
+    const series = (event, result) =>
+      'forgehands_webhook_deliveries_total{event="' + event + '",result="' + result + '"}';
     assert.equal(sample(text, series('issues', 'ignored')), 1);
     assert.equal(sample(text, series('issues', 'accepted')), 1);
     assert.equal(sample(text, series('issues', 'duplicate')), 1);
     assert.equal(sample(text, series('issues', 'rejected_signature')), 1);
     assert.equal(sample(text, series('other', 'rejected_signature')), 1);
     assert.doesNotMatch(text, /made-up-event/);
-  } finally { await close(); }
+  } finally {
+    await close();
+  }
 });
 
 test('runs: started and finished by kind and end state, duration, error retries, OpenHands API errors', async () => {
@@ -232,7 +311,14 @@ test('merge refusals count by reason', async () => {
   const config = loadConfig(env({ APPROVAL_GRACE_SECONDS: '0' }));
   const merger = new Merger(config, fakeApi(), quiet);
   // The fake pull request carries ai:approved and ai:blocked: refused because it is blocked.
-  assert.equal(await merger.handle({ repository: { full_name: repo }, pull_request: { number: 34, head_ref: 'ai/issue-26' }, issue: { number: 26 } }), 'blocked');
+  assert.equal(
+    await merger.handle({
+      repository: { full_name: repo },
+      pull_request: { number: 34, head_ref: 'ai/issue-26' },
+      issue: { number: 26 },
+    }),
+    'blocked',
+  );
   assert.equal(sample(metrics.render(), 'forgehands_merge_refusals_total{reason="blocked"}'), 1);
   assert.equal(sample(metrics.render(), 'forgehands_merges_total{repository="owner/hello"}'), undefined);
 });
@@ -240,16 +326,34 @@ test('merge refusals count by reason', async () => {
 test('branch updates and conflicts are counted', async () => {
   const { dispatcher } = await build();
   let conflict = false;
-  dispatcher.merger.call = async () => { throw new Error('no review'); };
+  dispatcher.merger.call = async () => {
+    throw new Error('no review');
+  };
   dispatcher.forgejoCall = async (_event, method, path) => {
-    if (method === 'POST' && path.startsWith('/pulls/34/update')) { if (conflict) throw new Error('POST ' + path + ' -> HTTP 409'); return {}; }
+    if (method === 'POST' && path.startsWith('/pulls/34/update')) {
+      if (conflict) throw new Error('POST ' + path + ' -> HTTP 409');
+      return {};
+    }
     if (path.startsWith('/compare/')) return { total_commits: 1, files: [{ filename: 'a.ts' }] };
     if (path.startsWith('/pulls/34/files')) return [{ filename: 'a.ts' }];
     if (path.startsWith('/commits/')) return { state: 'success', total_count: 1 };
     return {};
   };
-  const push = { type: 'push.default', repository: { full_name: repo, default_branch: 'main' }, after: 'tip00000', sender: { login: 'x' } };
-  const pr = { number: 34, title: 't', state: 'open', merged: false, merge_base: 'old00000', head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' }, labels: [] };
+  const push = {
+    type: 'push.default',
+    repository: { full_name: repo, default_branch: 'main' },
+    after: 'tip00000',
+    sender: { login: 'x' },
+  };
+  const pr = {
+    number: 34,
+    title: 't',
+    state: 'open',
+    merged: false,
+    merge_base: 'old00000',
+    head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+    labels: [],
+  };
   await dispatcher.refreshPull(push, pr, 'tip00000');
   assert.equal(sample(metrics.render(), 'forgehands_branch_updates_total'), 1);
   conflict = true;
@@ -262,16 +366,33 @@ test('branch updates and conflicts are counted', async () => {
 test('a merge counts per repository and a block per reason', async () => {
   const { dispatcher } = await build();
   dispatcher.merger.call = async (_repository, method, path) => {
-    if (method === 'GET' && path === '/pulls/34') return { state: 'open', merged: false, mergeable: true, title: 't', head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' }, labels: [{ name: 'ai:approved' }] };
+    if (method === 'GET' && path === '/pulls/34')
+      return {
+        state: 'open',
+        merged: false,
+        mergeable: true,
+        title: 't',
+        head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+        labels: [{ name: 'ai:approved' }],
+      };
     if (method === 'GET' && path.startsWith('/commits/')) return { state: 'success', total_count: 1 };
     if (method === 'GET' && path.startsWith('/git/commits/')) return { created: '2026-11-15T10:00:00Z' };
-    if (method === 'GET' && path.startsWith('/issues/34/comments')) return [{ created_at: '2026-11-15T11:00:00Z', body: 'Verdict: OK ' + 'x'.repeat(400) }];
+    if (method === 'GET' && path.startsWith('/issues/34/comments'))
+      return [{ created_at: '2026-11-15T11:00:00Z', body: 'Verdict: OK ' + 'x'.repeat(400) }];
     if (method === 'GET' && path.startsWith('/pulls/34/files')) return [{ filename: 'a.ts' }];
     return {};
   };
-  const merged = await dispatcher.merger.handle({ repository: { full_name: repo }, pull_request: { number: 34, head_ref: 'ai/issue-26' }, issue: { number: 26 } });
+  const merged = await dispatcher.merger.handle({
+    repository: { full_name: repo },
+    pull_request: { number: 34, head_ref: 'ai/issue-26' },
+    issue: { number: 26 },
+  });
   assert.equal(merged, 'merged');
   assert.equal(sample(metrics.render(), 'forgehands_merges_total{repository="owner/hello"}'), 1);
-  await dispatcher.markForHuman({ repository: { full_name: repo }, issue: { number: 26 }, pull_request: { number: 34 } }, 'x', 'rounds_used_up');
+  await dispatcher.markForHuman(
+    { repository: { full_name: repo }, issue: { number: 26 }, pull_request: { number: 34 } },
+    'x',
+    'rounds_used_up',
+  );
   assert.equal(sample(metrics.render(), 'forgehands_blocks_total{reason="rounds_used_up"}'), 1);
 });

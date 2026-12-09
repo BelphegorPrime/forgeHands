@@ -41,8 +41,16 @@ export class LedgerSync {
   timer: NodeJS.Timeout | undefined;
   firstTimer: NodeJS.Timeout | undefined;
 
-  constructor(config: DirectConfig, jobs: JobStore, forge: SyncReads, logger: Logger, close: (ticket: string) => Promise<boolean>, now: () => number = Date.now,
-    deleted: (ticket: string) => Promise<boolean> = async () => false, gone: (repository: string, number: number) => Promise<boolean> = async () => true) {
+  constructor(
+    config: DirectConfig,
+    jobs: JobStore,
+    forge: SyncReads,
+    logger: Logger,
+    close: (ticket: string) => Promise<boolean>,
+    now: () => number = Date.now,
+    deleted: (ticket: string) => Promise<boolean> = async () => false,
+    gone: (repository: string, number: number) => Promise<boolean> = async () => true,
+  ) {
     this.config = config;
     this.jobs = jobs;
     this.forge = forge;
@@ -60,9 +68,13 @@ export class LedgerSync {
 
   start(): void {
     if (!this.enabled) return;
-    this.firstTimer = setTimeout(() => { void this.run(); }, FIRST_PASS_MS);
+    this.firstTimer = setTimeout(() => {
+      void this.run();
+    }, FIRST_PASS_MS);
     this.firstTimer.unref?.();
-    this.timer = setInterval(() => { void this.run(); }, this.config.ledgerSyncHours * HOUR_MS);
+    this.timer = setInterval(() => {
+      void this.run();
+    }, this.config.ledgerSyncHours * HOUR_MS);
     this.timer.unref?.();
   }
 
@@ -76,8 +88,13 @@ export class LedgerSync {
     if (!this.enabled) return Promise.resolve(0);
     if (!this.running) {
       this.running = this.pass()
-        .catch((error) => { this.logger.error('ledger sync failed:', errText(error)); return 0; })
-        .finally(() => { this.running = null; });
+        .catch((error) => {
+          this.logger.error('ledger sync failed:', errText(error));
+          return 0;
+        })
+        .finally(() => {
+          this.running = null;
+        });
     }
     return this.running;
   }
@@ -89,13 +106,15 @@ export class LedgerSync {
       const ticket = job.key.split(':')[0];
       tickets.set(ticket, [...(tickets.get(ticket) || []), job]);
     }
-    return [...tickets].filter(([ticket, list]) => {
-      const repository = ticket.split(/[#!]/)[0];
-      if (!this.config.allowedRepos.has(repository) || isDry(this.config, repository)) return false;
-      if (list.every((job) => job.archived_view) || this.jobs.isDeletedInForge(ticket)) return false;
-      // A running ticket is left to its run, which decides when it ends. Waiting and queued jobs are read: a deleted ticket must leave the queue.
-      return !list.some((job) => job.status === 'running');
-    }).sort(([, a], [, b]) => lastSync(a) - lastSync(b));
+    return [...tickets]
+      .filter(([ticket, list]) => {
+        const repository = ticket.split(/[#!]/)[0];
+        if (!this.config.allowedRepos.has(repository) || isDry(this.config, repository)) return false;
+        if (list.every((job) => job.archived_view) || this.jobs.isDeletedInForge(ticket)) return false;
+        // A running ticket is left to its run, which decides when it ends. Waiting and queued jobs are read: a deleted ticket must leave the queue.
+        return !list.some((job) => job.status === 'running');
+      })
+      .sort(([, a], [, b]) => lastSync(a) - lastSync(b));
   }
 
   async pass(): Promise<number> {
@@ -110,7 +129,9 @@ export class LedgerSync {
       const repository = list[0].event?.repository?.full_name || match[1];
       let done: boolean;
       try {
-        const item = pull ? await this.forge.getPull(repository, number) : await this.forge.getIssue(repository, number);
+        const item = pull
+          ? await this.forge.getPull(repository, number)
+          : await this.forge.getIssue(repository, number);
         done = pull ? item.state === 'closed' || item.merged === true : item.state === 'closed';
       } catch (error) {
         // A 404 on the ticket itself: an issue is counted and marked deleted on the second pass that finds it missing; a pull request's queued
@@ -122,7 +143,10 @@ export class LedgerSync {
           continue;
         }
         // Unknown is not closed: the ticket stays as it is, and it goes to the back of the queue.
-        this.logger.error('ledger sync could not read ' + repository + (pull ? ' pull request ' : ' #') + number + ':', errText(error));
+        this.logger.error(
+          'ledger sync could not read ' + repository + (pull ? ' pull request ' : ' #') + number + ':',
+          errText(error),
+        );
         this.jobs.noteChecked(ticket, now);
         changed = true;
         continue;
@@ -137,17 +161,20 @@ export class LedgerSync {
           try {
             await this.forge.getPull(repository, number);
           } catch (error) {
-            if (/HTTP 404\b/.test(errText(error)) && await this.deleted(match[1] + '!pr' + number)) changed = true;
+            if (/HTTP 404\b/.test(errText(error)) && (await this.deleted(match[1] + '!pr' + number))) changed = true;
           }
         }
       }
-      if (done && await this.close(ticket)) {
+      if (done && (await this.close(ticket))) {
         closed += 1;
         metrics.inc('forgehands_ledger_sync_closed_total');
       }
     }
     if (changed) await this.jobs.persist(now);
-    if (closed) this.logger.error('ledger sync: ' + closed + ' ticket(s) closed in the forge are marked closed on the status page');
+    if (closed)
+      this.logger.error(
+        'ledger sync: ' + closed + ' ticket(s) closed in the forge are marked closed on the status page',
+      );
     return closed;
   }
 
@@ -178,8 +205,13 @@ export class LedgerSync {
 
 // The pull requests that waiting or queued jobs of a ticket name (their rounds, reviews and fixes), each once.
 function pullsNamed(list: Job[]): number[] {
-  return [...new Set(list.filter((job) => (job.status === 'waiting' || job.status === 'queued') && job.event?.pull_request?.number)
-    .map((job) => job.event.pull_request!.number as number))];
+  return [
+    ...new Set(
+      list
+        .filter((job) => (job.status === 'waiting' || job.status === 'queued') && job.event?.pull_request?.number)
+        .map((job) => job.event.pull_request!.number as number),
+    ),
+  ];
 }
 
 // When a ticket was last asked about by the sync (0 = never).

@@ -4,14 +4,35 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeEvent } from '../src/webhook/events.ts';
 import { buildStatus } from '../src/server/status.ts';
-import { ctx, repo, event, starts, prEvent, REVIEWER, CI_ROUTES, runPayload, ciEvent, buildCi, buildCiWithHead, issue, pull } from './helpers/direct.ts';
+import {
+  ctx,
+  repo,
+  event,
+  starts,
+  prEvent,
+  REVIEWER,
+  CI_ROUTES,
+  runPayload,
+  ciEvent,
+  buildCi,
+  buildCiWithHead,
+  issue,
+  pull,
+} from './helpers/direct.ts';
 
 // ---- CI outcomes that must not start anything
 test('a cancelled or skipped run is not a failure, a run of another status is not a success', () => {
   for (const status of ['cancelled', 'skipped', 'running', 'waiting']) {
-    assert.equal(normalizeEvent('action_run_failure', runPayload(status), new Set([repo]), [], { ci: CI_ROUTES }), null, status);
+    assert.equal(
+      normalizeEvent('action_run_failure', runPayload(status), new Set([repo]), [], { ci: CI_ROUTES }),
+      null,
+      status,
+    );
   }
-  assert.equal(normalizeEvent('action_run_success', runPayload('failure'), new Set([repo]), [], { ci: CI_ROUTES }), null);
+  assert.equal(
+    normalizeEvent('action_run_success', runPayload('failure'), new Set([repo]), [], { ci: CI_ROUTES }),
+    null,
+  );
   assert.notEqual(ciEvent('failure'), null);
   assert.notEqual(ciEvent('success'), null);
 });
@@ -27,11 +48,20 @@ test('a failed CI run whose commit is pending or green again starts nothing', as
   // the commit recovers while the job is queued: dropped right before it starts
   const green = await buildCi({ state: 'success', total_count: 1 });
   const event = ciEvent('failure');
-  const job = green.jobs.add({ key: 'owner/hello#26:ci:failure:abcdef01', label: 'ci:failure', event, status: 'queued', created: ctx.clock });
+  const job = green.jobs.add({
+    key: 'owner/hello#26:ci:failure:abcdef01',
+    label: 'ci:failure',
+    event,
+    status: 'queued',
+    created: ctx.clock,
+  });
   const before = starts().length;
   await green.dispatcher.startJob(job, ctx.clock);
   assert.equal(starts().length, before);
-  assert.equal(green.jobs.list().some((entry) => entry.id === job.id), false);
+  assert.equal(
+    green.jobs.list().some((entry) => entry.id === job.id),
+    false,
+  );
 });
 
 test('a CI outcome of a commit that is no longer the head of the pull request starts nothing', async () => {
@@ -59,7 +89,10 @@ test('a CI outcome that arrives while an agent works on the issue is kept and ac
 });
 
 test('a kept CI outcome is dropped when its commit is no longer the head or the status is not green, and a later event can come again', async () => {
-  for (const [head, status] of [['ffffffff00000000', { state: 'success', total_count: 1 }], ['abcdef0123456789', { state: 'pending', total_count: 2 }]]) {
+  for (const [head, status] of [
+    ['ffffffff00000000', { state: 'success', total_count: 1 }],
+    ['abcdef0123456789', { state: 'pending', total_count: 2 }],
+  ]) {
     const { dispatcher, jobs } = await buildCiWithHead(head, status);
     await dispatcher.enqueue(event('ai:ready', 26));
     await dispatcher.tick();
@@ -74,7 +107,14 @@ test('a kept CI outcome is dropped when its commit is no longer the head or the 
 test('a kept fix round respects the round limit when it is released', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789');
   dispatcher.config.maxRounds = 1;
-  jobs.add({ key: 'owner/hello#26:ai:changes', label: 'ai:changes', status: 'done', started: ctx.clock, created: ctx.clock - 1, event: prEvent() });
+  jobs.add({
+    key: 'owner/hello#26:ai:changes',
+    label: 'ai:changes',
+    status: 'done',
+    started: ctx.clock,
+    created: ctx.clock - 1,
+    event: prEvent(),
+  });
   await dispatcher.enqueue(event('ai:ready', 26));
   await dispatcher.tick();
   assert.equal((await dispatcher.enqueue(ciEvent('failure'))).status, 'deferred');
@@ -97,7 +137,14 @@ test('a kept CI outcome does not hold the issue for ever', async () => {
 // ---- a worker job that never started and waits on a dependency does not keep a CI outcome back (#499)
 test('a green CI run starts the review when the only other job of the issue waits on a dependency and never started', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
-  const worker = jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
+  const worker = jobs.add({
+    key: 'owner/hello#26:ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', 26),
+    status: 'waiting',
+    waiting_for: [20],
+    created: ctx.clock,
+  });
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'queued');
   await dispatcher.tick();
   assert.equal(starts().length, 1);
@@ -109,14 +156,35 @@ test('a green CI run starts the review when the only other job of the issue wait
 
 test('a file-only wait still keeps the CI outcome back', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
-  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for_files: [27], created: ctx.clock });
+  jobs.add({
+    key: 'owner/hello#26:ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', 26),
+    status: 'waiting',
+    waiting_for_files: [27],
+    created: ctx.clock,
+  });
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'deferred');
 });
 
 test('a CI outcome kept earlier is released when the other job only waits on a dependency', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
-  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'waiting', waiting_for: [20], created: ctx.clock });
-  const kept = jobs.add({ key: 'owner/hello#26:ci:success:abcdef01', label: 'ci:success', event: { ...ciEvent('success'), label: 'ci:success' }, status: 'waiting', waiting_for_run: true, created: ctx.clock });
+  jobs.add({
+    key: 'owner/hello#26:ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', 26),
+    status: 'waiting',
+    waiting_for: [20],
+    created: ctx.clock,
+  });
+  const kept = jobs.add({
+    key: 'owner/hello#26:ci:success:abcdef01',
+    label: 'ci:success',
+    event: { ...ciEvent('success'), label: 'ci:success' },
+    status: 'waiting',
+    waiting_for_run: true,
+    created: ctx.clock,
+  });
   await dispatcher.tick();
   assert.equal(kept.waiting_for_run, undefined);
   assert.equal(starts().at(-1).body.agent_profile_id, REVIEWER);
@@ -124,6 +192,12 @@ test('a CI outcome kept earlier is released when the other job only waits on a d
 
 test('a queued worker job still keeps the CI outcome back', async () => {
   const { dispatcher, jobs } = await buildCiWithHead('abcdef0123456789', { state: 'success', total_count: 1 });
-  jobs.add({ key: 'owner/hello#26:ai:ready', label: 'ai:ready', event: event('ai:ready', 26), status: 'queued', created: ctx.clock });
+  jobs.add({
+    key: 'owner/hello#26:ai:ready',
+    label: 'ai:ready',
+    event: event('ai:ready', 26),
+    status: 'queued',
+    created: ctx.clock,
+  });
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'deferred');
 });

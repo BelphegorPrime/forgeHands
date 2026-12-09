@@ -203,16 +203,27 @@ test('non-object array returns null', () => {
 });
 
 const listLocations = {
-  matchedRuleIds: (r, v) => { r.matchedRuleIds = v; },
-  missingEvidence: (r, v) => { r.missingEvidence = v; },
-  'gates.requiredChecks': (r, v) => { r.gates.requiredChecks = v; },
-  'gates.migrationProofChecks': (r, v) => { r.gates.migrationProofChecks = v; },
+  matchedRuleIds: (r, v) => {
+    r.matchedRuleIds = v;
+  },
+  missingEvidence: (r, v) => {
+    r.missingEvidence = v;
+  },
+  'gates.requiredChecks': (r, v) => {
+    r.gates.requiredChecks = v;
+  },
+  'gates.migrationProofChecks': (r, v) => {
+    r.gates.migrationProofChecks = v;
+  },
 };
 
 for (const [name, set] of Object.entries(listLocations)) {
   test(`${name}: 51 entries returns null`, () => {
     const input = structuredClone(valid);
-    set(input, Array.from({ length: 51 }, (_, i) => 'r' + i));
+    set(
+      input,
+      Array.from({ length: 51 }, (_, i) => 'r' + i),
+    );
     assert.equal(sanitizeRiskRecord(input), null);
   });
   test(`${name}: 50 entries accepted`, () => {
@@ -221,7 +232,10 @@ for (const [name, set] of Object.entries(listLocations)) {
     set(input, list);
     const result = sanitizeRiskRecord(input);
     assert.notEqual(result, null);
-    assert.deepEqual(name.split('.').reduce((o, k) => o[k], result), list);
+    assert.deepEqual(
+      name.split('.').reduce((o, k) => o[k], result),
+      list,
+    );
   });
 }
 
@@ -237,4 +251,3 @@ for (const [name, set] of Object.entries(listLocations)) {
     assert.notEqual(sanitizeRiskRecord(input), null);
   });
 }
-

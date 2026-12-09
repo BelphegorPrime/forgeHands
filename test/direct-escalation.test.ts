@@ -7,15 +7,60 @@ import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { buildStatus } from '../src/server/status.ts';
-import { ctx, WORKER, ESCALATE, quiet, env, fakeApi, build, event, starts, CHANGES, withChanges, prEvent, issue, rateLimitError, escalating, runRounds, FREE, falling } from './helpers/direct.ts';
+import {
+  ctx,
+  WORKER,
+  ESCALATE,
+  quiet,
+  env,
+  fakeApi,
+  build,
+  event,
+  starts,
+  CHANGES,
+  withChanges,
+  prEvent,
+  issue,
+  rateLimitError,
+  escalating,
+  runRounds,
+  FREE,
+  falling,
+} from './helpers/direct.ts';
 
 test('escalate_to has to name another configured route, on a round route', () => {
   assert.equal(loadConfig(env(escalating())).routes.get('ai:changes').escalateTo, 'ai:escalate');
   assert.equal(loadConfig(env(withChanges())).routes.get('ai:changes').escalateTo, null);
   assert.throws(() => loadConfig(env(escalating({}, { escalate_to: 'ai:nope' }))), /escalate_to/);
   assert.throws(() => loadConfig(env(escalating({}, { escalate_to: 'ai:changes' }))), /escalate_to/);
-  assert.equal(loadConfig(env(withChanges({ LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: WORKER, escalate_to: 'ai:escalate' }, 'ai:escalate': { profile: ESCALATE } }) }))).routes.get('ai:ready').escalateTo, 'ai:escalate', 'an issue route may escalate');
-  assert.throws(() => loadConfig(env(withChanges({ LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: WORKER, on: 'main_red', escalate_to: 'ai:escalate' }, 'ai:escalate': { profile: ESCALATE } }) }))), /round/);
+  assert.equal(
+    loadConfig(
+      env(
+        withChanges({
+          LABEL_ROUTES: JSON.stringify({
+            'ai:ready': { profile: WORKER, escalate_to: 'ai:escalate' },
+            'ai:escalate': { profile: ESCALATE },
+          }),
+        }),
+      ),
+    ).routes.get('ai:ready').escalateTo,
+    'ai:escalate',
+    'an issue route may escalate',
+  );
+  assert.throws(
+    () =>
+      loadConfig(
+        env(
+          withChanges({
+            LABEL_ROUTES: JSON.stringify({
+              'ai:ready': { profile: WORKER, on: 'main_red', escalate_to: 'ai:escalate' },
+              'ai:escalate': { profile: ESCALATE },
+            }),
+          }),
+        ),
+      ),
+    /round/,
+  );
   assert.equal(loadConfig(env(escalating())).escalateFromRound, 3);
   assert.equal(loadConfig(env(escalating({ ESCALATE_FROM_ROUND: '2' }))).escalateFromRound, 2);
   assert.throws(() => loadConfig(env(escalating({ ESCALATE_FROM_ROUND: '4' }))), /ESCALATE_FROM_ROUND/);
@@ -23,25 +68,39 @@ test('escalate_to has to name another configured route, on a round route', () =>
 
 test('only the last round starts with the profile and tier of the escalation target', async () => {
   const { jobs, dispatcher } = await runRounds({}, 3);
-  assert.deepEqual(starts().map((c) => c.body.agent_profile_id), [CHANGES, CHANGES, ESCALATE]);
+  assert.deepEqual(
+    starts().map((c) => c.body.agent_profile_id),
+    [CHANGES, CHANGES, ESCALATE],
+  );
   assert.equal(starts()[2].body.max_iterations, 90, 'the limits of the own route stay');
-  assert.deepEqual(jobs.list().map((job) => job.escalated), [undefined, undefined, true]);
+  assert.deepEqual(
+    jobs.list().map((job) => job.escalated),
+    [undefined, undefined, true],
+  );
   assert.equal(dispatcher.rounds(prEvent()), 3, 'it counts as a round');
   assert.equal((await dispatcher.enqueue(prEvent())).status, 'rounds_exceeded');
 });
 
 test('ESCALATE_FROM_ROUND escalates earlier', async () => {
   await runRounds({ ESCALATE_FROM_ROUND: '2' }, 3);
-  assert.deepEqual(starts().map((c) => c.body.agent_profile_id), [CHANGES, ESCALATE, ESCALATE]);
+  assert.deepEqual(
+    starts().map((c) => c.body.agent_profile_id),
+    [CHANGES, ESCALATE, ESCALATE],
+  );
 });
 
 test('without escalate_to nothing changes', async () => {
   await runRounds({}, 3, { escalate_to: undefined });
-  assert.deepEqual(starts().map((c) => c.body.agent_profile_id), [CHANGES, CHANGES, CHANGES]);
+  assert.deepEqual(
+    starts().map((c) => c.body.agent_profile_id),
+    [CHANGES, CHANGES, CHANGES],
+  );
 });
 
 test('the escalated round waits for room in the tier of the target', async () => {
-  const { jobs, dispatcher } = await build(escalating({ MAX_CONCURRENT_PER_TIER: '1', MAX_ROUNDS: '1' }, { escalate_to: 'ai:escalate' }));
+  const { jobs, dispatcher } = await build(
+    escalating({ MAX_CONCURRENT_PER_TIER: '1', MAX_ROUNDS: '1' }, { escalate_to: 'ai:escalate' }),
+  );
   await dispatcher.enqueue(event('ai:escalate', 7)); // an issue worker in the strong tier
   await dispatcher.tick();
   assert.equal(jobs.list()[0].status, 'running');
@@ -139,7 +198,10 @@ test('a quota error of a fallback run holds the fallback tier and the job decide
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
-  const send = async (url, request) => new URL(url).pathname.endsWith('/events/search') ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(600)] }) } : api(url, request);
+  const send = async (url, request) =>
+    new URL(url).pathname.endsWith('/events/search')
+      ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(600)] }) }
+      : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
   dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 1));
@@ -164,7 +226,10 @@ test('the run that hits the quota of its own tier starts again at once on the fa
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
-  const send = async (url, request) => new URL(url).pathname.endsWith('/events/search') ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(18000)] }) } : api(url, request);
+  const send = async (url, request) =>
+    new URL(url).pathname.endsWith('/events/search')
+      ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(18000)] }) }
+      : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
@@ -172,18 +237,31 @@ test('the run that hits the quota of its own tier starts again at once on the fa
   assert.equal(job.fell_back, undefined, 'first run on its own tier');
   ctx.states[job.conversation_id] = 'error';
   await dispatcher.tick();
-  assert.ok(dispatcher.cooldowns.get('cheap') > ctx.clock + 17000000, 'its tier is held for the five hours the gateway gave');
+  assert.ok(
+    dispatcher.cooldowns.get('cheap') > ctx.clock + 17000000,
+    'its tier is held for the five hours the gateway gave',
+  );
   assert.equal(job.status, 'running', 'and the same pass started it again');
   assert.equal(job.fell_back, 'ai:ready-free');
   assert.notEqual(starts().at(-1).body.agent_profile_id, WORKER, 'with the fallback profile');
 });
 
 test('an escalated round whose escalation tier is on hold and has no fallback waits; with a fallback it falls back from the target', async () => {
-  const routes = (target = {}) => ({ MAX_ROUNDS: '1', LABEL_ROUTES: JSON.stringify({
-    'ai:ready': { profile: WORKER, tier: 'free' },
-    'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request', escalate_to: 'ai:escalate' },
-    'ai:escalate': { profile: ESCALATE, tier: 'strong', ...target },
-    'ai:escalate-free': { profile: FREE, tier: 'cheap' } }) });
+  const routes = (target = {}) => ({
+    MAX_ROUNDS: '1',
+    LABEL_ROUTES: JSON.stringify({
+      'ai:ready': { profile: WORKER, tier: 'free' },
+      'ai:changes': {
+        profile: CHANGES,
+        tier: 'free',
+        max_iterations: 90,
+        on: 'pull_request',
+        escalate_to: 'ai:escalate',
+      },
+      'ai:escalate': { profile: ESCALATE, tier: 'strong', ...target },
+      'ai:escalate-free': { profile: FREE, tier: 'cheap' },
+    }),
+  });
   let { jobs, dispatcher } = await build(routes());
   dispatcher.cooldowns.set('strong', ctx.clock + 60000);
   await dispatcher.enqueue(prEvent());

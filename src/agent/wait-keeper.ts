@@ -41,18 +41,24 @@ export class WaitKeeper {
         const other = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))?.[1]);
         if (!other || other >= number || blockers.has(other)) continue;
         const files = await this.host.forge.pullFiles(repository, pr.number, 100);
-        const names = (Array.isArray(files) ? files : []).flatMap((file) => [file.filename, file.previous_filename].filter((name): name is string => !!name));
+        const names = (Array.isArray(files) ? files : []).flatMap((file) =>
+          [file.filename, file.previous_filename].filter((name): name is string => !!name),
+        );
         if (anyOverlap(mine, names)) blockers.add(other);
       }
       for (const other of this.host.jobs.list(true)) {
         const issue = other.event?.issue;
-        if (!issue || other.event.bot || other.event.repository.full_name.toLowerCase() !== repository.toLowerCase()) continue;
+        if (!issue || other.event.bot || other.event.repository.full_name.toLowerCase() !== repository.toLowerCase())
+          continue;
         if (issue.number >= number || blockers.has(issue.number) || !ACTIVE_STATUSES.has(other.status)) continue;
         if (this.host.config.epicLabels.has(other.label) || !anyOverlap(mine, parseDeclaredFiles(issue.body))) continue;
         if ((await this.host.forge.getIssue(repository, issue.number))?.state === 'open') blockers.add(issue.number);
       }
     } catch (error) {
-      this.host.logger.error('could not compare the files of #' + number + ' with the open work, it is not held back:', error.message);
+      this.host.logger.error(
+        'could not compare the files of #' + number + ' with the open work, it is not held back:',
+        error.message,
+      );
       return [];
     }
     // A blocker that already waits for this ticket (explicit dependencies and the waits in force) would make a cycle: it is not waited for.
@@ -79,7 +85,10 @@ export class WaitKeeper {
       const edges = new Set(ledger.get(node) ?? []);
       if (!explicit.has(node)) for (const next of await this.forgeEdges(node)) edges.add(next);
       for (const next of edges) {
-        if (!seen.has(next)) { seen.add(next); queue.push(next); }
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
       }
     }
     return false;
@@ -100,9 +109,14 @@ export class WaitKeeper {
     let open: string[] = [];
     try {
       const dependencies = await this.host.forge.dependencies(at, number);
-      open = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open').map((issue) => node.split('#')[0] + '#' + issue.number);
+      open = (Array.isArray(dependencies) ? dependencies : [])
+        .filter((issue) => issue.state === 'open')
+        .map((issue) => node.split('#')[0] + '#' + issue.number);
     } catch (error) {
-      this.host.logger.error('could not read the dependencies of #' + number + ', its waits are not known for now:', error.message);
+      this.host.logger.error(
+        'could not read the dependencies of #' + number + ', its waits are not known for now:',
+        error.message,
+      );
     }
     this.depCache.set(node, { at: this.host.now(), open });
     return open;
@@ -116,7 +130,9 @@ export class WaitKeeper {
     this.cyclePairs.add(pair);
     metrics.inc('forgehands_wait_cycles_broken_total');
     const number = other.split('#')[1];
-    this.host.logger.error(waiting + ': not waiting for #' + number + ' (same files): #' + number + ' is blocked by this ticket (cycle)');
+    this.host.logger.error(
+      waiting + ': not waiting for #' + number + ' (same files): #' + number + ' is blocked by this ticket (cycle)',
+    );
   }
 
   // The waits in force are read from the ledger (no forge read): a same-files wait that closes a cycle is dropped, the explicit dependencies never. A job
@@ -125,7 +141,14 @@ export class WaitKeeper {
     if (!this.host.config.waitForSameFiles) return false;
     let changed = false;
     for (const job of this.host.jobs.list('waiting')) {
-      if (!job.waiting_for_files?.length || job.waiting_for?.length || job.waiting_for_run || job.event.bot || job.event.pull_request) continue;
+      if (
+        !job.waiting_for_files?.length ||
+        job.waiting_for?.length ||
+        job.waiting_for_run ||
+        job.event.bot ||
+        job.event.pull_request
+      )
+        continue;
       const me = ticketKey(job);
       const repository = job.event.repository.full_name.toLowerCase();
       const kept: number[] = [];
@@ -154,7 +177,10 @@ export class WaitKeeper {
     for (const job of this.host.jobs.list('waiting')) {
       if (!job.waiting_for_files?.length || job.waiting_for?.length) continue;
       const blockers = await this.filesBlockers(job);
-      if (blockers.length) { job.waiting_for_files = blockers; continue; }
+      if (blockers.length) {
+        job.waiting_for_files = blockers;
+        continue;
+      }
       job.status = 'queued';
       delete job.waiting_for_files;
       this.host.logger.error(job.key + ' no longer waits for the files of older tickets');

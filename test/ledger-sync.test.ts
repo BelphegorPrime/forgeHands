@@ -25,35 +25,68 @@ async function setup(tickets, state = {}, extra = {}) {
     FORGE_TOKEN: 'tok',
     FORGE_URL: 'https://forge.example',
     DATA_FILE: join(base, 'deliveries.json'),
-    ...extra
+    ...extra,
   });
   const jobs = new JobStore(join(base, 'jobs.json'));
   for (const [ticket, status = 'done', created = NOW - 86400000] of tickets) {
     const pull = ticket.includes('!');
-    jobs.add({ key: ticket + ':ai:ready', label: 'ai:ready', status, created, finished: created,
-      event: { repository: { full_name: repo }, ...(pull ? { pull_request: { number: Number(ticket.split('!pr')[1]) } } : { issue: { number: Number(ticket.split('#')[1]) } }) } });
+    jobs.add({
+      key: ticket + ':ai:ready',
+      label: 'ai:ready',
+      status,
+      created,
+      finished: created,
+      event: {
+        repository: { full_name: repo },
+        ...(pull
+          ? { pull_request: { number: Number(ticket.split('!pr')[1]) } }
+          : { issue: { number: Number(ticket.split('#')[1]) } }),
+      },
+    });
   }
   const reads = [];
   const forge = {
-    async getIssue(r, number) { reads.push('#' + number); const s = state['#' + number]; if (s instanceof Error) throw s; return s || { state: 'open' }; },
-    async getPull(r, number) { reads.push('!pr' + number); const s = state['!pr' + number]; if (s instanceof Error) throw s; return s || { state: 'open', merged: false }; }
+    async getIssue(r, number) {
+      reads.push('#' + number);
+      const s = state['#' + number];
+      if (s instanceof Error) throw s;
+      return s || { state: 'open' };
+    },
+    async getPull(r, number) {
+      reads.push('!pr' + number);
+      const s = state['!pr' + number];
+      if (s instanceof Error) throw s;
+      return s || { state: 'open', merged: false };
+    },
   };
   const closed = [];
-  const sync = new LedgerSync(config, jobs, forge, quiet, async (ticket) => {
-    closed.push(ticket);
-    jobs.markClosed(ticket);
-    return true;
-  }, () => NOW);
+  const sync = new LedgerSync(
+    config,
+    jobs,
+    forge,
+    quiet,
+    async (ticket) => {
+      closed.push(ticket);
+      jobs.markClosed(ticket);
+      return true;
+    },
+    () => NOW,
+  );
   return { base, config, jobs, sync, reads, closed };
 }
 
 test('the ledger sync marks a closed issue and a merged pull request closed, and leaves an open one', async () => {
-  const t = await setup([[repo + '#1'], [repo + '#2'], [repo + '!pr3']], { '#1': { state: 'closed' }, '!pr3': { state: 'closed', merged: true } });
+  const t = await setup([[repo + '#1'], [repo + '#2'], [repo + '!pr3']], {
+    '#1': { state: 'closed' },
+    '!pr3': { state: 'closed', merged: true },
+  });
   try {
     assert.equal(await t.sync.run(), 2);
     assert.deepEqual(t.closed.sort(), [repo + '!pr3', repo + '#1'].sort());
     assert.equal(t.jobs.list().find((job) => job.key.startsWith(repo + '#2:')).archived_view, undefined);
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('the ledger sync leaves a ticket whose read fails as it is, and counts the read', async () => {
@@ -63,7 +96,9 @@ test('the ledger sync leaves a ticket whose read fails as it is, and counts the 
     assert.deepEqual(t.closed, []);
     assert.equal(t.jobs.list()[0].archived_view, undefined);
     assert.equal(t.jobs.list()[0].synced_at, NOW);
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('the ledger sync reads at most 60 tickets per pass, the ones checked longest ago first', async () => {
@@ -72,7 +107,10 @@ test('the ledger sync reads at most 60 tickets per pass, the ones checked longes
   const t = await setup(tickets);
   try {
     // Tickets 1 to 10 were checked recently; the others never.
-    for (const job of t.jobs.list()) { const n = Number(job.key.split('#')[1].split(':')[0]); if (n <= 10) job.synced_at = NOW - 3600000 * n; }
+    for (const job of t.jobs.list()) {
+      const n = Number(job.key.split('#')[1].split(':')[0]);
+      if (n <= 10) job.synced_at = NOW - 3600000 * n;
+    }
     await t.sync.run();
     assert.equal(t.reads.length, LEDGER_SYNC_BUDGET);
     assert.equal(LEDGER_SYNC_BUDGET, 60);
@@ -86,11 +124,18 @@ test('the ledger sync reads at most 60 tickets per pass, the ones checked longes
     assert.equal(t.reads.length, LEDGER_SYNC_BUDGET);
     assert.equal(t.reads[0], '#10');
     assert.ok(t.reads.includes('#1'));
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('the ledger sync skips running tickets, other repositories and dry runs, and reads waiting and queued ones; LEDGER_SYNC_HOURS=0 is off', async () => {
-  const t = await setup([[repo + '#1', 'running'], [repo + '#2', 'queued'], [repo + '#4', 'waiting'], ['other/repo#3']]);
+  const t = await setup([
+    [repo + '#1', 'running'],
+    [repo + '#2', 'queued'],
+    [repo + '#4', 'waiting'],
+    ['other/repo#3'],
+  ]);
   try {
     await t.sync.run();
     assert.deepEqual(t.reads.sort(), ['#2', '#4']);
@@ -99,23 +144,35 @@ test('the ledger sync skips running tickets, other repositories and dry runs, an
       assert.equal(off.sync.enabled, false);
       assert.equal(await off.sync.run(), 0);
       assert.deepEqual(off.reads, []);
-    } finally { await rm(off.base, { recursive: true, force: true }); }
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+    } finally {
+      await rm(off.base, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('the ledger sync never throws: a failing forge ends the pass and is logged', async () => {
   const t = await setup([[repo + '#1']]);
   try {
-    t.sync.forge.getIssue = async () => { throw new Error('boom'); };
+    t.sync.forge.getIssue = async () => {
+      throw new Error('boom');
+    };
     const logs = [];
     t.sync.logger = { error: (...args) => logs.push(args.join(' ')) };
     assert.equal(await t.sync.run(), 0);
     assert.ok(logs.some((line) => line.includes('boom')));
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 const notFound = () => new Error('GET /api/v1/repos/owner/hello/issues/1 -> HTTP 404');
-const captured = (t) => { const lines = []; t.sync.logger = { error: (...args) => lines.push(args.join(' ')) }; return lines; };
+const captured = (t) => {
+  const lines = [];
+  t.sync.logger = { error: (...args) => lines.push(args.join(' ')) };
+  return lines;
+};
 
 test('an issue the forge answers 404 for on two passes is marked deleted once: one log line, out of the open list, and not read again', async () => {
   const state = { '#1': notFound() };
@@ -134,7 +191,9 @@ test('an issue the forge answers 404 for on two passes is marked deleted once: o
     await t.sync.run();
     assert.equal(t.reads.length, reads, 'a deleted ticket is not read again');
     assert.equal(lines.length, 1, 'still one line');
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('a 404 once, then a read that finds the issue, is not a deletion; the count starts again', async () => {
@@ -150,7 +209,9 @@ test('a 404 once, then a read that finds the issue, is not a deletion; the count
     await t.sync.run();
     assert.equal(t.jobs.isDeletedInForge(repo + '#1'), false);
     assert.deepEqual(lines, []);
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('a 500 is unknown: the ticket is not counted, not marked deleted, and its jobs stay as they are', async () => {
@@ -162,7 +223,9 @@ test('a 500 is unknown: the ticket is not counted, not marked deleted, and its j
     assert.equal(t.jobs.goneChecks.size, 0);
     assert.equal(t.jobs.list()[0].status, 'waiting');
     assert.ok(lines.every((line) => !line.includes('deleted in the forge')));
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('the 404 is confirmed by ticketGone: a look that finds the issue does not count, and a failed look changes nothing', async () => {
@@ -174,13 +237,17 @@ test('the 404 is confirmed by ticketGone: a look that finds the issue does not c
     await t.sync.run();
     await t.sync.run();
     assert.equal(t.jobs.isDeletedInForge(repo + '#1'), false, 'ticketGone found the issue: not gone');
-    answer = async () => { throw new Error('GET /issues/1 -> HTTP 503'); };
+    answer = async () => {
+      throw new Error('GET /issues/1 -> HTTP 503');
+    };
     await t.sync.run();
     await t.sync.run();
     assert.equal(t.jobs.isDeletedInForge(repo + '#1'), false, 'a failed look is unknown');
     assert.ok(lines.some((line) => line.includes('could not read')));
     assert.ok(lines.every((line) => !line.includes('deleted in the forge')));
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('a deleted issue is remembered in the ledger file: a restart finds it deleted and does not read it', async () => {
@@ -193,19 +260,26 @@ test('a deleted issue is remembered in the ledger file: a restart finds it delet
     assert.equal(again.isDeletedInForge(repo + '#1'), true);
     assert.equal(again.list()[0].archived_view, true);
     assert.equal(again.goneChecks.size, 0);
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });
 
 test('a pull request answering 404 is not marked deleted in the forge (its queued jobs go at once, through the deleted callback)', async () => {
   const t = await setup([[repo + '!pr3', 'queued']], { '!pr3': notFound() });
   const lines = captured(t);
   const dropped = [];
-  t.sync.deleted = async (ticket) => { dropped.push(ticket); return false; };
+  t.sync.deleted = async (ticket) => {
+    dropped.push(ticket);
+    return false;
+  };
   try {
     await t.sync.run();
     await t.sync.run();
     assert.deepEqual(dropped, [repo + '!pr3', repo + '!pr3']);
     assert.equal(t.jobs.isDeletedInForge(repo + '!pr3'), false);
     assert.ok(lines.every((line) => !line.includes('deleted in the forge')));
-  } finally { await rm(t.base, { recursive: true, force: true }); }
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
 });

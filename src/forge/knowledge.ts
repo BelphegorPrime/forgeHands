@@ -1,11 +1,18 @@
 export const KNOWLEDGE_MAX_BYTES_LIMIT = 1048576;
 
 export function isKnowledgeRequest(path: string, commit: string, maxBytes: number): boolean {
-  return typeof commit === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)
-    && Number.isInteger(maxBytes) && maxBytes >= 1 && maxBytes <= KNOWLEDGE_MAX_BYTES_LIMIT
-    && typeof path === 'string' && path.length <= 512 && !/[\\%\u0000-\u001f\u007f-\u009f]/.test(path)
-    && path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
-    && /\.(?:md|markdown)$/.test(path.toLowerCase());
+  return (
+    typeof commit === 'string' &&
+    /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) &&
+    Number.isInteger(maxBytes) &&
+    maxBytes >= 1 &&
+    maxBytes <= KNOWLEDGE_MAX_BYTES_LIMIT &&
+    typeof path === 'string' &&
+    path.length <= 512 &&
+    !/[\\%\u0000-\u001f\u007f-\u009f]/.test(path) &&
+    path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..') &&
+    /\.(?:md|markdown)$/.test(path.toLowerCase())
+  );
 }
 
 export function knowledgeResponseCap(maxBytes: number): number {
@@ -54,7 +61,8 @@ export function decodeBase64(text: string): Uint8Array | null {
 }
 
 export function decodeKnowledgeText(bytes: Uint8Array, maxBytes: number): string | null {
-  if (bytes.length > maxBytes || bytes.some((byte) => byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)) return null;
+  if (bytes.length > maxBytes || bytes.some((byte) => byte < 32 && byte !== 9 && byte !== 10 && byte !== 13))
+    return null;
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {

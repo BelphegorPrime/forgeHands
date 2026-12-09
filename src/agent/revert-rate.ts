@@ -16,25 +16,42 @@ export interface RevertRate {
 }
 
 // The revert rate of one repository over the merges of a window that ends now.
-export function revertRate(merges: MergeRecord[], repository: string, now: number, windowMs = REVERT_RATE_WINDOW_MS): RevertRate {
+export function revertRate(
+  merges: MergeRecord[],
+  repository: string,
+  now: number,
+  windowMs = REVERT_RATE_WINDOW_MS,
+): RevertRate {
   const name = repository.toLowerCase();
   const since = now - windowMs;
-  const counted = merges.filter((entry) => entry.repository === name && entry.merged_at >= since && !REVERT_BRANCH.test(String(entry.branch || '')));
+  const counted = merges.filter(
+    (entry) => entry.repository === name && entry.merged_at >= since && !REVERT_BRANCH.test(String(entry.branch || '')),
+  );
   const reverted = counted.filter((entry) => entry.reverted_by !== undefined).length;
   return {
     merges: counted.length,
     reverted,
     needed_human: counted.filter((entry) => entry.needed_human === true).length,
-    ratio: counted.length ? reverted / counted.length : null
+    ratio: counted.length ? reverted / counted.length : null,
   };
 }
 
 // The merge of pull request `number` is undone by the merged revert pull request `revert`. Returns the merge when it was marked now; a merge
 // that already has a revert keeps its first one, so a revert of the revert (or a second revert) does not count the merge twice.
-export function markReverted(merges: MergeRecord[], repository: string, number: number, revert: number): MergeRecord | undefined {
+export function markReverted(
+  merges: MergeRecord[],
+  repository: string,
+  number: number,
+  revert: number,
+): MergeRecord | undefined {
   const name = repository.toLowerCase();
-  const merge = merges.find((entry) => entry.repository === name && entry.number === number && entry.reverted_by === undefined
-    && !REVERT_BRANCH.test(String(entry.branch || '')));
+  const merge = merges.find(
+    (entry) =>
+      entry.repository === name &&
+      entry.number === number &&
+      entry.reverted_by === undefined &&
+      !REVERT_BRANCH.test(String(entry.branch || '')),
+  );
   if (!merge) return undefined;
   merge.reverted_by = revert;
   return merge;

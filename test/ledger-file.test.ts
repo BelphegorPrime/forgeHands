@@ -15,31 +15,124 @@ const OLD = NOW - 31 * DAY;
 const repo = 'owner/hello';
 let dir;
 
-const event = (number) => ({ type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo }, issue: { number, title: 'T', body: '', labels: [] }, sender: { login: 'marcel' } });
-const job = (id, number, over = {}) => ({ id, key: repo + '#' + number + ':ai:ready', label: 'ai:ready', event: event(number), status: 'done', created: NOW - DAY, finished: NOW - DAY, attempts: 0, ...over });
-const attempt = (over = {}) => ({ schemaVersion: 1, jobKey: repo + '#1:ai:ready', conversationId: 'c1', repository: repo, issue: 1, pullRequest: null, route: 'ai:ready', profile: 'smart', tier: 'smart', workflowKind: 'issue', workflowStage: 'work', round: 0, retry: 0, queuedAt: null, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000, terminalReason: null, infrastructureKind: null, requestedModel: null, actualModel: null, actualProvider: null, tokens: null, costAmount: null, costCurrency: null, reviewVerdict: null, ...over });
+const event = (number) => ({
+  type: 'issues.labeled',
+  label: 'ai:ready',
+  repository: { full_name: repo },
+  issue: { number, title: 'T', body: '', labels: [] },
+  sender: { login: 'marcel' },
+});
+const job = (id, number, over = {}) => ({
+  id,
+  key: repo + '#' + number + ':ai:ready',
+  label: 'ai:ready',
+  event: event(number),
+  status: 'done',
+  created: NOW - DAY,
+  finished: NOW - DAY,
+  attempts: 0,
+  ...over,
+});
+const attempt = (over = {}) => ({
+  schemaVersion: 1,
+  jobKey: repo + '#1:ai:ready',
+  conversationId: 'c1',
+  repository: repo,
+  issue: 1,
+  pullRequest: null,
+  route: 'ai:ready',
+  profile: 'smart',
+  tier: 'smart',
+  workflowKind: 'issue',
+  workflowStage: 'work',
+  round: 0,
+  retry: 0,
+  queuedAt: null,
+  startedAt: NOW - DAY,
+  finishedAt: NOW - DAY + 1000,
+  terminalReason: null,
+  infrastructureKind: null,
+  requestedModel: null,
+  actualModel: null,
+  actualProvider: null,
+  tokens: null,
+  costAmount: null,
+  costCurrency: null,
+  reviewVerdict: null,
+  ...over,
+});
 
 // A version 2 ledger with every collection filled: one entry to keep, one too old (where age counts) and one that is not valid.
 function fullLedger() {
   return {
     version: 2,
-    jobs: [job('a', 1), job('old', 2, { created: OLD, finished: OLD }), job('active-old', 3, { status: 'waiting', created: OLD, finished: undefined }), { key: 'no id' }],
-    operator_tickets: { [repo + '#9']: { repository: repo, issue: 9, title: 'Need a token', at: NOW }, bad: { issue: 'x' } },
-    labels: { [repo + '#1']: { labels: ['ai:ready'], seen: NOW }, [repo + '#2']: { labels: [], seen: OLD }, bad: { labels: 'x' } },
+    jobs: [
+      job('a', 1),
+      job('old', 2, { created: OLD, finished: OLD }),
+      job('active-old', 3, { status: 'waiting', created: OLD, finished: undefined }),
+      { key: 'no id' },
+    ],
+    operator_tickets: {
+      [repo + '#9']: { repository: repo, issue: 9, title: 'Need a token', at: NOW },
+      bad: { issue: 'x' },
+    },
+    labels: {
+      [repo + '#1']: { labels: ['ai:ready'], seen: NOW },
+      [repo + '#2']: { labels: [], seen: OLD },
+      bad: { labels: 'x' },
+    },
     deleted_in_forge: { [repo + '#1']: NOW, [repo + '#77']: NOW, bad: 'x' },
     gone_checks: { [repo + '#3']: 1, [repo + '#78']: 1, bad: null },
-    meta: { digest_sent: '2023-11-14', e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null }, unknown: 1 },
+    meta: {
+      digest_sent: '2023-11-14',
+      e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null },
+      unknown: 1,
+    },
     dedupe: { 'comment:a': NOW, 'comment:old': OLD, bad: 'x' },
-    holds: { [repo + '#pr4']: { repository: repo, number: 4, sha: 'abc', since: NOW, merge_after: null }, bad: { sha: 1 } },
-    stuck: { [repo + '#pr5']: { repository: repo, issue: 5, number: 5, sha: 'def', why: 'rounds', blocked: true }, bad: { sha: 'x' } },
-    epic_gaps: { [repo + '#6']: { repository: repo, issue: 6, sha: null, at: NOW, replans: 0, human: false }, bad: { issue: 6 } },
-    epic_sweeps: { [repo + '#7']: { repository: repo, issue: 7, deps: 2, open: [8], last_closed: NOW, checked_at: NOW }, bad: { issue: 7, last_closed: NOW } },
-    stalled: { [repo + '#8']: { repository: repo, issue: 8, run: 'a', restarts: 1, human: false, at: NOW }, bad: { issue: 8 } },
-    merges: [{ repository: repo, number: 4, branch: 'ai/issue-4', sha: 'abc', merged_at: NOW, two_keys: false }, { repository: repo, number: 5, branch: 'b', sha: null, merged_at: OLD, two_keys: false }, { number: 1 }],
-    reverts: [{ repository: repo, number: 4, issue: 4, sha: 'abc', at: NOW }, { repository: repo, number: 5, issue: 5, sha: 'x', at: OLD }, null],
-    reruns: [{ repository: repo, number: 4, sha: 'abc', run_id: 1, at: NOW, state: 'green', event: event(4) }, { repository: repo, number: 5, sha: 'x', run_id: 2, at: OLD, state: 'red', event: event(5) }, {}],
-    findings: [{ repository: repo, reason: 'tests', number: 4, sha: 'abc', at: NOW }, { repository: repo, reason: 'old', number: 5, sha: 'x', at: OLD }, { reason: 1 }],
-    filed_findings: { [repo + '|tests']: { repository: repo, reason: 'tests', issue: 40, filed_at: NOW }, bad: { issue: 'x' } }
+    holds: {
+      [repo + '#pr4']: { repository: repo, number: 4, sha: 'abc', since: NOW, merge_after: null },
+      bad: { sha: 1 },
+    },
+    stuck: {
+      [repo + '#pr5']: { repository: repo, issue: 5, number: 5, sha: 'def', why: 'rounds', blocked: true },
+      bad: { sha: 'x' },
+    },
+    epic_gaps: {
+      [repo + '#6']: { repository: repo, issue: 6, sha: null, at: NOW, replans: 0, human: false },
+      bad: { issue: 6 },
+    },
+    epic_sweeps: {
+      [repo + '#7']: { repository: repo, issue: 7, deps: 2, open: [8], last_closed: NOW, checked_at: NOW },
+      bad: { issue: 7, last_closed: NOW },
+    },
+    stalled: {
+      [repo + '#8']: { repository: repo, issue: 8, run: 'a', restarts: 1, human: false, at: NOW },
+      bad: { issue: 8 },
+    },
+    merges: [
+      { repository: repo, number: 4, branch: 'ai/issue-4', sha: 'abc', merged_at: NOW, two_keys: false },
+      { repository: repo, number: 5, branch: 'b', sha: null, merged_at: OLD, two_keys: false },
+      { number: 1 },
+    ],
+    reverts: [
+      { repository: repo, number: 4, issue: 4, sha: 'abc', at: NOW },
+      { repository: repo, number: 5, issue: 5, sha: 'x', at: OLD },
+      null,
+    ],
+    reruns: [
+      { repository: repo, number: 4, sha: 'abc', run_id: 1, at: NOW, state: 'green', event: event(4) },
+      { repository: repo, number: 5, sha: 'x', run_id: 2, at: OLD, state: 'red', event: event(5) },
+      {},
+    ],
+    findings: [
+      { repository: repo, reason: 'tests', number: 4, sha: 'abc', at: NOW },
+      { repository: repo, reason: 'old', number: 5, sha: 'x', at: OLD },
+      { reason: 1 },
+    ],
+    filed_findings: {
+      [repo + '|tests']: { repository: repo, reason: 'tests', issue: 40, filed_at: NOW },
+      bad: { issue: 'x' },
+    },
   };
 }
 
@@ -65,16 +158,23 @@ test('a version 2 ledger without meta.control stays without control', async () =
 
 test('control keeps valid records and drops invalid siblings', async () => {
   const file = join(dir, 'jobs.json');
-  const good = { scope: 'global', action: 'drain', since: '2023-11-14T22:13:20.000Z', actor: 'CONTROL_TOKEN', reason: 'maintenance' };
+  const good = {
+    scope: 'global',
+    action: 'drain',
+    since: '2023-11-14T22:13:20.000Z',
+    actor: 'CONTROL_TOKEN',
+    reason: 'maintenance',
+  };
   const repository = { ...good, scope: 'repository:owner/hello', action: 'pause' };
   const ledger = fullLedger();
   ledger.meta.control = {
-    global: good, 'repository:owner/hello': repository,
+    global: good,
+    'repository:owner/hello': repository,
     'repository:Owner/hello': { ...good, scope: 'repository:Owner/hello' },
     'route:bad-scope': { ...good, scope: 'route:other' },
     'route:bad-action': { ...good, scope: 'route:bad-action', action: 'stop' },
     'route:bad-since': { ...good, scope: 'route:bad-since', since: 'not-a-date' },
-    'route:bad-actor': { ...good, scope: 'route:bad-actor', actor: 2 }
+    'route:bad-actor': { ...good, scope: 'route:bad-actor', actor: 2 },
   };
   await writeFile(file, JSON.stringify(ledger));
   const store = new JobStore(file, { error() {} });
@@ -88,29 +188,77 @@ test('control keeps valid records and drops invalid siblings', async () => {
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
   assert.equal(saved.version, 3);
-  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old'], 'an old ended job goes, an old waiting one stays, one without id is dropped');
+  assert.deepEqual(
+    saved.jobs.map((entry) => entry.id),
+    ['a', 'active-old'],
+    'an old ended job goes, an old waiting one stays, one without id is dropped',
+  );
   assert.deepEqual(Object.keys(saved.operator_tickets), [repo + '#9']);
   assert.deepEqual(Object.keys(saved.labels), [repo + '#1'], 'labels seen more than 30 days ago go');
-  assert.deepEqual(Object.keys(saved.deleted_in_forge), [repo + '#1'], 'kept only while a job of the ticket is in the ledger');
+  assert.deepEqual(
+    Object.keys(saved.deleted_in_forge),
+    [repo + '#1'],
+    'kept only while a job of the ticket is in the ledger',
+  );
   assert.deepEqual(Object.keys(saved.gone_checks), [repo + '#3']);
-  assert.deepEqual(saved.meta, { digest_sent: '2023-11-14', e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null } }, 'unknown meta goes');
+  assert.deepEqual(
+    saved.meta,
+    {
+      digest_sent: '2023-11-14',
+      e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null },
+    },
+    'unknown meta goes',
+  );
   assert.deepEqual(Object.keys(saved.dedupe), ['comment:a']);
   assert.deepEqual(Object.keys(saved.holds), [repo + '#pr4'], 'holds are never pruned by age, only invalid ones go');
   assert.deepEqual(Object.keys(saved.stuck), [repo + '#pr5']);
   assert.deepEqual(Object.keys(saved.epic_gaps), [repo + '#6']);
   assert.deepEqual(Object.keys(saved.epic_sweeps), [repo + '#7']);
   assert.deepEqual(Object.keys(saved.stalled), [repo + '#8']);
-  assert.deepEqual(saved.merges.map((entry) => entry.number), [4]);
-  assert.deepEqual(saved.reverts.map((entry) => entry.number), [4]);
-  assert.deepEqual(saved.reruns.map((entry) => entry.number), [4]);
-  assert.deepEqual(saved.findings.map((entry) => entry.reason), ['tests']);
+  assert.deepEqual(
+    saved.merges.map((entry) => entry.number),
+    [4],
+  );
+  assert.deepEqual(
+    saved.reverts.map((entry) => entry.number),
+    [4],
+  );
+  assert.deepEqual(
+    saved.reruns.map((entry) => entry.number),
+    [4],
+  );
+  assert.deepEqual(
+    saved.findings.map((entry) => entry.reason),
+    ['tests'],
+  );
   assert.deepEqual(Object.keys(saved.filed_findings), [repo + '|tests']);
 });
 
 test('the ledger file keeps its keys in a fixed order', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.deepEqual(Object.keys(saved), ['version', 'jobs', 'operator_tickets', 'labels', 'priority_setters_proven', 'deleted_in_forge', 'gone_checks', 'meta', 'dedupe', 'holds', 'stuck',
-    'epic_gaps', 'epic_sweeps', 'stalled', 'merges', 'reverts', 'reruns', 'findings', 'filed_findings', 'infra_retries', 'attempts']);
+  assert.deepEqual(Object.keys(saved), [
+    'version',
+    'jobs',
+    'operator_tickets',
+    'labels',
+    'priority_setters_proven',
+    'deleted_in_forge',
+    'gone_checks',
+    'meta',
+    'dedupe',
+    'holds',
+    'stuck',
+    'epic_gaps',
+    'epic_sweeps',
+    'stalled',
+    'merges',
+    'reverts',
+    'reruns',
+    'findings',
+    'filed_findings',
+    'infra_retries',
+    'attempts',
+  ]);
 });
 
 test('a missing ledger file is an empty ledger, and a file without a job list is refused', async () => {
@@ -124,7 +272,10 @@ test('a missing ledger file is an empty ledger, and a file without a job list is
 test('a ledger file without a version is read as version 2, as before versions were checked', async () => {
   const { version, ...rest } = fullLedger();
   const { saved } = await roundTrip(rest);
-  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old']);
+  assert.deepEqual(
+    saved.jobs.map((entry) => entry.id),
+    ['a', 'active-old'],
+  );
   assert.equal(saved.version, 3);
 });
 
@@ -132,7 +283,10 @@ test('a ledger written by a newer ForgeHands stops the start with a clear messag
   const file = join(dir, 'jobs.json');
   const text = JSON.stringify({ ...fullLedger(), version: 4 });
   await writeFile(file, text);
-  await assert.rejects(new JobStore(file).load(), /written by a newer ForgeHands \(version 4, this one reads up to 3\)/);
+  await assert.rejects(
+    new JobStore(file).load(),
+    /written by a newer ForgeHands \(version 4, this one reads up to 3\)/,
+  );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
   await assert.rejects(new JobStore(file).load(), /Invalid job store: version "two"/);
@@ -144,23 +298,38 @@ test('every invalid entry dropped on load is logged with its collection and key'
   const lines = [];
   await new JobStore(file, { error: (...args) => lines.push(args.join(' ')) }).load();
   assert.deepEqual(lines.sort(), [
-    'ledger: dropped an invalid entry of dedupe (bad)', 'ledger: dropped an invalid entry of deleted_in_forge (bad)', 'ledger: dropped an invalid entry of epic_gaps (bad)',
-    'ledger: dropped an invalid entry of epic_sweeps (bad)', 'ledger: dropped an invalid entry of filed_findings (bad)', 'ledger: dropped an invalid entry of findings (2)',
-    'ledger: dropped an invalid entry of gone_checks (bad)', 'ledger: dropped an invalid entry of holds (bad)', 'ledger: dropped an invalid entry of jobs (3)',
-    'ledger: dropped an invalid entry of labels (bad)', 'ledger: dropped an invalid entry of merges (2)', 'ledger: dropped an invalid entry of operator_tickets (bad)',
-    'ledger: dropped an invalid entry of reruns (2)', 'ledger: dropped an invalid entry of reverts (2)', 'ledger: dropped an invalid entry of stalled (bad)',
-    'ledger: dropped an invalid entry of stuck (bad)'
+    'ledger: dropped an invalid entry of dedupe (bad)',
+    'ledger: dropped an invalid entry of deleted_in_forge (bad)',
+    'ledger: dropped an invalid entry of epic_gaps (bad)',
+    'ledger: dropped an invalid entry of epic_sweeps (bad)',
+    'ledger: dropped an invalid entry of filed_findings (bad)',
+    'ledger: dropped an invalid entry of findings (2)',
+    'ledger: dropped an invalid entry of gone_checks (bad)',
+    'ledger: dropped an invalid entry of holds (bad)',
+    'ledger: dropped an invalid entry of jobs (3)',
+    'ledger: dropped an invalid entry of labels (bad)',
+    'ledger: dropped an invalid entry of merges (2)',
+    'ledger: dropped an invalid entry of operator_tickets (bad)',
+    'ledger: dropped an invalid entry of reruns (2)',
+    'ledger: dropped an invalid entry of reverts (2)',
+    'ledger: dropped an invalid entry of stalled (bad)',
+    'ledger: dropped an invalid entry of stuck (bad)',
   ]);
 });
-
 
 test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
     const { saved } = await roundTrip(content);
     assert.equal(saved.version, 3);
     assert.deepEqual(saved.attempts, []);
-    assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a', 'active-old']);
-    assert.deepEqual(saved.merges.map((entry) => entry.number), [4]);
+    assert.deepEqual(
+      saved.jobs.map((entry) => entry.id),
+      ['a', 'active-old'],
+    );
+    assert.deepEqual(
+      saved.merges.map((entry) => entry.number),
+      [4],
+    );
   }
 });
 
@@ -168,7 +337,10 @@ test('two attempts for one job key with different conversations reload unchanged
   const first = attempt();
   const second = attempt({ conversationId: 'c2', startedAt: NOW - 2 * DAY, finishedAt: null });
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ ...fullLedger(), version: 3, attempts: [first, second, attempt({ round: 5 })] }));
+  await writeFile(
+    file,
+    JSON.stringify({ ...fullLedger(), version: 3, attempts: [first, second, attempt({ round: 5 })] }),
+  );
   const initial = new JobStore(file, { error() {} });
   await initial.load();
   await initial.persist(NOW);
@@ -188,7 +360,19 @@ test('a stored attempt with extra fields is saved without them', async () => {
 
 test('invalid attempts are dropped on load and logged', async () => {
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ ...fullLedger(), version: 3, attempts: [attempt(), 'text', attempt({ model: 1, requestedModel: 'm'.repeat(129) }), attempt({ conversationId: 'c9', schemaVersion: 2 })] }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...fullLedger(),
+      version: 3,
+      attempts: [
+        attempt(),
+        'text',
+        attempt({ model: 1, requestedModel: 'm'.repeat(129) }),
+        attempt({ conversationId: 'c9', schemaVersion: 2 }),
+      ],
+    }),
+  );
   const lines = [];
   const store = new JobStore(file, { error: (...args) => lines.push(args.join(' ')) });
   await store.load();
@@ -208,11 +392,14 @@ test('attempt age pruning uses finish time for terminal attempts and start time 
     attempt({ conversationId: 'old-terminal', startedAt: NOW - 32 * DAY, finishedAt: NOW - 31 * DAY }),
     attempt({ conversationId: 'old-running', startedAt: NOW - 31 * DAY, finishedAt: null }),
     attempt({ conversationId: 'kept-terminal', startedAt: NOW - 40 * DAY, finishedAt: NOW - 29 * DAY }),
-    attempt({ conversationId: 'kept-running', startedAt: NOW - 29 * DAY, finishedAt: null })
+    attempt({ conversationId: 'kept-running', startedAt: NOW - 29 * DAY, finishedAt: null }),
   ];
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(store.attempts.map(row => row.conversationId), ['kept-terminal', 'kept-running']);
+  assert.deepEqual(
+    store.attempts.map((row) => row.conversationId),
+    ['kept-terminal', 'kept-running'],
+  );
   assert.deepEqual(saved.attempts, store.attempts);
 });
 
@@ -220,7 +407,9 @@ test('attempt count pruning keeps the newest 10,000 attempts in order', async ()
   const file = join(dir, 'jobs.json');
   const store = new JobStore(file, { error() {} });
   await store.load();
-  const records = Array.from({ length: 10_005 }, (_, i) => attempt({ conversationId: 'c' + i, startedAt: NOW - DAY + i, finishedAt: NOW - DAY + i + 1 }));
+  const records = Array.from({ length: 10_005 }, (_, i) =>
+    attempt({ conversationId: 'c' + i, startedAt: NOW - DAY + i, finishedAt: NOW - DAY + i + 1 }),
+  );
   store.attempts = records.slice();
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
@@ -250,12 +439,15 @@ test('attempt age retention applies on load of a raw v3 file', async () => {
     attempt({ conversationId: 'boundary-finished', startedAt: NOW - 40 * DAY, finishedAt: NOW - 30 * DAY }),
     attempt({ conversationId: 'boundary-unfinished', startedAt: NOW - 30 * DAY, finishedAt: null }),
     attempt({ jobKey: 'k', conversationId: 'dup', startedAt: NOW - 40 * DAY, finishedAt: NOW - 31 * DAY }),
-    attempt({ jobKey: 'k', conversationId: 'dup', startedAt: NOW - DAY, finishedAt: null })
+    attempt({ jobKey: 'k', conversationId: 'dup', startedAt: NOW - DAY, finishedAt: null }),
   ];
   await writeFile(file, JSON.stringify({ version: 3, jobs: [], attempts }));
   const store = new JobStore(file, { error() {} });
   await store.load();
-  assert.deepEqual(store.attempts.map(r => r.conversationId), ['recent-finish-old-start', 'recent-unfinished', 'boundary-finished', 'boundary-unfinished']);
+  assert.deepEqual(
+    store.attempts.map((r) => r.conversationId),
+    ['recent-finish-old-start', 'recent-unfinished', 'boundary-finished', 'boundary-unfinished'],
+  );
 });
 test('recordAttempt keeps each conversation and refuses duplicate or invalid starts', async () => {
   const file = join(dir, 'jobs.json');
@@ -288,7 +480,11 @@ test('updateAttempt applies only valid allowed fields to the exact attempt and p
   update({ requestedModel: 'm'.repeat(129), finishedAt: NOW });
   assert.deepEqual(store.listAttempts(NOW), [first, retry, otherJob]);
 
-  const usage = { tokens: { prompt: 10, completion: 20, cache_read: 0, cache_write: 0, reasoning: 0 }, costAmount: 0, costCurrency: 'USD' };
+  const usage = {
+    tokens: { prompt: 10, completion: 20, cache_read: 0, cache_write: 0, reasoning: 0 },
+    costAmount: 0,
+    costCurrency: 'USD',
+  };
   const reported = { ...usage, requestedModel: 'requested', actualProvider: 'provider' };
   update({ ...reported, schemaVersion: 42, jobKey: 'new-job', conversationId: 'new-id', startedAt: 0, retry: 9 });
   update({ tokens: null, costAmount: null, costCurrency: undefined, requestedModel: null, actualProvider: null });
@@ -296,10 +492,26 @@ test('updateAttempt applies only valid allowed fields to the exact attempt and p
 
   const terminal = { finishedAt: NOW - 1000, terminalReason: 'failed', infrastructureKind: 'provider' };
   update(terminal);
-  update({ finishedAt: NOW, terminalReason: 'done', infrastructureKind: 'clone', tokens: { ...usage.tokens, prompt: 50 }, costAmount: 2, costCurrency: 'EUR' });
+  update({
+    finishedAt: NOW,
+    terminalReason: 'done',
+    infrastructureKind: 'clone',
+    tokens: { ...usage.tokens, prompt: 50 },
+    costAmount: 2,
+    costCurrency: 'EUR',
+  });
   update({ terminalReason: 'done', costAmount: 3, actualModel: 'actual', reviewVerdict: 'approved' });
-  update({ requestedModel: 'different', actualModel: null, actualProvider: undefined, reviewVerdict: 'changes_requested' });
-  const expected = [{ ...first, ...reported, ...terminal, actualModel: 'actual', reviewVerdict: 'approved' }, retry, otherJob];
+  update({
+    requestedModel: 'different',
+    actualModel: null,
+    actualProvider: undefined,
+    reviewVerdict: 'changes_requested',
+  });
+  const expected = [
+    { ...first, ...reported, ...terminal, actualModel: 'actual', reviewVerdict: 'approved' },
+    retry,
+    otherJob,
+  ];
   assert.deepEqual(store.listAttempts(NOW), expected);
   await store.persist(NOW);
   const reloaded = new JobStore(file, { error() {} });
@@ -330,7 +542,9 @@ test('listAttempts returns retained copies in insertion order without pruning th
   assert.deepEqual(reloaded.listAttempts(NOW), records.slice(1));
 });
 test('attempt count cap applies on load of a raw v3 file', async () => {
-  const attempts = Array.from({ length: 10_002 }, (_, index) => attempt({ conversationId: 'c' + index, startedAt: NOW - DAY + index, finishedAt: null }));
+  const attempts = Array.from({ length: 10_002 }, (_, index) =>
+    attempt({ conversationId: 'c' + index, startedAt: NOW - DAY + index, finishedAt: null }),
+  );
   attempts[5000].startedAt = NOW - 10 * DAY;
   attempts[100].startedAt = NOW - 5 * DAY;
   attempts[9000].startedAt = NOW - 5 * DAY;
@@ -338,11 +552,18 @@ test('attempt count cap applies on load of a raw v3 file', async () => {
   const store = new JobStore(join(dir, 'jobs.json'), { error() {} });
   await store.load();
   assert.equal(store.attempts.length, 10_000);
-  assert.deepEqual(store.attempts.map((record) => record.conversationId), attempts.filter((_, index) => index !== 5000 && index !== 100).map((record) => record.conversationId));
+  assert.deepEqual(
+    store.attempts.map((record) => record.conversationId),
+    attempts.filter((_, index) => index !== 5000 && index !== 100).map((record) => record.conversationId),
+  );
 });
 
 // Review-round snapshots: the optional blockingFindings / firstHead on `previous` (legacy records have neither).
-const reviewRound = (id, previousOver = {}) => ({ at: NOW, seen: [id], previous: { id, head: 'abc', source: 'review', fingerprint: 'def', keys: ['key-one'], ...previousOver } });
+const reviewRound = (id, previousOver = {}) => ({
+  at: NOW,
+  seen: [id],
+  previous: { id, head: 'abc', source: 'review', fingerprint: 'def', keys: ['key-one'], ...previousOver },
+});
 async function loadRounds(rounds) {
   const file = join(dir, 'jobs.json');
   await writeFile(file, JSON.stringify({ version: 3, jobs: [], review_rounds: rounds }));
@@ -391,7 +612,7 @@ test('invalid review round snapshot fields drop the record, a valid neighbour su
     { blockingFindings: ['x'.repeat(2049)] },
     { blockingFindings: ['ok', 7] },
     { firstHead: 'a'.repeat(65) },
-    { firstHead: 5 }
+    { firstHead: 5 },
   ];
   for (const [index, previousOver] of invalids.entries()) {
     const badKey = repo + '#pr1' + (4 + index);
@@ -405,9 +626,11 @@ test('review round snapshot boundary values load fine', async () => {
   const cases = [
     { blockingFindings: Array.from({ length: 64 }, (_, i) => 'line ' + i) },
     { blockingFindings: ['x'.repeat(2048)] },
-    { firstHead: 'a'.repeat(64) }
+    { firstHead: 'a'.repeat(64) },
   ];
-  const rounds = Object.fromEntries(cases.map((previousOver, index) => [repo + '#pr2' + index, reviewRound('prev-boundary-' + index, previousOver)]));
+  const rounds = Object.fromEntries(
+    cases.map((previousOver, index) => [repo + '#pr2' + index, reviewRound('prev-boundary-' + index, previousOver)]),
+  );
   const { store } = await loadRounds(rounds);
   assert.equal(store.reviewRounds.size, 3);
   for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);

@@ -9,7 +9,10 @@ export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab';
 // The shapes below are what the core reads. A forge whose API looks different maps its answers into them (a GitLab merge request into a
 // PullRequest, a pipeline into a CommitStatus), so that the dispatcher and the merger never branch on the forge.
 
-export interface Label { id: number | string; name: string }
+export interface Label {
+  id: number | string;
+  name: string;
+}
 
 export interface PullRequest {
   number: number;
@@ -55,22 +58,45 @@ export interface Issue {
   dependencyRepository?: string;
 }
 
-export interface Comment { id?: number; html_url?: string; created_at: string; body: string; user?: { login?: string } }
+export interface Comment {
+  id?: number;
+  html_url?: string;
+  created_at: string;
+  body: string;
+  user?: { login?: string };
+}
 
 /**
  * The combined status of a commit: `state` is success, pending, failure or error; `total_count` is how many checks report. `statuses` names
  * them when the forge says (Forgejo: `context` is the workflow and job, `status` the state of that check).
  */
-export interface CommitStatus { state: string; total_count: number; statuses?: { context?: string; status?: string; state?: string; description?: string }[] }
+export interface CommitStatus {
+  state: string;
+  total_count: number;
+  statuses?: { context?: string; status?: string; state?: string; description?: string }[];
+}
 
-export interface ChangedFile { filename: string; previous_filename?: string }
+export interface ChangedFile {
+  filename: string;
+  previous_filename?: string;
+}
 
-export interface Compare { total_commits?: number; files?: ChangedFile[] }
+export interface Compare {
+  total_commits?: number;
+  files?: ChangedFile[];
+}
 
 export interface Review {
-  id: number | string; state: string; body?: string; commit_id?: string; user?: { login?: string }; submitted_at?: string;
+  id: number | string;
+  state: string;
+  body?: string;
+  commit_id?: string;
+  user?: { login?: string };
+  submitted_at?: string;
   /** Forgejo: the review was dismissed, is stale (a push came after it), or counts for the branch protection (the reviewer may approve). */
-  dismissed?: boolean; stale?: boolean; official?: boolean;
+  dismissed?: boolean;
+  stale?: boolean;
+  official?: boolean;
 }
 
 /** What a submitted review says. */
@@ -82,7 +108,12 @@ export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
  */
 export type Subject = 'issue' | 'pull';
 
-export interface ListPullsOptions { state: 'open' | 'closed' | 'all'; limit: number; sort?: 'recentupdate'; /** 1-based page of the list (Forgejo, Gitea). */ page?: number }
+export interface ListPullsOptions {
+  state: 'open' | 'closed' | 'all';
+  limit: number;
+  sort?: 'recentupdate' /** 1-based page of the list (Forgejo, Gitea). */;
+  page?: number;
+}
 
 export interface MergeOptions {
   /** One of MERGE_METHOD: merge, squash, rebase, rebase-merge, fast-forward-only. */
@@ -95,16 +126,31 @@ export interface MergeOptions {
 export type UpdateBranchResult = 'updated' | 'conflict';
 
 /** A branch as the forge lists it: its name and the commit at its tip. */
-export interface BranchRef { name: string; sha: string }
+export interface BranchRef {
+  name: string;
+  sha: string;
+}
 
 /** A file at a ref: `content` is base64 as the forge sends it, `sha` the id of the blob. */
-export interface FileAt { sha: string; content: string }
+export interface FileAt {
+  sha: string;
+  content: string;
+}
 
 /** A commit that writes one file of a branch. Without `sha` the file is created; with it (the blob id now) the file is updated. `content` is base64. */
-export interface FileWrite { message: string; branch: string; content: string; sha?: string }
+export interface FileWrite {
+  message: string;
+  branch: string;
+  content: string;
+  sha?: string;
+}
 
 /** A commit that deletes one file of a branch (`sha` is the blob id now). */
-export interface FileDelete { message: string; branch: string; sha: string }
+export interface FileDelete {
+  message: string;
+  branch: string;
+  sha: string;
+}
 
 /**
  * The API paths an agent calls itself (the prompts tell it where to read and write). Each method returns the full URL as the agent has
@@ -173,7 +219,13 @@ export interface Forge {
   /** An id that is the same when the forge redelivers. */
   deliveryId(headers: IncomingHttpHeaders, raw: Buffer, event: unknown): string;
   /** The delivery as a normalized event, or null when it is of no interest. */
-  normalizeEvent(event: unknown, payload: Json, allowedRepos: Set<string>, labels: string[], options: NormalizeOptions): NormalizedEvent | null;
+  normalizeEvent(
+    event: unknown,
+    payload: Json,
+    allowedRepos: Set<string>,
+    labels: string[],
+    options: NormalizeOptions,
+  ): NormalizedEvent | null;
 
   // Pull requests
   getPull(repository: string, number: number): Promise<PullRequest>;
@@ -200,7 +252,13 @@ export interface Forge {
   /** The inline comments of one review. */
   listReviewComments(repository: string, number: number, reviewId: Review['id']): Promise<Comment[]>;
   /** Submit a review as the ForgeHands user, optionally pinned to a commit. */
-  submitReview(repository: string, number: number, verdict: ReviewVerdict, body: string, commitSha?: string): Promise<void>;
+  submitReview(
+    repository: string,
+    number: number,
+    verdict: ReviewVerdict,
+    body: string,
+    commitSha?: string,
+  ): Promise<void>;
 
   // Commits and branches
   commitStatus(repository: string, sha: string): Promise<CommitStatus>;
@@ -232,7 +290,10 @@ export interface Forge {
 
   // Issues
   getIssue(repository: string, number: number): Promise<Issue>;
-  listIssues?(repository: string, options: { state: 'open' | 'closed' | 'all'; limit: number; page: number }): Promise<Issue[]>;
+  listIssues?(
+    repository: string,
+    options: { state: 'open' | 'closed' | 'all'; limit: number; page: number },
+  ): Promise<Issue[]>;
   closeIssue(repository: string, number: number): Promise<void>;
   /** Replaces the body (GitLab: description) of an issue; no other field is sent. */
   updateIssueBody(repository: string, number: number, body: string): Promise<void>;
@@ -250,7 +311,12 @@ export interface Forge {
   // Comments and labels (issues and pull requests alike)
   listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]>;
   /** One page (1-based, at most 50) of issue `number`'s comments, in the forge's order; `hasMore` is true when later comments exist. */
-  listIssueCommentPage?(repository: string, number: number, limit: number, page: number): Promise<{ comments: Comment[]; hasMore: boolean }>;
+  listIssueCommentPage?(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }>;
   addComment(repository: string, number: number, body: string, on?: Subject): Promise<void>;
   /** The label of the repository with this name, created with this colour when it does not exist. */
   findOrCreateLabel(repository: string, name: string, color: string): Promise<Label>;
@@ -281,4 +347,10 @@ export interface Forge {
  * The optional `maxBytes` is signature-only for now. Do not rely on it as a response size
  * limit until the relevant forge adapter implements and tests enforcement.
  */
-export type Transport = (repository: string, method: string, path: string, body?: unknown, maxBytes?: number) => Promise<Json>;
+export type Transport = (
+  repository: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  maxBytes?: number,
+) => Promise<Json>;

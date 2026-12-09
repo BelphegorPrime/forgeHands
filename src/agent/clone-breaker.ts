@@ -6,7 +6,14 @@
 // URL, or a secret. It lives in the ledger (meta.clone_breaker), so a restart keeps the hold, the single-trial claim and the one notification.
 import type { JobStore } from '../store/jobs.ts';
 import { CLONE_FAILURE_CLASSES } from '../types.ts';
-import type { CloneBreakerRecord, CloneBreakerSnapshot, CloneBreakerState, CloneFailureClass, CloneFailureRecord, Logger } from '../types.ts';
+import type {
+  CloneBreakerRecord,
+  CloneBreakerSnapshot,
+  CloneBreakerState,
+  CloneFailureClass,
+  CloneFailureRecord,
+  Logger,
+} from '../types.ts';
 
 /** The window in which confirmed failures count toward the threshold. */
 export const CLONE_BREAKER_WINDOW_MS = 10 * 60_000;
@@ -27,10 +34,17 @@ const SAFE_CONVERSATION = /^[^\s\u0000-\u001f]{1,200}$/;
 const SAFE_OWNER = /^[^\s\u0000-\u001f]{1,300}$/;
 
 const emptyRecord = (): CloneBreakerRecord => ({
-  state: 'closed', incident: 0, opened_at: null, retry_at: null, trial: null, notified: false, failures: []
+  state: 'closed',
+  incident: 0,
+  opened_at: null,
+  retry_at: null,
+  trial: null,
+  notified: false,
+  failures: [],
 });
 
-const validClass = (value: unknown): value is CloneFailureClass => (CLONE_FAILURE_CLASSES as readonly string[]).includes(String(value));
+const validClass = (value: unknown): value is CloneFailureClass =>
+  (CLONE_FAILURE_CLASSES as readonly string[]).includes(String(value));
 
 export class CloneBreaker {
   jobs: JobStore;
@@ -66,7 +80,9 @@ export class CloneBreaker {
     const now = this.now();
     this.normalize(now);
     const record = this.record();
-    return record.state === 'half_open' && record.trial === null && (record.retry_at === null || now >= record.retry_at);
+    return (
+      record.state === 'half_open' && record.trial === null && (record.retry_at === null || now >= record.retry_at)
+    );
   }
 
   // Claim the one trial for a job before its start: the claim is written to the ledger first, so a restart sees who owns it. A claim
@@ -75,7 +91,8 @@ export class CloneBreaker {
     if (!SAFE_OWNER.test(owner)) return false;
     this.normalize(now);
     const record = this.record();
-    if (record.state !== 'half_open' || record.trial !== null || (record.retry_at !== null && now < record.retry_at)) return false;
+    if (record.state !== 'half_open' || record.trial !== null || (record.retry_at !== null && now < record.retry_at))
+      return false;
     record.trial = { owner, conversation: null, started: now, deadline: now + CLONE_BREAKER_TRIAL_MS };
     if (await this.save(now)) return true;
     record.trial = null;
@@ -129,7 +146,8 @@ export class CloneBreaker {
     if (record.state === 'closed') {
       const conversations = new Set(record.failures.map((entry) => entry.conversation));
       const repositories = new Set(record.failures.map((entry) => entry.repository));
-      if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES) this.trip(record, now);
+      if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES)
+        this.trip(record, now);
     } else if (record.trial?.conversation === failure.conversation) {
       // The admitted trial itself failed to clone: that is not positive evidence, so the hold starts again.
       this.reopen(record, now);
@@ -160,7 +178,7 @@ export class CloneBreaker {
       state: record.state,
       since: record.state === 'closed' ? null : record.opened_at,
       retry_at: record.state === 'closed' ? null : record.retry_at,
-      trial_until: record.trial?.deadline ?? null
+      trial_until: record.trial?.deadline ?? null,
     };
   }
 
@@ -182,7 +200,9 @@ export class CloneBreaker {
   private normalize(now: number): boolean {
     const record = this.record();
     let changed = false;
-    const failures = record.failures.filter((entry) => Number.isFinite(entry.at) && entry.at <= now && now - entry.at <= CLONE_BREAKER_WINDOW_MS);
+    const failures = record.failures.filter(
+      (entry) => Number.isFinite(entry.at) && entry.at <= now && now - entry.at <= CLONE_BREAKER_WINDOW_MS,
+    );
     if (failures.length !== record.failures.length) {
       record.failures = failures;
       changed = true;
@@ -219,8 +239,14 @@ export class CloneBreaker {
     }
     // half_open: an expired or incomplete trial is inconclusive and reopens; a trial never holds forever.
     const trial = record.trial;
-    if (trial && (trial.deadline <= now || trial.started > now || trial.deadline > trial.started + CLONE_BREAKER_TRIAL_MS
-      || !SAFE_OWNER.test(trial.owner) || (trial.conversation !== null && !SAFE_CONVERSATION.test(trial.conversation)))) {
+    if (
+      trial &&
+      (trial.deadline <= now ||
+        trial.started > now ||
+        trial.deadline > trial.started + CLONE_BREAKER_TRIAL_MS ||
+        !SAFE_OWNER.test(trial.owner) ||
+        (trial.conversation !== null && !SAFE_CONVERSATION.test(trial.conversation)))
+    ) {
       this.reopen(record, now);
       changed = true;
     }
@@ -255,7 +281,8 @@ export class CloneBreaker {
 
   // A report is trusted only in its normalized form: a repository full name and a conversation id, no URL, whitespace or control character.
   private cleanReport(report: CloneFailureReport): CloneFailureReport | null {
-    if (!validClass(report?.class) || typeof report.repository !== 'string' || typeof report.conversation !== 'string') return null;
+    if (!validClass(report?.class) || typeof report.repository !== 'string' || typeof report.conversation !== 'string')
+      return null;
     const repository = report.repository.trim().toLowerCase();
     const conversation = report.conversation.trim();
     if (!SAFE_REPOSITORY.test(repository) || !SAFE_CONVERSATION.test(conversation)) return null;

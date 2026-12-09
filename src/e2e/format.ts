@@ -65,22 +65,31 @@ const VARIABLE = /^[a-z][a-zA-Z0-9]{0,40}$/;
 const REFERENCE = /\$([a-z][a-zA-Z0-9]{0,40})/g;
 const STATES = ['open', 'closed', 'merged'];
 
-const fail = (where: string, message: string): never => { throw new Error('scenario ' + where + ': ' + message); };
-const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const fail = (where: string, message: string): never => {
+  throw new Error('scenario ' + where + ': ' + message);
+};
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
 
 // The variables a text refers to, so that a step using an unknown one fails at load time, not in the middle of a run.
-function references(text: string): string[] { return [...text.matchAll(REFERENCE)].map((match) => match[1]); }
+function references(text: string): string[] {
+  return [...text.matchAll(REFERENCE)].map((match) => match[1]);
+}
 
 function checkText(where: string, value: unknown, known: Set<string>, field: string): string {
   if (typeof value !== 'string' || !value.trim()) fail(where, field + ' must be a non-empty text');
-  for (const name of references(value as string)) if (!known.has(name)) fail(where, field + ' refers to $' + name + ', which no earlier step sets');
+  for (const name of references(value as string))
+    if (!known.has(name)) fail(where, field + ' refers to $' + name + ', which no earlier step sets');
   return value as string;
 }
 
 function checkPredicate(where: string, value: unknown, known: Set<string>): Predicate {
   if (!isRecord(value)) fail(where, 'a predicate must be an object');
-  const kinds = ['issue', 'pull', 'findPull', 'mergeCommit', 'branch', 'runs', 'revertRestarts'].filter((key) => key in (value as object));
-  if (kinds.length !== 1) fail(where, 'a predicate needs exactly one of issue, pull, findPull, mergeCommit, branch, runs or revertRestarts');
+  const kinds = ['issue', 'pull', 'findPull', 'mergeCommit', 'branch', 'runs', 'revertRestarts'].filter(
+    (key) => key in (value as object),
+  );
+  if (kinds.length !== 1)
+    fail(where, 'a predicate needs exactly one of issue, pull, findPull, mergeCommit, branch, runs or revertRestarts');
   const kind = kinds[0];
   const p = value as Record<string, unknown>;
   const state = (allowed: string[]) => {
@@ -96,9 +105,16 @@ function checkPredicate(where: string, value: unknown, known: Set<string>): Pred
     const max = c.max === undefined ? undefined : Number(c.max);
     if (min !== undefined && (!Number.isInteger(min) || min < 0)) fail(where, 'comment.min must be a whole number');
     if (max !== undefined && (!Number.isInteger(max) || max < 0)) fail(where, 'comment.max must be a whole number');
-    return { contains: checkText(where, c.contains, known, 'comment.contains'), ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) };
+    return {
+      contains: checkText(where, c.contains, known, 'comment.contains'),
+      ...(min === undefined ? {} : { min }),
+      ...(max === undefined ? {} : { max }),
+    };
   };
-  const label = (name: unknown) => { if (typeof name !== 'string' || !name.trim()) fail(where, 'hasLabel must be a label name'); return name as string; };
+  const label = (name: unknown) => {
+    if (typeof name !== 'string' || !name.trim()) fail(where, 'hasLabel must be a label name');
+    return name as string;
+  };
   const counts = (kind: string): { atLeast?: number; exactly?: number } => {
     const atLeast = p.atLeast === undefined ? undefined : Number(p.atLeast);
     const exactly = p.exactly === undefined ? undefined : Number(p.exactly);
@@ -106,21 +122,51 @@ function checkPredicate(where: string, value: unknown, known: Set<string>): Pred
     return { atLeast, exactly };
   };
   switch (kind) {
-    case 'issue': return { issue: checkText(where, p.issue, known, 'issue'), ...(state(['open', 'closed']) ? { state: p.state as 'open' | 'closed' } : {}),
-      ...(p.hasLabel === undefined ? {} : { hasLabel: label(p.hasLabel) }), ...(comment() ? { comment: comment() } : {}) };
-    case 'pull': return { pull: checkText(where, p.pull, known, 'pull'), ...(state(STATES) ? { state: p.state as 'open' | 'closed' | 'merged' } : {}),
-      ...(p.hasLabel === undefined ? {} : { hasLabel: label(p.hasLabel) }), ...(comment() ? { comment: comment() } : {}) };
-    case 'findPull': return { findPull: checkText(where, p.findPull, known, 'findPull'), ...(state(STATES) ? { state: p.state as 'open' | 'closed' | 'merged' } : {}) };
-    case 'mergeCommit': return { mergeCommit: checkText(where, p.mergeCommit, known, 'mergeCommit'), status: checkText(where, p.status, known, 'status') };
-    case 'branch': return { branch: checkText(where, p.branch, known, 'branch'), status: checkText(where, p.status, known, 'status') };
+    case 'issue':
+      return {
+        issue: checkText(where, p.issue, known, 'issue'),
+        ...(state(['open', 'closed']) ? { state: p.state as 'open' | 'closed' } : {}),
+        ...(p.hasLabel === undefined ? {} : { hasLabel: label(p.hasLabel) }),
+        ...(comment() ? { comment: comment() } : {}),
+      };
+    case 'pull':
+      return {
+        pull: checkText(where, p.pull, known, 'pull'),
+        ...(state(STATES) ? { state: p.state as 'open' | 'closed' | 'merged' } : {}),
+        ...(p.hasLabel === undefined ? {} : { hasLabel: label(p.hasLabel) }),
+        ...(comment() ? { comment: comment() } : {}),
+      };
+    case 'findPull':
+      return {
+        findPull: checkText(where, p.findPull, known, 'findPull'),
+        ...(state(STATES) ? { state: p.state as 'open' | 'closed' | 'merged' } : {}),
+      };
+    case 'mergeCommit':
+      return {
+        mergeCommit: checkText(where, p.mergeCommit, known, 'mergeCommit'),
+        status: checkText(where, p.status, known, 'status'),
+      };
+    case 'branch':
+      return {
+        branch: checkText(where, p.branch, known, 'branch'),
+        status: checkText(where, p.status, known, 'status'),
+      };
     case 'revertRestarts': {
       const { atLeast, exactly } = counts(kind);
-      return { revertRestarts: checkText(where, p.revertRestarts, known, 'revertRestarts'), ...(atLeast === undefined ? {} : { atLeast }), ...(exactly === undefined ? {} : { exactly }) };
+      return {
+        revertRestarts: checkText(where, p.revertRestarts, known, 'revertRestarts'),
+        ...(atLeast === undefined ? {} : { atLeast }),
+        ...(exactly === undefined ? {} : { exactly }),
+      };
     }
     default: {
       const { atLeast, exactly } = counts(kind);
-      return { runs: checkText(where, p.runs, known, 'runs'), ...(p.label === undefined ? {} : { label: label(p.label) }),
-        ...(atLeast === undefined ? {} : { atLeast }), ...(exactly === undefined ? {} : { exactly }) };
+      return {
+        runs: checkText(where, p.runs, known, 'runs'),
+        ...(p.label === undefined ? {} : { label: label(p.label) }),
+        ...(atLeast === undefined ? {} : { atLeast }),
+        ...(exactly === undefined ? {} : { exactly }),
+      };
     }
   }
 }
@@ -129,13 +175,16 @@ function checkPredicate(where: string, value: unknown, known: Set<string>): Pred
 export function parseScenario(value: unknown): Scenario {
   if (!isRecord(value)) throw new Error('a scenario must be an object');
   const name = String(value.name ?? '');
-  if (!NAME.test(name)) throw new Error('scenario name must be lower case letters, digits and dashes, got ' + JSON.stringify(name));
+  if (!NAME.test(name))
+    throw new Error('scenario name must be lower case letters, digits and dashes, got ' + JSON.stringify(name));
   const where = name;
   if (typeof value.title !== 'string' || !value.title.trim()) fail(where, 'title is missing');
   if (typeof value.description !== 'string') fail(where, 'description is missing');
   const experimental = value.experimental === true;
-  if (value.experimental !== undefined && typeof value.experimental !== 'boolean') fail(where, 'experimental must be true or false');
-  if (experimental && (typeof value.precondition !== 'string' || !value.precondition.trim())) fail(where, 'an experimental scenario needs a precondition');
+  if (value.experimental !== undefined && typeof value.experimental !== 'boolean')
+    fail(where, 'experimental must be true or false');
+  if (experimental && (typeof value.precondition !== 'string' || !value.precondition.trim()))
+    fail(where, 'an experimental scenario needs a precondition');
   if (!Array.isArray(value.steps) || value.steps.length === 0) fail(where, 'steps must be a non-empty list');
   const known = new Set<string>();
   const steps: Step[] = (value.steps as unknown[]).map((raw, index) => {
@@ -144,7 +193,8 @@ export function parseScenario(value: unknown): Scenario {
     const step = raw as Record<string, unknown>;
     const capture = (): string | undefined => {
       if (step.as === undefined) return undefined;
-      if (typeof step.as !== 'string' || !VARIABLE.test(step.as)) fail(at, 'as must be a name of letters and digits starting with a letter');
+      if (typeof step.as !== 'string' || !VARIABLE.test(step.as))
+        fail(at, 'as must be a name of letters and digits starting with a letter');
       return step.as as string;
     };
     const timeout = (): number | undefined => {
@@ -157,7 +207,13 @@ export function parseScenario(value: unknown): Scenario {
       case 'ticket': {
         const as = capture();
         if (!as) fail(at, 'a ticket step needs as');
-        const parsed: Step = { do: 'ticket', as: as as string, title: checkText(at, step.title, known, 'title'), body: checkText(at, step.body, known, 'body'), label: checkText(at, step.label, known, 'label') };
+        const parsed: Step = {
+          do: 'ticket',
+          as: as as string,
+          title: checkText(at, step.title, known, 'title'),
+          body: checkText(at, step.body, known, 'body'),
+          label: checkText(at, step.label, known, 'label'),
+        };
         known.add(as as string);
         return parsed;
       }
@@ -169,7 +225,12 @@ export function parseScenario(value: unknown): Scenario {
         // A pull request that does not appear within 20 minutes of the start of its run is a failed run, not a reason to wait for the rest of the
         // scenario's time.
         const minutes = timeout() ?? ('findPull' in for_ ? DEFAULT_FIND_PULL_MINUTES : undefined);
-        return { do: 'wait', for: for_, ...(as ? { as } : {}), ...(minutes === undefined ? {} : { timeoutMinutes: minutes }) };
+        return {
+          do: 'wait',
+          for: for_,
+          ...(as ? { as } : {}),
+          ...(minutes === undefined ? {} : { timeoutMinutes: minutes }),
+        };
       }
       case 'assert': {
         const that = checkPredicate(at, step.that, known);
@@ -177,10 +238,12 @@ export function parseScenario(value: unknown): Scenario {
       }
       case 'settle': {
         const seconds = Number(step.seconds);
-        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) fail(at, 'settle seconds must be a whole number from 1 to 3600');
+        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
+          fail(at, 'settle seconds must be a whole number from 1 to 3600');
         return { do: 'settle', seconds };
       }
-      default: return fail(at, 'do must be ticket, wait, assert or settle, got ' + JSON.stringify(step.do));
+      default:
+        return fail(at, 'do must be ticket, wait, assert or settle, got ' + JSON.stringify(step.do));
     }
   });
   return {

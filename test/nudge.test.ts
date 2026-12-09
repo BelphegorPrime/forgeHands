@@ -20,10 +20,13 @@ const ROUTES = {
   'ai:ready': { profile: WORKER, tier: 'free', max_iterations: 40 },
   'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 60 },
   'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
-  'ai:review': { profile: REVIEWER, tier: 'free', max_iterations: 50, on: 'ci_success' }
+  'ai:review': { profile: REVIEWER, tier: 'free', max_iterations: 50, on: 'ci_success' },
 };
 const MINUTE = 60000;
-let dir; let clock; let logs; let n = 0;
+let dir;
+let clock;
+let logs;
+let n = 0;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -39,7 +42,7 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // OpenHands: the conversations with their state, the event counts, the messages and the runs. `countStatus` makes the count call fail.
@@ -55,15 +58,22 @@ function openhands() {
     }
     const [, id, action] = /^\/api\/conversations\/([^/]+)(?:\/(.+))?$/.exec(path) || [];
     if (!id) return reply(404, {});
-    if (action === 'events' && request.method === 'POST') { world.messages.push({ id, text: body.content[0].text, run: body.run }); return reply(200, {}); }
-    if (action === 'run' && request.method === 'POST') { world.runs.push(id); return reply(200, {}); }
+    if (action === 'events' && request.method === 'POST') {
+      world.messages.push({ id, text: body.content[0].text, run: body.run });
+      return reply(200, {});
+    }
+    if (action === 'run' && request.method === 'POST') {
+      world.runs.push(id);
+      return reply(200, {});
+    }
     if (action === 'events/count') {
       world.countCalls += 1;
       if (world.countStatus !== 200) return reply(world.countStatus, {});
       return reply(200, world.counts[id] ?? 0);
     }
     if (action === 'events/search') return reply(200, { items: [] });
-    if (request.method === 'GET' && !action) return reply(200, { execution_status: world.states[id] || 'running', stats: { usage_to_metrics: {} } });
+    if (request.method === 'GET' && !action)
+      return reply(200, { execution_status: world.states[id] || 'running', stats: { usage_to_metrics: {} } });
     return reply(404, {});
   };
   return world;
@@ -80,10 +90,13 @@ function forgejo() {
     const branch = /^\/branches\/(.+)$/.exec(path);
     if (request.method === 'GET' && branch) {
       const name = decodeURIComponent(branch[1]);
-      return world.branches.has(name) ? reply(200, { name, commit: { id: 'c0ffee' } }) : reply(404, { message: 'branch does not exist' });
+      return world.branches.has(name)
+        ? reply(200, { name, commit: { id: 'c0ffee' } })
+        : reply(404, { message: 'branch does not exist' });
     }
     const issue = /^\/issues\/(\d+)$/.exec(path);
-    if (request.method === 'GET' && issue) return reply(200, { number: Number(issue[1]), state: 'open', labels: [{ id: 1, name: 'ai:ready' }] });
+    if (request.method === 'GET' && issue)
+      return reply(200, { number: Number(issue[1]), state: 'open', labels: [{ id: 1, name: 'ai:ready' }] });
     if (request.method === 'GET') return reply(200, []);
     return reply(201, { id: 77 });
   };
@@ -92,28 +105,49 @@ function forgejo() {
 
 async function setup(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
   const forge = forgejo();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : oh.send(url, request);
-  const logger = { error(...args) { logs.push(args.join(' ')); } };
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : oh.send(url, request);
+  const logger = {
+    error(...args) {
+      logs.push(args.join(' '));
+    },
+  };
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh, forge, logger };
 }
 
 const issueEvent = (label, number = 57) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 // A job that is already running on a conversation, for the routes that are not started by a plain label event here.
 function addRunning(t, label, event, conversation) {
-  return t.jobs.add({ key: repo + '#' + event.issue.number + ':' + label, label, event: { ...event, label }, status: 'running', created: clock, started: clock,
-    conversation_id: conversation, attempts: 0 });
+  return t.jobs.add({
+    key: repo + '#' + event.issue.number + ':' + label,
+    label,
+    event: { ...event, label },
+    status: 'running',
+    created: clock,
+    started: clock,
+    conversation_id: conversation,
+    attempts: 0,
+  });
 }
-const nudges = (t) => t.oh.messages.filter((message) => message.text.startsWith('You have used') || message.text.startsWith('Stop.'));
+const nudges = (t) =>
+  t.oh.messages.filter((message) => message.text.startsWith('You have used') || message.text.startsWith('Stop.'));
 const logged = (text) => logs.some((line) => line.includes(text));
 const nudgeSeries = () => (/forgehands_nudges_total\{kind="issue"\} (\d+)/.exec(metrics.render()) || [])[1];
 
@@ -124,7 +158,12 @@ async function startWorker(t) {
   return t.jobs.list('running')[0];
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-nudge-')); clock = 1_000_000; logs = []; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-nudge-'));
+  clock = 1_000_000;
+  logs = [];
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('a worker run at the threshold without a branch is nudged once, with the counted actions', async () => {
@@ -200,8 +239,18 @@ test('the run is counted at most once a minute, and not before it is three minut
 
 test('rounds, reviews and planner runs are never nudged', async () => {
   const t = await setup();
-  const round = addRunning(t, 'ai:changes', { ...issueEvent('ai:changes', 26), pull_request: { number: 34, head_ref: 'ai/issue-26', html_url: null } }, 'conv-round');
-  const review = addRunning(t, 'ai:review', { ...issueEvent('ai:review', 26), type: 'ci.success', ci: { commit_sha: 'abc', status: 'success' } }, 'conv-review');
+  const round = addRunning(
+    t,
+    'ai:changes',
+    { ...issueEvent('ai:changes', 26), pull_request: { number: 34, head_ref: 'ai/issue-26', html_url: null } },
+    'conv-round',
+  );
+  const review = addRunning(
+    t,
+    'ai:review',
+    { ...issueEvent('ai:review', 26), type: 'ci.success', ci: { commit_sha: 'abc', status: 'success' } },
+    'conv-review',
+  );
   const planner = addRunning(t, 'ai:plan', issueEvent('ai:plan', 60), 'conv-plan');
   for (const id of ['conv-round', 'conv-review', 'conv-plan']) t.oh.counts[id] = 500;
   clock += 10 * MINUTE;
@@ -271,9 +320,12 @@ test('the default message names the actions, the branch and the way out', async 
   await t.dispatcher.tick();
   // The marker of the delivery (a short id) is added after the text; it is what a timed out nudge is looked for by.
   const text = nudges(t)[0].text.replace(/ \[forgehands-nudge [0-9a-f]{8}\]$/, '');
-  assert.equal(text, 'You have used 27 of 40 actions and have not pushed a branch yet. Stop exploring. Implement the smallest change that meets the acceptance check, '
-    + 'commit and push it to the branch ai/issue-57 and open the draft pull request; or, if something blocks you, write a comment on the issue that names the exact blocker '
-    + 'and finish. Do not start new investigations.');
+  assert.equal(
+    text,
+    'You have used 27 of 40 actions and have not pushed a branch yet. Stop exploring. Implement the smallest change that meets the acceptance check, ' +
+      'commit and push it to the branch ai/issue-57 and open the draft pull request; or, if something blocks you, write a comment on the issue that names the exact blocker ' +
+      'and finish. Do not start new investigations.',
+  );
 });
 
 test('NUDGE_MESSAGE replaces the text, with {used}, {max} and {branch} filled in', async () => {

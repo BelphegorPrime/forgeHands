@@ -5,19 +5,57 @@ import type { RiskChange, RiskChangeKind, RiskDiff, RiskPolicy } from '../src/ag
 
 // Test rules only: these are fixtures for the reducer, not production path lists.
 const RULES = [
-  compileRiskRule({ id: 'iam', severity: 'high', paths: ['src/auth/**', 'infra/iam/**'], gates: { requiredChecks: ['ci/security'] } }),
-  compileRiskRule({ id: 'ci-config', severity: 'elevated', paths: ['.forgejo/workflows/*', 'deploy/*.yaml'], gates: { requiredChecks: ['ci/config-lint'] } }),
-  compileRiskRule({ id: 'deps', severity: 'elevated', paths: ['package.json', 'package-lock.json'], gates: { requiredChecks: ['ci/audit'] } }),
-  compileRiskRule({ id: 'migrations', severity: 'elevated', paths: ['db/migrations/**'], gates: { requiredChecks: ['ci/schema'], migrationProofChecks: ['ci/migrate-up-down'] } }),
+  compileRiskRule({
+    id: 'iam',
+    severity: 'high',
+    paths: ['src/auth/**', 'infra/iam/**'],
+    gates: { requiredChecks: ['ci/security'] },
+  }),
+  compileRiskRule({
+    id: 'ci-config',
+    severity: 'elevated',
+    paths: ['.forgejo/workflows/*', 'deploy/*.yaml'],
+    gates: { requiredChecks: ['ci/config-lint'] },
+  }),
+  compileRiskRule({
+    id: 'deps',
+    severity: 'elevated',
+    paths: ['package.json', 'package-lock.json'],
+    gates: { requiredChecks: ['ci/audit'] },
+  }),
+  compileRiskRule({
+    id: 'migrations',
+    severity: 'elevated',
+    paths: ['db/migrations/**'],
+    gates: { requiredChecks: ['ci/schema'], migrationProofChecks: ['ci/migrate-up-down'] },
+  }),
   compileRiskRule({ id: 'docs', severity: 'low', paths: ['docs/**', '*.md'], gates: { requiredChecks: ['ci/docs'] } }),
   compileRiskRule({ id: 'wide', severity: 'elevated', min_changed_files: 3 }),
-  compileRiskRule({ id: 'deletions', severity: 'low', kinds: ['deleted'], gates: { requiredChecks: ['ci/deletions'] } }),
+  compileRiskRule({
+    id: 'deletions',
+    severity: 'low',
+    kinds: ['deleted'],
+    gates: { requiredChecks: ['ci/deletions'] },
+  }),
   compileRiskRule({ id: 'review-docs', severity: 'low', paths: ['docs/**'], gates: { securityReview: true } }),
   compileRiskRule({ id: 'human-docs', severity: 'low', paths: ['docs/legal/**'], gates: { human: true } }),
 ];
-const policy = (rules = RULES, mode: 'advisory' | 'enforced' = 'advisory'): RiskPolicy => ({ mode, revision: 'rev-1', rules });
-const change = (path: string, kind: RiskChangeKind = 'modified', previousPath?: string): RiskChange => ({ path, kind, ...(previousPath ? { previousPath } : {}) });
-const diff = (...changes: RiskChange[]): RiskDiff => ({ status: 'complete', head: 'h'.repeat(40), mergeBase: 'b'.repeat(40), changes });
+const policy = (rules = RULES, mode: 'advisory' | 'enforced' = 'advisory'): RiskPolicy => ({
+  mode,
+  revision: 'rev-1',
+  rules,
+});
+const change = (path: string, kind: RiskChangeKind = 'modified', previousPath?: string): RiskChange => ({
+  path,
+  kind,
+  ...(previousPath ? { previousPath } : {}),
+});
+const diff = (...changes: RiskChange[]): RiskDiff => ({
+  status: 'complete',
+  head: 'h'.repeat(40),
+  mergeBase: 'b'.repeat(40),
+  changes,
+});
 const NO_GATES = { requiredChecks: [], migrationProofChecks: [], securityReview: false, human: false };
 
 test('a docs-only diff is low and adds only the gates of the docs rule', () => {
@@ -42,7 +80,12 @@ test('an IAM or auth change is high and gets the human floor and a security revi
   const result = assessRisk(policy(), diff(change('src/auth/token.ts')));
   assert.equal(result.severity, 'high');
   assert.deepEqual(result.matchedRuleIds, ['iam']);
-  assert.deepEqual(result.gates, { requiredChecks: ['ci/security'], migrationProofChecks: [], securityReview: true, human: true });
+  assert.deepEqual(result.gates, {
+    requiredChecks: ['ci/security'],
+    migrationProofChecks: [],
+    securityReview: true,
+    human: true,
+  });
 });
 
 test('a sensitive CI or config change is elevated and gets the security review floor but no human', () => {
@@ -50,7 +93,12 @@ test('a sensitive CI or config change is elevated and gets the security review f
     const result = assessRisk(policy(), diff(change(path)));
     assert.equal(result.severity, 'elevated');
     assert.deepEqual(result.matchedRuleIds, ['ci-config']);
-    assert.deepEqual(result.gates, { requiredChecks: ['ci/config-lint'], migrationProofChecks: [], securityReview: true, human: false });
+    assert.deepEqual(result.gates, {
+      requiredChecks: ['ci/config-lint'],
+      migrationProofChecks: [],
+      securityReview: true,
+      human: false,
+    });
   }
 });
 
@@ -101,7 +149,15 @@ test('min_changed_files is inclusive at the threshold', () => {
 });
 
 test('a rule with several selector groups needs all of them to match', () => {
-  const both = [compileRiskRule({ id: 'big-auth', severity: 'high', paths: ['src/auth/**'], kinds: ['deleted'], min_changed_files: 2 })];
+  const both = [
+    compileRiskRule({
+      id: 'big-auth',
+      severity: 'high',
+      paths: ['src/auth/**'],
+      kinds: ['deleted'],
+      min_changed_files: 2,
+    }),
+  ];
   const ids = (d: RiskDiff) => assessRisk(policy(both), d).matchedRuleIds;
   assert.deepEqual(ids(diff(change('src/auth/a.ts', 'deleted'), change('x.ts'))), ['big-auth']);
   assert.deepEqual(ids(diff(change('src/auth/a.ts', 'modified'), change('x.ts'))), []);
@@ -116,12 +172,15 @@ test('a kinds selector matches when any listed kind is present', () => {
 });
 
 test('mixed rules with conflicting severities keep the greatest severity and union every gate', () => {
-  const result = assessRisk(policy(), diff(
-    change('docs/guide.md'),
-    change('db/migrations/002.sql', 'added'),
-    change('src/auth/session.ts'),
-    change('old.ts', 'deleted'),
-  ));
+  const result = assessRisk(
+    policy(),
+    diff(
+      change('docs/guide.md'),
+      change('db/migrations/002.sql', 'added'),
+      change('src/auth/session.ts'),
+      change('old.ts', 'deleted'),
+    ),
+  );
   assert.equal(result.severity, 'high');
   assert.deepEqual(result.matchedRuleIds, ['deletions', 'docs', 'iam', 'migrations', 'review-docs', 'wide']);
   assert.deepEqual(result.gates.requiredChecks, ['ci/deletions', 'ci/docs', 'ci/schema', 'ci/security']);
@@ -131,9 +190,18 @@ test('mixed rules with conflicting severities keep the greatest severity and uni
 });
 
 test('a lower-severity match cannot erase the gates of a stricter match', () => {
-  const result = assessRisk(policy(), diff(change('docs/legal/terms.md'), change('src/auth/a.ts'), change('db/migrations/3.sql', 'added'), change('package.json')));
+  const result = assessRisk(
+    policy(),
+    diff(
+      change('docs/legal/terms.md'),
+      change('src/auth/a.ts'),
+      change('db/migrations/3.sql', 'added'),
+      change('package.json'),
+    ),
+  );
   assert.equal(result.severity, 'high');
-  for (const name of ['ci/security', 'ci/schema', 'ci/audit', 'ci/docs']) assert.ok(result.gates.requiredChecks.includes(name), name);
+  for (const name of ['ci/security', 'ci/schema', 'ci/audit', 'ci/docs'])
+    assert.ok(result.gates.requiredChecks.includes(name), name);
   assert.deepEqual(result.gates.migrationProofChecks, ['ci/migrate-up-down']);
   assert.equal(result.gates.human, true);
 });
@@ -150,14 +218,25 @@ test('an explicit gate on a low rule is kept next to a stricter severity', () =>
 });
 
 test('the result does not depend on the order of rules, changes or selectors', () => {
-  const changes = [change('docs/legal/terms.md'), change('src/auth/a.ts'), change('db/migrations/3.sql', 'added'), change('package.json'), change('old.ts', 'deleted'), change('x.ts', 'renamed', 'infra/iam/y.ts')];
+  const changes = [
+    change('docs/legal/terms.md'),
+    change('src/auth/a.ts'),
+    change('db/migrations/3.sql', 'added'),
+    change('package.json'),
+    change('old.ts', 'deleted'),
+    change('x.ts', 'renamed', 'infra/iam/y.ts'),
+  ];
   const expected = assessRisk(policy(), diff(...changes));
   for (let shift = 0; shift < changes.length; shift++) {
     const rotated = [...changes.slice(shift), ...changes.slice(0, shift)];
     assert.deepEqual(assessRisk(policy(), diff(...rotated)), expected);
     assert.deepEqual(assessRisk(policy([...RULES].reverse()), diff(...[...rotated].reverse())), expected);
   }
-  const swapped = RULES.map((rule) => ({ ...rule, ...(rule.paths ? { paths: [...rule.paths].reverse() } : {}), ...(rule.kinds ? { kinds: [...rule.kinds].reverse() } : {}) }));
+  const swapped = RULES.map((rule) => ({
+    ...rule,
+    ...(rule.paths ? { paths: [...rule.paths].reverse() } : {}),
+    ...(rule.kinds ? { kinds: [...rule.kinds].reverse() } : {}),
+  }));
   assert.deepEqual(assessRisk(policy(swapped), diff(...changes)), expected);
 });
 
@@ -201,5 +280,8 @@ test('a rule without a selector, with an empty selector or with a bad severity i
   assert.throws(() => compileRiskRule({ id: 'empty', severity: 'high', paths: [] }), /non-empty/);
   assert.throws(() => compileRiskRule({ id: 'zero', severity: 'high', min_changed_files: 0 }), /positive integer/);
   assert.throws(() => compileRiskRule({ id: 'sev', severity: 'critical' as 'high', paths: ['a'] }), /severity/);
-  assert.throws(() => assessRisk(policy([{ id: 'raw', severity: 'high' }]), diff(change('a'))), /at least one selector/);
+  assert.throws(
+    () => assessRisk(policy([{ id: 'raw', severity: 'high' }]), diff(change('a'))),
+    /at least one selector/,
+  );
 });

@@ -14,7 +14,13 @@ export const INFRA_RETRY_DELAYS_MS = [10 * 60_000, 30 * 60_000, 80 * 60_000];
 export const INFRA_RETRY_LIMIT = INFRA_RETRY_DELAYS_MS.length;
 
 // Codes that say the model provider could not be reached, on top of the gateway codes of UNAVAILABLE_CODES.
-const PROVIDER_CODES = new Set(['LLMServiceUnavailableError', 'LLMConnectionError', 'APIConnectionError', 'InternalServerError', 'ServiceUnavailableError']);
+const PROVIDER_CODES = new Set([
+  'LLMServiceUnavailableError',
+  'LLMConnectionError',
+  'APIConnectionError',
+  'InternalServerError',
+  'ServiceUnavailableError',
+]);
 
 // A provider outage is not a defect of the ticket: once the three retries are used, a provider failure is tried again every two hours, for
 // up to seven days from its first failure, and only then reaches a human. Clone and CI failures keep the three retries.
@@ -26,9 +32,14 @@ export const PROVIDER_SILENCE_MINUTES = 20;
 export const PROVIDER_SILENCE_MS = PROVIDER_SILENCE_MINUTES * 60_000;
 
 /** Whole minutes the model has been silent, or null when it is not: no event, or an event that means the model is being called, is never silent. */
-export function silentModelMinutes(events: { kind?: string; source?: string; timestamp?: string }[], runStart: number, now: number): number | null {
+export function silentModelMinutes(
+  events: { kind?: string; source?: string; timestamp?: string }[],
+  runStart: number,
+  now: number,
+): number | null {
   const newest = events[0];
-  const beingCalled = newest === undefined ||
+  const beingCalled =
+    newest === undefined ||
     newest.kind === 'ObservationEvent' ||
     newest.kind === 'UserRejectObservation' ||
     newest.kind === 'AgentErrorEvent' ||
@@ -43,25 +54,42 @@ export function silentModelMinutes(events: { kind?: string; source?: string; tim
 
 /** Delay before the next infrastructure retry, or null once the retries are used up. */
 export function infraBackoff(retries: number): number | null {
-  return Number.isInteger(retries) && retries >= 0 && retries < INFRA_RETRY_LIMIT ? INFRA_RETRY_DELAYS_MS[retries] : null;
+  return Number.isInteger(retries) && retries >= 0 && retries < INFRA_RETRY_LIMIT
+    ? INFRA_RETRY_DELAYS_MS[retries]
+    : null;
 }
 
 // Rate limit and iteration limit are not listed on purpose: they keep their own handling.
 // The forge gives no other hint why a check failed, so classify from its description.
-export function classifyCiStatuses(statuses: { context?: string; status?: string; state?: string; description?: string }[]): boolean {
-  const failed = statuses.filter(item => ['failure', 'error'].includes(item.status ?? item.state ?? ''));
+export function classifyCiStatuses(
+  statuses: { context?: string; status?: string; state?: string; description?: string }[],
+): boolean {
+  const failed = statuses.filter((item) => ['failure', 'error'].includes(item.status ?? item.state ?? ''));
   if (failed.length === 0) return false;
   // Explicit infrastructure phrases anywhere in the description (the runner adds context such as durations), never a bare "runner":
   // a code diagnostic can name the runner too, and the vetoes below win over any of these phrases.
-  const infrastructure = /\b(?:timed out|timeout|exceeded the timeout|lost connection|no runners?(?: available)?|cancelled by the runner|internal error|runner (?:error|lost connection|disconnected|was lost|is unavailable))\b/i;
-  const codeFailure = (description: string): boolean => /\b(?:Test Suites:\s*|Test Files\s+)[1-9]\d*\s+failed\b|^\s*\S+\.[cm]?[jt]sx?(?::\d+){0,2}:\s+[^\r\n]+\(@?[\w-]+\/[\w-]+\)\s*$|\bAssertionError\b|\bassertion (?:failed|error)\b|\b(?:test|hook) timeout\b|\btimeout of \d+\s*ms\b|\bexpected\b.{0,80}\bto (?:be|equal|have|include|match|throw)\b|\b(?:AssertionError\s*:|ESLint found \d+ problems?\b|(?:lint|linter|eslint|typecheck|type checking)\s*:)/i.test(description) || /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(description);
+  const infrastructure =
+    /\b(?:timed out|timeout|exceeded the timeout|lost connection|no runners?(?: available)?|cancelled by the runner|internal error|runner (?:error|lost connection|disconnected|was lost|is unavailable))\b/i;
+  const codeFailure = (description: string): boolean =>
+    /\b(?:Test Suites:\s*|Test Files\s+)[1-9]\d*\s+failed\b|^\s*\S+\.[cm]?[jt]sx?(?::\d+){0,2}:\s+[^\r\n]+\(@?[\w-]+\/[\w-]+\)\s*$|\bAssertionError\b|\bassertion (?:failed|error)\b|\b(?:test|hook) timeout\b|\btimeout of \d+\s*ms\b|\bexpected\b.{0,80}\bto (?:be|equal|have|include|match|throw)\b|\b(?:AssertionError\s*:|ESLint found \d+ problems?\b|(?:lint|linter|eslint|typecheck|type checking)\s*:)/i.test(
+      description,
+    ) ||
+    /\b(?:FAIL\s+\S+\.(?:spec|test)\.[jt]sx?|(?:tests?|lint|linter|eslint|typecheck|type checking)(?:\s*:\s*|\s+)(?:failed|error|errors|failure|failures)|(?:failed|error|errors|failure|failures)\s+(?:tests?|lint|linter|eslint|typecheck|type checking))\b/i.test(
+      description,
+    );
   const tapFailure = /^[ \t]*not ok\b/im;
   const nodeTestFailure = /^[ \t]*✖[ \t]+[^\r\n]+[ \t]+\(\d+(?:\.\d+)?ms\)[ \t]*$/m;
-  const eslintStylishDiagnostic = /^[ \t]*\d+:\d+[ \t]+(?:error|warning)[ \t]+[^\r\n]+[ \t]{2,}@?[\w-]+(?:\/[\w-]+)?[ \t]*$/m;
-  return failed.every(({ description }) => description !== undefined &&
-    !codeFailure(description) && !tapFailure.test(description) &&
-    !nodeTestFailure.test(description) && !eslintStylishDiagnostic.test(description) &&
-    infrastructure.test(description.trim()));
+  const eslintStylishDiagnostic =
+    /^[ \t]*\d+:\d+[ \t]+(?:error|warning)[ \t]+[^\r\n]+[ \t]{2,}@?[\w-]+(?:\/[\w-]+)?[ \t]*$/m;
+  return failed.every(
+    ({ description }) =>
+      description !== undefined &&
+      !codeFailure(description) &&
+      !tapFailure.test(description) &&
+      !nodeTestFailure.test(description) &&
+      !eslintStylishDiagnostic.test(description) &&
+      infrastructure.test(description.trim()),
+  );
 }
 
 export function classifyProviderError(code: string | undefined): boolean {
@@ -83,24 +111,34 @@ export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now:
   const retries = (job.infra_retry ?? 0) + (job.clone_retries ?? 0);
   job.infra_retry = retries + 1;
   delete job.clone_retries;
-  const failures = job.infra_failures ??= {};
+  const failures = (job.infra_failures ??= {});
   failures[kind] = (failures[kind] ?? 0) + 1;
   job.infra_kind = kind;
   countInfraFailure(kind);
   job.infra_since ??= now;
   let delay = infraBackoff(retries);
-  if (delay === null && kind === 'provider' && now - job.infra_since < PROVIDER_RETRY_WINDOW_MS) delay = PROVIDER_RETRY_INTERVAL_MS;
+  if (delay === null && kind === 'provider' && now - job.infra_since < PROVIDER_RETRY_WINDOW_MS)
+    delay = PROVIDER_RETRY_INTERVAL_MS;
   if (delay === null) return false;
   if (kind === 'provider') job.provider_retry_wait = { from: now, until: now + delay };
   // The next try starts on the job's own route again, so that it can fall back once more when that provider is still down.
-  Object.assign(job, { status: 'queued', started: undefined, conversation_id: undefined, finished: undefined, fell_back: undefined,
-    result: undefined, next_try: now + delay, retry_at: now + delay });
+  Object.assign(job, {
+    status: 'queued',
+    started: undefined,
+    conversation_id: undefined,
+    finished: undefined,
+    fell_back: undefined,
+    result: undefined,
+    next_try: now + delay,
+    retry_at: now + delay,
+  });
   return true;
 }
 
 // Only the run's own ticket or pull request can supply evidence for this check.
 export async function detectCloneFailure(
-  host: Pick<Dispatcher, 'forge' | 'config' | 'logger' | 'now' | 'reportCloneFailure'>, job: Job,
+  host: Pick<Dispatcher, 'forge' | 'config' | 'logger' | 'now' | 'reportCloneFailure'>,
+  job: Job,
 ): Promise<boolean> {
   const { event, started: runStarted, conversation_id: conversation } = job;
   if (!host.config.forgejo || !event || runStarted === undefined || !conversation) return false;
@@ -110,7 +148,7 @@ export async function detectCloneFailure(
   let agentLogin: string | null;
   let comments: Comment[];
   try {
-    agentLogin = await host.forge.agentLogin?.() ?? null;
+    agentLogin = (await host.forge.agentLogin?.()) ?? null;
     if (!agentLogin) return false;
     comments = await host.forge.listComments(repository, issue, 50, pull ? 'pull' : 'issue');
   } catch {
@@ -124,8 +162,14 @@ export async function detectCloneFailure(
     if (Date.parse(comment.created_at) < runStarted) continue;
     const report = classifyCloneHandback({
       comment: { login: comment.user?.login, created_at: comment.created_at, body: comment.body },
-      agentLogin, runStarted, now, repository, issue, conversation,
-      scope: pull ? 'pull_request' : 'ticket', concurrentRuns: 0,
+      agentLogin,
+      runStarted,
+      now,
+      repository,
+      issue,
+      conversation,
+      scope: pull ? 'pull_request' : 'ticket',
+      concurrentRuns: 0,
     });
     if (report) {
       await host.reportCloneFailure(report, repository);

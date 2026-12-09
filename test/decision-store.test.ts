@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WRITABLE_DECISION_KINDS, DECISION_STATUSES, decisionContinuationKey, parseDecisionRequest } from '../src/types/decision.ts';
+import {
+  WRITABLE_DECISION_KINDS,
+  DECISION_STATUSES,
+  decisionContinuationKey,
+  parseDecisionRequest,
+} from '../src/types/decision.ts';
 
 function validRequest() {
   return {
@@ -12,7 +17,10 @@ function validRequest() {
     head: 'a'.repeat(40),
     evidence: [{ type: 'job', id: 'j1', sha: 'a'.repeat(40) }],
     scope: 'handback',
-    options: [{ id: 'retry', label: 'Retry', consequence: 'Runs again' }, { id: 'hold', label: 'Hold', consequence: 'Waits for a human' }],
+    options: [
+      { id: 'retry', label: 'Retry', consequence: 'Runs again' },
+      { id: 'hold', label: 'Hold', consequence: 'Waits for a human' },
+    ],
     recommended: 'retry',
     risk: 'low',
     policyVersion: 'p1',
@@ -28,10 +36,7 @@ test('decision kinds: only retry_handback is writable', () => {
 });
 
 test('decision statuses and continuation key', () => {
-  assert.deepEqual(
-    DECISION_STATUSES,
-    ['pending', 'resolved', 'rejected', 'deferred', 'expired', 'stale'],
-  );
+  assert.deepEqual(DECISION_STATUSES, ['pending', 'resolved', 'rejected', 'deferred', 'expired', 'stale']);
   assert.strictEqual(decisionContinuationKey('d1'), 'decision:d1');
 });
 

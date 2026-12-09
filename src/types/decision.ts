@@ -4,12 +4,27 @@ export const WRITABLE_DECISION_KINDS = ['retry_handback'] as const;
 export type DecisionKind = (typeof WRITABLE_DECISION_KINDS)[number];
 
 export type DecisionStatus = 'pending' | 'resolved' | 'rejected' | 'deferred' | 'expired' | 'stale';
-export const DECISION_STATUSES: readonly DecisionStatus[] = ['pending', 'resolved', 'rejected', 'deferred', 'expired', 'stale'];
+export const DECISION_STATUSES: readonly DecisionStatus[] = [
+  'pending',
+  'resolved',
+  'rejected',
+  'deferred',
+  'expired',
+  'stale',
+];
 
 // A server-bound reference, never free text from the forge.
-export interface DecisionEvidenceRef { type: string; id: string; sha?: string }
+export interface DecisionEvidenceRef {
+  type: string;
+  id: string;
+  sha?: string;
+}
 
-export interface DecisionOption { id: string; label: string; consequence: string }
+export interface DecisionOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
 
 export interface DecisionRequest {
   id: string;
@@ -40,7 +55,12 @@ export interface DecisionRequest {
 
 export type DecisionActor = { type: 'control_token' } | { type: 'forge_human'; login: string };
 
-export interface DecisionResolutionInput { id: string; expectedVersion: number; option: string; reason: string }
+export interface DecisionResolutionInput {
+  id: string;
+  expectedVersion: number;
+  option: string;
+  reason: string;
+}
 
 export interface DecisionResolution {
   option: string;
@@ -150,8 +170,15 @@ export function parseDecisionRequest(value: unknown): DecisionRequest | null {
     const createdAt = input.createdAt;
     const expiresAt = input.expiresAt;
 
-    if (id === undefined || branch === undefined || scope === undefined ||
-        policyVersion === undefined || reason === undefined || provenance === undefined) return null;
+    if (
+      id === undefined ||
+      branch === undefined ||
+      scope === undefined ||
+      policyVersion === undefined ||
+      reason === undefined ||
+      provenance === undefined
+    )
+      return null;
 
     if (typeof kind !== 'string' || !WRITABLE_DECISION_KINDS.includes(kind as DecisionKind)) return null;
 
@@ -223,5 +250,7 @@ export function parseDecisionRequest(value: unknown): DecisionRequest | null {
     if (rationaleOut !== undefined) result.rationale = rationaleOut;
     if (pull !== undefined) result.pull = pull;
     return result;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }

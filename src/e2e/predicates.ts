@@ -42,7 +42,17 @@ function commentVerdict(bodies: string[], match: CommentMatch, vars: Map<string,
   const count = bodies.filter((body) => body.includes(text)).length;
   const min = match.min ?? 1;
   const ok = count >= min && (match.max === undefined || count <= match.max);
-  return { ok, detail: 'comments containing "' + text.slice(0, 80) + '": ' + count + ' (wanted ' + (match.max === undefined ? 'at least ' + min : min + (match.max === min ? '' : '..' + match.max)) + ')' };
+  return {
+    ok,
+    detail:
+      'comments containing "' +
+      text.slice(0, 80) +
+      '": ' +
+      count +
+      ' (wanted ' +
+      (match.max === undefined ? 'at least ' + min : min + (match.max === min ? '' : '..' + match.max)) +
+      ')',
+  };
 }
 
 // The state a pull request is in, in the words of the predicate.
@@ -52,10 +62,19 @@ function pullState(pr: PullRequest): 'open' | 'closed' | 'merged' {
 }
 
 // Pages of 50 newest first, three pages at most: a test repository has far fewer pull requests than that.
-async function findPullNumber(probe: Probe, head: string, state: string | undefined): Promise<{ number: number | null; seen: number }> {
+async function findPullNumber(
+  probe: Probe,
+  head: string,
+  state: string | undefined,
+): Promise<{ number: number | null; seen: number }> {
   let seen = 0;
   for (let page = 1; page <= 3; page++) {
-    const pulls = await probe.forge.listPulls(probe.repository, { state: 'all', limit: 50, sort: 'recentupdate', page });
+    const pulls = await probe.forge.listPulls(probe.repository, {
+      state: 'all',
+      limit: 50,
+      sort: 'recentupdate',
+      page,
+    });
     seen += pulls.length;
     const hit = pulls.find((pr) => branchOf(pr) === head && (!state || pullState(pr) === state));
     if (hit) return { number: hit.number, seen };
@@ -77,26 +96,40 @@ export async function probe(predicate: Predicate, p: Probe): Promise<Verdict> {
     const issue = await p.forge.getIssue(p.repository, number);
     const problems: string[] = [];
     if (predicate.state && issue.state !== predicate.state) problems.push('state is ' + issue.state);
-    if (predicate.hasLabel && !(issue.labels || []).some((label) => label.name === predicate.hasLabel)) problems.push('no label ' + predicate.hasLabel);
+    if (predicate.hasLabel && !(issue.labels || []).some((label) => label.name === predicate.hasLabel))
+      problems.push('no label ' + predicate.hasLabel);
     if (predicate.comment) {
       const comments = await p.forge.listComments(p.repository, number, 100);
-      const verdict = commentVerdict(comments.map((comment) => comment.body || ''), predicate.comment, p.vars);
+      const verdict = commentVerdict(
+        comments.map((comment) => comment.body || ''),
+        predicate.comment,
+        p.vars,
+      );
       if (!verdict.ok) problems.push(verdict.detail);
     }
-    return problems.length ? { ok: false, detail: '#' + number + ': ' + problems.join('; ') } : { ok: true, detail: '#' + number + ' as wanted' };
+    return problems.length
+      ? { ok: false, detail: '#' + number + ': ' + problems.join('; ') }
+      : { ok: true, detail: '#' + number + ' as wanted' };
   }
   if ('pull' in predicate) {
     const number = numberOf(predicate.pull, p.vars);
     const pr = await p.forge.getPull(p.repository, number);
     const problems: string[] = [];
     if (predicate.state && pullState(pr) !== predicate.state) problems.push('state is ' + pullState(pr));
-    if (predicate.hasLabel && !(pr.labels || []).some((label) => label.name === predicate.hasLabel)) problems.push('no label ' + predicate.hasLabel);
+    if (predicate.hasLabel && !(pr.labels || []).some((label) => label.name === predicate.hasLabel))
+      problems.push('no label ' + predicate.hasLabel);
     if (predicate.comment) {
       const comments = await p.forge.listComments(p.repository, number, 100);
-      const verdict = commentVerdict(comments.map((comment) => comment.body || ''), predicate.comment, p.vars);
+      const verdict = commentVerdict(
+        comments.map((comment) => comment.body || ''),
+        predicate.comment,
+        p.vars,
+      );
       if (!verdict.ok) problems.push(verdict.detail);
     }
-    return problems.length ? { ok: false, detail: 'pull request #' + number + ': ' + problems.join('; ') } : { ok: true, detail: 'pull request #' + number + ' as wanted' };
+    return problems.length
+      ? { ok: false, detail: 'pull request #' + number + ': ' + problems.join('; ') }
+      : { ok: true, detail: 'pull request #' + number + ' as wanted' };
   }
   if ('findPull' in predicate) {
     const head = expand(predicate.findPull, p.vars);
@@ -108,33 +141,48 @@ export async function probe(predicate: Predicate, p: Probe): Promise<Verdict> {
   if ('mergeCommit' in predicate) {
     const number = numberOf(predicate.mergeCommit, p.vars);
     const pr = await p.forge.getPull(p.repository, number);
-    if (!pr.merged || !pr.merge_commit_sha) return { ok: false, detail: 'pull request #' + number + ' has no merge commit yet' };
+    if (!pr.merged || !pr.merge_commit_sha)
+      return { ok: false, detail: 'pull request #' + number + ' has no merge commit yet' };
     const status = await p.forge.commitStatus(p.repository, pr.merge_commit_sha);
     const wanted = expand(predicate.status, p.vars);
-    return { ok: status.state === wanted, detail: 'merge commit of #' + number + ' is ' + status.state + ' (wanted ' + wanted + ')' };
+    return {
+      ok: status.state === wanted,
+      detail: 'merge commit of #' + number + ' is ' + status.state + ' (wanted ' + wanted + ')',
+    };
   }
   if ('branch' in predicate) {
     const name = predicate.branch === 'default' ? p.defaultBranch : predicate.branch;
     const tip = await p.forge.branchTip(p.repository, name);
     if (!tip) return { ok: false, detail: 'branch ' + name + ' does not exist' };
     const status = await p.forge.commitStatus(p.repository, tip);
-    return { ok: status.state === predicate.status, detail: 'tip of ' + name + ' is ' + status.state + ' (wanted ' + predicate.status + ')' };
+    return {
+      ok: status.state === predicate.status,
+      detail: 'tip of ' + name + ' is ' + status.state + ' (wanted ' + predicate.status + ')',
+    };
   }
   if ('revertRestarts' in predicate) {
     const number = numberOf(predicate.revertRestarts, p.vars);
     const restarts = p.ledger.revertRestartsOf(p.repository, number);
     const problems: string[] = [];
-    if (predicate.exactly !== undefined && restarts !== predicate.exactly) problems.push('revert restarts ' + restarts + ', wanted exactly ' + predicate.exactly);
-    if (predicate.atLeast !== undefined && restarts < predicate.atLeast) problems.push('revert restarts ' + restarts + ', wanted at least ' + predicate.atLeast);
-    return problems.length ? { ok: false, detail: '#' + number + ': ' + problems.join('; ') } : { ok: true, detail: '#' + number + ': ' + restarts + ' revert restart(s)' };
+    if (predicate.exactly !== undefined && restarts !== predicate.exactly)
+      problems.push('revert restarts ' + restarts + ', wanted exactly ' + predicate.exactly);
+    if (predicate.atLeast !== undefined && restarts < predicate.atLeast)
+      problems.push('revert restarts ' + restarts + ', wanted at least ' + predicate.atLeast);
+    return problems.length
+      ? { ok: false, detail: '#' + number + ': ' + problems.join('; ') }
+      : { ok: true, detail: '#' + number + ': ' + restarts + ' revert restart(s)' };
   }
   const number = numberOf(predicate.runs, p.vars);
   const runs = p.ledger.runsOf(p.repository, number, predicate.label);
   const where = '#' + number + (predicate.label ? ' ' + predicate.label : ' (all issue routes)');
   const problems: string[] = [];
-  if (predicate.exactly !== undefined && runs !== predicate.exactly) problems.push('runs ' + runs + ', wanted exactly ' + predicate.exactly);
-  if (predicate.atLeast !== undefined && runs < predicate.atLeast) problems.push('runs ' + runs + ', wanted at least ' + predicate.atLeast);
-  return problems.length ? { ok: false, detail: where + ': ' + problems.join('; ') } : { ok: true, detail: where + ': ' + runs + ' runs' };
+  if (predicate.exactly !== undefined && runs !== predicate.exactly)
+    problems.push('runs ' + runs + ', wanted exactly ' + predicate.exactly);
+  if (predicate.atLeast !== undefined && runs < predicate.atLeast)
+    problems.push('runs ' + runs + ', wanted at least ' + predicate.atLeast);
+  return problems.length
+    ? { ok: false, detail: where + ': ' + problems.join('; ') }
+    : { ok: true, detail: where + ': ' + runs + ' runs' };
 }
 
 /**

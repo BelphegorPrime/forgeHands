@@ -12,7 +12,24 @@ import type { CloneTrialOutcome } from './clone-breaker.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What DeliveryCheck reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type DeliveryCheckHost = Pick<Dispatcher, 'config' | 'forge' | 'forgeLoginForToken' | 'handback' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'operatorDependencies' | 'reportCloneFailure' | 'reportFailure' | 'settleCloneTrial' | 'tierRunEnded' | 'waitForOperator'>;
+export type DeliveryCheckHost = Pick<
+  Dispatcher,
+  | 'config'
+  | 'forge'
+  | 'forgeLoginForToken'
+  | 'handback'
+  | 'jobs'
+  | 'logger'
+  | 'markForHuman'
+  | 'merger'
+  | 'now'
+  | 'operatorDependencies'
+  | 'reportCloneFailure'
+  | 'reportFailure'
+  | 'settleCloneTrial'
+  | 'tierRunEnded'
+  | 'waitForOperator'
+>;
 
 // A pull request found by its branch name counts only when its head is in this repository: a fork can carry the same branch name.
 // As evidence of a delivery, missing head data is accepted (it can only stop a report). As a source of clone failure reports it is not:
@@ -59,11 +76,21 @@ export class DeliveryCheck {
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {
     const { forge, config } = this.host;
     const { repository, pull_request: pull, review } = job.event;
-    if (!pull || !config.forgejo || review?.human || (review?.commit && review.commit !== sha) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return;
+    if (
+      !pull ||
+      !config.forgejo ||
+      review?.human ||
+      (review?.commit && review.commit !== sha) ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
+    )
+      return;
     const routes = [...config.routes].filter(([, route]) => route.kind === 'ci_success');
-    const identities = await Promise.all(routes.map(async ([label, route]) => ({
-      label, login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN'])
-    })));
+    const identities = await Promise.all(
+      routes.map(async ([label, route]) => ({
+        label,
+        login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN']),
+      })),
+    );
     // An unresolved identity could be another route for the same reviewer. Never guess a route.
     if (!identities.length || identities.some(({ login }) => !login)) return;
     const routeFor = (login: string | undefined) => {
@@ -71,30 +98,76 @@ export class DeliveryCheck {
       return matches.length === 1 ? matches[0]!.label : undefined;
     };
     try {
-      const candidates: { body: string; created: number; native: boolean; rejected: boolean; route: string | undefined; login: string; id?: number | string }[] = [];
+      const candidates: {
+        body: string;
+        created: number;
+        native: boolean;
+        rejected: boolean;
+        route: string | undefined;
+        login: string;
+        id?: number | string;
+      }[] = [];
       if (!review && config.verdictSource !== 'review') {
         for (const comment of await forge.listComments(repository.full_name, pull.number, 100, 'pull')) {
           const login = comment.user?.login?.toLowerCase();
-          if (!login || !identities.some((entry) => entry.login === login) || typeof comment.body !== 'string') continue;
-          const verdict = /^## Verdict: (NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(comment.body);
+          if (!login || !identities.some((entry) => entry.login === login) || typeof comment.body !== 'string')
+            continue;
+          const verdict = /^## Verdict: (NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(
+            comment.body,
+          );
           if (!verdict || verdict[2] !== sha) continue;
-          candidates.push({ body: comment.body, created: Date.parse(comment.created_at), native: false, rejected: verdict[1] === 'NOT OK', route: routeFor(login), login, id: comment.id });
+          candidates.push({
+            body: comment.body,
+            created: Date.parse(comment.created_at),
+            native: false,
+            rejected: verdict[1] === 'NOT OK',
+            route: routeFor(login),
+            login,
+            id: comment.id,
+          });
         }
       }
       if (config.verdictSource !== 'comment') {
         for (const item of await forge.listReviews(repository.full_name, pull.number)) {
           const login = item.user?.login?.toLowerCase();
-          if (!login || !identities.some((entry) => entry.login === login) || item.commit_id !== sha || item.dismissed || item.stale
-            || (item.state !== 'APPROVED' && item.state !== 'REQUEST_CHANGES')) continue;
-          candidates.push({ body: item.body ?? '', created: Date.parse(item.submitted_at ?? ''), native: true, rejected: item.state === 'REQUEST_CHANGES', route: routeFor(login), login, id: item.id });
+          if (
+            !login ||
+            !identities.some((entry) => entry.login === login) ||
+            item.commit_id !== sha ||
+            item.dismissed ||
+            item.stale ||
+            (item.state !== 'APPROVED' && item.state !== 'REQUEST_CHANGES')
+          )
+            continue;
+          candidates.push({
+            body: item.body ?? '',
+            created: Date.parse(item.submitted_at ?? ''),
+            native: true,
+            rejected: item.state === 'REQUEST_CHANGES',
+            route: routeFor(login),
+            login,
+            id: item.id,
+          });
         }
       }
       if (candidates.some(({ created }) => !Number.isFinite(created))) return;
       candidates.sort((a, b) => b.created - a.created);
-      const triggered = review ? candidates.filter((item) => item.native && item.id !== undefined && String(item.id) === String(review.id)) : [];
-      if (review && (triggered.length !== 1 || (review.reviewer && review.reviewer.toLowerCase() !== triggered[0]!.login))) return;
+      const triggered = review
+        ? candidates.filter((item) => item.native && item.id !== undefined && String(item.id) === String(review.id))
+        : [];
+      if (
+        review &&
+        (triggered.length !== 1 || (review.reviewer && review.reviewer.toLowerCase() !== triggered[0]!.login))
+      )
+        return;
       const [latest, previous] = review ? candidates.filter((item) => item.login === triggered[0]!.login) : candidates;
-      if (!latest?.rejected || !latest.route || latest.created === previous?.created || (review && latest !== triggered[0])) return;
+      if (
+        !latest?.rejected ||
+        !latest.route ||
+        latest.created === previous?.created ||
+        (review && latest !== triggered[0])
+      )
+        return;
       const findings = parseReviewEvidence(latest.body).findings;
       if (findings.length !== 1) return;
       return { file: findings[0]!.file, title: findings[0]!.title, route: latest.route, reviewer: latest.login };
@@ -107,24 +180,50 @@ export class DeliveryCheck {
     const { repository, pull_request: pull } = job.event;
     const { forge, config } = this.host;
     const sha = job.round_start_head;
-    if (!pull || !sha || !job.round_finding || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) || !job.started || !job.finished || !config.forgejo) return;
+    if (
+      !pull ||
+      !sha ||
+      !job.round_finding ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ||
+      !job.started ||
+      !job.finished ||
+      !config.forgejo
+    )
+      return;
     // The forge client can authenticate only its own token. Do not guess who used a route-specific token.
-    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets.FORGEJO_TOKEN !== config.forgejo.token) return;
+    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets.FORGEJO_TOKEN !== config.forgejo.token)
+      return;
     try {
       const login = (await forge.agentLogin?.())?.toLowerCase();
       if (!login) return;
       const comments = await forge.listComments(repository.full_name, pull.number, 100, 'pull');
       for (const comment of comments) {
         const created = Date.parse(comment.created_at);
-        if (!(created > job.started && created <= job.finished) || comment.user?.login?.toLowerCase() !== login
-          || typeof comment.id !== 'number' || !Number.isSafeInteger(comment.id) || comment.id < 1 || typeof comment.body !== 'string') continue;
+        if (
+          !(created > job.started && created <= job.finished) ||
+          comment.user?.login?.toLowerCase() !== login ||
+          typeof comment.id !== 'number' ||
+          !Number.isSafeInteger(comment.id) ||
+          comment.id < 1 ||
+          typeof comment.body !== 'string'
+        )
+          continue;
         const [title, head, finding, explanation, evidence] = comment.body.split(/\r?\n/);
-        if (title !== 'No change needed' || head !== 'Head: ' + sha || !/^Finding: \S.{11,}$/.test(finding ?? '')
-          || !/^Explanation: \S.{11,}$/.test(explanation ?? '')) continue;
+        if (
+          title !== 'No change needed' ||
+          head !== 'Head: ' + sha ||
+          !/^Finding: \S.{11,}$/.test(finding ?? '') ||
+          !/^Explanation: \S.{11,}$/.test(explanation ?? '')
+        )
+          continue;
         const [submitted] = parseReviewEvidence('Blocking finding: ' + finding!.slice('Finding: '.length)).findings;
-        if (!submitted || submitted.file !== job.round_finding.file || submitted.title !== job.round_finding.title) continue;
-        if (/^Evidence: .*\b[\w./-]+\.[\w-]+:[1-9]\d*\b/.test(evidence ?? '')
-          || /^Evidence: `[^`\r\n]+` => \S.{7,}$/.test(evidence ?? '')) return comment.id;
+        if (!submitted || submitted.file !== job.round_finding.file || submitted.title !== job.round_finding.title)
+          continue;
+        if (
+          /^Evidence: .*\b[\w./-]+\.[\w-]+:[1-9]\d*\b/.test(evidence ?? '') ||
+          /^Evidence: `[^`\r\n]+` => \S.{7,}$/.test(evidence ?? '')
+        )
+          return comment.id;
       }
     } catch (error) {
       this.host.logger.error('could not read rebuttal for ' + job.key + ':', error.message);
@@ -169,11 +268,18 @@ export class DeliveryCheck {
         const listed = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
         pulls = (Array.isArray(listed) ? listed : []).filter((pr) => pullBranch(pr) === branch);
       }
-      const pushed = pulls.some((pr) => verifiedSameRepository(pr, repository) && Date.parse(pr.updated_at) >= job.started!
-        && (pr.user?.login ?? pr.user?.username)?.toLowerCase() === login);
+      const pushed = pulls.some(
+        (pr) =>
+          verifiedSameRepository(pr, repository) &&
+          Date.parse(pr.updated_at) >= job.started! &&
+          (pr.user?.login ?? pr.user?.username)?.toLowerCase() === login,
+      );
       return pushed ? 'checkout' : 'inconclusive';
     } catch (error) {
-      this.host.logger.error('could not read what ' + job.key + ' pushed, the clone trial stays inconclusive:', error.message);
+      this.host.logger.error(
+        'could not read what ' + job.key + ' pushed, the clone trial stays inconclusive:',
+        error.message,
+      );
       return 'inconclusive';
     }
   }
@@ -189,7 +295,11 @@ export class DeliveryCheck {
   private async judgeDelivery(job: Job): Promise<void> {
     const event = job.event;
     if (!this.host.config.forgejo || !event || event.pull_request || event.type === 'epic.done' || !job.started) return;
-    if (this.host.config.epicLabels.has(job.label) || (event.issue.labels || []).some((name) => this.host.config.epicLabels.has(name))) return;
+    if (
+      this.host.config.epicLabels.has(job.label) ||
+      (event.issue.labels || []).some((name) => this.host.config.epicLabels.has(name))
+    )
+      return;
     try {
       const since = job.started - 60000;
       const repository = event.repository.full_name;
@@ -198,14 +308,22 @@ export class DeliveryCheck {
       if (!issue || issue.state !== 'open') return;
       const branch = 'ai/issue-' + event.issue.number;
       const pulls = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
-      if (pulls.some((pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since)) return;
+      if (
+        pulls.some(
+          (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
+        )
+      )
+        return;
       // A confirmed clone failure is no delivery to judge: the job waits for a later attempt instead of being run once more or escalated (clone-handback.ts).
       if (this.superseded(job)) return;
       const reads = this.commentReads(event);
       if (await this.cloneHandback(job, { pulls, reads })) return;
       // A need only the operator can meet, with an operator ticket this ticket depends on: the ticket waits, and that is no failed delivery.
       const prerequisites = await this.host.operatorDependencies(repository, event.issue.number);
-      if (prerequisites.length) { await this.host.waitForOperator(job, prerequisites); return; }
+      if (prerequisites.length) {
+        await this.host.waitForOperator(job, prerequisites);
+        return;
+      }
       const comments = await reads.comments(event.issue.number);
       // A comment since the run began is a delivery, unless it hands the ticket back: "done, but nothing pushed" or a blocker (see handback.ts).
       const written = comments.filter((comment) => Date.parse(comment.created_at) >= since);
@@ -221,12 +339,30 @@ export class DeliveryCheck {
       const parent = await this.parentComment(event, since, reads);
       if (this.superseded(job)) return;
       if (parent) {
-        this.host.logger.error(repository + '#' + event.issue.number + ': the run commented on #' + parent.number + ' and left the ticket open, a hand-back');
-        await this.host.handback.handle(job, classifyHandback(parent.text) === 'blocker' ? 'blocker' : 'pushed_nothing', parent.text);
+        this.host.logger.error(
+          repository +
+            '#' +
+            event.issue.number +
+            ': the run commented on #' +
+            parent.number +
+            ' and left the ticket open, a hand-back',
+        );
+        await this.host.handback.handle(
+          job,
+          classifyHandback(parent.text) === 'blocker' ? 'blocker' : 'pushed_nothing',
+          parent.text,
+        );
         return;
       }
       if (!job.delivery_retry) {
-        Object.assign(job, { status: 'queued', delivery_retry: 1, started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+        Object.assign(job, {
+          status: 'queued',
+          delivery_retry: 1,
+          started: undefined,
+          conversation_id: undefined,
+          finished: undefined,
+          result: undefined,
+        });
         this.host.logger.error(job.key + ' finished without a pull request or a comment, running it once more');
         return;
       }
@@ -247,13 +383,13 @@ export class DeliveryCheck {
     let login: Promise<string | null> | undefined;
     let parents: Promise<Issue[]> | undefined;
     return {
-      login: () => login ??= forge.agentLogin?.() ?? Promise.resolve(null),
-      parents: () => parents ??= forge.blocks(repository, event.issue.number),
+      login: () => (login ??= forge.agentLogin?.() ?? Promise.resolve(null)),
+      parents: () => (parents ??= forge.blocks(repository, event.issue.number)),
       comments: (number) => {
         const read = comments.get(number) ?? forge.listComments(repository, number, 50);
         comments.set(number, read);
         return read;
-      }
+      },
     };
   }
 
@@ -285,9 +421,21 @@ export class DeliveryCheck {
       return false;
     }
     // A comment on the parent is visible to every ticket under it: only the runs that shared the window can make an unattributed one unambiguous.
-    const concurrentRuns = this.host.jobs.list(true).filter((other) => other !== job && other.started !== undefined
-      && other.started <= now && (other.finished ?? Infinity) >= runStarted).length;
-    const candidates: { scope: 'ticket' | 'pull_request' | 'parent'; issue: number; concurrentRuns?: number; comments: Comment[] }[] = [];
+    const concurrentRuns = this.host.jobs
+      .list(true)
+      .filter(
+        (other) =>
+          other !== job &&
+          other.started !== undefined &&
+          other.started <= now &&
+          (other.finished ?? Infinity) >= runStarted,
+      ).length;
+    const candidates: {
+      scope: 'ticket' | 'pull_request' | 'parent';
+      issue: number;
+      concurrentRuns?: number;
+      comments: Comment[];
+    }[] = [];
     try {
       const comments = await reads.comments(issue);
       candidates.push({ scope: 'ticket', issue, comments });
@@ -297,7 +445,9 @@ export class DeliveryCheck {
     try {
       const branch = 'ai/issue-' + issue;
       pulls ??= await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
-      const pull = (Array.isArray(pulls) ? pulls : []).find((pr) => verifiedSameRepository(pr, repository) && pullBranch(pr) === branch);
+      const pull = (Array.isArray(pulls) ? pulls : []).find(
+        (pr) => verifiedSameRepository(pr, repository) && pullBranch(pr) === branch,
+      );
       if (pull) {
         const comments = await reads.comments(pull.number);
         candidates.push({ scope: 'pull_request', issue, comments });
@@ -322,8 +472,17 @@ export class DeliveryCheck {
     if (this.superseded(job)) return true;
     for (const candidate of candidates) {
       for (const comment of Array.isArray(candidate.comments) ? candidate.comments : []) {
-        const report = classifyCloneHandback({ comment: { login: comment.user?.login, created_at: comment.created_at, body: comment.body },
-          agentLogin, runStarted, now, repository, issue, conversation, scope: candidate.scope, concurrentRuns: candidate.concurrentRuns });
+        const report = classifyCloneHandback({
+          comment: { login: comment.user?.login, created_at: comment.created_at, body: comment.body },
+          agentLogin,
+          runStarted,
+          now,
+          repository,
+          issue,
+          conversation,
+          scope: candidate.scope,
+          concurrentRuns: candidate.concurrentRuns,
+        });
         if (!report) continue;
         try {
           await this.host.reportCloneFailure(report, repository);
@@ -332,7 +491,9 @@ export class DeliveryCheck {
         }
         if (this.superseded(job)) return true;
         if (!(await retryInfra(this.host, job, 'clone', now))) return false;
-        this.host.logger.error(repository + '#' + issue + ': a confirmed clone failure (' + report.class + '), the job is queued again');
+        this.host.logger.error(
+          repository + '#' + issue + ': a confirmed clone failure (' + report.class + '), the job is queued again',
+        );
         return true;
       }
     }
@@ -355,7 +516,16 @@ export class DeliveryCheck {
     // The route the ticket was started with (job.label): a run on the fallback route (job.fell_back) escalates like any other.
     const route = this.host.config.routes.get(job.label);
     if (!this.host.config.failureEscalate || !route?.escalateTo || job.escalated) return false;
-    Object.assign(job, { status: 'queued', escalated: true, failure_escalation: true, escalated_after: 'no_delivery', started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+    Object.assign(job, {
+      status: 'queued',
+      escalated: true,
+      failure_escalation: true,
+      escalated_after: 'no_delivery',
+      started: undefined,
+      conversation_id: undefined,
+      finished: undefined,
+      result: undefined,
+    });
     metrics.inc('forgehands_failure_escalations_total');
     this.host.logger.error(job.key + ': no delivery twice, starting once more on ' + route.escalateTo);
     return true;
@@ -363,7 +533,11 @@ export class DeliveryCheck {
 
   // The newest comment of the agent since the run began on a parent (an issue this one blocks), with the parent's number, or null. A read that fails
   // counts as no comment: an unknown answer never reads as delivered.
-  async parentComment(event: ForgeEvent, since: number, reads: CommentReads): Promise<{ number: number; text: string } | null> {
+  async parentComment(
+    event: ForgeEvent,
+    since: number,
+    reads: CommentReads,
+  ): Promise<{ number: number; text: string } | null> {
     let login: string | null;
     let parents: Issue[];
     try {
@@ -377,8 +551,15 @@ export class DeliveryCheck {
     for (const parent of Array.isArray(parents) ? parents : []) {
       try {
         const comments = await reads.comments(parent.number);
-        const own = comments.filter((comment) => String(comment.user?.login || '').toLowerCase() === login && Date.parse(comment.created_at) >= since);
-        if (own.length) return { number: parent.number, text: String(own.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0].body ?? '') };
+        const own = comments.filter(
+          (comment) =>
+            String(comment.user?.login || '').toLowerCase() === login && Date.parse(comment.created_at) >= since,
+        );
+        if (own.length)
+          return {
+            number: parent.number,
+            text: String(own.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0].body ?? ''),
+          };
       } catch (error) {
         this.host.logger.error('could not read the comments of #' + parent.number + ':', error.message);
       }
@@ -394,18 +575,43 @@ export class DeliveryCheck {
     const login = job.same_head_reviewer;
     const sha = ci!.commit_sha;
     if (!login || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) return false;
-    const fresh = (timestamp: string | undefined) => Boolean(job.started && job.finished
-      && Date.parse(timestamp ?? '') > job.started && Date.parse(timestamp ?? '') <= job.finished);
+    const fresh = (timestamp: string | undefined) =>
+      Boolean(
+        job.started &&
+          job.finished &&
+          Date.parse(timestamp ?? '') > job.started &&
+          Date.parse(timestamp ?? '') <= job.finished,
+      );
     if (config.verdictSource !== 'review') {
       const comments = await forge.listComments(repo, number, 100, 'pull');
-      if (comments.some((comment) => fresh(comment.created_at) && comment.user?.login?.toLowerCase() === login
-        && typeof comment.body === 'string' && comment.body.length >= config.minReviewChars
-        && /^## Verdict: (?:NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(comment.body)?.[1] === sha)) return true;
+      if (
+        comments.some(
+          (comment) =>
+            fresh(comment.created_at) &&
+            comment.user?.login?.toLowerCase() === login &&
+            typeof comment.body === 'string' &&
+            comment.body.length >= config.minReviewChars &&
+            /^## Verdict: (?:NOT OK|OK)\r?\nReviewed head: ([a-f0-9]{40}|[a-f0-9]{64})(?:\r?\n|$)/.exec(
+              comment.body,
+            )?.[1] === sha,
+        )
+      )
+        return true;
     }
     if (config.verdictSource !== 'comment') {
       const reviews = await forge.listReviews(repo, number);
-      if (reviews.some((review) => fresh(review.submitted_at) && review.user?.login?.toLowerCase() === login && !review.dismissed && !review.stale
-        && review.commit_id === ci!.commit_sha && (review.state === 'APPROVED' || review.state === 'REQUEST_CHANGES'))) return true;
+      if (
+        reviews.some(
+          (review) =>
+            fresh(review.submitted_at) &&
+            review.user?.login?.toLowerCase() === login &&
+            !review.dismissed &&
+            !review.stale &&
+            review.commit_id === ci!.commit_sha &&
+            (review.state === 'APPROVED' || review.state === 'REQUEST_CHANGES'),
+        )
+      )
+        return true;
     }
     return false;
   }
@@ -421,26 +627,70 @@ export class DeliveryCheck {
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
       const names = (pr.labels || []).map((label: Json) => label.name);
       // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a review that asks for changes hands it to a human, as the reviewer should have.
-      if (event.bot && !this.host.config.botFixRounds && names.includes(this.host.config.changesLabel) && ![this.host.config.approvedLabel, this.host.config.blockedLabel].some((name) => names.includes(name))) {
-        await this.host.markForHuman(event, 'ForgeHands: the review of commit ' + event.ci.commit_sha.slice(0, 8) + ' asks for changes to this dependency update, and no worker fixes bot pull requests. A human has to look at it.', 'bot_pull_request');
+      if (
+        event.bot &&
+        !this.host.config.botFixRounds &&
+        names.includes(this.host.config.changesLabel) &&
+        ![this.host.config.approvedLabel, this.host.config.blockedLabel].some((name) => names.includes(name))
+      ) {
+        await this.host.markForHuman(
+          event,
+          'ForgeHands: the review of commit ' +
+            event.ci.commit_sha.slice(0, 8) +
+            ' asks for changes to this dependency update, and no worker fixes bot pull requests. A human has to look at it.',
+          'bot_pull_request',
+        );
         return;
       }
       if (event.same_head_review) {
         if (names.includes(this.host.config.blockedLabel)) return;
         if (await this.hasFreshVerdict(job)) return;
       } else {
-        if ([this.host.config.approvedLabel, this.host.config.changesLabel, this.host.config.blockedLabel].some((name) => names.includes(name)) && this.host.config.verdictSource !== 'review') return;
+        if (
+          [this.host.config.approvedLabel, this.host.config.changesLabel, this.host.config.blockedLabel].some((name) =>
+            names.includes(name),
+          ) &&
+          this.host.config.verdictSource !== 'review'
+        )
+          return;
         // Native reviews: any approval or request for changes on the head commit is a verdict (the webhook of the review does the rest).
-        if (this.host.config.verdictSource !== 'comment' && (await this.host.merger.nativeReviews(event.repository.full_name, event.pull_request.number, event.ci.commit_sha)).any) return;
+        if (
+          this.host.config.verdictSource !== 'comment' &&
+          (
+            await this.host.merger.nativeReviews(
+              event.repository.full_name,
+              event.pull_request.number,
+              event.ci.commit_sha,
+            )
+          ).any
+        )
+          return;
         if (this.host.config.verdictSource === 'review' && names.includes(this.host.config.blockedLabel)) return;
       }
       // The first time, review once more: such a run mostly ends early (a blind command, a spent iteration budget), not for good.
       if (!event.same_head_review && !job.verdict_retry) {
-        Object.assign(job, { status: 'queued', verdict_retry: 1, started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+        Object.assign(job, {
+          status: 'queued',
+          verdict_retry: 1,
+          started: undefined,
+          conversation_id: undefined,
+          finished: undefined,
+          result: undefined,
+        });
         this.host.logger.error('review ' + job.key + ' ended without a verdict, running it once more');
         return;
       }
-      await this.host.markForHuman(event, 'ForgeHands: the review of commit ' + event.ci.commit_sha.slice(0, 8) + (event.same_head_review ? ' ended without a fresh verdict (' : ' ended twice without a verdict (') + (this.host.config.verdictSource === 'review' ? 'no approving or rejecting review' : 'no ' + this.host.config.approvedLabel + ' and no ' + this.host.config.changesLabel) + '). A human has to look at this pull request, or push a commit to start the review again.', 'no_verdict');
+      await this.host.markForHuman(
+        event,
+        'ForgeHands: the review of commit ' +
+          event.ci.commit_sha.slice(0, 8) +
+          (event.same_head_review ? ' ended without a fresh verdict (' : ' ended twice without a verdict (') +
+          (this.host.config.verdictSource === 'review'
+            ? 'no approving or rejecting review'
+            : 'no ' + this.host.config.approvedLabel + ' and no ' + this.host.config.changesLabel) +
+          '). A human has to look at this pull request, or push a commit to start the review again.',
+        'no_verdict',
+      );
     } catch (error) {
       this.host.logger.error('could not check the verdict of #' + event.pull_request.number + ':', error.message);
     }

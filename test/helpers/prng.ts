@@ -13,6 +13,6 @@ export function prng(seed) {
   return {
     next,
     int: (below) => Math.floor(next() * below),
-    pick: (list) => list[Math.floor(next() * list.length)]
+    pick: (list) => list[Math.floor(next() * list.length)],
   };
 }

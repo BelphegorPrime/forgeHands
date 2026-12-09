@@ -8,7 +8,8 @@ import { env, withMerge } from './helpers/direct.ts';
 
 const legacy = { deny: ['compose.yaml'], reasons: [null], twoKeys: [] };
 const policyWith = (risk, extra = {}) => ({ 'owner/hello': { deny: ['compose.yaml'], ...extra, risk } });
-const load = (risk, extra = {}) => loadConfig(env(withMerge({ MERGE_POLICY: JSON.stringify(policyWith(risk, extra)) })));
+const load = (risk, extra = {}) =>
+  loadConfig(env(withMerge({ MERGE_POLICY: JSON.stringify(policyWith(risk, extra)) })));
 const fullRule = {
   id: 'migrations',
   severity: 'elevated',
@@ -34,7 +35,9 @@ test('MERGE_POLICY risk: an empty rules list defaults to advisory with no truste
 });
 
 test('MERGE_POLICY risk: a full valid rule round-trips with compiled path regexes', () => {
-  const risk = load({ rules: [fullRule], trusted_check_publishers: ['Bot-CI', 'bot-ci', 'Alpha'] }).mergePolicy.get('owner/hello').risk;
+  const risk = load({ rules: [fullRule], trusted_check_publishers: ['Bot-CI', 'bot-ci', 'Alpha'] }).mergePolicy.get(
+    'owner/hello',
+  ).risk;
   assert.equal(risk.rules.length, 1);
   const [rule] = risk.rules;
   assert.equal(rule.id, 'migrations');
@@ -42,7 +45,12 @@ test('MERGE_POLICY risk: a full valid rule round-trips with compiled path regexe
   assert.ok(rule.paths[0].test('db/migrations/1.sql'));
   assert.deepEqual(rule.kinds, ['added']);
   assert.equal(rule.min_changed_files, 1);
-  assert.deepEqual(rule.gates, { requiredChecks: ['ci/schema'], migrationProofChecks: ['ci/migrate-up-down'], securityReview: true, human: false });
+  assert.deepEqual(rule.gates, {
+    requiredChecks: ['ci/schema'],
+    migrationProofChecks: ['ci/migrate-up-down'],
+    securityReview: true,
+    human: false,
+  });
   assert.deepEqual(risk.trustedCheckPublishers, ['alpha', 'bot-ci']);
 });
 
@@ -55,14 +63,28 @@ test('MERGE_POLICY risk: every invalid shape is rejected with a MERGE_POLICY mes
   const bad = (risk) => () => parseRiskPolicy('owner/hello', risk, legacy);
   assert.throws(bad({ rules: [], bogus: 1 }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: ['x'], bogus: 1 }] }), /MERGE_POLICY/);
-  assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: ['x'] }, { id: 'a', severity: 'low', paths: ['y'] }] }), /MERGE_POLICY/);
+  assert.throws(
+    bad({
+      rules: [
+        { id: 'a', severity: 'low', paths: ['x'] },
+        { id: 'a', severity: 'low', paths: ['y'] },
+      ],
+    }),
+    /MERGE_POLICY/,
+  );
   assert.throws(bad({ rules: [{ id: 'a\nb', severity: 'low', paths: ['x'] }] }), /MERGE_POLICY/);
-  assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: ['x'], required_checks: ['ci/\tx'] }] }), /MERGE_POLICY/);
+  assert.throws(
+    bad({ rules: [{ id: 'a', severity: 'low', paths: ['x'], required_checks: ['ci/\tx'] }] }),
+    /MERGE_POLICY/,
+  );
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: [] }] }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: [''] }] }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', min_changed_files: 0 }] }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', min_changed_files: 1.5 }] }), /MERGE_POLICY/);
-  assert.throws(bad({ rules: [{ id: 'a', severity: 'low', min_changed_files: Number.MAX_SAFE_INTEGER + 1 }] }), /MERGE_POLICY/);
+  assert.throws(
+    bad({ rules: [{ id: 'a', severity: 'low', min_changed_files: Number.MAX_SAFE_INTEGER + 1 }] }),
+    /MERGE_POLICY/,
+  );
   assert.throws(bad({ mode: 'strict', rules: [] }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'critical', paths: ['x'] }] }), /MERGE_POLICY/);
   assert.throws(bad({ rules: [{ id: 'a', severity: 'low', paths: ['x'], human: 'yes' }] }), /MERGE_POLICY/);
@@ -70,25 +92,55 @@ test('MERGE_POLICY risk: every invalid shape is rejected with a MERGE_POLICY mes
 });
 
 test('MERGE_POLICY risk: a check name with surrounding spaces stays exactly as written', () => {
-  const risk = parseRiskPolicy('owner/hello', { rules: [{ id: 'a', severity: 'low', paths: ['x'], required_checks: [' ci/schema '] }] }, legacy);
+  const risk = parseRiskPolicy(
+    'owner/hello',
+    { rules: [{ id: 'a', severity: 'low', paths: ['x'], required_checks: [' ci/schema '] }] },
+    legacy,
+  );
   assert.deepEqual(risk.rules[0].gates.requiredChecks, [' ci/schema ']);
 });
 
 test('MERGE_POLICY risk: revision is hex, order-insensitive and duplicate-insensitive, but changes with any semantic change', () => {
-  const base = { mode: 'advisory', rules: [fullRule, { id: 'docs', severity: 'low', paths: ['docs/**', 'docs/**'], required_checks: ['ci/docs', 'ci/docs'] }], trusted_check_publishers: ['Bot-CI'] };
-  const reordered = { rules: [{ required_checks: ['ci/docs'], paths: ['docs/**'], severity: 'low', id: 'docs' }, { ...fullRule, paths: ['db/migrations/**', 'db/migrations/**'], kinds: ['added', 'added'] }], trusted_check_publishers: ['bot-ci', 'BOT-CI'], mode: 'advisory' };
+  const base = {
+    mode: 'advisory',
+    rules: [
+      fullRule,
+      { id: 'docs', severity: 'low', paths: ['docs/**', 'docs/**'], required_checks: ['ci/docs', 'ci/docs'] },
+    ],
+    trusted_check_publishers: ['Bot-CI'],
+  };
+  const reordered = {
+    rules: [
+      { required_checks: ['ci/docs'], paths: ['docs/**'], severity: 'low', id: 'docs' },
+      { ...fullRule, paths: ['db/migrations/**', 'db/migrations/**'], kinds: ['added', 'added'] },
+    ],
+    trusted_check_publishers: ['bot-ci', 'BOT-CI'],
+    mode: 'advisory',
+  };
   const a = parseRiskPolicy('owner/hello', base, legacy);
   const b = parseRiskPolicy('owner/hello', reordered, legacy);
   assert.match(a.revision, /^[0-9a-f]{64}$/);
   assert.equal(a.revision, b.revision);
-  const changedPath = parseRiskPolicy('owner/hello', { ...base, rules: [{ ...fullRule, paths: ['db/other/**'] }, base.rules[1]] }, legacy);
+  const changedPath = parseRiskPolicy(
+    'owner/hello',
+    { ...base, rules: [{ ...fullRule, paths: ['db/other/**'] }, base.rules[1]] },
+    legacy,
+  );
   assert.notEqual(changedPath.revision, a.revision);
-  const changedCheck = parseRiskPolicy('owner/hello', { ...base, rules: [{ ...fullRule, required_checks: ['ci/other'] }, base.rules[1]] }, legacy);
+  const changedCheck = parseRiskPolicy(
+    'owner/hello',
+    { ...base, rules: [{ ...fullRule, required_checks: ['ci/other'] }, base.rules[1]] },
+    legacy,
+  );
   assert.notEqual(changedCheck.revision, a.revision);
   const changedMode = parseRiskPolicy('owner/hello', { ...base, mode: 'enforced' }, legacy);
   assert.notEqual(changedMode.revision, a.revision);
   const changedDeny = parseRiskPolicy('owner/hello', base, { deny: ['other.yaml'], reasons: [null], twoKeys: [] });
   assert.notEqual(changedDeny.revision, a.revision);
-  const changedReason = parseRiskPolicy('owner/hello', base, { deny: ['compose.yaml'], reasons: ['needs a human'], twoKeys: [] });
+  const changedReason = parseRiskPolicy('owner/hello', base, {
+    deny: ['compose.yaml'],
+    reasons: ['needs a human'],
+    twoKeys: [],
+  });
   assert.notEqual(changedReason.revision, a.revision);
 });

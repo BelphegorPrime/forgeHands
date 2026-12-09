@@ -19,10 +19,14 @@ async function fixture(t: TestContext, reply: (method: string, path: string) => 
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-quiesce-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'jobs.json');
-  const config = loadConfig({ FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery', OPENHANDS_API_URL: 'https://openhands.example',
-    OPENHANDS_API_KEY: 'k'.repeat(24), ALLOWED_REPOS: repo,
+  const config = loadConfig({
+    FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery',
+    OPENHANDS_API_URL: 'https://openhands.example',
+    OPENHANDS_API_KEY: 'k'.repeat(24),
+    ALLOWED_REPOS: repo,
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
-    ...(dry ? { DRY_RUN: '1' } : {}) });
+    ...(dry ? { DRY_RUN: '1' } : {}),
+  });
   if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const jobs = new JobStore(file, logger);
   const calls: string[] = [];
@@ -35,14 +39,29 @@ async function fixture(t: TestContext, reply: (method: string, path: string) => 
     return reply(method, parsed.pathname);
   };
   const dispatcher = new Dispatcher(config, jobs, send, logger);
-  const add = (status: JobStatus, number = 5, repository = repo, pull?: number, id?: string) => jobs.add({
-    status, created: Date.now(), key: repository + '#' + number + ':ai:ready', label: 'ai:ready', conversation_id: id,
-    event: { type: 'issues.labeled', source: 'forgejo', sender: { login: null },
-      repository: { full_name: repository, clone_url: null, html_url: null, default_branch: 'main' },
-      issue: { number, title: 'fixture', body: '', html_url: null, comments: 0, labels: [] },
-      ...(pull === undefined ? {} : { pull_request: { number: pull, head_ref: 'ai/issue-' + number, html_url: null } }) }
-  });
-  const reload = async () => { const disk = new JobStore(file, logger); await disk.load(); return disk; };
+  const add = (status: JobStatus, number = 5, repository = repo, pull?: number, id?: string) =>
+    jobs.add({
+      status,
+      created: Date.now(),
+      key: repository + '#' + number + ':ai:ready',
+      label: 'ai:ready',
+      conversation_id: id,
+      event: {
+        type: 'issues.labeled',
+        source: 'forgejo',
+        sender: { login: null },
+        repository: { full_name: repository, clone_url: null, html_url: null, default_branch: 'main' },
+        issue: { number, title: 'fixture', body: '', html_url: null, comments: 0, labels: [] },
+        ...(pull === undefined
+          ? {}
+          : { pull_request: { number: pull, head_ref: 'ai/issue-' + number, html_url: null } }),
+      },
+    });
+  const reload = async () => {
+    const disk = new JobStore(file, logger);
+    await disk.load();
+    return disk;
+  };
   return { dispatcher, jobs, add, calls, reload };
 }
 
@@ -52,7 +71,8 @@ test('drains only owned issue and pull jobs; pauses one shared owned conversatio
   const states = ['running', 'running', 'paused'];
   const f = await fixture(t, (method, p) => {
     if (method === 'POST' && p === path + '/pause') return new Response(null, { status: 202 });
-    assert.equal(method, 'GET'); assert.equal(p, path);
+    assert.equal(method, 'GET');
+    assert.equal(p, path);
     return ok(states.shift()!);
   });
   const queued = f.add('queued');
@@ -61,15 +81,21 @@ test('drains only owned issue and pull jobs; pauses one shared owned conversatio
   const otherRepo = f.add('queued', 5, 'owner/other');
   const otherPull = f.add('queued', 5, repo, 28);
   queued.next_try = Date.now() + 1000;
-  retained.waiting_for = [4]; retained.waiting_for_files = [6]; retained.waiting_for_run = true; retained.retry_at = Date.now() + 1000;
+  retained.waiting_for = [4];
+  retained.waiting_for_files = [6];
+  retained.waiting_for_run = true;
+  retained.retry_at = Date.now() + 1000;
   await f.jobs.persist();
   await f.dispatcher.quiesceE2eJobs('OWNER/E2E', [5], [27]);
   assert.deepEqual(f.calls, ['GET ' + path, 'POST ' + path + '/pause', 'GET ' + path, 'GET ' + path]);
   const rows = (await f.reload()).jobs;
   for (const original of [queued, retained, owned]) {
     const row = rows.get(original.id)!;
-    assert.equal(row.status, 'deleted'); assert.ok(row.finished); assert.match(row.result ?? '', /^dropped:/);
-    for (const key of ['waiting_for', 'waiting_for_files', 'waiting_for_run', 'next_try', 'retry_at']) assert.equal(Object.hasOwn(row, key), false);
+    assert.equal(row.status, 'deleted');
+    assert.ok(row.finished);
+    assert.match(row.result ?? '', /^dropped:/);
+    for (const key of ['waiting_for', 'waiting_for_files', 'waiting_for_run', 'next_try', 'retry_at'])
+      assert.equal(Object.hasOwn(row, key), false);
   }
   assert.equal(rows.get(otherRepo.id)?.status, 'queued');
   assert.equal(rows.get(otherPull.id)?.status, 'queued');
@@ -79,12 +105,18 @@ test('inactive and absent jobs do not pause; a pause 404 requires a confirming G
   let first = true;
   const f = await fixture(t, (method, path) => {
     if (path === endpoint + 'inactive') return Response.json({ status: 'finished' });
-    if (path === endpoint + 'pause404' && method === 'GET' && first) { first = false; return ok('running'); }
+    if (path === endpoint + 'pause404' && method === 'GET' && first) {
+      first = false;
+      return ok('running');
+    }
     return new Response(null, { status: 404 });
   });
   for (const id of ['inactive', 'absent', 'pause404']) f.add('running', 5, repo, undefined, id);
   await f.dispatcher.quiesceE2eJobs(repo, [5], []);
-  assert.deepEqual(f.calls.filter((call) => call.startsWith('POST')), ['POST ' + endpoint + 'pause404/pause']);
+  assert.deepEqual(
+    f.calls.filter((call) => call.startsWith('POST')),
+    ['POST ' + endpoint + 'pause404/pause'],
+  );
   assert.equal(f.calls.filter((call) => call === 'GET ' + endpoint + 'pause404').length, 2);
   assert.equal((await f.reload()).list().filter((row) => row.status === 'deleted').length, 3);
 });
@@ -99,7 +131,7 @@ test('startup recovery deletes the ledger row for an idle conversation without p
 });
 
 test('pause failure leaves its row active while earlier confirmed cleanup is durable', async (t) => {
-  const f = await fixture(t, (method) => method === 'POST' ? new Response(null, { status: 502 }) : ok('running'));
+  const f = await fixture(t, (method) => (method === 'POST' ? new Response(null, { status: 502 }) : ok('running')));
   const queued = f.add('queued');
   const active = f.add('running', 5, repo, undefined, 'cannot-pause');
   await f.jobs.persist();
@@ -111,7 +143,7 @@ test('pause failure leaves its row active while earlier confirmed cleanup is dur
 });
 
 test('polling an active conversation that never stops is bounded', async (t) => {
-  const f = await fixture(t, (method) => method === 'POST' ? new Response(null, { status: 202 }) : ok('running'));
+  const f = await fixture(t, (method) => (method === 'POST' ? new Response(null, { status: 202 }) : ok('running')));
   const active = f.add('running', 5, repo, undefined, 'still-running');
   await f.jobs.persist();
   await assert.rejects(f.dispatcher.quiesceE2eJobs(repo, [5], []), /Timed out/);
@@ -120,7 +152,9 @@ test('polling an active conversation that never stops is bounded', async (t) => 
 });
 
 test('shared, unidentified and dry-run jobs fail closed without contacting OpenHands', async (t) => {
-  const noCall = () => { throw new Error('unexpected OpenHands request'); };
+  const noCall = () => {
+    throw new Error('unexpected OpenHands request');
+  };
   const shared = await fixture(t, noCall);
   shared.add('queued', 5, repo, undefined, 'shared');
   shared.add('running', 5, 'owner/unrelated', undefined, 'shared');
@@ -142,9 +176,13 @@ test('failed persistence restores selection and retry safely commits the same tr
   active.waiting_for = [4];
   await f.jobs.persist();
   const persist = f.jobs.persist.bind(f.jobs);
-  f.jobs.persist = async () => { throw new Error('storage unavailable'); };
+  f.jobs.persist = async () => {
+    throw new Error('storage unavailable');
+  };
   await assert.rejects(f.dispatcher.quiesceE2eJobs(repo, [5], []), /storage unavailable/);
-  assert.equal(active.status, 'waiting'); assert.deepEqual(active.waiting_for, [4]); assert.equal(active.result, undefined);
+  assert.equal(active.status, 'waiting');
+  assert.deepEqual(active.waiting_for, [4]);
+  assert.equal(active.result, undefined);
   assert.equal((await f.reload()).jobs.get(active.id)?.status, 'waiting');
   f.jobs.persist = persist;
   await f.dispatcher.quiesceE2eJobs(repo, [5], []);
@@ -158,9 +196,13 @@ async function restarted(t: TestContext, seed: (add: ReturnType<typeof seeder>) 
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-quiesce-restart-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, 'jobs.json');
-  const config = loadConfig({ FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery', OPENHANDS_API_URL: 'https://openhands.example',
-    OPENHANDS_API_KEY: 'k'.repeat(24), ALLOWED_REPOS: repo,
-    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }) });
+  const config = loadConfig({
+    FORGE_WEBHOOK_SECRET: 'test-secret-for-e2e-recovery',
+    OPENHANDS_API_URL: 'https://openhands.example',
+    OPENHANDS_API_KEY: 'k'.repeat(24),
+    ALLOWED_REPOS: repo,
+    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
+  });
   if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const before = new JobStore(file, logger);
   const rows = new Map<string, string>();
@@ -169,32 +211,52 @@ async function restarted(t: TestContext, seed: (add: ReturnType<typeof seeder>) 
   const jobs = new JobStore(file, logger);
   await jobs.load();
   const world = createWorld(0, () => Date.now()) as unknown as {
-    send: Fetch; openhands: string[]; writes: string[]; conversations: Record<string, string>; pauses: Record<string, { settle?: number; fail?: number }>;
+    send: Fetch;
+    openhands: string[];
+    writes: string[];
+    conversations: Record<string, string>;
+    pauses: Record<string, { settle?: number; fail?: number }>;
   };
   const dispatcher = new Dispatcher(config, jobs, world.send, logger);
-  const reopen = async () => { const disk = new JobStore(file, logger); await disk.load(); return (name: string) => disk.jobs.get(rows.get(name)!)?.status; };
+  const reopen = async () => {
+    const disk = new JobStore(file, logger);
+    await disk.load();
+    return (name: string) => disk.jobs.get(rows.get(name)!)?.status;
+  };
   return { dispatcher, world, jobs, reopen };
 }
 function seeder(store: JobStore, rows: Map<string, string>) {
   return (name: string, status: JobStatus, number = 5, repository = repo, pull?: number, id?: string) => {
     const job = store.add({
-      status, created: Date.now(), key: repository + '#' + number + ':ai:ready', label: 'ai:ready', conversation_id: id,
-      event: { type: 'issues.labeled', source: 'forgejo', sender: { login: null },
+      status,
+      created: Date.now(),
+      key: repository + '#' + number + ':ai:ready',
+      label: 'ai:ready',
+      conversation_id: id,
+      event: {
+        type: 'issues.labeled',
+        source: 'forgejo',
+        sender: { login: null },
         repository: { full_name: repository, clone_url: null, html_url: null, default_branch: 'main' },
         issue: { number, title: 'fixture', body: '', html_url: null, comments: 0, labels: [] },
-        ...(pull === undefined ? {} : { pull_request: { number: pull, head_ref: 'ai/issue-' + number, html_url: null } }) }
+        ...(pull === undefined
+          ? {}
+          : { pull_request: { number: pull, head_ref: 'ai/issue-' + number, html_url: null } }),
+      },
     });
     rows.set(name, job.id);
     return job;
   };
 }
-const openhands = (world: { openhands: string[] }) => world.openhands.map((call) => call.replace(/^(\w+) \/api\/conversations\//, '$1 '));
+const openhands = (world: { openhands: string[] }) =>
+  world.openhands.map((call) => call.replace(/^(\w+) \/api\/conversations\//, '$1 '));
 
 test('after a restart the reloaded ledger is quiesced through the replay fake: scoped rows drop, a running owned job is paused until GET reads inactive', async (t) => {
   const f = await restarted(t, (add) => {
     add('queued', 'queued');
     const waiting = add('waiting', 'waiting', 5, repo, undefined, 'conv-w');
-    waiting.waiting_for = [4]; waiting.waiting_for_run = true;
+    waiting.waiting_for = [4];
+    waiting.waiting_for_run = true;
     add('owned', 'running', 5, repo, 27, 'conv-w');
     add('otherRepo', 'queued', 5, 'owner/other');
     add('otherPull', 'queued', 5, repo, 28);
@@ -216,7 +278,10 @@ test('after a restart the reloaded ledger is quiesced through the replay fake: s
 });
 
 test('after a restart an already finished conversation is cleaned up without a pause', async (t) => {
-  const f = await restarted(t, (add) => { add('done', 'running', 5, repo, undefined, 'conv-done'); add('kept', 'running', 6, repo, 30, 'conv-kept'); });
+  const f = await restarted(t, (add) => {
+    add('done', 'running', 5, repo, undefined, 'conv-done');
+    add('kept', 'running', 6, repo, 30, 'conv-kept');
+  });
   f.world.conversations['conv-done'] = 'finished';
   f.world.conversations['conv-kept'] = 'running';
   await f.dispatcher.quiesceE2eJobs(repo, [5], []);
@@ -228,7 +293,11 @@ test('after a restart an already finished conversation is cleaned up without a p
 });
 
 test('after a restart an empty OpenHands inventory answers 404 and cleanup succeeds without a pause', async (t) => {
-  const f = await restarted(t, (add) => { add('gone', 'running', 5, repo, undefined, 'conv-gone'); add('unstarted', 'queued'); add('other', 'queued', 5, 'owner/other'); });
+  const f = await restarted(t, (add) => {
+    add('gone', 'running', 5, repo, undefined, 'conv-gone');
+    add('unstarted', 'queued');
+    add('other', 'queued', 5, 'owner/other');
+  });
   assert.deepEqual(f.world.conversations, {});
   await f.dispatcher.quiesceE2eJobs(repo, [5], []);
   assert.deepEqual(openhands(f.world), ['GET conv-gone']);
@@ -252,7 +321,10 @@ test('after a restart a pause error that leaves the conversation running rejects
   const calls = openhands(f.world);
   assert.equal(calls.filter((call) => call.startsWith('POST')).length, 1);
   assert.ok(calls.includes('POST conv-stuck/pause'));
-  assert.equal(calls.some((call) => /resume/.test(call)), false);
+  assert.equal(
+    calls.some((call) => /resume/.test(call)),
+    false,
+  );
   assert.equal(f.world.conversations['conv-stuck'], 'running');
   const status = await f.reopen();
   assert.equal(status('unstarted'), 'deleted');

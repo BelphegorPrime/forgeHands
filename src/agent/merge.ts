@@ -70,8 +70,15 @@ export class Merger {
   // The wait between re-reads of `mergeable` (see readMergeable). A test replaces it.
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  constructor(config: DirectConfig, send: Fetch = fetch, logger: Logger = console,
-    later: (run: () => void, ms: number) => void = (run, ms) => { setTimeout(run, ms).unref(); }, dry: DryLog = new DryLog(logger)) {
+  constructor(
+    config: DirectConfig,
+    send: Fetch = fetch,
+    logger: Logger = console,
+    later: (run: () => void, ms: number) => void = (run, ms) => {
+      setTimeout(run, ms).unref();
+    },
+    dry: DryLog = new DryLog(logger),
+  ) {
     this.config = config;
     this.send = send;
     this.logger = logger;
@@ -103,7 +110,14 @@ export class Merger {
     try {
       if (await this.forge.hasWorkflows(repository, sha)) return false;
     } catch (error) {
-      this.logger.error('could not tell whether ' + repository + ' has workflows at ' + sha.slice(0, 7) + ', not treating it as without CI:', error.message);
+      this.logger.error(
+        'could not tell whether ' +
+          repository +
+          ' has workflows at ' +
+          sha.slice(0, 7) +
+          ', not treating it as without CI:',
+        error.message,
+      );
       return false;
     }
     this.noCiSeen.add(key);
@@ -124,8 +138,9 @@ export class Merger {
   // `human`: the comment hands the pull request to a human, so it mentions him (and is the only kind that does).
   async remark(repository: string, number: number, text: string, human = false, retryable = false): Promise<void> {
     const mention = human ? mentionOf(this.config) : '';
-    try { await this.forge.addComment(repository, number, mention + 'ForgeHands: ' + text); }
-    catch (error) {
+    try {
+      await this.forge.addComment(repository, number, mention + 'ForgeHands: ' + text);
+    } catch (error) {
       if (retryable) throw error;
       this.logger.error('could not comment on #' + number + ':', error.message);
     }
@@ -134,7 +149,15 @@ export class Merger {
   // The message for the human about this pull request (kind: handover, blocked, conflict, failed); nothing is built when the kind is not wanted.
   tell(kind: string, repository: string, number: number, facts: Partial<Facts>, htmlUrl?: unknown): void {
     if (!this.notifier.wants(kind)) return;
-    this.notifier.notify(immediateMessage(this.config.notify.language, kind, { repository, number, link: pullUrl(this.config, repository, number, htmlUrl), ...facts }), repository);
+    this.notifier.notify(
+      immediateMessage(this.config.notify.language, kind, {
+        repository,
+        number,
+        link: pullUrl(this.config, repository, number, htmlUrl),
+        ...facts,
+      }),
+      repository,
+    );
   }
 
   // Returns the outcome as a status string; nothing here throws. Every outcome is reported (see report): a merge, or the reason it did not merge.
@@ -164,7 +187,9 @@ export class Merger {
     const last = this.decisionLogged.get(logKey);
     if (last !== undefined && now - last < DECISION_LOG_MS) return;
     this.decisionLogged.set(logKey, now);
-    if (this.decisionLogged.size > 1000) for (const [key, at] of [...this.decisionLogged]) if (now - at >= DECISION_LOG_MS) this.decisionLogged.delete(key);
+    if (this.decisionLogged.size > 1000)
+      for (const [key, at] of [...this.decisionLogged])
+        if (now - at >= DECISION_LOG_MS) this.decisionLogged.delete(key);
     this.logger.error(repository + '#' + number + ': not merged: ' + outcome);
   }
 
@@ -178,7 +203,11 @@ export class Merger {
       const pr = await this.forge.getPull(repository, number);
       if (!pr || pr.state !== 'open' || pr.merged) return 'not_open';
       // Judged from the pull request as Forgejo has it now, not from the event: an agent branch, or a pull request of a listed bot.
-      const bot = isBotPull({ authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos }, pr, repository);
+      const bot = isBotPull(
+        { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos },
+        pr,
+        repository,
+      );
       if (!bot && !/^ai\/issue-\d+$/.test(pullBranch(pr))) return 'not_an_agent_branch';
       const sha = pr.head.sha;
       seen.sha = sha;
@@ -194,11 +223,18 @@ export class Merger {
       // A failed check is the same refusal as a red CI at the merge gate below, and takes no approval label off.
       if (review.reason === 'ci_failed') return metrics.refused('ci_not_green');
       // No label to take off: a review that does not (yet) say yes is simply not a reason to merge.
-      if (!labelled && !review.ok) return review.reason === 'changes_requested' ? 'changes_requested' : review.reason === 'not_enough' ? 'awaiting_approvals' : 'not_approved';
+      if (!labelled && !review.ok)
+        return review.reason === 'changes_requested'
+          ? 'changes_requested'
+          : review.reason === 'not_enough'
+            ? 'awaiting_approvals'
+            : 'not_approved';
       // The reviewer sometimes sets the label a moment before it posts the verdict comment. A label that arrives first is looked at
       // once more after a short wait, instead of being taken off at once (the wait does not hold the webhook delivery).
       if (!review.ok && review.reason === 'none' && !regraced && this.config.approvalGraceMs > 0) {
-        this.later(() => { this.handle(event, true).catch((error) => this.logger.error('late approval check failed:', error.message)); }, this.config.approvalGraceMs);
+        this.later(() => {
+          this.handle(event, true).catch((error) => this.logger.error('late approval check failed:', error.message));
+        }, this.config.approvalGraceMs);
         return 'awaiting_review';
       }
       if (!review.ok) {
@@ -222,16 +258,31 @@ export class Merger {
       if (protectedFiles.length) {
         // The human gets one comment with everything he needs: why a human, which paths, what the security review found. While a security
         // review of this commit is still under way the hand-over waits for it (the dispatcher hands over when that run ends).
-        if (this.hasSecurityRoute() && this.securityPending(repository, number, sha) && !(await this.securityReview(repository, number, sha))) return 'awaiting_security_review';
+        if (
+          this.hasSecurityRoute() &&
+          this.securityPending(repository, number, sha) &&
+          !(await this.securityReview(repository, number, sha))
+        )
+          return 'awaiting_security_review';
         if (!(await this.twoKeysHold(repository, number, sha, policy, protectedFiles))) {
-          await this.remark(repository, number, await this.handOverText(repository, number, sha, policy, protectedFiles, current?.mergeable === false), true);
+          await this.remark(
+            repository,
+            number,
+            await this.handOverText(repository, number, sha, policy, protectedFiles, current?.mergeable === false),
+            true,
+          );
           await this.tellHandOver(repository, number, sha, policy, protectedFiles, current);
           return metrics.refused('protected_paths');
         }
         twoKeys = true;
       }
       if (current?.mergeable === false) {
-        await this.remark(repository, number, 'approved and green, but the pull request does not merge cleanly (conflict). A human has to look at it.', true);
+        await this.remark(
+          repository,
+          number,
+          'approved and green, but the pull request does not merge cleanly (conflict). A human has to look at it.',
+          true,
+        );
         this.tell('conflict', repository, number, { title: current?.title }, current?.html_url);
         return metrics.refused('not_mergeable');
       }
@@ -239,8 +290,15 @@ export class Merger {
       if (twoKeys && !revert) {
         if (this.config.twoKeysDailyLimit && this.twoKeysToday(repository) >= this.config.twoKeysDailyLimit) {
           const limit = 'daily limit of ' + this.config.twoKeysDailyLimit + ' merges through two keys reached';
-          await this.remark(repository, number, await this.handOverText(repository, number, sha, policy, protectedFiles, false)
-            + '\n\nNot merged: ' + limit + ' (TWO_KEYS_DAILY_LIMIT). A human has to merge it.', true);
+          await this.remark(
+            repository,
+            number,
+            (await this.handOverText(repository, number, sha, policy, protectedFiles, false)) +
+              '\n\nNot merged: ' +
+              limit +
+              ' (TWO_KEYS_DAILY_LIMIT). A human has to merge it.',
+            true,
+          );
           await this.tellHandOver(repository, number, sha, policy, protectedFiles, current);
           return metrics.refused('daily_limit');
         }
@@ -251,22 +309,43 @@ export class Merger {
       // a revert and a two-key merge without TWO_KEYS_HOLD_MINUTES stay unmerged while it is on. Taking it off is a label change that carries
       // the approval, so the merge is looked at again then.
       if (labels.includes(this.config.holdLabel)) return metrics.refused('held_label');
-      await this.forge.mergePull(repository, number, { method: this.config.mergeMethod, headSha: sha, deleteBranch: true });
+      await this.forge.mergePull(repository, number, {
+        method: this.config.mergeMethod,
+        headSha: sha,
+        deleteBranch: true,
+      });
       metrics.inc('forgehands_merges_total', { repository: repository.toLowerCase() });
       await this.recordMerge(repository, number, pullBranch(pr), twoKeys);
       this.note(this.ticketOf(repository, number, bot ? null : pullBranch(pr)), 'merged');
       const checks = ci === 'no_ci' ? 'there is no CI in this repository' : 'CI green';
-      await this.remark(repository, number, twoKeys ? 'merged: approved by the reviewer and the security review, ' + checks + '; the protected paths it touches are configured for two keys.'
-        : 'merged: approved by the reviewer, ' + checks + ', no protected path touched.');
+      await this.remark(
+        repository,
+        number,
+        twoKeys
+          ? 'merged: approved by the reviewer and the security review, ' +
+              checks +
+              '; the protected paths it touches are configured for two keys.'
+          : 'merged: approved by the reviewer, ' + checks + ', no protected path touched.',
+      );
       // A bot's pull request belongs to no ticket: there is nothing to close.
       if (bot) return 'merged';
       const issue = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
-      try { await this.forge.closeIssue(repository, issue); }
-      catch (error) { this.logger.error('could not close issue #' + issue + ':', error.message); }
+      try {
+        await this.forge.closeIssue(repository, issue);
+      } catch (error) {
+        this.logger.error('could not close issue #' + issue + ':', error.message);
+      }
       return 'merged';
     } catch (error) {
       this.logger.error('auto-merge of ' + repository + '#' + number + ' failed:', error.message);
-      await this.remark(repository, number, 'approved and green, but the merge failed (' + String(error.message).slice(0, 120) + '). A human has to look at this pull request.', true);
+      await this.remark(
+        repository,
+        number,
+        'approved and green, but the merge failed (' +
+          String(error.message).slice(0, 120) +
+          '). A human has to look at this pull request.',
+        true,
+      );
       this.tell('failed', repository, number, { why: 'merge_failed' });
       return metrics.refused('merge_failed');
     }
@@ -294,7 +373,14 @@ export class Merger {
     } catch (error) {
       this.logger.error('could not read the merge commit of #' + number + ':', error.message);
     }
-    this.ledger.merges.push({ repository: repository.toLowerCase(), number, branch, sha, merged_at: this.now(), two_keys: twoKeys });
+    this.ledger.merges.push({
+      repository: repository.toLowerCase(),
+      number,
+      branch,
+      sha,
+      merged_at: this.now(),
+      two_keys: twoKeys,
+    });
     await this.saveLedger();
   }
 
@@ -302,21 +388,38 @@ export class Merger {
   twoKeysToday(repository: string): number {
     if (!this.ledger) return 0;
     const since = this.now() - DAY_MS;
-    return this.ledger.merges.filter((entry) => entry.two_keys && entry.repository === repository.toLowerCase() && entry.merged_at > since).length;
+    return this.ledger.merges.filter(
+      (entry) => entry.two_keys && entry.repository === repository.toLowerCase() && entry.merged_at > since,
+    ).length;
   }
 
   // The hold of a two-key merge (TWO_KEYS_HOLD_MINUTES): 'go' when the merge may happen now; otherwise 'held' (the hold runs; it is started here, and
   // commented once per hold period) or 'held_label' (HOLD_LABEL is on). A hold belongs to one commit: a new commit clears it. Taking the label off
   // starts a full hold period again, so the operator always gets the whole time. Off (0) or without a ledger: 'go'.
-  async holdGate(repository: string, number: number, sha: string, labels: string[]): Promise<'go' | 'held' | 'held_label'> {
+  async holdGate(
+    repository: string,
+    number: number,
+    sha: string,
+    labels: string[],
+  ): Promise<'go' | 'held' | 'held_label'> {
     const store = this.ledger;
     if (!store || !this.config.twoKeysHoldMinutes) return 'go';
     const key = holdKey(repository, number);
     const now = this.now();
     let hold = store.holds.get(key);
-    if (hold && hold.sha !== sha) { store.holds.delete(key); hold = undefined; }
+    if (hold && hold.sha !== sha) {
+      store.holds.delete(key);
+      hold = undefined;
+    }
     if (labels.includes(this.config.holdLabel)) {
-      store.holds.set(key, { repository, number, sha, since: hold?.since ?? now, merge_after: null, check_at: now + HOLD_RECHECK_MS });
+      store.holds.set(key, {
+        repository,
+        number,
+        sha,
+        since: hold?.since ?? now,
+        merge_after: null,
+        check_at: now + HOLD_RECHECK_MS,
+      });
       await this.saveLedger();
       return 'held_label';
     }
@@ -330,12 +433,30 @@ export class Merger {
     }
     // No hold yet, or HOLD_LABEL came off: a full hold period starts now.
     const until = now + this.config.twoKeysHoldMinutes * 60000;
-    store.holds.set(key, { repository, number, sha, since: now, merge_after: until, check_at: Math.min(until, now + HOLD_RECHECK_MS) });
+    store.holds.set(key, {
+      repository,
+      number,
+      sha,
+      since: now,
+      merge_after: until,
+      check_at: Math.min(until, now + HOLD_RECHECK_MS),
+    });
     await this.saveLedger();
-    try { await this.forge.findOrCreateLabel(repository, this.config.holdLabel, '#fbca04'); }
-    catch (error) { this.logger.error('could not create the label ' + this.config.holdLabel + ':', error.message); }
-    await this.remark(repository, number, 'approved by both keys. It merges at ' + new Date(until).toISOString().slice(11, 16) + ' UTC unless the label `'
-      + this.config.holdLabel + '` is put on this pull request or a new commit arrives.', true);
+    try {
+      await this.forge.findOrCreateLabel(repository, this.config.holdLabel, '#fbca04');
+    } catch (error) {
+      this.logger.error('could not create the label ' + this.config.holdLabel + ':', error.message);
+    }
+    await this.remark(
+      repository,
+      number,
+      'approved by both keys. It merges at ' +
+        new Date(until).toISOString().slice(11, 16) +
+        ' UTC unless the label `' +
+        this.config.holdLabel +
+        '` is put on this pull request or a new commit arrives.',
+      true,
+    );
     return 'held';
   }
 
@@ -351,8 +472,14 @@ export class Merger {
       looked = true;
       try {
         const pr = await this.forge.getPull(hold.repository, hold.number);
-        if (!pr || pr.state !== 'open' || pr.merged || pr.head?.sha !== hold.sha) { store.holds.delete(key); continue; }
-        await this.handle({ repository: { full_name: hold.repository }, pull_request: { number: hold.number } } as unknown as ForgeEvent);
+        if (!pr || pr.state !== 'open' || pr.merged || pr.head?.sha !== hold.sha) {
+          store.holds.delete(key);
+          continue;
+        }
+        await this.handle({
+          repository: { full_name: hold.repository },
+          pull_request: { number: hold.number },
+        } as unknown as ForgeEvent);
       } catch (error) {
         this.logger.error('could not look again at the hold of #' + hold.number + ':', error.message);
       }
@@ -366,8 +493,11 @@ export class Merger {
   }
 
   async saveLedger(): Promise<void> {
-    try { await this.ledger!.persist(this.now()); }
-    catch (error) { this.logger.error('could not persist the holds:', error.message); }
+    try {
+      await this.ledger!.persist(this.now());
+    } catch (error) {
+      this.logger.error('could not persist the holds:', error.message);
+    }
   }
 
   // The verdict word of the latest security review comment for this commit ("OK" or "CONCERNS"), or null. Advisory, written by the
@@ -375,24 +505,42 @@ export class Merger {
   async securityReview(repository: string, number: number, sha: string): Promise<string | null> {
     const comments = await this.forge.listComments(repository, number, 100);
     const found = (Array.isArray(comments) ? comments : [])
-      .filter((comment: Json) => !this.config.securityReviewers || this.config.securityReviewers.has(String(comment.user?.login || comment.user?.username || '').toLowerCase()))
+      .filter(
+        (comment: Json) =>
+          !this.config.securityReviewers ||
+          this.config.securityReviewers.has(String(comment.user?.login || comment.user?.username || '').toLowerCase()),
+      )
       .map((comment: Json) => ({ at: Date.parse(comment.created_at), text: String(comment.body || '').slice(0, 600) }))
-      .filter((entry) => /security review\s*:\s*(ok|concerns)\b/i.test(entry.text.slice(0, 200)) && entry.text.includes(sha.slice(0, 8)))
+      .filter(
+        (entry) =>
+          /security review\s*:\s*(ok|concerns)\b/i.test(entry.text.slice(0, 200)) &&
+          entry.text.includes(sha.slice(0, 8)),
+      )
       .sort((a, b) => a.at - b.at)
       .at(-1);
-    return found ? /concerns/i.test(found.text.slice(0, 200)) ? 'CONCERNS' : 'OK' : null;
+    return found ? (/concerns/i.test(found.text.slice(0, 200)) ? 'CONCERNS' : 'OK') : null;
   }
 
   // Two keys: every protected file is also a `two_keys` file of the policy, a security review route exists and its comment for this very
   // commit says OK (the second key, a different agent run than the reviewer's). Anything else leaves the pull request to the human.
   twoKeyFiles(policy: { deny: RegExp[]; twoKeys?: RegExp[] }, files: string[]): string[] {
-    return (policy.twoKeys || []).length ? files.filter((file) => policy.twoKeys!.some((pattern) => pattern.test(file))) : [];
+    return (policy.twoKeys || []).length
+      ? files.filter((file) => policy.twoKeys!.some((pattern) => pattern.test(file)))
+      : [];
   }
 
-  async twoKeysHold(repository: string, number: number, sha: string, policy: { deny: RegExp[]; twoKeys?: RegExp[] }, files: string[]): Promise<boolean> {
-    if (!this.hasSecurityRoute() || !files.length || this.twoKeyFiles(policy, files).length !== files.length) return false;
-    try { return (await this.securityReview(repository, number, sha)) === 'OK'; }
-    catch (error) {
+  async twoKeysHold(
+    repository: string,
+    number: number,
+    sha: string,
+    policy: { deny: RegExp[]; twoKeys?: RegExp[] },
+    files: string[],
+  ): Promise<boolean> {
+    if (!this.hasSecurityRoute() || !files.length || this.twoKeyFiles(policy, files).length !== files.length)
+      return false;
+    try {
+      return (await this.securityReview(repository, number, sha)) === 'OK';
+    } catch (error) {
       this.logger.error('could not read the security review of #' + number + ':', error.message);
       return false;
     }
@@ -404,38 +552,89 @@ export class Merger {
 
   // The comment that hands a protected-path pull request to the human: what is done, why a human, which paths (with the reason of the
   // policy where it has one), what the security review found and, if Forgejo already reports a conflict, that it is being resolved.
-  async handOverText(repository: string, number: number, sha: string, policy: { patterns: string[]; deny: RegExp[]; reasons: (string | null)[]; twoKeys?: RegExp[] },
-    files: string[], conflict: boolean): Promise<string> {
+  async handOverText(
+    repository: string,
+    number: number,
+    sha: string,
+    policy: { patterns: string[]; deny: RegExp[]; reasons: (string | null)[]; twoKeys?: RegExp[] },
+    files: string[],
+    conflict: boolean,
+  ): Promise<string> {
     const groups = new Map<number, string[]>();
     for (const file of [...new Set(files)]) {
       const index = policy.deny.findIndex((pattern) => pattern.test(file));
       groups.set(index, [...(groups.get(index) || []), file]);
     }
-    const lines = [...groups].map(([index, list]) => '- `' + policy.patterns[index] + '`' + (policy.reasons[index] ? ': ' + policy.reasons[index] : '')
-      + ' (' + list.slice(0, 5).join(', ') + (list.length > 5 ? ', and ' + (list.length - 5) + ' more' : '') + ')');
+    const lines = [...groups].map(
+      ([index, list]) =>
+        '- `' +
+        policy.patterns[index] +
+        '`' +
+        (policy.reasons[index] ? ': ' + policy.reasons[index] : '') +
+        ' (' +
+        list.slice(0, 5).join(', ') +
+        (list.length > 5 ? ', and ' + (list.length - 5) + ' more' : '') +
+        ')',
+    );
     const security = await this.securityLine(repository, number, sha);
     const second = this.twoKeyFiles(policy, [...new Set(files)]);
-    const qualified = second.length ? 'Of these files, ' + second.slice(0, 5).join(', ') + (second.length > 5 ? ' and ' + (second.length - 5) + ' more' : '') + (second.length === new Set(files).size ? ' are all configured for two keys, but that needs a security review of this commit that says OK.' : ' would qualify for two keys, but not every protected file does.') : '';
-    return ['approved and green, but not merged automatically: it touches protected paths. It is ready for a human to merge.',
-      'The reviewer approved commit ' + sha.slice(0, 8) + ' and CI is green. A human merges it because the merge policy keeps these paths for a person:\n' + lines.join('\n'),
+    const qualified = second.length
+      ? 'Of these files, ' +
+        second.slice(0, 5).join(', ') +
+        (second.length > 5 ? ' and ' + (second.length - 5) + ' more' : '') +
+        (second.length === new Set(files).size
+          ? ' are all configured for two keys, but that needs a security review of this commit that says OK.'
+          : ' would qualify for two keys, but not every protected file does.')
+      : '';
+    return [
+      'approved and green, but not merged automatically: it touches protected paths. It is ready for a human to merge.',
+      'The reviewer approved commit ' +
+        sha.slice(0, 8) +
+        ' and CI is green. A human merges it because the merge policy keeps these paths for a person:\n' +
+        lines.join('\n'),
       ...(security ? [security.trim()] : []),
       ...(qualified && this.hasSecurityRoute() ? [qualified] : []),
-      ...(conflict ? [this.forge.agent(repository).name + ' reports a conflict with the default branch; a conflict round resolves it before the merge.'] : [])].join('\n\n');
+      ...(conflict
+        ? [
+            this.forge.agent(repository).name +
+              ' reports a conflict with the default branch; a conflict round resolves it before the merge.',
+          ]
+        : []),
+    ].join('\n\n');
   }
 
   // The hand-over of a protected-path pull request as a message: the reason of the policy for the matching patterns (else the message says
   // that protected paths are touched), how many files, and what the security review found. Best effort, never throws.
-  async tellHandOver(repository: string, number: number, sha: string, policy: { patterns: string[]; deny: RegExp[]; reasons: (string | null)[] }, files: string[], pr: Json): Promise<void> {
+  async tellHandOver(
+    repository: string,
+    number: number,
+    sha: string,
+    policy: { patterns: string[]; deny: RegExp[]; reasons: (string | null)[] },
+    files: string[],
+    pr: Json,
+  ): Promise<void> {
     if (!this.notifier.wants('handover')) return;
     try {
       const unique = [...new Set(files)];
-      const reasons = [...new Set(unique.map((file) => policy.reasons[policy.deny.findIndex((pattern) => pattern.test(file))]).filter((reason): reason is string => Boolean(reason)))];
+      const reasons = [
+        ...new Set(
+          unique
+            .map((file) => policy.reasons[policy.deny.findIndex((pattern) => pattern.test(file))])
+            .filter((reason): reason is string => Boolean(reason)),
+        ),
+      ];
       let security: Facts['security'] = 'none';
       if (this.hasSecurityRoute()) {
         const verdict = await this.securityReview(repository, number, sha).catch(() => null);
         security = verdict === 'OK' ? 'ok' : verdict === 'CONCERNS' ? 'concerns' : 'none';
       }
-      this.tell('handover', repository, number, { title: pr?.title, files: unique.length, reason: reasons.join('; '), security }, pr?.html_url);
+      this.tell(
+        'handover',
+        repository,
+        number,
+        { title: pr?.title, files: unique.length, reason: reasons.join('; '), security },
+        pr?.html_url,
+      );
     } catch (error) {
       this.logger.error('could not build the notification of #' + number + ':', error.message);
     }
@@ -446,7 +645,8 @@ export class Merger {
     if (!this.hasSecurityRoute()) return '';
     try {
       const verdict = await this.securityReview(repository, number, sha);
-      if (verdict === 'CONCERNS') return ' The security review of this commit has CONCERNS: read its comment before you merge.';
+      if (verdict === 'CONCERNS')
+        return ' The security review of this commit has CONCERNS: read its comment before you merge.';
       if (verdict === 'OK') return ' The security review of this commit found no concerns.';
       return ' There is no security review of this commit yet.';
     } catch (error) {
@@ -458,15 +658,27 @@ export class Merger {
   // The verdict of the pull request for this commit, from the source the operator chose (VERDICT_SOURCE).
   async reviewOf(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
     const record = this.ledger?.reviewRounds.get(this.ledger.reviewKey(repository, number));
-    const result = await this.selectVerdict(repository, number, sha, withEvidence || Boolean(record && record.previous));
+    const result = await this.selectVerdict(
+      repository,
+      number,
+      sha,
+      withEvidence || Boolean(record && record.previous),
+    );
     if (result.ok && result.trustedApproval && this.ledger && record?.previous) {
       delete record.previous;
-      await this.ledger.persist(this.now()).catch((error) => this.logger.error('could not save the review streak reset:', error.message));
+      await this.ledger
+        .persist(this.now())
+        .catch((error) => this.logger.error('could not save the review streak reset:', error.message));
     }
     return result;
   }
 
-  private async selectVerdict(repository: string, number: number, sha: string, withEvidence: boolean): Promise<ReviewResult> {
+  private async selectVerdict(
+    repository: string,
+    number: number,
+    sha: string,
+    withEvidence: boolean,
+  ): Promise<ReviewResult> {
     if (this.config.checksFromCi) {
       const refused = await this.checksVerdict(repository, sha);
       if (refused) return refused;
@@ -474,8 +686,9 @@ export class Merger {
     const source = this.config.verdictSource;
     if (source === 'comment') return this.commentVerdict(repository, number, sha, withEvidence);
     let native: ReviewResult;
-    try { native = await this.nativeVerdict(repository, number, sha, withEvidence); }
-    catch (error) {
+    try {
+      native = await this.nativeVerdict(repository, number, sha, withEvidence);
+    } catch (error) {
       // Only `both` has another source to fall back on; `review` fails (the merge reports it) rather than guess.
       if (source === 'review') throw error;
       this.logger.error('could not read the reviews of #' + number + ', going by the verdict comment:', error.message);
@@ -495,8 +708,14 @@ export class Merger {
     const key = repository.toLowerCase();
     if (facts.state === 'none' && !this.checksNoticed.has(key)) {
       this.checksNoticed.add(key);
-      this.logger.error(repository + ' has no CI (no workflow file at ' + sha.slice(0, 8) + '): revert-on-red and verification cannot work there');
-      if (this.notifier.wants('checks')) this.notifier.notify(checksMessage(this.config.notify.language, repository, sha), repository);
+      this.logger.error(
+        repository +
+          ' has no CI (no workflow file at ' +
+          sha.slice(0, 8) +
+          '): revert-on-red and verification cannot work there',
+      );
+      if (this.notifier.wants('checks'))
+        this.notifier.notify(checksMessage(this.config.notify.language, repository, sha), repository);
     }
     return null;
   }
@@ -505,7 +724,11 @@ export class Merger {
   // dismissed, not stale and written for exactly this commit (`commit_id`). An approval of somebody who may not approve (Forgejo: `official`
   // false) and an approval whose body is shorter than MIN_REVIEW_CHARS (no evidence) do not count; a request for changes always does.
   // `any`: some reviewer has given a verdict on this commit, whatever it is.
-  async nativeReviews(repository: string, number: number, sha: string): Promise<{ approvals: string[]; changes: string[]; any: boolean }> {
+  async nativeReviews(
+    repository: string,
+    number: number,
+    sha: string,
+  ): Promise<{ approvals: string[]; changes: string[]; any: boolean }> {
     const { approvals, changes, any } = await this.nativeDecisions(repository, number, sha);
     return { approvals, changes, any };
   }
@@ -519,16 +742,26 @@ export class Merger {
       if (review.state !== 'APPROVED' && review.state !== 'REQUEST_CHANGES') continue;
       const previous = latest.get(login);
       const at = Date.parse(review.submitted_at || '') || 0;
-      if (!previous || at > (Date.parse(previous.submitted_at || '') || 0) || (at === (Date.parse(previous.submitted_at || '') || 0) && Number(review.id) > Number(previous.id))) latest.set(login, review);
+      if (
+        !previous ||
+        at > (Date.parse(previous.submitted_at || '') || 0) ||
+        (at === (Date.parse(previous.submitted_at || '') || 0) && Number(review.id) > Number(previous.id))
+      )
+        latest.set(login, review);
     }
     const approvals: string[] = [];
     const changes: string[] = [];
     for (const [login, review] of latest) {
       if (review.state === 'REQUEST_CHANGES') changes.push(login);
-      else if (review.official !== false && String(review.body || '').length >= this.config.minReviewChars) approvals.push(login);
+      else if (review.official !== false && String(review.body || '').length >= this.config.minReviewChars)
+        approvals.push(login);
     }
-    const rejection = [...latest.values()].filter((review) => review.state === 'REQUEST_CHANGES')
-      .sort((a, b) => (Date.parse(a.submitted_at) || 0) - (Date.parse(b.submitted_at) || 0) || Number(a.id) - Number(b.id)).at(-1);
+    const rejection = [...latest.values()]
+      .filter((review) => review.state === 'REQUEST_CHANGES')
+      .sort(
+        (a, b) => (Date.parse(a.submitted_at) || 0) - (Date.parse(b.submitted_at) || 0) || Number(a.id) - Number(b.id),
+      )
+      .at(-1);
     return { approvals, changes, any: latest.size > 0, rejection };
   }
 
@@ -539,7 +772,9 @@ export class Merger {
       return { ok: false, reason: 'changes_requested', ...(evidence ? { evidence } : {}) };
     }
     if (approvals.length >= this.config.requiredApprovals) {
-      const trustedApproval = withEvidence && approvals.filter(login => this.trustedReviewer(login)).length >= this.config.requiredApprovals;
+      const trustedApproval =
+        withEvidence &&
+        approvals.filter((login) => this.trustedReviewer(login)).length >= this.config.requiredApprovals;
       return { ok: true, ...(trustedApproval ? { trustedApproval } : {}) };
     }
     return { ok: false, reason: any ? 'not_enough' : 'none' };
@@ -552,14 +787,27 @@ export class Merger {
     let knownHead = false;
     try {
       const time = Date.parse((await this.forge.commitTime(repository, sha)) || '');
-      if (Number.isFinite(time)) { since = time; knownHead = true; }
+      if (Number.isFinite(time)) {
+        since = time;
+        knownHead = true;
+      }
     } catch (error) {
-      this.logger.error('could not read the time of commit ' + sha.slice(0, 8) + ', counting every review comment:', error.message);
+      this.logger.error(
+        'could not read the time of commit ' + sha.slice(0, 8) + ', counting every review comment:',
+        error.message,
+      );
     }
     const comments = await this.forge.listComments(repository, number, 100);
     const verdicts = (Array.isArray(comments) ? comments : [])
-      .filter((comment: Json) => Date.parse(comment.created_at) >= since && String(comment.body || '').length >= this.config.minReviewChars)
-      .map((comment: Json) => ({ comment, at: Date.parse(comment.created_at), match: /verdict\s*:\s*(not\s+ok|ok)\b/i.exec(String(comment.body).slice(0, 300)) }))
+      .filter(
+        (comment: Json) =>
+          Date.parse(comment.created_at) >= since && String(comment.body || '').length >= this.config.minReviewChars,
+      )
+      .map((comment: Json) => ({
+        comment,
+        at: Date.parse(comment.created_at),
+        match: /verdict\s*:\s*(not\s+ok|ok)\b/i.exec(String(comment.body).slice(0, 300)),
+      }))
       .filter((entry) => entry.match)
       .sort((a, b) => a.at - b.at);
     const last = verdicts.at(-1);
@@ -583,21 +831,39 @@ export class Merger {
   // The first lines of the verdict the reviewer gave on this commit, for the human (the review comment that starts with `Verdict:`, else the review
   // that asks for changes). Empty when none is found; a read that fails throws, and the caller decides.
   async verdictLines(repository: string, number: number, sha: string): Promise<string[]> {
-    const firstLines = (body: unknown): string[] => String(body || '').split('\n').map((line) => line.trim().slice(0, 200)).filter(Boolean);
+    const firstLines = (body: unknown): string[] =>
+      String(body || '')
+        .split('\n')
+        .map((line) => line.trim().slice(0, 200))
+        .filter(Boolean);
     if (this.config.verdictSource !== 'review') {
       const time = Date.parse((await this.forge.commitTime(repository, sha)) || '');
       const since = Number.isFinite(time) ? time : 0;
       const comments = await this.forge.listComments(repository, number, 100);
       const last = (Array.isArray(comments) ? comments : [])
-        .filter((comment: Json) => Date.parse(comment.created_at) >= since && String(comment.body || '').length >= this.config.minReviewChars && /verdict\s*:\s*(not\s+ok|ok)\b/i.test(String(comment.body || '').slice(0, 300)))
-        .sort((a: Json, b: Json) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
+        .filter(
+          (comment: Json) =>
+            Date.parse(comment.created_at) >= since &&
+            String(comment.body || '').length >= this.config.minReviewChars &&
+            /verdict\s*:\s*(not\s+ok|ok)\b/i.test(String(comment.body || '').slice(0, 300)),
+        )
+        .sort((a: Json, b: Json) => Date.parse(a.created_at) - Date.parse(b.created_at))
+        .at(-1);
       if (last) return firstLines(last.body);
     }
     if (this.config.verdictSource !== 'comment') {
       const reviews = await this.forge.listReviews(repository, number);
       const last = (Array.isArray(reviews) ? reviews : [])
-        .filter((review: Json) => review.commit_id === sha && review.state === 'REQUEST_CHANGES' && !review.dismissed && !review.stale && String(review.body || '').length >= this.config.minReviewChars)
-        .sort((a: Json, b: Json) => (Date.parse(a.submitted_at || '') || 0) - (Date.parse(b.submitted_at || '') || 0)).at(-1);
+        .filter(
+          (review: Json) =>
+            review.commit_id === sha &&
+            review.state === 'REQUEST_CHANGES' &&
+            !review.dismissed &&
+            !review.stale &&
+            String(review.body || '').length >= this.config.minReviewChars,
+        )
+        .sort((a: Json, b: Json) => (Date.parse(a.submitted_at || '') || 0) - (Date.parse(b.submitted_at || '') || 0))
+        .at(-1);
       if (last) return firstLines(last.body);
     }
     return [];
@@ -606,19 +872,46 @@ export class Merger {
   // An approval without a review behind it: take it off, say so, hand the pull request to a human. Best effort.
   // The ledger's name of a ticket: "repo#issue" for an agent branch (ai/issue-<n>), "repo!pr<n>" for a bot's pull request (no branch given).
   ticketOf(repository: string, number: number, agentBranch: string | null): string {
-    return repository.toLowerCase() + (agentBranch === null ? '!pr' + number : '#' + /^ai\/issue-(\d+)$/.exec(agentBranch)![1]);
+    return (
+      repository.toLowerCase() +
+      (agentBranch === null ? '!pr' + number : '#' + /^ai\/issue-(\d+)$/.exec(agentBranch)![1])
+    );
   }
 
   async rejectApproval(repository: string, number: number, sha: string, reason?: string, pr?: Json): Promise<void> {
     metrics.inc('forgehands_blocks_total', { reason: 'approval_not_trusted' });
     const event = { repository: { full_name: repository }, pull_request: { number } };
     await this.clearApproval(event);
-    const what = reason === 'changes_requested' ? 'a review of commit ' + sha.slice(0, 8) + ' asks for changes'
-      : reason === 'not_enough' ? 'commit ' + sha.slice(0, 8) + ' has fewer than the ' + this.config.requiredApprovals + ' approving review(s) (REQUIRED_APPROVALS) of reviewers who may approve, each with at least ' + this.config.minReviewChars + ' characters of evidence'
-      : reason === 'not_ok' ? 'the latest review of commit ' + sha.slice(0, 8) + ' says NOT OK'
-      : this.config.verdictSource === 'review' ? 'there is no approving review for commit ' + sha.slice(0, 8)
-      : 'there is no review comment for commit ' + sha.slice(0, 8) + ' that starts with \"Verdict: OK\" and holds evidence (at least ' + this.config.minReviewChars + ' characters)';
-    await this.remark(repository, number, 'the label ' + this.config.approvedLabel + ' was set, but ' + what + '. The approval is not trusted and was taken off. A human has to look at this pull request, or push a commit to run the review again.', true);
+    const what =
+      reason === 'changes_requested'
+        ? 'a review of commit ' + sha.slice(0, 8) + ' asks for changes'
+        : reason === 'not_enough'
+          ? 'commit ' +
+            sha.slice(0, 8) +
+            ' has fewer than the ' +
+            this.config.requiredApprovals +
+            ' approving review(s) (REQUIRED_APPROVALS) of reviewers who may approve, each with at least ' +
+            this.config.minReviewChars +
+            ' characters of evidence'
+          : reason === 'not_ok'
+            ? 'the latest review of commit ' + sha.slice(0, 8) + ' says NOT OK'
+            : this.config.verdictSource === 'review'
+              ? 'there is no approving review for commit ' + sha.slice(0, 8)
+              : 'there is no review comment for commit ' +
+                sha.slice(0, 8) +
+                ' that starts with \"Verdict: OK\" and holds evidence (at least ' +
+                this.config.minReviewChars +
+                ' characters)';
+    await this.remark(
+      repository,
+      number,
+      'the label ' +
+        this.config.approvedLabel +
+        ' was set, but ' +
+        what +
+        '. The approval is not trusted and was taken off. A human has to look at this pull request, or push a commit to run the review again.',
+      true,
+    );
     this.tell('blocked', repository, number, { why: 'approval_not_trusted', title: pr?.title }, pr?.html_url);
     try {
       const label = await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');

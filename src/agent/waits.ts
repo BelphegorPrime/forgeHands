@@ -14,7 +14,7 @@ export function waitGraph(jobs: Job[], files: boolean): WaitGraph {
   const graph: WaitGraph = new Map();
   for (const job of jobs) {
     if (job.status !== 'waiting' || job.waiting_for_run || job.event.bot || job.event.pull_request) continue;
-    const targets = [...(job.waiting_for ?? []), ...(files ? job.waiting_for_files ?? [] : [])];
+    const targets = [...(job.waiting_for ?? []), ...(files ? (job.waiting_for_files ?? []) : [])];
     if (!targets.length) continue;
     const repository = job.event.repository.full_name.toLowerCase();
     const from = ticketKey(job);
@@ -75,8 +75,15 @@ function walkIn(graph: WaitGraph, component: string[]): string[] {
     const node = queue[i];
     for (const next of graph.get(node) ?? []) {
       if (!members.has(next)) continue;
-      if (next === start) { closing = node; break; }
-      if (!seen.has(next)) { seen.add(next); parent.set(next, node); queue.push(next); }
+      if (next === start) {
+        closing = node;
+        break;
+      }
+      if (!seen.has(next)) {
+        seen.add(next);
+        parent.set(next, node);
+        queue.push(next);
+      }
     }
   }
   const chain = [closing!];

@@ -20,14 +20,21 @@ const blocks = () => metrics.counters.get('forgehands_blocks_total{reason="infra
 async function setup(statuses, { rerun = true, failRerun = false } = {}) {
   const forge = fakeForgejo({
     ['GET ' + API + '/commits/' + SHA + '/status']: () => status(statuses),
-    ['GET ' + API + '/pulls/34']: { number: 34, state: 'open', merged: false, head: { ref: 'ai/issue-26', sha: SHA }, labels: [] },
-    ['POST ' + API + '/actions/runs/9/rerun']: () => failRerun ? { __status: 500 } : {},
+    ['GET ' + API + '/pulls/34']: {
+      number: 34,
+      state: 'open',
+      merged: false,
+      head: { ref: 'ai/issue-26', sha: SHA },
+      labels: [],
+    },
+    ['POST ' + API + '/actions/runs/9/rerun']: () => (failRerun ? { __status: 500 } : {}),
     ['POST ' + API + '/issues/34/comments']: {},
     ['GET ' + API + '/labels']: [{ id: 5, name: 'ai:blocked' }],
-    ['POST ' + API + '/issues/34/labels']: {}
+    ['POST ' + API + '/issues/34/labels']: {},
   });
   const api = fakeApi();
-  const send = async (url, request) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
+  const send = async (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
   const open = async () => {
     const config = loadConfig(env(withCi()));
     const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
@@ -36,7 +43,12 @@ async function setup(statuses, { rerun = true, failRerun = false } = {}) {
     if (!rerun) dispatcher.forge.rerunRun = undefined;
     return { jobs, dispatcher };
   };
-  return { forge, open, reruns: () => forge.calls.filter((call) => call.path.endsWith('/rerun')), handovers: () => forge.calls.filter((call) => call.method === 'POST' && call.path.endsWith('/issues/34/comments')) };
+  return {
+    forge,
+    open,
+    reruns: () => forge.calls.filter((call) => call.path.endsWith('/rerun')),
+    handovers: () => forge.calls.filter((call) => call.method === 'POST' && call.path.endsWith('/issues/34/comments')),
+  };
 }
 
 test('a timed out check is rerun once, starts no round and no job', async () => {
@@ -75,7 +87,8 @@ test('when the reruns are used up the human is called exactly once', async () =>
   const world = await setup([TIMEOUT]);
   const { jobs, dispatcher } = await world.open();
   const before = blocks();
-  for (let i = 0; i < INFRA_RETRY_LIMIT; i++) assert.deepEqual(await dispatcher.enqueue(ciEvent('failure')), { status: 'ci_infra' });
+  for (let i = 0; i < INFRA_RETRY_LIMIT; i++)
+    assert.deepEqual(await dispatcher.enqueue(ciEvent('failure')), { status: 'ci_infra' });
   assert.equal(world.reruns().length, INFRA_RETRY_LIMIT);
   assert.equal(world.handovers().length, 0);
   assert.deepEqual(await dispatcher.enqueue(ciEvent('failure')), { status: 'ci_infra' });

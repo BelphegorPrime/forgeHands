@@ -76,7 +76,10 @@ test('parseReleaseArtifact accepts a container without tag_forms and omits the k
 
 test('parseReleaseArtifact accepts a container with tag_forms', () => {
   assert.deepEqual(
-    parseReleaseArtifact({ kind: 'container', image: 'ghcr.io/acme/app', tag_forms: ['v1.2.3', 'sha-abc'] }, artifactCtx),
+    parseReleaseArtifact(
+      { kind: 'container', image: 'ghcr.io/acme/app', tag_forms: ['v1.2.3', 'sha-abc'] },
+      artifactCtx,
+    ),
     { kind: 'container', image: 'ghcr.io/acme/app', tagForms: ['v1.2.3', 'sha-abc'] },
   );
 });
@@ -143,9 +146,18 @@ test('parseReleaseArtifact rejects a blank or non-string container image', () =>
 
 test('parseReleaseArtifact rejects tag_forms that are not an array of non-blank strings', () => {
   const tagError = /RELEASE_REPOS\[acme\/app\]\.deployment\.artifact\.tag_forms: must be an array of non-empty strings/;
-  assert.throws(() => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: 'v1' }, artifactCtx), tagError);
-  assert.throws(() => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: ['a', ''] }, artifactCtx), tagError);
-  assert.throws(() => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: ['a', 1] }, artifactCtx), tagError);
+  assert.throws(
+    () => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: 'v1' }, artifactCtx),
+    tagError,
+  );
+  assert.throws(
+    () => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: ['a', ''] }, artifactCtx),
+    tagError,
+  );
+  assert.throws(
+    () => parseReleaseArtifact({ kind: 'container', image: 'img', tag_forms: ['a', 1] }, artifactCtx),
+    tagError,
+  );
 });
 
 test('parseReleaseArtifact rejects a blank or non-string npm package', () => {
@@ -157,9 +169,16 @@ test('parseReleaseArtifact rejects a blank or non-string npm package', () => {
 });
 
 test('parseReleaseArtifact rejects a registry that is not an http(s) URL', () => {
-  const registryError = /RELEASE_REPOS\[acme\/app\]\.deployment\.artifact\.registry: must be an http\(s\) URL without credentials/;
-  assert.throws(() => parseReleaseArtifact({ kind: 'npm', package: 'pkg', registry: 'ftp://r.example' }, artifactCtx), registryError);
-  assert.throws(() => parseReleaseArtifact({ kind: 'npm', package: 'pkg', registry: 'not a url' }, artifactCtx), registryError);
+  const registryError =
+    /RELEASE_REPOS\[acme\/app\]\.deployment\.artifact\.registry: must be an http\(s\) URL without credentials/;
+  assert.throws(
+    () => parseReleaseArtifact({ kind: 'npm', package: 'pkg', registry: 'ftp://r.example' }, artifactCtx),
+    registryError,
+  );
+  assert.throws(
+    () => parseReleaseArtifact({ kind: 'npm', package: 'pkg', registry: 'not a url' }, artifactCtx),
+    registryError,
+  );
   assert.throws(() => parseReleaseArtifact({ kind: 'npm', package: 'pkg', registry: 42 }, artifactCtx), registryError);
 });
 
@@ -170,7 +189,10 @@ test('parseReleaseArtifact rejects registry credentials without echoing them', (
   } catch (error) {
     message = (error as Error).message;
   }
-  assert.match(message, /RELEASE_REPOS\[acme\/app\]\.deployment\.artifact\.registry: must be an http\(s\) URL without credentials/);
+  assert.match(
+    message,
+    /RELEASE_REPOS\[acme\/app\]\.deployment\.artifact\.registry: must be an http\(s\) URL without credentials/,
+  );
   assert.ok(!message.includes('pass'));
 });
 
@@ -212,32 +234,88 @@ test('parseReleaseDeployment rejects a non-object', () => {
 });
 
 test('parseReleaseDeployment rejects an invalid repository key without printing it', () => {
-  const repositoryError = /RELEASE_REPOS\[acme\/app\]\.deployment\.repository: must be a repository key such as owner\/name/;
-  assert.throws(() => parseReleaseDeployment({ file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey), repositoryError);
-  assert.throws(() => parseReleaseDeployment({ repository: 'nope', file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey), repositoryError);
-  assert.throws(() => parseReleaseDeployment({ repository: 'a b/c', file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey), repositoryError);
-  assert.throws(() => parseReleaseDeployment({ repository: 42, file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey), repositoryError);
+  const repositoryError =
+    /RELEASE_REPOS\[acme\/app\]\.deployment\.repository: must be a repository key such as owner\/name/;
+  assert.throws(
+    () => parseReleaseDeployment({ file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey),
+    repositoryError,
+  );
+  assert.throws(
+    () =>
+      parseReleaseDeployment(
+        { repository: 'nope', file: 'deploy/app.yml', pin_pattern: 'x' },
+        deploymentCtx,
+        isRepositoryKey,
+      ),
+    repositoryError,
+  );
+  assert.throws(
+    () =>
+      parseReleaseDeployment(
+        { repository: 'a b/c', file: 'deploy/app.yml', pin_pattern: 'x' },
+        deploymentCtx,
+        isRepositoryKey,
+      ),
+    repositoryError,
+  );
+  assert.throws(
+    () =>
+      parseReleaseDeployment(
+        { repository: 42, file: 'deploy/app.yml', pin_pattern: 'x' },
+        deploymentCtx,
+        isRepositoryKey,
+      ),
+    repositoryError,
+  );
   let message = '';
   try {
-    parseReleaseDeployment({ repository: 'bad key secret-9', file: 'deploy/app.yml', pin_pattern: 'x' }, deploymentCtx, isRepositoryKey);
+    parseReleaseDeployment(
+      { repository: 'bad key secret-9', file: 'deploy/app.yml', pin_pattern: 'x' },
+      deploymentCtx,
+      isRepositoryKey,
+    );
   } catch (error) {
     message = (error as Error).message;
   }
-  assert.match(message, /RELEASE_REPOS\[acme\/app\]\.deployment\.repository: must be a repository key such as owner\/name/);
+  assert.match(
+    message,
+    /RELEASE_REPOS\[acme\/app\]\.deployment\.repository: must be a repository key such as owner\/name/,
+  );
   assert.ok(!message.includes('bad key secret-9'));
 });
 
 test('parseReleaseDeployment rejects unsafe file paths under the file field', () => {
   const unsafeFile = /RELEASE_REPOS\[acme\/app\]\.deployment\.file: must be a safe relative file path/;
   for (const file of ['/etc/x', 'C:file', '../x']) {
-    assert.throws(() => parseReleaseDeployment({ repository: 'acme/app', file, pin_pattern: 'x' }, deploymentCtx, isRepositoryKey), unsafeFile);
+    assert.throws(
+      () => parseReleaseDeployment({ repository: 'acme/app', file, pin_pattern: 'x' }, deploymentCtx, isRepositoryKey),
+      unsafeFile,
+    );
   }
 });
 
 test('parseReleaseDeployment rejects a blank or missing pin pattern', () => {
   const pinError = /RELEASE_REPOS\[acme\/app\]\.deployment\.pin_pattern: must be a non-empty string/;
-  assert.throws(() => parseReleaseDeployment({ repository: 'acme/app', file: 'deploy/app.yml', pin_pattern: '' }, deploymentCtx, isRepositoryKey), pinError);
-  assert.throws(() => parseReleaseDeployment({ repository: 'acme/app', file: 'deploy/app.yml', pin_pattern: '   ' }, deploymentCtx, isRepositoryKey), pinError);
-  assert.throws(() => parseReleaseDeployment({ repository: 'acme/app', file: 'deploy/app.yml' }, deploymentCtx, isRepositoryKey), pinError);
+  assert.throws(
+    () =>
+      parseReleaseDeployment(
+        { repository: 'acme/app', file: 'deploy/app.yml', pin_pattern: '' },
+        deploymentCtx,
+        isRepositoryKey,
+      ),
+    pinError,
+  );
+  assert.throws(
+    () =>
+      parseReleaseDeployment(
+        { repository: 'acme/app', file: 'deploy/app.yml', pin_pattern: '   ' },
+        deploymentCtx,
+        isRepositoryKey,
+      ),
+    pinError,
+  );
+  assert.throws(
+    () => parseReleaseDeployment({ repository: 'acme/app', file: 'deploy/app.yml' }, deploymentCtx, isRepositoryKey),
+    pinError,
+  );
 });
-

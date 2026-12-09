@@ -21,7 +21,8 @@ async function startPlanner() {
     ['POST ' + API + '/issues/26/labels']: {},
   });
   const api = fakeApi();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
   const config = loadConfig(env({ HUMAN_LOGIN: 'marcel' }));
   const file = join(ctx.dir, 'jobs.json');
   let jobs = new JobStore(file);
@@ -32,11 +33,22 @@ async function startPlanner() {
   assert.equal(starts().length, 1);
   return {
     forge,
-    get jobs() { return jobs; },
-    setDependencies(value) { dependencies = value; },
-    setComments(value) { comments = value; },
-    setLabels(value) { labels = value; },
-    async finish() { ctx.clock += 1000; await finishAll(dispatcher, jobs); },
+    get jobs() {
+      return jobs;
+    },
+    setDependencies(value) {
+      dependencies = value;
+    },
+    setComments(value) {
+      comments = value;
+    },
+    setLabels(value) {
+      labels = value;
+    },
+    async finish() {
+      ctx.clock += 1000;
+      await finishAll(dispatcher, jobs);
+    },
     async restart() {
       jobs = new JobStore(file);
       await jobs.load();
@@ -62,7 +74,11 @@ test('a silent planner retries once, then calls the human even after a restart',
 
 for (const [description, arrange] of [
   ['an open sub-issue', (run) => run.setDependencies([issue(27, 'open')])],
-  ['a fresh operator question', (run) => run.setComments([{ body: 'Operator question: Which option?', created_at: new Date(ctx.clock).toISOString() }])],
+  [
+    'a fresh operator question',
+    (run) =>
+      run.setComments([{ body: 'Operator question: Which option?', created_at: new Date(ctx.clock).toISOString() }]),
+  ],
   ['an unreadable comment list', (run) => run.setComments({ __status: 503 })],
   ['a removed planner label', (run) => run.setLabels([])],
   ['an operator hold', (run) => run.setLabels([{ name: 'ai:plan' }, { name: 'ai:hold' }])],

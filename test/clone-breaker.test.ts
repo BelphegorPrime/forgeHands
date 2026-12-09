@@ -6,7 +6,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
-import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS, CLONE_BREAKER_WINDOW_MS, CloneBreaker } from '../src/agent/clone-breaker.ts';
+import {
+  CLONE_BREAKER_HOLD_MS,
+  CLONE_BREAKER_TRIAL_MS,
+  CLONE_BREAKER_WINDOW_MS,
+  CloneBreaker,
+} from '../src/agent/clone-breaker.ts';
 import type { CloneFailureReport } from '../src/agent/clone-breaker.ts';
 import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
@@ -22,8 +27,11 @@ let file: string;
 let clock: number;
 const quiet = { error() {} };
 
-const report = (conversation: string, repository = 'owner/a', failureClass: CloneFailureReport['class'] = 'clone_failed'): CloneFailureReport =>
-  ({ class: failureClass, repository, conversation });
+const report = (
+  conversation: string,
+  repository = 'owner/a',
+  failureClass: CloneFailureReport['class'] = 'clone_failed',
+): CloneFailureReport => ({ class: failureClass, repository, conversation });
 
 async function loaded(): Promise<{ jobs: JobStore; breaker: CloneBreaker }> {
   const jobs = new JobStore(file, quiet);
@@ -204,10 +212,17 @@ test('a confirmed clone failure from the trial itself reopens instead of countin
 
 test('a report that is not normalized is refused', async () => {
   const { jobs, breaker } = await loaded();
-  assert.equal(await breaker.reportFailure(report('conv-1', 'https://user:secret@forge.example/owner/a')), false, 'no credential URL');
+  assert.equal(
+    await breaker.reportFailure(report('conv-1', 'https://user:secret@forge.example/owner/a')),
+    false,
+    'no credential URL',
+  );
   assert.equal(await breaker.reportFailure(report('conv-2', 'owner/a b')), false, 'no whitespace');
   assert.equal(await breaker.reportFailure(report('conv\n3', 'owner/a')), false, 'no control characters');
-  assert.equal(await breaker.reportFailure({ class: 'raw clone output' as any, repository: 'owner/a', conversation: 'conv-4' }), false);
+  assert.equal(
+    await breaker.reportFailure({ class: 'raw clone output' as any, repository: 'owner/a', conversation: 'conv-4' }),
+    false,
+  );
   assert.equal(jobs.meta.clone_breaker, undefined, 'nothing reaches the ledger');
   assert.equal(breaker.state(), 'closed');
 });
@@ -216,7 +231,9 @@ test('the ledger keeps only the normalized evidence and no raw output', async ()
   const { breaker } = await loaded();
   await breaker.reportFailure({ class: 'auth_failed', repository: 'Owner/A', conversation: 'conv-1' });
   const stored = (await saved()).meta.clone_breaker;
-  assert.deepEqual(stored.failures, [{ class: 'auth_failed', repository: 'owner/a', conversation: 'conv-1', at: clock }]);
+  assert.deepEqual(stored.failures, [
+    { class: 'auth_failed', repository: 'owner/a', conversation: 'conv-1', at: clock },
+  ]);
   assert.deepEqual(Object.keys(stored.failures[0]).sort(), ['at', 'class', 'conversation', 'repository']);
   assert.equal(JSON.stringify(stored).includes('clone http'), false);
 });
@@ -245,7 +262,12 @@ test('a real store round trip keeps the hold, the claim and the admitted trial',
 
   const second = await loaded();
   assert.equal(await second.breaker.hydrate(), false);
-  assert.deepEqual(second.breaker.snapshot(), { state: 'half_open', since: clock - CLONE_BREAKER_HOLD_MS, retry_at: clock, trial_until: until });
+  assert.deepEqual(second.breaker.snapshot(), {
+    state: 'half_open',
+    since: clock - CLONE_BREAKER_HOLD_MS,
+    retry_at: clock,
+    trial_until: until,
+  });
   assert.equal(second.breaker.holds(), true);
   assert.equal(await second.breaker.claimNotification(), false, 'the claim survived the restart');
 
@@ -309,7 +331,9 @@ test('a notification claim counts only when the ledger is written, and is retrie
   const { jobs, breaker } = await loaded();
   await trip(breaker);
   const persist = jobs.persist.bind(jobs);
-  jobs.persist = async () => { throw new Error('disk full'); };
+  jobs.persist = async () => {
+    throw new Error('disk full');
+  };
   assert.equal(await breaker.claimNotification(), false, 'no claim while the ledger cannot be written');
   jobs.persist = persist;
   const restarted = (await loaded()).breaker;
@@ -322,14 +346,32 @@ test('a notification claim counts only when the ledger is written, and is retrie
 test('clone handbacks pause scheduling across repositories, survive restarts and recover through one trial at a time', async () => {
   metrics.reset();
   const other = 'owner/second';
-  const config = loadConfig(env({ ALLOWED_REPOS: `${repo},${other}`, MAX_CONCURRENT: '8', MAX_CONCURRENT_PER_TIER: '8' }));
+  const config = loadConfig(
+    env({ ALLOWED_REPOS: `${repo},${other}`, MAX_CONCURRENT: '8', MAX_CONCURRENT_PER_TIER: '8' }),
+  );
   assert.equal(config.mode, 'direct');
   const calls: { method: string; path: string }[] = ctx.calls!;
   const states: Record<string, string> = ctx.states!;
   const logs: string[] = [];
   const sent: Notification[] = [];
-  const logger = { error: (...parts: unknown[]) => { logs.push(parts.join(' ')); } };
-  const notifier = new Notifier([{ name: 'test', send: async (message) => { sent.push(message); } }], ['handover'], () => false, logger);
+  const logger = {
+    error: (...parts: unknown[]) => {
+      logs.push(parts.join(' '));
+    },
+  };
+  const notifier = new Notifier(
+    [
+      {
+        name: 'test',
+        send: async (message) => {
+          sent.push(message);
+        },
+      },
+    ],
+    ['handover'],
+    () => false,
+    logger,
+  );
   const apiPath = (repository: string) => `/api/v1/repos/${repository}`;
   const pullLists = new Map<string, unknown[]>();
   const commentLists = new Map<string, unknown[]>();
@@ -342,7 +384,9 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   };
   const iso = (at = clock) => new Date(at).toISOString();
   const clone = (body: string, login = 'openhands', at = clock) => ({
-    user: { login }, created_at: iso(at), body: `git clone failed: fatal: ${body}`
+    user: { login },
+    created_at: iso(at),
+    body: `git clone failed: fatal: ${body}`,
   });
   const issuePath = (job: Job) => `${apiPath(job.event.repository.full_name)}/issues/${job.event.issue.number}`;
   const routes: Record<string, unknown> = { 'GET /api/v1/user': { login: 'openhands' } };
@@ -353,13 +397,18 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
       routes[`GET ${path}/dependencies`] = [];
       routes[`GET ${path}/blocks`] = path === badIssue ? [{ number: 111 }] : [];
       routes[`GET ${path}/comments`] = () => commentLists.get(path) ?? [];
-      routes[`GET ${path}`] = { number, state: 'open', labels: [{ name: 'ai:ready' }],
-        body: path === badIssue ? clone(privateText('issue-body-only')).body : '' };
+      routes[`GET ${path}`] = {
+        number,
+        state: 'open',
+        labels: [{ name: 'ai:ready' }],
+        body: path === badIssue ? clone(privateText('issue-body-only')).body : '',
+      };
     }
   }
   const forge = fakeForgejo(routes);
   const api = fakeApi();
-  const send = ((url: Parameters<Fetch>[0], request?: Parameters<Fetch>[1]) => String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)) as Fetch;
+  const send = ((url: Parameters<Fetch>[0], request?: Parameters<Fetch>[1]) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)) as Fetch;
   const restart = async () => {
     const jobs = new JobStore(file, logger);
     await jobs.load();
@@ -373,7 +422,14 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
       ...event('ai:ready', number),
       source: 'forgejo',
       repository: { full_name: repository, html_url: url, clone_url: `${url}.git`, default_branch: 'main' },
-      issue: { number, title: 'Fix it', body: '', comments: 0, html_url: `${url}/issues/${number}`, labels: ['ai:ready'] }
+      issue: {
+        number,
+        title: 'Fix it',
+        body: '',
+        comments: 0,
+        html_url: `${url}/issues/${number}`,
+        labels: ['ai:ready'],
+      },
     });
     assert.equal(accepted.status, 'queued');
     const job = dispatcher.jobs.activeByKey(`${repository}#${number}:ai:ready`);
@@ -391,10 +447,16 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   };
   const pausedNotices = () => sent.filter(({ subject }) => /new starts are paused/i.test(subject));
   const assertTripSamples = (trips: number) => {
-    const samples = metrics.render().split('\n').filter((line) => line.startsWith('forgehands_clone_breaker_transitions_total'));
+    const samples = metrics
+      .render()
+      .split('\n')
+      .filter((line) => line.startsWith('forgehands_clone_breaker_transitions_total'));
     assert.ok(samples.includes(`forgehands_clone_breaker_transitions_total{from="closed",to="open"} ${trips}`));
     for (const line of samples) {
-      assert.match(line, /^forgehands_clone_breaker_transitions_total\{from="(closed|open|half_open)",to="(closed|open|half_open)"\} \d+$/);
+      assert.match(
+        line,
+        /^forgehands_clone_breaker_transitions_total\{from="(closed|open|half_open)",to="(closed|open|half_open)"\} \d+$/,
+      );
     }
   };
 
@@ -402,15 +464,20 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const ignored = await enqueue(11);
   await dispatcher.tick();
   clock += 1_000;
-  commentLists.set(badIssue, [clone(privateText('stale'), 'openhands', clock - CLONE_BREAKER_WINDOW_MS - 1),
+  commentLists.set(badIssue, [
+    clone(privateText('stale'), 'openhands', clock - CLONE_BREAKER_WINDOW_MS - 1),
     clone(privateText('foreign-author'), 'marcel'),
-    { user: { login: 'openhands' }, created_at: iso(), body: `HTTP 404 ${privateText('bare-404')}` }]);
+    { user: { login: 'openhands' }, created_at: iso(), body: `HTTP 404 ${privateText('bare-404')}` },
+  ]);
   commentLists.set(`${apiPath(repo)}/issues/111`, [clone(`${repo}#111 ${privateText('unrelated-ticket')}`)]);
   end(ignored);
   await dispatcher.tick();
   assert.equal(ignored.status, 'done');
   for (const path of [badIssue, `${badIssue}/comments`, `${apiPath(repo)}/issues/111/comments`]) {
-    assert.ok(forge.calls.some((call) => call.method === 'GET' && call.path === path), `checked ${path}`);
+    assert.ok(
+      forge.calls.some((call) => call.method === 'GET' && call.path === path),
+      `checked ${path}`,
+    );
   }
   assert.deepEqual(record().failures, [], 'none of the stale, untrusted or unrelated evidence counts');
 
@@ -424,9 +491,17 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   assert.equal(retry.next_try, clock + INFRA_RETRY_DELAYS_MS[0]);
   assert.equal(record().state, 'closed');
   assert.equal(record().failures.length, 1);
-  Object.assign(retry, original, { infra_retry: undefined, infra_kind: undefined, infra_failures: undefined, status: 'running' });
+  Object.assign(retry, original, {
+    infra_retry: undefined,
+    infra_kind: undefined,
+    infra_failures: undefined,
+    status: 'running',
+  });
   await dispatcher.tick();
-  assert.deepEqual(record().failures.map(({ conversation }) => conversation), [original.conversation_id]);
+  assert.deepEqual(
+    record().failures.map(({ conversation }) => conversation),
+    [original.conversation_id],
+  );
   const firstFailureAt = record().failures[0].at;
   const beforeRetry = starts().length;
   clock = firstFailureAt + INFRA_RETRY_DELAYS_MS[0] - 1;
@@ -448,7 +523,10 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
     assert.equal(record().failures.length, index + 2);
     assert.equal(record().state, index === 0 ? 'closed' : 'open');
   }
-  assert.deepEqual(record().failures.map(({ conversation }) => conversation), conversations);
+  assert.deepEqual(
+    record().failures.map(({ conversation }) => conversation),
+    conversations,
+  );
   assert.deepEqual(new Set(record().failures.map(({ repository }) => repository)), new Set([repo, other]));
   const incident = record().incident;
   assert.equal(pausedNotices().length, 1);
@@ -475,9 +553,16 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
       assert.equal(job.attempts, attempts);
       assert.deepEqual(job.event.issue.labels, labels);
     }
-    assert.ok(calls.slice(beforePoll).some((call) =>
-      call.method === 'GET' && call.path === `/api/conversations/${retry.conversation_id}`), 'running work is still polled');
-    assert.ok(forge.calls.slice(beforeForge).every((call) => call.method === 'GET'), 'the hold does not write to the forge');
+    assert.ok(
+      calls
+        .slice(beforePoll)
+        .some((call) => call.method === 'GET' && call.path === `/api/conversations/${retry.conversation_id}`),
+      'running work is still polled',
+    );
+    assert.ok(
+      forge.calls.slice(beforeForge).every((call) => call.method === 'GET'),
+      'the hold does not write to the forge',
+    );
   };
   await assertHeld();
   dispatcher = await restart();
@@ -499,8 +584,11 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const failedTrial = await nextTrial();
   const waiting = held.find(({ id }) => id !== failedTrial.id);
   assert.ok(waiting);
-  const assertWaiting = () => assert.ok(dispatcher.jobs.list('queued').some(({ id }) => id === waiting.id),
-    'a second eligible job waits for the trial');
+  const assertWaiting = () =>
+    assert.ok(
+      dispatcher.jobs.list('queued').some(({ id }) => id === waiting.id),
+      'a second eligible job waits for the trial',
+    );
   assertWaiting();
   const claim = { ...record().trial };
   dispatcher = await restart();
@@ -513,8 +601,13 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const recoveredTrial = dispatcher.jobs.list('running').find((job) => job.id === failedTrial.id);
   assert.ok(recoveredTrial);
   clock += 1_000;
-  commentLists.set(issuePath(recoveredTrial), [{ user: { login: 'openhands' }, created_at: iso(),
-    body: `No checkout evidence. ${privateText('inconclusive-trial')}` }]);
+  commentLists.set(issuePath(recoveredTrial), [
+    {
+      user: { login: 'openhands' },
+      created_at: iso(),
+      body: `No checkout evidence. ${privateText('inconclusive-trial')}`,
+    },
+  ]);
   end(recoveredTrial);
   await dispatcher.tick();
   assert.equal(record().state, 'open');
@@ -526,8 +619,15 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const successfulTrial = await nextTrial();
   const { repository, issue } = successfulTrial.event;
   clock += 1_000;
-  pullLists.set(repository.full_name, [{ number: 100 + issue.number, state: 'open', updated_at: iso(), user: { login: 'openhands' },
-    head: { ref: `ai/issue-${issue.number}`, sha: 'cafe0000', repo: { full_name: repository.full_name } } }]);
+  pullLists.set(repository.full_name, [
+    {
+      number: 100 + issue.number,
+      state: 'open',
+      updated_at: iso(),
+      user: { login: 'openhands' },
+      head: { ref: `ai/issue-${issue.number}`, sha: 'cafe0000', repo: { full_name: repository.full_name } },
+    },
+  ]);
   end(successfulTrial);
   await dispatcher.tick();
   assert.equal(successfulTrial.status, 'done');
