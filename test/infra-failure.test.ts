@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, PROVIDER_RETRY_WINDOW_MS, classifyProviderError, countInfraFailure, infraBackoff, retryInfra } from '../src/agent/infra-failure.ts';
+import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, PROVIDER_RETRY_WINDOW_MS, classifyProviderError, clipProviderRetryWait, countInfraFailure, infraBackoff, retryInfra } from '../src/agent/infra-failure.ts';
 import { UNAVAILABLE_CODES } from '../src/agent/run-states.ts';
 
 const MINUTE = 60_000;
@@ -138,4 +138,46 @@ test('provider exhaustion creates no window on a fresh job and preserves a prior
   const seeded: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start, provider_retry_wait: { ...prior } };
   assert.equal(await retryInfra(null, seeded, 'provider', now), false);
   assert.deepEqual(seeded.provider_retry_wait, prior);
+});
+
+const storedJob = (name: string) => new JobStore(join(dir, `${name}.json`), quiet).add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'running', created: 1_700_000_000_000,
+  event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
+test('clipProviderRetryWait leaves absent metadata absent', () => {
+  const job = storedJob('absent');
+  const before = structuredClone(job);
+  clipProviderRetryWait(job, 150);
+  assert.equal(Object.hasOwn(job, 'provider_retry_wait'), false);
+  assert.deepEqual(job, before);
+});
+test('clipProviderRetryWait caps until to now and keeps same object identity', () => {
+  const job = storedJob('cap');
+  const window = { from: 100, until: 200 };
+  job.provider_retry_wait = window;
+  clipProviderRetryWait(job, 150);
+  assert.equal(job.provider_retry_wait, window, 'same object identity');
+  assert.deepEqual(job.provider_retry_wait, { from: 100, until: 150 });
+});
+test('clipProviderRetryWait does not extend beyond until', () => {
+  const job = storedJob('noextend');
+  const window = { from: 100, until: 200 };
+  job.provider_retry_wait = window;
+  clipProviderRetryWait(job, 250);
+  assert.equal(job.provider_retry_wait, window, 'same object identity');
+  assert.deepEqual(job.provider_retry_wait, { from: 100, until: 200 });
+});
+test('clipProviderRetryWait floors until at from', () => {
+  const job = storedJob('floor');
+  const window = { from: 100, until: 200 };
+  job.provider_retry_wait = window;
+  clipProviderRetryWait(job, 50);
+  assert.equal(job.provider_retry_wait, window, 'same object identity');
+  assert.deepEqual(job.provider_retry_wait, { from: 100, until: 100 });
+});
+test('clipProviderRetryWait does not touch other job fields', () => {
+  const job = storedJob('fields');
+  job.provider_retry_wait = { from: 100, until: 200 };
+  job.infra_retry = 3;
+  const before = structuredClone(job);
+  clipProviderRetryWait(job, 150);
+  assert.deepEqual(job, { ...before, provider_retry_wait: { from: 100, until: 150 } });
 });
