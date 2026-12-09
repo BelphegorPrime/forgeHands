@@ -421,10 +421,26 @@ function E2eCard({ status }: { status: DashboardStatus }) {
                 {e2e.last.results.map((result) => (
                   <li key={result.scenario}>
                     <strong>{result.scenario}</strong>{' '}
-                    <Badge variant={result.ok && result.cleanup === 'ok' ? 'success' : 'danger'}>
-                      {result.ok ? 'ok' : 'failed'}
+                    <Badge
+                      variant={
+                        result.ok === null ? 'warning' : result.ok && result.cleanup === 'ok' ? 'success' : 'danger'
+                      }
+                    >
+                      {result.ok === null ? 'inconclusive' : result.ok ? 'ok' : 'failed'}
                     </Badge>
-                    <span className="table-muted"> {scenarioText(result)}</span>
+                    <span className="table-muted">
+                      {' '}
+                      {result.ok === null
+                        ? [
+                            result.reason && reasonLabel(result.reason),
+                            result.cleanup === 'ok'
+                              ? 'cleanup ok'
+                              : 'cleanup failed' + (result.cleanup_reason ? ': ' + result.cleanup_reason : ''),
+                          ]
+                            .filter(Boolean)
+                            .join(', ')
+                        : scenarioText({ ...result, ok: result.ok })}
+                    </span>
                     {result.notes && <p className="health-note">{result.notes}</p>}
                   </li>
                 ))}

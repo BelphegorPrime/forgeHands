@@ -81,7 +81,7 @@ Scenarios are data, in the format of `src/e2e/format.ts`. A new bug becomes a ne
   - A run that is **going** gets `timeoutMinutes` from its start (a `findPull` defaults to 20 minutes: a pull request that does not appear within 20 minutes of the start of its run is a failed run).
   - A run that **waits in the queue** gets the queue allowance `E2E_QUEUE_MINUTES` (default 60) from the moment it was queued. A run still queued after that fails with `queued_too_long: <n> runs ahead, ...`, where `<n>` is the number of runs that go first (running ones, and queued ones created before it). A ticket with no run at all gets the allowance from its creation.
   - With no run active, the allowance counts from the last thing that happened to the ticket (the end of its last run), which covers the gap before a restart.
-  - The scenario's own deadline (`E2E_TIMEOUT_MINUTES`) still bounds every wait.
+  - Provider quota or backoff waits do not consume the scenario's own deadline (`E2E_TIMEOUT_MINUTES`) while they hold up its ticket. Overlapping provider waits count once, with at most another `E2E_TIMEOUT_MINUTES` of wall-clock budget, excluding cleanup. A provider stall that exhausts this allowance is inconclusive, not a product failure.
   - Queueing gets no priority: the suite's ticket is queued like any other one.
 - `assert`: checks a predicate once.
 - `settle`: waits a number of seconds without asking anything, so that a late restart or merge shows up in the checks after it.
@@ -110,7 +110,7 @@ What still differs is judged by the paths **the run touched**: the files that it
 - A difference in a path the run did not touch is not the run's concern: the cleanup holds, and `cleanup_note` says what was left alone. Typical cases: a symlink or a change of the file mode (the contents API cannot write those).
 - A commit of someone else that lands on main after the restore is not judged, except for the paths the run touched: when it changes one of them, `cleanup_note` says `main moved on after the restore` with the paths, and the cleanup holds. A commit on any other path is ignored.
 
-Each action is tried on its own: one that fails is listed in `cleanup_reason`. **The steps and the cleanup are judged apart.** `ok` (and `forgehands_e2e_scenario_ok`) says whether the steps held; `cleanup` (and `forgehands_e2e_cleanup_ok`) whether the cleanup held. A scenario whose steps held but whose cleanup failed is `ok: true, cleanup: failed`: the notification says so, and the log says "held, but the cleanup failed". Two runs in a row leave the repository as it was when their cleanups hold.
+Each action is tried on its own: one that fails is listed in `cleanup_reason`. **The steps and the cleanup are judged apart.** In status JSON, `ok` is `true` when the steps held, `false` when they failed, or `null` when the result was inconclusive; `cleanup` (and `forgehands_e2e_cleanup_ok`) whether the cleanup held. A scenario whose steps held but whose cleanup failed is `ok: true, cleanup: failed`: the notification says so, and the log says "held, but the cleanup failed". Two runs in a row leave the repository as it was when their cleanups hold.
 
 **What the live run of ForgeHands 0.9.13 showed, and what the code does about it.** Both scenarios failed although their work had landed: (a) `normal-delivery` timed out in `wait findPull` after 20 minutes from the creation of its ticket, while the ticket was still queued behind four production runs (the concurrency limit), and its pull request came 40 minutes later. The waits now count from the start of the run, with the queue allowance above. (b) `revert-on-red` counted the restart of its ticket under `ai:escalate` as missing, because the `runs` count named `ai:ready`; counts are now across the issue routes. (c) The cleanup of (b) failed on two files that were already restored. Two causes fit that: a verification that read a stale answer, and a delivery of scenario (a) that merged during (b) and was counted as (b)'s own by its pull request number. Which one it was is not confirmed. The cleanup now reads by commit id, settles before it judges, takes only run branches as the run's, drops the queued runs of its closed tickets, and waits for the running ones. Those are the fixes; the live repository was not inspected again after them.
 
@@ -118,10 +118,14 @@ Each action is tried on its own: one that fails is listed in `cleanup_reason`. *
 
 ## Results and reporting
 
-- **The gauges**, per scenario, of the last run: `forgehands_e2e_scenario_ok{scenario="<name>"}` is `1` when its steps held and `0` when a step failed (a failed cleanup does not change it); `forgehands_e2e_cleanup_ok{scenario="<name>"}` is `1` when its cleanup held and `0` when not. Both absent until a run. The last run is kept in the ledger (`meta.e2e`), so a restart keeps them. A `scenario_ok 0` therefore always means a failed step; a `cleanup_ok 0` with `scenario_ok 1` means the test repository needs a look.
-- **The status section**: `/status` shows an "End-to-end" section; `/status.json` has `e2e` (`repository`, `on_start`, `scenarios`, `version`, `running`, and `last` with each scenario's `ok` (the steps), `reason`, `failed_step`, `cleanup`, `cleanup_reason` and `cleanup_note`).
-- **A notification** of kind `failed` for each failed scenario (and when the suite cannot run at all), naming the scenario, the reason and whether the cleanup held. It is sent only when `NOTIFY_IMMEDIATE` contains `failed` and a channel is set (SMTP or a webhook); the default of `NOTIFY_IMMEDIATE` is empty, so set it, like every other immediate notification of ForgeHands.
-- The log names each scenario that failed, with its reason.
+- **The gauges**, per scenario, of the last run:
+  - `forgehands_e2e_scenario_ok{scenario="<name>"}` is `1` for success and `0` for failure. There is no sample for an inconclusive scenario.
+  - `forgehands_e2e_scenario_inconclusive{scenario="<name>"}` is `1` for an inconclusive scenario and `0` for a decided one.
+  - `forgehands_e2e_cleanup_ok{scenario="<name>"}` is `1` when its cleanup held and `0` when it did not, independent of the scenario result.
+  - Gauges are absent until a run. The ledger (`meta.e2e`) preserves the last run across restarts. Earlier records with only a boolean verdict remain decided.
+- **The status section**: `/status` and the dashboard distinguish success, failed, and inconclusive scenarios. `/status.json` reports them as `ok: true`, `ok: false`, and `ok: null`, with `reason`, `failed_step`, `cleanup`, `cleanup_reason`, and `cleanup_note` retained.
+- **A notification** of kind `failed` reports a failed scenario or a suite that cannot run. An inconclusive scenario alone does not send one, but its cleanup failure still does. Notifications require `failed` in `NOTIFY_IMMEDIATE` and a configured channel (SMTP or a webhook).
+- The log names failed and inconclusive scenarios with their reasons.
 
 ## Configuration
 
@@ -130,7 +134,7 @@ Each action is tried on its own: one that fails is listed in `cleanup_reason`. *
 | `E2E_REPO`            | unset (off)          | The test repository, `owner/name`, one of `ALLOWED_REPOS`. Needs direct mode and `FORGE_URL` / `FORGE_TOKEN`.                                                  |
 | `E2E_ON_START`        | `0`                  | `1`: run the suite once after a start whose version has no e2e run in the ledger. Needs `E2E_REPO`.                                                            |
 | `E2E_SCENARIOS`       | all non-experimental | Comma separated scenario names, run in the order given. Unknown names stop the start.                                                                          |
-| `E2E_TIMEOUT_MINUTES` | `90`                 | The time one scenario may take, cleanup not included (1 to 1440). A wait for a run counts its time from the start of the run.                                  |
+| `E2E_TIMEOUT_MINUTES` | `90`                 | Base minutes per scenario (1 to 1440), excluding cleanup. Provider waits can add at most the same allowance.                                  |
 | `E2E_QUEUE_MINUTES`   | `60`                 | How long a run of a ticket of the suite may wait in the queue before a wait for it fails (`queued_too_long`), 1 to 1440. Queueing is not part of the run time. |
 
 ## Forges

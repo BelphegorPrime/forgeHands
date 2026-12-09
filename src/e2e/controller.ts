@@ -46,7 +46,7 @@ export interface E2eState {
     error: string | null;
     results: {
       scenario: string;
-      ok: boolean;
+      ok: boolean | null;
       reason: string | null;
       cleanup: 'ok' | 'failed';
       cleanup_reason: string | null;
@@ -253,6 +253,10 @@ export class E2eController {
     }
     const link = config.forgejo ? config.forgejo.url + '/' + repository : undefined;
     for (const result of results) {
+      if (result.inconclusive) {
+        logger.log?.('e2e: ' + result.scenario + ' inconclusive: ' + result.reason);
+        if (result.cleanup === 'ok') continue;
+      }
       if (result.ok && result.cleanup === 'ok') {
         logger.log?.(
           'e2e: ' +
@@ -263,9 +267,10 @@ export class E2eController {
         );
         continue;
       }
-      // A scenario whose steps held and whose cleanup did not is reported as such: the steps are not what failed.
-      if (result.ok) {
-        logger.error('e2e: ' + result.scenario + ' held, but the cleanup failed: ' + result.cleanup_reason);
+      // Report failed cleanup independently of a passing or inconclusive verdict.
+      if (result.ok || result.inconclusive) {
+        const outcome = result.inconclusive ? 'was inconclusive' : 'held';
+        logger.error('e2e: ' + result.scenario + ' ' + outcome + ', but the cleanup failed: ' + result.cleanup_reason);
         notifier.notify(
           {
             kind: 'failed',
@@ -274,7 +279,9 @@ export class E2eController {
             text:
               'The end-to-end scenario ' +
               result.scenario +
-              ' held on ' +
+              ' ' +
+              outcome +
+              ' on ' +
               repository +
               ' (version ' +
               version +
@@ -331,14 +338,20 @@ export class E2eController {
   }
 
   /**
-   * The gauges of the last run, per scenario: forgehands_e2e_scenario_ok (1 when its steps held; a failed cleanup does not change it) and
-   * forgehands_e2e_cleanup_ok (1 when its cleanup held). Absent until a run.
+   * Gauges of the last run, per scenario: the scenario verdict when decided, whether it was inconclusive, and the cleanup verdict.
    */
   gauges(): { name: string; labels: Record<string, string>; value: number }[] {
     const record = this.deps.jobs.meta.e2e;
     if (!this.repository || !record) return [];
     return record.results.flatMap((result) => [
-      { name: 'forgehands_e2e_scenario_ok', labels: { scenario: result.scenario }, value: result.ok ? 1 : 0 },
+      ...(result.inconclusive
+        ? []
+        : [{ name: 'forgehands_e2e_scenario_ok', labels: { scenario: result.scenario }, value: result.ok ? 1 : 0 }]),
+      {
+        name: 'forgehands_e2e_scenario_inconclusive',
+        labels: { scenario: result.scenario },
+        value: result.inconclusive ? 1 : 0,
+      },
       {
         name: 'forgehands_e2e_cleanup_ok',
         labels: { scenario: result.scenario },
@@ -367,7 +380,7 @@ export class E2eController {
             error: record.error,
             results: record.results.map((result) => ({
               scenario: result.scenario,
-              ok: result.ok,
+              ok: result.inconclusive ? null : result.ok,
               reason: result.reason,
               cleanup: result.cleanup,
               cleanup_reason: result.cleanup_reason,
