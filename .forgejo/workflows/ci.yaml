@@ -14,6 +14,28 @@ defaults:
   run:
     shell: bash
 jobs:
+  lint:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    steps:
+      - name: install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git curl ca-certificates
+          rm -rf /var/lib/apt/lists/*
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q . && git config --global --add safe.directory "$PWD"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q "${{ github.sha }}"
+      - name: install
+        run: npm ci
+      - name: lint
+        run: npm run lint
   test:
     runs-on: docker
     timeout-minutes: 20
@@ -37,10 +59,6 @@ jobs:
         run: |
           set -o pipefail
           npm ci 2>&1 | tee ci-output.log
-      - name: lint
-        run: |
-          set -o pipefail
-          npm run lint 2>&1 | tee ci-output.log
       - name: typecheck
         run: |
           set -o pipefail
