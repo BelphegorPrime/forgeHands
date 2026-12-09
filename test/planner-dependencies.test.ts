@@ -22,7 +22,7 @@ async function buildPlanner(routes, extra = {}) {
   const forgejo = fakeForgejo(routes);
   const api = fakeApi();
   const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 
 test('planner label on ticket with open dependency waits instead of starting', async () => {
@@ -137,4 +137,24 @@ test('stall watchdog retry of a planner that is not an epic label waits for the 
   assert.equal(starts().length, 1);
   assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:plan', 'waiting']]);
   assert.deepEqual(jobs.list()[1].waiting_for, [1]);
+});
+
+test('epic replan waits for open dependency', async () => {
+  const { dispatcher, jobs, forgejo } = await buildPlanner({
+    ['GET ' + API + '/issues/4/dependencies']: [issue(1, 'open')],
+    ['GET ' + API + '/issues/4/labels']: [{ id: 1, name: 'ai:plan' }],
+    ['GET ' + API + '/labels']: [{ id: 1, name: 'ai:plan' }],
+    ['POST ' + API + '/issues/4/comments']: {},
+    ['DELETE ' + API + '/issues/4/labels/1']: {},
+    ['POST ' + API + '/issues/4/labels']: {}
+  });
+  await dispatcher.epicGaps.replan('owner/hello', 4, 'ai:plan', 'criterion 2 missing', ' of main at aaaa1111', 1, 1);
+  assert.deepEqual(forgejo.wrote(), ['POST /issues/4/comments', 'DELETE /issues/4/labels/1', 'POST /issues/4/labels']);
+  const labelCall = forgejo.calls.find((call) => call.method === 'POST' && call.path === API + '/issues/4/labels');
+  assert.deepEqual(labelCall.body, { labels: [1] });
+  assert.deepEqual(await dispatcher.enqueue(event('ai:plan', 4)), { status: 'waiting' });
+  assert.deepEqual(jobs.list()[0].waiting_for, [1]);
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(jobs.list()[0].status, 'waiting');
 });
