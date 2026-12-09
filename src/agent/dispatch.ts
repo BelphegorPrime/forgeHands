@@ -492,7 +492,11 @@ export class Dispatcher {
     }
     const findings = parsed.findings.filter(finding => finding.key.length <= REVIEW_FINDING_KEY_LIMIT).slice(0, REVIEW_FINDING_LIMIT);
     const match = findings.find(finding => previous?.keys.includes(finding.key));
-    record.previous = { id: verdict.id, head: verdict.head, source: verdict.source, fingerprint, keys: findings.map(finding => finding.key) };
+    record.previous = {
+      id: verdict.id, head: verdict.head, source: verdict.source, fingerprint, keys: findings.map(finding => finding.key),
+      blockingFindings: findings.map(finding => finding.quote.slice(0, REVIEW_FINDING_KEY_LIMIT)),
+      firstHead: previous?.firstHead ?? previous?.head ?? verdict.head
+    };
     if (parsed.ticketFault || match) {
       const quote = (text: string) => '    ' + text.replace(/[\x00-\x1f\x7f]/g, ' ').replaceAll('@', '@\u200b').slice(0, REVIEW_ESCALATION_TEXT_LIMIT / 2 - 150);
       const text = (parsed.ticketFault ? 'the reviewer reported a ticket fault:' : 'a blocking finding repeated in consecutive verdicts:')
