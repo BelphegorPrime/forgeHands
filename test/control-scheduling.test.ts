@@ -33,3 +33,34 @@ test('a repository pause keeps the older matching job queued while a newer job o
   assert.equal(held.status, 'queued');
   assert.equal(other.status, 'running');
 });
+
+test('repository match is on the lower-cased full name', async () => {
+  const { jobs, dispatcher } = await setup();
+  const held = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  await applyControl(jobs, 'pause', { repository: 'Owner/Hello' }, 'test', ctx.clock);
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(held.status, 'queued');
+});
+
+test('a route hold matches the exact job label only', async () => {
+  const { jobs, dispatcher } = await setup();
+  const ready = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  const escalate = seed(jobs, 'ai:escalate', 2, 'owner/hello', ctx.clock + 1);
+  await applyControl(jobs, 'pause', { route: 'ai:ready' }, 'test', ctx.clock);
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.equal(ready.status, 'queued');
+  assert.equal(escalate.status, 'running');
+});
+
+test('a global drain holds every queued job', async () => {
+  const { jobs, dispatcher } = await setup();
+  await applyControl(jobs, 'drain', {}, 'test', ctx.clock);
+  const one = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  const two = seed(jobs, 'ai:ready', 2, 'owner/other', ctx.clock + 1);
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(one.status, 'queued');
+  assert.equal(two.status, 'queued');
+});
