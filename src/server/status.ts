@@ -341,6 +341,7 @@ function summarize(
 // Only fixed outcomes are public; a ledger result can contain private failure details.
 const PUBLIC_RUN_RESULTS = new Set([
   'finished',
+  'plan_question',
   'max_iterations',
   'error',
   'stuck',
@@ -557,9 +558,11 @@ export function buildStatus(
       last: number;
     }
   >();
+  const latestIssueRun = new Map<string, Job>();
   for (const job of jobs.list()) {
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
+    if (route?.kind === 'issue' && !job.event?.pull_request) latestIssueRun.set(base, job);
     const run: Run = {
       label: job.label,
       kind: route?.kind || 'issue',
@@ -783,6 +786,25 @@ export function buildStatus(
     expensive: expensiveIssues(issues),
     hidden,
     waiting_for_human: [
+      ...[...latestIssueRun].flatMap(([key, job]) => {
+        if (job.result !== 'plan_question' || job.status !== 'done' || !job.finished || job.archived_view) return [];
+        const labels = jobs.getLabels(key);
+        if (
+          !labels?.includes(job.label) ||
+          [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
+        )
+          return [];
+        return [
+          waitingRow(config, {
+            repository: job.event.repository.full_name,
+            issue: job.event.issue.number,
+            pr: null,
+            since: new Date(job.finished).toISOString().slice(0, 10),
+            reason: 'plan_question',
+            title: job.event.issue.title,
+          }),
+        ];
+      }),
       ...waiting
         .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
         .map((entry) =>
@@ -1110,7 +1132,10 @@ export function renderStatus(status: Status): string {
             '): waiting for a human since ' +
             escape(entry.since) +
             ', ' +
-            linkedText(entry.reason, entry.reason_links) +
+            linkedText(
+              entry.reason === 'plan_question' ? 'Planner is waiting for your answer' : entry.reason,
+              entry.reason_links,
+            ) +
             '</li>',
         )
         .join('') +

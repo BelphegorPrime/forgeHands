@@ -905,6 +905,11 @@ export class Dispatcher {
       .map((entry: Json) => entry?.name)
       .filter((name: unknown): name is string => typeof name === 'string');
     if (!labels.includes(label)) return this.ignoredAnswer(event, 'label_gone');
+    if (
+      last?.result === 'plan_question' &&
+      [this.config.blockedLabel, this.config.holdLabel, this.config.operatorLabel].some((name) => labels.includes(name))
+    )
+      return this.ignoredAnswer(event, 'plan_stopped');
     // A read that does not give a list is unknown, and unknown means nothing happens.
     if (!Array.isArray(dependencies)) return this.ignoredAnswer(event, 'links_unknown');
     if (this.plannerCreated(last!, dependencies).length) return this.ignoredAnswer(event, 'has_sub_issues');

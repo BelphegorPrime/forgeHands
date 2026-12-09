@@ -97,42 +97,9 @@ export function classifyProviderError(code: string | undefined): boolean {
 }
 
 // A successful OpenHands terminal state can still mean that planning stopped at checkout or the model provider.
-// Use the last unambiguous in-run comment by the forge agent, not the ticket body, an older report, or another author.
-export function classifyPlannerInfraComment(
-  comments: Comment[],
-  agentLogin: string | null | undefined,
-  started: number,
-  now: number,
-): 'clone' | 'provider' | null {
-  const agent = agentLogin?.trim().toLowerCase();
-  if (!agent) return null;
-  let latest: Comment | undefined;
-  let latestAt = -Infinity;
-  let tied = false;
-  for (const comment of comments) {
-    if (comment.user?.login?.trim().toLowerCase() !== agent) continue;
-    const at = Date.parse(comment.created_at);
-    if (!Number.isFinite(at)) return null;
-    if (at < started || at > now) continue;
-    if (at > latestAt) {
-      latest = comment;
-      latestAt = at;
-      tied = false;
-    } else if (at === latestAt) {
-      // Forge timestamps can have one-second resolution: an unorderable pair cannot tell us the final outcome.
-      if (typeof comment.id !== 'number' || typeof latest?.id !== 'number' || comment.id === latest.id) tied = true;
-      else if (comment.id > latest.id) latest = comment;
-    }
-  }
-  if (tied || !latest || typeof latest.body !== 'string' || latest.body.length > 10_000) return null;
-  const lines = latest.body.trim().split(/\r?\n/);
-  const attribution = lines[0].trim().replace(/^[*_]+|[*_]+$/g, '');
-  if (/^This comment was created by an AI agent \(OpenHands\) on behalf of [^\r\n]+\.$/.test(attribution))
-    lines.shift();
-  const first = lines.findIndex((line) => line.trim() !== '');
-  if (first === -1) return null;
+export function classifyPlannerInfraComment(lines: string[]): 'clone' | 'provider' | null {
   // Only an explicit first-line planning blocker qualifies. A quoted example or a progress report does not.
-  const heading = lines[first]
+  const heading = lines[0]
     .trim()
     .replace(/^[#* _-]+/, '')
     .replace(/[*_]+/g, '');
@@ -143,7 +110,7 @@ export function classifyPlannerInfraComment(
   )
     return null;
   const detail = [heading];
-  for (const line of lines.slice(first + 1)) {
+  for (const line of lines.slice(1)) {
     if (/^\s*(?:>|`{3}|~{3})/.test(line)) break;
     detail.push(line);
   }

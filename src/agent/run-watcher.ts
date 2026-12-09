@@ -26,6 +26,7 @@ import {
   retryInfra,
 } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
+import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
@@ -389,7 +390,10 @@ export class RunWatcher {
     const repository = event.repository.full_name;
     if (isDry(config, repository) || jobs.epicGaps.has(this.host.issueKey(event))) return false;
     const number = event.issue.number;
+    const key = this.host.issueKey(event);
+    const previousLabels = jobs.getLabels(key);
     let infra: 'clone' | 'provider' | null = null;
+    let questionLabels: string[] | null = null;
     try {
       const issue = await forge.getIssue(repository, number);
       if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
@@ -413,8 +417,13 @@ export class RunWatcher {
       const since = job.started - 60000;
       const recent = comments.filter((comment) => !(Date.parse(comment.created_at) < since));
       if (recent.length) {
-        infra = classifyPlannerInfraComment(recent, await forge.agentLogin?.(), job.started, now);
-        if (!infra) return false;
+        const final = finalPlannerComment(recent, await forge.agentLogin?.(), job.started, now);
+        if (!final) return false;
+        infra = classifyPlannerInfraComment(final);
+        if (!infra) {
+          if (!isPlannerQuestion(final)) return false;
+          questionLabels = labels.filter((label): label is string => typeof label === 'string');
+        }
       }
     } catch (error) {
       this.host.logger.error('could not check the outcome of planner ' + job.key + ':', error.message);
@@ -440,6 +449,14 @@ export class RunWatcher {
 
     await this.settleTrial(job, 'finished');
     if (this.host.deliveryCheck.superseded(job)) return true;
+    if (questionLabels) {
+      job.result = 'plan_question';
+      // A newer webhook snapshot (received during the reads) must win over the live read above.
+      if (jobs.getLabels(key) === previousLabels) jobs.setLabels(key, questionLabels, now);
+      await jobs.persist(now);
+      metrics.inc('forgehands_planner_outcomes_total', { outcome: 'question' });
+      return true;
+    }
     if (!job.delivery_retry) {
       Object.assign(job, {
         status: 'queued',

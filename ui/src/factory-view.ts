@@ -5,6 +5,7 @@ import type { DashboardStatus, Issue, RevertRate } from './types.ts';
 
 const REASON_LABELS: Record<string, string> = {
   stalled_ticket: 'stalled ticket',
+  plan_question: 'Planner is waiting for your answer',
   stuck_rounds: 'stuck: rounds used up',
   stuck_verdict: 'stuck: NOT OK verdict',
   stuck_conflict: 'stuck: conflict with the default branch',

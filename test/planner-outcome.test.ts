@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { buildStatus } from '../src/server/status.ts';
 import {
   API,
   ctx,
@@ -49,6 +50,13 @@ async function startPlanner() {
   assert.equal(starts().length, 1);
   return {
     forge,
+    status: () => buildStatus(config, jobs, ctx.clock),
+    answer: (login, id = '100') =>
+      dispatcher.onComment({
+        ...event('ai:plan', 26),
+        type: 'issues.commented',
+        comment: { id, login },
+      }),
     get jobs() {
       return jobs;
     },
@@ -118,6 +126,67 @@ const plannerComment = (body, login = 'openhands', at = ctx.clock, id = 1) => ({
   body,
   created_at: new Date(at).toISOString(),
 });
+
+const operatorQuestion =
+  '*This comment was created by an AI agent (OpenHands) on behalf of marcel.*\n\n' +
+  'Operator question:\nWhich option do you want? My proposed default is A.';
+
+test('a planner question survives a restart and only the operator can restart it', async () => {
+  const run = await startPlanner();
+  run.setComments([plannerComment(operatorQuestion)]);
+  await run.finish();
+  assert.equal(starts().length, 1);
+  assert.equal(run.jobs.list()[0].result, 'plan_question');
+  assert.deepEqual(run.forge.wrote(), []);
+  assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [{ labels: { outcome: 'question' }, value: 1 }]);
+  await run.restart();
+  const waiting = run.status().waiting_for_human;
+  assert.equal(waiting.length, 1);
+  assert.equal(waiting[0].reason, 'plan_question');
+  assert.equal(waiting[0].issue, 26);
+  assert.doesNotMatch(JSON.stringify(run.status()), /Which option/);
+  assert.equal(await run.answer('somebody-else'), 'not_the_human');
+  assert.equal(run.status().waiting_for_human.length, 1);
+  ctx.clock += 1000;
+  assert.equal(await run.answer('marcel'), 'queued');
+  assert.equal(await run.answer('marcel'), 'duplicate_comment');
+  assert.equal(run.status().waiting_for_human.length, 0);
+  assert.equal(run.jobs.list().at(-1).event.plan_answer, true);
+});
+
+test('a hold hides the question and prevents restarting it on an operator answer', async () => {
+  const run = await startPlanner();
+  run.setComments([plannerComment(operatorQuestion)]);
+  await run.finish();
+  run.setLabels([{ name: 'ai:plan' }, { name: 'ai:hold' }]);
+  run.jobs.setLabels('owner/hello#26', ['ai:plan', 'ai:hold'], ctx.clock);
+  assert.equal(run.status().waiting_for_human.length, 0);
+  assert.equal(await run.answer('marcel'), 'plan_stopped');
+  assert.equal(run.jobs.list().length, 1);
+  run.jobs.markClosed('owner/hello#26');
+  run.jobs.setLabels('owner/hello#26', ['ai:plan'], ctx.clock);
+  assert.equal(run.status().waiting_for_human.length, 0);
+});
+
+for (const [name, comments] of [
+  ['another author', () => [plannerComment(operatorQuestion, 'stranger')]],
+  ['an old marker', () => [plannerComment(operatorQuestion, 'openhands', ctx.clock - 1000)]],
+  ['a quoted marker', () => [plannerComment('> Operator question:\n> Which option?')]],
+  ['an indented marker', () => [plannerComment('    Operator question:\n    Which option?')]],
+  ['an empty marker', () => [plannerComment('Operator question:')]],
+  [
+    'a superseded marker',
+    () => [plannerComment(operatorQuestion), plannerComment('Work in progress.', 'openhands', ctx.clock, 2)],
+  ],
+]) {
+  test('a planner does not surface ' + name, async () => {
+    const run = await startPlanner();
+    run.setComments(comments());
+    await run.finish();
+    assert.equal(run.status().waiting_for_human.length, 0);
+    assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), []);
+  });
+}
 
 for (const [kind, message] of [
   ['clone', cloneBlocker],

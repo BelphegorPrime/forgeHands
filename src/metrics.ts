@@ -57,7 +57,8 @@ const COUNTERS: Record<string, string> = {
     'Conversations deleted in OpenHands after DELETE_AFTER_DAYS (the ledger keeps the runs).',
   forgehands_comment_restarts_total:
     'Runs started again because HUMAN_LOGIN commented on the issue of a failed or handed-over run (COMMENT_RESTARTS).',
-  forgehands_planner_outcomes_total: 'Planner completions with an open dependency (split) or a queued retry (retry).',
+  forgehands_planner_outcomes_total:
+    'Planner completions with an open dependency (split), a queued retry (retry), or a question for the operator (question).',
   forgehands_plan_answer_restarts_total:
     'Planners started again because HUMAN_LOGIN answered a plan that finished without sub-issues (PLAN_ANSWER_RESTARTS).',
   forgehands_resumes_total:
@@ -87,7 +88,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_reverts_needing_human_total:
     'Merges after which a red default branch needed a human (no revert route, a revert that went red, a ticket blocked after its revert), by repository.',
   forgehands_comment_ignored_total:
-    'Answers of HUMAN_LOGIN to a planner that started nothing, by reason (has_sub_issues, not_open, label_gone, links_unknown, issue_unreadable, plan_answers_used_up).',
+    'Answers of HUMAN_LOGIN to a planner that started nothing, by reason (has_sub_issues, not_open, label_gone, plan_stopped, links_unknown, issue_unreadable, plan_answers_used_up).',
   forgehands_preflight_total:
     'Worker tickets checked by the ticket pre-flight (TICKET_PREFLIGHT), by result (ok, rejected, advised, skipped) and rule (1 to 4 for a rejection or an advisory finding, none otherwise); a rejection counts once per blocking rule it breaks (TICKET_PREFLIGHT_BLOCK), an advised finding once per advisory rule, a skip is a ticket worked on before or with an open pull request.',
   forgehands_clone_breaker_transitions_total:
