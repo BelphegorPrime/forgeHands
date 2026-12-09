@@ -39,7 +39,8 @@ async function fixture(source = 'comment', settings = {}) {
       comments.push({ id: 100 + comments.length, user: { login: 'openhands' }, body: body.body });
       return loseAck ? { __status: 503 } : {};
     },
-    ['GET ' + API + '/git/commits/next-head']: { created: '2026-11-15T11:05:00Z' }
+    ['GET ' + API + '/git/commits/next-head']: { created: '2026-11-15T11:05:00Z' },
+    ['GET ' + API + '/git/commits/third-head']: { created: '2026-11-15T11:10:00Z' }
   }));
   const config = loadConfig(env(reviewEnv({ VERDICT_SOURCE: source, ALLOWED_SENDERS: 'reviewer,marcel', HUMAN_LOGIN: 'marcel', ...settings })));
   const file = join(ctx.dir, 'escalation.json');
@@ -221,4 +222,107 @@ test('lost comment acknowledgement does not duplicate escalation after restart',
   assert.equal(await f.native(), 'review_escalated');
   assert.equal(f.comments.length, 1);
   assert.equal(f.rounds, 0);
+});
+
+const snapshot = (f) => structuredClone(f.jobs.reviewRounds.get(f.jobs.reviewKey('owner/hello', 34))?.previous);
+const lines = (...items) => negative(items.map(item => 'Blocking finding: ' + item).join('\n'));
+const nextHead = (f, sha) => { f.pr.head = { ...f.pr.head, sha }; };
+
+test('accepted rejections persist the exact head, original marker lines and the first head across restarts', async () => {
+  const f = await fixture();
+  f.comment(1, lines('./src/a.ts |  Missing   CHECK', 'src/b.ts | Second one'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  await f.restart();
+  const first = snapshot(f);
+  assert.equal(first.head, HEAD);
+  assert.equal(first.firstHead, HEAD);
+  assert.deepEqual(first.blockingFindings, ['Blocking finding: ./src/a.ts |  Missing   CHECK', 'Blocking finding: src/b.ts | Second one']);
+  assert.equal(first.keys.length, 2);
+
+  nextHead(f, 'next-head');
+  f.comment(8, lines('src/c.ts | Other problem'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  await f.restart();
+  const second = snapshot(f);
+  assert.equal(second.head, 'next-head');
+  assert.equal(second.firstHead, HEAD);
+  assert.deepEqual(second.blockingFindings, ['Blocking finding: src/c.ts | Other problem']);
+
+  nextHead(f, 'third-head');
+  f.comment(11, negative('The tests do not cover the change.'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  await f.restart();
+  const third = snapshot(f);
+  assert.equal(third.head, 'third-head');
+  assert.equal(third.firstHead, HEAD);
+  assert.deepEqual(third.blockingFindings, []);
+  assert.deepEqual(third.keys, []);
+  assert.equal(commentsOf(f.forge).length, 0);
+});
+
+test('a legacy previous without firstHead makes its head the baseline', async () => {
+  const f = await fixture();
+  f.comment(1, finding('src/a.ts', 'Old problem'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  const record = f.jobs.reviewRounds.get(f.jobs.reviewKey('owner/hello', 34));
+  delete record.previous.firstHead;
+  delete record.previous.blockingFindings;
+  await f.jobs.persist(ctx.clock);
+  await f.restart();
+  assert.equal('firstHead' in snapshot(f), false);
+  nextHead(f, 'next-head');
+  f.comment(8, finding('src/b.ts', 'New problem'));
+  assert.equal(await f.round(), 'queued');
+  await f.restart();
+  assert.equal(snapshot(f).firstHead, HEAD);
+  assert.equal(snapshot(f).head, 'next-head');
+  assert.deepEqual(snapshot(f).blockingFindings, ['Blocking finding: src/b.ts | New problem']);
+});
+
+test('replay, a mirrored verdict and stale or untrusted rejections leave the previous snapshot intact', async () => {
+  const f = await fixture('both');
+  f.comment(1, lines('src/a.ts | Missing check'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  await f.restart();
+  const before = snapshot(f);
+  assert.equal(await f.round(), 'duplicate_review');
+  f.review(2, lines('src/a.ts | MISSING check'));
+  assert.equal(await f.native(), 'duplicate_review');
+  f.comment(3, lines('src/z.ts | Stranger'), 'stranger');
+  f.review(3, lines('src/y.ts | Stale head'), { commit_id: 'stale' });
+  assert.equal(await f.native(), 'duplicate_review');
+  assert.equal(await f.round(), 'duplicate_review');
+  await f.restart();
+  assert.deepEqual(snapshot(f), before);
+});
+
+test('an approval or the human reset clears the snapshot and the next rejection starts a fresh baseline', async () => {
+  const f = await fixture();
+  f.comment(1, lines('src/a.ts | Missing check'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  nextHead(f, 'next-head');
+  f.comment(8, lines('src/b.ts | Different'));
+  assert.equal(await f.round(), 'queued');
+  await f.finishRound();
+  assert.equal(snapshot(f).firstHead, HEAD);
+
+  assert.equal(await f.round({ sender: { login: 'marcel' } }), 'queued');
+  await f.finishRound();
+  assert.equal(snapshot(f), undefined);
+  await f.restart();
+  assert.equal(snapshot(f), undefined);
+
+  nextHead(f, 'third-head');
+  f.comment(11, lines('src/c.ts | Fresh'));
+  assert.equal(await f.round(), 'queued');
+  await f.restart();
+  assert.equal(snapshot(f).head, 'third-head');
+  assert.equal(snapshot(f).firstHead, 'third-head');
+  assert.deepEqual(snapshot(f).blockingFindings, ['Blocking finding: src/c.ts | Fresh']);
 });
