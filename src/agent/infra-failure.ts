@@ -20,6 +20,26 @@ const PROVIDER_CODES = new Set(['LLMServiceUnavailableError', 'LLMConnectionErro
 // up to seven days from its first failure, and only then reaches a human. Clone and CI failures keep the three retries.
 export const PROVIDER_RETRY_INTERVAL_MS = 120 * 60_000;
 export const PROVIDER_RETRY_WINDOW_MS = 7 * 24 * 3600_000;
+// Minutes without a sign of life after which a model still being called counts as silent.
+export const PROVIDER_SILENCE_MINUTES = 20;
+// Silence threshold in milliseconds, derived from PROVIDER_SILENCE_MINUTES.
+export const PROVIDER_SILENCE_MS = PROVIDER_SILENCE_MINUTES * 60_000;
+
+/** Whole minutes the model has been silent, or null when it is not: no event, or an event that means the model is being called, is never silent. */
+export function silentModelMinutes(events: { kind?: string; source?: string; timestamp?: string }[], runStart: number, now: number): number | null {
+  const newest = events[0];
+  const beingCalled = newest === undefined ||
+    newest.kind === 'ObservationEvent' ||
+    newest.kind === 'UserRejectObservation' ||
+    newest.kind === 'AgentErrorEvent' ||
+    newest.kind === 'SystemPromptEvent' ||
+    (newest.kind === 'MessageEvent' && newest.source === 'user');
+  if (!beingCalled) return null;
+  const parsed = newest?.timestamp === undefined ? Number.NaN : Date.parse(newest.timestamp);
+  const lastSign = Number.isNaN(parsed) ? runStart : Math.max(runStart, parsed);
+  if (now - lastSign < PROVIDER_SILENCE_MS) return null;
+  return Math.floor((now - lastSign) / 60_000);
+}
 
 /** Delay before the next infrastructure retry, or null once the retries are used up. */
 export function infraBackoff(retries: number): number | null {
