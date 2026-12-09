@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, classifyProviderError, countInfraFailure, infraBackoff } from '../src/agent/infra-failure.ts';
+import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, PROVIDER_RETRY_WINDOW_MS, classifyProviderError, countInfraFailure, infraBackoff, retryInfra } from '../src/agent/infra-failure.ts';
 import { UNAVAILABLE_CODES } from '../src/agent/run-states.ts';
 
 const MINUTE = 60_000;
@@ -59,9 +59,10 @@ test('countInfraFailure counts by kind and folds an unknown kind into other', ()
 });
 
 test('a real store round trip keeps the infrastructure fields of a job', async () => {
+  const retryAt = 1_700_000_102_000;
   const file = join(dir, 'jobs.json');
   const first = new JobStore(file, quiet);
-  const job = first.add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'queued', created: 1_700_000_000_000, infra_retry: 2, infra_kind: 'provider', infra_failures: { provider: 2, ci: 1 },
+  const job = first.add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'queued', created: 1_700_000_000_000, infra_retry: 2, infra_kind: 'provider', infra_failures: { provider: 2, ci: 1 }, retry_at: retryAt,
     event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
   await first.persist();
   const second = new JobStore(file, quiet);
@@ -69,7 +70,9 @@ test('a real store round trip keeps the infrastructure fields of a job', async (
   const stored = second.jobs.get(job.id)!;
   assert.equal(stored.infra_retry, 2);
   assert.equal(stored.infra_kind, 'provider');
+  assert.equal(stored.retry_at, retryAt);
   assert.deepEqual(stored.infra_failures, { provider: 2, ci: 1 });
+  assert.equal(Object.hasOwn(stored, 'provider_retry_wait'), false);
 });
 
 test('a provider failure is retried every two hours for seven days, clone and CI failures only three times', async () => {
@@ -89,4 +92,50 @@ test('a provider failure is retried every two hours for seven days, clone and CI
   const first: any = { status: 'running' };
   await retryInfra(null, first, 'provider', start);
   assert.equal(first.infra_since, start);
+});
+
+test('a scheduled provider retry persists its exact window and a later provider retry replaces it', async () => {
+  const file = join(dir, 'jobs.json');
+  const now = 1_700_000_000_000;
+  const secondNow = 1_700_100_000_000;
+  const first = new JobStore(file, quiet);
+  const job = first.add({ key: 'owner/a#1:ai:ready', label: 'ai:ready', status: 'running', created: now,
+    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: 'owner/a' }, issue: { number: 1 } } } as any);
+  assert.equal(await retryInfra(null, job, 'provider', now), true);
+  assert.deepEqual(job.provider_retry_wait, { from: now, until: now + 600_000 });
+  assert.equal(job.retry_at, now + 600_000);
+  await first.persist();
+  const second = new JobStore(file, quiet);
+  await second.load();
+  const reloaded = second.jobs.get(job.id)!;
+  assert.deepEqual(reloaded.provider_retry_wait, { from: now, until: now + 600_000 });
+  assert.equal(reloaded.retry_at, now + 600_000);
+  assert.equal(await retryInfra(null, reloaded, 'provider', secondNow), true);
+  assert.deepEqual(reloaded.provider_retry_wait, { from: secondNow, until: secondNow + 1_800_000 });
+  assert.equal(reloaded.retry_at, secondNow + 1_800_000);
+});
+
+test('clone and CI retries create no window on fresh jobs and preserve a prior window', async () => {
+  const now = 1_700_000_000_000;
+  const prior = { from: now - 600_000, until: now };
+  for (const kind of ['clone', 'ci'] as const) {
+    const fresh: any = { status: 'running' };
+    assert.equal(await retryInfra(null, fresh, kind, now), true, kind);
+    assert.equal(Object.hasOwn(fresh, 'provider_retry_wait'), false, kind);
+    const seeded: any = { status: 'running', provider_retry_wait: { ...prior } };
+    assert.equal(await retryInfra(null, seeded, kind, now), true, kind);
+    assert.deepEqual(seeded.provider_retry_wait, prior, kind);
+  }
+});
+
+test('provider exhaustion creates no window on a fresh job and preserves a prior window', async () => {
+  const start = 1_700_000_000_000;
+  const now = start + PROVIDER_RETRY_WINDOW_MS;
+  const prior = { from: start, until: start + 600_000 };
+  const fresh: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start };
+  assert.equal(await retryInfra(null, fresh, 'provider', now), false);
+  assert.equal(Object.hasOwn(fresh, 'provider_retry_wait'), false);
+  const seeded: any = { status: 'running', infra_retry: INFRA_RETRY_LIMIT, infra_since: start, provider_retry_wait: { ...prior } };
+  assert.equal(await retryInfra(null, seeded, 'provider', now), false);
+  assert.deepEqual(seeded.provider_retry_wait, prior);
 });
