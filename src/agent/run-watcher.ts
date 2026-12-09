@@ -38,6 +38,7 @@ export type RunWatcherHost = Pick<
   | 'deliveryCheck'
   | 'earliestStart'
   | 'escalationTarget'
+  | 'enqueue'
   | 'enqueueSameHeadReview'
   | 'epicGaps'
   | 'forge'
@@ -722,32 +723,62 @@ export class RunWatcher {
             '"';
     try {
       const exhausted = state === 'max_iterations' || state === 'stuck' || state === 'timeout';
+      const { splitLabel, blockedLabel, holdLabel, operatorLabel } = this.host.config;
       if (
-        this.host.config.splitLabel &&
+        splitLabel &&
+        this.host.isPlannerLabel(splitLabel) &&
         kind === 'issue' &&
         !event.pull_request &&
         exhausted &&
-        job.label !== this.host.config.splitLabel &&
+        job.label !== splitLabel &&
         !this.host.config.epicLabels.has(job.label)
       ) {
         const number = event.issue.number;
         const repository = event.repository.full_name;
-        const split = await this.host.forge.findOrCreateLabel(repository, this.host.config.splitLabel, '#5319e7');
-        const present = await this.host.forge.labelsOf(repository, number, 'issue');
-        const failed = (present || []).find((entry) => entry.name === job.label);
+        if (isDry(this.host.config, repository)) return;
+        const issue = await this.host.forge.getIssue(repository, number);
+        if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return;
+        const failed = issue.labels.find((entry) => entry?.name === job.label);
+        const names = issue.labels.map((entry) => entry?.name).filter((name) => typeof name === 'string');
+        if (!failed || [blockedLabel, holdLabel, operatorLabel, splitLabel].some((name) => names.includes(name)))
+          return;
+        const split = await this.host.forge.findOrCreateLabel(repository, splitLabel, '#5319e7');
         await this.host.forge.addComment(
           repository,
           number,
           'ForgeHands: ' +
             what +
             ', so the ticket is probably too big for one run. It goes to the planner (' +
-            this.host.config.splitLabel +
+            splitLabel +
             ') to be split into slices.',
           'issue',
         );
-        if (failed) await this.host.forge.removeLabel(repository, number, failed, 'issue');
+        await this.host.forge.removeLabel(repository, number, failed, 'issue');
         await this.host.forge.addLabels(repository, number, [split], 'issue');
-        this.host.noteTicket(this.host.issueKey(event), { split_at: this.host.now() });
+        const ticket = this.host.issueKey(event);
+        const labels = [...names.filter((name) => name !== job.label), splitLabel];
+        this.host.noteTicket(ticket, { split_at: this.host.now() });
+        // The label was applied by us: do not depend on a webhook (which may be disabled or reject our account).
+        await this.host.enqueue(
+          {
+            source: event.source,
+            type: 'issues.labeled',
+            repository: event.repository,
+            sender: { login: null },
+            label: splitLabel,
+            issue: {
+              ...event.issue,
+              title: issue.title ?? event.issue.title,
+              body: issue.body ?? event.issue.body,
+              comments: issue.comments ?? event.issue.comments,
+              html_url: issue.html_url ?? event.issue.html_url,
+              labels,
+            },
+          },
+          { wake: false },
+        );
+        // A later webhook for the same label change should not restart a completed planner either.
+        this.host.jobs.setLabels(ticket, labels, this.host.now());
         return;
       }
       const text = what + '. A human has to look at it.';
