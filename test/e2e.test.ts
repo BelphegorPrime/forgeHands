@@ -308,6 +308,8 @@ class FakeLedger {
         created: job.created,
         ...(job.started === undefined ? {} : { started: job.started }),
         ...(job.finished === undefined ? {} : { finished: job.finished }),
+        provider_degraded: job.provider_degraded,
+        provider_waits: job.provider_waits,
         ahead: 0,
         why: job.why ?? 'first run',
       }));
@@ -1361,6 +1363,177 @@ test('a run that is still queued after the queue allowance fails with queued_too
   assert.equal(clock.t, 60 * MIN, 'the wait ends when the allowance is used up');
   assert.equal(result.cleanup, 'ok', result.cleanup_reason);
   assert.deepEqual(ledger.dropped, [[...forge.issues.keys()][0]], 'the cleanup dropped the queued run of the ticket');
+});
+
+const providerScenario = async ({
+  sync,
+  steps = [{ do: 'wait', timeoutMinutes: 70, for: { findPull: 'ai/issue-$ticket' } }],
+  queueMs = 60 * MIN,
+  leftoverMs = 0,
+}) => {
+  const forge = new FakeForge();
+  const ledger = new FakeLedger();
+  let time = 0;
+  ledger.onSync = () => {
+    for (const issue of forge.issues.values()) {
+      if (issue.state === 'open' && issue.labels.length) sync({ ledger, forge, issue, minute: time / MIN });
+    }
+  };
+  forge.progress = ledger.onSync;
+  const result = await runScenario(
+    scenario([ticketStep, ...steps]),
+    runOptions(forge, {
+      ledger,
+      now: () => time,
+      sleep: async (ms) => {
+        time += ms;
+      },
+      pollMs: MIN,
+      timeoutMs: 90 * MIN,
+      queueMs,
+      leftoverMs,
+    }),
+  );
+  return { result, time, ledger, forge };
+};
+
+const waitJob = (issue, from, until) => ({
+  issue,
+  label: 'ai:ready',
+  status: 'waiting',
+  created: 0,
+  provider_degraded: true,
+  provider_waits: [{ from: from * MIN, until: until * MIN }],
+});
+
+const deliverAt100 = ({ ledger, forge, issue, minute }) => {
+  let job = ledger.jobs[0];
+  if (!job) {
+    job = waitJob(issue.number, 0, 40);
+    ledger.jobs.push(job);
+  }
+  if (minute >= 40 && job.status === 'waiting') {
+    job.status = 'running';
+    job.started = 40 * MIN;
+  }
+  if (minute >= 100 && job.status === 'running') {
+    const branch = 'ai/issue-' + issue.number;
+    forge.commitOn(branch, 'main', { 'e2e/delivery.txt': 'delivered' });
+    forge.openPull(branch, 'WIP', issue.number);
+    job.status = 'done';
+    job.finished = 100 * MIN;
+  }
+};
+
+test('a provider retry buys its elapsed time and the fallback starts its own run clock', async () => {
+  const { result, time, forge } = await providerScenario({ sync: deliverAt100 });
+  assert.equal(result.ok, true, result.reason);
+  assert.equal(result.inconclusive, undefined);
+  assert.equal(time, 100 * MIN);
+  assert.equal(result.cleanup, 'ok', result.cleanup_reason);
+  assert.equal([...forge.issues.values()][0].state, 'closed');
+});
+
+test('ongoing provider hold reaches the two-times root cap, then still cleans up', async () => {
+  const { result, time, ledger, forge } = await providerScenario({
+    queueMs: 100 * MIN,
+    sync({ ledger, issue }) {
+      if (!ledger.jobs.length) ledger.jobs.push(waitJob(issue.number, -10, 300));
+    },
+  });
+  assert.equal(time, 180 * MIN);
+  assert.equal(result.ok, false);
+  assert.equal(result.inconclusive, true);
+  assert.equal(result.failed_step, 1);
+  assert.match(
+    result.reason,
+    /^provider_degraded: step 2 \(wait for findPull\): queued_too_long:.*last seen: no pull request/,
+  );
+  assert.deepEqual(ledger.dropped, [[...forge.issues.keys()][0]]);
+  assert.equal(result.cleanup, 'ok', result.cleanup_reason);
+  assert.equal([...forge.issues.values()][0].state, 'closed');
+});
+
+test('overlapping provider intervals across tickets, rows, polls, and steps are credited once', async () => {
+  const { result, time } = await providerScenario({
+    steps: [
+      { ...ticketStep, as: 'other' },
+      { do: 'wait', for: { issue: '$other', state: 'open' } },
+      { do: 'wait', for: { issue: '$ticket', state: 'closed' } },
+    ],
+    sync({ ledger, issue }) {
+      if (ledger.jobs.some((run) => run.issue === issue.number)) return;
+      if (ledger.jobs.length) ledger.jobs.push(waitJob(issue.number, 10, 35));
+      else ledger.jobs.push(waitJob(issue.number, -20, 20), waitJob(issue.number, 5, 25));
+    },
+  });
+  assert.equal(time, 125 * MIN, 'union of clipped intervals is 35 minutes');
+  assert.equal(result.inconclusive, true);
+  assert.equal(result.failed_step, 3);
+});
+
+test('provider waits of another issue do not subsidize the waiting ticket’s queue', async () => {
+  const { result, time } = await providerScenario({
+    steps: [
+      { ...ticketStep, as: 'other' },
+      { do: 'wait', for: { findPull: 'ai/issue-$other' } },
+    ],
+    sync({ ledger, issue }) {
+      if (ledger.jobs.some((run) => run.issue === issue.number)) return;
+      if (ledger.jobs.length)
+        ledger.jobs.push({ issue: issue.number, label: 'ai:ready', status: 'queued', created: 0 });
+      else ledger.jobs.push(waitJob(issue.number, 0, 180), waitJob(999, 0, 180));
+    },
+  });
+  assert.equal(time, 60 * MIN);
+  assert.equal(result.inconclusive, undefined);
+  assert.match(result.reason, /^step 3 \(wait for findPull\): queued_too_long:/);
+});
+
+test('an unrelated issue and a generic retry do not change a normal root timeout', async () => {
+  const { result, time } = await providerScenario({
+    steps: [{ do: 'wait', for: { issue: '$ticket', state: 'closed' } }],
+    sync({ ledger, issue }) {
+      if (ledger.jobs.length) return;
+      ledger.jobs.push(waitJob(999, 0, 200), {
+        ...waitJob(issue.number, 0, 200),
+        provider_degraded: undefined,
+        provider_waits: undefined,
+        retry_at: 60000,
+      });
+    },
+  });
+  assert.equal(time, 90 * MIN);
+  assert.equal(result.inconclusive, undefined);
+  assert.match(result.reason, /^step 2 \(wait for issue\): timed out; last seen:/);
+});
+
+test('an assertion after provider recovery is still a failure, not inconclusive', async () => {
+  const { result, time } = await providerScenario({
+    sync: deliverAt100,
+    steps: [
+      { do: 'wait', timeoutMinutes: 70, for: { findPull: 'ai/issue-$ticket' } },
+      { do: 'assert', that: { issue: '$ticket', state: 'closed' }, message: 'expected close' },
+    ],
+  });
+  assert.equal(time, 100 * MIN);
+  assert.equal(result.ok, false);
+  assert.equal(result.inconclusive, undefined);
+  assert.equal(result.failed_step, 2);
+  assert.match(result.reason, /^step 3 \(assert issue\): expected close:/);
+  assert.equal(result.cleanup, 'ok', result.cleanup_reason);
+});
+
+test('provider credit does not extend an explicit wait limit', async () => {
+  const { result, time } = await providerScenario({
+    steps: [{ do: 'wait', timeoutMinutes: 20, for: { issue: '$ticket', state: 'closed' } }],
+    sync({ ledger, issue }) {
+      if (!ledger.jobs.length) ledger.jobs.push(waitJob(issue.number, 0, 300));
+    },
+  });
+  assert.equal(time, 20 * MIN);
+  assert.equal(result.inconclusive, undefined);
+  assert.match(result.reason, /^step 2 \(wait for issue\): timed out; last seen:/);
 });
 
 test('runClockOf: a running run counts its time from its start, a queued one its allowance from the queue, and no run the allowance after the last thing', () => {

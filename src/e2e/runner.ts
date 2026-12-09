@@ -5,8 +5,9 @@
 // from the first ticket of the run on. A wait for a run counts its time from the start of the run; queueing has its own allowance.
 // A ticket that the pre-flight rejects ends the scenario at once (preflight_rejected): no worker starts on it, so no pull request comes.
 import { PREFLIGHT_REJECTION } from '../agent/preflight.ts';
+import type { ProviderWait } from '../types.ts';
 import type { Predicate, Scenario, Step } from './format.ts';
-import { branchOf, probe, runTicketOf, type Probe, type Verdict } from './predicates.ts';
+import { branchOf, numberOf, probe, runTicketOf, type Probe, type Verdict } from './predicates.ts';
 import type { E2eForge, LedgerPort, TicketRun } from './port.ts';
 
 export interface RunOptions {
@@ -33,6 +34,8 @@ export interface ScenarioResult {
   scenario: string;
   /** The steps held. A failed cleanup does not change it: it is reported in `cleanup` and `cleanup_reason`. */
   ok: boolean;
+  /** A wait exhausted its allowance with relevant provider degradation; not a successful scenario. */
+  inconclusive?: true;
   started: number;
   finished: number;
   /** The index of the step that failed; null when the scenario held, or when it failed before its first step. */
@@ -50,6 +53,22 @@ export interface ScenarioResult {
 
 // A step that does not hold: its message is the reason the report gives.
 class StepFailed extends Error {}
+class ProviderExhausted extends StepFailed {}
+
+// Sorted, disjoint elapsed intervals. Merging at observation time keeps repeated polls and duplicate ledger rows bounded.
+function unionWaits(waits: ProviderWait[]): ProviderWait[] {
+  const merged: ProviderWait[] = [];
+  for (const { from, until } of waits.sort((a, b) => a.from - b.from)) {
+    const previous = merged.at(-1);
+    if (previous && from <= previous.until) previous.until = Math.max(previous.until, until);
+    else merged.push({ from, until });
+  }
+  return merged;
+}
+
+function elapsedWaits(waits: ProviderWait[], since: number): number {
+  return waits.reduce((sum, { from, until }) => sum + Math.max(0, until - Math.max(from, since)), 0);
+}
 
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -309,7 +328,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? pause;
   const started = now();
-  const deadline = started + options.timeoutMs;
+  const baseDeadline = started + options.timeoutMs;
+  const hardDeadline = baseDeadline + options.timeoutMs;
   const { repository, forge } = options;
   const vars = new Map<string, number>();
   const tickets: number[] = [];
@@ -317,11 +337,51 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   let baseline: string | null = null;
   let failedStep: number | null = null;
   let reason: string | null = null;
+  let inconclusive = false;
 
   const probeOf = (): Probe => ({ forge, repository, defaultBranch, ledger: options.ledger, vars });
   // When each ticket of this run was created: a run-dependent wait with no run yet counts its queue allowance from there.
   const createdAt = new Map<number, number>();
   const queueMs = options.queueMs ?? DEFAULT_QUEUE_MS;
+  const providerWaits = new Map<number, ProviderWait[]>();
+  const degradedTickets = new Set<number>();
+
+  // Only the issue numbers created by this scenario can contribute provider evidence. Keep elapsed evidence even if the ledger
+  // stops returning a hold after recovery. Never grant credit for the future portion of an advertised hold.
+  const observeProvider = (): Map<number, TicketRun[]> => {
+    const currentRuns = new Map<number, TicketRun[]>();
+    const observed = now();
+    for (const ticket of tickets) {
+      let runs: TicketRun[];
+      try {
+        runs = options.ledger.runsStateOf(repository, ticket);
+      } catch {
+        continue;
+      }
+      currentRuns.set(ticket, runs);
+      const intervals: ProviderWait[] = [];
+      for (const row of runs) {
+        if (row.provider_degraded !== true) continue;
+        // An observation without an interval (e.g. a fallback) must itself belong to this scenario.
+        // Old rows and intervals from before the scenario cannot turn an ordinary failure into an inconclusive one.
+        if (!row.provider_waits?.length && Math.max(row.created, row.started ?? 0, row.finished ?? 0) >= started)
+          degradedTickets.add(ticket);
+        for (const wait of row.provider_waits ?? []) {
+          const from = Math.max(started, wait.from);
+          const until = Math.min(observed, wait.until);
+          if (Number.isFinite(from) && Number.isFinite(until) && from < until) intervals.push({ from, until });
+        }
+      }
+      if (intervals.length) {
+        degradedTickets.add(ticket);
+        providerWaits.set(ticket, unionWaits([...(providerWaits.get(ticket) ?? []), ...intervals]));
+      }
+    }
+    return currentRuns;
+  };
+
+  const deadline = (): number =>
+    Math.min(hardDeadline, baseDeadline + elapsedWaits(unionWaits([...providerWaits.values()].flat()), started));
 
   // The reason a ticket of this run was rejected by the pre-flight, or null. A read that fails is no rejection: the wait goes on.
   const rejectedTicket = async (): Promise<string | null> => {
@@ -354,9 +414,9 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   // ticket's runs in the ledger (runClockOf). A run that is queued past queueMs fails with queued_too_long, not with a timeout.
   const waitFor = async (step: Extract<Step, { do: 'wait' }>): Promise<void> => {
     const waitStart = now();
-    const fixedLimit =
-      step.timeoutMinutes === undefined ? deadline : Math.min(deadline, waitStart + step.timeoutMinutes * 60000);
-    const runMs = step.timeoutMinutes === undefined ? deadline - waitStart : step.timeoutMinutes * 60000;
+    const explicitMs = step.timeoutMinutes === undefined ? undefined : step.timeoutMinutes * MINUTE;
+    // Freeze the run allowance at the opening of this wait, not the queue's start. A fallback starts that allowance afresh.
+    const runMs = explicitMs ?? deadline() - waitStart;
     const runDependent = 'runs' in step.for || 'revertRestarts' in step.for || 'findPull' in step.for;
     let verdict: Verdict = { ok: false, detail: 'not checked yet' };
     for (;;) {
@@ -367,27 +427,48 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
       } catch (error) {
         verdict = { ok: false, detail: 'read failed: ' + String(error?.message || error).slice(0, 200) };
       }
-      if (verdict.ok) {
+      const currentRuns = observeProvider();
+      const scenarioLimit = deadline();
+      if (verdict.ok && now() <= scenarioLimit) {
         if (step.as) vars.set(step.as, verdict.captured as number);
         return;
       }
-      let limit = fixedLimit;
+      const ticket = runDependent ? await runTicketOf(step.for, probeOf()).catch(() => null) : null;
+      let stepLimit = explicitMs === undefined ? Infinity : waitStart + explicitMs;
       let clock: RunClock | null = null;
-      if (runDependent) {
-        const ticket = await runTicketOf(step.for, probeOf()).catch(() => null);
-        if (ticket !== null) {
-          clock = runClockOf(
-            options.ledger.runsStateOf(repository, ticket),
-            createdAt.get(ticket) ?? waitStart,
-            runMs,
-            queueMs,
-          );
-          limit = Math.min(deadline, clock.limit);
+      let queueCredit = 0;
+      if (ticket !== null) {
+        try {
+          const runs = currentRuns.get(ticket) ?? options.ledger.runsStateOf(repository, ticket);
+          clock = runClockOf(runs, createdAt.get(ticket) ?? waitStart, runMs, queueMs);
+          // Prior delays do not buy a fresh queue window: credit only time elapsed in this ticket's current queue/idle allowance.
+          queueCredit =
+            clock.state === 'running'
+              ? 0
+              : Math.min(options.timeoutMs, elapsedWaits(providerWaits.get(ticket) ?? [], clock.limit - queueMs));
+          stepLimit = clock.limit + queueCredit;
+        } catch (error) {
+          verdict = { ok: false, detail: 'read failed: ' + String(error?.message || error).slice(0, 200) };
         }
       }
+      const limit = Math.min(scenarioLimit, stepLimit);
       if (now() >= limit) {
+        let affected = ticket === null ? !runDependent && degradedTickets.size > 0 : degradedTickets.has(ticket);
+        if ('issue' in step.for) {
+          try {
+            affected = degradedTickets.has(numberOf(step.for.issue, vars));
+          } catch {
+            affected = false;
+          }
+        }
+        const explicitExhausted =
+          explicitMs !== undefined && (!clock || clock.state === 'running') && stepLimit <= scenarioLimit;
+        const providerExhausted =
+          !explicitExhausted &&
+          ((affected && scenarioLimit <= stepLimit) || (queueCredit > 0 && stepLimit <= scenarioLimit));
+        const Failure = providerExhausted ? ProviderExhausted : StepFailed;
         if (clock?.state === 'queued') {
-          throw new StepFailed(
+          throw new Failure(
             'queued_too_long: ' +
               clock.ahead +
               ' runs ahead, the run waited more than ' +
@@ -396,14 +477,19 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
               verdict.detail,
           );
         }
-        throw new StepFailed('timed out; last seen: ' + verdict.detail);
+        throw new Failure('timed out; last seen: ' + verdict.detail);
       }
       await sleep(Math.max(1, Math.min(options.pollMs, limit - now())));
     }
   };
 
   const runStep = async (step: Step): Promise<void> => {
-    if (now() >= deadline) throw new StepFailed('the scenario ran out of its time');
+    observeProvider();
+    const limit = deadline();
+    if (now() >= limit) {
+      const Failure = degradedTickets.size ? ProviderExhausted : StepFailed;
+      throw new Failure('the scenario ran out of its time');
+    }
     if (step.do === 'ticket') {
       // The ticket is remembered before its label is set, so that the cleanup closes it even when the label call fails.
       const issue = await forge.createIssue(repository, step.title, step.body);
@@ -423,8 +509,10 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
       if (!verdict.ok) throw new StepFailed((step.message ? step.message + ': ' : '') + verdict.detail);
       return;
     }
-    if (now() + step.seconds * 1000 > deadline)
-      throw new StepFailed('the scenario ran out of its time before a settle');
+    if (now() + step.seconds * 1000 > limit) {
+      const Failure = degradedTickets.size ? ProviderExhausted : StepFailed;
+      throw new Failure('the scenario ran out of its time before a settle');
+    }
     await sleep(step.seconds * 1000);
   };
 
@@ -444,7 +532,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
       failedStep === null
         ? 'before the first step'
         : 'step ' + (failedStep + 1) + ' (' + describeStep(scenario.steps[failedStep]) + ')';
-    reason = where + ': ' + String(error?.message || error).slice(0, 600);
+    inconclusive = error instanceof ProviderExhausted;
+    reason = (inconclusive ? 'provider_degraded: ' : '') + where + ': ' + String(error?.message || error).slice(0, 600);
   }
 
   const outcome = await cleanup(
@@ -456,6 +545,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   return {
     scenario: scenario.name,
     ok: reason === null,
+    ...(inconclusive ? { inconclusive: true } : {}),
     started,
     finished: now(),
     failed_step: reason === null ? null : failedStep,
