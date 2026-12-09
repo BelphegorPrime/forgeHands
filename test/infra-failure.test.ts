@@ -7,6 +7,7 @@ import { JobStore } from '../src/store/jobs.ts';
 import { metrics } from '../src/metrics.ts';
 import { INFRA_KINDS, INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT, PROVIDER_RETRY_WINDOW_MS, classifyProviderError, clipProviderRetryWait, countInfraFailure, infraBackoff, retryInfra } from '../src/agent/infra-failure.ts';
 import { UNAVAILABLE_CODES } from '../src/agent/run-states.ts';
+import { build, ctx, event } from './helpers/direct.ts';
 
 const MINUTE = 60_000;
 const quiet = { error() {} };
@@ -181,3 +182,52 @@ test('clipProviderRetryWait does not touch other job fields', () => {
   clipProviderRetryWait(job, 150);
   assert.deepEqual(job, { ...before, provider_retry_wait: { from: 100, until: 150 } });
 });
+
+// A queued job whose provider retry was scheduled by retryInfra, ready to be started directly:
+// startJob is called with an explicit now, so no normal queue eligibility (next_try) has to pass.
+async function providerWaitJob(extra = {}) {
+  const clock = ctx.clock!;
+  const { jobs, dispatcher } = await build(extra);
+  const job = jobs.add({ key: 'owner/hello#1:ai:ready', label: 'ai:ready', status: 'queued', created: clock,
+    event: event('ai:ready', 1) } as any);
+  assert.equal(await retryInfra(null, job, 'provider', clock), true);
+  assert.deepEqual(job.provider_retry_wait, { from: clock, until: clock + 600_000 });
+  return { jobs, dispatcher, job, clock };
+}
+
+test('a successful early start ends the provider retry wait at the start time', async () => {
+  const { dispatcher, job, clock } = await providerWaitJob();
+  const now = clock + 120_000;
+  assert.equal(await dispatcher.startJob(job, now), true);
+  assert.equal(job.status, 'running');
+  assert.ok(job.conversation_id, 'a conversation was started');
+  assert.deepEqual(job.provider_retry_wait, { from: clock, until: now });
+});
+
+test('a successful late start preserves the original provider retry wait end', async () => {
+  const { dispatcher, job, clock } = await providerWaitJob();
+  const original = { ...job.provider_retry_wait };
+  const now = clock + 900_000; // after the scheduled end (from + 600_000)
+  assert.equal(await dispatcher.startJob(job, now), true);
+  assert.equal(job.status, 'running');
+  assert.ok(job.conversation_id, 'a conversation was started');
+  assert.deepEqual(job.provider_retry_wait, original);
+});
+
+test('a failed start leaves the provider retry wait unchanged', async () => {
+  const { dispatcher, job, clock } = await providerWaitJob();
+  const original = { ...job.provider_retry_wait };
+  (ctx as any).failStarts = true;
+  assert.equal(await dispatcher.startJob(job, clock + 120_000), true);
+  assert.notEqual(job.status, 'running');
+  assert.deepEqual(job.provider_retry_wait, original);
+});
+
+test('a dry run start leaves the provider retry wait unchanged', async () => {
+  const { dispatcher, job, clock } = await providerWaitJob({ DRY_RUN: '1' });
+  const original = { ...job.provider_retry_wait };
+  assert.equal(await dispatcher.startJob(job, clock + 120_000), true);
+  assert.equal(job.status, 'dry');
+  assert.deepEqual(job.provider_retry_wait, original);
+});
+
