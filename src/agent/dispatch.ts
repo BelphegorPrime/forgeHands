@@ -990,11 +990,14 @@ export class Dispatcher {
 
   // The route a job starts with: the escalation target or its own route; when the tier of that is on a quota hold and the route has a
   // "fallback_to" whose tier is free, the fallback route (profile and tier; the limits, branch, kind and prompt stay those of the own route).
-  effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string } {
+  effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
     const base = this.escalationTarget(job) ?? this.route(job.label);
     if (base.fallbackTo && (this.scheduler.cooldowns.get(base.tier) || 0) > now) {
       const fallback = this.config.routes.get(base.fallbackTo);
-      if (fallback && (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now) return { route: fallback, fellBack: base.fallbackTo };
+      if (fallback && (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now) {
+        const providerFallback = this.scheduler.providerHoldActive(base.tier, now);
+        return providerFallback ? { route: fallback, fellBack: base.fallbackTo, providerFallback } : { route: fallback, fellBack: base.fallbackTo };
+      }
     }
     return { route: base };
   }
@@ -1693,6 +1696,8 @@ export class Dispatcher {
   get cooldowns(): Scheduler['cooldowns'] { return this.scheduler.cooldowns; }
   pickNext(...args: Parameters<Scheduler['pickNext']>): ReturnType<Scheduler['pickNext']> { return this.scheduler.pickNext(...args); }
   holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> { return this.scheduler.holdOf(...args); }
+  recordProviderHold(...args: Parameters<Scheduler['recordProviderHold']>): ReturnType<Scheduler['recordProviderHold']> { return this.scheduler.recordProviderHold(...args); }
+  providerHoldOf(...args: Parameters<Scheduler['providerHoldOf']>): ReturnType<Scheduler['providerHoldOf']> { return this.scheduler.providerHoldOf(...args); }
   earliestStart(...args: Parameters<Scheduler['earliestStart']>): ReturnType<Scheduler['earliestStart']> { return this.scheduler.earliestStart(...args); }
   startJob(...args: Parameters<Scheduler['startJob']>): ReturnType<Scheduler['startJob']> { return this.scheduler.startJob(...args); }
   clearQuotaHolds(...args: Parameters<Scheduler['clearQuotaHolds']>): ReturnType<Scheduler['clearQuotaHolds']> { return this.scheduler.clearQuotaHolds(...args); }

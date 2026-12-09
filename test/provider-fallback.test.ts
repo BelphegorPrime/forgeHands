@@ -90,3 +90,106 @@ test('a fallback on the same tier is no fallback: ordinary retry, no move, no ho
   assert.equal(job.provider_fallbacks, undefined);
   assert.equal(dispatcher.scheduler.cooldowns.get('cheap'), undefined);
 });
+// ---- provider attribution (#550): scheduler.providerHoldOf / dispatcher.providerHoldOf, Job.provider_fell_back ----
+
+const queuedJob = (jobs, number, extra = {}) => jobs.add({ key: 'owner/hello#' + number + ':ai:ready', label: 'ai:ready', status: 'queued', created: ctx.clock, event: event('ai:ready', number), ...extra });
+const tripCheap = async (dispatcher, jobs) => {
+  const tripper = running(jobs);
+  ctx.states['conv-1'] = 'error';
+  await dispatcher.tick();
+  return tripper;
+};
+
+test('watcher trip records provider hold; the tripping job starts on fallback and keeps attribution', async () => {
+  const { jobs, dispatcher } = await build();
+  const tripper = await tripCheap(dispatcher, jobs);
+  // While queued with an available fallback there is no current provider window (the fallback takes over); attribution is recorded on the successful fallback start.
+  assert.equal(dispatcher.providerHoldOf(tripper, ctx.clock), undefined);
+  await dispatcher.tick();
+  assert.equal(tripper.status, 'running');
+  assert.equal(tripper.fell_back, 'ai:ready-free');
+  assert.equal(tripper.provider_fell_back, true);
+  // After a successful start there is no current provider hold, though the marker stays.
+  assert.equal(dispatcher.providerHoldOf(tripper, ctx.clock), undefined);
+  assert.equal(tripper.provider_fell_back, true);
+});
+
+test('another job that did not trip the outage starts on fallback and keeps provider attribution', async () => {
+  const { jobs, dispatcher } = await build({ MAX_CONCURRENT_PER_TIER: '5' });
+  const tripper = await tripCheap(dispatcher, jobs);
+  const other = queuedJob(jobs, 27);
+  // Before its start, an available fallback means no current provider window.
+  assert.equal(dispatcher.providerHoldOf(other, ctx.clock), undefined);
+  await dispatcher.tick(); // starts the tripping job first (one start per pass ordering)
+  await dispatcher.tick(); // then the other job on the fallback route
+  const started = jobs.list('running').find((job) => job.id === other.id);
+  assert.ok(started, 'the other job started on the fallback route');
+  assert.equal(other.fell_back, 'ai:ready-free');
+  assert.equal(other.provider_fell_back, true);
+});
+
+test('quota-only fallback sets no provider marker and gives no provider hold', async () => {
+  const { jobs, dispatcher } = await build();
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
+  const job = queuedJob(jobs, 28);
+  assert.equal(dispatcher.providerHoldOf(job, ctx.clock), undefined);
+  await dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.equal(job.fell_back, 'ai:ready-free');
+  assert.equal(Object.hasOwn(job, 'provider_fell_back'), false);
+});
+
+test('with no available fallback a job sees only its own tier provider interval, clipped to queue eligibility', async () => {
+  const { jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  const created = ctx.clock;
+  dispatcher.scheduler.recordProviderHold('cheap', created, created + PROVIDER_FALLBACK_HOLD_MS);
+  dispatcher.scheduler.cooldowns.set('cheap', created + PROVIDER_FALLBACK_HOLD_MS);
+  const job = queuedJob(jobs, 29, { created: created + 120000 });
+  assert.deepEqual(dispatcher.providerHoldOf(job, created + 180000), { from: created + 120000, until: created + PROVIDER_FALLBACK_HOLD_MS });
+  // A retry eligibility later than creation clips the start further.
+  const retrying = queuedJob(jobs, 30, { created, next_try: created + 300000, retry_at: created + 300000 });
+  assert.deepEqual(dispatcher.providerHoldOf(retrying, created + 360000), { from: created + 300000, until: created + PROVIDER_FALLBACK_HOLD_MS });
+});
+
+test('an active retry or a higher-priority blocker gives no provider hold', async () => {
+  const { jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  dispatcher.scheduler.recordProviderHold('cheap', ctx.clock, ctx.clock + PROVIDER_FALLBACK_HOLD_MS);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + PROVIDER_FALLBACK_HOLD_MS);
+  const retrying = queuedJob(jobs, 31, { next_try: ctx.clock + 60000, retry_at: ctx.clock + 60000 });
+  assert.equal(dispatcher.providerHoldOf(retrying, ctx.clock), undefined, 'retry timer still running');
+  const blocked = queuedJob(jobs, 32);
+  jobs.meta.control = { global: { scope: 'global', action: 'pause', since: new Date(ctx.clock).toISOString(), actor: 'CONTROL_TOKEN', reason: 'test' } };
+  assert.equal(dispatcher.holdOf(blocked, ctx.clock)?.reason, 'control');
+  assert.equal(dispatcher.providerHoldOf(blocked, ctx.clock), undefined, 'control blocker outranks quota');
+});
+
+test('provider hold ends on expiry or successful start even when quota outlasts the provider interval', async () => {
+  const { jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  dispatcher.scheduler.recordProviderHold('cheap', ctx.clock, ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 3600000);
+  const job = queuedJob(jobs, 33);
+  assert.deepEqual(dispatcher.providerHoldOf(job, ctx.clock + 30000), { from: ctx.clock, until: ctx.clock + 60000 });
+  assert.equal(dispatcher.providerHoldOf(job, ctx.clock + 60000), undefined, 'expired at its own end');
+  assert.equal(dispatcher.providerHoldOf(job, ctx.clock + 120000), undefined, 'still expired though quota hold lasts');
+  // Lookup is read-only: fresh object, no mutation of job, cooldowns or interval.
+  const hold = dispatcher.providerHoldOf(job, ctx.clock + 30000);
+  hold.from = 0; hold.until = 0;
+  assert.deepEqual(dispatcher.providerHoldOf(job, ctx.clock + 30000), { from: ctx.clock, until: ctx.clock + 60000 });
+  assert.equal(job.status, 'queued');
+  assert.equal(dispatcher.scheduler.cooldowns.get('cheap'), ctx.clock + 3600000);
+});
+
+test('recording a hold preserves the continuous outage start and never welds an expired outage to a later one', async () => {
+  const { jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  dispatcher.scheduler.recordProviderHold('cheap', ctx.clock, ctx.clock + 60000);
+  dispatcher.scheduler.recordProviderHold('cheap', ctx.clock + 30000, ctx.clock + 120000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 120000);
+  const job = queuedJob(jobs, 34);
+  assert.deepEqual(dispatcher.providerHoldOf(job, ctx.clock + 60000), { from: ctx.clock, until: ctx.clock + 120000 });
+  // A later, separate outage does not extend the expired one backwards.
+  dispatcher.scheduler.recordProviderHold('cheap', ctx.clock + 600000, ctx.clock + 900000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 900000);
+  const late = queuedJob(jobs, 35, { created: ctx.clock + 600000 });
+  assert.deepEqual(dispatcher.providerHoldOf(late, ctx.clock + 660000), { from: ctx.clock + 600000, until: ctx.clock + 900000 });
+});
+
