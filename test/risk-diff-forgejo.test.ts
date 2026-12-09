@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { normalizeCompareFiles } from '../src/forge/forgejo/risk-diff.ts';
+
+test('normalizeCompareFiles maps added status to kind added', () => {
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [
+    { path: 'a.ts', kind: 'added' },
+  ]);
+});
+
+test('normalizeCompareFiles maps modified status to kind modified', () => {
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'modified' }]), [
+    { path: 'a.ts', kind: 'modified' },
+  ]);
+});
+
+test('normalizeCompareFiles maps deleted status to kind deleted', () => {
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'deleted' }]), [
+    { path: 'a.ts', kind: 'deleted' },
+  ]);
+});
+
+test('normalizeCompareFiles maps renamed status to path and previousPath', () => {
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'b.ts', status: 'renamed', previous_filename: 'a.ts' }]), [
+    { path: 'b.ts', previousPath: 'a.ts', kind: 'renamed' },
+  ]);
+});
+
+test('normalizeCompareFiles returns null for missing status', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts' }]), null);
+});
+
+test('normalizeCompareFiles rejects unknown statuses changed copied unchanged empty string 5 toString', () => {
+  for (const status of ['changed', 'copied', 'unchanged', '', 5, 'toString']) {
+    assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status }]), null);
+  }
+});
+
+test('normalizeCompareFiles rejects rename without previous_filename', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'b.ts', status: 'renamed' }]), null);
+});
+
+test('normalizeCompareFiles rejects rename with same previous_filename', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status: 'renamed', previous_filename: 'a.ts' }]), null);
+});
+
+test('normalizeCompareFiles rejects previous_filename old on an added entry', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status: 'added', previous_filename: 'old' }]), null);
+});
+
+test('normalizeCompareFiles rejects non-array inputs undefined object string', () => {
+  assert.equal(normalizeCompareFiles(undefined), null);
+  assert.equal(normalizeCompareFiles({}), null);
+  assert.equal(normalizeCompareFiles('x'), null);
+});
+
+test('normalizeCompareFiles rejects entry null or array', () => {
+  assert.equal(normalizeCompareFiles([null]), null);
+  assert.equal(normalizeCompareFiles([[]]), null);
+});
+
+test('normalizeCompareFiles rejects bad paths ../x a/../b /x empty NUL', () => {
+  for (const path of ['../x', 'a/../b', '/x', '', 'a\0b']) {
+    assert.equal(normalizeCompareFiles([{ filename: path, status: 'added' }]), null);
+  }
+});
+
+test('normalizeCompareFiles does not copy patch field into result', () => {
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added', patch: '+x' }]), [
+    { path: 'a.ts', kind: 'added' },
+  ]);
+});
+
+test('normalizeCompareFiles empty array returns empty array', () => {
+  assert.deepEqual(normalizeCompareFiles([]), []);
+});
