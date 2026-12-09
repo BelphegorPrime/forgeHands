@@ -2,6 +2,12 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+### Added
+
+- **Optional epic replan labels.** `EPIC_GAP_LABELS` lets operators limit automatic replans to epics with any matching label. An empty list leaves behavior unchanged. An otherwise eligible epic without a matching label goes to the human with its review gaps, without spending a replan.
+
 ## 1.0.0-rc.7 (2026-12-07)
 
 ### Added
