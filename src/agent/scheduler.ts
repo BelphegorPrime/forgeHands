@@ -16,7 +16,7 @@ import { controlBlocks } from './control.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
+export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'now' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
 
 export class Scheduler {
   host: SchedulerHost;
@@ -63,10 +63,14 @@ export class Scheduler {
   // The hold on a tier lives in memory and is gone after a restart; the wait of a job that was queued again for a rate limit lives in the
   // ledger. A restart clears both, so that it means "try again now" (the quota may be back, or the model was changed). If the model is still
   // out of quota the first attempt fails again and sets the hold anew (a counter keeps that from going on for ever).
-  clearQuotaHolds(): number {
+  clearQuotaHolds(now: number = this.host.now()): number {
     let cleared = 0;
     for (const job of this.host.jobs.list('queued')) {
-      if (job.retry_at) { delete job.next_try; delete job.retry_at; cleared += 1; }
+      if (job.retry_at) {
+        // The scheduled provider wait ends at the clear, not at its old retry time; the capped evidence stays on the job.
+        clipProviderRetryWait(job, now);
+        delete job.next_try; delete job.retry_at; cleared += 1;
+      }
     }
     return cleared;
   }
