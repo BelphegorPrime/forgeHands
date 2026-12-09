@@ -22,7 +22,7 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "@biomejs/biome": "2.6.8",
+    "@biomejs/biome": "2.6.10",
     "@fontsource-variable/manrope": "^5.3.0",
     "@radix-ui/react-tabs": "^1.2.1",
     "@tailwindcss/vite": "^4.3.5",
