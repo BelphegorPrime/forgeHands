@@ -11,6 +11,7 @@ const ATTEMPTS_MAX = 10_000;
 export const ACTIVE = new Set<JobStatus>(['waiting', 'queued', 'running']);
 
 interface SeenLabels { labels: string[]; seen: number }
+export interface RiskRecord { repository: string; pullRequest: number; head: string; mergeBase: string | null; assessedAt: number; policyRevision: string; mode: 'advisory' | 'enforced'; severity: 'low' | 'elevated' | 'high' | 'unknown'; matchedRuleIds: string[]; gates: { requiredChecks: string[]; migrationProofChecks: string[]; securityReview: boolean; human: boolean }; missingEvidence: string[] }
 type AttemptPatch = Partial<Pick<AttemptRecord, 'finishedAt' | 'terminalReason' | 'infrastructureKind' | 'requestedModel' | 'actualModel' | 'actualProvider' | 'tokens' | 'costAmount' | 'costCurrency' | 'reviewVerdict'>>;
 
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
