@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { buildPrompt, OPERATOR_QUESTION_MARKER } from '../src/agent/prompt.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
@@ -132,6 +132,28 @@ test('the planner prompt lists operator prerequisites before it splits, and the 
   assert.match(work, /POST \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/7\/dependencies/, 'the worker makes its own ticket depend on the operator ticket');
   assert.match(work, /Do not push a branch for that step/);
   assert.doesNotMatch(work, /Operator prerequisites come first/);
+});
+
+test('both issue prompt variants require the same standalone Operator question marker, before the untrusted issue body', () => {
+  const config = loadConfig(env());
+  assert.equal(OPERATOR_QUESTION_MARKER, 'Operator question:');
+  const standalone = new RegExp('^' + OPERATOR_QUESTION_MARKER.replace(':', '\\:') + '$', 'm');
+  for (const [name, prompt] of [['planner', buildPrompt(event('ai:plan', 5), config)], ['worker', buildPrompt(event('ai:ready', 7), config)]]) {
+    assert.match(prompt, standalone, name + ' prompt puts the marker on its own exact line');
+    assert.ok(prompt.indexOf(OPERATOR_QUESTION_MARKER) < prompt.indexOf('<<<UNTRUSTED_ISSUE_TEXT'), name + ' marker instruction is before the untrusted issue body');
+    assert.match(prompt, /after the AI disclosure/, name + ' marker follows the AI disclosure');
+    assert.match(prompt, /on this issue \(not in a pull request\)/, name + ' marker is for issue comments, not pull requests');
+    assert.match(prompt, /question and your proposed default below that line/, name + ' marker is followed by the question and a proposed default');
+    assert.match(prompt, /one question per comment/, name + ' marker is one question per comment');
+    assert.match(prompt, /Do not use that line for ordinary handoffs, status updates, third-party quotes, or operator-prerequisite tickets/, name + ' marker excludes ordinary handoffs, status updates, quotes and operator tickets');
+  }
+  // The prerequisite instructions stay distinct and unchanged in each variant.
+  const plan = buildPrompt(event('ai:plan', 5), config);
+  assert.match(plan, /Operator prerequisites come first, before you split anything/);
+  assert.doesNotMatch(plan, /If your ticket needs something only the operator can provide/);
+  const work = buildPrompt(event('ai:ready', 7), config);
+  assert.match(work, /If your ticket needs something only the operator can provide/);
+  assert.match(work, /Do not push a branch for that step/);
 });
 
 test('OPERATOR_LABEL names the label in both prompts, and a label with a comma is refused', () => {
