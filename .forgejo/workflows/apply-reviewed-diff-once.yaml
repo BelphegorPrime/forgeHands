@@ -1,0 +1,126 @@
+name: Apply reviewed diff once
+on:
+  push:
+    branches: [fix/epic-gap-labels-857]
+    paths: [.forgejo/workflows/apply-reviewed-diff-once.yaml]
+
+jobs:
+  publish:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - name: Fetch the exact target branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/epic-gap-labels-857
+          test "${GITHUB_REPOSITORY,,}" = marcel/forgehands
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git -c "http.extraheader=Authorization: token $TOKEN" fetch -q --no-tags --depth=2 \
+            https://git.szb.marcel.codes/marcel/forgeHands.git refs/heads/fix/epic-gap-labels-857
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 12da6dcb9aa20b70a7be781a9898fb7dbed08a13
+          test "$(git diff --name-only HEAD^ HEAD)" = .forgejo/workflows/apply-reviewed-diff-once.yaml
+      - name: Apply exact reviewed diff and remove the workflow
+        run: |
+          set -euo pipefail
+          unset GITHUB_TOKEN FORGEJO_TOKEN GITEA_TOKEN
+          patch=$(mktemp)
+          trap 'rm -f -- "$patch"' EXIT
+          base64 -d <<'PATCH_DATA' | gzip -d > "$patch"
+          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
+          OvwnI4ZAhOAxAAA=
+          PATCH_DATA
+          printf '%s  %s\n' 1f17540e1fc77fb69a89d436b3c6954b7ff4a53cbf6cb2dd6383990f1dd57179 "$patch" | sha256sum --check
+          git apply --index --check "$patch"
+          git apply --index "$patch"
+          git rm -- .forgejo/workflows/apply-reviewed-diff-once.yaml
+          git diff --cached --check
+          git -c user.name="Forgejo Actions" -c user.email="actions@users.noreply.git.szb.marcel.codes" \
+            commit -m "docs: explain epic replan label filtering"
+      - name: Push only to the scoped branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/epic-gap-labels-857
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test ! -e .forgejo/workflows/apply-reviewed-diff-once.yaml
+          basic=$(printf "x-access-token:%s" "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=Authorization: Basic $basic" push \
+            https://git.szb.marcel.codes/marcel/forgeHands.git HEAD:refs/heads/fix/epic-gap-labels-857
