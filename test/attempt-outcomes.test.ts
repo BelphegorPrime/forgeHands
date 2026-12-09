@@ -185,3 +185,18 @@ test('(o) earlier attempt reviewVerdict used when later one is null', () => {
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].reviewVerdict, 'changes_requested');
 });
+test('(p) attempt with non-linked pullRequest is ignored for reviewVerdict', () => {
+  store.recordAttempt(attempt({ issue: 5, pullRequest: 99, reviewVerdict: 'approved' }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, null);
+});
+test('(q) null-issue attempt with linked pullRequest joins issue and sets reviewVerdict', () => {
+  store.recordAttempt(attempt({ issue: null, pullRequest: 50, reviewVerdict: 'blocked', conversationId: 'c9' }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, 'blocked');
+  assert.ok(outcomes[0].attemptIds.includes(repo + '#5:ai:ready|c9'));
+});
