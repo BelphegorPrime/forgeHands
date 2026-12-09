@@ -755,6 +755,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): an epic the review found open goes back to the planner this many times (per epic, until it closes)
     // before the human is called. See src/agent/epic-gaps.ts.
     epicGapReplan: wholeOf(env.EPIC_GAP_REPLAN, 2, 'EPIC_GAP_REPLAN', 5),
+    // Epic gap labels are compared case-insensitively; normalize once and keep the first occurrence of each label.
+    epicGapLabels: [
+      ...new Set(
+        (env.EPIC_GAP_LABELS || '')
+          .split(',')
+          .map((label) => label.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ],
     // EPIC_GAP_MAX_TICKETS (default 3, 1 to 20): at most this many new small tickets in the second and later replan of an epic.
     epicGapMaxTickets: epicGapMaxTicketsOf(env.EPIC_GAP_MAX_TICKETS),
     // EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): after its replan run ended this long without new open sub-issues, an epic is decided
