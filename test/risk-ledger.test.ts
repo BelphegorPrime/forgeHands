@@ -1,0 +1,203 @@
+// @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+// Tests for sanitizeRiskRecord: valid record, dropped keys, scalar field rules.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { sanitizeRiskRecord } from '../src/store/risk-records.ts';
+
+const valid = {
+  repository: 'marcel/forgehands',
+  pullRequest: 7,
+  head: 'a'.repeat(40),
+  mergeBase: 'b'.repeat(40),
+  assessedAt: 1700000000000,
+  policyRevision: 'rev-1',
+  mode: 'advisory',
+  severity: 'elevated',
+  matchedRuleIds: ['migrations'],
+  gates: {
+    requiredChecks: ['ci/test'],
+    migrationProofChecks: ['ci/migrate'],
+    securityReview: true,
+    human: false,
+  },
+  missingEvidence: ['no migration proof'],
+};
+
+test('valid record returns a deep-equal copy that is not the same object', () => {
+  const result = sanitizeRiskRecord(valid);
+  assert.deepEqual(result, valid);
+  assert.notEqual(result, valid);
+});
+
+test('unknown top-level key is dropped', () => {
+  const input = structuredClone(valid);
+  input.unknownKey = 'dropped';
+  const result = sanitizeRiskRecord(input);
+  assert.deepEqual(result, valid);
+});
+
+test('unknown gates key is dropped', () => {
+  const input = structuredClone(valid);
+  input.gates.unknownKey = 'dropped';
+  const result = sanitizeRiskRecord(input);
+  assert.deepEqual(result, valid);
+});
+
+test('repository uppercase returns null', () => {
+  const input = structuredClone(valid);
+  input.repository = 'Marcel/forgehands';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('repository no slash returns null', () => {
+  const input = structuredClone(valid);
+  input.repository = 'marcel';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('repository longer than 200 chars returns null', () => {
+  const input = structuredClone(valid);
+  input.repository = 'a'.repeat(201) + '/b';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('repository empty returns null', () => {
+  const input = structuredClone(valid);
+  input.repository = '';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('pullRequest 0 returns null', () => {
+  const input = structuredClone(valid);
+  input.pullRequest = 0;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('pullRequest 1.5 returns null', () => {
+  const input = structuredClone(valid);
+  input.pullRequest = 1.5;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('pullRequest string returns null', () => {
+  const input = structuredClone(valid);
+  input.pullRequest = '7';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('assessedAt -1 returns null', () => {
+  const input = structuredClone(valid);
+  input.assessedAt = -1;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('assessedAt 1.5 returns null', () => {
+  const input = structuredClone(valid);
+  input.assessedAt = 1.5;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('head too short returns null', () => {
+  const input = structuredClone(valid);
+  input.head = 'a'.repeat(39);
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('head uppercase hex returns null', () => {
+  const input = structuredClone(valid);
+  input.head = 'A'.repeat(40);
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('head non-hex returns null', () => {
+  const input = structuredClone(valid);
+  input.head = 'g'.repeat(40);
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('mergeBase undefined returns null', () => {
+  const input = structuredClone(valid);
+  input.mergeBase = undefined;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('mergeBase zz returns null', () => {
+  const input = structuredClone(valid);
+  input.mergeBase = 'zz';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('mergeBase null stays valid', () => {
+  const input = structuredClone(valid);
+  input.mergeBase = null;
+  const result = sanitizeRiskRecord(input);
+  assert.deepEqual(result, { ...valid, mergeBase: null });
+});
+
+test('policyRevision empty returns null', () => {
+  const input = structuredClone(valid);
+  input.policyRevision = '';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('policyRevision 65 chars returns null', () => {
+  const input = structuredClone(valid);
+  input.policyRevision = 'a'.repeat(65);
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('policyRevision with space returns null', () => {
+  const input = structuredClone(valid);
+  input.policyRevision = 'rev 1';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('mode strict returns null', () => {
+  const input = structuredClone(valid);
+  input.mode = 'strict';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('severity critical returns null', () => {
+  const input = structuredClone(valid);
+  input.severity = 'critical';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('gates missing returns null', () => {
+  const input = structuredClone(valid);
+  delete input.gates;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('gates securityReview string returns null', () => {
+  const input = structuredClone(valid);
+  input.gates.securityReview = 'yes';
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('gates human as number returns null', () => {
+  const input = structuredClone(valid);
+  input.gates.human = 1;
+  assert.equal(sanitizeRiskRecord(input), null);
+});
+
+test('non-object null returns null', () => {
+  assert.equal(sanitizeRiskRecord(null), null);
+});
+
+test('non-object undefined returns null', () => {
+  assert.equal(sanitizeRiskRecord(undefined), null);
+});
+
+test('non-object string returns null', () => {
+  assert.equal(sanitizeRiskRecord('x'), null);
+});
+
+test('non-object number returns null', () => {
+  assert.equal(sanitizeRiskRecord(42), null);
+});
+
+test('non-object array returns null', () => {
+  assert.equal(sanitizeRiskRecord([]), null);
+});
