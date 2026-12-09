@@ -31,7 +31,7 @@ function normalize(
     const { filename, status, previous_filename } = entry as Record<string, unknown>;
     if (!isSafePath(filename)) return null;
     if (typeof status !== 'string' || !Object.hasOwn(statuses, status)) return null;
-    const kind = status as RiskChangeKind;
+    const kind = statuses[status];
     if (kind === 'renamed') {
       if (!isSafePath(previous_filename) || previous_filename === filename) return null;
       result.push({ path: filename, previousPath: previous_filename, kind });
@@ -47,6 +47,17 @@ function normalize(
   return result;
 }
 
+// The pull-files list API sends `changed` where the compare API sends `modified`,
+// so listed files accept that extra status name too.
+const LISTED_STATUSES: Record<string, RiskChangeKind> = {
+  ...COMPARE_STATUSES,
+  changed: 'modified',
+};
+
 export function normalizeCompareFiles(files: unknown): RiskChange[] | null {
   return normalize(files, COMPARE_STATUSES);
+}
+
+export function normalizeListedFiles(files: unknown): RiskChange[] | null {
+  return normalize(files, LISTED_STATUSES);
 }
