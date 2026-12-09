@@ -4,7 +4,7 @@
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
 import type { JobStore } from '../store/jobs.ts';
-import type { DirectConfig, E2eRecord, JobStatus, Logger } from '../types.ts';
+import type { DirectConfig, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
 import type { Scenario } from './format.ts';
 import { selectScenarios } from './scenarios.ts';
@@ -20,6 +20,7 @@ export interface E2eDeps {
   version: string;
   logger: Logger;
   now?: () => number;
+  providerHoldOf?: LedgerOptions['providerHoldOf'];
   /** Drops the queued runs of an issue (ForgeHands' dispatcher; see Dispatcher.dropQueuedOf). Without it a closed ticket's queued run starts later. */
   dropQueued?: (repository: string, issue: number) => Promise<number>;
   /** Told the number of each ticket a run creates (the dispatcher leaves such tickets to the suite: no ticket watchdog). */
@@ -44,10 +45,15 @@ export interface E2eState {
 /** Why a run did not start: the suite is off, this repository is in a dry run, the forge cannot run it (GitLab), or a run is going. */
 export type StartResult = { status: 'started'; done: Promise<void>; scenarios: string[] } | { status: 'off' | 'dry_run' | 'unsupported' | 'busy' };
 
+type LedgerOptions = {
+  providerHoldOf?: (job: Job, now: number) => ProviderWait | undefined;
+  now?: () => number;
+};
+
 // The runs of an issue, read from the ledger (every run it ever started, kept 30 days) and the queue. A run counts under an issue route (a
 // route of kind `issue`: the worker label, its escalation, the fallbacks), or under one label when a predicate names it. A run that was only
 // queued and never started is not a run.
-export function ledgerOf(jobs: JobStore, routes: Map<string, { kind?: string }>, dropQueued: (repository: string, issue: number) => Promise<number>): LedgerPort {
+export function ledgerOf(jobs: JobStore, routes: Map<string, { kind?: string }>, dropQueued: (repository: string, issue: number) => Promise<number>, options: LedgerOptions = {}): LedgerPort {
   const isIssueRoute = (label: string): boolean => routes.get(label)?.kind === 'issue';
   const ticketJobs = (repository: string, issue: number) => {
     const prefix = repository.toLowerCase() + '#' + issue + ':';
@@ -64,19 +70,30 @@ export function ledgerOf(jobs: JobStore, routes: Map<string, { kind?: string }>,
         .filter((job) => isIssueRoute(job.label) && job.event?.revert_retry === true && started(job.status, job.started)).length;
     },
     runsStateOf(repository, issue) {
+      const now = (options.now ?? Date.now)();
       const active = jobs.list(true);
-      return ticketJobs(repository, issue).filter((job) => isIssueRoute(job.label)).map((job): TicketRun => ({
-        label: job.label,
-        status: job.status,
-        created: job.created,
-        ...(job.started === undefined ? {} : { started: job.started }),
-        ...(job.finished === undefined ? {} : { finished: job.finished }),
-        // The runs that go first: the running ones, and the queued ones created before this one.
-        ahead: job.status === 'queued' || job.status === 'waiting'
-          ? active.filter((other) => other !== job && (other.status === 'running' || (other.status === 'queued' && other.created < job.created))).length
-          : 0,
-        why: job.event?.revert_retry === true ? 'revert restart' : job.escalated ? 'escalated after ' + (job.escalated_after || 'an empty run') : job.delivery_retry ? 'delivery retry' : 'first run',
-      }));
+      return ticketJobs(repository, issue).filter((job) => isIssueRoute(job.label)).map((job): TicketRun => {
+        const retry = job.provider_retry_wait;
+        const hold = options.providerHoldOf?.(job, now);
+        const waits = [retry, hold].filter((wait): wait is ProviderWait => wait !== undefined && wait.until > wait.from);
+        const degraded = retry !== undefined || hold !== undefined || job.provider_fell_back === true || (job.provider_fallbacks ?? 0) > 0;
+        return {
+          label: job.label,
+          status: job.status,
+          created: job.created,
+          ...(job.started === undefined ? {} : { started: job.started }),
+          ...(job.finished === undefined ? {} : { finished: job.finished }),
+          ...(job.fell_back === undefined ? {} : { fell_back: job.fell_back }),
+          ...(job.retry_at === undefined ? {} : { retry_at: job.retry_at }),
+          ...(degraded ? { provider_degraded: true } : {}),
+          ...(waits.length ? { provider_waits: waits } : {}),
+          // The runs that go first: the running ones, and the queued ones created before this one.
+          ahead: job.status === 'queued' || job.status === 'waiting'
+            ? active.filter((other) => other !== job && (other.status === 'running' || (other.status === 'queued' && other.created < job.created))).length
+            : 0,
+          why: job.event?.revert_retry === true ? 'revert restart' : job.escalated ? 'escalated after ' + (job.escalated_after || 'an empty run') : job.delivery_retry ? 'delivery retry' : 'first run',
+        };
+      });
     },
     dropQueued: (repository, issue) => dropQueued(repository, issue),
   };
@@ -109,7 +126,10 @@ export class E2eController {
     const scenarios = this.scenarios();
     this.busy = { trigger, since: this.now() };
     // `done` never rejects: a run that breaks is logged, and the next start is not blocked by it.
-    const done = this.execute(trigger, e2eForge, scenarios, ledgerOf(jobs, config.routes, (repo, issue) => this.dropQueued(repo, issue)), repository)
+    const done = this.execute(trigger, e2eForge, scenarios, ledgerOf(jobs, config.routes, (repo, issue) => this.dropQueued(repo, issue), {
+      providerHoldOf: this.deps.providerHoldOf,
+      now: () => this.now(),
+    }), repository)
       .catch((caught) => this.deps.logger.error('e2e: the run broke:', (caught as Error)?.message))
       .finally(() => { this.busy = null; });
     return { status: 'started', done, scenarios: scenarios.map((scenario) => scenario.name) };
