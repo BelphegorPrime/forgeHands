@@ -694,7 +694,13 @@ export const REVIEW_ESCALATION_TEXT_LIMIT = 5000;
 export interface ReviewRoundRecord {
   at: number;
   seen: string[];
-  previous?: { id: string; head: string; source: 'comment' | 'review'; fingerprint: string; keys: string[] };
+  previous?: {
+    id: string; head: string; source: 'comment' | 'review'; fingerprint: string; keys: string[];
+    /** Standalone parsed marker lines in verdict order (`[]` = explicitly none, missing = legacy data). */
+    blockingFindings?: string[];
+    /** First accepted rejection head in the current sequence. */
+    firstHead?: string;
+  };
   escalation?: { id?: string; text: string; posted: boolean };
 }
 

@@ -425,7 +425,10 @@ const COLLECTIONS: Collection[] = [
     if (previous !== undefined && (!isObject(previous) || !string(previous.id) || !v.seen.includes(previous.id)
       || !string(previous.head) || previous.head.length > 64 || !['review', 'comment'].includes(previous.source)
       || !string(previous.fingerprint) || previous.fingerprint.length > 64 || !Array.isArray(previous.keys)
-      || previous.keys.length > REVIEW_FINDING_LIMIT || !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT))) return false;
+      || previous.keys.length > REVIEW_FINDING_LIMIT || !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT)
+      || (previous.blockingFindings !== undefined && (!Array.isArray(previous.blockingFindings) || previous.blockingFindings.length > REVIEW_FINDING_LIMIT
+        || !previous.blockingFindings.every((finding: unknown) => string(finding) && (finding as string).length <= REVIEW_FINDING_KEY_LIMIT)))
+      || (previous.firstHead !== undefined && (!string(previous.firstHead) || previous.firstHead.length > 64)))) return false;
     const escalation = v.escalation;
     return escalation === undefined || (isObject(escalation) && string(escalation.text)
       && (escalation.id === undefined || (string(escalation.id) && /^[a-f0-9-]{36}$/.test(escalation.id)))
