@@ -57,3 +57,54 @@ test('a valid complete diff is returned unchanged', async () => {
   assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), valid);
 });
 
+test('a renamed change without previousPath answers unknown as malformed', async () => {
+  const malformed = {
+    kind: 'forgejo',
+    riskDiff: () =>
+      Promise.resolve({
+        status: 'complete',
+        head: 'a'.repeat(40),
+        mergeBase: 'b'.repeat(40),
+        changes: [{ path: 'b.ts', kind: 'renamed' }],
+      }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(malformed, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('a changes field that is not an array answers unknown as malformed', async () => {
+  const malformed = {
+    kind: 'forgejo',
+    riskDiff: () =>
+      Promise.resolve({
+        status: 'complete',
+        head: 'a'.repeat(40),
+        mergeBase: 'b'.repeat(40),
+        changes: {},
+      }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(malformed, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('a mergeBase that is not a 40-hex SHA answers unknown as malformed', async () => {
+  const malformed = {
+    kind: 'forgejo',
+    riskDiff: () =>
+      Promise.resolve({
+        status: 'complete',
+        head: 'a'.repeat(40),
+        mergeBase: 'abc',
+        changes: [],
+      }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(malformed, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
