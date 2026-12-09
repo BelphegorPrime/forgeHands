@@ -81,6 +81,9 @@ const env = (file, mode = 'comment') => ({
 
 // The seeds a run tries: FUZZ_SEED replays one, FUZZ_SEEDS sets how many (a handful by default, so that npm test stays fast), and FUZZ_OFFSET
 // shifts them, so that the nightly run looks at other seeds each night.
+// The world clock starts at the time of the test run (one value for every harness): the ledger drops attempt records older than 30 days
+// by the wall clock when it is loaded, so a fixed date in the past would lose them at a restart.
+const START = Math.floor(Date.now() / 60_000) * 60_000;
 const REGRESSION_SEEDS = [951388661];
 function seeds() {
   if (process.env.FUZZ_SEED) return [Number(process.env.FUZZ_SEED)];
@@ -131,7 +134,7 @@ function steps(seed, restarts) {
 // A run of ForgeHands over one sequence. `clock` and the world live across restarts; the store, the dispatcher and the app are built again from
 // the files. Events reach ForgeHands as signed webhooks through the real app, as Forgejo sends them.
 async function harness(file, mode = 'comment') {
-  const state = { clock: 1_700_000_000_000 };
+  const state = { clock: START };
   const world = createWorld(ISSUES, () => state.clock);
   const config = loadConfig(env(file, mode));
   const boot = async () => {
