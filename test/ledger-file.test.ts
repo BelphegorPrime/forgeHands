@@ -340,3 +340,75 @@ test('attempt count cap applies on load of a raw v3 file', async () => {
   assert.equal(store.attempts.length, 10_000);
   assert.deepEqual(store.attempts.map((record) => record.conversationId), attempts.filter((_, index) => index !== 5000 && index !== 100).map((record) => record.conversationId));
 });
+
+// Review-round snapshots: the optional blockingFindings / firstHead on `previous` (legacy records have neither).
+const reviewRound = (id, previousOver = {}) => ({ at: NOW, seen: [id], previous: { id, head: 'abc', source: 'review', fingerprint: 'def', keys: ['key-one'], ...previousOver } });
+async function loadRounds(rounds) {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [], review_rounds: rounds }));
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  return { store, file };
+}
+
+test('legacy review round previous loads without blockingFindings or firstHead', async () => {
+  const key = repo + '#pr10';
+  const { store } = await loadRounds({ [key]: reviewRound('prev-legacy') });
+  const previous = store.reviewRounds.get(key).previous;
+  assert.equal('blockingFindings' in previous, false);
+  assert.equal('firstHead' in previous, false);
+});
+
+test('review round previous blockingFindings and firstHead round-trip in order', async () => {
+  const key = repo + '#pr11';
+  const record = reviewRound('prev-2', { blockingFindings: ['line one', 'line two'], firstHead: 'abc' });
+  const { store, file } = await loadRounds({ [key]: record });
+  assert.deepEqual(store.reviewRounds.get(key), record);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.reviewRounds.get(key), record);
+  assert.deepEqual(reloaded.reviewRounds.get(key).previous.blockingFindings, ['line one', 'line two']);
+});
+
+test('review round previous with empty blockingFindings round-trips as []', async () => {
+  const key = repo + '#pr12';
+  const record = reviewRound('prev-3', { blockingFindings: [] });
+  const { store, file } = await loadRounds({ [key]: record });
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.reviewRounds.get(key), record);
+  assert.equal('blockingFindings' in reloaded.reviewRounds.get(key).previous, true);
+  assert.deepEqual(reloaded.reviewRounds.get(key).previous.blockingFindings, []);
+});
+
+test('invalid review round snapshot fields drop the record, a valid neighbour survives', async () => {
+  const goodKey = repo + '#pr13';
+  const good = reviewRound('prev-good', { blockingFindings: ['ok'], firstHead: 'abc' });
+  const invalids = [
+    { blockingFindings: Array.from({ length: 65 }, (_, i) => 'line ' + i) },
+    { blockingFindings: ['x'.repeat(2049)] },
+    { blockingFindings: ['ok', 7] },
+    { firstHead: 'a'.repeat(65) },
+    { firstHead: 5 }
+  ];
+  for (const [index, previousOver] of invalids.entries()) {
+    const badKey = repo + '#pr1' + (4 + index);
+    const { store } = await loadRounds({ [goodKey]: good, [badKey]: reviewRound('prev-bad-' + index, previousOver) });
+    assert.equal(store.reviewRounds.has(badKey), false, 'invalid case ' + index);
+    assert.deepEqual(store.reviewRounds.get(goodKey), good);
+  }
+});
+
+test('review round snapshot boundary values load fine', async () => {
+  const cases = [
+    { blockingFindings: Array.from({ length: 64 }, (_, i) => 'line ' + i) },
+    { blockingFindings: ['x'.repeat(2048)] },
+    { firstHead: 'a'.repeat(64) }
+  ];
+  const rounds = Object.fromEntries(cases.map((previousOver, index) => [repo + '#pr2' + index, reviewRound('prev-boundary-' + index, previousOver)]));
+  const { store } = await loadRounds(rounds);
+  assert.equal(store.reviewRounds.size, 3);
+  for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);
+});
