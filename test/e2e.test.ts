@@ -1126,10 +1126,16 @@ test('a failing scenario sends a notification of kind failed, and the gauge show
         ['broken', false],
       ],
     );
+    assert.deepEqual(
+      samples.filter((sample) => sample.name === 'forgehands_e2e_scenario_inconclusive').map((sample) => sample.value),
+      [0, 0],
+    );
     // The ledger keeps the record: a new controller over the same file shows the same gauge.
-    const reloaded = new JobStore(join(dir, 'jobs.json'));
-    await reloaded.load();
-    assert.equal(reloaded.meta.e2e.results.length, 2);
+    const reloaded = await controllerFor(withE2e(), '1.0.0', { scenarios, file: join(dir, 'jobs.json') });
+    assert.equal(reloaded.jobs.meta.e2e.results.length, 2);
+    assert.ok(reloaded.jobs.meta.e2e.results.every((result) => !Object.hasOwn(result, 'inconclusive')));
+    assert.deepEqual(reloaded.controller.state(), state);
+    assert.deepEqual(reloaded.controller.gauges(), samples);
     assert.equal(jobs.meta.e2e.results[1].ok, false);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -1158,6 +1164,7 @@ test('a failed cleanup with held steps: scenario_ok stays 1, cleanup_ok is 0, an
       samples.map((sample) => [sample.name, sample.value]),
       [
         ['forgehands_e2e_scenario_ok', 1],
+        ['forgehands_e2e_scenario_inconclusive', 0],
         ['forgehands_e2e_cleanup_ok', 0],
       ],
     );
@@ -1199,10 +1206,13 @@ test('the endpoint /e2e/run needs the STATUS_TOKEN bearer token: 404 without E2E
   const dir = await mkdtemp(join(tmpdir(), 'e2e-endpoint-'));
   const token = 'status-token-of-sixteen-plus-chars';
   const servers = [];
-  const serve = async (env) => {
+  const serve = async (env, { degraded = false, cleanupFails = false } = {}) => {
     const config = loadConfig(env, quiet);
     const store = new DeliveryStore(join(dir, 'deliveries.json'));
-    const jobs = new JobStore(join(dir, 'jobs-' + servers.length + '.json'));
+    const file = join(dir, 'jobs-' + servers.length + '.json');
+    const jobs = new JobStore(file);
+    const sent = [];
+    let now = 1000;
     await jobs.load();
     const dispatcher = new Dispatcher(
       config,
@@ -1214,20 +1224,51 @@ test('the endpoint /e2e/run needs the STATUS_TOKEN bearer token: 404 without E2E
       () => 1000,
     );
     const forge = new FakeForge();
-    forge.progress = forgeHands();
-    const e2e = config.e2e.repository
-      ? new E2eController({
-          config,
-          forge,
-          jobs,
-          notifier: { wants: () => false, notify() {} },
-          version: '1.0.0',
-          logger: quiet,
-          pollMs: 1,
-          sleep: async () => {},
-          scenarios: [scenario([{ do: 'assert', that: { branch: 'default', status: 'success' } }], { name: 'smoke' })],
-        })
-      : null;
+    if (!degraded) forge.progress = forgeHands();
+    if (cleanupFails)
+      forge.closeIssue = () => {
+        throw new Error('test ticket close failed');
+      };
+    const makeController = (store) =>
+      new E2eController({
+        config,
+        forge,
+        jobs: store,
+        notifier: { wants: () => true, notify: (message) => sent.push(message) },
+        version: '1.0.0',
+        logger: quiet,
+        now: () => now,
+        pollMs: 1000,
+        sleep: async (ms) => {
+          now += ms;
+        },
+        ...(degraded && {
+          exempt: (repository, number) =>
+            store.add({
+              key: repository + '#' + number + ':ai:ready',
+              label: 'ai:ready',
+              event: { repository: { full_name: repository }, issue: { number } },
+              status: 'queued',
+              created: now,
+            }),
+          providerHoldOf: (job) => ({ from: job.created, until: job.created + 10 * MIN }),
+          dropQueued: async (repository, number) => {
+            const job = store.list().find((row) => row.key === repository + '#' + number + ':ai:ready');
+            if (!job) return 0;
+            store.remove(job.id);
+            return 1;
+          },
+        }),
+        scenarios: [
+          scenario(
+            degraded
+              ? [ticketStep, { do: 'wait', for: { findPull: 'ai/issue-$ticket' } }]
+              : [{ do: 'assert', that: { branch: 'default', status: 'success' } }],
+            { name: degraded ? 'provider-held' : 'smoke' },
+          ),
+        ],
+      });
+    const e2e = config.e2e.repository ? makeController(jobs) : null;
     const server = createApp(
       config,
       store,
@@ -1240,7 +1281,16 @@ test('the endpoint /e2e/run needs the STATUS_TOKEN bearer token: 404 without E2E
     );
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);
-    return { url: 'http://127.0.0.1:' + server.address().port, e2e };
+    return {
+      url: 'http://127.0.0.1:' + server.address().port,
+      e2e,
+      sent,
+      reload: async () => {
+        const reloaded = new JobStore(file);
+        await reloaded.load();
+        return { e2e: makeController(reloaded), ledger: reloaded.meta.e2e };
+      },
+    };
   };
   try {
     const off = await serve({ ...base, STATUS_TOKEN: token });
@@ -1278,6 +1328,43 @@ test('the endpoint /e2e/run needs the STATUS_TOKEN bearer token: 404 without E2E
       await fetch(guarded.url + '/metrics', { headers: { authorization: 'Bearer ' + token } })
     ).text();
     assert.match(page, /forgehands_e2e_scenario_ok\{scenario="smoke"\} 1/);
+
+    const headers = { authorization: 'Bearer ' + token };
+    for (const cleanupFails of [false, true]) {
+      const fixture = await serve(withE2e({ STATUS_TOKEN: token, E2E_TIMEOUT_MINUTES: '1', E2E_QUEUE_MINUTES: '1' }), {
+        degraded: true,
+        cleanupFails,
+      });
+      const before = await (await fetch(fixture.url + '/metrics', { headers })).text();
+      assert.doesNotMatch(before, /forgehands_e2e_(?:scenario_ok|scenario_inconclusive|cleanup_ok)\{/);
+      assert.equal((await fetch(fixture.url + '/e2e/run', { method: 'POST', headers })).status, 202);
+      while (fixture.e2e.state().running) await new Promise((resolve) => setTimeout(resolve, 5));
+      const snapshot = await (await fetch(fixture.url + '/status.json', { headers })).json();
+      const [result] = snapshot.e2e.last.results;
+      assert.equal(result.ok, null);
+      assert.equal(result.failed_step, 1);
+      assert.match(result.reason, /^provider_degraded:/);
+      assert.equal(result.cleanup, cleanupFails ? 'failed' : 'ok', result.cleanup_reason ?? 'no cleanup error');
+      const html = await (await fetch(fixture.url + '/status', { headers })).text();
+      assert.match(html, /<strong>inconclusive<\/strong>: provider-held/);
+      assert.doesNotMatch(html, /<strong>failed<\/strong>: provider-held/);
+      const samples = await (await fetch(fixture.url + '/metrics', { headers })).text();
+      assert.match(samples, /forgehands_e2e_scenario_inconclusive\{scenario="provider-held"\} 1/);
+      assert.doesNotMatch(samples, /forgehands_e2e_scenario_ok\{scenario="provider-held"\}/);
+      assert.match(
+        samples,
+        new RegExp('forgehands_e2e_cleanup_ok\\{scenario="provider-held"\\} ' + (cleanupFails ? 0 : 1)),
+      );
+      assert.deepEqual(
+        fixture.sent.map(({ kind, subject }) => [kind, subject]),
+        cleanupFails ? [['failed', '[e2e] provider-held: cleanup failed']] : [],
+      );
+      const reloaded = await fixture.reload();
+      assert.equal(reloaded.ledger.results[0].ok, false, 'the persisted verdict remains a boolean');
+      assert.equal(reloaded.ledger.results[0].inconclusive, true);
+      assert.deepEqual(reloaded.e2e.state(), fixture.e2e.state());
+      assert.deepEqual(reloaded.e2e.gauges(), fixture.e2e.gauges());
+    }
   } finally {
     for (const server of servers) server.close();
     await rm(dir, { recursive: true, force: true });

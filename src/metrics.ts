@@ -106,7 +106,9 @@ const GAUGES: Record<string, string> = {
   forgehands_stuck_pull_requests:
     'Agent pull requests blocked for a human (BLOCKED_LABEL) that tickets may wait behind, from the ledger at the scrape.',
   forgehands_e2e_scenario_ok:
-    '1 when the steps of the scenario held in the last end-to-end run (E2E_REPO), 0 when a step failed; absent until a run.',
+    '1 when the steps of the scenario held in the last end-to-end run (E2E_REPO), 0 when a step failed; absent for inconclusive scenarios and until a run.',
+  forgehands_e2e_scenario_inconclusive:
+    '1 when the scenario was inconclusive in the last end-to-end run (E2E_REPO), 0 when decided; absent until a run.',
   forgehands_e2e_cleanup_ok:
     '1 when the cleanup of the scenario held in the last end-to-end run (E2E_REPO), 0 when it did not; absent until a run.',
   forgehands_stalled_tickets:

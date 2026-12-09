@@ -973,7 +973,7 @@ function renderE2e(status: Status): string {
         .map(
           (result) =>
             '<li>' +
-            (result.ok ? 'ok' : '<strong>failed</strong>') +
+            (result.ok === null ? '<strong>inconclusive</strong>' : result.ok ? 'ok' : '<strong>failed</strong>') +
             ': ' +
             escape(result.scenario) +
             (result.reason ? ' (' + escape(result.reason) + ')' : '') +

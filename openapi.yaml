@@ -1036,7 +1036,9 @@ components:
                 required: [scenario, ok, reason, cleanup, cleanup_reason, cleanup_note, notes, failed_step, at]
                 properties:
                   scenario: { type: string }
-                  ok: { type: boolean }
+                  ok:
+                    type: [boolean, "null"]
+                    description: Whether the steps held; null when provider degradation made the scenario inconclusive.
                   reason: { type: [string, "null"] }
                   cleanup: { type: string, enum: [ok, failed] }
                   cleanup_reason: { type: [string, "null"] }

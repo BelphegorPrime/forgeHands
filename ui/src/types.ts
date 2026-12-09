@@ -150,7 +150,7 @@ export interface E2eStatus {
     error: string | null;
     results: {
       scenario: string;
-      ok: boolean;
+      ok: boolean | null;
       reason: string | null;
       cleanup: 'ok' | 'failed';
       cleanup_reason: string | null;
