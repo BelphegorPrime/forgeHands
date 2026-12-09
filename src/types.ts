@@ -596,6 +596,8 @@ export interface Job {
   /** A planner run's dependencies when it started (sorted issue numbers). An answer to the plan counts the sub-issues created since (Dispatcher.planAnswer);
    * a job without it comes from before the snapshot existed. */
   deps_before?: number[];
+  /** Open dependencies of the planned ticket when its planner run started; they are copied to sub-issues. */
+  parent_deps?: number[];
   finished?: number;
   result?: string;
   error?: string;

@@ -3,6 +3,7 @@
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import type { Job, Json } from '../types.ts';
+import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What TicketCleanup reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
@@ -81,6 +82,8 @@ export class TicketCleanup {
     if (!jobs.length) return 0;
     const now = this.host.now();
     for (const job of jobs) {
+      // A dropped job accrued no provider wait after the drop; the capped window stays as evidence.
+      clipProviderRetryWait(job, now);
       Object.assign(job, { status: 'deleted', finished: now, result: 'dropped: the ticket was closed before the run started' });
       delete job.waiting_for; delete job.waiting_for_files;
     }

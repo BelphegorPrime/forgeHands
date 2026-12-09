@@ -16,7 +16,7 @@ import { controlBlocks } from './control.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
+export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'now' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
 
 export class Scheduler {
   host: SchedulerHost;
@@ -63,10 +63,14 @@ export class Scheduler {
   // The hold on a tier lives in memory and is gone after a restart; the wait of a job that was queued again for a rate limit lives in the
   // ledger. A restart clears both, so that it means "try again now" (the quota may be back, or the model was changed). If the model is still
   // out of quota the first attempt fails again and sets the hold anew (a counter keeps that from going on for ever).
-  clearQuotaHolds(): number {
+  clearQuotaHolds(now: number = this.host.now()): number {
     let cleared = 0;
     for (const job of this.host.jobs.list('queued')) {
-      if (job.retry_at) { delete job.next_try; delete job.retry_at; cleared += 1; }
+      if (job.retry_at) {
+        // The scheduled provider wait ends at the clear, not at its old retry time; the capped evidence stays on the job.
+        clipProviderRetryWait(job, now);
+        delete job.next_try; delete job.retry_at; cleared += 1;
+      }
     }
     return cleared;
   }
@@ -193,10 +197,12 @@ export class Scheduler {
     // PLAN_ANSWER_RESTARTS: a planner run records the dependencies it starts with; an answer later counts only the sub-issues created since (planAnswer).
     // Without a readable forge the snapshot stays out, and planAnswer falls back to the creation dates.
     delete job.deps_before;
+    delete job.parent_deps;
     if (this.host.isPlannerLabel(job.label) && !job.event.pull_request && this.host.config.forgejo) {
       try {
         const before = await this.host.forge.dependencies(job.event.repository.full_name, job.event.issue.number);
         if (Array.isArray(before)) job.deps_before = before.map((issue: Json) => issue.number).filter((number: unknown) => Number.isInteger(number)).sort((a: number, b: number) => a - b);
+        if (Array.isArray(before)) job.parent_deps = before.filter((issue: Json) => issue.state === 'open' && Number.isInteger(issue.number)).map((issue: Json) => issue.number).sort((a: number, b: number) => a - b);
       } catch (error) {
         this.host.logger.error('could not read the dependencies of #' + job.event.issue.number + ' before its planner run:', error.message);
       }
