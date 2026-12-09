@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_RETRY_DELAYS_MS, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS, retryInfra } from '../src/agent/infra-failure.ts';
+import { INFRA_RETRY_DELAYS_MS, PROVIDER_RETRY_INTERVAL_MS, PROVIDER_RETRY_WINDOW_MS, PROVIDER_SILENCE_MS, PROVIDER_SILENCE_MINUTES, retryInfra, silentModelMinutes } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
 import { buildQuota, ctx, event, reviewJob } from './helpers/direct.ts';
 
@@ -103,4 +103,45 @@ test('unknown error still uses the ordinary retry', async () => {
   assert.equal(job.error_retry, 1);
   assert.equal(job.infra_retry, undefined);
   assert.equal(job.next_try, ctx.clock + ERROR_RETRY_DELAY_MS);
+});
+
+test('silentModelMinutes: newest ObservationEvent 25 minutes old gives 25', () => {
+  const now = Date.now();
+  const events = [{ kind: 'ObservationEvent', timestamp: new Date(now - 25 * 60_000).toISOString() }];
+  assert.equal(silentModelMinutes(events, now - 30 * 60_000, now), 25);
+});
+
+test('silentModelMinutes: no events and runStart 25 minutes ago gives 25', () => {
+  const now = Date.now();
+  assert.equal(silentModelMinutes([], now - 25 * 60_000, now), 25);
+});
+
+test('silentModelMinutes: newest ActionEvent 25 minutes old gives null', () => {
+  const now = Date.now();
+  const events = [{ kind: 'ActionEvent', timestamp: new Date(now - 25 * 60_000).toISOString() }];
+  assert.equal(silentModelMinutes(events, now - 60_000, now), null);
+});
+
+test('silentModelMinutes: newest ObservationEvent 10 minutes old gives null', () => {
+  const now = Date.now();
+  const events = [{ kind: 'ObservationEvent', timestamp: new Date(now - 10 * 60_000).toISOString() }];
+  assert.equal(silentModelMinutes(events, now - 60_000, now), null);
+});
+
+test('silentModelMinutes: newest agent MessageEvent 25 minutes old gives null', () => {
+  const now = Date.now();
+  const events = [{ kind: 'MessageEvent', source: 'agent', timestamp: new Date(now - 25 * 60_000).toISOString() }];
+  assert.equal(silentModelMinutes(events, now - 60_000, now), null);
+});
+
+test('silentModelMinutes: timestamp older than runStart is ignored', () => {
+  const now = Date.now();
+  const events = [{ kind: 'ObservationEvent', timestamp: new Date(now - 60 * 60_000).toISOString() }];
+  assert.equal(silentModelMinutes(events, now - 5 * 60_000, now), null);
+});
+
+test('silentModelMinutes: unparsable timestamp does not throw', () => {
+  const now = Date.now();
+  const events = [{ kind: 'ObservationEvent', timestamp: 'not-a-date' }];
+  assert.equal(silentModelMinutes(events, now - 25 * 60_000, now), 25);
 });

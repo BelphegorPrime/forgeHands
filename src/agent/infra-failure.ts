@@ -16,6 +16,11 @@ export const INFRA_RETRY_LIMIT = INFRA_RETRY_DELAYS_MS.length;
 // Codes that say the model provider could not be reached, on top of the gateway codes of UNAVAILABLE_CODES.
 const PROVIDER_CODES = new Set(['LLMServiceUnavailableError', 'LLMConnectionError', 'APIConnectionError', 'InternalServerError', 'ServiceUnavailableError']);
 
+// Minutes of model silence before treating it as a provider outage.
+export const PROVIDER_SILENCE_MINUTES = 20;
+// Milliseconds of model silence before treating it as a provider outage.
+export const PROVIDER_SILENCE_MS = PROVIDER_SILENCE_MINUTES * 60_000;
+
 // A provider outage is not a defect of the ticket: once the three retries are used, a provider failure is tried again every two hours, for
 // up to seven days from its first failure, and only then reaches a human. Clone and CI failures keep the three retries.
 export const PROVIDER_RETRY_INTERVAL_MS = 120 * 60_000;
@@ -46,6 +51,31 @@ export function classifyCiStatuses(statuses: { context?: string; status?: string
 
 export function classifyProviderError(code: string | undefined): boolean {
   return code !== undefined && (UNAVAILABLE_CODES.has(code) || PROVIDER_CODES.has(code));
+}
+
+// Whole minutes of model silence, or null when run is not silent. Events newest first.
+export function silentModelMinutes(events: { kind?: string; source?: string; timestamp?: string }[], runStart: number, now: number): number | null {
+  const newest = events[0];
+  // A. Model is "being called" for no event or these kinds: proceed to B/C.
+  // Any other newest event -> null.
+  const kind = newest?.kind;
+  if (events.length > 0 &&
+      kind !== 'ObservationEvent' &&
+      kind !== 'UserRejectObservation' &&
+      kind !== 'AgentErrorEvent' &&
+      kind !== 'SystemPromptEvent' &&
+      !(kind === 'MessageEvent' && newest.source === 'user')) {
+    return null;
+  }
+  // B. Last sign of life: larger of runStart and parsed newest timestamp.
+  let lastSign = runStart;
+  if (newest?.timestamp) {
+    const parsed = Date.parse(newest.timestamp);
+    if (Number.isFinite(parsed) && parsed > lastSign) lastSign = parsed;
+  }
+  // C. Within silence window -> null; else whole minutes of silence.
+  if (now - lastSign < PROVIDER_SILENCE_MS) return null;
+  return Math.floor((now - lastSign) / 60_000);
 }
 
 export function countInfraFailure(kind: string): void {
