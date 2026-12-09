@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { ctx, PLANNER, WORKER, REVIEWER, repo, quiet, env, fakeApi, event, starts, API, fakeForgejo, issue, closedEvent } from './helpers/direct.ts';
+import { ctx, PLANNER, WORKER, REVIEWER, ESCALATE, repo, quiet, env, fakeApi, event, starts, API, fakeForgejo, issue, closedEvent } from './helpers/direct.ts';
 
 beforeEach(async () => { ctx.dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-')); ctx.clock = 1_000_000; ctx.calls = []; ctx.states = {}; ctx.costs = {}; ctx.failStarts = false; });
 
 async function buildPlanner(routes, extra = {}) {
-  const config = loadConfig(env({ ...extra, LABEL_ROUTES: JSON.stringify({
+  const config = loadConfig(env({ ...extra, LABEL_ROUTES: JSON.stringify(extra.LABEL_ROUTES ? JSON.parse(extra.LABEL_ROUTES) : {
     'ai:ready': { profile: WORKER, tier: 'free' },
     'ai:plan': { profile: PLANNER, tier: 'strong' },
     'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' }
@@ -136,6 +136,19 @@ test('stall watchdog retry of a planner that is not an epic label waits for the 
   await dispatcher.tick();
   assert.equal(starts().length, 1);
   assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:plan', 'waiting']]);
+  assert.deepEqual(jobs.list()[1].waiting_for, [1]);
+});
+
+test('stall watchdog escalation of a planner waits for the open dependency', async () => {
+  const { dispatcher, jobs } = await finishedPlanner([{ name: 'ai:plan' }], { EPIC_LABEL: 'epic:x', LABEL_ROUTES: JSON.stringify({
+    'ai:ready': { profile: WORKER, tier: 'free' },
+    'ai:plan': { profile: PLANNER, tier: 'strong', escalate_to: 'ai:escalate' },
+    'ai:escalate': { profile: ESCALATE, tier: 'strong' }
+  }) });
+  assert.equal(await dispatcher.sweep.watchStalled('owner/hello', [], ctx.clock), 1);
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.deepEqual(jobs.list().map((job) => [job.label, job.status]), [['ai:plan', 'done'], ['ai:escalate', 'waiting']]);
   assert.deepEqual(jobs.list()[1].waiting_for, [1]);
 });
 
