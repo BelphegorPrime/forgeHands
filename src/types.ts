@@ -243,6 +243,8 @@ export interface DirectConfig extends BaseConfig {
   ticketStallMinutes: number;
   /** EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): how often an epic that the review found open goes back to the planner before a human is called. See epic-gaps.ts. */
   epicGapReplan: number;
+  /** EPIC_GAP_LABELS: normalized epic replan labels, empty by default. */
+  epicGapLabels: string[];
   /** EPIC_GAP_MAX_TICKETS (default 3, 1 to 20): at most this many new small tickets the planner may write in the second and later replan of an epic. */
   epicGapMaxTickets: number;
   /** EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): how long after its replan run ended an epic without new open sub-issues waits before
