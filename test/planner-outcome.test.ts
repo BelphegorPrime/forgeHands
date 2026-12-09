@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
+import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import {
   API,
@@ -20,10 +22,12 @@ import {
 } from './helpers/direct.ts';
 
 async function startPlanner() {
+  metrics.reset();
   let dependencies = [issue(25, 'closed')];
   let comments = [];
   let labels = [{ name: 'ai:plan' }];
   const forge = fakeForgejo({
+    ['GET /api/v1/user']: { login: 'openhands' },
     ['GET ' + API + '/issues/26']: () => issue(26, 'open', { labels }),
     ['GET ' + API + '/issues/26/dependencies']: () => dependencies,
     ['GET ' + API + '/issues/26/comments']: () => comments,
@@ -101,6 +105,92 @@ for (const [description, arrange] of [
     await run.finish();
     assert.equal(starts().length, 1);
     assert.deepEqual(run.forge.wrote(), []);
+  });
+}
+
+const cloneBlocker =
+  '*This comment was created by an AI agent (OpenHands) on behalf of marcel.*\n\n' +
+  'Planning is blocked. The clone failed on all three attempts.';
+const providerBlocker = 'Planning is blocked: the model provider could not be reached.';
+const plannerComment = (body, login = 'openhands', at = ctx.clock, id = 1) => ({
+  id,
+  user: { login },
+  body,
+  created_at: new Date(at).toISOString(),
+});
+
+for (const [kind, message] of [
+  ['clone', cloneBlocker],
+  ['provider', providerBlocker],
+]) {
+  test('a finished planner retries a confirmed ' + kind + ' blocker with shared backoff', async () => {
+    const run = await startPlanner();
+    run.setComments([plannerComment(message)]);
+    await run.finish();
+    const [job] = run.jobs.list();
+    assert.equal(job.status, 'queued');
+    assert.equal(job.infra_kind, kind);
+    assert.equal(job.infra_retry, 1);
+    assert.equal(job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
+    assert.equal(job.delivery_retry, undefined);
+    assert.deepEqual(run.forge.wrote(), []);
+    assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [{ labels: { outcome: 'retry' }, value: 1 }]);
+    await run.restart();
+    ctx.clock += INFRA_RETRY_DELAYS_MS[0];
+    await run.tick();
+    assert.equal(starts().length, 2);
+    await run.finish();
+    assert.equal(run.jobs.list()[0].infra_retry, 1, 'a previous-run report must not spend another infra retry');
+  });
+}
+
+test('the last clone retry is not bypassed by successful conversation status', async () => {
+  const run = await startPlanner();
+  run.jobs.list()[0].infra_retry = INFRA_RETRY_DELAYS_MS.length;
+  run.setComments([plannerComment(cloneBlocker)]);
+  await run.finish();
+  assert.equal(run.jobs.list()[0].status, 'failed');
+  assert.equal(run.jobs.list()[0].result, 'error');
+  assert.deepEqual(run.forge.wrote(), ['POST /issues/26/comments', 'POST /issues/26/labels']);
+  assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), []);
+});
+
+for (const [description, arrange] of [
+  ['another author', (run) => run.setComments([plannerComment(cloneBlocker, 'marcel')])],
+  ['a stale comment', (run) => run.setComments([plannerComment(cloneBlocker, 'openhands', ctx.clock - 1000)])],
+  [
+    'a later recovery note',
+    (run) =>
+      run.setComments([plannerComment('Checkout now works.', 'openhands', ctx.clock, 2), plannerComment(cloneBlocker)]),
+  ],
+  [
+    'an indeterminate outcome',
+    (run) => run.setComments([plannerComment('Planning is blocked by a product decision.')]),
+  ],
+  ['a quoted example', (run) => run.setComments([plannerComment('> ' + cloneBlocker)])],
+  [
+    'an open dependency',
+    (run) => {
+      run.setDependencies([issue(27, 'open')]);
+      run.setComments([plannerComment(cloneBlocker)]);
+    },
+  ],
+  [
+    'an operator hold',
+    (run) => {
+      run.setLabels([{ name: 'ai:plan' }, { name: 'ai:hold' }]);
+      run.setComments([plannerComment(cloneBlocker)]);
+    },
+  ],
+]) {
+  test('planner infrastructure retry ignores ' + description, async () => {
+    const run = await startPlanner();
+    arrange(run);
+    await run.finish();
+    assert.equal(run.jobs.list()[0].infra_retry, undefined);
+    assert.deepEqual(run.forge.wrote(), []);
+    if (description === 'an open dependency')
+      assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [{ labels: { outcome: 'split' }, value: 1 }]);
   });
 }
 

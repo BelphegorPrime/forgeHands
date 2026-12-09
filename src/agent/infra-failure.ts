@@ -96,6 +96,73 @@ export function classifyProviderError(code: string | undefined): boolean {
   return code !== undefined && (UNAVAILABLE_CODES.has(code) || PROVIDER_CODES.has(code));
 }
 
+// A successful OpenHands terminal state can still mean that planning stopped at checkout or the model provider.
+// Use the last unambiguous in-run comment by the forge agent, not the ticket body, an older report, or another author.
+export function classifyPlannerInfraComment(
+  comments: Comment[],
+  agentLogin: string | null | undefined,
+  started: number,
+  now: number,
+): 'clone' | 'provider' | null {
+  const agent = agentLogin?.trim().toLowerCase();
+  if (!agent) return null;
+  let latest: Comment | undefined;
+  let latestAt = -Infinity;
+  let tied = false;
+  for (const comment of comments) {
+    if (comment.user?.login?.trim().toLowerCase() !== agent) continue;
+    const at = Date.parse(comment.created_at);
+    if (!Number.isFinite(at)) return null;
+    if (at < started || at > now) continue;
+    if (at > latestAt) {
+      latest = comment;
+      latestAt = at;
+      tied = false;
+    } else if (at === latestAt) {
+      // Forge timestamps can have one-second resolution: an unorderable pair cannot tell us the final outcome.
+      if (typeof comment.id !== 'number' || typeof latest?.id !== 'number' || comment.id === latest.id) tied = true;
+      else if (comment.id > latest.id) latest = comment;
+    }
+  }
+  if (tied || !latest || typeof latest.body !== 'string' || latest.body.length > 10_000) return null;
+  const lines = latest.body.trim().split(/\r?\n/);
+  const attribution = lines[0].trim().replace(/^[*_]+|[*_]+$/g, '');
+  if (/^This comment was created by an AI agent \(OpenHands\) on behalf of [^\r\n]+\.$/.test(attribution))
+    lines.shift();
+  const first = lines.findIndex((line) => line.trim() !== '');
+  if (first === -1) return null;
+  // Only an explicit first-line planning blocker qualifies. A quoted example or a progress report does not.
+  const heading = lines[first]
+    .trim()
+    .replace(/^[#* _-]+/, '')
+    .replace(/[*_]+/g, '');
+  if (
+    !/^(?:planning is blocked|planning blocked|could not complete planning|unable to complete planning)\b/i.test(
+      heading,
+    )
+  )
+    return null;
+  const detail = [heading];
+  for (const line of lines.slice(first + 1)) {
+    if (/^\s*(?:>|`{3}|~{3})/.test(line)) break;
+    detail.push(line);
+  }
+  const explanation = detail.join(' ');
+  if (
+    /\b(?:failed to (?:clone|check out|checkout)|(?:clone|checkout)(?: (?:attempt|operation))? (?:failed|timed out)|git clone.{0,100}\b(?:fatal:|repository not found|could not read from remote))\b/i.test(
+      explanation,
+    )
+  )
+    return 'clone';
+  const code = explanation.match(/\b[A-Z][A-Za-z]+(?:Error|Unavailable)\b/g) ?? [];
+  if (
+    code.some(classifyProviderError) ||
+    /\b(?:model|llm) provider (?:is unavailable|was unavailable|timed out|could not be reached)\b/i.test(explanation)
+  )
+    return 'provider';
+  return null;
+}
+
 export function countInfraFailure(kind: string): void {
   metrics.inc('forgehands_infra_failures_total', { kind: known(kind, INFRA_KINDS) });
 }

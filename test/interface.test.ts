@@ -73,6 +73,7 @@ const METRICS = [
   'forgehands_nudges_total',
   'forgehands_openhands_api_errors_total',
   'forgehands_plan_answer_restarts_total',
+  'forgehands_planner_outcomes_total',
   'forgehands_preflight_total',
   'forgehands_provider_fallbacks_total',
   'forgehands_queued_jobs',

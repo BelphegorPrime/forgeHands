@@ -57,6 +57,7 @@ const COUNTERS: Record<string, string> = {
     'Conversations deleted in OpenHands after DELETE_AFTER_DAYS (the ledger keeps the runs).',
   forgehands_comment_restarts_total:
     'Runs started again because HUMAN_LOGIN commented on the issue of a failed or handed-over run (COMMENT_RESTARTS).',
+  forgehands_planner_outcomes_total: 'Planner completions with an open dependency (split) or a queued retry (retry).',
   forgehands_plan_answer_restarts_total:
     'Planners started again because HUMAN_LOGIN answered a plan that finished without sub-issues (PLAN_ANSWER_RESTARTS).',
   forgehands_resumes_total:

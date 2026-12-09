@@ -18,7 +18,13 @@ import {
   tokenUsage,
   conversationCost,
 } from './run-states.ts';
-import { classifyProviderError, detectCloneFailure, INFRA_RETRY_LIMIT, retryInfra } from './infra-failure.ts';
+import {
+  classifyPlannerInfraComment,
+  classifyProviderError,
+  detectCloneFailure,
+  INFRA_RETRY_LIMIT,
+  retryInfra,
+} from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
@@ -345,7 +351,7 @@ export class RunWatcher {
       } else if (state !== 'finished') {
         if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
       } else if (done === 'issue') {
-        if (await this.recoverSilentPlanner(job, now)) return true;
+        if (await this.handlePlannerCompletion(job, now)) return true;
         await this.host.deliveryCheck.checkDelivery(job);
       } else if (done === 'pull_request') {
         if ((await this.host.deliveryCheck.judgeRoundHead(job)) === 'unchanged') await this.roundWithoutCommit(job);
@@ -367,9 +373,9 @@ export class RunWatcher {
     return costChanged;
   }
 
-  // A planner can finish without creating a child or leaving even a question. Give an ordinary plan one more try;
-  // an existing epic replan has its own recovery policy. An unreadable issue, dependency list, or comment list is not proof of silence.
-  async recoverSilentPlanner(job: Job, now: number): Promise<boolean> {
+  // A finished planner can have handed back an infrastructure blocker or left nothing at all. The ordinary planner uses shared infra
+  // retries for the former and one delivery retry for the latter. An existing epic replan keeps its own recovery policy.
+  async handlePlannerCompletion(job: Job, now: number): Promise<boolean> {
     const { config, forge, jobs } = this.host;
     const event = job.event;
     if (
@@ -383,23 +389,53 @@ export class RunWatcher {
     const repository = event.repository.full_name;
     if (isDry(config, repository) || jobs.epicGaps.has(this.host.issueKey(event))) return false;
     const number = event.issue.number;
+    let infra: 'clone' | 'provider' | null = null;
     try {
       const issue = await forge.getIssue(repository, number);
       if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
       const labels = issue.labels.map((entry) => entry?.name);
-      if (!labels.includes(job.label) || labels.includes(config.blockedLabel) || labels.includes(config.holdLabel))
+      if (
+        !labels.includes(job.label) ||
+        [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
+      )
         return false;
 
       const dependencies = await forge.dependencies(repository, number);
-      if (!Array.isArray(dependencies) || dependencies.some((child) => child?.state !== 'closed')) return false;
+      if (!Array.isArray(dependencies)) return false;
+      if (dependencies.some((child) => child?.state !== 'closed')) {
+        if (dependencies.some((child) => child?.state === 'open'))
+          metrics.inc('forgehands_planner_outcomes_total', { outcome: 'split' });
+        return false;
+      }
       const comments = await forge.listComments(repository, number, 50, 'issue');
       if (!Array.isArray(comments) || comments.length >= 50) return false;
-      // Allow for skew with forge timestamps, as with ordinary delivery. A comment without a usable date might be a live question.
+      // Allow clock skew when deciding silence, but never let a report from an earlier attempt spend another retry.
       const since = job.started - 60000;
-      if (comments.some((comment) => !(Date.parse(comment.created_at) < since))) return false;
+      const recent = comments.filter((comment) => !(Date.parse(comment.created_at) < since));
+      if (recent.length) {
+        infra = classifyPlannerInfraComment(recent, await forge.agentLogin?.(), job.started, now);
+        if (!infra) return false;
+      }
     } catch (error) {
-      this.host.logger.error('could not check whether planner ' + job.key + ' was silent:', error.message);
+      this.host.logger.error('could not check the outcome of planner ' + job.key + ':', error.message);
       return false;
+    }
+
+    if (infra) {
+      if (this.host.deliveryCheck.superseded(job)) return true;
+      await this.settleTrial(job, 'error');
+      if (await retryInfra(this.host, job, infra, now)) {
+        metrics.inc('forgehands_planner_outcomes_total', { outcome: 'retry' });
+      } else {
+        Object.assign(job, { status: 'failed', result: 'error' });
+        await this.host.markForHuman(
+          event,
+          'ForgeHands: planner infrastructure (' + infra + ') retries are used up. A human has to look at this issue.',
+          'infrastructure',
+        );
+      }
+      await jobs.persist(now);
+      return true;
     }
 
     await this.settleTrial(job, 'finished');
@@ -413,6 +449,7 @@ export class RunWatcher {
         finished: undefined,
         result: undefined,
       });
+      metrics.inc('forgehands_planner_outcomes_total', { outcome: 'retry' });
       this.host.logger.error(job.key + ' finished without a sub-issue or a comment, running the planner once more');
     } else {
       Object.assign(job, { status: 'failed', result: 'no_delivery' });
