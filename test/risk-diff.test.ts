@@ -108,3 +108,45 @@ test('a mergeBase that is not a 40-hex SHA answers unknown as malformed', async 
   });
 });
 
+test('an unknown result with a string reason is returned unchanged', async () => {
+  const diff = { status: 'unknown', reason: 'too many files' };
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve(diff),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), diff);
+});
+
+test('an unknown result without a reason answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve({ status: 'unknown' }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('a null result answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve(null),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('a result with a bogus status answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve({ status: 'bogus' }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+

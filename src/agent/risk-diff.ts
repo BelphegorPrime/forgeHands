@@ -27,10 +27,12 @@ export async function readRiskDiff(forge: Forge, repository: string, number: num
   if (typeof forge.riskDiff !== 'function') return { status: 'unknown', reason: 'provider has no riskDiff' };
   try {
     const result = await forge.riskDiff(repository, number, head);
-    if (result !== null && typeof result === 'object' && (result as { status?: unknown }).status === 'complete' && !wellFormedComplete(result, head)) {
-      return { status: 'unknown', reason: 'malformed diff' };
+    if (result !== null && typeof result === 'object') {
+      const r = result as { status?: unknown; reason?: unknown };
+      if (r.status === 'complete') return wellFormedComplete(result, head) ? result : { status: 'unknown', reason: 'malformed diff' };
+      if (r.status === 'unknown' && typeof r.reason === 'string') return result;
     }
-    return result;
+    return { status: 'unknown', reason: 'malformed diff' };
   } catch {
     // The reason must not carry an error message: it may carry a URL or other forge- or repository-specific text.
     return { status: 'unknown', reason: 'read failed' };
