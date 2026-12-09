@@ -64,3 +64,22 @@ test('a global drain holds every queued job', async () => {
   assert.equal(one.status, 'queued');
   assert.equal(two.status, 'queued');
 });
+
+test('holdOf reports control for a held job and null for an unrelated one', async () => {
+  const { jobs, dispatcher } = await setup();
+  const held = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  const other = seed(jobs, 'ai:ready', 2, 'owner/other', ctx.clock + 1);
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  assert.deepEqual(dispatcher.holdOf(held, ctx.clock), { reason: 'control' });
+  assert.equal(dispatcher.holdOf(other, ctx.clock), null);
+});
+
+test('the control reason comes before a quota cooldown', async () => {
+  const { jobs, dispatcher } = await setup();
+  const job = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  dispatcher.cooldowns.set('free', ctx.clock + 3_600_000);
+  assert.deepEqual(dispatcher.holdOf(job, ctx.clock), { reason: 'control' });
+  await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
+  assert.deepEqual(dispatcher.holdOf(job, ctx.clock + 1), { reason: 'quota', tier: 'free' });
+});
