@@ -84,14 +84,14 @@ const env = (file, mode = 'comment') => ({
 // The world clock starts at the time of the test run (one value for every harness): the ledger drops attempt records older than 30 days
 // by the wall clock when it is loaded, so a fixed date in the past would lose them at a restart.
 const START = Math.floor(Date.now() / 60_000) * 60_000;
-const REGRESSION_SEEDS = [951388661];
+// Reopened ticket reclosed on push; push cleanup raced the replay clock.
+const REGRESSION_SEEDS = [951388661, 1109103465];
 function seeds() {
   if (process.env.FUZZ_SEED) return [Number(process.env.FUZZ_SEED)];
   const count = Number(process.env.FUZZ_SEEDS || 8);
   const offset = Number(process.env.FUZZ_OFFSET || 0);
   return [...Array.from({ length: count }, (_, index) => 1 + (index + offset) * 7919), ...REGRESSION_SEEDS];
 }
-// Seeds a nightly run found failing, kept so that their sequences stay green: 951388661 reclosed a reopened ticket on a later push.
 
 // One step of a sequence: what a human, an agent, CI or the forge does, a conversation that ends, time that passes, or (with restarts)
 // ForgeHands restarting.
@@ -145,7 +145,21 @@ async function harness(file, mode = 'comment') {
     state.dispatcher = new Dispatcher(config, state.jobs, world.send, quiet, () => state.clock, notifier);
     state.server = createApp(config, new DeliveryStore(config.dataFile), world.send, quiet, state.dispatcher);
     await new Promise((resolve) => state.server.listen(0, '127.0.0.1', resolve));
-    state.post = poster(world, 'http://127.0.0.1:' + state.server.address().port + '/webhooks/forgejo', SECRET);
+    // Default-branch push cleanup outlives the webhook response and is not part of dispatcher.current.
+    // Finish it before the replay advances its fake clock or changes the fake forge state.
+    const pendingPushCleanup = new Set();
+    const closeMergedTickets = state.dispatcher.closeMergedTickets.bind(state.dispatcher);
+    state.dispatcher.closeMergedTickets = (event) => {
+      const pending = closeMergedTickets(event).finally(() => pendingPushCleanup.delete(pending));
+      pendingPushCleanup.add(pending);
+      return pending;
+    };
+    const post = poster(world, 'http://127.0.0.1:' + state.server.address().port + '/webhooks/forgejo', SECRET);
+    state.post = async (...args) => {
+      const response = await post(...args);
+      await Promise.allSettled(pendingPushCleanup);
+      return response;
+    };
   };
   await boot();
   const drain = async () => { while (state.dispatcher.current) await state.dispatcher.current.catch(() => {}); };
