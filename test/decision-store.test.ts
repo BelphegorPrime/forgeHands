@@ -38,3 +38,39 @@ test('decision statuses and continuation key', () => {
 test('parseDecisionRequest accepts a valid request and returns an equal copy', () => {
   assert.deepEqual(parseDecisionRequest(validRequest()), validRequest());
 });
+
+test('parseDecisionRequest rejects a wrong kind', () => {
+  const r: any = validRequest();
+  r.kind = 'nope';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects an empty id', () => {
+  const r: any = validRequest();
+  r.id = '';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects a bad repository', () => {
+  const r: any = validRequest();
+  r.repository = 'nope';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects a non-integer issue', () => {
+  const r: any = validRequest();
+  r.issue = 1.5;
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects a head that is too short', () => {
+  const r: any = validRequest();
+  r.head = 'a'.repeat(39);
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects an uppercase head', () => {
+  const r: any = validRequest();
+  r.head = 'A'.repeat(40);
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
