@@ -1181,3 +1181,113 @@ test('the format accepts revertRestarts with atLeast or exactly, and refuses it 
   assert.throws(() => parseScenario({ name: 'bad', title: 't', description: 'd', steps: [{ do: 'ticket', as: 't', title: 'T', body: 'B', label: 'ai:ready' },
     { do: 'assert', that: { revertRestarts: '$t' } }] }), /revertRestarts needs atLeast or exactly/);
 });
+
+test('the E2E ledger preserves explicit provider wait evidence and never infers it from raw fields', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'e2e-provider-ledger-'));
+  try {
+    const file = join(dir, 'jobs.json');
+    let jobs = new JobStore(file);
+    const repository = 'owner/hello';
+    const rows = [
+      { provider_retry_wait: { from: 10, until: 30 }, fell_back: 'ai:free', retry_at: 30 },
+      { provider_retry_wait: { from: 40, until: 40 } },
+      { provider_fell_back: true },
+      { provider_fallbacks: 1 },
+      { fell_back: 'ai:free' },
+      { retry_at: 50, infra_kind: 'clone', infra_failures: 1 },
+      { retry_at: 60, rate_limited: 1 },
+      { retry_at: 70, infra_kind: 'provider', infra_failures: 1 },
+      {},
+    ];
+    rows.forEach((row, i) => {
+      const number = i + 1;
+      jobs.add({ key: repository + '#' + number + ':ai:ready', label: 'ai:ready',
+        event: { repository: { full_name: repository }, issue: { number } }, status: 'done', created: 1, started: 2, finished: 80, ...row });
+    });
+    jobs.add({ key: repository + '#1:ai:ready', label: 'ai:ready', event: { repository: { full_name: repository }, issue: { number: 1 } }, status: 'queued', created: 90 });
+    jobs.add({ key: repository + '#1:ai:review', label: 'ai:review', event: { repository: { full_name: repository }, issue: { number: 1 } }, status: 'done', created: 1 });
+    await jobs.persist(100);
+    jobs = new JobStore(file);
+    await jobs.load();
+    const routes = new Map([['ai:ready', { kind: 'issue' }], ['ai:review', { kind: 'ci_success' }]]);
+    let samples = 0;
+    const calls = [];
+    const ledger = ledgerOf(jobs, routes, async () => 0, {
+      now: () => 100 + samples++,
+      providerHoldOf: (job, now) => {
+        calls.push([job.label, now]);
+        return job.retry_at === 30 ? { from: 20, until: 110 } : undefined;
+      },
+    });
+    const first = ledger.runsStateOf(repository, 1);
+    assert.deepEqual(calls, [['ai:ready', 100], ['ai:ready', 100]]);
+    assert.equal(samples, 1);
+    assert.deepEqual(first[0], { label: 'ai:ready', status: 'done', created: 1, started: 2, finished: 80, ahead: 0, why: 'first run',
+      fell_back: 'ai:free', retry_at: 30, provider_degraded: true, provider_waits: [{ from: 10, until: 30 }, { from: 20, until: 110 }] });
+    for (const number of [2, 3, 4]) {
+      const [row] = ledger.runsStateOf(repository, number);
+      assert.equal(row.provider_degraded, true);
+      for (const field of ['fell_back', 'retry_at', 'provider_waits']) assert.equal(Object.hasOwn(row, field), false);
+    }
+    for (const number of [5, 6, 7, 8, 9]) {
+      const [row] = ledger.runsStateOf(repository, number);
+      assert.equal(row.fell_back, rows[number - 1].fell_back);
+      assert.equal(row.retry_at, rows[number - 1].retry_at);
+      for (const field of ['provider_degraded', 'provider_waits']) assert.equal(Object.hasOwn(row, field), false);
+    }
+    assert.equal(Object.hasOwn(ledger.runsStateOf(repository, 9)[0], 'retry_at'), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+for (const mode of ['expiry', 'start']) {
+  test('the E2E ledger drops the live provider hold after ' + mode, async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'e2e-provider-hold-'));
+    try {
+      const repository = 'owner/hello';
+      const config = loadConfig(withE2e({ TICKET_PREFLIGHT: '0' }), quiet);
+      const jobs = new JobStore(join(dir, 'jobs.json'));
+      let now = 100000;
+      const from = now;
+      const until = from + 60000;
+      let starts = 0;
+      const send = async (url, request) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/conversations' && request.method === 'POST') {
+          starts++;
+          return Response.json({ id: 'test-conversation' }, { status: 201 });
+        }
+        if (path.endsWith('/dependencies')) return Response.json([]);
+        return new Response(null, { status: 404 });
+      };
+      const dispatcher = new Dispatcher(config, jobs, send, quiet, () => now);
+      const job = jobs.add({ key: repository + '#7:ai:ready', label: 'ai:ready', status: 'queued', created: from + 1000,
+        event: { type: 'issues.labeled', repository: { full_name: repository, clone_url: 'http://forgejo.test:3000/owner/hello.git' },
+          issue: { number: 7, title: 'Test', body: 'Test' }, sender: { login: 'test-operator' }, label: 'ai:ready' } });
+      dispatcher.scheduler.recordProviderHold('free', from, until);
+      dispatcher.scheduler.cooldowns.set('free', until + 60000);
+      const ledger = ledgerOf(jobs, config.routes, async () => 0, {
+        now: () => now, providerHoldOf: (row, at) => dispatcher.providerHoldOf(row, at),
+      });
+      now = from + 2000;
+      let [row] = ledger.runsStateOf(repository, 7);
+      assert.equal(row.status, 'queued');
+      assert.equal(row.provider_degraded, true);
+      assert.deepEqual(row.provider_waits, [{ from: from + 1000, until }]);
+      if (mode === 'start') {
+        dispatcher.scheduler.cooldowns.delete('free');
+        assert.equal(await dispatcher.scheduler.startJob(job, now), true);
+        assert.equal(starts, 1);
+      } else {
+        now = until;
+        assert.equal(dispatcher.holdOf(job, now)?.reason, 'quota');
+      }
+      [row] = ledger.runsStateOf(repository, 7);
+      assert.equal(row.status, mode === 'start' ? 'running' : 'queued');
+      for (const field of ['provider_degraded', 'provider_waits']) assert.equal(Object.hasOwn(row, field), false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
