@@ -104,3 +104,28 @@ test('answer of operator on planner with open dependency waits, and starts when 
   assert.equal(starts().length, 2);
   assert.equal(starts()[1].body.agent_profile_id, PLANNER);
 });
+
+// The stall watchdog (ReviewSweep.watchStalled) next to a planner ticket with an open dependency.
+async function finishedPlanner(labels, extra = {}) {
+  let deps = [issue(1, 'closed')];
+  const routes = { ['GET ' + API + '/issues/4/dependencies']: () => deps, ['GET ' + API + '/issues/4']: () => ({ number: 4, state: 'open', labels }), ['GET ' + API + '/pulls']: [] };
+  const t = await buildPlanner(routes, { TICKET_STALL_MINUTES: '60', ...extra });
+  await t.dispatcher.enqueue(event('ai:plan', 4));
+  await t.dispatcher.tick();
+  for (const job of t.jobs.list('running')) ctx.states[job.conversation_id] = 'finished';
+  await t.dispatcher.tick();
+  ctx.clock += 61 * 60000;
+  deps = [issue(1, 'open')];
+  return t;
+}
+const noRestart = (labels) => async () => {
+  const { dispatcher, jobs } = await finishedPlanner(labels);
+  assert.equal(starts().length, 1);
+  assert.equal(await dispatcher.sweep.watchStalled('owner/hello', [], ctx.clock), 0);
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.equal(jobs.list().length, 1);
+  assert.equal(jobs.stalled.size, 0);
+};
+test('stall watchdog does not restart a planner with an open dependency', noRestart([{ name: 'ai:plan' }]));
+test('stall watchdog does not restart a planner whose issue lost the planner label while a dependency is open', noRestart([]));
