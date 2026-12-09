@@ -140,6 +140,8 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    // A direct call must not bypass a control hold.
+    if (controlBlocks(this.host.jobs, job)) return false;
     if (job.event.same_head_review && (!(await this.host.commitGreen(job.event)) || !(await this.host.sameHeadReviewEligible(job.event)))) {
       Object.assign(job, { status: 'done', finished: now, result: 'ineligible' });
       return true;
