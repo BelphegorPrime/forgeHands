@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeCompareFiles, normalizeListedFiles } from '../src/forge/forgejo/risk-diff.ts';
+import { normalizeCompareFiles, normalizeListedFiles, sameChanges } from '../src/forge/forgejo/risk-diff.ts';
+import type { RiskChange } from '../src/agent/risk-rules.ts';
 
 test('normalizeCompareFiles maps added status to kind added', () => {
   assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [
@@ -193,4 +194,53 @@ test('output is sorted by path across mixed entries regardless of input order', 
     { path: 'b.ts', kind: 'modified' },
     { path: 'c.ts', previousPath: 'd.ts', kind: 'renamed' },
   ]);
+});
+
+test('sameChanges true for equal lists in different order', () => {
+  const a: RiskChange[] = [
+    { path: 'b.ts', kind: 'added' },
+    { path: 'a.ts', kind: 'modified' },
+  ];
+  const b: RiskChange[] = [
+    { path: 'a.ts', kind: 'modified' },
+    { path: 'b.ts', kind: 'added' },
+  ];
+  assert.equal(sameChanges(a, b), true);
+});
+
+test('sameChanges false for different length', () => {
+  const a: RiskChange[] = [{ path: 'a.ts', kind: 'added' }];
+  const b: RiskChange[] = [
+    { path: 'a.ts', kind: 'added' },
+    { path: 'b.ts', kind: 'modified' },
+  ];
+  assert.equal(sameChanges(a, b), false);
+});
+
+test('sameChanges false for different kind', () => {
+  const a: RiskChange[] = [{ path: 'a.ts', kind: 'added' }];
+  const b: RiskChange[] = [{ path: 'a.ts', kind: 'modified' }];
+  assert.equal(sameChanges(a, b), false);
+});
+
+test('sameChanges false for different previousPath', () => {
+  const a: RiskChange[] = [{ path: 'b.ts', kind: 'renamed', previousPath: 'a.ts' }];
+  const b: RiskChange[] = [{ path: 'b.ts', kind: 'renamed', previousPath: 'c.ts' }];
+  assert.equal(sameChanges(a, b), false);
+});
+
+test('sameChanges does not mutate its arguments', () => {
+  const a: RiskChange[] = [
+    { path: 'b.ts', kind: 'added' },
+    { path: 'a.ts', kind: 'modified' },
+  ];
+  const b: RiskChange[] = [
+    { path: 'a.ts', kind: 'modified' },
+    { path: 'b.ts', kind: 'added' },
+  ];
+  const aBefore = JSON.parse(JSON.stringify(a));
+  const bBefore = JSON.parse(JSON.stringify(b));
+  assert.equal(sameChanges(a, b), true);
+  assert.deepEqual(a, aBefore);
+  assert.deepEqual(b, bBefore);
 });
