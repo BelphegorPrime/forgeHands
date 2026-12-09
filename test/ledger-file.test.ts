@@ -329,3 +329,14 @@ test('listAttempts returns retained copies in insertion order without pruning th
   await reloaded.load();
   assert.deepEqual(reloaded.listAttempts(NOW), records.slice(1));
 });
+test('attempt count cap applies on load of a raw v3 file', async () => {
+  const attempts = Array.from({ length: 10_002 }, (_, index) => attempt({ conversationId: 'c' + index, startedAt: NOW - DAY + index, finishedAt: null }));
+  attempts[5000].startedAt = NOW - 10 * DAY;
+  attempts[100].startedAt = NOW - 5 * DAY;
+  attempts[9000].startedAt = NOW - 5 * DAY;
+  await writeFile(join(dir, 'jobs.json'), JSON.stringify({ version: 3, jobs: [], attempts }));
+  const store = new JobStore(join(dir, 'jobs.json'), { error() {} });
+  await store.load();
+  assert.equal(store.attempts.length, 10_000);
+  assert.deepEqual(store.attempts.map((record) => record.conversationId), attempts.filter((_, index) => index !== 5000 && index !== 100).map((record) => record.conversationId));
+});
