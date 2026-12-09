@@ -22,3 +22,38 @@ test('a read that throws answers unknown without leaking the error text', async 
     reason: 'read failed',
   });
 });
+
+test('a complete diff echoing a different head than requested answers unknown as malformed', async () => {
+  const echo = {
+    kind: 'forgejo',
+    riskDiff: () =>
+      Promise.resolve({
+        status: 'complete',
+        head: 'c'.repeat(40),
+        mergeBase: 'b'.repeat(40),
+        changes: [{ path: 'a.ts', kind: 'modified' }],
+      }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(echo, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('a valid complete diff is returned unchanged', async () => {
+  const valid = {
+    status: 'complete',
+    head: 'a'.repeat(40),
+    mergeBase: 'b'.repeat(40),
+    changes: [
+      { path: 'a.ts', kind: 'modified' },
+      { path: 'b.ts', previousPath: 'c.ts', kind: 'renamed' },
+    ],
+  };
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve(valid),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), valid);
+});
+
