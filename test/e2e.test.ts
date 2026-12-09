@@ -1490,6 +1490,23 @@ test('provider waits of another issue do not subsidize the waiting ticket’s qu
   assert.match(result.reason, /^step 3 \(wait for findPull\): queued_too_long:/);
 });
 
+test('a later ordinary queue for the same ticket does not inherit provider exhaustion', async () => {
+  const { result, time } = await providerScenario({
+    queueMs: 30 * MIN,
+    sync({ ledger, issue, minute }) {
+      if (!ledger.jobs.length) ledger.jobs.push(waitJob(issue.number, 0, 20));
+      if (minute >= 25 && ledger.jobs.length === 1) {
+        ledger.jobs[0].status = 'failed';
+        ledger.jobs[0].finished = 25 * MIN;
+        ledger.jobs.push({ issue: issue.number, label: 'ai:ready', status: 'queued', created: 25 * MIN });
+      }
+    },
+  });
+  assert.equal(time, 55 * MIN);
+  assert.equal(result.inconclusive, undefined);
+  assert.match(result.reason, /^step 2 \(wait for findPull\): queued_too_long:/);
+});
+
 test('an unrelated issue and a generic retry do not change a normal root timeout', async () => {
   const { result, time } = await providerScenario({
     steps: [{ do: 'wait', for: { issue: '$ticket', state: 'closed' } }],

@@ -7,8 +7,8 @@
 import { PREFLIGHT_REJECTION } from '../agent/preflight.ts';
 import type { ProviderWait } from '../types.ts';
 import type { Predicate, Scenario, Step } from './format.ts';
-import { branchOf, numberOf, probe, runTicketOf, type Probe, type Verdict } from './predicates.ts';
 import type { E2eForge, LedgerPort, TicketRun } from './port.ts';
+import { branchOf, numberOf, type Probe, probe, runTicketOf, type Verdict } from './predicates.ts';
 
 export interface RunOptions {
   repository: string;
@@ -364,7 +364,10 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
         if (row.provider_degraded !== true) continue;
         // An observation without an interval (e.g. a fallback) must itself belong to this scenario.
         // Old rows and intervals from before the scenario cannot turn an ordinary failure into an inconclusive one.
-        if (!row.provider_waits?.length && Math.max(row.created, row.started ?? 0, row.finished ?? 0) >= started)
+        if (
+          !row.provider_waits?.length &&
+          Math.max(row.created, row.started ?? row.created, row.finished ?? row.created) >= started
+        )
           degradedTickets.add(ticket);
         for (const wait of row.provider_waits ?? []) {
           const from = Math.max(started, wait.from);
