@@ -1,0 +1,131 @@
+name: Apply reviewed diff once
+on:
+  push:
+    branches: [fix/queue-planner-after-handoff-839]
+    paths: [.forgejo/workflows/apply-reviewed-diff-once.yaml]
+
+jobs:
+  publish:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - name: Fetch the exact target branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/queue-planner-after-handoff-839
+          test "${GITHUB_REPOSITORY,,}" = marcel/forgehands
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git -c "http.extraheader=Authorization: token $TOKEN" fetch -q --no-tags --depth=2 \
+            https://git.szb.marcel.codes/marcel/forgeHands.git refs/heads/fix/queue-planner-after-handoff-839
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = a5f3144010630896dfb48bae0ebed54d4d00bfb1
+          test "$(git diff --name-only HEAD^ HEAD)" = .forgejo/workflows/apply-reviewed-diff-once.yaml
+      - name: Apply exact reviewed diff and remove the workflow
+        run: |
+          set -euo pipefail
+          unset GITHUB_TOKEN FORGEJO_TOKEN GITEA_TOKEN
+          patch=$(mktemp)
+          trap 'rm -f -- "$patch"' EXIT
+          base64 -d <<'PATCH_DATA' | gzip -d > "$patch"
+          H4sIAAAAAAACA7Vb7VPbOLf/zl+hdmce28UxBFoo6bJ92Jbd5W5fmEKn9w7DgGIrxItjZy0Hmoflf7/nRbJlJ6H07l4+kFiW
+          jqTz+jtHSpKORqLXu0orITc+HR68fX8YTRIxbL6vpXmivopdlaikH0dRouJ4L3kp+pubO8+fr/V6PXfk2vr6emv0v/8tejsv
+          dsMdsY4fLwU0HAgtJ6o3SjOlxa2EuVMtcnWjSlHJa5WL2zH8q8ZKFFmCjWl8rWCBWalkMqcRWowKeDGGgUW+JtbEDz/8AHRN
+          T63ySlQFkZhmMs9VCX3WvyBZmcNseqbEbVFeA/FylgONWSWKEQyfwJylSCtVyiot4I0Pj7qScw3/Z/G1kCN4J3ABcZFXaT6j
+          fkEofinKK/WbzBMtJsUNbAwn55lGZTGhRzNlJocqw/Vdnhy/Ozq9eHfw8+G7S1hZIv6cqZkZC/RH6dWsVIndg0jSUsVVNg/F
+          bVqNcdG5UkmaXwlpiN6q4bgoriNx2mwdVp5mGTAsy4pbpp0X5URmQE9PZRWPgQkgilCkeZzNiB7yGD+Ry8UU2JYo+J+oPE6V
+          jsSbrNAqCcVYZfB/mBXA9kRwX+BcYWUGNHFX5gHkCsPaXLiVWpQKOZbA9LS4iZI5SgLGlkpkaoSiL3IVra2vCStDNU1jQ8K/
+          PDw+emO4GAoVXUXiUqYD3P5lgLo1RfE6oq/GslGnMawA3tAu5RVqznQG7CoVyEJXQF2mGzSs92P+02Vb0nExmcAIVEIm6g4N
+          RYxs0qAtwseNDUuZA7NJnQJiDO+cZUKiJyZa5v9RDDWpZa1JBXxFtZe5q9sesFkXvABs1lkaA9GkADlXYjhLs4TbwerQZkhf
+          tAIFS0jlI7CcxhqYDnDNMgjachwDTY4wxBejgiNkh5AxTKlxQqI/llPgp35Fiiou3376n4tPnz9cCrb1Is/mIiuurlQSofF+
+          sfY+myayUsCWaVECVyUZAewGGEhc/6Mgtv0KBioH4rfT02PxfHMvEA53nz2zY/SzZwMgUcIilVnH0yJ/OhBPbY+nlygMnqkZ
+          hyPy5NmzENYZA5PJA02tIBI1krOsstPhcmLoX4Ho5JVMc1CZyzcfP/zy7ujN6cWnj58/vD25FL4dtQX6g0K5fH/w3/btAPY7
+          lBr0vVS6yG6UUBIo18txRTudlVO0IbOYlqaym8IF3druncUOYWdX4woNDaRwraagoyxxcDdjFV+DIk1neswbZ5b1eiDgWPXw
+          qZcpWCfYmNF7nohNmFaeoOMB0imrNMn5GgIIrhcnStG3p8g2s2darhQ0BU+NNi/RUyExq2OOIpA4QzITXJ/1lI3gtJiBbwJV
+          ChdZdIVe6PLndx/f/H741vW7UuB+wJOjLbSGVHaLw5meCx8sT8ZVCkKC/QRNpOpw2jg0sBjwxqgaleEp94dHZAd4VDZdZ3/s
+          m8oyRQLoCoFhmaIIWbCxFVWlYJ3WIKyxXE4UNMhhpgZiJDOQE3lv2dlOWmVA+PLL0fHgUkDMzetY0iyicSejFDy8nRz5+sq1
+          0xgEZWVdAfVoLXHxhC7jDfKoGzbQRLDO4fJ2gzOeD+XOXrIdRVvJbn9rp4Mzlo9kzLH8HeKP7Z3n4a5Y5w9oUF+RY+CdJXis
+          t6YzWPkd+iIhNjZAB65KBaxBPU8r6yQQoYA7VDepujVuxS/ygYjTCz0j/xc4PsOMRVseNP6WRyOE0E4j0uKYjRKBsA6eWpu1
+          IHNHaalRgxSzn8KAJlOp/ToPBP2nAKFSiMW3OUfIaK0nhNTzPAaNozDjU+8B69Ahfg8G4hhgSqrVj3e432qmB/BZojO//wlY
+          s/5NEqG4A0O5VmJfVCUEq3v4cnf/TcJCGJ7nXfRg+Z4XaC0heRtCicx7jv6oaRmoa4w2A1HP10pxHN+w5EAPgojnSUfCT/VH
+          8+KUpuGdhIQmI0ZdQQCCqmZlzo1FvmxE8KqhSQ1RNZ/C7vf3hRen0QSCwcVIphlAOK9Nr8RdVL8rwFQlEH8PPX/hjjVl0tu9
+          LdJb+nhYb/kPFg9qAr4YPdG+bRWiuzr0CBfGI0TERpV44l//Mh3d19j6hJuHBT0x25GOw7AoBkxypfQ7fNlMLMRr0UhdEtan
+          USTZNzzmE3pts3Fxj7pq/1pDjN59zBsmrT+ya62Z91ZmVuMAppTFDUBh3hWCxCXuP0kTcoC0aoNREfQQqmPDwwjByQs7XQpF
+          IScT9FKKZDYF5woqDCahJZBEV1G7Wmdd4BfA5QPRpCymQo8RtRtsDKCJ4lXBj8xZMQV9x8DFm2BRmECSJOye642W6JDATrhB
+          +QFbDGcE6X/UMez+E2/eGg2rOKlkf3N3E3XSfH5bKe/X+N+CC6qF87e80FIqf8cRsQkZHWdtgkzjmvR60eyfUMfauBu6Xi3s
+          C0Dxnrh3B7l2Q65MRwBMfKaFYLYsbiGzuxWHZVmUvof+jzweqhYvzRPr/M24in7/RR9zbPp8+Shn4T/xXYOEGPIbwP1PFJ8O
+          s/QqBSRhdhyIv/7ibpiSRFmqKz+IdDFRvg8tgdj/CZOV6FrNyTHAZxDwPIGdbpFFaa7MNMSfdWuV7VSW4RlCR0i8cwAcc6Fh
+          I8ksI4CFWVEMr8E5jcEOtHbiJUFawfiJWilTwaSGYyfYFMAdAMQRT07CYV8Xp+jqmi0z5vt5/rua+7S7x4ucNQqarD4xwSTx
+          a1EAxdB+p82HRqjG2Pq7j4sAwD3CELLMUmitbT4pFCO4uMDwadIDQCAIQm+xOMCovzTwJOoGNjciBK6nJT9YRjEkBuWBmW7R
+          TCgFMHHRQiWvRQeA0KxMqzmrH4eHk1ZbTZXiAw1ClAB6GCMTfF+hsZAq0ktKL8tIsQnVlQ4MyCoZeKGgN7ABrcF7Bjaa4HLR
+          dwT/L1OssARO/a3KoLdcgaNBXr1blnkXSrdfGTS9J6V8Ge9E0bA/Gm7vbq9C053BXUDdeU3Y5CW6G/jv6iUhjE+z/Av3/a0A
+          xd8Xx8DDH3Fjf4GNgMkjin6DpumZRtZXXZ2g1OtGDdkFFddOJegYtK9zOzv+uhs/nrTcV/0SXPevcqrtMzkAj9a/u7UVbm+J
+          9d2t7XBna8G2mk00DpP/vKeekWMFyUAHeqmvYznTWAvYJ+kavDWRXy+amqKH3tR5S4XFbiPWZcDnezXI4QlAacDJVBSO6sKb
+          eRoXmf1qkS89UvwjhR2DQEzgedUK7TXm6naLmunAITaAa0VzMzzVx1yc4sjZ9A9wQM3NxjOQK/daL58shaMOrK25Da31FjAQ
+          cQR5sr//6A21R7U7NQtaoIYaRv2gWWq/plKHvcDVH5ZhPpsMQa/2DdqmjUfc+KrbF5N7nYIk53X/pikaIWcwV3zVbJ/H0QZg
+          iONiadlkAdEIuP6xfAORsFIsn4Zo+BDLQuH98GK7v6d2vWBhzikkHohaV81KjNEfR63JeN+hlf8iVfamQNS39MFQzs4D2gS4
+          5BzMkFwyfYuQG6RQjSicPIHTv7fl3O9uMnRYXUd3ZyQvhvHGqg2ClzrCDks2uLgI6Pc6YoNHjfOw/kxO4MlBWco5qAV9ck/D
+          u9ULq7nkdl/Ootff4JFRUqxAdOlN5HQFORRHBh7O9+mJQiQEg2Ik6sk8xtpelxVPzNpRrI9zaKFjn+cGhtbT0sIjPslQmtsB
+          jDqp4goW/h2TWWUh9ZzLiQIIfMOVVN8NMg5lt9mYitvkNWcRA8wJ2qGKcF6nzTMJp7I1FjweKYuhHAKwropCDFNz6pNTiTMS
+          R5W4QvzYPk8TPk7Xc0k/5GrXXQG0wkd3fQFONFRGHID6C3OeEXntrbPDcNpc34GKxXoVrOA9H70sitI6JB7tOqb1h4X5/QS/
+          rR0cWpaSOyMGnS/1nA0lAP3K1Kzc2AwDMJNhSB1aVHEhIY12x976AZVMOpZiNGdfrCS5MIQdCAw5i6KITXTBYZCneNJySy1L
+          f7UMZ7gbpI/v2I1Jl5qDSEiYAIgmYjgXiMvNARoffXJtyCalPh9jTOQcdRWgP9bdE86g/lBxJYpZiWdieDIURKtVxxZTXfO4
+          69gKkIrVwER/fgrbXdDVDowi6Lqg1+nUKNFgAUl0umo86i0HwElIcdJ8AEoHOeJ9pxfNM3B9X/s9LWfQ3Y4QoAEO8gm7r+mE
+          YmACDz2I169bWIkaF8YNi2Ruh+H37ihsWxhkD3DtwPpAtzPYti8QGFeT7GJWZpaAfe4SsO0LBNgyOs1tVrefuLZlznha7zq6
+          jYUUvKxgdZZvTJjjglapUI+LWcYlTsBYVOTEw6DJNFOVc/1ApXjuEC0zQ6ppaFUZh2VN0Wyua4au77PR2O61nVBV6is6Go5k
+          wsMi53g2kTmd2kNoyKhCBHGiiiBVamXNeCC1YZbeg1QK9gOqgxVvypwfem2y563RcGeUbIK6bu/1d+ROO3t+kABn0A92wSz0
+          BZZ3XoT9PUxA0wkloHfg/9Ickja6NuLlRaIGU1mNMe2suzi1H9sxipYfgbXGZYUEyIHRuTvOxOxO//8qhifgIFS3t8bGDZI6
+          jejVIw6Oj0IRV19DgIc3oTD19xGo7ME05S/m5BIe0jzV44MMUBP7AvHnLEW9MQc/9aQbY5UBAtQbfAOG51y3c6JC4rT4iTPj
+          J05OnzQ/frNLsN/tKui5Xgg+NX6Jl4PfeEX01dgTfH94fWLN1KpHszzGzJ+JmLzYN5khmFjrcg3GSFqAv/UCgjtdIUm84Jzr
+          vHv9cBur79thv09VCzRqn23lDPBuXKZTnArvzpRo2+d49H7GRiW1VmUVJUpND/+cSYApgO8Ya9yWEEd9iLeQWXERCj/u1wC3
+          dfZgku4vdF/Ev1tY+3loyxgLdY/Q+Jsjk0X5NzKbceynb7ZQzxLlTZl7KdAu0mQgXoYEEyDYyXRA11Ns7djkoMZV2f57bn98
+          absj22scY/i9E5o0DDEEu66BOOMVnFvogAPjWVmCWr3tbt1ZCNea911N800kPPN+PTylCj4oLXo1vl6kN7Z2vPOB8Dl7Yg/6
+          zREbLv+b4UtW+AhaNsohnTPr5u9ETFlPQoAKjyXewpMPhhbFmK4FUVUcnXw8oewOVYgDsfeFEFIxZc3nCHOr8BLBa68OW+cr
+          V4VVH17I6j4sI+pkBN/0Pf548pht3t3XI94evjs8PVwxhqfaeNmwuMY1LKqohrit5xrmdgsVaUJYl7ULnprgbevD9kzk/jF7
+          aljhX7AI2otcsH3sEtn4bNkH6zhvFtLeCB4R+KbftxZrbIVNQU5TYwjgfn33DeJM9AOIi0R9vLD/E5MyGgUvAz4Q0HgdyPfG
+          VTXVg40N9lzqq0ScsgGJ42u2ugjJdmgOcBXtNmcdHPtgJU14BHndgHdzLmgOrHOh/CUUdIPr84eL90cfPp8enoDG98FxfDo8
+          +fz+8OLg9PTw/fEptm6CtgfubHjvVexTlCcrgpgBjodi6R+6yL3Gz9AFwH2yORuIfRzNPTiX4BM5WLffjEsadMCjG7jg23IX
+          jgtJAnXUNa6jNmxnloZi1Lr/4Rv9ZZZs7QQrBvE5Cr9jTVSkhSxXP4gylV9V41D0uVPtmp2IYVClYeVSF+w6Q4fj9gbjvmjO
+          Lz3T6AVnm+y4sWawpAIfNBwR6/tiB0DgJvVXiL/xHQ3SZ4YgVj9uAAtQ0LsAg7JnAd/HGUuNb3OYoMr9rM2xmZDOGxdxZZTG
+          DxrLN72xueNQGPVYf1ZjIL9ZHatJYPozEoCsMZPzA7wH/YmTBXe2h1W2SYG7aot//6TaNikE5T62rGewW02umdJxe3SuUyc5
+          DsJK6SLjmYd5VY/cIlh854mvdPXsQZd3HrQz4PYdHbMsurMNyXjFIISIXfAlO8jjG/eMZgYAy40WjnOHfZ11TqGxPHSVgxCQ
+          TPPOO28qpLyUiA8jg1C0n5157rtljOVaTF1Rm+is/q47iLZKqNbt3woe0EzIEzMl36PbzxZEiix1LuTJGu81dxiNhF+BLwA1
+          heyVM10jD3QTfIXfJrr8Py+a6znAKdZ0J87XfqQWWRsHtwy4CbK8LYTZ7sUJKqO79yZMscuG+Rrahg1sZWDzGA+6tWIty8A+
+          z8i4YhlAMkuy0GgZHgpX0DCAhF6fu1GB1kG+ZoXba/FKVn6vHxhtRBUucluMbcgtc0nfJr2cYQ9xlWCN1UtJd+cTzOttlmJ+
+          vYGlc6uYQ3ibKXlDPwPQnd9SzO1V//+LyvH9AUxtbKQKW/Fv0MojKa8J6izmUUH4e7jXTb+Wy3GRrPVsmTk8sfr+QNdaFyzz
+          Vii87W+6XYDyg8pvvTh3RLkyfXZwh0mh18k06ScvBp4Aw50UFgQSRRE9h032aJtqqM15aX/TTUzxoAtQIkqH7Rwnsr+q+Yfn
+          MmS70y1cvv1nJsTfJ+mBJb2wR65ufHtGq+mmGtKiYaAi/RoATaz18yLz06LHbMauzAbsJvowxV5V9Kx+g3IkxWhkLRtTMkd7
+          MDXjX8kss+vHWLZbJ6mPLB5ls99R5bF52v2SuimCgMVyabvVVElfjp6/fCF3omhve3NLvtheUiXtjHOKo503WOJ6vrWLVVH8
+          6G9iicu4W/vjLfcnSvybPCai+eo9/d4Mf2XBv3pbcnSJ5a0unEfYFxVjC+UxKC+B8eaqDnU3JznREhDU68iqWuo4+wgWK3ml
+          xM/NBT08gcJzWAQyzS+ynN+ueQ8ijWoRZ3TrDt+DNcTCRliPLD7oqF/TfUL35cw1qYVBkHCFa/8LLBAreno6AAA=
+          PATCH_DATA
+          printf '%s  %s\n' d307994deff76f9e15788a7fe090b2dd77f4cc60677290d88c6ca905a931f35b "$patch" | sha256sum --check
+          git apply --index --check "$patch"
+          git apply --index "$patch"
+          git rm -- .forgejo/workflows/apply-reviewed-diff-once.yaml
+          git diff --cached --check
+          git -c user.name="Forgejo Actions" -c user.email="actions@users.noreply.git.szb.marcel.codes" \
+            commit -m "fix(planner): queue planning after worker handoff"
+      - name: Push only to the scoped branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/fix/queue-planner-after-handoff-839
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test ! -e .forgejo/workflows/apply-reviewed-diff-once.yaml
+          basic=$(printf "x-access-token:%s" "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=Authorization: Basic $basic" push \
+            https://git.szb.marcel.codes/marcel/forgeHands.git HEAD:refs/heads/fix/queue-planner-after-handoff-839
