@@ -8,7 +8,7 @@ import { isDry } from '../dry.ts';
 import { stallLine } from './review-sweep.ts';
 import { handbackLine } from './handback.ts';
 import { metrics } from '../metrics.ts';
-import type { Job, Json, ProviderWait } from '../types.ts';
+import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts';
 import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
@@ -64,6 +64,38 @@ export class Scheduler {
     const from = Math.max(interval.from, eligible);
     if (from >= interval.until) return undefined;
     return { from, until: interval.until };
+  }
+
+  // The attempt record of a started conversation: the route actually used, its profile and tier, and the retries the job already spent.
+  // Optional chaining throughout, so a missing field refuses the record in the store instead of throwing into the start.
+  private attemptOf(job: Job, route: Route, effective: Route, fellBack: string | undefined, target: Route | undefined, conversationId: string, now: number): AttemptRecord {
+    return {
+      schemaVersion: 1,
+      jobKey: job.key ?? '',
+      conversationId: conversationId ?? '',
+      repository: job.event?.repository?.full_name ?? '',
+      issue: job.event?.issue?.number ?? null,
+      pullRequest: job.event?.pull_request?.number ?? null,
+      route: fellBack ?? (target && route.escalateTo ? route.escalateTo : job.label ?? ''),
+      profile: effective?.profile ?? '',
+      tier: effective?.tier ?? '',
+      workflowKind: route?.kind ?? '',
+      workflowStage: job.failure_escalation ? 'failure_escalation' : job.escalated ? 'escalated' : 'ordinary',
+      round: this.host.usedFor(job.event, route?.kind) ?? 0,
+      retry: (job.error_retry ?? 0) + (job.infra_retry ?? 0) + (job.rate_limited ?? 0),
+      queuedAt: Number.isFinite(job.created) ? job.created : null,
+      startedAt: now,
+      finishedAt: null,
+      terminalReason: null,
+      infrastructureKind: null,
+      requestedModel: null,
+      actualModel: null,
+      actualProvider: null,
+      tokens: null,
+      costAmount: null,
+      costCurrency: null,
+      reviewVerdict: null,
+    };
   }
 
   // When a job that hit a quota hold may start again: the earliest end of the holds of the routes it can run on (its own or escalated route
@@ -305,6 +337,7 @@ export class Scheduler {
       delete job.nudged; delete job.nudge_settled; delete job.nudge_pending; delete job.nudge_gave_up; this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
       if (job.cost !== undefined) job.cost_seen = 0;
+      this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
     } catch (error) {
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
