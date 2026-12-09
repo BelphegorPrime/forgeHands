@@ -1,4 +1,4 @@
-# CI on Forgejo, the primary repository: typecheck and tests on every pull request and on master. ForgeHands starts its
+# CI on Forgejo, the primary repository: lint, typecheck and tests on every pull request and on master. ForgeHands starts its
 # reviews when this run is green. The image is still built and published by .github/workflows/ghcr.yml on GitHub, which
 # receives master and the tags through Forgejo's push mirror.
 # Jobs run in a container on the runner labelled `docker`; actions/checkout is replaced by a plain git fetch. A failed run
@@ -37,6 +37,10 @@ jobs:
         run: |
           set -o pipefail
           npm ci 2>&1 | tee ci-output.log
+      - name: lint
+        run: |
+          set -o pipefail
+          npm run lint 2>&1 | tee ci-output.log
       - name: typecheck
         run: |
           set -o pipefail
