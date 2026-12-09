@@ -32,6 +32,21 @@ export function compareChanges(a: RiskChange, b: RiskChange): number {
   return 0;
 }
 
+// True when both lists have the same length and, after sorting copies of both
+// (the arguments themselves are never mutated) with compareChanges ordering,
+// every pair matches on path, kind and previousPath.
+export function sameChanges(a: RiskChange[], b: RiskChange[]): boolean {
+  if (a.length !== b.length) return false;
+  const aCopy = [...a].sort(compareChanges);
+  const bCopy = [...b].sort(compareChanges);
+  for (let i = 0; i < aCopy.length; i++) {
+    if (aCopy[i].path !== bCopy[i].path) return false;
+    if (aCopy[i].kind !== bCopy[i].kind) return false;
+    if (aCopy[i].previousPath !== bCopy[i].previousPath) return false;
+  }
+  return true;
+}
+
 function normalize(
   files: unknown,
   statuses: Record<string, RiskChangeKind>,
