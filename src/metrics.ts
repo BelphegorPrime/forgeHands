@@ -21,6 +21,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_blocks_total: 'Tickets handed to a human, by reason.',
   forgehands_infra_failures_total: 'Runs and checks that failed because of the environment and not the code, by kind (provider, clone, ci). They cost no round, no review retry and no escalation step.',
   forgehands_error_retries_total: 'Runs started again after they ended in an error.',
+  forgehands_inherited_dependencies_total: `Dependencies a planner run's sub-issues inherited from the planned ticket (added by ForgeHands after the run).`,
   forgehands_provider_fallbacks_total: 'Runs started again on the fallback route because the provider of their own tier failed.',
   forgehands_branch_updates_total: 'Pull request branches brought up to date with the default branch.',
   forgehands_branch_conflicts_total: 'Pull request branches that conflicted with the default branch.',
