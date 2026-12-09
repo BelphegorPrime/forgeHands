@@ -1,5 +1,5 @@
+import type { MergeRecord, RevertRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
-
 export interface IssueOutcome {
   key: string;
   repository: string;
@@ -13,12 +13,10 @@ export interface IssueOutcome {
   reopened: boolean | null;
   verifiedCompletions: 0 | 1;
 }
-
 // Group recorded facts into one outcome per issue. Merges link an issue only
 // through their ai/issue-<n> branch (ai/revert-<n> is never a delivery), a
 // human merge is known only from the ticket job, and attempts join an issue
-// directly or through a linked pull request. Review, revert and reopen facts
-// fill their fields in later slices, so they stay null here.
+// directly or through a linked pull request.
 export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
   const outcomes = new Map<string, IssueOutcome>();
   const outcomeFor = (repository: string, issue: number): IssueOutcome => {
@@ -46,8 +44,15 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     outcome.merged = true;
     outcome.mergedAt = outcome.mergedAt === null ? at : Math.max(outcome.mergedAt, at);
   };
-
+  // A replay pushes the same revert record twice; keep the one with the highest `at`.
+  const revertIndex = new Map<string, RevertRecord>();
+  for (const record of jobs.reverts) {
+    const dedupeKey = record.repository.toLowerCase() + '#' + record.number;
+    const existing = revertIndex.get(dedupeKey);
+    if (existing === undefined || record.at > existing.at) revertIndex.set(dedupeKey, record);
+  }
   const seenMerges = new Set<string>();
+  const latestMerge = new Map<string, MergeRecord>();
   for (const merge of jobs.merges) {
     const dedupeKey = merge.repository.toLowerCase() + '#' + merge.number;
     if (seenMerges.has(dedupeKey)) continue;
@@ -58,8 +63,35 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     const outcome = outcomeFor(merge.repository, Number(match[1]));
     outcome.pullRequests.push(merge.number);
     markMerged(outcome, merge.merged_at);
+    const latest = latestMerge.get(outcome.key);
+    if (latest === undefined
+      || merge.merged_at > latest.merged_at
+      || (merge.merged_at === latest.merged_at && merge.number > latest.number)) {
+      latestMerge.set(outcome.key, merge);
+    }
   }
-
+  // Revert records join the outcome by their `issue` field, and their original
+  // PR joins pullRequests: it is a delivery PR, not a revert PR. A human merge has
+  // no MergeRecord, so it never counts as the latest merge for `reverted`.
+  for (const record of revertIndex.values()) {
+    const outcome = outcomeFor(record.repository, record.issue);
+    if (!outcome.pullRequests.includes(record.number)) outcome.pullRequests.push(record.number);
+    if (record.reopened === true) outcome.reopened = true;
+  }
+  for (const content of [...outcomes.values()]) {
+    const outcome = content as IssueOutcome;
+    const latest = latestMerge.get(outcome.key);
+    if (latest !== undefined) {
+      if (typeof latest.reverted_by === 'number') {
+        outcome.reverted = true;
+      } else {
+        const revert = revertIndex.get(outcome.repository.toLowerCase() + '#' + latest.number);
+        if (revert !== undefined && (revert.state === 'merged' || revert.state === 'handled') && typeof revert.revert === 'number') {
+          outcome.reverted = true;
+        }
+      }
+    }
+  }
   // A human merge has no MergeRecord; the ticket job is the only fact.
   for (const job of jobs.list()) {
     if (job.merged_by !== 'human' || typeof job.merged_at !== 'number') continue;
@@ -67,7 +99,6 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     if (!match) continue;
     markMerged(outcomeFor(match[1] as string, Number(match[2])), job.merged_at);
   }
-
   for (const attempt of jobs.listAttempts(now)) {
     const attemptId = attempt.jobKey + '|' + attempt.conversationId;
     if (attempt.issue != null) {
@@ -82,12 +113,11 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
       }
     }
   }
-
   const result = [...outcomes.values()];
   for (const outcome of result) {
     outcome.pullRequests = [...new Set(outcome.pullRequests)].sort((a, b) => a - b);
     outcome.attemptIds = [...new Set(outcome.attemptIds)].sort();
-    outcome.verifiedCompletions = outcome.merged ? 1 : 0;
+    outcome.verifiedCompletions = outcome.merged === true && outcome.reverted !== true ? 1 : 0;
   }
   result.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return result;
