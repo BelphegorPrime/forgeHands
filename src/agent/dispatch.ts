@@ -1519,7 +1519,7 @@ export class Dispatcher {
   }
 
   async start(intervalMs = this.config.pollMs): Promise<void> {
-    if (this.scheduler.clearQuotaHolds()) await this.jobs.persist(this.now());
+    if (this.scheduler.clearQuotaHolds(this.now())) await this.jobs.persist(this.now());
     this.timer = setInterval(() => this.tick().catch((error) => this.logger.error('dispatch failed:', error.message)), intervalMs);
     this.timer.unref?.();
     this.workspace.start();
