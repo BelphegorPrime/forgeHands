@@ -13,6 +13,7 @@ import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-s
 import type { Dispatcher } from './dispatch.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { controlBlocks } from './control.ts';
+import { clipProviderRetryWait } from './infra-failure.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTrial' | 'api' | 'cloneBreaker' | 'commitGreen' | 'commitRecovered' | 'config' | 'confirmCloneTrial' | 'deliveryCheck' | 'effectiveRoute' | 'escalationTarget' | 'forge' | 'forgeLoginForToken' | 'holdsCiOutcome' | 'isPlannerLabel' | 'isStale' | 'jobs' | 'limitFor' | 'logger' | 'merger' | 'nudger' | 'openDependencies' | 'parallelReview' | 'preflight' | 'usedFor' | 'roundsUsedUp' | 'route' | 'sameHeadReviewEligible' | 'securityReview' | 'tierOf' | 'waitKeeper' | 'workspace'>;
@@ -248,6 +249,8 @@ export class Scheduler {
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
       }
       Object.assign(job, { status: 'running', conversation_id: created.id, started: now, error: undefined, round_start_head: roundStartHead, round_finding: roundFinding, same_head_reviewer: reviewer });
+      // The provider actually started the run, so its recorded retry wait ends now instead of at the scheduled retry time.
+      clipProviderRetryWait(job, now);
       // A new conversation gets its own resumes (the fields described Job.resumes belong to the one before).
       delete job.resumes; delete job.pause_resumes; delete job.resumed_from; delete job.resumed_at; delete job.resume_pending;
       // The nudge is once per conversation too (see nudgeIfNoBranch).
