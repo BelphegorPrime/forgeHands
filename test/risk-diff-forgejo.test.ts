@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeCompareFiles } from '../src/forge/forgejo/risk-diff.ts';
+import { normalizeCompareFiles, normalizeListedFiles } from '../src/forge/forgejo/risk-diff.ts';
 
 test('normalizeCompareFiles maps added status to kind added', () => {
   assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [
@@ -73,4 +73,57 @@ test('normalizeCompareFiles does not copy patch field into result', () => {
 
 test('normalizeCompareFiles empty array returns empty array', () => {
   assert.deepEqual(normalizeCompareFiles([]), []);
+});
+
+test('normalizeListedFiles maps changed to kind modified', () => {
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'changed' }]), [
+    { path: 'a.ts', kind: 'modified' },
+  ]);
+});
+
+test('normalizeListedFiles returns null for changed in normalizeCompareFiles', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status: 'changed' }]), null);
+});
+
+test('normalizeListedFiles maps the four normal statuses', () => {
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'added' }]), [
+    { path: 'a.ts', kind: 'added' },
+  ]);
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'modified' }]), [
+    { path: 'a.ts', kind: 'modified' },
+  ]);
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'deleted' }]), [
+    { path: 'a.ts', kind: 'deleted' },
+  ]);
+  assert.deepEqual(normalizeListedFiles([{ filename: 'b.ts', status: 'renamed', previous_filename: 'a.ts' }]), [
+    { path: 'b.ts', previousPath: 'a.ts', kind: 'renamed' },
+  ]);
+});
+
+test('normalizeListedFiles maps renamed to path and previousPath', () => {
+  assert.deepEqual(normalizeListedFiles([{ filename: 'b.ts', status: 'renamed', previous_filename: 'a.ts' }]), [
+    { path: 'b.ts', previousPath: 'a.ts', kind: 'renamed' },
+  ]);
+});
+
+test('normalizeListedFiles returns null for copied', () => {
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'copied' }]), null);
+});
+
+test('normalizeListedFiles returns null for previous_filename old on changed entry', () => {
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'changed', previous_filename: 'old' }]), null);
+});
+
+test('normalizeListedFiles rejects bad path ../x', () => {
+  assert.equal(normalizeListedFiles([{ filename: '../x', status: 'added' }]), null);
+});
+
+test('normalizeListedFiles returns null for non-array input', () => {
+  assert.equal(normalizeListedFiles(undefined), null);
+  assert.equal(normalizeListedFiles({}), null);
+  assert.equal(normalizeListedFiles('x'), null);
+});
+
+test('normalizeListedFiles empty array returns empty array', () => {
+  assert.deepEqual(normalizeListedFiles([]), []);
 });
