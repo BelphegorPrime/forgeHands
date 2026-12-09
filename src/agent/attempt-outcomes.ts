@@ -1,4 +1,4 @@
-import type { MergeRecord, RevertRecord } from '../types.ts';
+import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
 export interface IssueOutcome {
   key: string;
@@ -114,10 +114,25 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     }
   }
   const result = [...outcomes.values()];
+  const attempts = jobs.listAttempts(now);
   for (const outcome of result) {
     outcome.pullRequests = [...new Set(outcome.pullRequests)].sort((a, b) => a - b);
     outcome.attemptIds = [...new Set(outcome.attemptIds)].sort();
     outcome.verifiedCompletions = outcome.merged === true && outcome.reverted !== true ? 1 : 0;
+    let best: AttemptRecord | null = null;
+    for (const attempt of attempts) {
+      if (attempt.repository.toLowerCase() !== outcome.repository.toLowerCase()) continue;
+      if (attempt.pullRequest === null || !outcome.pullRequests.includes(attempt.pullRequest)) continue;
+      if (attempt.reviewVerdict === null) continue;
+      if (attempt.issue !== outcome.issue && attempt.issue !== null) continue;
+      const id = attempt.jobKey + '|' + attempt.conversationId;
+      if (best === null
+        || attempt.startedAt > best.startedAt
+        || (attempt.startedAt === best.startedAt && id > best.jobKey + '|' + best.conversationId)) {
+        best = attempt;
+      }
+    }
+    outcome.reviewVerdict = best?.reviewVerdict ?? null;
   }
   result.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return result;
