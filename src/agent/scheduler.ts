@@ -8,7 +8,7 @@ import { isDry } from '../dry.ts';
 import { stallLine } from './review-sweep.ts';
 import { handbackLine } from './handback.ts';
 import { metrics } from '../metrics.ts';
-import type { Job, Json } from '../types.ts';
+import type { Job, Json, ProviderWait } from '../types.ts';
 import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
@@ -21,9 +21,49 @@ export type SchedulerHost = Pick<Dispatcher, 'abandonCloneTrial' | 'admitCloneTr
 export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
+  providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
 
   constructor(host: SchedulerHost) {
     this.host = host;
+  }
+
+  // Record a provider-caused interval for a tier. Overlapping/touching intervals merge, preserving the start of the
+  // continuous outage; an interval that begins after the previous one ended starts a fresh outage (never welded to the expired one).
+  recordProviderHold(tier: string, from: number, until: number): void {
+    if (!(until > from)) return;
+    const existing = this.providerHolds.get(tier);
+    if (existing && from <= existing.until && until >= existing.from) {
+      this.providerHolds.set(tier, { from: Math.min(existing.from, from), until: Math.max(existing.until, until) });
+    } else if (!existing || from > existing.until) {
+      this.providerHolds.set(tier, { from, until });
+    }
+    // Otherwise the new interval lies entirely before the recorded one: keep the recorded (later) continuous outage.
+  }
+
+  // Whether a provider interval for `tier` is active at `now` (used by the dispatcher's effectiveRoute).
+  providerHoldActive(tier: string, now: number): boolean {
+    const interval = this.providerHolds.get(tier);
+    return !!interval && interval.from <= now && now < interval.until;
+  }
+
+  // The provider-caused part of the hold that currently applies to a queued job, or undefined. Read-only: a fresh
+  // object is returned and neither the job, the cooldowns nor the recorded intervals are mutated. Requires the job to
+  // be queued, no active `next_try` blocking its selection, and `holdOf` selecting a quota hold for a tier with an
+  // unexpired provider interval (so an available fallback, a higher-priority blocker, an expired hold or a quota-only
+  // hold gives no current window). The start is clipped to the job's queue eligibility (creation and any applicable
+  // retry eligibility); the end is the provider interval's own expiry, never the (possibly longer) quota expiry.
+  providerHoldOf(job: Job, now: number): ProviderWait | undefined {
+    if (job.status !== 'queued') return undefined;
+    if (job.next_try && job.next_try > now) return undefined;
+    const hold = this.holdOf(job, now);
+    if (!hold || hold.reason !== 'quota' || !hold.tier) return undefined;
+    const interval = this.providerHolds.get(hold.tier);
+    if (!interval || interval.until <= now || interval.from >= interval.until) return undefined;
+    const eligible = Math.max(job.created || 0, job.next_try || 0, job.retry_at || 0);
+    if (eligible > now) return undefined;
+    const from = Math.max(interval.from, eligible);
+    if (from >= interval.until) return undefined;
+    return { from, until: interval.until };
   }
 
   // When a job that hit a quota hold may start again: the earliest end of the holds of the routes it can run on (its own or escalated route
@@ -191,7 +231,7 @@ export class Scheduler {
       this.host.logger.error(job.key + ': round ' + this.host.usedFor(job.event, this.host.config.routes.get(job.label)?.kind) + ' is escalated to ' + route.escalateTo);
       metrics.inc('forgehands_escalated_rounds_total');
     }
-    const { route: effective, fellBack } = this.host.effectiveRoute(job, now);
+    const { route: effective, fellBack, providerFallback } = this.host.effectiveRoute(job, now);
     job.fell_back = fellBack;
     if (fellBack) this.host.logger.error(job.key + ': the tier of its route is out of quota, starting with the fallback route ' + fellBack);
     // PLAN_ANSWER_RESTARTS: a planner run records the dependencies it starts with; an answer later counts only the sub-issues created since (planAnswer).
@@ -255,6 +295,8 @@ export class Scheduler {
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
       }
       Object.assign(job, { status: 'running', conversation_id: created.id, started: now, error: undefined, round_start_head: roundStartHead, round_finding: roundFinding, same_head_reviewer: reviewer });
+      // Sticky attribution: only a successful provider-attributed fallback start sets it, and a later start never clears it.
+      if (providerFallback) job.provider_fell_back = true;
       // The provider actually started the run, so its recorded retry wait ends now instead of at the scheduled retry time.
       clipProviderRetryWait(job, now);
       // A new conversation gets its own resumes (the fields described Job.resumes belong to the one before).

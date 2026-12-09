@@ -14,7 +14,7 @@ export const PROVIDER_FALLBACK_HOLD_MS = 15 * 60000;
 export const PROVIDER_FALLBACK_LIMIT = 8;
 
 // What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'escalationTarget' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
+export type RunWatcherHost = Pick<Dispatcher, 'api' | 'branchRefresher' | 'checkRoundsAfterRun' | 'config' | 'cooldowns' | 'deliveryCheck' | 'earliestStart' | 'escalationTarget' | 'enqueueSameHeadReview' | 'epicGaps' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'noteTicket' | 'now' | 'nudger' | 'recordProviderHold' | 'route' | 'reportCloneFailure' | 'securityReview' | 'sendMessage' | 'settleCloneTrial' | 'tell' | 'tierOf' | 'waitKeeper'>;
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -138,6 +138,7 @@ export class RunWatcher {
         const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
         if (infra === 'provider' && !job.fell_back && (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT && base && fallback && fallback.tier !== base.tier && (this.host.cooldowns.get(fallback.tier) || 0) <= now) {
           const until = now + PROVIDER_FALLBACK_HOLD_MS;
+          this.host.recordProviderHold(base.tier, now, until);
           this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
           this.host.logger.error(job.key + ': provider of tier ' + base.tier + ' failed, holding it until ' + new Date(until).toISOString() + ' and starting on ' + base.fallbackTo);
           metrics.inc('forgehands_provider_fallbacks_total');

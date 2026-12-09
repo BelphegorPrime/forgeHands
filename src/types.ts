@@ -630,6 +630,8 @@ export interface Job {
   escalated_after?: string;
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */
   fell_back?: string;
+  /** Sticky marker: a run was successfully started on the fallback route because the base tier was on an active provider hold (not a quota-only hold). Separate from `fell_back` and from the `provider_fallbacks` cap counter; once set it is never cleared by a later start. */
+  provider_fell_back?: boolean;
   archived?: boolean;
   /** DELETE_AFTER_DAYS: the conversation was deleted in OpenHands; the job and its numbers stay in the ledger. */
   conversation_deleted?: boolean;
