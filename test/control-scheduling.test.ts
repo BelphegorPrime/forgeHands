@@ -83,3 +83,36 @@ test('the control reason comes before a quota cooldown', async () => {
   await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
   assert.deepEqual(dispatcher.holdOf(job, ctx.clock + 1), { reason: 'quota', tier: 'free' });
 });
+
+test('a direct startJob on a held job returns false and changes nothing', async () => {
+  const { jobs, dispatcher } = await setup();
+  const job = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  const beforeJob = JSON.stringify(job);
+  const beforeMeta = JSON.stringify(jobs.meta);
+  const result = await dispatcher.startJob(job, ctx.clock);
+  assert.equal(result, false);
+  assert.equal(starts().length, 0);
+  assert.equal(ctx.calls.length, 0);
+  assert.equal(job.attempts, 0);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.label, 'ai:ready');
+  assert.equal(job.next_try, undefined);
+  assert.equal(jobs.meta.clone_breaker?.trial, undefined);
+  assert.equal(JSON.stringify(job), beforeJob);
+  assert.equal(JSON.stringify(jobs.meta), beforeMeta);
+});
+
+test('after resume the held job starts on the next tick', async () => {
+  const { jobs, dispatcher } = await setup();
+  const job = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(job.status, 'queued');
+  await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
+  ctx.clock += 1;
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.equal(job.status, 'running');
+});
