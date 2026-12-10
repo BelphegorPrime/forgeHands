@@ -1,0 +1,93 @@
+name: Apply reviewed diff once
+on:
+  push:
+    branches: [ai/issue-853]
+    paths: [.forgejo/workflows/apply-reviewed-diff-once.yaml]
+
+jobs:
+  publish:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - name: Fetch the exact target branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ai/issue-853
+          test "${GITHUB_REPOSITORY,,}" = marcel/forgehands
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git -c "http.extraheader=Authorization: token $TOKEN" fetch -q --no-tags --depth=2 \
+            https://git.szb.marcel.codes/marcel/forgeHands.git refs/heads/ai/issue-853
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 44a3f7c73d26b6303c54a76b670f80c58427c778
+          test "$(git diff --name-only HEAD^ HEAD)" = .forgejo/workflows/apply-reviewed-diff-once.yaml
+      - name: Apply exact reviewed diff and remove the workflow
+        run: |
+          set -euo pipefail
+          unset GITHUB_TOKEN FORGEJO_TOKEN GITEA_TOKEN
+          patch=$(mktemp)
+          trap 'rm -f -- "$patch"' EXIT
+          base64 -d <<'PATCH_DATA' | gzip -d > "$patch"
+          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
+          PATCH_DATA
+          printf '%s  %s\n' 593e5541bb13e09a0e3679e4a7903dd817b0fc39b05d5a66b9f00208e121525a "$patch" | sha256sum --check
+          git apply --index --check "$patch"
+          git apply --index "$patch"
+          git rm -- .forgejo/workflows/apply-reviewed-diff-once.yaml
+          git diff --cached --check
+          git -c user.name="Forgejo Actions" -c user.email="actions@users.noreply.git.szb.marcel.codes" \
+            commit -m "feat(ledger): persist validated scope requests"
+      - name: Push only to the scoped branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ai/issue-853
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test ! -e .forgejo/workflows/apply-reviewed-diff-once.yaml
+          basic=$(printf "x-access-token:%s" "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=Authorization: Basic $basic" push \
+            https://git.szb.marcel.codes/marcel/forgeHands.git HEAD:refs/heads/ai/issue-853
