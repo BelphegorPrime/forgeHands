@@ -252,6 +252,8 @@ export interface DirectConfig extends BaseConfig {
   deleteAfterDays: number;
   /** The days after which a failed (or deleted) run's conversation goes: DELETE_FAILED_AFTER_DAYS, or DELETE_AFTER_DAYS when that is 0. */
   deleteFailedAfterDays: number;
+  /** RUN_HISTORY (default off): opt in to planned run history capture. */
+  runHistory: boolean;
   /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
   ledgerSyncHours: number;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
