@@ -40,9 +40,20 @@ jobs:
       - name: Test
         run: npm test
 
+  e2e:
+    name: Isolated Forgejo E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Test the built image with Forgejo and a deterministic OpenHands fixture
+        run: bash test/ci-e2e/run.sh
+
   image:
     name: Build and publish
-    needs: test
+    needs: [test, e2e]
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master') || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

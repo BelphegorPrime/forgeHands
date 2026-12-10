@@ -1,0 +1,49 @@
+services:
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:17.0.2
+    environment:
+      FORGEJO__server__ROOT_URL: http://forgejo:3000/
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__webhook__ALLOWED_HOST_LIST: forgehands
+    volumes:
+      - forge-data:/data
+  mock:
+    image: node:26-alpine
+    command: ["node", "/fixture/fixture.mjs", "serve"]
+    environment:
+      FIXTURE_FORGE: http://forgejo:3000
+      FIXTURE_APP: http://forgehands:8080
+      FIXTURE_MOCK: http://mock:8081
+      FIXTURE_TOKEN: "${FIXTURE_TOKEN:-}"
+    volumes:
+      - .:/fixture:ro
+      - forge-work:/work:ro
+  forgehands:
+    image: "${FIXTURE_IMAGE:?set by run.sh}"
+    environment:
+      FORGE_URL: http://forgejo:3000
+      FORGE_TOKEN: "${FIXTURE_TOKEN:-}"
+      OPENHANDS_API_URL: http://mock:8081
+      OPENHANDS_API_KEY: ephemeral-openhands-fixture-key
+      FORGE_WEBHOOK_SECRET: ephemeral-disposable-webhook-secret
+      STATUS_TOKEN: ephemeral-disposable-status-token
+      ALLOWED_REPOS: fixture/e2e
+      ALLOWED_SENDERS: fixture
+      LABEL_ROUTES: '{"ai:ready":{"profile":"11111111-1111-4111-8111-111111111111"},"ai:review":{"profile":"22222222-2222-4222-8222-222222222222","on":"ci_success"},"main:red":{"profile":"33333333-3333-4333-8333-333333333333","on":"main_red"}}'
+      MERGE_POLICY: '{"fixture/e2e":{"deny":[]}}'
+      APPROVAL_GRACE_SECONDS: "0"
+      RERUN_TIMEOUT_MINUTES: "0"
+      TICKET_PREFLIGHT: "0"
+      DATA_FILE: /app/data/deliveries.json
+      JOBS_FILE: /app/data/jobs.json
+    volumes:
+      - forge-work:/app/data
+networks:
+  default:
+    internal: true
+volumes:
+  forge-data:
+  forge-work:

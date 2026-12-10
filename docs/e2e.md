@@ -6,6 +6,18 @@ It is **off by default**. Nothing runs until `E2E_REPO` names a repository, and 
 
 > **Never point `E2E_REPO` at a repository with real work in it.** A run creates tickets, closes them, closes the open pull requests it finds above its first ticket, deletes the `ai/issue-<n>` and `ai/revert-<n>` branches of its own numbers, and puts the default branch back to the tree it had at the start. Use a repository that exists only for this.
 
+## Deterministic GitHub CI check
+
+The GHCR workflow runs a separate, blocking image check before publishing. To run it locally with Docker and Compose:
+
+```sh
+bash test/ci-e2e/run.sh
+```
+
+It builds the checkout, starts a fresh SQLite Forgejo, the built ForgeHands image and a scripted OpenHands service on a private Compose network, then removes the network, containers and volumes. No ports, production tokens or model providers are needed. Forgejo creates and delivers real ticket, label and push events and stores real commits, statuses, pull requests and merges. Only OpenHands behavior and Actions completion events are scripted; this does not exercise a live Actions runner or a real model provider.
+
+The check starts a worker from a ticket, restarts ForgeHands with that worker still running and verifies that the same attempt completes with one draft PR. It then verifies CI-to-review, merge and ticket closure, followed by a red default-branch result, revert PR, restored file tree for the marker, and exactly one worker restart. It runs on the GitHub runner's native architecture; the existing multi-platform publishing job is unchanged. The live-agent suite below remains separate.
+
 ## Set up the test repository
 
 1. **A repository of its own**, for example `team/forgehands-e2e`, with a default branch `main`, and its name in `ALLOWED_REPOS` (the webhooks of the forge must reach ForgeHands for it, like any other repository).
