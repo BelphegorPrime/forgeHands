@@ -3,7 +3,7 @@
 // notification of kind `failed` for every scenario that fails. The suite is off unless E2E_REPO names a test repository.
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import { completedE2eRecord, type JobStore } from '../store/jobs.ts';
 import type { DirectConfig, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
 import type { Scenario } from './format.ts';
@@ -196,7 +196,7 @@ export class E2eController {
   onStart(): StartResult | { status: 'skipped' } {
     const { config, jobs, version, logger } = this.deps;
     if (!config.e2e.repository || !config.e2e.onStart) return { status: 'skipped' };
-    if (jobs.meta.e2e?.version === version) {
+    if (completedE2eRecord(jobs.meta.e2e)?.version === version) {
       logger.log?.('e2e: version ' + version + ' was tested already, not run again at this start');
       return { status: 'skipped' };
     }
@@ -322,7 +322,7 @@ export class E2eController {
       );
     }
     const record: E2eRecord = { version, trigger, started, finished: this.now(), error, results };
-    jobs.meta.e2e = record;
+    jobs.meta.e2e = { ...jobs.meta.e2e, ...record };
     await jobs
       .persist(this.now())
       .catch((caught) => logger.error('e2e: the ledger could not be written:', (caught as Error)?.message));
@@ -341,7 +341,7 @@ export class E2eController {
    * Gauges of the last run, per scenario: the scenario verdict when decided, whether it was inconclusive, and the cleanup verdict.
    */
   gauges(): { name: string; labels: Record<string, string>; value: number }[] {
-    const record = this.deps.jobs.meta.e2e;
+    const record = completedE2eRecord(this.deps.jobs.meta.e2e);
     if (!this.repository || !record) return [];
     return record.results.flatMap((result) => [
       ...(result.inconclusive
@@ -364,7 +364,7 @@ export class E2eController {
   state(): E2eState | null {
     const { config, jobs, version } = this.deps;
     if (!config.e2e.repository) return null;
-    const record = jobs.meta.e2e;
+    const record = completedE2eRecord(jobs.meta.e2e);
     const iso = (at: number) => new Date(at).toISOString();
     return {
       repository: config.e2e.repository,

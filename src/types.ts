@@ -389,7 +389,7 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
-/** The last end-to-end run, kept in the ledger (meta.e2e): its ForgeHands version, what started it and the result of each scenario. */
+/** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;
   trigger: 'start' | 'manual';
@@ -399,6 +399,23 @@ export interface E2eRecord {
   error: string | null;
   results: ScenarioResult[];
 }
+
+export interface E2eRunningRecord {
+  version: string;
+  repository: string;
+  trigger: 'start' | 'manual';
+  started: number;
+  firstTicket: number;
+  defaultBranch: string;
+  startTree: string; // Baseline commit SHA.
+  scenario: string | null;
+}
+
+export interface E2eInterruptedRecord extends E2eRunningRecord {
+  interrupted: number; // Epoch milliseconds.
+}
+
+export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
   full_name: string;
