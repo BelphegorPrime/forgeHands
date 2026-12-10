@@ -51,6 +51,8 @@ const COUNTERS: Record<string, string> = {
     'Tickets started again after their change was reverted for turning the default branch red (REVERT_RETRIES).',
   forgehands_review_sweep_starts_total:
     'Reviews started by the review sweep for a head that had none in the ledger (REVIEW_SWEEP_MINUTES).',
+  forgehands_orphan_sweep_actions_total:
+    'Successful orphan pull request recovery actions in the review sweep, by action (review, changes, conflict, branch_update, handover).',
   forgehands_epic_sweep_starts_total:
     'Epic reviews (epic_done) started by the epic sweep (REVIEW_SWEEP_MINUTES) because every sub-issue of an open epic was closed and no epic review had run since, once per default-branch head.',
   forgehands_conversations_deleted_total:
@@ -285,6 +287,7 @@ const LABELLED: Record<string, true> = Object.fromEntries(
     'forgehands_nudges_total',
     'forgehands_tokens_total',
     'forgehands_wait_cycles_broken_total',
+    'forgehands_orphan_sweep_actions_total',
     'forgehands_stuck_pr_blocks_total',
     'forgehands_epic_gaps_total',
     'forgehands_stalled_ticket_actions_total',
