@@ -567,6 +567,29 @@ test('recordAttempt keeps each conversation and refuses duplicate or invalid sta
   assert.deepEqual(reloaded.listAttempts(NOW), [first, retry]);
 });
 
+test('a revert attempt survives ledger reload and can be finished under the same key', async () => {
+  const file = join(dir, 'revert-attempt.json');
+  const starting = new JobStore(file);
+  const revert = attempt({
+    jobKey: repo.toLowerCase() + '!pr42:main:red:0123abcd',
+    finishedAt: null,
+    terminalReason: null,
+  });
+  starting.recordAttempt(revert);
+  await starting.persist(NOW);
+
+  const resumed = new JobStore(file);
+  await resumed.load();
+  assert.deepEqual(resumed.listAttempts(NOW), [revert]);
+  const finish = { finishedAt: NOW, terminalReason: 'finished' };
+  resumed.updateAttempt(revert.jobKey, revert.conversationId, finish);
+  await resumed.persist(NOW);
+
+  const completed = new JobStore(file);
+  await completed.load();
+  assert.deepEqual(completed.listAttempts(NOW), [{ ...revert, ...finish }]);
+});
+
 test('updateAttempt applies only valid allowed fields to the exact attempt and preserves its first terminal write and verdict', async () => {
   const file = join(dir, 'jobs.json');
   const store = new JobStore(file, { error() {} });

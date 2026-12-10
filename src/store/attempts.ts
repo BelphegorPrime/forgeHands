@@ -3,7 +3,6 @@ import type { AttemptRecord, TokenTotals } from '../types.ts';
 
 const tokenKeys = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
 const requiredStrings = [
-  'jobKey',
   'conversationId',
   'repository',
   'route',
@@ -25,6 +24,12 @@ const validString = (value: unknown): value is string =>
   value.length > 0 &&
   value.length <= ATTEMPT_ID_MAX &&
   /^[A-Za-z0-9._:/#@+ -]+$/.test(value);
+// RevertKeeper uses repository!pr<number>:<route>:<sha8>. Keep the exception local to jobKey.
+const validJobKey = (value: unknown): value is string =>
+  validString(value) ||
+  (typeof value === 'string' &&
+    validString(value.replace('!', '#')) &&
+    /^[^!]+!pr[1-9]\d*:.+:[0-9a-f]{8}$/i.test(value));
 const validNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const validInteger = (value: unknown): value is number => validNumber(value) && Number.isSafeInteger(value);
@@ -36,6 +41,7 @@ export function sanitizeAttempt(value: unknown): AttemptRecord | null {
   const input = value as Record<string, unknown>;
   if (
     input.schemaVersion !== 1 ||
+    !validJobKey(input.jobKey) ||
     !requiredStrings.every((key) => validString(input[key])) ||
     !nullableStrings.every((key) => validNullableString(input[key]))
   )
@@ -74,7 +80,7 @@ export function sanitizeAttempt(value: unknown): AttemptRecord | null {
   }
   return {
     schemaVersion: 1,
-    jobKey: input.jobKey as string,
+    jobKey: input.jobKey,
     conversationId: input.conversationId as string,
     repository: input.repository as string,
     issue: input.issue,

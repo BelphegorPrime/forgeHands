@@ -290,7 +290,20 @@ if (mode === 'serve') {
     await mark(sha, 'failure');
     assert.equal((await repo('/commits/' + sha + '/status')).state, 'failure');
     await ci('push', 'failure', sha, { ref: 'refs/heads/main' });
-    const reverted = await finish(await started(5));
+    const revertRun = await started(5);
+    const revertKey = 'fixture/e2e!pr' + redMerge.number + ':main:red:' + sha.slice(0, 8);
+    async function revertAttempt() {
+      const ledger = await readLedger();
+      const attempts = ledger.attempts.filter(({ conversationId }) => conversationId === revertRun.id);
+      assert.equal(attempts.length, 1, 'one ledger attempt for the revert conversation');
+      assert.equal(attempts[0].jobKey, revertKey);
+      assert.equal(attempts[0].workflowKind, 'main_red');
+      return attempts[0];
+    }
+    await eventually('revert start was not recorded', async () => {
+      assert.equal((await revertAttempt()).finishedAt, null);
+    });
+    const reverted = await finish(revertRun);
     const retry = await started(6);
     await finish(retry);
     const revertHead = await eventually('revert did not restore the branch and restart the ticket once', async () => {
@@ -317,6 +330,12 @@ if (mode === 'serve') {
     });
     await mark(revertHead, 'success');
     assert.equal((await repo('/commits/' + (await main()) + '/status')).state, 'success');
+    await eventually('revert completion was not recorded', async () => {
+      const attempt = await revertAttempt();
+      assert.ok(attempt.finishedAt >= attempt.startedAt);
+      assert.equal(attempt.terminalReason, 'finished');
+    });
+    console.log('PASS revert attempt telemetry persisted from start to completion');
     const final = await control('state');
     assert.equal(final.calls.length, 6);
     assert.equal(final.pending, 0);
