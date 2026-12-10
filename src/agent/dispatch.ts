@@ -1,44 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createForge, createTransport } from '../forge/index.ts';
-import { Merger } from './merge.ts';
-import type { VerdictEvidence } from './merge.ts';
-import { parseReviewEvidence } from './review-evidence.ts';
-import {
-  REVIEW_ESCALATE_LABEL,
-  REVIEW_HISTORY_LIMIT,
-  REVIEW_FINDING_LIMIT,
-  REVIEW_FINDING_KEY_LIMIT,
-  REVIEW_ESCALATION_TEXT_LIMIT,
-} from '../types.ts';
-import { pullBranch } from './bot.ts';
 import { DryLog, isDry, isWrite } from '../dry.ts';
-import { Reminder } from './remind.ts';
-import { Workspace } from './workspace.ts';
-import { LedgerSync } from './ledger-sync.ts';
-import { ReviewSweep } from './review-sweep.ts';
-import { TicketPreflight } from './preflight.ts';
-import { HandbackRouter } from './handback.ts';
-import { EpicGaps } from './epic-gaps.ts';
-import { ledgerEpics } from './epic-sweep.ts';
-import { isOperatorTicket } from './operator.ts';
-import type { OperatorEntry } from './operator.ts';
-import { RecurringFindings } from './recurring.ts';
-import { Notifier, mentionOf, pullUrl } from '../notify/index.ts';
+import type { Forge } from '../forge/index.ts';
+import { createForge, createTransport } from '../forge/index.ts';
+import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
-import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import { metrics, known, CLONE_BREAKER_STATES } from '../metrics.ts';
-import { CloneBreaker } from './clone-breaker.ts';
-import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
-import { isBotPull } from './bot.ts';
+import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
   BranchPushEvent,
   CloneBreakerState,
+  ControlAction,
+  ControlScope,
   DirectConfig,
-  Route,
-  RouteKind,
   Fetch,
   ForgeEvent,
   Job,
@@ -47,23 +25,48 @@ import type {
   NormalizedEvent,
   PushEvent,
   ReviewRoundRecord,
+  Route,
+  RouteKind,
 } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
-import type { Forge } from '../forge/index.ts';
-import type { Issue } from '../types/forge.ts';
-import { Nudger } from './nudge.ts';
-import { ROUND_KINDS, ACTIVE_STATUSES, TERMINAL, isUnstartedDependencyWait } from './run-states.ts';
-import { WaitKeeper } from './wait-keeper.ts';
-import { RevertKeeper } from './revert-keeper.ts';
+import {
+  REVIEW_ESCALATE_LABEL,
+  REVIEW_ESCALATION_TEXT_LIMIT,
+  REVIEW_FINDING_KEY_LIMIT,
+  REVIEW_FINDING_LIMIT,
+  REVIEW_HISTORY_LIMIT,
+} from '../types.ts';
+import { isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
-import { SecurityReview } from './security-review.ts';
+import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
+import { CloneBreaker } from './clone-breaker.ts';
+import { applyControl } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { TicketCleanup } from './ticket-cleanup.ts';
+import { EpicGaps } from './epic-gaps.ts';
+import { ledgerEpics } from './epic-sweep.ts';
+import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
-import { RunWatcher } from './run-watcher.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
+import { LedgerSync } from './ledger-sync.ts';
+import type { VerdictEvidence } from './merge.ts';
+import { Merger } from './merge.ts';
+import { Nudger } from './nudge.ts';
+import type { OperatorEntry } from './operator.ts';
+import { isOperatorTicket } from './operator.ts';
+import { TicketPreflight } from './preflight.ts';
+import { RecurringFindings } from './recurring.ts';
+import { Reminder } from './remind.ts';
+import { RevertKeeper } from './revert-keeper.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
+import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
+import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
+import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
+import { SecurityReview } from './security-review.ts';
+import { TicketCleanup } from './ticket-cleanup.ts';
+import { WaitKeeper } from './wait-keeper.ts';
+import { Workspace } from './workspace.ts';
+
 export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
@@ -85,6 +88,7 @@ export class Dispatcher {
   logger: Logger;
   now: () => number;
   current: Promise<void> | null = null;
+  private exclusiveTail: Promise<void> = Promise.resolve();
   timer: NodeJS.Timeout | undefined;
   merger: Merger;
   forge: Forge;
@@ -2181,15 +2185,27 @@ export class Dispatcher {
     return response;
   }
 
-  // Ticks never overlap: a caller waits for the running one and then runs a fresh pass.
+  // Each tick caller gets a fresh pass after earlier gated work settles.
   async tick(): Promise<void> {
-    while (this.current) await this.current.catch(() => {});
-    this.current = this.pass();
-    try {
-      await this.current;
-    } finally {
-      this.current = null;
-    }
+    return this.exclusive(async () => {
+      this.current = this.pass();
+      try {
+        await this.current;
+      } finally {
+        this.current = null;
+      }
+    });
+  }
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.exclusiveTail.then(fn, fn);
+    this.exclusiveTail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
+    return this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
   }
 
   async pass(): Promise<void> {
@@ -2419,7 +2435,7 @@ export class Dispatcher {
     return this.scheduler.earliestStart(...args);
   }
   startJob(...args: Parameters<Scheduler['startJob']>): ReturnType<Scheduler['startJob']> {
-    return this.scheduler.startJob(...args);
+    return this.exclusive(() => this.scheduler.startJob(...args));
   }
   clearQuotaHolds(...args: Parameters<Scheduler['clearQuotaHolds']>): ReturnType<Scheduler['clearQuotaHolds']> {
     return this.scheduler.clearQuotaHolds(...args);
