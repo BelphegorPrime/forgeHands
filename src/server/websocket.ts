@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
-import type { IncomingMessage, Server } from "node:http";
-import type { Duplex } from "node:stream";
+import { createHash } from 'node:crypto';
+import type { IncomingMessage, Server } from 'node:http';
+import type { Duplex } from 'node:stream';
 
-const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 function frame(opcode: number, payload: Buffer): Buffer {
   const header = payload.length < 126 ? 2 : payload.length <= 0xffff ? 4 : 10;
@@ -25,9 +25,7 @@ function originMatches(req: IncomingMessage): boolean {
   if (!origin) return true;
   if (!req.headers.host) return false;
   try {
-    return (
-      new URL(origin).host.toLowerCase() === req.headers.host.toLowerCase()
-    );
+    return new URL(origin).host.toLowerCase() === req.headers.host.toLowerCase();
   } catch {
     return false;
   }
@@ -46,27 +44,26 @@ export function attachWebSocket(
     for (const client of clients) if (!client.destroyed) client.write(message);
   }, 3000);
   heartbeat.unref();
-  server.once("close", () => clearInterval(heartbeat));
+  server.once('close', () => clearInterval(heartbeat));
 
-  server.on("upgrade", (req, socket, head) => {
-    if (req.url?.split("?")[0] !== path) {
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.split('?')[0] !== path) {
       socket.destroy();
       return;
     }
-    const key = req.headers["sec-websocket-key"];
-    const validKey =
-      typeof key === "string" && Buffer.from(key, "base64").length === 16;
+    const key = req.headers['sec-websocket-key'];
+    const validKey = typeof key === 'string' && Buffer.from(key, 'base64').length === 16;
     if (
-      req.method !== "GET" ||
-      req.headers.upgrade?.toLowerCase() !== "websocket" ||
+      req.method !== 'GET' ||
+      req.headers.upgrade?.toLowerCase() !== 'websocket' ||
       !validKey ||
-      req.headers["sec-websocket-version"] !== "13"
+      req.headers['sec-websocket-version'] !== '13'
     ) {
-      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
       return;
     }
     if (!originMatches(req)) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
     if (!authorize(req)) {
@@ -76,18 +73,18 @@ export function attachWebSocket(
       return;
     }
 
-    const accept = createHash("sha1")
+    const accept = createHash('sha1')
       .update(key + GUID)
-      .digest("base64");
+      .digest('base64');
     socket.write(
-      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' +
         accept +
-        "\r\n\r\n",
+        '\r\n\r\n',
     );
     clients.add(socket);
     const remove = () => clients.delete(socket);
-    socket.once("close", remove);
-    socket.once("error", remove);
+    socket.once('close', remove);
+    socket.once('error', remove);
     socket.write(frame(1, Buffer.from(snapshot())));
 
     let pending = Buffer.alloc(0);
@@ -118,11 +115,8 @@ export function attachWebSocket(
         }
         if (pending.length < offset + 4 + length) return;
         const mask = pending.subarray(offset, offset + 4);
-        const payload = Buffer.from(
-          pending.subarray(offset + 4, offset + 4 + length),
-        );
-        for (let index = 0; index < payload.length; index += 1)
-          payload[index] ^= mask[index % 4];
+        const payload = Buffer.from(pending.subarray(offset + 4, offset + 4 + length));
+        for (let index = 0; index < payload.length; index += 1) payload[index] ^= mask[index % 4];
         pending = pending.subarray(offset + 4 + length);
         if (opcode === 8) {
           socket.end(frame(8, payload));
@@ -131,9 +125,7 @@ export function attachWebSocket(
         if (opcode === 9) socket.write(frame(10, payload));
       }
     };
-    socket.on("data", (chunk) =>
-      consume(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)),
-    );
+    socket.on('data', (chunk) => consume(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
     if (head.length) consume(head);
   });
 }

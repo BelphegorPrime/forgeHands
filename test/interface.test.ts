@@ -29,7 +29,9 @@ const example = readFileSync('.env.example', 'utf8');
 const REMOVED = new Set(['TIER_WEEKLY_BUDGETS']);
 
 test('every environment variable ForgeHands reads is documented in the README and in .env.example', () => {
-  const read = [...new Set([...code.matchAll(/\benv\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]))].filter((name) => !REMOVED.has(name));
+  const read = [...new Set([...code.matchAll(/\benv\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]))].filter(
+    (name) => !REMOVED.has(name),
+  );
   assert.ok(read.length > 50, 'the variables are found at all');
   const inReadme = read.filter((name) => !readme.includes('`' + name + '`'));
   assert.deepEqual(inReadme, [], 'not documented in a README table');
@@ -39,36 +41,94 @@ test('every environment variable ForgeHands reads is documented in the README an
 
 // The metric names are part of the interface: dashboards and alerts are built on them.
 const METRICS = [
-  'forgehands_blocks_total', 'forgehands_branch_conflicts_total', 'forgehands_branch_updates_total', 'forgehands_clone_breaker_state',
-  'forgehands_clone_breaker_transitions_total', 'forgehands_comment_ignored_total',
-  'forgehands_comment_restarts_total', 'forgehands_conversations_deleted_total', 'forgehands_deleted_tickets_total', 'forgehands_dry_run_writes_total',
-  'forgehands_epic_gaps_total', 'forgehands_epic_sweep_starts_total', 'forgehands_error_retries_total', 'forgehands_escalated_rounds_total',
-  'forgehands_failure_escalations_total', 'forgehands_forgejo_api_errors_total', 'forgehands_handbacks_total', 'forgehands_idle_jobs', 'forgehands_infra_failures_total', 'forgehands_jobs',
-  'forgehands_jobs_waiting', 'forgehands_ledger_sync_closed_total', 'forgehands_merge_decisions_total', 'forgehands_merge_refusals_total',
-  'forgehands_merges_reverted_ratio', 'forgehands_merges_reverted_total', 'forgehands_merges_total', 'forgehands_notifications_total', 'forgehands_nudges_total',
-  'forgehands_openhands_api_errors_total', 'forgehands_plan_answer_restarts_total', 'forgehands_preflight_total', 'forgehands_provider_fallbacks_total', 'forgehands_queued_jobs',
-  'forgehands_reminders_total', 'forgehands_resumes_total', 'forgehands_revert_retries_total', 'forgehands_reverts_needing_human_total',
-  'forgehands_review_sweep_starts_total', 'forgehands_run_duration_seconds', 'forgehands_rounds_without_commit_total', 'forgehands_runs_finished_total', 'forgehands_runs_started_total',
-  'forgehands_stalled_ticket_actions_total', 'forgehands_stalled_tickets', 'forgehands_stuck_pr_blocks_total', 'forgehands_stuck_pull_requests',
-  'forgehands_tier_cooldown_active', 'forgehands_tier_runs_total', 'forgehands_tokens_total', 'forgehands_wait_cycles_broken_total',
-  'forgehands_webhook_deliveries_total', 'forgehands_workspace_cleaned_total', 'forgehands_workspace_disk_free_bytes', 'forgehands_workspace_disk_used_percent'
+  'forgehands_blocks_total',
+  'forgehands_branch_conflicts_total',
+  'forgehands_branch_updates_total',
+  'forgehands_clone_breaker_state',
+  'forgehands_clone_breaker_transitions_total',
+  'forgehands_comment_ignored_total',
+  'forgehands_comment_restarts_total',
+  'forgehands_conversations_deleted_total',
+  'forgehands_deleted_tickets_total',
+  'forgehands_dry_run_writes_total',
+  'forgehands_epic_gaps_total',
+  'forgehands_epic_sweep_starts_total',
+  'forgehands_error_retries_total',
+  'forgehands_escalated_rounds_total',
+  'forgehands_failure_escalations_total',
+  'forgehands_forgejo_api_errors_total',
+  'forgehands_handbacks_total',
+  'forgehands_idle_jobs',
+  'forgehands_infra_failures_total',
+  'forgehands_inherited_dependencies_total',
+  'forgehands_jobs',
+  'forgehands_jobs_waiting',
+  'forgehands_ledger_sync_closed_total',
+  'forgehands_merge_decisions_total',
+  'forgehands_merge_refusals_total',
+  'forgehands_merges_reverted_ratio',
+  'forgehands_merges_reverted_total',
+  'forgehands_merges_total',
+  'forgehands_notifications_total',
+  'forgehands_nudges_total',
+  'forgehands_openhands_api_errors_total',
+  'forgehands_plan_answer_restarts_total',
+  'forgehands_planner_outcomes_total',
+  'forgehands_preflight_total',
+  'forgehands_provider_fallbacks_total',
+  'forgehands_queued_jobs',
+  'forgehands_reminders_total',
+  'forgehands_resumes_total',
+  'forgehands_revert_retries_total',
+  'forgehands_reverts_needing_human_total',
+  'forgehands_review_sweep_starts_total',
+  'forgehands_run_duration_seconds',
+  'forgehands_rounds_without_commit_total',
+  'forgehands_runs_finished_total',
+  'forgehands_runs_started_total',
+  'forgehands_stalled_ticket_actions_total',
+  'forgehands_stalled_tickets',
+  'forgehands_stuck_pr_blocks_total',
+  'forgehands_stuck_pull_requests',
+  'forgehands_tier_cooldown_active',
+  'forgehands_tier_runs_total',
+  'forgehands_tokens_total',
+  'forgehands_wait_cycles_broken_total',
+  'forgehands_webhook_deliveries_total',
+  'forgehands_workspace_cleaned_total',
+  'forgehands_workspace_disk_free_bytes',
+  'forgehands_workspace_disk_used_percent',
 ];
 
 test('the metric names are the ones the versioning promise lists: a new one is added here, a removed or renamed one is a breaking change', () => {
-  const found = [...new Set([...code.matchAll(/\bforgehands_[a-z_]+\b/g)].map((match) => match[0]))].filter((name) => name !== 'forgehands_status').sort();
+  const found = [...new Set([...code.matchAll(/\bforgehands_[a-z_]+\b/g)].map((match) => match[0]))]
+    .filter((name) => name !== 'forgehands_status')
+    .sort();
   assert.deepEqual(found, [...METRICS].sort());
 });
 
 test('the webhook paths and the ledger file version are the ones the versioning promise lists', () => {
   const call = async () => null;
-  assert.deepEqual(['forgejo', 'gitea', 'gitlab'].map((forge) => createForge({ forge }, call).webhookPath), ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab']);
+  assert.deepEqual(
+    ['forgejo', 'gitea', 'gitlab'].map((forge) => createForge({ forge }, call).webhookPath),
+    ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab'],
+  );
   // A new version needs a step in MIGRATIONS (src/store/jobs.ts) and an upgrade note; this line is changed with them.
   assert.equal(LEDGER_VERSION, 3);
 });
 
 // The clone breaker is exercised through the real status handler and a fixed clock: only state and timing may leave the ledger.
 const BREAKER_NOW = Date.UTC(2026, 5, 30, 12);
-const breakerRecord = (fields) => ({ state: 'closed', incident: 0, opened_at: null, retry_at: null, trial: null, notified: false, failures: [], ...fields });
+const breakerRecord = (fields) => ({
+  state: 'closed',
+  incident: 0,
+  opened_at: null,
+  retry_at: null,
+  trial: null,
+  notified: false,
+  failures: [],
+  ...fields,
+});
 
 async function serveBreaker(record) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-breaker-'));
@@ -79,11 +139,17 @@ async function serveBreaker(record) {
     ALLOWED_REPOS: 'owner/hello',
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
     DATA_FILE: join(dir, 'deliveries.json'),
-    STATUS_PUBLIC: '1'
+    STATUS_PUBLIC: '1',
   });
   const jobs = new JobStore(join(dir, 'jobs.json'));
   jobs.meta.clone_breaker = record;
-  const dispatcher = new Dispatcher(config, jobs, async () => ({ ok: true, status: 200, json: async () => ({}) }), { error() {} }, () => BREAKER_NOW);
+  const dispatcher = new Dispatcher(
+    config,
+    jobs,
+    async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    { error() {} },
+    () => BREAKER_NOW,
+  );
   const server = createApp(config, new DeliveryStore(config.dataFile), undefined, { error() {} }, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
@@ -91,7 +157,7 @@ async function serveBreaker(record) {
     async close() {
       await new Promise((resolve) => server.close(resolve));
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
-    }
+    },
   };
 }
 
@@ -105,17 +171,25 @@ async function breakerViews(base) {
 test('a held clone breaker is published as state and timing, and the status views show no evidence', async () => {
   const openedAt = BREAKER_NOW - 2 * 60_000;
   const retryAt = BREAKER_NOW + 8 * 60_000;
-  const server = await serveBreaker(breakerRecord({
-    state: 'open', incident: 1, opened_at: openedAt, retry_at: retryAt, notified: true,
-    failures: [{ class: 'auth_failed', repository: 'owner/hello', at: openedAt, conversation: 'conversation-secret-held' }]
-  }));
+  const server = await serveBreaker(
+    breakerRecord({
+      state: 'open',
+      incident: 1,
+      opened_at: openedAt,
+      retry_at: retryAt,
+      notified: true,
+      failures: [
+        { class: 'auth_failed', repository: 'owner/hello', at: openedAt, conversation: 'conversation-secret-held' },
+      ],
+    }),
+  );
   try {
     const { json, body, html, metrics } = await breakerViews(server.base);
     assert.deepEqual(body.clone_breaker, {
       state: 'open',
       since: new Date(openedAt).toISOString(),
       retry_at: new Date(retryAt).toISOString(),
-      trial_until: null
+      trial_until: null,
     });
     assert.match(html, /Clone breaker/);
     assert.match(html, /Held since/);
@@ -132,11 +206,29 @@ test('a held clone breaker is published as state and timing, and the status view
 
 test('a half-open trial is published with its deadline, and nothing about its owner or conversation', async () => {
   const deadline = BREAKER_NOW + 5 * 60_000;
-  const server = await serveBreaker(breakerRecord({
-    state: 'half_open', incident: 1, opened_at: BREAKER_NOW - 20 * 60_000, retry_at: BREAKER_NOW - 5 * 60_000, notified: true,
-    trial: { owner: 'owner/hello#7', conversation: 'conversation-secret-trial', started: BREAKER_NOW - 60_000, deadline },
-    failures: [{ class: 'clone_failed', repository: 'owner/hello', at: BREAKER_NOW - 20 * 60_000, conversation: 'conversation-secret-held' }]
-  }));
+  const server = await serveBreaker(
+    breakerRecord({
+      state: 'half_open',
+      incident: 1,
+      opened_at: BREAKER_NOW - 20 * 60_000,
+      retry_at: BREAKER_NOW - 5 * 60_000,
+      notified: true,
+      trial: {
+        owner: 'owner/hello#7',
+        conversation: 'conversation-secret-trial',
+        started: BREAKER_NOW - 60_000,
+        deadline,
+      },
+      failures: [
+        {
+          class: 'clone_failed',
+          repository: 'owner/hello',
+          at: BREAKER_NOW - 20 * 60_000,
+          conversation: 'conversation-secret-held',
+        },
+      ],
+    }),
+  );
   try {
     const { json, body, html, metrics } = await breakerViews(server.base);
     assert.equal(body.clone_breaker.state, 'half_open');
@@ -155,10 +247,20 @@ test('a half-open trial is published with its deadline, and nothing about its ow
 });
 
 test('a recovered clone breaker publishes closed with no timing left, and the views say how it recovers', async () => {
-  const server = await serveBreaker(breakerRecord({
-    state: 'closed', incident: 1,
-    failures: [{ class: 'clone_failed', repository: 'owner/hello', at: BREAKER_NOW - 60_000, conversation: 'conversation-secret-recovered' }]
-  }));
+  const server = await serveBreaker(
+    breakerRecord({
+      state: 'closed',
+      incident: 1,
+      failures: [
+        {
+          class: 'clone_failed',
+          repository: 'owner/hello',
+          at: BREAKER_NOW - 60_000,
+          conversation: 'conversation-secret-recovered',
+        },
+      ],
+    }),
+  );
   try {
     const { json, body, html, metrics } = await breakerViews(server.base);
     assert.deepEqual(body.clone_breaker, { state: 'closed', since: null, retry_at: null, trial_until: null });

@@ -2,14 +2,40 @@
 // (the runs it started for an issue, and the dispatcher's queue for them). Nothing else: the runner and the predicates take these two, so a
 // test passes a fake.
 import type { Forge } from '../types/forge.ts';
-import type { JobStatus } from '../types.ts';
+import type { JobStatus, ProviderWait } from '../types.ts';
 
 /** The forge operations the suite uses. Every one is part of the Forge interface; the fixtures are required here. */
-export type E2eForge = Pick<Forge, 'getIssue' | 'closeIssue' | 'dependencies' | 'listComments' | 'addComment' | 'getPull' | 'listPulls' | 'closePull' | 'branchTip'
-  | 'commitStatus' | 'compare' | 'createIssue' | 'findOrCreateLabel' | 'addLabels' | 'listBranches' | 'deleteBranch' | 'readFile' | 'writeFile'
-  | 'deleteFile' | 'getRepository'> & { createIssue: NonNullable<Forge['createIssue']>; listBranches: NonNullable<Forge['listBranches']>;
-  deleteBranch: NonNullable<Forge['deleteBranch']>; readFile: NonNullable<Forge['readFile']>; writeFile: NonNullable<Forge['writeFile']>;
-  deleteFile: NonNullable<Forge['deleteFile']>; getRepository: NonNullable<Forge['getRepository']> };
+export type E2eForge = Pick<
+  Forge,
+  | 'getIssue'
+  | 'closeIssue'
+  | 'dependencies'
+  | 'listComments'
+  | 'addComment'
+  | 'getPull'
+  | 'listPulls'
+  | 'closePull'
+  | 'branchTip'
+  | 'commitStatus'
+  | 'compare'
+  | 'createIssue'
+  | 'findOrCreateLabel'
+  | 'addLabels'
+  | 'listBranches'
+  | 'deleteBranch'
+  | 'readFile'
+  | 'writeFile'
+  | 'deleteFile'
+  | 'getRepository'
+> & {
+  createIssue: NonNullable<Forge['createIssue']>;
+  listBranches: NonNullable<Forge['listBranches']>;
+  deleteBranch: NonNullable<Forge['deleteBranch']>;
+  readFile: NonNullable<Forge['readFile']>;
+  writeFile: NonNullable<Forge['writeFile']>;
+  deleteFile: NonNullable<Forge['deleteFile']>;
+  getRepository: NonNullable<Forge['getRepository']>;
+};
 
 /** One run of an issue in the ledger: the route it ran under, its state and times (ms since the epoch). */
 export interface TicketRun {
@@ -18,6 +44,12 @@ export interface TicketRun {
   created: number;
   started?: number;
   finished?: number;
+  fell_back?: string;
+  retry_at?: number;
+  /** Explicit provider evidence, not a generic retry or quota fallback. */
+  provider_degraded?: boolean;
+  /** Positive-length provider intervals; the runner owns clipping and deduplication. */
+  provider_waits?: ProviderWait[];
   /** For a queued or waiting run: how many runs go first (running ones, and queued ones created before it). */
   ahead: number;
   /** What started the run, read from its job: `first` (the worker's first run), `revert restart` (the event carries the revert_retry marker),
@@ -45,7 +77,15 @@ export interface LedgerPort {
 
 /** The forge as the suite needs it, or null when the forge lacks a fixture (GitLab): the suite then cannot run there. */
 export function e2eForgeOf(forge: Forge): E2eForge | null {
-  const required = ['createIssue', 'listBranches', 'deleteBranch', 'readFile', 'writeFile', 'deleteFile', 'getRepository'] as const;
+  const required = [
+    'createIssue',
+    'listBranches',
+    'deleteBranch',
+    'readFile',
+    'writeFile',
+    'deleteFile',
+    'getRepository',
+  ] as const;
   if (required.some((name) => typeof forge[name] !== 'function')) return null;
   return forge as E2eForge;
 }

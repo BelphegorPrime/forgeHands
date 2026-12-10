@@ -19,10 +19,18 @@ export function createTransport(config: ForgeConfig, send: Fetch, dry: DryLog = 
 
 // A forge over a transport. The owner (Dispatcher, Merger, Reminder) passes its own, so a test can replace the wire and keep the paths.
 export function createForge(config: Pick<Config, 'forge'>, call: Transport): Forge {
-  return config.forge === 'gitlab' ? new GitlabForge(call) : config.forge === 'gitea' ? new GiteaForge(call) : new ForgejoForge(call);
+  return config.forge === 'gitlab'
+    ? new GitlabForge(call)
+    : config.forge === 'gitea'
+      ? new GiteaForge(call)
+      : new ForgejoForge(call);
 }
 
 // The paths an agent calls itself, for the prompts: they need no connection, only the kind of forge.
 export function agentApi(config: Pick<Config, 'forge'>, repository: string): AgentApi {
-  return config.forge === 'gitlab' ? gitlabAgentApi(repository) : config.forge === 'gitea' ? giteaAgentApi(repository) : forgejoAgentApi(repository);
+  return config.forge === 'gitlab'
+    ? gitlabAgentApi(repository)
+    : config.forge === 'gitea'
+      ? giteaAgentApi(repository)
+      : forgejoAgentApi(repository);
 }

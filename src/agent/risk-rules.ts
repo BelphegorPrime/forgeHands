@@ -22,7 +22,7 @@ export type RiskRule = {
   min_changed_files?: number;
   gates?: RiskRuleGates;
 };
-export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[] };
+export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[]; trustedCheckPublishers?: string[] };
 export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
 export type RiskDiff =
   | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }
@@ -46,12 +46,17 @@ function sortedUnique(names: Iterable<string>): string[] {
 // A rule that would match everything (no selector) or nothing (an empty selector group) is a policy mistake; refusing it keeps a typo from silently dropping a gate.
 export function validateRiskRule(rule: RiskRule): void {
   if (typeof rule.id !== 'string' || !rule.id) throw new Error('risk rule needs an id');
-  if (!SEVERITIES.includes(rule.severity)) throw new Error(`risk rule ${rule.id}: severity must be low, elevated or high`);
+  if (!SEVERITIES.includes(rule.severity))
+    throw new Error(`risk rule ${rule.id}: severity must be low, elevated or high`);
   const { paths, kinds, min_changed_files: min } = rule;
-  if (paths === undefined && kinds === undefined && min === undefined) throw new Error(`risk rule ${rule.id}: needs at least one selector`);
-  if (paths !== undefined && (!Array.isArray(paths) || !paths.length || !paths.every((p) => p instanceof RegExp))) throw new Error(`risk rule ${rule.id}: paths must be a non-empty list of compiled globs`);
-  if (kinds !== undefined && (!Array.isArray(kinds) || !kinds.length || !kinds.every((k) => KINDS.includes(k)))) throw new Error(`risk rule ${rule.id}: kinds must be a non-empty list of added, modified, deleted or renamed`);
-  if (min !== undefined && (!Number.isInteger(min) || min < 1)) throw new Error(`risk rule ${rule.id}: min_changed_files must be a positive integer`);
+  if (paths === undefined && kinds === undefined && min === undefined)
+    throw new Error(`risk rule ${rule.id}: needs at least one selector`);
+  if (paths !== undefined && (!Array.isArray(paths) || !paths.length || !paths.every((p) => p instanceof RegExp)))
+    throw new Error(`risk rule ${rule.id}: paths must be a non-empty list of compiled globs`);
+  if (kinds !== undefined && (!Array.isArray(kinds) || !kinds.length || !kinds.every((k) => KINDS.includes(k))))
+    throw new Error(`risk rule ${rule.id}: kinds must be a non-empty list of added, modified, deleted or renamed`);
+  if (min !== undefined && (!Number.isInteger(min) || min < 1))
+    throw new Error(`risk rule ${rule.id}: min_changed_files must be a positive integer`);
 }
 
 // Compiles the glob strings of a rule written in configuration into the form assessRisk takes.
@@ -66,7 +71,11 @@ function ruleMatches(rule: RiskRule, changes: RiskChange[]): boolean {
   const { kinds, min_changed_files: min } = rule;
   // A global or sticky RegExp keeps a lastIndex between test() calls, which would make the result depend on call order.
   const paths = rule.paths?.map((p) => new RegExp(p.source, p.flags.replace(/[gy]/g, '')));
-  if (paths && !changes.some((c) => paths.some((p) => p.test(c.path) || (c.previousPath !== undefined && p.test(c.previousPath))))) return false;
+  if (
+    paths &&
+    !changes.some((c) => paths.some((p) => p.test(c.path) || (c.previousPath !== undefined && p.test(c.previousPath))))
+  )
+    return false;
   if (kinds && !changes.some((c) => kinds.includes(c.kind))) return false;
   if (min !== undefined && changes.length < min) return false;
   return true;
@@ -77,7 +86,13 @@ function ruleMatches(rule: RiskRule, changes: RiskChange[]): boolean {
 export function assessRisk(policy: RiskPolicy, diff: RiskDiff): RiskAssessment {
   for (const rule of policy.rules) validateRiskRule(rule);
   if (diff.status !== 'complete') {
-    return { policyRevision: policy.revision, diff: null, severity: 'unknown', matchedRuleIds: [], gates: { requiredChecks: [], migrationProofChecks: [], securityReview: false, human: true } };
+    return {
+      policyRevision: policy.revision,
+      diff: null,
+      severity: 'unknown',
+      matchedRuleIds: [],
+      gates: { requiredChecks: [], migrationProofChecks: [], securityReview: false, human: true },
+    };
   }
   const matched = policy.rules.filter((rule) => ruleMatches(rule, diff.changes));
   let severity: RiskSeverity = 'low';

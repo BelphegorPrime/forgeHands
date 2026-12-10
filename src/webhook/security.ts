@@ -17,5 +17,8 @@ export function deliveryId(headers: IncomingHttpHeaders, raw: Buffer, event: unk
   if (typeof candidate === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(candidate)) {
     return candidate;
   }
-  return createHash('sha256').update(event + ':').update(raw).digest('hex');
+  return createHash('sha256')
+    .update(event + ':')
+    .update(raw)
+    .digest('hex');
 }

@@ -1,8 +1,39 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { CLONE_FAILURE_CLASSES, REVIEW_HISTORY_LIMIT, REVIEW_FINDING_LIMIT, REVIEW_FINDING_KEY_LIMIT, REVIEW_ESCALATION_TEXT_LIMIT } from '../types.ts';
-import type { AttemptRecord, CloneBreakerRecord, ControlAction, ControlRecord, CloneBreakerState, E2eRecord, EpicGapRecord, EpicSweepRecord, FiledFinding, FindingRecord, Hold, InfraRetryRecord, Job, JobStatus, Json, Logger, MergeRecord, NewJob, OperatorRecord, ReviewRoundRecord, RerunRecord, RevertRecord, StalledRecord, StuckRecord } from '../types.ts';
+import {
+  CLONE_FAILURE_CLASSES,
+  REVIEW_HISTORY_LIMIT,
+  REVIEW_FINDING_LIMIT,
+  REVIEW_FINDING_KEY_LIMIT,
+  REVIEW_ESCALATION_TEXT_LIMIT,
+} from '../types.ts';
+import type {
+  AttemptRecord,
+  CloneBreakerRecord,
+  ControlAction,
+  ControlRecord,
+  CloneBreakerState,
+  E2eRecord,
+  EpicGapRecord,
+  EpicSweepRecord,
+  FiledFinding,
+  FindingRecord,
+  Hold,
+  InfraRetryRecord,
+  Job,
+  JobStatus,
+  Json,
+  Logger,
+  MergeRecord,
+  NewJob,
+  OperatorRecord,
+  ReviewRoundRecord,
+  RerunRecord,
+  RevertRecord,
+  StalledRecord,
+  StuckRecord,
+} from '../types.ts';
 import { sanitizeAttempt } from './attempts.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -10,25 +41,71 @@ const ATTEMPTS_MAX = 10_000;
 // `waiting`: the issue depends on issues that are still open; it starts when the last one closes.
 export const ACTIVE = new Set<JobStatus>(['waiting', 'queued', 'running']);
 
-interface SeenLabels { labels: string[]; seen: number }
-type AttemptPatch = Partial<Pick<AttemptRecord, 'finishedAt' | 'terminalReason' | 'infrastructureKind' | 'requestedModel' | 'actualModel' | 'actualProvider' | 'tokens' | 'costAmount' | 'costCurrency' | 'reviewVerdict'>>;
+interface SeenLabels {
+  labels: string[];
+  seen: number;
+}
+export interface RiskRecord {
+  repository: string;
+  pullRequest: number;
+  head: string;
+  mergeBase: string | null;
+  assessedAt: number;
+  policyRevision: string;
+  mode: 'advisory' | 'enforced';
+  severity: 'low' | 'elevated' | 'high' | 'unknown';
+  matchedRuleIds: string[];
+  gates: { requiredChecks: string[]; migrationProofChecks: string[]; securityReview: boolean; human: boolean };
+  missingEvidence: string[];
+}
+type AttemptPatch = Partial<
+  Pick<
+    AttemptRecord,
+    | 'finishedAt'
+    | 'terminalReason'
+    | 'infrastructureKind'
+    | 'requestedModel'
+    | 'actualModel'
+    | 'actualProvider'
+    | 'tokens'
+    | 'costAmount'
+    | 'costCurrency'
+    | 'reviewVerdict'
+  >
+>;
+
+function exhaustionSplitKey(repository: string, number: number): string | undefined {
+  if (/\s/.test(repository) || repository.includes('#')) return undefined;
+  const parts = repository.split('/');
+  if (parts.length !== 2) return undefined;
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return undefined;
+  if (!Number.isSafeInteger(number) || number < 1) return undefined;
+  return `${repository.toLowerCase()}#${number}`;
+}
 
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 export class JobStore {
   file: string;
   jobs = new Map<string, Job>();
   labels = new Map<string, SeenLabels>(); // repo#issue -> { labels, seen }: the labels seen on the last event of an issue
+  exhaustionSplits = new Map<string, true>();
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
-  meta: { digest_sent?: string; e2e?: E2eRecord; clone_breaker?: CloneBreakerRecord; control?: Record<string, ControlRecord> } = {};
+  meta: {
+    digest_sent?: string;
+    e2e?: E2eRecord;
+    clone_breaker?: CloneBreakerRecord;
+    control?: Record<string, ControlRecord>;
+  } = {};
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
   dedupe = new Map<string, number>();
   /** Two-key merges on hold (TWO_KEYS_HOLD_MINUTES), per pull request ("repo#pr<n>"). Held until merged, cleared or the pull request changes; never pruned by age. */
   holds = new Map<string, Hold>();
   reviewRounds = new Map<string, ReviewRoundRecord>();
-  reviewKey(repository: string, number: number): string { return repository.toLowerCase() + '#pr' + number; }
-  /** Latest head handled by the orphan PR sweep per pull request ("repo#pr<n>" -> lowercase head SHA). Kept, never pruned by age. */
+  reviewKey(repository: string, number: number): string {
+    return repository.toLowerCase() + '#pr' + number;
+  }
   orphanHeads = new Map<string, string>();
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
@@ -78,6 +155,11 @@ export class JobStore {
     return true;
   }
 
+  hasExhaustionSplit(repository: string, number: number): boolean {
+    const key = exhaustionSplitKey(repository, number);
+    return key === undefined ? false : this.exhaustionSplits.has(key);
+  }
+
   clearPrioritySetter(issueKey: string, label: string): boolean {
     issueKey = issueKey.toLowerCase();
     label = label.toLowerCase();
@@ -98,7 +180,8 @@ export class JobStore {
     }
     const content = migrate(JSON.parse(text), this.file);
     if (!Array.isArray(content?.jobs)) throw Error('Invalid job store');
-    const drop = (collection: string, key: string) => this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
+    const drop = (collection: string, key: string) =>
+      this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
     content.jobs.forEach((job: Json, index: number) => {
       if (job && typeof job.id === 'string' && job.id) this.jobs.set(job.id, job as Job);
       else drop('jobs', String(index));
@@ -111,7 +194,11 @@ export class JobStore {
       for (const [issue, setters] of Object.entries(legacy as Record<string, unknown>)) {
         if (!isObject(setters) || Array.isArray(setters)) continue;
         for (const [label, by] of Object.entries(setters as Record<string, unknown>)) {
-          if (by === '@control' && !Object.hasOwn(this.prioritySetters.get(issue.toLowerCase()) ?? {}, label.toLowerCase())) this.setPrioritySetter(issue, label, by);
+          if (
+            by === '@control' &&
+            !Object.hasOwn(this.prioritySetters.get(issue.toLowerCase()) ?? {}, label.toLowerCase())
+          )
+            this.setPrioritySetter(issue, label, by);
         }
       }
     }
@@ -125,7 +212,8 @@ export class JobStore {
   }
   setLabels(issueKey: string, labels: string[], now = Date.now()): boolean {
     const previous = this.getLabels(issueKey);
-    const changed = !previous || previous.length !== labels.length || previous.some((name: string, i: number) => name !== labels[i]);
+    const changed =
+      !previous || previous.length !== labels.length || previous.some((name: string, i: number) => name !== labels[i]);
     this.labels.set(issueKey, { labels, seen: now });
     return changed;
   }
@@ -140,7 +228,10 @@ export class JobStore {
   }
   // A fact about a ticket (merged, blocked, split) is kept on its newest job; the summary on the status page reads it from there.
   // `ticket` is the ledger key without the label: "repo#issue", or "repo!pr<n>" for a dependency bot's pull request.
-  noteTicket(ticket: string, patch: Partial<Pick<Job, 'merged_at' | 'merged_by' | 'blocked_at' | 'split_at' | 'closed_seen_at'>>): boolean {
+  noteTicket(
+    ticket: string,
+    patch: Partial<Pick<Job, 'merged_at' | 'merged_by' | 'blocked_at' | 'split_at' | 'closed_seen_at'>>,
+  ): boolean {
     const prefix = ticket + ':';
     const jobsOfTicket = this.list().filter((job) => job.key.startsWith(prefix));
     const newest = jobsOfTicket.at(-1);
@@ -154,7 +245,13 @@ export class JobStore {
   // their state, so work that is still going on is never hidden. Returns whether something changed.
   markClosed(ticket: string): boolean {
     let changed = false;
-    for (const job of this.list().filter((entry) => entry.key.startsWith(ticket + ':') && entry.status !== 'running' && entry.status !== 'queued' && !entry.archived_view)) {
+    for (const job of this.list().filter(
+      (entry) =>
+        entry.key.startsWith(ticket + ':') &&
+        entry.status !== 'running' &&
+        entry.status !== 'queued' &&
+        !entry.archived_view,
+    )) {
       job.archived_view = true;
       changed = true;
     }
@@ -181,14 +278,22 @@ export class JobStore {
     this.goneChecks.delete(name);
     let dropped = 0;
     for (const job of this.jobs.values()) {
-      if (job.key.toLowerCase().split(':')[0] !== name || (job.status !== 'waiting' && job.status !== 'queued')) continue;
+      if (job.key.toLowerCase().split(':')[0] !== name || (job.status !== 'waiting' && job.status !== 'queued'))
+        continue;
       Object.assign(job, { status: 'deleted', finished: now, result: 'deleted' });
-      delete job.waiting_for; delete job.waiting_for_local; delete job.waiting_for_files;
+      delete job.waiting_for;
+      delete job.waiting_for_local;
+      delete job.waiting_for_files;
       dropped += 1;
     }
     this.markClosed(ticket);
     for (const job of this.jobs.values()) {
-      if (job.status !== 'waiting' || job.waiting_for_run || job.event?.repository?.full_name?.toLowerCase() !== repository) continue;
+      if (
+        job.status !== 'waiting' ||
+        job.waiting_for_run ||
+        job.event?.repository?.full_name?.toLowerCase() !== repository
+      )
+        continue;
       const waitingFor = job.waiting_for ?? [];
       const waitingFiles = job.waiting_for_files ?? [];
       if (!waitingFor.includes(number) && !waitingFiles.includes(number)) continue;
@@ -197,8 +302,12 @@ export class JobStore {
       if (left.length) {
         job.waiting_for = left;
         if (job.waiting_for_local) job.waiting_for_local = job.waiting_for_local.filter((n) => n !== number);
-      } else { delete job.waiting_for; delete job.waiting_for_local; }
-      if (leftFiles.length) job.waiting_for_files = leftFiles; else delete job.waiting_for_files;
+      } else {
+        delete job.waiting_for;
+        delete job.waiting_for_local;
+      }
+      if (leftFiles.length) job.waiting_for_files = leftFiles;
+      else delete job.waiting_for_files;
       if (!left.length && !leftFiles.length) job.status = 'queued';
     }
     return dropped;
@@ -217,23 +326,28 @@ export class JobStore {
       this.logger.error('ledger: refused an invalid attempt');
       return;
     }
-    if (this.attempts.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId)) return;
+    if (this.attempts.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId))
+      return;
     this.attempts.push(record);
   }
   updateAttempt(jobKey: string, conversationId: string, patch: AttemptPatch): void {
-    const index = this.attempts.findIndex((record) => record.jobKey === jobKey && record.conversationId === conversationId);
+    const index = this.attempts.findIndex(
+      (record) => record.jobKey === jobKey && record.conversationId === conversationId,
+    );
     if (index < 0) return;
     const record = this.attempts[index];
     const candidate = sanitizeAttempt({
       ...record,
-      ...(record.finishedAt === null ? {
-        finishedAt: patch.finishedAt ?? record.finishedAt,
-        terminalReason: patch.terminalReason ?? record.terminalReason,
-        infrastructureKind: patch.infrastructureKind ?? record.infrastructureKind,
-        tokens: patch.tokens ?? record.tokens,
-        costAmount: patch.costAmount ?? record.costAmount,
-        costCurrency: patch.costCurrency ?? record.costCurrency,
-      } : {}),
+      ...(record.finishedAt === null
+        ? {
+            finishedAt: patch.finishedAt ?? record.finishedAt,
+            terminalReason: patch.terminalReason ?? record.terminalReason,
+            infrastructureKind: patch.infrastructureKind ?? record.infrastructureKind,
+            tokens: patch.tokens ?? record.tokens,
+            costAmount: patch.costAmount ?? record.costAmount,
+            costCurrency: patch.costCurrency ?? record.costCurrency,
+          }
+        : {}),
       requestedModel: record.requestedModel ?? patch.requestedModel ?? null,
       actualModel: record.actualModel ?? patch.actualModel ?? null,
       actualProvider: record.actualProvider ?? patch.actualProvider ?? null,
@@ -242,29 +356,37 @@ export class JobStore {
     if (candidate !== null) this.attempts[index] = candidate;
   }
   listAttempts(now = Date.now()): AttemptRecord[] {
-    return retainedAttempts(this.attempts, now).map((record) => ({ ...record, tokens: record.tokens === null ? null : { ...record.tokens } }));
+    return retainedAttempts(this.attempts, now).map((record) => ({
+      ...record,
+      tokens: record.tokens === null ? null : { ...record.tokens },
+    }));
   }
   persist(now = Date.now()): Promise<void> {
-    this.writes = this.writes.catch(() => {}).then(async () => {
-      const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
-      for (const [id, job] of this.jobs) {
-        if (!expired(job)) continue;
-        // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
-        if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key)) continue;
-        this.jobs.delete(id);
-      }
-      // A claim kept past normal retention must not extend the lifetime of unrelated ticket-scoped records.
-      const held = new Set([...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]));
-      const content: Record<string, unknown> = { version: LEDGER_VERSION, jobs: [...this.jobs.values()] };
-      for (const collection of COLLECTIONS) {
-        collection.prune(this, now, held);
-        content[collection.file] = collection.save(this);
-      }
-      await mkdir(dirname(this.file), { recursive: true });
-      const temp = this.file + '.' + process.pid + '.tmp';
-      await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
-      await rename(temp, this.file);
-    });
+    this.writes = this.writes
+      .catch(() => {})
+      .then(async () => {
+        const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
+        for (const [id, job] of this.jobs) {
+          if (!expired(job)) continue;
+          // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
+          if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key))
+            continue;
+          this.jobs.delete(id);
+        }
+        // A claim kept past normal retention must not extend the lifetime of unrelated ticket-scoped records.
+        const held = new Set(
+          [...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]),
+        );
+        const content: Record<string, unknown> = { version: LEDGER_VERSION, jobs: [...this.jobs.values()] };
+        for (const collection of COLLECTIONS) {
+          collection.prune(this, now, held);
+          content[collection.file] = collection.save(this);
+        }
+        await mkdir(dirname(this.file), { recursive: true });
+        const temp = this.file + '.' + process.pid + '.tmp';
+        await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
+        await rename(temp, this.file);
+      });
     return this.writes;
   }
 }
@@ -282,10 +404,19 @@ const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => co
 function migrate(content: Json, file: string): Json {
   if (!isObject(content) || Array.isArray(content)) return content;
   let version = content.version ?? 2;
-  if (!Number.isSafeInteger(version) || version < 1) throw Error('Invalid job store: version ' + JSON.stringify(content.version));
+  if (!Number.isSafeInteger(version) || version < 1)
+    throw Error('Invalid job store: version ' + JSON.stringify(content.version));
   if (version > LEDGER_VERSION) {
-    throw Error('The ledger ' + file + ' was written by a newer ForgeHands (version ' + version + ', this one reads up to ' + LEDGER_VERSION + '). '
-      + 'Start the newer release again, or move the file away to start with an empty ledger.');
+    throw Error(
+      'The ledger ' +
+        file +
+        ' was written by a newer ForgeHands (version ' +
+        version +
+        ', this one reads up to ' +
+        LEDGER_VERSION +
+        '). ' +
+        'Start the newer release again, or move the file away to start with an empty ledger.',
+    );
   }
   while (version < LEDGER_VERSION) {
     const step = MIGRATIONS[version];
@@ -309,7 +440,13 @@ type Keep<T> = { age: (value: T) => number } | 'held' | 'kept';
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
 // A collection kept as a map in the store and as an object in the file.
-function mapOf<T>(file: string, get: (store: JobStore) => Map<string, T>, valid: (value: Json) => boolean, keep: Keep<T>, optional = false): Collection {
+function mapOf<T>(
+  file: string,
+  get: (store: JobStore) => Map<string, T>,
+  valid: (value: Json) => boolean,
+  keep: Keep<T>,
+  optional = false,
+): Collection {
   return {
     file,
     load(store, raw, drop) {
@@ -325,20 +462,30 @@ function mapOf<T>(file: string, get: (store: JobStore) => Map<string, T>, valid:
         if (keep === 'held' ? !held.has(key) : keep.age(value) < now - KEEP_MS) get(store).delete(key);
       }
     },
-    save: (store) => optional && !get(store).size ? undefined : Object.fromEntries(get(store))
+    save: (store) => (optional && !get(store).size ? undefined : Object.fromEntries(get(store))),
   };
 }
 
 // A collection kept as a list, in the store and in the file, pruned by age.
-function listOf<T>(file: string, get: (store: JobStore) => T[], set: (store: JobStore, list: T[]) => void, valid: (value: Json) => boolean, age: (value: T) => number): Collection {
+function listOf<T>(
+  file: string,
+  get: (store: JobStore) => T[],
+  set: (store: JobStore, list: T[]) => void,
+  valid: (value: Json) => boolean,
+  age: (value: T) => number,
+): Collection {
   return {
     file,
     load(store, raw, drop) {
       if (!Array.isArray(raw)) return;
       set(store, raw.filter((value, index) => valid(value) || (drop(file, String(index)), false)) as T[]);
     },
-    prune: (store, now) => set(store, get(store).filter((value) => age(value) >= now - KEEP_MS)),
-    save: (store) => get(store)
+    prune: (store, now) =>
+      set(
+        store,
+        get(store).filter((value) => age(value) >= now - KEEP_MS),
+      ),
+    save: (store) => get(store),
   };
 }
 
@@ -352,11 +499,35 @@ const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean =
 // A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
 function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
   if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state) || !notNegative(value.incident)) return false;
-  if (!nullable(value.opened_at, notNegative) || !nullable(value.retry_at, notNegative) || typeof value.notified !== 'boolean') return false;
-  if (!nullable(value.trial, (trial) => isObject(trial) && string(trial.owner) && nullable(trial.conversation, string)
-    && notNegative(trial.started) && notNegative(trial.deadline))) return false;
-  return Array.isArray(value.failures) && value.failures.every((failure: Json) => isObject(failure) && CLONE_FAILURE_CLASSES.includes(failure.class)
-    && string(failure.repository) && notNegative(failure.at) && string(failure.conversation));
+  if (
+    !nullable(value.opened_at, notNegative) ||
+    !nullable(value.retry_at, notNegative) ||
+    typeof value.notified !== 'boolean'
+  )
+    return false;
+  if (
+    !nullable(
+      value.trial,
+      (trial) =>
+        isObject(trial) &&
+        string(trial.owner) &&
+        nullable(trial.conversation, string) &&
+        notNegative(trial.started) &&
+        notNegative(trial.deadline),
+    )
+  )
+    return false;
+  return (
+    Array.isArray(value.failures) &&
+    value.failures.every(
+      (failure: Json) =>
+        isObject(failure) &&
+        CLONE_FAILURE_CLASSES.includes(failure.class) &&
+        string(failure.repository) &&
+        notNegative(failure.at) &&
+        string(failure.conversation),
+    )
+  );
 }
 
 // `control` is additive ledger metadata; keep the version and migrations unchanged.
@@ -370,9 +541,27 @@ const META: Collection = {
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
       for (const [key, value] of Object.entries(raw.control)) {
-        const validKey = key === 'global' || (key.startsWith('repository:') && /^[^/]+\/[^/]+$/.test(key.slice(11)) && key.slice(11) === key.slice(11).toLowerCase()) || (key.startsWith('route:') && key.length > 6);
-        const validSince = isObject(value) && string(value.since) && Number.isFinite(Date.parse(value.since)) && new Date(Date.parse(value.since)).toISOString() === value.since;
-        if (validKey && isObject(value) && value.scope === key && ['drain', 'pause', 'resume'].includes(value.action) && validSince && string(value.actor) && string(value.reason)) control[key] = value as unknown as ControlRecord;
+        const validKey =
+          key === 'global' ||
+          (key.startsWith('repository:') &&
+            /^[^/]+\/[^/]+$/.test(key.slice(11)) &&
+            key.slice(11) === key.slice(11).toLowerCase()) ||
+          (key.startsWith('route:') && key.length > 6);
+        const validSince =
+          isObject(value) &&
+          string(value.since) &&
+          Number.isFinite(Date.parse(value.since)) &&
+          new Date(Date.parse(value.since)).toISOString() === value.since;
+        if (
+          validKey &&
+          isObject(value) &&
+          value.scope === key &&
+          ['drain', 'pause', 'resume'].includes(value.action) &&
+          validSince &&
+          string(value.actor) &&
+          string(value.reason)
+        )
+          control[key] = value as unknown as ControlRecord;
       }
       if (Object.keys(control).length) store.meta.control = control;
     }
@@ -381,14 +570,17 @@ const META: Collection = {
   save: (store) => {
     const { control, ...meta } = store.meta;
     return control && Object.keys(control).length ? { ...meta, control } : meta;
-  }
+  },
 };
 
 // Beyond the cap, keep the newest starts (later insertion wins ties), but return them in insertion order.
 function retainedAttempts(attempts: AttemptRecord[], now: number): AttemptRecord[] {
   const recent = attempts.filter((record) => (record.finishedAt ?? record.startedAt) >= now - KEEP_MS);
   if (recent.length <= ATTEMPTS_MAX) return recent;
-  const newest = recent.map((record, index) => ({ record, index })).sort((a, b) => b.record.startedAt - a.record.startedAt || b.index - a.index).slice(0, ATTEMPTS_MAX);
+  const newest = recent
+    .map((record, index) => ({ record, index }))
+    .sort((a, b) => b.record.startedAt - a.record.startedAt || b.index - a.index)
+    .slice(0, ATTEMPTS_MAX);
   const survivors = new Set(newest.map((entry) => entry.index));
   return recent.filter((_, index) => survivors.has(index));
 }
@@ -401,48 +593,180 @@ const ATTEMPTS: Collection = {
     raw.forEach((entry, index) => {
       const record = sanitizeAttempt(entry);
       if (!record) return drop('attempts', String(index));
-      if (kept.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId)) return;
+      if (kept.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId))
+        return;
       kept.push(record);
     });
-    store.attempts = kept;
+    store.attempts = retainedAttempts(kept, Date.now());
   },
-  prune: (store, now) => { store.attempts = retainedAttempts(store.attempts, now); },
-  save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean)
+  prune: (store, now) => {
+    store.attempts = retainedAttempts(store.attempts, now);
+  },
+  save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean),
 };
 // Every collection of the ledger file, in the order the file lists them. A new collection is one line here (and its field on JobStore).
 const COLLECTIONS: Collection[] = [
-  mapOf<OperatorRecord>('operator_tickets', (s) => s.operatorTickets, (v) => isObject(v) && number(v.issue) && string(v.title), 'kept'),
-  mapOf<SeenLabels>('labels', (s) => s.labels, (v) => isObject(v) && Array.isArray(v.labels), { age: (v) => v.seen }),
+  mapOf<OperatorRecord>(
+    'operator_tickets',
+    (s) => s.operatorTickets,
+    (v) => isObject(v) && number(v.issue) && string(v.title),
+    'kept',
+  ),
+  mapOf<SeenLabels>(
+    'labels',
+    (s) => s.labels,
+    (v) => isObject(v) && Array.isArray(v.labels),
+    { age: (v) => v.seen },
+  ),
   // Only setters proven by a label-change delivery (#357) are kept under this name; see load() for the older `priority_setters`.
-  mapOf<Record<string, string>>('priority_setters_proven', (s) => s.prioritySetters, (v) => isObject(v) && !Array.isArray(v) && Object.values(v).every(string), 'kept'),
+  mapOf<Record<string, string>>(
+    'priority_setters_proven',
+    (s) => s.prioritySetters,
+    (v) => isObject(v) && !Array.isArray(v) && Object.values(v).every(string),
+    'kept',
+  ),
   mapOf<number>('deleted_in_forge', (s) => s.deletedInForge, number, 'held'),
   mapOf<number>('gone_checks', (s) => s.goneChecks, number, 'held'),
   META,
   mapOf<number>('dedupe', (s) => s.dedupe, number, { age: (v) => v }),
-  mapOf<ReviewRoundRecord>('review_rounds', (s) => s.reviewRounds, (v) => {
-    if (!isObject(v) || !Number.isFinite(v.at) || !Array.isArray(v.seen) || v.seen.length > REVIEW_HISTORY_LIMIT
-      || !v.seen.every((id: unknown) => string(id) && (id as string).length <= 90)) return false;
-    const previous = v.previous;
-    if (previous !== undefined && (!isObject(previous) || !string(previous.id) || !v.seen.includes(previous.id)
-      || !string(previous.head) || previous.head.length > 64 || !['review', 'comment'].includes(previous.source)
-      || !string(previous.fingerprint) || previous.fingerprint.length > 64 || !Array.isArray(previous.keys)
-      || previous.keys.length > REVIEW_FINDING_LIMIT || !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT))) return false;
-    const escalation = v.escalation;
-    return escalation === undefined || (isObject(escalation) && string(escalation.text)
-      && (escalation.id === undefined || (string(escalation.id) && /^[a-f0-9-]{36}$/.test(escalation.id)))
-      && escalation.text.length <= REVIEW_ESCALATION_TEXT_LIMIT && typeof escalation.posted === 'boolean');
-  }, { age: (v) => v.at }, true),
-  mapOf<Hold>('holds', (s) => s.holds, (v) => isObject(v) && string(v.sha), 'kept'),
-  mapOf<string>('orphan_heads', (s) => s.orphanHeads, (v) => string(v) && /^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(v), 'kept', true),
-  mapOf<StuckRecord>('stuck', (s) => s.stuck, (v) => isObject(v) && string(v.sha) && number(v.issue), 'kept'),
-  mapOf<EpicGapRecord>('epic_gaps', (s) => s.epicGaps, (v) => isObject(v) && number(v.issue) && number(v.replans), 'kept'),
-  mapOf<EpicSweepRecord>('epic_sweeps', (s) => s.epicSweeps, (v) => isObject(v) && number(v.issue) && number(v.last_closed) && Array.isArray(v.open), 'kept'),
-  mapOf<StalledRecord>('stalled', (s) => s.stalled, (v) => isObject(v) && number(v.issue) && string(v.run), 'kept'),
-  listOf<MergeRecord>('merges', (s) => s.merges, (s, l) => { s.merges = l; }, (v) => isObject(v) && string(v.repository), (v) => v.merged_at),
-  listOf<RevertRecord>('reverts', (s) => s.reverts, (s, l) => { s.reverts = l; }, (v) => isObject(v) && string(v.repository), (v) => v.at),
-  listOf<RerunRecord>('reruns', (s) => s.reruns, (s, l) => { s.reruns = l; }, (v) => isObject(v) && string(v.repository), (v) => v.at),
-  listOf<FindingRecord>('findings', (s) => s.findings, (s, l) => { s.findings = l; }, (v) => isObject(v) && string(v.reason), (v) => v.at),
-  mapOf<FiledFinding>('filed_findings', (s) => s.filedFindings, (v) => isObject(v) && number(v.issue), 'kept'),
-  mapOf<InfraRetryRecord>('infra_retries', (s) => s.infraRetries, (v) => isObject(v) && string(v.repository) && string(v.sha) && number(v.retries) && typeof v.handed === 'boolean' && number(v.at), { age: (v) => v.at }),
-  ATTEMPTS
+  mapOf<ReviewRoundRecord>(
+    'review_rounds',
+    (s) => s.reviewRounds,
+    (v) => {
+      if (
+        !isObject(v) ||
+        !Number.isFinite(v.at) ||
+        !Array.isArray(v.seen) ||
+        v.seen.length > REVIEW_HISTORY_LIMIT ||
+        !v.seen.every((id: unknown) => string(id) && (id as string).length <= 90)
+      )
+        return false;
+      const previous = v.previous;
+      if (
+        previous !== undefined &&
+        (!isObject(previous) ||
+          !string(previous.id) ||
+          !v.seen.includes(previous.id) ||
+          !string(previous.head) ||
+          previous.head.length > 64 ||
+          !['review', 'comment'].includes(previous.source) ||
+          !string(previous.fingerprint) ||
+          previous.fingerprint.length > 64 ||
+          !Array.isArray(previous.keys) ||
+          previous.keys.length > REVIEW_FINDING_LIMIT ||
+          !previous.keys.every((key: unknown) => string(key) && (key as string).length <= REVIEW_FINDING_KEY_LIMIT) ||
+          (previous.blockingFindings !== undefined &&
+            (!Array.isArray(previous.blockingFindings) ||
+              previous.blockingFindings.length > REVIEW_FINDING_LIMIT ||
+              !previous.blockingFindings.every(
+                (finding: unknown) => string(finding) && (finding as string).length <= REVIEW_FINDING_KEY_LIMIT,
+              ))) ||
+          (previous.firstHead !== undefined && (!string(previous.firstHead) || previous.firstHead.length > 64)))
+      )
+        return false;
+      const escalation = v.escalation;
+      return (
+        escalation === undefined ||
+        (isObject(escalation) &&
+          string(escalation.text) &&
+          (escalation.id === undefined || (string(escalation.id) && /^[a-f0-9-]{36}$/.test(escalation.id))) &&
+          escalation.text.length <= REVIEW_ESCALATION_TEXT_LIMIT &&
+          typeof escalation.posted === 'boolean')
+      );
+    },
+    { age: (v) => v.at },
+    true,
+  ),
+  mapOf<string>(
+    'orphan_heads',
+    (s) => s.orphanHeads,
+    (v) => string(v) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(v),
+    'kept',
+    true,
+  ),
+  mapOf<Hold>(
+    'holds',
+    (s) => s.holds,
+    (v) => isObject(v) && string(v.sha),
+    'kept',
+  ),
+  mapOf<StuckRecord>(
+    'stuck',
+    (s) => s.stuck,
+    (v) => isObject(v) && string(v.sha) && number(v.issue),
+    'kept',
+  ),
+  mapOf<EpicGapRecord>(
+    'epic_gaps',
+    (s) => s.epicGaps,
+    (v) => isObject(v) && number(v.issue) && number(v.replans),
+    'kept',
+  ),
+  mapOf<EpicSweepRecord>(
+    'epic_sweeps',
+    (s) => s.epicSweeps,
+    (v) => isObject(v) && number(v.issue) && number(v.last_closed) && Array.isArray(v.open),
+    'kept',
+  ),
+  mapOf<StalledRecord>(
+    'stalled',
+    (s) => s.stalled,
+    (v) => isObject(v) && number(v.issue) && string(v.run),
+    'kept',
+  ),
+  listOf<MergeRecord>(
+    'merges',
+    (s) => s.merges,
+    (s, l) => {
+      s.merges = l;
+    },
+    (v) => isObject(v) && string(v.repository),
+    (v) => v.merged_at,
+  ),
+  listOf<RevertRecord>(
+    'reverts',
+    (s) => s.reverts,
+    (s, l) => {
+      s.reverts = l;
+    },
+    (v) => isObject(v) && string(v.repository),
+    (v) => v.at,
+  ),
+  listOf<RerunRecord>(
+    'reruns',
+    (s) => s.reruns,
+    (s, l) => {
+      s.reruns = l;
+    },
+    (v) => isObject(v) && string(v.repository),
+    (v) => v.at,
+  ),
+  listOf<FindingRecord>(
+    'findings',
+    (s) => s.findings,
+    (s, l) => {
+      s.findings = l;
+    },
+    (v) => isObject(v) && string(v.reason),
+    (v) => v.at,
+  ),
+  mapOf<FiledFinding>(
+    'filed_findings',
+    (s) => s.filedFindings,
+    (v) => isObject(v) && number(v.issue),
+    'kept',
+  ),
+  mapOf<InfraRetryRecord>(
+    'infra_retries',
+    (s) => s.infraRetries,
+    (v) =>
+      isObject(v) &&
+      string(v.repository) &&
+      string(v.sha) &&
+      number(v.retries) &&
+      typeof v.handed === 'boolean' &&
+      number(v.at),
+    { age: (v) => v.at },
+  ),
+  ATTEMPTS,
 ];

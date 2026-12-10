@@ -4,7 +4,10 @@ export function parseDeclaredFiles(body: unknown): string[] {
   const files: string[] = [];
   let inside = false;
   for (const line of String(body || '').split(/\r?\n/)) {
-    if (/^\s{0,3}#{1,6}\s/.test(line)) { inside = /^\s{0,3}#{1,6}\s*exact files\s*:?\s*$/i.test(line); continue; }
+    if (/^\s{0,3}#{1,6}\s/.test(line)) {
+      inside = /^\s{0,3}#{1,6}\s*exact files\s*:?\s*$/i.test(line);
+      continue;
+    }
     if (!inside) continue;
     const match = /^\s*[-*+]\s+`([^`]+)`/.exec(line);
     if (match) files.push(match[1].trim().replace(/^\.?\//, ''));

@@ -8,7 +8,10 @@ function findStructuralIssues(document: Record<string, any>): string[] {
   const resolveNode = (ref: string, root: any): any => {
     if (!ref.startsWith('#/')) return undefined;
     let current: any = root;
-    for (const token of ref.slice(2).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'))) {
+    for (const token of ref
+      .slice(2)
+      .split('/')
+      .map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'))) {
       if (current === null || typeof current !== 'object' || !(token in current)) return undefined;
       current = current[token];
     }
@@ -18,7 +21,8 @@ function findStructuralIssues(document: Record<string, any>): string[] {
     if (Array.isArray(value)) {
       value.forEach(walk);
     } else if (value && typeof value === 'object') {
-      if ('$ref' in value && (typeof value.$ref !== 'string' || resolveNode(value.$ref, document) === undefined)) issues.push(`unresolved $ref: ${value.$ref}`);
+      if ('$ref' in value && (typeof value.$ref !== 'string' || resolveNode(value.$ref, document) === undefined))
+        issues.push(`unresolved $ref: ${value.$ref}`);
       for (const child of Object.values(value)) walk(child);
     }
   };
@@ -27,7 +31,8 @@ function findStructuralIssues(document: Record<string, any>): string[] {
     for (const requirement of security) {
       if (!requirement || typeof requirement !== 'object') continue;
       for (const name of Object.keys(requirement)) {
-        if (!(name in (document.components?.securitySchemes ?? {}))) issues.push(`${where} uses undefined security scheme ${name}`);
+        if (!(name in (document.components?.securitySchemes ?? {})))
+          issues.push(`${where} uses undefined security scheme ${name}`);
       }
     }
   };
@@ -43,10 +48,14 @@ function findStructuralIssues(document: Record<string, any>): string[] {
       else if (ids.has(op.operationId)) issues.push(`duplicate operationId ${op.operationId}`);
       else ids.add(op.operationId);
       if (!op.summary) issues.push(`${method.toUpperCase()} ${path} has no summary`);
-      if (!op.responses || typeof op.responses !== 'object' || !Object.keys(op.responses).length) issues.push(`${method.toUpperCase()} ${path} has no responses`);
+      if (!op.responses || typeof op.responses !== 'object' || !Object.keys(op.responses).length)
+        issues.push(`${method.toUpperCase()} ${path} has no responses`);
       for (const [status, response] of Object.entries(op.responses ?? {})) {
-        const resolved = (response as Record<string, any>)?.$ref ? resolveNode((response as Record<string, any>).$ref, document) : response;
-        if (!(resolved as Record<string, any>)?.description) issues.push(`${method.toUpperCase()} ${path} response ${status} has no description`);
+        const resolved = (response as Record<string, any>)?.$ref
+          ? resolveNode((response as Record<string, any>).$ref, document)
+          : response;
+        if (!(resolved as Record<string, any>)?.description)
+          issues.push(`${method.toUpperCase()} ${path} response ${status} has no description`);
       }
       if (op.security !== undefined) checkSecurity(op.security, `${method.toUpperCase()} ${path}`);
     }
@@ -68,12 +77,16 @@ test('has the required top-level fields', async () => {
 });
 
 test('every operation has an operationId, a summary and responses, and every operationId is unique', async () => {
-  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) => /operationId|summary|responses/.test(issue));
+  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) =>
+    /operationId|summary|responses/.test(issue),
+  );
   assert.deepEqual(issues, [], issues.join('\n'));
 });
 
 test('every response has a description', async () => {
-  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) => /response .* has no description/.test(issue));
+  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) =>
+    /response .* has no description/.test(issue),
+  );
   assert.deepEqual(issues, [], issues.join('\n'));
 });
 
@@ -83,7 +96,9 @@ test('every $ref resolves', async () => {
 });
 
 test('every security requirement names a defined security scheme', async () => {
-  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) => issue.includes('undefined security scheme'));
+  const issues = findStructuralIssues(await loadOpenapi()).filter((issue) =>
+    issue.includes('undefined security scheme'),
+  );
   assert.deepEqual(issues, [], issues.join('\n'));
 });
 
@@ -92,5 +107,9 @@ test('checker finds a dangling $ref', () => {
 });
 
 test('checker finds an operation without responses', () => {
-  assert.ok(findStructuralIssues({ paths: { '/broken': { get: { operationId: 'broken', summary: 'Broken' } } } }).some((issue) => issue.includes('no responses')));
+  assert.ok(
+    findStructuralIssues({ paths: { '/broken': { get: { operationId: 'broken', summary: 'Broken' } } } }).some(
+      (issue) => issue.includes('no responses'),
+    ),
+  );
 });

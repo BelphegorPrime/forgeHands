@@ -4,7 +4,12 @@ export type DependencyBlocker = { ref: string | null; reason: 'open' | 'unauthor
 
 const REPO = /^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+$/;
 
-export async function readDependencyBlockers(forge: Forge, allowedRepos: ReadonlySet<string>, repository: string, number: number): Promise<DependencyBlocker[]> {
+export async function readDependencyBlockers(
+  forge: Forge,
+  allowedRepos: ReadonlySet<string>,
+  repository: string,
+  number: number,
+): Promise<DependencyBlocker[]> {
   const listed = await forge.dependencies(repository, number);
   if (!Array.isArray(listed)) throw new Error('dependency list is not an array');
   const source = repository.trim().toLowerCase();
@@ -38,19 +43,25 @@ export async function readDependencyBlockers(forge: Forge, allowedRepos: Readonl
       else if (element.state !== 'closed') result.push({ ref: key, reason: 'unknown' });
       continue;
     }
-    if (!lookups.has(key)) lookups.set(key, Promise.resolve().then(() => forge.getIssue(repo, n)));
+    if (!lookups.has(key))
+      lookups.set(
+        key,
+        Promise.resolve().then(() => forge.getIssue(repo, n)),
+      );
     try {
       const target = await lookups.get(key)!;
-      if (target.number !== n || (target.state !== 'open' && target.state !== 'closed')) result.push({ ref: key, reason: 'unknown' });
+      if (target.number !== n || (target.state !== 'open' && target.state !== 'closed'))
+        result.push({ ref: key, reason: 'unknown' });
       else if (target.state === 'open') result.push({ ref: key, reason: 'open' });
     } catch {
       result.push({ ref: key, reason: 'unknown' });
     }
   }
   const order = { open: 0, unauthorized: 1, unknown: 2 };
-  const unique = new Map(result.map(item => [`${item.ref ?? ''}\0${item.reason}`, item]));
+  const unique = new Map(result.map((item) => [`${item.ref ?? ''}\0${item.reason}`, item]));
   return [...unique.values()].sort((a, b) => {
-    if (a.ref !== null && b.ref !== null) return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : order[a.reason] - order[b.reason];
+    if (a.ref !== null && b.ref !== null)
+      return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : order[a.reason] - order[b.reason];
     if (a.ref !== null) return -1;
     if (b.ref !== null) return 1;
     return order[a.reason] - order[b.reason];

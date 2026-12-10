@@ -28,19 +28,19 @@ The gate sits in the transport (`src/forge/index.ts`, `src/dry.ts`), below the f
 
 `Dispatcher` (`src/agent/dispatch.ts`) takes the events (`enqueue`, `onClosed`, `onComment`, `onReview`, `onBranchPush`, ...), runs the pass loop (`tick`, `pass`) and wires its collaborators. The work is done in one module per concern, and each module reaches the dispatcher through a narrow host type (`Pick<Dispatcher, ...>`), reading config, logger and fakes on every call:
 
-| Module | Concern |
-| --- | --- |
-| `scheduler.ts` | which queued job starts next, limits and holds, quota cooldowns, starting a conversation |
-| `run-watcher.ts` | polling a running conversation; continuing, escalating, retrying or reporting a run that ended |
-| `delivery.ts` | what an ended worker or review run left behind (pull request, comment, verdict) |
-| `wait-keeper.ts` | same-files waits and dependency cycles |
-| `branch-refresh.ts` | bringing agent pull requests up to date when the default branch moves |
-| `revert-keeper.ts` | `REVERT_ON_RED`, the reruns before a revert and the revert rate |
-| `security-review.ts` | the second review of a protected path |
-| `ticket-cleanup.ts` | closed and deleted tickets, archiving and deleting old conversations |
-| `idle.ts` | the idle line, the idle state and the stall alert |
-| `nudge.ts` | `NUDGE_AT_PERCENT` |
-| `run-states.ts` | the run states and limits these modules share |
+| Module               | Concern                                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `scheduler.ts`       | which queued job starts next, limits and holds, quota cooldowns, starting a conversation       |
+| `run-watcher.ts`     | polling a running conversation; continuing, escalating, retrying or reporting a run that ended |
+| `delivery.ts`        | what an ended worker or review run left behind (pull request, comment, verdict)                |
+| `wait-keeper.ts`     | same-files waits and dependency cycles                                                         |
+| `branch-refresh.ts`  | bringing agent pull requests up to date when the default branch moves                          |
+| `revert-keeper.ts`   | `REVERT_ON_RED`, the reruns before a revert and the revert rate                                |
+| `security-review.ts` | the second review of a protected path                                                          |
+| `ticket-cleanup.ts`  | closed and deleted tickets, archiving and deleting old conversations                           |
+| `idle.ts`            | the idle line, the idle state and the stall alert                                              |
+| `nudge.ts`           | `NUDGE_AT_PERCENT`                                                                             |
+| `run-states.ts`      | the run states and limits these modules share                                                  |
 
 The older collaborators (`review-sweep.ts`, `epic-gaps.ts`, `preflight.ts`, `handback.ts`, `ledger-sync.ts`, `remind.ts`, `workspace.ts`, `merge.ts`) take their dependencies one by one. Hand-overs to a human still go through `markForHuman` (dispatcher) and `remark` (`merge.ts`). New behaviour goes into the module of its concern, or into a new one built the same way.
 
@@ -49,6 +49,7 @@ The older collaborators (`review-sweep.ts`, `epic-gaps.ts`, `preflight.ts`, `han
 `test/replay.test.ts` runs seeded random sequences against the real app and dispatcher in a small fake world (`test/helpers/world.ts`). The world is one repository on a fake Forgejo with issues (some become epics with sub-issues), the agent pull requests of those issues (branch, head commit, commit status, labels, comments, merges that move the default branch), CI on the default branch with reruns, revert pull requests, pull requests of a dependency bot (renovate), native reviews, and a fake OpenHands. Odd seeds run with native reviews as the verdict (`VERDICT_SOURCE=review`), even seeds with comments and labels. Label changes ForgeHands makes come back as webhooks, as Forgejo sends them. The sequences mix labels, comments, closes, agent pushes (plain code, files two keys may merge, or files that need the human), CI outcomes, review verdicts, security reviews, approvals, change requests, `ai:hold` on and off, a planner creating sub-issues, epic review verdicts, red or green CI on the default branch, ending reruns, ended conversations, passing time and restarts. Events reach ForgeHands as signed webhooks through `createApp`, as Forgejo sends them, and the review sweep runs as fake time passes.
 
 After every step the test checks what must always hold:
+
 - at most one active job per key
 - a running job has a conversation
 - a tier never runs more than its limit
@@ -101,3 +102,14 @@ If the interface itself has to change (GitLab needed a `Subject` because it numb
 ## Reporting what is not forge-neutral
 
 Some comments, error messages and metric names still say "Forgejo" where they mean the configured forge (for example `forgehands_forgejo_api_errors_total` and `FORGEJO_WEBHOOK_SECRET must be at least 16 characters`). Renaming a metric or a variable is a breaking change: open an issue before you do.
+
+## Lint and formatting
+
+Use `npm run lint` for the same checks as Forgejo CI. Biome is a development
+dependency. The initial rule set catches common code errors without reformatting
+existing files; two legacy test files temporarily opt out of the duplicate-key
+rule. TypeScript's typecheck still runs separately.
+
+Use `npm run format -- <file>` to format an explicitly selected file and
+`npm run format:check -- <file>` to check without writing. Do not mix a tree-wide
+format with a behavior change. Formatting is not a CI gate yet.

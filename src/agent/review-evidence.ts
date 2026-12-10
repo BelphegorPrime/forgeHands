@@ -23,16 +23,19 @@ export function parseReviewEvidence(body: string): {
         quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
       }
       const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-      const listItem = thematicBreak.test(quotedContent) ? null : /^(?:[-+*](?:[ \t]+|$)|\d+[.)][ \t]+)(.*)$/.exec(quotedContent);
+      const listItem = thematicBreak.test(quotedContent)
+        ? null
+        : /^(?:[-+*](?:[ \t]+|$)|\d+[.)][ \t]+)(.*)$/.exec(quotedContent);
       if (listItem) {
         quotedContent = listItem[1]!;
         while (/^ {0,3}>/.test(quotedContent)) {
           quotedContent = quotedContent.replace(/^ {0,3}> ?/, '');
         }
       }
-      blockquoteParagraph = !/^\s*$/.test(quotedContent)
-        && !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,})/.test(quotedContent)
-        && !thematicBreak.test(quotedContent);
+      blockquoteParagraph =
+        !/^\s*$/.test(quotedContent) &&
+        !/^ {0,3}(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,})/.test(quotedContent) &&
+        !thematicBreak.test(quotedContent);
       quotedListParagraph = listItem !== null && blockquoteParagraph;
       continue;
     }
@@ -63,8 +66,17 @@ export function parseReviewEvidence(body: string): {
       const separator = value.indexOf('|');
       if (separator < 0) continue;
       const file = value.slice(0, separator).trim().replace(/^\.\//, '');
-      const title = value.slice(separator + 1).trim().replace(/\s+/g, ' ').toLowerCase();
-      if (!title || /[\\\x00-\x1f\x7f]|^[a-z]:/i.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) continue;
+      const title = value
+        .slice(separator + 1)
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      if (
+        !title ||
+        /[\\\x00-\x1f\x7f]|^[a-z]:/i.test(file) ||
+        file.split('/').some((part) => !part || part === '.' || part === '..')
+      )
+        continue;
       const key = JSON.stringify([file, title]);
       if (seen.has(key)) continue;
       seen.add(key);

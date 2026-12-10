@@ -13,7 +13,16 @@ const LABELS = { PRIORITY_LABELS: '{"prio:urgent":100,"prio:low":-20}' };
 
 // A dispatcher over the o/a repository with one start at a time. `api` answers the forge and OpenHands calls.
 async function setUp(extra, api = fakeApi()) {
-  const config = loadConfig(env({ ALLOWED_REPOS: 'o/a', HUMAN_LOGIN: 'marcel', MAX_CONCURRENT: '1', MAX_RUNS_PER_HOUR: '1000', ...LABELS, ...extra }));
+  const config = loadConfig(
+    env({
+      ALLOWED_REPOS: 'o/a',
+      HUMAN_LOGIN: 'marcel',
+      MAX_CONCURRENT: '1',
+      MAX_RUNS_PER_HOUR: '1000',
+      ...LABELS,
+      ...extra,
+    }),
+  );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   return { jobs, dispatcher: new Dispatcher(config, jobs, api, quiet, () => ctx.clock) };
@@ -25,18 +34,35 @@ function queued(jobs, number, created) {
 }
 // A ticket held back by its open dependencies, set by HUMAN_LOGIN with the given priority label.
 function waiting(jobs, number, waitingFor, created, label) {
-  jobs.add({ key: 'o/a#' + number + ':ai:ready', label: 'ai:ready', event: ticket(number), status: 'waiting', waiting_for: waitingFor, created });
+  jobs.add({
+    key: 'o/a#' + number + ':ai:ready',
+    label: 'ai:ready',
+    event: ticket(number),
+    status: 'waiting',
+    waiting_for: waitingFor,
+    created,
+  });
   if (label) {
     jobs.setLabels('o/a#' + number, [label]);
     jobs.setPrioritySetter('o/a#' + number, label, 'marcel');
   }
 }
 // The forge says these issues are open dependencies of the given tickets; everything else goes to the usual fake.
-const dependency = (number, repository) => ({ number, state: 'open', ...(repository ? { repository: { full_name: repository } } : {}) });
+const dependency = (number, repository) => ({
+  number,
+  state: 'open',
+  ...(repository ? { repository: { full_name: repository } } : {}),
+});
 const forgeSays = (open) => async (url, request) => {
   const path = new URL(url).pathname;
   const match = path.match(/\/issues\/(\d+)\/dependencies$/);
-  if (request.method === 'GET' && match) return { ok: true, status: 200, json: async () => (open[match[1]] ?? []).map((entry) => typeof entry === 'number' ? dependency(entry, 'o/a') : entry) };
+  if (request.method === 'GET' && match)
+    return {
+      ok: true,
+      status: 200,
+      json: async () =>
+        (open[match[1]] ?? []).map((entry) => (typeof entry === 'number' ? dependency(entry, 'o/a') : entry)),
+    };
   return fakeApi()(url, request);
 };
 
@@ -66,7 +92,10 @@ test('a prioritized ticket never starts while its dependency is open', async () 
     for (const job of jobs.list('running')) ctx.states[job.conversation_id] = 'finished';
     ctx.clock += 1000;
   }
-  assert.deepEqual(starts().map((call) => call.body.tags.issue), ['3']);
+  assert.deepEqual(
+    starts().map((call) => call.body.tags.issue),
+    ['3'],
+  );
   assert.equal(jobs.list(true).find((job) => job.event.issue.number === 9).status, 'waiting');
 });
 
@@ -99,9 +128,24 @@ test('the blocker is no longer boosted once the waiting ticket is gone', async (
 });
 
 for (const { name, dependencies, wait, order } of [
-  { name: 'a foreign blocker with the same number does not mask a verified local blocker', dependencies: [dependency(3, 'o/b'), dependency(3, 'O/A')], wait: [3, 3], order: [3, 1] },
-  { name: 'a dependency of another repository lends nothing to a local ticket with the same number', dependencies: [dependency(3, 'o/b')], wait: [3], order: [1, 3] },
-  { name: 'a dependency with no repository identity holds the donor but does not lend priority', dependencies: [dependency(3)], wait: [3], order: [1, 3] },
+  {
+    name: 'a foreign blocker with the same number does not mask a verified local blocker',
+    dependencies: [dependency(3, 'o/b'), dependency(3, 'O/A')],
+    wait: [3, 3],
+    order: [3, 1],
+  },
+  {
+    name: 'a dependency of another repository lends nothing to a local ticket with the same number',
+    dependencies: [dependency(3, 'o/b')],
+    wait: [3],
+    order: [1, 3],
+  },
+  {
+    name: 'a dependency with no repository identity holds the donor but does not lend priority',
+    dependencies: [dependency(3)],
+    wait: [3],
+    order: [1, 3],
+  },
 ]) {
   test(name, async () => {
     const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 9: dependencies }));
@@ -111,12 +155,18 @@ for (const { name, dependencies, wait, order } of [
     jobs.setPrioritySetter('o/a#9', 'prio:urgent', 'marcel');
     assert.equal((await dispatcher.enqueueOne(ticket(9))).status, 'waiting');
     assert.deepEqual(jobs.list('waiting')[0].waiting_for, wait);
-    assert.deepEqual(await startOrder(dispatcher, jobs, 2), order.map((number) => `o/a#${number}`));
+    assert.deepEqual(
+      await startOrder(dispatcher, jobs, 2),
+      order.map((number) => `o/a#${number}`),
+    );
   });
 }
 
 test('legacy wait numbers are refreshed from the forge before they can lend priority', async () => {
-  const { jobs, dispatcher } = await setUp({ PRIORITY_INHERIT: '1' }, forgeSays({ 9: [dependency(3), dependency(4, 'o/a')] }));
+  const { jobs, dispatcher } = await setUp(
+    { PRIORITY_INHERIT: '1' },
+    forgeSays({ 9: [dependency(3), dependency(4, 'o/a')] }),
+  );
   queued(jobs, 1, ctx.clock);
   queued(jobs, 3, ctx.clock + 1);
   queued(jobs, 4, ctx.clock + 2);

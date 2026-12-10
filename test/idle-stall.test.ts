@@ -11,6 +11,7 @@ import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
 import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { idleLine } from '../src/agent/run-states.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -20,9 +21,13 @@ const HOUR = 60 * MINUTE;
 const ROUTES = {
   'ai:ready': { profile: WORKER, tier: 'free', max_iterations: 40 },
   'ai:cheap': { profile: WORKER, tier: 'cheap', max_iterations: 40 },
-  'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 60 }
+  'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 60 },
 };
-let dir; let clock; let logs; let n = 0; let sent;
+let dir;
+let clock;
+let logs;
+let n = 0;
+let sent;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -36,7 +41,7 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // OpenHands: a conversation per start, every other call answers 200 with an empty body.
@@ -45,8 +50,12 @@ function openhands() {
   world.send = async (url, request) => {
     const path = new URL(url).pathname;
     const reply = (status, value) => ({ ok: status >= 200 && status < 300, status, json: async () => value });
-    if (request.method === 'POST' && path === '/api/conversations') { world.started += 1; return reply(201, { id: 'conv-' + world.started }); }
-    if (request.method === 'GET' && /^\/api\/conversations\/[^/]+$/.test(path)) return reply(200, { execution_status: 'running', stats: { usage_to_metrics: {} } });
+    if (request.method === 'POST' && path === '/api/conversations') {
+      world.started += 1;
+      return reply(201, { id: 'conv-' + world.started });
+    }
+    if (request.method === 'GET' && /^\/api\/conversations\/[^/]+$/.test(path))
+      return reply(200, { execution_status: 'running', stats: { usage_to_metrics: {} } });
     return reply(200, {});
   };
   return world;
@@ -61,35 +70,72 @@ const forgeSend = async (url, request) => {
 };
 
 // A channel that records what is sent; the notifier sends `stalled` at once, as NOTIFY_IMMEDIATE says.
-const channel = { name: 'test', send: async (message) => { sent.push(message); } };
+const channel = {
+  name: 'test',
+  send: async (message) => {
+    sent.push(message);
+  },
+};
 
 async function setup(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
-  const logger = { error(...args) { logs.push(args.join(' ')); } };
-  const notifier = new Notifier([channel], ['stalled'], () => false, logger, () => {});
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
+  const logger = {
+    error(...args) {
+      logs.push(args.join(' '));
+    },
+  };
+  const notifier = new Notifier(
+    [channel],
+    ['stalled'],
+    () => false,
+    logger,
+    () => {},
+  );
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher, oh, logger };
 }
 
 const issueEvent = (label, number = 57) => ({
-  type: 'issues.labeled', label,
+  type: 'issues.labeled',
+  label,
   repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
-  issue: { number, title: 'T', body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [label] },
-  sender: { login: 'marcel' }
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
 });
 // A job the ledger holds in a given state, without going through an event.
 function addJob(t, label, number, patch) {
-  return t.jobs.add({ key: repo + '#' + number + ':' + label, label, event: { ...issueEvent(label, number), label }, status: 'queued', created: clock, attempts: 0, ...patch });
+  return t.jobs.add({
+    key: repo + '#' + number + ':' + label,
+    label,
+    event: { ...issueEvent(label, number), label },
+    status: 'queued',
+    created: clock,
+    attempts: 0,
+    ...patch,
+  });
 }
 const idleLines = () => logs.filter((line) => line.startsWith('idle: '));
 const stallLines = () => logs.filter((line) => line.startsWith('stall alert'));
 const lastIdle = () => idleLines().at(-1);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-idle-')); clock = 1_000_000; logs = []; sent = []; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-idle-'));
+  clock = 1_000_000;
+  logs = [];
+  sent = [];
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('the idle line is logged when the composition of a pass that starts nothing changes, and at most every 15 minutes otherwise', async () => {
@@ -98,7 +144,10 @@ test('the idle line is logged when the composition of a pass that starts nothing
   await t.dispatcher.enqueue(issueEvent('ai:ready', 57));
   await t.dispatcher.tick();
   assert.equal(idleLines().length, 1);
-  assert.equal(lastIdle(), 'idle: 1 waiting: 0 on dependencies, 0 on files of older tickets, 1 held (quota free), 0 held (low disk), 0 over the hourly limit, 0 over a concurrency limit');
+  assert.equal(
+    lastIdle(),
+    'idle: 1 waiting: 0 on dependencies, 0 on files of older tickets, 1 held (quota free), 0 held (low disk), 0 over the hourly limit, 0 over a concurrency limit',
+  );
   await t.dispatcher.tick();
   clock += 5 * MINUTE;
   await t.dispatcher.tick();
@@ -127,9 +176,43 @@ test('every wait the dispatcher decides is counted once: dependencies, files, qu
   addJob(t, 'ai:cheap', 63);
   await t.dispatcher.tick();
   const { reasons, tiers } = t.dispatcher.idleState();
-  assert.deepEqual(reasons, { dependencies: 1, files: 1, quota: 2, disk: 0, hourly: 1, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(reasons, {
+    dependencies: 1,
+    files: 1,
+    quota: 2,
+    disk: 0,
+    hourly: 1,
+    concurrency: 0,
+    clone_breaker: 0,
+    control: 0,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
   assert.deepEqual(tiers, ['free']);
-  assert.equal(lastIdle(), 'idle: 5 waiting: 1 on dependencies, 1 on files of older tickets, 2 held (quota free), 0 held (low disk), 1 over the hourly limit, 0 over a concurrency limit');
+  assert.equal(
+    lastIdle(),
+    'idle: 5 waiting: 1 on dependencies, 1 on files of older tickets, 2 held (quota free), 0 held (low disk), 1 over the hourly limit, 0 over a concurrency limit',
+  );
+});
+
+const zeroCounts = {
+  dependencies: 0,
+  files: 0,
+  quota: 0,
+  disk: 0,
+  hourly: 0,
+  concurrency: 0,
+  clone_breaker: 0,
+  control: 0,
+  could_start: 0,
+  cycle: 0,
+  stuck: 0,
+};
+
+test('idleLine names control holds and reports none without them', async () => {
+  assert.match(idleLine({ ...zeroCounts, control: 2 }, []), /, 2 held \(control\)$/);
+  assert.equal(idleLine(zeroCounts, []).includes('held (control)'), false);
 });
 
 test('disk, global and per-tier concurrency holds are counted as their own reasons', async () => {
@@ -137,19 +220,73 @@ test('disk, global and per-tier concurrency holds are counted as their own reaso
   addJob(disk, 'ai:ready', 57);
   disk.dispatcher.workspace.holding = true;
   await disk.dispatcher.tick();
-  assert.deepEqual(disk.dispatcher.idleState().reasons, { dependencies: 0, files: 0, quota: 0, disk: 1, hourly: 0, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(disk.dispatcher.idleState().reasons, {
+    dependencies: 0,
+    files: 0,
+    quota: 0,
+    disk: 1,
+    hourly: 0,
+    concurrency: 0,
+    clone_breaker: 0,
+    control: 0,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
 
   const global = await setup({ MAX_CONCURRENT: '1' });
-  global.jobs.add({ key: repo + '#90:ai:cheap', label: 'ai:cheap', event: { ...issueEvent('ai:cheap', 90), label: 'ai:cheap' }, status: 'running', created: clock, started: clock, conversation_id: 'conv-x', attempts: 0 });
+  global.jobs.add({
+    key: repo + '#90:ai:cheap',
+    label: 'ai:cheap',
+    event: { ...issueEvent('ai:cheap', 90), label: 'ai:cheap' },
+    status: 'running',
+    created: clock,
+    started: clock,
+    conversation_id: 'conv-x',
+    attempts: 0,
+  });
   addJob(global, 'ai:ready', 57);
   await global.dispatcher.tick();
-  assert.deepEqual(global.dispatcher.idleState().reasons, { dependencies: 0, files: 0, quota: 0, disk: 0, hourly: 0, concurrency: 1, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(global.dispatcher.idleState().reasons, {
+    dependencies: 0,
+    files: 0,
+    quota: 0,
+    disk: 0,
+    hourly: 0,
+    concurrency: 1,
+    clone_breaker: 0,
+    control: 0,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
 
   const tier = await setup({ MAX_CONCURRENT_PER_TIER: '1' });
-  tier.jobs.add({ key: repo + '#90:ai:ready', label: 'ai:ready', event: { ...issueEvent('ai:ready', 90), label: 'ai:ready' }, status: 'running', created: clock, started: clock, conversation_id: 'conv-y', attempts: 0 });
+  tier.jobs.add({
+    key: repo + '#90:ai:ready',
+    label: 'ai:ready',
+    event: { ...issueEvent('ai:ready', 90), label: 'ai:ready' },
+    status: 'running',
+    created: clock,
+    started: clock,
+    conversation_id: 'conv-y',
+    attempts: 0,
+  });
   addJob(tier, 'ai:ready', 57);
   await tier.dispatcher.tick();
-  assert.deepEqual(tier.dispatcher.idleState().reasons, { dependencies: 0, files: 0, quota: 0, disk: 0, hourly: 0, concurrency: 1, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(tier.dispatcher.idleState().reasons, {
+    dependencies: 0,
+    files: 0,
+    quota: 0,
+    disk: 0,
+    hourly: 0,
+    concurrency: 1,
+    clone_breaker: 0,
+    control: 0,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
 });
 
 test('a pass that starts something logs no idle line', async () => {
@@ -169,7 +306,19 @@ test('a queued job with a retry timer is not one of the counted waits', async ()
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:ready', 59, { next_try: clock + 10 * MINUTE });
   await t.dispatcher.tick();
-  assert.deepEqual(t.dispatcher.idleState().reasons, { dependencies: 0, files: 0, quota: 1, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 });
+  assert.deepEqual(t.dispatcher.idleState().reasons, {
+    dependencies: 0,
+    files: 0,
+    quota: 1,
+    disk: 0,
+    hourly: 0,
+    concurrency: 0,
+    clone_breaker: 0,
+    control: 0,
+    could_start: 0,
+    cycle: 0,
+    stuck: 0,
+  });
 });
 
 test('pure dependency waits do not raise the stall alert', async () => {
@@ -179,6 +328,15 @@ test('pure dependency waits do not raise the stall alert', async () => {
   clock += 2 * HOUR;
   await t.dispatcher.tick();
   assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(stallLines().length, 0);
+});
+
+test('a control hold raises no stall alert', async () => {
+  const t = await setup({ STALL_ALERT_MINUTES: '1' });
+  t.dispatcher.idleReporter.idle = { since: clock, reasons: { ...zeroCounts, control: 3 }, tiers: [], cycles: [] };
+  clock += 2 * HOUR;
+  t.dispatcher.idleReporter.checkStall(clock);
   assert.equal(sent.length, 0);
   assert.equal(stallLines().length, 0);
 });
@@ -257,25 +415,61 @@ test('the status JSON carries the idle state only while work waits, with the tie
   const status = buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() });
   assert.deepEqual(status.idle, {
     since: new Date(clock).toISOString(),
-    reasons: { dependencies: 1, files: 0, quota: 1, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 },
+    reasons: {
+      dependencies: 1,
+      files: 0,
+      quota: 1,
+      disk: 0,
+      hourly: 0,
+      concurrency: 0,
+      clone_breaker: 0,
+      control: 0,
+      could_start: 0,
+      cycle: 0,
+      stuck: 0,
+    },
     quota_tiers: ['free'],
-    cycles: []
+    cycles: [],
   });
   assert.equal('idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, {}), false);
   t.dispatcher.cooldowns.clear();
   t.jobs.remove(t.jobs.list('queued')[0].id);
   t.jobs.remove(t.jobs.list('waiting')[0].id);
   await t.dispatcher.tick();
-  assert.equal('idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() }), false);
+  assert.equal(
+    'idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() }),
+    false,
+  );
 });
 
-test('the idle gauge carries the nine reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
+test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
   const t = await setup();
   t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   await t.dispatcher.tick();
-  const samples = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, t.dispatcher.idleState()).filter((sample) => sample.name === 'forgehands_idle_jobs');
-  assert.deepEqual(samples.map((sample) => [sample.labels.reason, sample.value]), [['dependencies', 0], ['files', 0], ['quota', 1], ['disk', 0], ['hourly', 0], ['concurrency', 0], ['clone_breaker', 0], ['cycle', 0], ['stuck', 0]]);
-  const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, null).filter((sample) => sample.name === 'forgehands_idle_jobs');
-  assert.equal(idle.every((sample) => sample.value === 0), true);
+  const samples = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, t.dispatcher.idleState()).filter(
+    (sample) => sample.name === 'forgehands_idle_jobs',
+  );
+  assert.deepEqual(
+    samples.map((sample) => [sample.labels.reason, sample.value]),
+    [
+      ['dependencies', 0],
+      ['files', 0],
+      ['quota', 1],
+      ['disk', 0],
+      ['hourly', 0],
+      ['concurrency', 0],
+      ['clone_breaker', 0],
+      ['control', 0],
+      ['cycle', 0],
+      ['stuck', 0],
+    ],
+  );
+  const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, null).filter(
+    (sample) => sample.name === 'forgehands_idle_jobs',
+  );
+  assert.equal(
+    idle.every((sample) => sample.value === 0),
+    true,
+  );
 });

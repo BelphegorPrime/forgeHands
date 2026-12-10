@@ -8,7 +8,9 @@ import { JobStore } from '../src/store/jobs.ts';
 import { ctx, buildQueue, startOrder } from './helpers/direct.ts';
 
 let dir: string;
-afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => {
+  if (dir) await rm(dir, { recursive: true, force: true });
+});
 
 test('priority setters normalize keys and logins, and report only mutations', () => {
   const store = new JobStore('unused');
@@ -50,17 +52,32 @@ test('loading without priority setters leaves an empty map', async () => {
 test('malformed setter entries are logged and valid entries are retained', async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-priority-'));
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ version: 2, jobs: [], priority_setters_proven: {
-    'owner/repo#1': { 'ai:priority': 'marcel' },
-    'owner/repo#2': { 'ai:priority': 3 },
-    'owner/repo#3': ['marcel'],
-    'owner/repo#4': { good: 'alice', bad: null }
-  } }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 2,
+      jobs: [],
+      priority_setters_proven: {
+        'owner/repo#1': { 'ai:priority': 'marcel' },
+        'owner/repo#2': { 'ai:priority': 3 },
+        'owner/repo#3': ['marcel'],
+        'owner/repo#4': { good: 'alice', bad: null },
+      },
+    }),
+  );
   const lines: string[] = [];
-  const store = new JobStore(file, { error: (...args: unknown[]) => { lines.push(args.join(' ')); } });
+  const store = new JobStore(file, {
+    error: (...args: unknown[]) => {
+      lines.push(args.join(' '));
+    },
+  });
   await store.load();
   assert.deepEqual([...store.prioritySetters], [['owner/repo#1', { 'ai:priority': 'marcel' }]]);
-  assert.deepEqual(lines, ['ledger: dropped an invalid entry of priority_setters_proven (owner/repo#2)', 'ledger: dropped an invalid entry of priority_setters_proven (owner/repo#3)', 'ledger: dropped an invalid entry of priority_setters_proven (owner/repo#4)']);
+  assert.deepEqual(lines, [
+    'ledger: dropped an invalid entry of priority_setters_proven (owner/repo#2)',
+    'ledger: dropped an invalid entry of priority_setters_proven (owner/repo#3)',
+    'ledger: dropped an invalid entry of priority_setters_proven (owner/repo#4)',
+  ]);
 });
 
 // ---- recordLabels: who added a configured priority label (#356)
@@ -68,7 +85,7 @@ const payloadFor = (labels: string[], login?: string) => ({
   action: 'label_updated',
   repository: { full_name: 'o/a' },
   issue: { number: 11, labels: labels.map((name) => ({ name })) },
-  ...(login === undefined ? {} : { sender: { login } })
+  ...(login === undefined ? {} : { sender: { login } }),
 });
 const allowA = new Set(['o/a']);
 async function labelled(extra: Record<string, string> = { PRIORITY_LABELS: '{"bug":30}' }) {
@@ -155,12 +172,19 @@ test('(a) a priority label set by HUMAN_LOGIN starts its ticket first', async ()
 test('(b) a priority label set by an agent is ignored and logged once', async () => {
   const { jobs, dispatcher } = await queueWith();
   const lines: string[] = [];
-  dispatcher.logger = { error: (...args: unknown[]) => { lines.push(args.join(' ')); } };
+  dispatcher.logger = {
+    error: (...args: unknown[]) => {
+      lines.push(args.join(' '));
+    },
+  };
   mark(jobs, 11, ['bug'], 'openhands-agent');
   assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#1']);
   await jobs.persist(Date.now()); // a normal persist must not prune the once-only note
   assert.deepEqual(await startOrder(dispatcher, jobs, 1), ['o/a#2']);
-  assert.deepEqual(lines.filter((line) => line.startsWith('priority label')), ['priority label bug on o/a#11 was added by openhands-agent, not by HUMAN_LOGIN: ignored']);
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith('priority label')),
+    ['priority label bug on o/a#11 was added by openhands-agent, not by HUMAN_LOGIN: ignored'],
+  );
 });
 
 test('(c) a label set through the control API counts without HUMAN_LOGIN', async () => {
@@ -204,8 +228,15 @@ test('(g) begun work of lower priority still goes first', async () => {
 test('setters of a ledger from before #357 do not count, except @control', async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-priority-'));
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ version: 3, jobs: [], labels: { 'o/a#11': { labels: ['bug'], seen: Date.now() }, 'o/a#12': { labels: ['bug'], seen: Date.now() } },
-    priority_setters: { 'o/a#11': { bug: 'marcel' }, 'o/a#12': { bug: '@control' } } }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 3,
+      jobs: [],
+      labels: { 'o/a#11': { labels: ['bug'], seen: Date.now() }, 'o/a#12': { labels: ['bug'], seen: Date.now() } },
+      priority_setters: { 'o/a#11': { bug: 'marcel' }, 'o/a#12': { bug: '@control' } },
+    }),
+  );
   const store = new JobStore(file);
   await store.load();
   assert.equal(store.prioritySetters.has('o/a#11'), false);

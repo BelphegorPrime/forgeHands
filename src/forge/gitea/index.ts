@@ -16,11 +16,17 @@ export class GiteaForge extends ForgejoForge {
   override readonly kind = 'gitea' as const;
   override readonly webhookPath = '/webhooks/gitea';
 
-  override agent(repository: string): AgentApi { return giteaAgentApi(repository); }
+  override agent(repository: string): AgentApi {
+    return giteaAgentApi(repository);
+  }
   // X-Gitea-Signature is the hex HMAC-SHA256 of the body, without a prefix: the same check as Forgejo's header.
   override verifyWebhook(secret: string, raw: Buffer, headers: Parameters<Forge['verifyWebhook']>[2]): boolean {
     return verifyForgejoSignature(secret, raw, headers['x-gitea-signature']);
   }
-  override eventName(headers: Parameters<Forge['eventName']>[0]): unknown { return headers['x-gitea-event']; }
-  override normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> { return normalizeGiteaEvent(...args); }
+  override eventName(headers: Parameters<Forge['eventName']>[0]): unknown {
+    return headers['x-gitea-event'];
+  }
+  override normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> {
+    return normalizeGiteaEvent(...args);
+  }
 }

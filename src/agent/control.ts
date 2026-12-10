@@ -9,7 +9,13 @@ export function controlKey(scope: ControlScope): string {
   return 'global';
 }
 
-export async function applyControl(jobs: JobStore, action: ControlAction, scope: ControlScope, reason: string, now: number): Promise<void> {
+export async function applyControl(
+  jobs: JobStore,
+  action: ControlAction,
+  scope: ControlScope,
+  reason: string,
+  now: number,
+): Promise<void> {
   const key = controlKey(scope);
   const existed = jobs.meta.control !== undefined;
   const previous = jobs.meta.control?.[key];
@@ -27,7 +33,8 @@ export async function applyControl(jobs: JobStore, action: ControlAction, scope:
 
 function matches(scope: string, job: Job): boolean {
   if (scope === 'global') return true;
-  if (scope.startsWith('repository:')) return job.event.repository.full_name.toLowerCase() === scope.slice('repository:'.length);
+  if (scope.startsWith('repository:'))
+    return job.event.repository.full_name.toLowerCase() === scope.slice('repository:'.length);
   if (scope.startsWith('route:')) return job.label === scope.slice('route:'.length);
   return false;
 }
@@ -44,12 +51,28 @@ export function controlBlocks(jobs: JobStore, job: Job): boolean {
 }
 export function controlSnapshot(jobs: JobStore): ControlEntry[] {
   const records = jobs.meta.control ?? {};
-  const keys = Object.keys(records).filter((key) => key !== 'global').sort();
+  const keys = Object.keys(records)
+    .filter((key) => key !== 'global')
+    .sort();
   const ordered = ['global', ...keys];
   return ordered.map((scope) => {
     const record = records[scope];
     const count = activeRuns(jobs, scope);
-    const state = !record || record.action === 'resume' ? 'running' : record.action === 'pause' ? 'paused' : count > 0 ? 'draining' : 'drained';
-    return { scope, state, active_runs: count, since: record?.since ?? null, actor: record?.actor ?? null, reason: record?.reason ?? null };
+    const state =
+      !record || record.action === 'resume'
+        ? 'running'
+        : record.action === 'pause'
+          ? 'paused'
+          : count > 0
+            ? 'draining'
+            : 'drained';
+    return {
+      scope,
+      state,
+      active_runs: count,
+      since: record?.since ?? null,
+      actor: record?.actor ?? null,
+      reason: record?.reason ?? null,
+    };
   });
 }

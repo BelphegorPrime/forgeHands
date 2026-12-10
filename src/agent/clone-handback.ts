@@ -47,7 +47,8 @@ const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
 // A reference attributes a comment only as a complete token: a comment naming #261 must not count for ticket 26, and one naming
 // other.owner/repo#26 or x/owner/repo#26 must not count for owner/repo#26 (a dot or slash before the owner continues another name).
 const mentions = (body: string, reference: string): boolean =>
-  reference !== '' && new RegExp('(?<![0-9a-z_./-])' + reference.replace(REGEX_SPECIAL, '\\$&') + '(?![0-9a-z_-])').test(body);
+  reference !== '' &&
+  new RegExp('(?<![0-9a-z_./-])' + reference.replace(REGEX_SPECIAL, '\\$&') + '(?![0-9a-z_-])').test(body);
 
 // A comment counts only when the agent itself wrote it, it arrived inside the run's window, and its text shows a real failed clone.
 // The class is normalized here so the caller never has to parse clone output again; an unattributed comment on a parent is refused.
@@ -65,8 +66,13 @@ export function classifyCloneHandback(input: CloneHandbackInput): CloneFailureRe
   if (t < runStarted - 60_000 || t > now || now - t > CLONE_BREAKER_WINDOW_MS) return null;
 
   const body = String(input.comment?.body ?? '').toLowerCase();
-  const symptom = REPOSITORY_NOT_FOUND.test(body) || FATAL.test(body) || COULD_NOT_READ_FROM_REMOTE.test(body)
-    || AUTHENTICATION_FAILED.test(body) || COULD_NOT_RESOLVE_HOST.test(body) || DOUBLED_HOST.test(body);
+  const symptom =
+    REPOSITORY_NOT_FOUND.test(body) ||
+    FATAL.test(body) ||
+    COULD_NOT_READ_FROM_REMOTE.test(body) ||
+    AUTHENTICATION_FAILED.test(body) ||
+    COULD_NOT_RESOLVE_HOST.test(body) ||
+    DOUBLED_HOST.test(body);
   if (!MENTIONS_CLONE.test(body) || !symptom) return null;
 
   // A comment on a parent sits where several tickets can see it, so only the text can attribute it. Concurrency does not lift that rule.

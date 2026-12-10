@@ -11,7 +11,10 @@ const NUDGE_MIN_RUN_MS = 180000;
 const NUDGE_TRIES = 2;
 
 // What Nudger reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type NudgerHost = Pick<Dispatcher, 'api' | 'branchExists' | 'config' | 'jobs' | 'logger' | 'now' | 'sendMessage'>;
+export type NudgerHost = Pick<
+  Dispatcher,
+  'api' | 'branchExists' | 'config' | 'jobs' | 'logger' | 'now' | 'sendMessage'
+>;
 
 export class Nudger {
   host: NudgerHost;
@@ -29,16 +32,35 @@ export class Nudger {
   async nudgeIfNoBranch(job: Job, now: number): Promise<boolean> {
     const route = this.host.config.routes.get(job.label);
     // Planner, epic and split routes are not workers: they plan, they do not push a branch of their own.
-    const worker = !!route && route.kind === 'issue' && !job.event.pull_request && !job.event.bot && job.event.type !== 'epic.done'
-      && !this.host.config.epicLabels.has(job.label) && job.label !== this.host.config.splitLabel;
-    if (!this.host.config.nudgeAtPercent || !worker || !this.host.config.forgejo || !job.started || !job.conversation_id || job.nudged !== undefined || job.nudge_settled
-      || job.nudge_gave_up || this.nudgeInflight.has(job.id)) return false;
+    const worker =
+      !!route &&
+      route.kind === 'issue' &&
+      !job.event.pull_request &&
+      !job.event.bot &&
+      job.event.type !== 'epic.done' &&
+      !this.host.config.epicLabels.has(job.label) &&
+      job.label !== this.host.config.splitLabel;
+    if (
+      !this.host.config.nudgeAtPercent ||
+      !worker ||
+      !this.host.config.forgejo ||
+      !job.started ||
+      !job.conversation_id ||
+      job.nudged !== undefined ||
+      job.nudge_settled ||
+      job.nudge_gave_up ||
+      this.nudgeInflight.has(job.id)
+    )
+      return false;
     if (now - job.started < NUDGE_MIN_RUN_MS) return false;
     const last = this.nudgeChecks.get(job.id);
     if (last !== undefined && now - last < NUDGE_CHECK_EVERY_MS) return false;
     this.nudgeChecks.set(job.id, now);
     // A nudge that timed out earlier is resolved first (its marker is looked for), without counting again.
-    if (job.nudge_pending) { this.startNudge(job, { used: job.nudge_pending.used, max: job.nudge_pending.max }); return false; }
+    if (job.nudge_pending) {
+      this.startNudge(job, { used: job.nudge_pending.used, max: job.nudge_pending.max });
+      return false;
+    }
     const repository = job.event.repository.full_name;
     const number = job.event.issue.number;
     let used: number;
@@ -49,7 +71,7 @@ export class Nudger {
       return false;
     }
     const max = route.maxIterations;
-    if (used < Math.ceil(max * this.host.config.nudgeAtPercent / 100)) return false;
+    if (used < Math.ceil((max * this.host.config.nudgeAtPercent) / 100)) return false;
     let pushed: boolean;
     try {
       pushed = await this.host.branchExists(repository, 'ai/issue-' + number);
@@ -57,7 +79,10 @@ export class Nudger {
       this.host.logger.error(job.key + ': the branch is not read, no nudge yet (' + error.message + ')');
       return false;
     }
-    if (pushed) { job.nudge_settled = true; return true; }
+    if (pushed) {
+      job.nudge_settled = true;
+      return true;
+    }
     this.startNudge(job, { used, max });
     return false;
   }
@@ -69,7 +94,9 @@ export class Nudger {
       .catch((error) => this.host.logger.error(job.key + ': nudge failed: ' + error.message))
       .finally(() => {
         this.nudgeInflight.delete(job.id);
-        this.host.jobs.persist(this.host.now()).catch((error) => this.host.logger.error('persist failed:', error.message));
+        this.host.jobs
+          .persist(this.host.now())
+          .catch((error) => this.host.logger.error('persist failed:', error.message));
       });
     this.nudgeInflight.set(job.id, flight);
   }
@@ -79,14 +106,24 @@ export class Nudger {
   // times in all. A refusal (HTTP status: 409, 423, 429, ...) is not a delivery: the next look counts and tries again.
   async runNudge(job: Job, plan: { used: number; max: number }): Promise<void> {
     const number = job.event.issue.number;
-    const pending = job.nudge_pending ??= { marker: '[forgehands-nudge ' + randomUUID().slice(0, 8) + ']', tries: 0, used: plan.used, max: plan.max };
+    const pending = (job.nudge_pending ??= {
+      marker: '[forgehands-nudge ' + randomUUID().slice(0, 8) + ']',
+      tries: 0,
+      used: plan.used,
+      max: plan.max,
+    });
     for (;;) {
       if (pending.tries > 0) {
         let stored: boolean;
         try {
           stored = await this.nudgeInEvents(job, pending.marker);
         } catch (error) {
-          this.host.logger.error(job.key + ': nudge pending, the events could not be read (' + error.message + '), checking again on the next look');
+          this.host.logger.error(
+            job.key +
+              ': nudge pending, the events could not be read (' +
+              error.message +
+              '), checking again on the next look',
+          );
           return;
         }
         if (stored) {
@@ -96,13 +133,19 @@ export class Nudger {
         if (pending.tries >= NUDGE_TRIES) {
           job.nudge_gave_up = true;
           delete job.nudge_pending;
-          this.host.logger.error(job.key + ': the nudge was not delivered after ' + pending.tries + ' tries, no more nudges for this run');
+          this.host.logger.error(
+            job.key + ': the nudge was not delivered after ' + pending.tries + ' tries, no more nudges for this run',
+          );
           return;
         }
       }
       pending.tries += 1;
       try {
-        await this.host.sendMessage(job, this.nudgeText(pending.used, pending.max, number) + ' ' + pending.marker, this.host.config.nudgeTimeoutMs);
+        await this.host.sendMessage(
+          job,
+          this.nudgeText(pending.used, pending.max, number) + ' ' + pending.marker,
+          this.host.config.nudgeTimeoutMs,
+        );
       } catch (error) {
         // An answer with an HTTP status is a refusal: nothing was stored, and the next look tries again.
         if (/^HTTP \d+$/.test(error.message)) {
@@ -127,7 +170,14 @@ export class Nudger {
 
   // Whether a user message with the marker is among the newest events of the conversation. Throws when the events cannot be read.
   async nudgeInEvents(job: Job, marker: string): Promise<boolean> {
-    const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events/search?limit=30&sort_order=TIMESTAMP_DESC', undefined, job.event.repository.full_name);
+    const response = await this.host.api(
+      'GET',
+      '/api/conversations/' +
+        encodeURIComponent(job.conversation_id!) +
+        '/events/search?limit=30&sort_order=TIMESTAMP_DESC',
+      undefined,
+      job.event.repository.full_name,
+    );
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const items = ((await response.json()) as Json)?.items || [];
     return items.some((item: Json) => item?.source !== 'agent' && JSON.stringify(item).includes(marker));
@@ -135,7 +185,12 @@ export class Nudger {
 
   // The agent actions of a conversation so far: OpenHands' event count, restricted to ActionEvent. Throws when the count cannot be read.
   async actionCount(job: Job): Promise<number> {
-    const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events/count?kind=ActionEvent', undefined, job.event.repository.full_name);
+    const response = await this.host.api(
+      'GET',
+      '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/events/count?kind=ActionEvent',
+      undefined,
+      job.event.repository.full_name,
+    );
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const data = (await response.json()) as Json;
     const count = typeof data === 'number' ? data : Number(data?.count);
@@ -146,9 +201,21 @@ export class Nudger {
   // The nudge's text: the default, or NUDGE_MESSAGE with {used}, {max} and {branch} filled in.
   nudgeText(used: number, max: number, number: number): string {
     const branch = 'ai/issue-' + number;
-    if (this.host.config.nudgeMessage) return this.host.config.nudgeMessage.replaceAll('{used}', String(used)).replaceAll('{max}', String(max)).replaceAll('{branch}', branch);
-    return 'You have used ' + used + ' of ' + max + ' actions and have not pushed a branch yet. Stop exploring. Implement the smallest change that meets the acceptance check, '
-      + 'commit and push it to the branch ' + branch + ' and open the draft pull request; or, if something blocks you, write a comment on the issue that names the exact blocker '
-      + 'and finish. Do not start new investigations.';
+    if (this.host.config.nudgeMessage)
+      return this.host.config.nudgeMessage
+        .replaceAll('{used}', String(used))
+        .replaceAll('{max}', String(max))
+        .replaceAll('{branch}', branch);
+    return (
+      'You have used ' +
+      used +
+      ' of ' +
+      max +
+      ' actions and have not pushed a branch yet. Stop exploring. Implement the smallest change that meets the acceptance check, ' +
+      'commit and push it to the branch ' +
+      branch +
+      ' and open the draft pull request; or, if something blocks you, write a comment on the issue that names the exact blocker ' +
+      'and finish. Do not start new investigations.'
+    );
   }
 }

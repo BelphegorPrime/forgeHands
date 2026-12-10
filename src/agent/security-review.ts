@@ -3,7 +3,10 @@ import type { ForgeEvent, Job, Json } from '../types.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What SecurityReview reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SecurityReviewHost = Pick<Dispatcher, 'config' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'merger' | 'now'>;
+export type SecurityReviewHost = Pick<
+  Dispatcher,
+  'config' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'merger' | 'now'
+>;
 
 export class SecurityReview {
   host: SecurityReviewHost;
@@ -25,10 +28,19 @@ export class SecurityReview {
       const files = await this.host.merger.changedFiles(event.repository.full_name, event.pull_request.number);
       const hit = [...new Set(files.filter((name) => policy.deny.some((pattern) => pattern.test(name))))];
       if (!hit.length) return;
-      this.host.jobs.add({ key, label: route, event: { ...event, type: 'ci.sensitive', label: route, protected_files: hit.slice(0, 20) }, status: 'queued', created: this.host.now() });
+      this.host.jobs.add({
+        key,
+        label: route,
+        event: { ...event, type: 'ci.sensitive', label: route, protected_files: hit.slice(0, 20) },
+        status: 'queued',
+        created: this.host.now(),
+      });
       await this.host.jobs.persist(this.host.now());
     } catch (error) {
-      this.host.logger.error('could not start the security review of ' + this.host.issueKey(event) + ':', error.message);
+      this.host.logger.error(
+        'could not start the security review of ' + this.host.issueKey(event) + ':',
+        error.message,
+      );
     }
   }
 
@@ -40,16 +52,35 @@ export class SecurityReview {
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
-      if (await this.host.merger.securityReview(event.repository.full_name, event.pull_request.number, event.ci.commit_sha)) { await this.handOverAfterSecurity(job); return; }
+      if (
+        await this.host.merger.securityReview(
+          event.repository.full_name,
+          event.pull_request.number,
+          event.ci.commit_sha,
+        )
+      ) {
+        await this.handOverAfterSecurity(job);
+        return;
+      }
       if (!job.verdict_retry) {
-        Object.assign(job, { status: 'queued', verdict_retry: 1, started: undefined, conversation_id: undefined, finished: undefined, result: undefined });
+        Object.assign(job, {
+          status: 'queued',
+          verdict_retry: 1,
+          started: undefined,
+          conversation_id: undefined,
+          finished: undefined,
+          result: undefined,
+        });
         this.host.logger.error('security review ' + job.key + ' ended without a comment, running it once more');
         return;
       }
       this.host.logger.error('security review ' + job.key + ' ended twice without a comment');
       await this.handOverAfterSecurity(job);
     } catch (error) {
-      this.host.logger.error('could not check the security review of #' + event.pull_request.number + ':', error.message);
+      this.host.logger.error(
+        'could not check the security review of #' + event.pull_request.number + ':',
+        error.message,
+      );
     }
   }
 
@@ -63,10 +94,20 @@ export class SecurityReview {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || pr.head?.sha !== event.ci.commit_sha) return;
       const labelled = (pr.labels || []).some((label: Json) => label.name === this.host.config.approvedLabel);
-      if (!labelled && !(this.host.config.verdictSource !== 'comment' && (await this.host.merger.reviewOf(event.repository.full_name, event.pull_request.number, pr.head.sha)).ok)) return;
+      if (
+        !labelled &&
+        !(
+          this.host.config.verdictSource !== 'comment' &&
+          (await this.host.merger.reviewOf(event.repository.full_name, event.pull_request.number, pr.head.sha)).ok
+        )
+      )
+        return;
       await this.host.merger.handle(event);
     } catch (error) {
-      this.host.logger.error('could not hand #' + event.pull_request.number + ' over after its security review:', error.message);
+      this.host.logger.error(
+        'could not hand #' + event.pull_request.number + ' over after its security review:',
+        error.message,
+      );
     }
   }
 }

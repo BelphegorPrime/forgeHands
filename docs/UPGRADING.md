@@ -6,21 +6,21 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 Many features added since 0.4.0 are **on by default**, so a setup that only changes the image gets them. Check each row before you upgrade, and set its switch if you want the old behaviour:
 
-| Since | Feature, on by default | Switch to turn it off |
-| --- | --- | --- |
-| 0.4.10 | Review and merge in a repository without any CI workflow | `REVIEW_WITHOUT_CI=0` |
-| 0.4.11 | A comment of `HUMAN_LOGIN` restarts a failed run | `COMMENT_RESTARTS=0` |
-| 0.6.0 | A stuck or timed out run is continued once; a round escalates to `escalate_to` | `RESUME_ATTEMPTS=0`, `FAILURE_ESCALATE=0` |
-| 0.6.0 | A request for changes of the operator starts a round | `HUMAN_REVIEW_ROUNDS=0` |
-| 0.8.0 | A paused run is resumed (up to 3 times) | `PAUSE_RESUMES=0` |
-| 0.8.0 | Nudge at 65 % of the iteration limit, stall alert after 90 minutes, ledger sync every 6 hours, closed tickets hidden after 7 days | `NUDGE_AT_PERCENT=0`, `STALL_ALERT_MINUTES=0`, `LEDGER_SYNC_HOURS=0`, `STATUS_HIDE_DAYS=0` |
-| 0.8.2 | **A red default branch after a ForgeHands merge is reverted** | `REVERT_ON_RED=0` |
-| 0.9.0 | A comment answers a planner and restarts it | `PLAN_ANSWER_RESTARTS=0` |
-| 0.9.3 | The review sweep every 10 minutes starts missing reviews and merges approved pull requests whose event was lost | `REVIEW_SWEEP_MINUTES=0` |
-| 0.9.7 | The stuck-PR watchdog blocks pull requests that nothing moves on | `STUCK_PR_MINUTES=0` |
-| 0.9.8 | The ticket pre-flight checks a worker's ticket before it starts; the reviewer gets the forge's check results | `TICKET_PREFLIGHT=0`, `CHECKS_FROM_CI=0` |
-| 0.9.10 | A worker that hands its ticket back is run again or escalated; an epic left open goes back to the planner | `HANDBACK_HANDLING=0`, `EPIC_GAP_REPLAN=0` |
-| 0.9.18 | The ticket watchdog restarts stalled tickets | `TICKET_STALL_MINUTES=0` |
+| Since  | Feature, on by default                                                                                                            | Switch to turn it off                                                                      |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 0.4.10 | Review and merge in a repository without any CI workflow                                                                          | `REVIEW_WITHOUT_CI=0`                                                                      |
+| 0.4.11 | A comment of `HUMAN_LOGIN` restarts a failed run                                                                                  | `COMMENT_RESTARTS=0`                                                                       |
+| 0.6.0  | A stuck or timed out run is continued once; a round escalates to `escalate_to`                                                    | `RESUME_ATTEMPTS=0`, `FAILURE_ESCALATE=0`                                                  |
+| 0.6.0  | A request for changes of the operator starts a round                                                                              | `HUMAN_REVIEW_ROUNDS=0`                                                                    |
+| 0.8.0  | A paused run is resumed (up to 3 times)                                                                                           | `PAUSE_RESUMES=0`                                                                          |
+| 0.8.0  | Nudge at 65 % of the iteration limit, stall alert after 90 minutes, ledger sync every 6 hours, closed tickets hidden after 7 days | `NUDGE_AT_PERCENT=0`, `STALL_ALERT_MINUTES=0`, `LEDGER_SYNC_HOURS=0`, `STATUS_HIDE_DAYS=0` |
+| 0.8.2  | **A red default branch after a ForgeHands merge is reverted**                                                                     | `REVERT_ON_RED=0`                                                                          |
+| 0.9.0  | A comment answers a planner and restarts it                                                                                       | `PLAN_ANSWER_RESTARTS=0`                                                                   |
+| 0.9.3  | The review sweep every 10 minutes starts missing reviews and merges approved pull requests whose event was lost                   | `REVIEW_SWEEP_MINUTES=0`                                                                   |
+| 0.9.7  | The stuck-PR watchdog blocks pull requests that nothing moves on                                                                  | `STUCK_PR_MINUTES=0`                                                                       |
+| 0.9.8  | The ticket pre-flight checks a worker's ticket before it starts; the reviewer gets the forge's check results                      | `TICKET_PREFLIGHT=0`, `CHECKS_FROM_CI=0`                                                   |
+| 0.9.10 | A worker that hands its ticket back is run again or escalated; an epic left open goes back to the planner                         | `HANDBACK_HANDLING=0`, `EPIC_GAP_REPLAN=0`                                                 |
+| 0.9.18 | The ticket watchdog restarts stalled tickets                                                                                      | `TICKET_STALL_MINUTES=0`                                                                   |
 
 Configuration that must change:
 
@@ -72,18 +72,18 @@ These apply from the first start on 0.4.0:
 
 ### New features and their switches
 
-| Feature | Switch | Default | Where to read |
-| --- | --- | --- | --- |
-| Gitea and GitLab as forges | `FORGE=gitea` or `FORGE=gitlab`; neutral names `FORGE_URL`, `FORGE_TOKEN`, `FORGE_WEBHOOK_SECRET` (the `FORGEJO_*` names keep working) | `forgejo` | README, Forge setup |
-| Native reviews as the verdict, several approvals | `VERDICT_SOURCE=review` or `both`, `REQUIRED_APPROVALS`, `forgejo_token_secret` on review routes | `comment`, 1 | README, Reviewer accounts |
-| Escalation of the last round to a stronger profile | `escalate_to` on a round route, `ESCALATE_FROM_ROUND` | off | README, Follow-up rounds and escalation |
-| Dependency bot pull requests (Renovate) | `BOT_AUTHORS`, `BOT_BRANCH_PREFIXES`, `BOT_FIX_ROUNDS` | off | README, Dependency bot pull requests |
-| Reminders for pull requests that wait for a human | `REMIND_AFTER_DAYS`, `REMIND_MAX`, `STALE_LABEL` | off | README, Reminders |
-| Notifications of ForgeHands' own (SMTP, webhook, daily digest) instead of the forge's mail | `SMTP_*`, `NOTIFY_WEBHOOK_URL`, `NOTIFY_IMMEDIATE`, `NOTIFY_DIGEST`, `HUMAN_MENTION` | off | README, Notifications |
-| Dry run | `DRY_RUN=1`, `DRY_RUN_REPOS` | off | README, Dry run |
-| Cleaning of the OpenHands workspace and a disk guard (0.7.0) | `WORKSPACE_CLEANUP_DIR`, `DISK_WARN_PERCENT`, `DISK_MIN_FREE_GB` | off | README, Cleaning the workspace |
-| Token for the status page, summary, Prometheus metrics | `STATUS_TOKEN`, `GET /metrics` | open | README, Status page and metrics |
-| Revert rate of the merges and an alert above a threshold (per repository, once a day) | `REVERT_RATE_ALERT` (percent), `REVERT_RATE_MIN_MERGES` | off (`0`), 10 | README, The revert rate |
+| Feature                                                                                    | Switch                                                                                                                                 | Default       | Where to read                           |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------------------------------- |
+| Gitea and GitLab as forges                                                                 | `FORGE=gitea` or `FORGE=gitlab`; neutral names `FORGE_URL`, `FORGE_TOKEN`, `FORGE_WEBHOOK_SECRET` (the `FORGEJO_*` names keep working) | `forgejo`     | README, Forge setup                     |
+| Native reviews as the verdict, several approvals                                           | `VERDICT_SOURCE=review` or `both`, `REQUIRED_APPROVALS`, `forgejo_token_secret` on review routes                                       | `comment`, 1  | README, Reviewer accounts               |
+| Escalation of the last round to a stronger profile                                         | `escalate_to` on a round route, `ESCALATE_FROM_ROUND`                                                                                  | off           | README, Follow-up rounds and escalation |
+| Dependency bot pull requests (Renovate)                                                    | `BOT_AUTHORS`, `BOT_BRANCH_PREFIXES`, `BOT_FIX_ROUNDS`                                                                                 | off           | README, Dependency bot pull requests    |
+| Reminders for pull requests that wait for a human                                          | `REMIND_AFTER_DAYS`, `REMIND_MAX`, `STALE_LABEL`                                                                                       | off           | README, Reminders                       |
+| Notifications of ForgeHands' own (SMTP, webhook, daily digest) instead of the forge's mail | `SMTP_*`, `NOTIFY_WEBHOOK_URL`, `NOTIFY_IMMEDIATE`, `NOTIFY_DIGEST`, `HUMAN_MENTION`                                                   | off           | README, Notifications                   |
+| Dry run                                                                                    | `DRY_RUN=1`, `DRY_RUN_REPOS`                                                                                                           | off           | README, Dry run                         |
+| Cleaning of the OpenHands workspace and a disk guard (0.7.0)                               | `WORKSPACE_CLEANUP_DIR`, `DISK_WARN_PERCENT`, `DISK_MIN_FREE_GB`                                                                       | off           | README, Cleaning the workspace          |
+| Token for the status page, summary, Prometheus metrics                                     | `STATUS_TOKEN`, `GET /metrics`                                                                                                         | open          | README, Status page and metrics         |
+| Revert rate of the merges and an alert above a threshold (per repository, once a day)      | `REVERT_RATE_ALERT` (percent), `REVERT_RATE_MIN_MERGES`                                                                                | off (`0`), 10 | README, The revert rate                 |
 
 ### Setting up reviewer accounts (optional)
 
@@ -156,6 +156,7 @@ FAILURE_ESCALATE=0
 ```
 
 **Rollback.** Go back to 0.5.1. A job whose conversation was continued when it went back is polled as before: its conversation state decides, and a stuck conversation goes to the human as 0.5.1 did. The unanswered run call of such a job (`resume_pending`) is not repeated by 0.5.1.
+
 ### Also in 0.6.0: a request for changes of the operator starts a round
 
 In comment mode (the default `VERDICT_SOURCE=comment`) a formal request for changes of `HUMAN_LOGIN` on a pull request did nothing; the label `ai:changes` had to be set by hand. From 0.6.0 that request starts the changes round itself, as the label does.
@@ -505,6 +506,7 @@ The stuck-PR watchdog (`STUCK_PR_MINUTES`, default 90) missed agent pull request
 ## Upgrading to 0.11.0: the status page is closed without a token
 
 **What changes.** Without `STATUS_TOKEN`, ForgeHands closes these endpoints. They used to be open to everybody who could reach the port, with a warning at start:
+
 - `/` (the dashboard), `/api/dashboard` and `/dashboard/ws`
 - `/status` and `/status.json`
 - `/metrics`
@@ -512,6 +514,7 @@ The stuck-PR watchdog (`STUCK_PR_MINUTES`, default 90) missed agent pull request
 They now answer `401` with `{"error": "status_closed"}`. `/healthz` stays open.
 
 **What to do.**
+
 - **Recommended:** set `STATUS_TOKEN` (at least 16 characters) and send it as `Authorization: Bearer <token>`. Prometheus does this with `credentials_file`, see "Status page and metrics" in the README.
 - **To keep the old open page:** set `STATUS_PUBLIC=1`. Only do this when the port is reachable from a trusted network alone. Setting both variables stops the start.
 
@@ -530,13 +533,12 @@ Nothing stops working. These settings are deprecated and will be removed in 1.0.
 
 The settings that warned at start since 0.11.0 are removed. A start with one of them still set **stops** with a message that names what to set instead. Check your environment for them before you upgrade:
 
-| Removed | Instead |
-| --- | --- |
+| Removed                                                  | Instead                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FORGEJO_URL`, `FORGEJO_TOKEN`, `FORGEJO_WEBHOOK_SECRET` | `FORGE_URL`, `FORGE_TOKEN` and `FORGE_WEBHOOK_SECRET`, also in `AGENT_SECRETS` (for example `AGENT_SECRETS=FORGE_TOKEN,FORGE_URL`). The agents still receive the values as `FORGEJO_URL` and `FORGEJO_TOKEN`, so prompts and scripts in the agent are unchanged. |
-| `HUMAN_REVIEW_ROUNDS` | Remove it. A request for changes of `HUMAN_LOGIN` always starts a round. |
-| `HANDBACK_HANDLING` | Remove it. A run that hands its ticket back by a comment is always handled as a hand-back. |
+| `HUMAN_REVIEW_ROUNDS`                                    | Remove it. A request for changes of `HUMAN_LOGIN` always starts a round.                                                                                                                                                                                         |
+| `HANDBACK_HANDLING`                                      | Remove it. A run that hands its ticket back by a comment is always handled as a hand-back.                                                                                                                                                                       |
 
 `TIER_WEEKLY_BUDGETS` (removed in 0.4.0) is no longer mentioned at start. Setting it does nothing.
 
 **Rollback.** Go back to the last 0.x release. It reads the same ledger.
-

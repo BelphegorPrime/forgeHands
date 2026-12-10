@@ -19,11 +19,27 @@ const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 const PARENT = '7777777777777777777777777777777777777777';
 const CHECK = 'image / image (push)';
 const RUN = 1;
-const red = (sha = SHA) => ({ type: 'ci.main_failure', source: 'forgejo', action: 'action_run_failure', label: 'main:red', repository: { full_name: repo, default_branch: 'main' },
-  issue: { number: 0, title: '', body: '', html_url: null, comments: 0, labels: [] }, ci: { run_id: 1, workflow: 'image.yaml', commit_sha: sha, status: 'failure', html_url: null }, sender: { login: null } });
+const red = (sha = SHA) => ({
+  type: 'ci.main_failure',
+  source: 'forgejo',
+  action: 'action_run_failure',
+  label: 'main:red',
+  repository: { full_name: repo, default_branch: 'main' },
+  issue: { number: 0, title: '', body: '', html_url: null, comments: 0, labels: [] },
+  ci: { run_id: 1, workflow: 'image.yaml', commit_sha: sha, status: 'failure', html_url: null },
+  sender: { login: null },
+});
 // A combined status as Forgejo answers it: `state` and the per-check list.
-const combined = (state, checks) => ({ state, total_count: checks.length, statuses: checks.map((status) => ({ context: CHECK, status })) });
-let dir; let clock; let world; let logs; let counter = 0;
+const combined = (state, checks) => ({
+  state,
+  total_count: checks.length,
+  statuses: checks.map((status) => ({ context: CHECK, status })),
+});
+let dir;
+let clock;
+let world;
+let logs;
+let counter = 0;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -38,28 +54,42 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
-const answer = (value) => value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
+const answer = (value) =>
+  value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
 // The fake Forgejo: the merged pull request #27, the commit statuses (a list of answers per sha: the last one sticks), the first parent of the
 // merge commit (or none). Writes are recorded.
 function freshWorld() {
   return {
-    pulls: { 27: { number: 27, state: 'closed', merged: true, title: 'Change', head: { ref: 'ai/issue-26', sha: 'beef' }, base: { ref: 'main' } } },
+    pulls: {
+      27: {
+        number: 27,
+        state: 'closed',
+        merged: true,
+        title: 'Change',
+        head: { ref: 'ai/issue-26', sha: 'beef' },
+        base: { ref: 'main' },
+      },
+    },
     statuses: { [SHA]: [combined('failure', ['failure'])], [PARENT]: [combined('success', ['success'])] },
     parents: { [SHA]: [PARENT] },
     reads: {},
     writes: [],
     run: { status: 'failure' },
-    rerunFails: false
+    rerunFails: false,
   };
 }
 async function send(url, request) {
   const u = new URL(url);
   if (u.host !== 'forge.example') {
     if (request.method === 'POST') return { ok: true, status: 201, json: async () => ({ id: 'conv-1' }) };
-    return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } }),
+    };
   }
   const path = u.pathname.replace(API, '');
   if (request.method === 'POST' && path === '/actions/runs/' + RUN + '/rerun') {
@@ -68,7 +98,10 @@ async function send(url, request) {
     world.run = { status: 'running' };
     return answer({});
   }
-  if (request.method !== 'GET') { world.writes.push({ method: request.method, path, body: request.body ? JSON.parse(request.body) : undefined }); return answer({}); }
+  if (request.method !== 'GET') {
+    world.writes.push({ method: request.method, path, body: request.body ? JSON.parse(request.body) : undefined });
+    return answer({});
+  }
   if (path === '/actions/runs/' + RUN) return answer({ status: world.run.status });
   const one = /^\/pulls\/(\d+)$/.exec(path);
   if (one) return answer(world.pulls[one[1]] ?? { __status: 404 });
@@ -76,7 +109,7 @@ async function send(url, request) {
   if (status) {
     const sha = status[1];
     const answers = world.statuses[sha] ?? [combined('failure', ['failure'])];
-    const index = world.reads[sha] = (world.reads[sha] ?? 0) + 1;
+    const index = (world.reads[sha] = (world.reads[sha] ?? 0) + 1);
     return answer(answers[Math.min(index, answers.length) - 1]);
   }
   const git = /^\/git\/commits\/([0-9a-f]+)$/.exec(path);
@@ -89,19 +122,38 @@ async function send(url, request) {
 }
 async function build() {
   const config = loadConfig(env());
-  const jobs = new JobStore(join(dir, 'jobs-' + (counter++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
-  const logger = { error(...args) { logs.push(args.join(' ')); } };
+  const logger = {
+    error(...args) {
+      logs.push(args.join(' '));
+    },
+  };
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
-  jobs.merges.push({ repository: repo, number: 27, branch: 'ai/issue-26', sha: SHA, merged_at: clock - 10 * MINUTE, two_keys: false });
+  jobs.merges.push({
+    repository: repo,
+    number: 27,
+    branch: 'ai/issue-26',
+    sha: SHA,
+    merged_at: clock - 10 * MINUTE,
+    two_keys: false,
+  });
   return { config, jobs, dispatcher };
 }
-const comments = () => world.writes.filter((write) => write.method === 'POST' && /\/comments$/.test(write.path)).map((write) => write.body.body);
+const comments = () =>
+  world.writes
+    .filter((write) => write.method === 'POST' && /\/comments$/.test(write.path))
+    .map((write) => write.body.body);
 const rerunRecords = (t) => t.jobs.reruns.filter((entry) => entry.repository === repo.toLowerCase());
 const rerunCalls = () => world.rerunCalls ?? 0;
 const revertRuns = (t) => t.jobs.list().filter((job) => job.label === 'main:red');
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-first-parent-')); clock = Date.parse('2026-11-18T12:00:00Z'); world = freshWorld(); logs = []; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-first-parent-'));
+  clock = Date.parse('2026-11-18T12:00:00Z');
+  world = freshWorld();
+  logs = [];
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('pre-existing red: the check was already red on the first parent, so no revert is started, one comment says so, and a second run of the commit adds none', async () => {
@@ -213,5 +265,8 @@ test('a first parent that cannot be read: nothing is reverted, and the human is 
   assert.equal((await t.dispatcher.enqueue(red())).status, 'unknown_cause');
   assert.equal(revertRuns(t).length, 0);
   assert.equal(t.jobs.merges[0].needed_human, true);
-  assert.match(comments()[0], /could not be read, so it is not known whether this merge caused it\. No revert is started\./);
+  assert.match(
+    comments()[0],
+    /could not be read, so it is not known whether this merge caused it\. No revert is started\./,
+  );
 });

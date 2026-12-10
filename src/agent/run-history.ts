@@ -15,8 +15,8 @@ export interface RunHistorySnapshot {
 
 type Fields = Record<string, unknown>;
 const fields = (value: unknown): Fields | undefined =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Fields : undefined;
-const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : undefined;
+const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 const timestamp = (value: unknown): number => {
   const stamp = text(value);
   // SDK timestamps without an offset represent UTC, not the digest host's local time.
@@ -24,7 +24,11 @@ const timestamp = (value: unknown): number => {
 };
 const iso = (time: number): string => new Date(time).toJSON() ?? 'unknown';
 const singleLine = (value: string): string => value.replace(/[\r\n\t]/g, ' ').trim();
-const block = (value: string): string => value.split(/\r\n?|\n/).map((line) => '    ' + line).join('\n');
+const block = (value: string): string =>
+  value
+    .split(/\r\n?|\n/)
+    .map((line) => '    ' + line)
+    .join('\n');
 
 function clip(value: string, limit: number, size: (char: string) => number = Buffer.byteLength): string {
   let index = 0;
@@ -37,23 +41,30 @@ function clip(value: string, limit: number, size: (char: string) => number = Buf
 }
 
 function textParts(content: unknown): string[] {
-  return Array.isArray(content) ? content.flatMap((value: unknown) => {
-    const part = fields(value);
-    return part?.type === 'text' && typeof part.text === 'string' ? [part.text] : [];
-  }) : [];
+  return Array.isArray(content)
+    ? content.flatMap((value: unknown) => {
+        const part = fields(value);
+        return part?.type === 'text' && typeof part.text === 'string' ? [part.text] : [];
+      })
+    : [];
 }
 
 function orderEvents(events: readonly unknown[]): Fields[] {
   const valid = events.map(fields).filter((event) => event !== undefined);
-  const dated = valid.map((event) => ({ event, time: timestamp(event.timestamp) }))
-    .filter(({ time }) => Number.isFinite(time)).sort((a, b) => a.time - b.time);
+  const dated = valid
+    .map((event) => ({ event, time: timestamp(event.timestamp) }))
+    .filter(({ time }) => Number.isFinite(time))
+    .sort((a, b) => a.time - b.time);
   let next = 0;
-  return valid.map((event) => Number.isFinite(timestamp(event.timestamp)) ? dated[next++]!.event : event);
+  return valid.map((event) => (Number.isFinite(timestamp(event.timestamp)) ? dated[next++]!.event : event));
 }
 
 function terminalObservation(event: Fields): Fields | undefined {
   const observation = fields(event.observation);
-  if (event.kind === 'ObservationEvent' && (observation?.kind === 'TerminalObservation' || observation?.kind === 'CmdOutputObservation')) {
+  if (
+    event.kind === 'ObservationEvent' &&
+    (observation?.kind === 'TerminalObservation' || observation?.kind === 'CmdOutputObservation')
+  ) {
     return observation;
   }
 }
@@ -64,22 +75,49 @@ function exitCode(observation: Fields | undefined): number | undefined {
 }
 
 // The options of `git push` a digest still reads a push from; any other option, abbreviated or not, makes the push unproven.
-const SAFE_PUSH_OPTIONS = new Set(['-u', '--set-upstream', '--porcelain', '-f', '--force', '--force-with-lease', '--force-if-includes', '-q', '--quiet', '-v', '--verbose', '--no-verify', '--progress', '--no-progress']);
+const SAFE_PUSH_OPTIONS = new Set([
+  '-u',
+  '--set-upstream',
+  '--porcelain',
+  '-f',
+  '--force',
+  '--force-with-lease',
+  '--force-if-includes',
+  '-q',
+  '--quiet',
+  '-v',
+  '--verbose',
+  '--no-verify',
+  '--progress',
+  '--no-progress',
+]);
 
 function pushed(command: string, observation: Fields | undefined): string | undefined {
   // A zero shell status is not proof of a ref update. Require Git's status report as well, and attribute a push only to a plain
   // `git push` whose argv is literal: no quoting, escapes, expansions or compound shell syntax, and only options that cannot turn the push
   // into a dry run (Git accepts abbreviations, `-n` and clusters of short options, so options are allowed by list, not refused by pattern).
   const words = command.trim().split(/\s+/);
-  if (exitCode(observation) !== 0 || words[0] !== 'git' || words[1] !== 'push' || !words.every((word) => /^[\w./:@=+,-]+$/.test(word)) ||
-    !words.slice(2).every((word) => !word.startsWith('-') || SAFE_PUSH_OPTIONS.has(word.split('=')[0]!))) return;
+  if (
+    exitCode(observation) !== 0 ||
+    words[0] !== 'git' ||
+    words[1] !== 'push' ||
+    !words.every((word) => /^[\w./:@=+,-]+$/.test(word)) ||
+    !words.slice(2).every((word) => !word.startsWith('-') || SAFE_PUSH_OPTIONS.has(word.split('=')[0]!))
+  )
+    return;
   let report = false;
   let update: string | undefined;
   for (const line of textParts(observation?.content).join('\n').split(/\r?\n/)) {
     if (line.startsWith('To ')) report = true;
     if (!report) continue;
-    const normal = /^ ([ *+])\s+(\[new branch\]|[a-f\d]{4,64}\.{2,3}[a-f\d]{4,64})\s+\S+ -> ([\w./-]+)\s*(?:\(forced update\))?\s*$/.exec(line);
-    const porcelain = /^([ *+])\t[^\s:]+:refs\/heads\/([\w./-]+)\t(\[new branch\]|[a-f\d]{4,64}\.{2,3}[a-f\d]{4,64})(?: \(forced update\))?$/.exec(line);
+    const normal =
+      /^ ([ *+])\s+(\[new branch\]|[a-f\d]{4,64}\.{2,3}[a-f\d]{4,64})\s+\S+ -> ([\w./-]+)\s*(?:\(forced update\))?\s*$/.exec(
+        line,
+      );
+    const porcelain =
+      /^([ *+])\t[^\s:]+:refs\/heads\/([\w./-]+)\t(\[new branch\]|[a-f\d]{4,64}\.{2,3}[a-f\d]{4,64})(?: \(forced update\))?$/.exec(
+        line,
+      );
     if (!normal && !porcelain) continue;
     const branch = normal?.[3] ?? porcelain![2]!;
     const commit = /\.+([a-f\d]+)$/.exec(normal?.[2] ?? porcelain![3]!)?.[1];
@@ -92,13 +130,22 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
   const clean = (value: string): string => redact(value, secrets).replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
   const short = (value: string): string => clip(singleLine(clean(value)), 256);
   const header = [
-    '# Run history', '', block([
-      `Repository: ${short(run.repository)}`, `Issue: #${run.issue}`,
-      ...(run.pr === undefined ? [] : [`PR: #${run.pr}`]), `Label: ${short(run.label)}`, `Kind: ${short(run.kind)}`,
-      ...(run.tier === undefined ? [] : [`Tier: ${short(run.tier)}`]),
-      ...(run.started === undefined ? [] : [`Started: ${iso(run.started)}`]), `Finished: ${iso(run.finished)}`,
-      `Result: ${short(run.result)}`, ...(run.conversationId === undefined ? [] : [`Conversation: ${short(run.conversationId)}`]),
-    ].join('\n')),
+    '# Run history',
+    '',
+    block(
+      [
+        `Repository: ${short(run.repository)}`,
+        `Issue: #${run.issue}`,
+        ...(run.pr === undefined ? [] : [`PR: #${run.pr}`]),
+        `Label: ${short(run.label)}`,
+        `Kind: ${short(run.kind)}`,
+        ...(run.tier === undefined ? [] : [`Tier: ${short(run.tier)}`]),
+        ...(run.started === undefined ? [] : [`Started: ${iso(run.started)}`]),
+        `Finished: ${iso(run.finished)}`,
+        `Result: ${short(run.result)}`,
+        ...(run.conversationId === undefined ? [] : [`Conversation: ${short(run.conversationId)}`]),
+      ].join('\n'),
+    ),
   ].join('\n');
   const ordered = orderEvents(events);
   const byAction = new Map<string, Fields>();
@@ -129,12 +176,18 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
         if (/^## (?:Verdict|Security review):/.test(line)) verdict = line;
       }
     } else if (event.kind === 'ConversationErrorEvent') {
-      if (typeof event.code === 'string' && typeof event.detail === 'string') lastError = { code: event.code, detail: event.detail };
+      if (typeof event.code === 'string' && typeof event.detail === 'string')
+        lastError = { code: event.code, detail: event.detail };
     } else if (event.kind === 'ActionEvent') {
       const action = fields(event.action);
       const path = text(action?.path);
-      if (path && (action?.kind === 'FileEditAction' || (action?.kind === 'FileEditorAction' &&
-        ['create', 'str_replace', 'insert', 'undo_edit'].some((edit) => edit === action.command)))) paths.add(short(path));
+      if (
+        path &&
+        (action?.kind === 'FileEditAction' ||
+          (action?.kind === 'FileEditorAction' &&
+            ['create', 'str_replace', 'insert', 'undo_edit'].some((edit) => edit === action.command)))
+      )
+        paths.add(short(path));
       if (action?.kind !== 'TerminalAction' && action?.kind !== 'CmdRunAction') continue;
       const command = text(action.command);
       if (!command?.trim() || action.is_input === true || action.reset === true) continue;
@@ -152,7 +205,9 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
   }
 
   let digest = header;
-  const section = (title: string, body: string): void => { digest += `\n\n## ${title}\n\n${block(body)}`; };
+  const section = (title: string, body: string): void => {
+    digest += `\n\n## ${title}\n\n${block(body)}`;
+  };
   if (finalMessage) digest += '\n\n## Final message\n\n' + clip(block(clip(finalMessage, 2_048)), 3_072);
   if (verdict) section('Review', clip(singleLine(verdict), 256));
   if (lastError) section('Last error', `${short(lastError.code)}: ${clip(singleLine(clean(lastError.detail)), 512)}`);

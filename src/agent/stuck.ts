@@ -11,14 +11,16 @@ export const stuckKey = (repository: string, number: number): string => reposito
 export function blockedTickets(records: Map<string, StuckRecord>): Set<string> {
   const tickets = new Set<string>();
   // A revert pull request without a ticket (issue 0) blocks no ticket.
-  for (const record of records.values()) if (record.blocked && record.issue > 0) tickets.add(record.repository.toLowerCase() + '#' + record.issue);
+  for (const record of records.values())
+    if (record.blocked && record.issue > 0) tickets.add(record.repository.toLowerCase() + '#' + record.issue);
   return tickets;
 }
 
 // The tickets ("repo#issue", lower case) the ticket watchdog called a human for (`human`, see StalledRecord): they wait behind the same chain as a blocked pull request.
 export function stalledTickets(records: Map<string, StalledRecord>): Set<string> {
   const tickets = new Set<string>();
-  for (const record of records.values()) if (record.human) tickets.add(record.repository.toLowerCase() + '#' + record.issue);
+  for (const record of records.values())
+    if (record.human) tickets.add(record.repository.toLowerCase() + '#' + record.issue);
   return tickets;
 }
 
@@ -38,7 +40,11 @@ export function behindBlocked(jobs: Job[], blocked: Set<string>): Map<string, nu
       if (blocked.has(node)) found.push(Number(node.slice(node.lastIndexOf('#') + 1)));
       queue.push(...(graph.get(node) ?? []));
     }
-    if (found.length) result.set(start, found.sort((a, b) => a - b));
+    if (found.length)
+      result.set(
+        start,
+        found.sort((a, b) => a - b),
+      );
   }
   return result;
 }

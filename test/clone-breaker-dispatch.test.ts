@@ -26,19 +26,38 @@ const env = () => ({
   OPENHANDS_API_KEY: 'k'.repeat(24),
   TICKET_PREFLIGHT: '0',
   ALLOWED_REPOS: repo + ',owner/quiet',
-  LABEL_ROUTES: JSON.stringify({ 'ai:plan': { profile: PLANNER, tier: 'strong' }, 'ai:ready': { profile: WORKER, tier: 'free' } }),
+  LABEL_ROUTES: JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong' },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+  }),
   ERROR_RETRIES: '1',
   FORGE_URL: 'https://forge.example',
   FORGE_TOKEN: 'tok-secret-value',
   MERGE_POLICY: JSON.stringify({ [repo]: { deny: ['compose.yaml'] } }),
-  DATA_FILE: join(dir, 'deliveries.json')
+  DATA_FILE: join(dir, 'deliveries.json'),
 });
 // No test path in this slice talks to the forge or OpenHands; a call fails the test instead of escaping to the network.
-const noNetwork = async () => { throw new Error('unexpected network call'); };
+const noNetwork = async () => {
+  throw new Error('unexpected network call');
+};
 const recording = () => {
   const sent = [];
-  const channel = { name: 'fake', async send(message) { sent.push(message); } };
-  return { notifier: new Notifier([channel], ['handover'], () => false, quiet, () => {}), sent };
+  const channel = {
+    name: 'fake',
+    async send(message) {
+      sent.push(message);
+    },
+  };
+  return {
+    notifier: new Notifier(
+      [channel],
+      ['handover'],
+      () => false,
+      quiet,
+      () => {},
+    ),
+    sent,
+  };
 };
 async function build(notifier) {
   const config = loadConfig(env());
@@ -46,17 +65,27 @@ async function build(notifier) {
   await jobs.load();
   return { config, jobs, dispatcher: new Dispatcher(config, jobs, noNetwork, quiet, () => clock, notifier) };
 }
-const report = (conversation, repository = 'owner/a', failureClass = 'clone_failed') => ({ class: failureClass, repository, conversation });
+const report = (conversation, repository = 'owner/a', failureClass = 'clone_failed') => ({
+  class: failureClass,
+  repository,
+  conversation,
+});
 const owner = repo + '#1:ai:ready';
-const transition = (from, to) => metrics.read('forgehands_clone_breaker_transitions_total')
-  .find((row) => row.labels.from === from && row.labels.to === to)?.value ?? 0;
+const transition = (from, to) =>
+  metrics
+    .read('forgehands_clone_breaker_transitions_total')
+    .find((row) => row.labels.from === from && row.labels.to === to)?.value ?? 0;
 async function trip(dispatcher) {
   await dispatcher.reportCloneFailure(report('conv-1', 'owner/a'), 'owner/a');
   await dispatcher.reportCloneFailure(report('conv-2', 'owner/a'), 'owner/a');
   return dispatcher.reportCloneFailure(report('conv-3', 'owner/b', 'repository_not_found'), 'owner/b');
 }
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-clone-breaker-dispatch-')); clock = 1_000_000; metrics.reset(); });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-clone-breaker-dispatch-'));
+  clock = 1_000_000;
+  metrics.reset();
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('three reports in two repositories open the breaker: one closed->open transition and one hand-over', async () => {
@@ -160,8 +189,16 @@ test('the hand-over holds no URL, no token and no raw evidence', async () => {
 });
 
 test('the fixed clone breaker text exists in English and German', () => {
-  for (const [language, word] of [['en', /paused/i], ['de', /pausiert/i]]) {
-    const message = immediateMessage(language, 'handover', { repository: repo, number: 0, title: 'ForgeHands: new starts are paused', why: 'clone_breaker' });
+  for (const [language, word] of [
+    ['en', /paused/i],
+    ['de', /pausiert/i],
+  ]) {
+    const message = immediateMessage(language, 'handover', {
+      repository: repo,
+      number: 0,
+      title: 'ForgeHands: new starts are paused',
+      why: 'clone_breaker',
+    });
     assert.match(message.subject, word);
     assert.match(message.text, word);
     assert.doesNotMatch(message.text, /https?:\/\//i);

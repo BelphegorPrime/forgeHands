@@ -5,7 +5,23 @@ import { test } from 'node:test';
 import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
-import { ctx, PLANNER, WORKER, ESCALATE, repo, env, event, starts, webhook, issue, pull, ticket, buildComments, postComment, endLast } from './helpers/direct.ts';
+import {
+  ctx,
+  PLANNER,
+  WORKER,
+  ESCALATE,
+  repo,
+  env,
+  event,
+  starts,
+  webhook,
+  issue,
+  pull,
+  ticket,
+  buildComments,
+  postComment,
+  endLast,
+} from './helpers/direct.ts';
 
 test('a comment of HUMAN_LOGIN restarts the failed run of its label, as a new label would, and the run reads the comment', async () => {
   const t = await buildComments();
@@ -21,8 +37,14 @@ test('a comment of HUMAN_LOGIN restarts the failed run of its label, as a new la
   assert.equal(restarted.status, 'running');
   assert.equal(restarted.event.comment.id, '501');
   assert.equal(restarted.event.comment.login, 'marcel');
-  assert.match(again.body.initial_message.content[0].text, /This run starts again because marcel commented on the issue \(comment 501\)/);
-  assert.match(buildPrompt(restarted.event, t.config), /This run starts again because marcel commented on the issue \(comment 501\)/);
+  assert.match(
+    again.body.initial_message.content[0].text,
+    /This run starts again because marcel commented on the issue \(comment 501\)/,
+  );
+  assert.match(
+    buildPrompt(restarted.event, t.config),
+    /This run starts again because marcel commented on the issue \(comment 501\)/,
+  );
   assert.equal(t.jobs.noted('comment:owner/hello#26#501'), true);
 });
 
@@ -31,9 +53,17 @@ test('the same comment delivered twice, or again under a new delivery id, starts
   await t.dispatcher.enqueue(event('ai:ready', 26));
   await endLast(t);
   assert.equal(await postComment(t, { id: 502, delivery: 'same' }), 'queued');
-  assert.notEqual(await postComment(t, { id: 502, delivery: 'same' }), 'queued', 'the same delivery again is not a second restart');
+  assert.notEqual(
+    await postComment(t, { id: 502, delivery: 'same' }),
+    'queued',
+    'the same delivery again is not a second restart',
+  );
   await t.dispatcher.tick();
-  assert.equal(await postComment(t, { id: 502, delivery: 'other' }), 'duplicate_comment', 'under a new delivery id the ledger keeps the comment id');
+  assert.equal(
+    await postComment(t, { id: 502, delivery: 'other' }),
+    'duplicate_comment',
+    'under a new delivery id the ledger keeps the comment id',
+  );
   assert.equal(starts().length, 2);
 });
 
@@ -74,7 +104,10 @@ test('COMMENT_RESTARTS=0 switches the feature off', async () => {
   // The webhook hands the comment on (PLAN_ANSWER_RESTARTS may need it), and the dispatcher starts nothing.
   assert.equal(await postComment(t, { id: 711 }), 'comment_restarts_off');
   assert.equal(starts().length, 1);
-  assert.throws(() => loadConfig(env({ HUMAN_LOGIN: 'marcel', COMMENT_RESTARTS: '-1' })), /COMMENT_RESTARTS must be an integer between 0 and 100/);
+  assert.throws(
+    () => loadConfig(env({ HUMAN_LOGIN: 'marcel', COMMENT_RESTARTS: '-1' })),
+    /COMMENT_RESTARTS must be an integer between 0 and 100/,
+  );
 });
 
 test('ALLOWED_SENDERS applies to the comment author: a comment of the operator who is not listed starts nothing', async () => {
@@ -117,7 +150,11 @@ test('a comment on a pull request, and an edited or deleted comment, start nothi
   const t = await buildComments();
   await t.dispatcher.enqueue(event('ai:ready', 26));
   await endLast(t);
-  assert.equal(await postComment(t, { id: 911, pull: true }), 'ignored', 'a comment on a pull request is not handled here');
+  assert.equal(
+    await postComment(t, { id: 911, pull: true }),
+    'ignored',
+    'a comment on a pull request is not handled here',
+  );
   assert.equal(await postComment(t, { id: 912, action: 'edited' }), 'ignored');
   assert.equal(await postComment(t, { id: 913, action: 'deleted' }), 'ignored');
   assert.equal(starts().length, 1);
@@ -147,11 +184,13 @@ test('COMMENT_RESTARTS per issue and label: the limit is one notice on the issue
 });
 
 test('the restarted run goes through the quota fallback of its route like any new run', async () => {
-  const t = await buildComments({ LABEL_ROUTES: JSON.stringify({
-    'ai:plan': { profile: PLANNER, tier: 'strong' },
-    'ai:ready': { profile: WORKER, tier: 'free', fallback_to: 'ai:ready-cheap' },
-    'ai:ready-cheap': { profile: ESCALATE, tier: 'cheap' }
-  }) });
+  const t = await buildComments({
+    LABEL_ROUTES: JSON.stringify({
+      'ai:plan': { profile: PLANNER, tier: 'strong' },
+      'ai:ready': { profile: WORKER, tier: 'free', fallback_to: 'ai:ready-cheap' },
+      'ai:ready-cheap': { profile: ESCALATE, tier: 'cheap' },
+    }),
+  });
   await t.dispatcher.enqueue(event('ai:ready', 26));
   await endLast(t);
   t.dispatcher.cooldowns.set('free', ctx.clock + 3600000);

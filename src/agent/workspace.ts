@@ -22,7 +22,8 @@ const FIRST_PASS_MS = 60000;
 // The names ForgeHands gives a clone directory (see workspaceName): repository, then an epic (no suffix), or an issue or a dependency bot's
 // pull request with the optional suffix of a round, a review, a re-review, a fix, a conflict or a security review (at most 8 characters of a delivery id
 // or a commit). Nothing else is ever a candidate.
-const SCHEME = /^\w[\w.-]*-[\w.-]+-(?:epic-\d+|(?:issue|pr)-\d+(?:-(?:round|review|rereview|fix|conflict|security)-\w{0,8})?)$/;
+const SCHEME =
+  /^\w[\w.-]*-[\w.-]+-(?:epic-\d+|(?:issue|pr)-\d+(?:-(?:round|review|rereview|fix|conflict|security)-\w{0,8})?)$/;
 
 // The part of the filesystem API that the cleanup uses; the tests replace it with fakes.
 export interface WorkspaceFs {
@@ -41,7 +42,7 @@ export const nodeFs: WorkspaceFs = {
   statfs: async (path) => {
     const usage = await statfs(path);
     return { bsize: usage.bsize, blocks: usage.blocks, bfree: usage.bfree, bavail: usage.bavail };
-  }
+  },
 };
 
 /** What the status page and the metrics show of the workspace; null when the cleanup is off. */
@@ -61,7 +62,11 @@ const errText = (error: unknown): string => String((error as Error)?.message ?? 
 // computed again later, so such a job holds every name of its round prefix instead.
 function holdsOf(job: Job): { name: string; prefix: string | null } | null {
   let name: string;
-  try { name = workspaceName(job.event); } catch { return null; }
+  try {
+    name = workspaceName(job.event);
+  } catch {
+    return null;
+  }
   const prefix = !job.event.delivery_id && name.includes('-round-') ? name.replace(/-round-\w*$/, '-round-') : null;
   return { name, prefix };
 }
@@ -91,7 +96,11 @@ export class Workspace {
   timer: NodeJS.Timeout | undefined;
   firstTimer: NodeJS.Timeout | undefined;
 
-  constructor(config: DirectConfig, jobs: JobStore, options: { fs?: WorkspaceFs; logger?: Logger; now?: () => number; notifier?: Notify } = {}) {
+  constructor(
+    config: DirectConfig,
+    jobs: JobStore,
+    options: { fs?: WorkspaceFs; logger?: Logger; now?: () => number; notifier?: Notify } = {},
+  ) {
     this.config = config;
     this.jobs = jobs;
     this.fs = options.fs ?? nodeFs;
@@ -111,9 +120,13 @@ export class Workspace {
 
   start(): void {
     if (!this.enabled) return;
-    this.firstTimer = setTimeout(() => { void this.run(); }, FIRST_PASS_MS);
+    this.firstTimer = setTimeout(() => {
+      void this.run();
+    }, FIRST_PASS_MS);
     this.firstTimer.unref?.();
-    this.timer = setInterval(() => { void this.run(); }, PASS_EVERY_MS);
+    this.timer = setInterval(() => {
+      void this.run();
+    }, PASS_EVERY_MS);
     this.timer.unref?.();
   }
 
@@ -139,8 +152,12 @@ export class Workspace {
     if (!this.enabled) return Promise.resolve();
     if (!this.running) {
       this.running = this.pass()
-        .catch((error) => { this.logger.error('workspace cleanup failed:', errText(error)); })
-        .finally(() => { this.running = null; });
+        .catch((error) => {
+          this.logger.error('workspace cleanup failed:', errText(error));
+        })
+        .finally(() => {
+          this.running = null;
+        });
     }
     return this.running;
   }
@@ -153,14 +170,14 @@ export class Workspace {
       last_pass: this.lastPass === null ? null : new Date(this.lastPass).toISOString(),
       cleaned_last_pass: this.cleanedLastPass,
       used_percent: this.usedPercent,
-      free_gb: this.freeBytes === null ? null : Math.round(this.freeBytes / GB * 10) / 10,
-      hold: this.holdText()
+      free_gb: this.freeBytes === null ? null : Math.round((this.freeBytes / GB) * 10) / 10,
+      hold: this.holdText(),
     };
   }
 
   holdText(): string | null {
     if (!this.holding || this.freeBytes === null) return null;
-    return 'low disk space (' + (Math.round(this.freeBytes / GB * 10) / 10) + ' GB free)';
+    return 'low disk space (' + Math.round((this.freeBytes / GB) * 10) / 10 + ' GB free)';
   }
 
   // Reads the usage of the filesystem. A failure is logged once until it changes; the last known values stay.
@@ -172,12 +189,13 @@ export class Workspace {
       const used = (usage.blocks - usage.bfree) * usage.bsize;
       const available = usage.bavail * usage.bsize;
       const total = used + available;
-      this.usedPercent = total > 0 ? Math.round(used / total * 1000) / 10 : 0;
+      this.usedPercent = total > 0 ? Math.round((used / total) * 1000) / 10 : 0;
       this.freeBytes = available;
       this.lastMeasureError = null;
     } catch (error) {
       const message = errText(error);
-      if (message !== this.lastMeasureError) this.logger.error('workspace disk: cannot read the usage of ' + dir + ':', message);
+      if (message !== this.lastMeasureError)
+        this.logger.error('workspace disk: cannot read the usage of ' + dir + ':', message);
       this.lastMeasureError = message;
     }
   }
@@ -189,7 +207,13 @@ export class Workspace {
     if (low === this.holding) return false;
     this.holding = low;
     if (low) {
-      this.logger.error('workspace disk: ' + this.holdText() + ', no new run starts until ' + this.config.diskMinFreeGb + ' GB are free (DISK_MIN_FREE_GB)');
+      this.logger.error(
+        'workspace disk: ' +
+          this.holdText() +
+          ', no new run starts until ' +
+          this.config.diskMinFreeGb +
+          ' GB are free (DISK_MIN_FREE_GB)',
+      );
       return true;
     }
     this.logger.error('workspace disk: free space is back above DISK_MIN_FREE_GB, new runs start again');
@@ -204,19 +228,47 @@ export class Workspace {
     await this.measure();
     this.warnIfFull(now);
     this.updateHold();
-    const disk = this.usedPercent === null ? 'disk usage unknown' : 'disk ' + this.usedPercent + ' % used, ' + (this.freeBytes === null ? '?' : Math.round(this.freeBytes / GB * 10) / 10) + ' GB free';
+    const disk =
+      this.usedPercent === null
+        ? 'disk usage unknown'
+        : 'disk ' +
+          this.usedPercent +
+          ' % used, ' +
+          (this.freeBytes === null ? '?' : Math.round((this.freeBytes / GB) * 10) / 10) +
+          ' GB free';
     if (this.dry) {
-      this.logger.error('workspace cleanup (dry run, nothing deleted): ' + counts.wouldClean + ' would be cleaned, ' + counts.kept + ' kept; ' + disk);
+      this.logger.error(
+        'workspace cleanup (dry run, nothing deleted): ' +
+          counts.wouldClean +
+          ' would be cleaned, ' +
+          counts.kept +
+          ' kept; ' +
+          disk,
+      );
     } else {
-      this.logger.error('workspace cleanup: ' + counts.cleaned + ' cleaned (' + counts.finished + ' finished, ' + counts.orphans + ' orphans), ' + counts.failed + ' failed, '
-        + counts.kept + ' kept; ' + disk);
+      this.logger.error(
+        'workspace cleanup: ' +
+          counts.cleaned +
+          ' cleaned (' +
+          counts.finished +
+          ' finished, ' +
+          counts.orphans +
+          ' orphans), ' +
+          counts.failed +
+          ' failed, ' +
+          counts.kept +
+          ' kept; ' +
+          disk,
+      );
     }
   }
 
   // The directories below WORKSPACE_CLEANUP_DIR that may go, by the rules of the README: a directory of a job that ended (each of its jobs
   // longer ago than WORKSPACE_KEEP_HOURS, or WORKSPACE_KEEP_FAILED_HOURS when it failed) and an orphan (no ledger job names it, and its
   // modification time is older than WORKSPACE_ORPHAN_HOURS). A directory that an active job holds is never removed.
-  async cleanup(now: number): Promise<{ cleaned: number; finished: number; orphans: number; failed: number; kept: number; wouldClean: number }> {
+  async cleanup(
+    now: number,
+  ): Promise<{ cleaned: number; finished: number; orphans: number; failed: number; kept: number; wouldClean: number }> {
     const counts = { cleaned: 0, finished: 0, orphans: 0, failed: 0, kept: 0, wouldClean: 0 };
     const root = this.config.workspaceCleanupDir;
     if (!root) return counts;
@@ -237,7 +289,8 @@ export class Workspace {
       const held = holdsOf(job);
       if (held) owners.set(held.name, [...(owners.get(held.name) || []), job]);
     }
-    const keepMs = (job: Job) => (job.status === 'failed' ? this.config.workspaceKeepFailedHours : this.config.workspaceKeepHours) * HOUR_MS;
+    const keepMs = (job: Job) =>
+      (job.status === 'failed' ? this.config.workspaceKeepFailedHours : this.config.workspaceKeepHours) * HOUR_MS;
     const endedAt = (job: Job) => job.finished ?? job.created;
     const candidates: { name: string; path: string; reason: 'finished' | 'orphan' }[] = [];
     for (const name of names) {
@@ -251,15 +304,27 @@ export class Workspace {
         continue; // gone since the listing
       }
       // A symlink (or a file) of that name is left alone: nothing is followed out of the tree.
-      if (!info.isDirectory()) { counts.kept += 1; continue; }
-      if (active.some((job) => holds(job, name))) { counts.kept += 1; continue; }
+      if (!info.isDirectory()) {
+        counts.kept += 1;
+        continue;
+      }
+      if (active.some((job) => holds(job, name))) {
+        counts.kept += 1;
+        continue;
+      }
       const jobsOfName = owners.get(name) || [];
       let reason: 'finished' | 'orphan';
       if (jobsOfName.length) {
-        if (!jobsOfName.every((job) => now - endedAt(job) > keepMs(job))) { counts.kept += 1; continue; }
+        if (!jobsOfName.every((job) => now - endedAt(job) > keepMs(job))) {
+          counts.kept += 1;
+          continue;
+        }
         reason = 'finished';
       } else {
-        if (now - info.mtimeMs <= this.config.workspaceOrphanHours * HOUR_MS) { counts.kept += 1; continue; }
+        if (now - info.mtimeMs <= this.config.workspaceOrphanHours * HOUR_MS) {
+          counts.kept += 1;
+          continue;
+        }
         reason = 'orphan';
       }
       // The resolved path must be the directory itself, inside the root (a symlinked root is resolved once, above).
@@ -278,7 +343,10 @@ export class Workspace {
     }
     for (const candidate of candidates) {
       // Checked again right before the delete: a job for this name may have been queued since the listing.
-      if (this.jobs.list(true).some((job) => holds(job, candidate.name))) { counts.kept += 1; continue; }
+      if (this.jobs.list(true).some((job) => holds(job, candidate.name))) {
+        counts.kept += 1;
+        continue;
+      }
       if (this.dry) {
         counts.wouldClean += 1;
         this.logger.error(candidate.name + ': would be cleaned (' + candidate.reason + '), dry run');
@@ -287,7 +355,8 @@ export class Workspace {
       try {
         await this.fs.rm(candidate.path, { recursive: true, force: true });
         counts.cleaned += 1;
-        if (candidate.reason === 'finished') counts.finished += 1; else counts.orphans += 1;
+        if (candidate.reason === 'finished') counts.finished += 1;
+        else counts.orphans += 1;
         metrics.inc('forgehands_workspace_cleaned_total');
         this.logger.error(candidate.name + ': cleaned (size not measured)');
       } catch (error) {
@@ -306,12 +375,14 @@ export class Workspace {
     this.lastWarned = now;
     this.logger.error('workspace disk: ' + this.usedPercent + ' % used, at or above DISK_WARN_PERCENT (' + warn + ')');
     try {
-      this.notifier.notify(diskMessage(this.config.notify.language, {
-        usedPercent: this.usedPercent,
-        freeGb: Math.round((this.freeBytes ?? 0) / GB * 10) / 10,
-        warnPercent: warn,
-        minFreeGb: this.config.diskMinFreeGb
-      }));
+      this.notifier.notify(
+        diskMessage(this.config.notify.language, {
+          usedPercent: this.usedPercent,
+          freeGb: Math.round(((this.freeBytes ?? 0) / GB) * 10) / 10,
+          warnPercent: warn,
+          minFreeGb: this.config.diskMinFreeGb,
+        }),
+      );
     } catch (error) {
       this.logger.error('disk warning failed:', errText(error));
     }

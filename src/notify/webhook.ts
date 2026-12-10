@@ -23,9 +23,14 @@ export class WebhookChannel implements Channel {
       response = await this.send_(this.url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(this.auth ? { Authorization: this.auth } : {}) },
-        body: JSON.stringify({ subject: message.subject, text: message.text, link: message.link ?? null, kind: message.kind }),
+        body: JSON.stringify({
+          subject: message.subject,
+          text: message.text,
+          link: message.link ?? null,
+          kind: message.kind,
+        }),
         signal: AbortSignal.timeout(this.timeoutMs),
-        redirect: 'error'
+        redirect: 'error',
       });
     } catch {
       throw new Error('the notification webhook could not be reached');

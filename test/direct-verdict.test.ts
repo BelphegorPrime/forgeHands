@@ -4,7 +4,28 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
-import { ctx, repo, env, event, prEvent, withCi, ciEvent, withMerge, API, goodRoutes, mergerFor, approvedEvent, withEpic, issue, buildVerdict, reviewJob, prWith, commentsOf, verdict, pull } from './helpers/direct.ts';
+import {
+  ctx,
+  repo,
+  env,
+  event,
+  prEvent,
+  withCi,
+  ciEvent,
+  withMerge,
+  API,
+  goodRoutes,
+  mergerFor,
+  approvedEvent,
+  withEpic,
+  issue,
+  buildVerdict,
+  reviewJob,
+  prWith,
+  commentsOf,
+  verdict,
+  pull,
+} from './helpers/direct.ts';
 
 test('every kind of run on a pull request clones into a directory of its own, and a leftover one is no obstacle', () => {
   const config = loadConfig(env(withCi()));
@@ -19,7 +40,8 @@ test('every kind of run on a pull request clones into a directory of its own, an
   assert.equal(worker, '/projects/owner-hello-issue-26');
   assert.notEqual(roundA, roundB);
   assert.equal(new Set([review, fix, worker, roundA]).size, 4);
-  for (const e of [ciEvent('success'), ciEvent('failure'), prEvent(), event('ai:ready', 26)]) assert.match(buildPrompt(e, config), /If that directory exists from an earlier run, delete it and clone again/);
+  for (const e of [ciEvent('success'), ciEvent('failure'), prEvent(), event('ai:ready', 26)])
+    assert.match(buildPrompt(e, config), /If that directory exists from an earlier run, delete it and clone again/);
 });
 
 test('a review run that ends without a verdict is run once more, then marked for a human', async () => {
@@ -32,11 +54,21 @@ test('a review run that ends without a verdict is run once more, then marked for
   assert.deepEqual(forgejo.wrote(), []);
   await dispatcher.checkVerdict(job);
   assert.deepEqual(forgejo.wrote(), ['POST /issues/34/comments', 'POST /issues/34/labels']);
-  assert.match(forgejo.calls.find((call) => call.path.endsWith('/comments')).body.body, /review of commit abcdef01 ended twice without a verdict/);
+  assert.match(
+    forgejo.calls.find((call) => call.path.endsWith('/comments')).body.body,
+    /review of commit abcdef01 ended twice without a verdict/,
+  );
 });
 
 test('a review with a verdict, a moved pull request or another kind of run is left alone', async () => {
-  for (const routes of [prWith(['ai:approved']), prWith(['ai:changes']), prWith(['ai:blocked']), prWith([], { merged: true }), prWith([], { state: 'closed' }), prWith([], { head: { sha: 'ffffffff00000000' } })]) {
+  for (const routes of [
+    prWith(['ai:approved']),
+    prWith(['ai:changes']),
+    prWith(['ai:blocked']),
+    prWith([], { merged: true }),
+    prWith([], { state: 'closed' }),
+    prWith([], { head: { sha: 'ffffffff00000000' } }),
+  ]) {
     const { dispatcher, jobs, forgejo } = await buildVerdict(routes);
     jobs.add(reviewJob());
     ctx.states['conv-r'] = 'finished';
@@ -62,17 +94,40 @@ test('HUMAN_LOGIN is validated, an @ is allowed, empty means no mention', () => 
   assert.equal(loadConfig(env(withMerge({ HUMAN_LOGIN: ' @marcel ' }))).humanLogin, 'marcel');
   assert.equal(loadConfig(env(withMerge())).humanLogin, null);
   assert.equal(loadConfig(env(withMerge({ HUMAN_LOGIN: '' }))).humanLogin, null);
-  assert.throws(() => loadConfig(env(withMerge({ HUMAN_LOGIN: 'bad login; drop' }))), /HUMAN_LOGIN must be a Forgejo login/);
+  assert.throws(
+    () => loadConfig(env(withMerge({ HUMAN_LOGIN: 'bad login; drop' }))),
+    /HUMAN_LOGIN must be a Forgejo login/,
+  );
 });
 
 test('a hand-over to a human mentions him: protected path, conflict, failed merge', async () => {
-  const protectedPr = await mergerFor(goodRoutes({ ['GET ' + API + '/pulls/34/files']: [{ filename: 'compose.yaml' }] }), { HUMAN_LOGIN: 'marcel' });
+  const protectedPr = await mergerFor(
+    goodRoutes({ ['GET ' + API + '/pulls/34/files']: [{ filename: 'compose.yaml' }] }),
+    { HUMAN_LOGIN: 'marcel' },
+  );
   assert.equal(await protectedPr.merger.handle(approvedEvent()), 'protected_paths');
-  assert.match(commentsOf(protectedPr.forgejo)[0], /^@marcel ForgeHands: approved and green, but not merged automatically/);
-  const conflict = await mergerFor(goodRoutes({ ['GET ' + API + '/pulls/34']: { state: 'open', merged: false, mergeable: false, title: 'Fix it', head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' }, labels: [{ name: 'ai:approved' }] } }), { HUMAN_LOGIN: 'marcel' });
+  assert.match(
+    commentsOf(protectedPr.forgejo)[0],
+    /^@marcel ForgeHands: approved and green, but not merged automatically/,
+  );
+  const conflict = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: {
+        state: 'open',
+        merged: false,
+        mergeable: false,
+        title: 'Fix it',
+        head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+        labels: [{ name: 'ai:approved' }],
+      },
+    }),
+    { HUMAN_LOGIN: 'marcel' },
+  );
   assert.equal(await conflict.merger.handle(approvedEvent()), 'not_mergeable');
   assert.match(commentsOf(conflict.forgejo)[0], /^@marcel ForgeHands: .*does not merge cleanly/);
-  const failed = await mergerFor(goodRoutes({ ['POST ' + API + '/pulls/34/merge']: undefined }), { HUMAN_LOGIN: 'marcel' });
+  const failed = await mergerFor(goodRoutes({ ['POST ' + API + '/pulls/34/merge']: undefined }), {
+    HUMAN_LOGIN: 'marcel',
+  });
   assert.equal(await failed.merger.handle(approvedEvent()), 'merge_failed');
   assert.match(commentsOf(failed.forgejo)[0], /^@marcel ForgeHands: approved and green, but the merge failed/);
 });
@@ -80,8 +135,14 @@ test('a hand-over to a human mentions him: protected path, conflict, failed merg
 test('a successful merge and a pull request that is not ready never mention him', async () => {
   const merged = await mergerFor(goodRoutes(), { HUMAN_LOGIN: 'marcel' });
   assert.equal(await merged.merger.handle(approvedEvent()), 'merged');
-  assert.deepEqual(commentsOf(merged.forgejo).filter((text) => text.includes('@marcel')), []);
-  const red = await mergerFor(goodRoutes({ ['GET ' + API + '/commits/cafe0000cafe/status']: { state: 'failure', total_count: 1 } }), { HUMAN_LOGIN: 'marcel' });
+  assert.deepEqual(
+    commentsOf(merged.forgejo).filter((text) => text.includes('@marcel')),
+    [],
+  );
+  const red = await mergerFor(
+    goodRoutes({ ['GET ' + API + '/commits/cafe0000cafe/status']: { state: 'failure', total_count: 1 } }),
+    { HUMAN_LOGIN: 'marcel' },
+  );
   assert.equal(await red.merger.handle(approvedEvent()), 'ci_not_green');
   assert.deepEqual(commentsOf(red.forgejo), []);
 });
@@ -91,13 +152,22 @@ test('rounds used up and a review without verdict mention him; an epic with gaps
   blocked.jobs.add({ ...reviewJob(), verdict_retry: 1 });
   ctx.states['conv-r'] = 'finished';
   await blocked.dispatcher.tick();
-  assert.match(commentsOf(blocked.forgejo)[0], /^@marcel ForgeHands: the review of commit abcdef01 ended twice without a verdict/);
+  assert.match(
+    commentsOf(blocked.forgejo)[0],
+    /^@marcel ForgeHands: the review of commit abcdef01 ended twice without a verdict/,
+  );
   const plain = await buildVerdict(prWith([]));
   plain.jobs.add({ ...reviewJob(), verdict_retry: 1 });
   ctx.states['conv-r'] = 'finished';
   await plain.dispatcher.tick();
   assert.match(commentsOf(plain.forgejo)[0], /^ForgeHands: the review of commit abcdef01 ended twice/);
-  const epic = { type: 'epic.done', repository: { full_name: repo }, issue: { number: 10, title: 'Epic', body: 'B', labels: [] }, epic: { children: [] }, sender: { login: 'marcel' } };
+  const epic = {
+    type: 'epic.done',
+    repository: { full_name: repo },
+    issue: { number: 10, title: 'Epic', body: 'B', labels: [] },
+    epic: { children: [] },
+    sender: { login: 'marcel' },
+  };
   // The reviewer of an epic mentions nobody: a gap goes back to the planner first, and ForgeHands calls the human when it is still open then.
   assert.doesNotMatch(buildPrompt(epic, loadConfig(env(withEpic({ HUMAN_LOGIN: 'marcel' })))), /@marcel/);
   assert.match(buildPrompt(epic, loadConfig(env(withEpic({ HUMAN_LOGIN: 'marcel' })))), /Do not mention anybody/);

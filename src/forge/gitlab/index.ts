@@ -3,14 +3,44 @@ import { metrics } from '../../metrics.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
-import type { AgentApi, ChangedFile, Comment, CommitStatus, Compare, Forge, Issue, Label, ListPullsOptions, MergeOptions, PullRequest, Review, ReviewVerdict, Subject, Transport, UpdateBranchResult } from '../../types/forge.ts';
+import type {
+  AgentApi,
+  ChangedFile,
+  Comment,
+  CommitStatus,
+  Compare,
+  Forge,
+  Issue,
+  Label,
+  ListPullsOptions,
+  MergeOptions,
+  PullRequest,
+  Review,
+  ReviewVerdict,
+  Subject,
+  Transport,
+  UpdateBranchResult,
+} from '../../types/forge.ts';
 
-export interface GitlabConfig { forgejo?: ForgejoAccess | null; timeoutMs: number; dryRun: Config['dryRun']; dryRunRepos: Config['dryRunRepos'] }
+export interface GitlabConfig {
+  forgejo?: ForgejoAccess | null;
+  timeoutMs: number;
+  dryRun: Config['dryRun'];
+  dryRunRepos: Config['dryRunRepos'];
+}
 
 // One call to the GitLab API (v4) for a project, addressed by its URL-encoded path ("group%2Fsub%2Fproject"), as the user whose personal,
 // project or group access token ForgeHands holds (header PRIVATE-TOKEN). Like the Forgejo transport this is where a dry run stops writes
 // and where API errors are counted (under the same `forgejo` metric name, which counts "the forge").
-export async function gitlabCall(config: GitlabConfig, send: Fetch, repository: string, method: string, path: string, body?: unknown, dry: DryLog = new DryLog()): Promise<Json> {
+export async function gitlabCall(
+  config: GitlabConfig,
+  send: Fetch,
+  repository: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  dry: DryLog = new DryLog(),
+): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
     return { id: 0, dry_run: true };
@@ -21,9 +51,15 @@ export async function gitlabCall(config: GitlabConfig, send: Fetch, repository: 
     headers: { 'private-token': token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(config.timeoutMs),
-    redirect: 'error'
-  }).catch((error) => { metrics.apiError('forgejo', null); throw error; });
-  if (!response.ok) { metrics.apiError('forgejo', response.status); throw new Error(method + ' ' + path + ' -> HTTP ' + response.status); }
+    redirect: 'error',
+  }).catch((error) => {
+    metrics.apiError('forgejo', null);
+    throw error;
+  });
+  if (!response.ok) {
+    metrics.apiError('forgejo', response.status);
+    throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
+  }
   return response.json().catch(() => null);
 }
 
@@ -40,7 +76,8 @@ export function gitlabAgentApi(repository: string): AgentApi {
   return {
     name: 'GitLab',
     workflows: '.gitlab-ci.yml (and the files it includes)',
-    secrets: 'the FORGEJO_TOKEN and FORGEJO_URL secrets (FORGEJO_URL is the GitLab instance, the token goes in the PRIVATE-TOKEN header; the "pull requests" below are merge requests, their numbers are the iid)',
+    secrets:
+      'the FORGEJO_TOKEN and FORGEJO_URL secrets (FORGEJO_URL is the GitLab instance, the token goes in the PRIVATE-TOKEN header; the "pull requests" below are merge requests, their numbers are the iid)',
     issue: (number) => api + '/issues/' + number,
     issueComments: (number) => api + '/issues/' + number + '/notes',
     pullComments: (number) => api + '/merge_requests/' + number + '/notes',
@@ -50,7 +87,20 @@ export function gitlabAgentApi(repository: string): AgentApi {
     pullReviews: (number) => api + '/merge_requests/' + number + '/discussions',
     // GitLab's REST API has no review object: the verdict is a note that begins with the verdict line and names the commit, and an
     // approval (pinned to the commit) when it says yes. ForgeHands reads both (see `listReviews`).
-    reviewPost: (number, sha) => 'two steps. First POST ' + api + '/merge_requests/' + number + '/notes with a JSON body {"body": "<the review>"}; the review text ends with the line `Commit: ' + sha + '`. Then, only when you approve, POST ' + api + '/merge_requests/' + number + '/approve with {"sha": "' + sha + '"}. "REQUEST_CHANGES" below means the note alone, with `## Verdict: NOT OK`, and no approve call',
+    reviewPost: (number, sha) =>
+      'two steps. First POST ' +
+      api +
+      '/merge_requests/' +
+      number +
+      '/notes with a JSON body {"body": "<the review>"}; the review text ends with the line `Commit: ' +
+      sha +
+      '`. Then, only when you approve, POST ' +
+      api +
+      '/merge_requests/' +
+      number +
+      '/approve with {"sha": "' +
+      sha +
+      '"}. "REQUEST_CHANGES" below means the note alone, with `## Verdict: NOT OK`, and no approve call',
     pulls: () => api + '/merge_requests?state=all&per_page=100',
     labels: () => api + '/labels',
     issueLabels: (number) => api + '/issues/' + number,
@@ -64,7 +114,7 @@ export function gitlabAgentApi(repository: string): AgentApi {
     issues: () => api + '/issues',
     issueCreateBody: '{"title":"<title>","description":"<body>","labels":"<label name>"}',
     closeBody: '{"state_event":"close"}',
-    closeMethod: 'PUT'
+    closeMethod: 'PUT',
   };
 }
 
@@ -78,14 +128,28 @@ export function isSigningToken(secret: string): boolean {
 
 // Standard Webhooks: HMAC-SHA256 with the decoded key over "<webhook-id>.<webhook-timestamp>.<body>", base64, sent as "v1,<signature>"
 // (several may be sent, separated by spaces; one that matches is enough). The timestamp is in seconds.
-function verifySigned(secret: string, raw: Buffer, headers: Parameters<Forge['verifyWebhook']>[2], now: number): boolean {
+function verifySigned(
+  secret: string,
+  raw: Buffer,
+  headers: Parameters<Forge['verifyWebhook']>[2],
+  now: number,
+): boolean {
   const id = headers['webhook-id'];
   const timestamp = headers['webhook-timestamp'];
   const signatures = headers['webhook-signature'];
-  if (typeof id !== 'string' || typeof timestamp !== 'string' || typeof signatures !== 'string' || !/^\d{1,12}$/.test(timestamp)) return false;
+  if (
+    typeof id !== 'string' ||
+    typeof timestamp !== 'string' ||
+    typeof signatures !== 'string' ||
+    !/^\d{1,12}$/.test(timestamp)
+  )
+    return false;
   if (Math.abs(now - Number(timestamp) * 1000) > SIGNED_MAX_AGE_MS) return false;
   const key = Buffer.from(secret.slice('whsec_'.length), 'base64');
-  const expected = createHmac('sha256', key).update(id + '.' + timestamp + '.').update(raw).digest('base64');
+  const expected = createHmac('sha256', key)
+    .update(id + '.' + timestamp + '.')
+    .update(raw)
+    .digest('base64');
   return signatures.split(' ').some((entry) => entry.startsWith('v1,') && sameSecret(entry.slice(3), expected));
 }
 
@@ -94,13 +158,23 @@ function sameSecret(a: string, b: string): boolean {
   return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 }
 
-const NOT_FINISHED = new Set(['created', 'waiting_for_resource', 'preparing', 'waiting_for_callback', 'pending', 'running', 'scheduled', 'manual']);
+const NOT_FINISHED = new Set([
+  'created',
+  'waiting_for_resource',
+  'preparing',
+  'waiting_for_callback',
+  'pending',
+  'running',
+  'scheduled',
+  'manual',
+]);
 const IGNORED = new Set(['canceled', 'canceling', 'skipped']);
 
-const labelsOfJson = (labels: unknown): Label[] => (Array.isArray(labels) ? labels : [])
-  .map((entry: Json) => typeof entry === 'string' ? entry : entry?.name || entry?.title)
-  .filter((name: unknown): name is string => typeof name === 'string')
-  .map((name: string) => ({ id: name, name }));
+const labelsOfJson = (labels: unknown): Label[] =>
+  (Array.isArray(labels) ? labels : [])
+    .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name || entry?.title))
+    .filter((name: unknown): name is string => typeof name === 'string')
+    .map((name: string) => ({ id: name, name }));
 
 // A merge request in the shape the core reads. `iid` is the number; `opened` is open, `merged` is closed and merged.
 export function toPull(mr: Json, repository: string): PullRequest {
@@ -119,9 +193,13 @@ export function toPull(mr: Json, repository: string): PullRequest {
     html_url: mr.web_url ?? null,
     user: { login: mr.author?.username, username: mr.author?.username },
     // The head of a fork is somebody else's code: it never carries the name of this project.
-    head: { ref: mr.source_branch, sha: mr.sha || mr.diff_refs?.head_sha || '', repo: { full_name: fork ? 'fork:' + mr.source_project_id : repository } },
+    head: {
+      ref: mr.source_branch,
+      sha: mr.sha || mr.diff_refs?.head_sha || '',
+      repo: { full_name: fork ? 'fork:' + mr.source_project_id : repository },
+    },
     base: { ref: mr.target_branch },
-    labels: labelsOfJson(mr.labels)
+    labels: labelsOfJson(mr.labels),
   };
 }
 
@@ -133,7 +211,7 @@ export function toIssue(issue: Json): Issue {
     state: issue.state === 'closed' ? 'closed' : 'open',
     html_url: issue.web_url ?? null,
     comments: issue.user_notes_count ?? 0,
-    labels: labelsOfJson(issue.labels)
+    labels: labelsOfJson(issue.labels),
   };
 }
 
@@ -146,8 +224,15 @@ export interface GitlabOptions {
   now?: () => number;
 }
 
-const fileOf = (diff: Json): ChangedFile => ({ filename: diff.new_path, ...(diff.renamed_file && diff.old_path !== diff.new_path ? { previous_filename: diff.old_path } : {}) });
-const commentOf = (note: Json): Comment => ({ created_at: note.created_at, body: note.body, user: { login: note.author?.username } });
+const fileOf = (diff: Json): ChangedFile => ({
+  filename: diff.new_path,
+  ...(diff.renamed_file && diff.old_path !== diff.new_path ? { previous_filename: diff.old_path } : {}),
+});
+const commentOf = (note: Json): Comment => ({
+  created_at: note.created_at,
+  body: note.body,
+  user: { login: note.author?.username },
+});
 
 // GitLab's API (v4) and its webhooks. Merge requests are the pull requests, with their iid as the number. Issues and merge requests
 // are numbered apart, which is why comment and label calls take a `Subject`.
@@ -161,7 +246,15 @@ export class GitlabForge implements Forge {
   now: () => number;
   projectIds = new Map<string, number>();
 
-  constructor(call: Transport, { sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), pollMs = 1000, maxPolls = 30, now = Date.now }: GitlabOptions = {}) {
+  constructor(
+    call: Transport,
+    {
+      sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      pollMs = 1000,
+      maxPolls = 30,
+      now = Date.now,
+    }: GitlabOptions = {},
+  ) {
     this.call = call;
     this.now = now;
     this.sleep = sleep;
@@ -169,7 +262,9 @@ export class GitlabForge implements Forge {
     this.maxPolls = maxPolls;
   }
 
-  agent(repository: string): AgentApi { return gitlabAgentApi(repository); }
+  agent(repository: string): AgentApi {
+    return gitlabAgentApi(repository);
+  }
 
   // A secret of the form whsec_<base64> is GitLab's signing token (GitLab 19.0 on, Standard Webhooks): the delivery must carry a valid
   // HMAC of its id, timestamp and body, and be at most SIGNED_MAX_AGE_MS old. The plain token is then not accepted at all, so a delivery
@@ -180,32 +275,58 @@ export class GitlabForge implements Forge {
     const token = headers['x-gitlab-token'];
     return typeof token === 'string' && token.length > 0 && sameSecret(token, secret);
   }
-  eventName(headers: Parameters<Forge['eventName']>[0]): unknown { return headers['x-gitlab-event']; }
+  eventName(headers: Parameters<Forge['eventName']>[0]): unknown {
+    return headers['x-gitlab-event'];
+  }
   // `Idempotency-Key` stays the same across the retries of one delivery (`webhook-id` carries the same value).
   deliveryId(headers: Parameters<Forge['deliveryId']>[0], raw: Buffer, event: unknown): string {
     const candidate = headers['idempotency-key'] || headers['webhook-id'];
     if (typeof candidate === 'string' && /^[a-zA-Z0-9_-]{1,160}$/.test(candidate)) return candidate;
-    return createHash('sha256').update(event + ':').update(raw).digest('hex');
+    return createHash('sha256')
+      .update(event + ':')
+      .update(raw)
+      .digest('hex');
   }
-  normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> { return normalizeGitlabEvent(...args); }
+  normalizeEvent(...args: Parameters<Forge['normalizeEvent']>): ReturnType<Forge['normalizeEvent']> {
+    return normalizeGitlabEvent(...args);
+  }
 
-  async getPull(repository: string, number: number): Promise<PullRequest> { return toPull(await this.call(repository, 'GET', '/merge_requests/' + number), repository); }
+  async getPull(repository: string, number: number): Promise<PullRequest> {
+    return toPull(await this.call(repository, 'GET', '/merge_requests/' + number), repository);
+  }
   async listPulls(repository: string, { state, limit, sort }: ListPullsOptions): Promise<PullRequest[]> {
     const order = '&order_by=updated_at&sort=desc&per_page=' + Math.min(limit, 100);
     // Forgejo's "closed" includes merged ones, GitLab keeps them apart.
     const states = state === 'open' ? ['opened'] : state === 'closed' ? ['closed', 'merged'] : ['all'];
-    const lists = await Promise.all(states.map((one) => this.call(repository, 'GET', '/merge_requests?state=' + one + order)));
+    const lists = await Promise.all(
+      states.map((one) => this.call(repository, 'GET', '/merge_requests?state=' + one + order)),
+    );
     const all = lists.flatMap((list) => (Array.isArray(list) ? list : []) as Json[]);
     if (states.length > 1 || sort) all.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
     return all.slice(0, limit).map((mr) => toPull(mr, repository));
   }
   async pullFiles(repository: string, number: number, limit: number, page?: number): Promise<ChangedFile[]> {
-    const diffs = await this.call(repository, 'GET', '/merge_requests/' + number + '/diffs?per_page=' + Math.min(limit, 100) + (page === undefined ? '' : '&page=' + page));
+    const diffs = await this.call(
+      repository,
+      'GET',
+      '/merge_requests/' +
+        number +
+        '/diffs?per_page=' +
+        Math.min(limit, 100) +
+        (page === undefined ? '' : '&page=' + page),
+    );
     return (Array.isArray(diffs) ? diffs : []).map(fileOf);
   }
   async compare(repository: string, base: string, head: string): Promise<Compare> {
-    const result = await this.call(repository, 'GET', '/repository/compare?from=' + encodeURIComponent(base) + '&to=' + encodeURIComponent(head));
-    return { total_commits: Array.isArray(result?.commits) ? result.commits.length : undefined, files: (Array.isArray(result?.diffs) ? result.diffs : []).map(fileOf) };
+    const result = await this.call(
+      repository,
+      'GET',
+      '/repository/compare?from=' + encodeURIComponent(base) + '&to=' + encodeURIComponent(head),
+    );
+    return {
+      total_commits: Array.isArray(result?.commits) ? result.commits.length : undefined,
+      files: (Array.isArray(result?.diffs) ? result.diffs : []).map(fileOf),
+    };
   }
   // The rebase is asynchronous: PUT .../rebase answers 202 and the work happens in the background. The merge request tells when it is
   // done (`rebase_in_progress`), and `merge_error` is set when the rebase failed, which is what a conflict looks like.
@@ -223,12 +344,24 @@ export class GitlabForge implements Forge {
   // The merge method of GitLab (merge commit, semi-linear, fast-forward) is a setting of the project, not a parameter of the call; only
   // `squash` can be asked for. The `sha` makes GitLab refuse (409) when the branch moved since the checks.
   async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
-    await this.call(repository, 'PUT', '/merge_requests/' + number + '/merge', { sha: headSha, squash: method === 'squash', should_remove_source_branch: deleteBranch });
+    await this.call(repository, 'PUT', '/merge_requests/' + number + '/merge', {
+      sha: headSha,
+      squash: method === 'squash',
+      should_remove_source_branch: deleteBranch,
+    });
   }
-  isWip(title: string): boolean { return GITLAB_DRAFT.test(title); }
-  stripWip(title: string): string { return title.replace(GITLAB_DRAFT, ''); }
-  async closePull(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/merge_requests/' + number, { state_event: 'close' }); }
-  async setPullTitle(repository: string, number: number, title: string): Promise<void> { await this.call(repository, 'PUT', '/merge_requests/' + number, { title }); }
+  isWip(title: string): boolean {
+    return GITLAB_DRAFT.test(title);
+  }
+  stripWip(title: string): string {
+    return title.replace(GITLAB_DRAFT, '');
+  }
+  async closePull(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PUT', '/merge_requests/' + number, { state_event: 'close' });
+  }
+  async setPullTitle(repository: string, number: number, title: string): Promise<void> {
+    await this.call(repository, 'PUT', '/merge_requests/' + number, { title });
+  }
 
   // What GitLab has instead of reviews. A review of ForgeHands is a note that begins with `## Verdict: OK` or `## Verdict: NOT OK` and
   // ends with `Commit: <sha>` (what `submitReview` and the agent prompt write), plus, for OK, an approval by the same user (listed
@@ -237,9 +370,13 @@ export class GitlabForge implements Forge {
   async listReviews(repository: string, number: number): Promise<Review[]> {
     const [approvals, notes] = await Promise.all([
       this.call(repository, 'GET', '/merge_requests/' + number + '/approvals'),
-      this.call(repository, 'GET', '/merge_requests/' + number + '/notes?sort=asc&order_by=created_at&per_page=100')
+      this.call(repository, 'GET', '/merge_requests/' + number + '/notes?sort=asc&order_by=created_at&per_page=100'),
     ]);
-    const approvers = new Set((Array.isArray(approvals?.approved_by) ? approvals.approved_by : []).map((entry: Json) => String(entry.user?.username || '').toLowerCase()));
+    const approvers = new Set(
+      (Array.isArray(approvals?.approved_by) ? approvals.approved_by : []).map((entry: Json) =>
+        String(entry.user?.username || '').toLowerCase(),
+      ),
+    );
     const reviews: Review[] = [];
     for (const note of (Array.isArray(notes) ? notes : []) as Json[]) {
       const login = String(note.author?.username || '');
@@ -248,37 +385,72 @@ export class GitlabForge implements Forge {
       if (note.system || !login || !verdict || !commit) continue;
       const ok = !/^not/i.test(verdict[1]);
       if (ok && !approvers.has(login.toLowerCase())) continue;
-      reviews.push({ id: note.id, state: ok ? 'APPROVED' : 'REQUEST_CHANGES', body: String(note.body), commit_id: commit[1], user: { login }, submitted_at: note.created_at });
+      reviews.push({
+        id: note.id,
+        state: ok ? 'APPROVED' : 'REQUEST_CHANGES',
+        body: String(note.body),
+        commit_id: commit[1],
+        user: { login },
+        submitted_at: note.created_at,
+      });
     }
     return reviews;
   }
   // The inline comments (diff notes) of one reviewer. `reviewId` is the id of a review from `listReviews`; GitLab does not group inline
   // notes by review, so these are all the inline notes of the author of that review note.
   async listReviewComments(repository: string, number: number, reviewId: Review['id']): Promise<Comment[]> {
-    const notes = await this.call(repository, 'GET', '/merge_requests/' + number + '/notes?sort=asc&order_by=created_at&per_page=100');
+    const notes = await this.call(
+      repository,
+      'GET',
+      '/merge_requests/' + number + '/notes?sort=asc&order_by=created_at&per_page=100',
+    );
     const author = (Array.isArray(notes) ? notes : []).find((note: Json) => note.id === reviewId)?.author?.id;
-    return (Array.isArray(notes) ? notes : []).filter((note: Json) => note.type === 'DiffNote' && !note.system && author !== undefined && note.author?.id === author).map(commentOf);
+    return (Array.isArray(notes) ? notes : [])
+      .filter(
+        (note: Json) => note.type === 'DiffNote' && !note.system && author !== undefined && note.author?.id === author,
+      )
+      .map(commentOf);
   }
   // Submit a review the way `listReviews` reads it: the note (with the commit named on its last line) and, for approve, the approval
   // pinned to the commit. GitLab's REST API has no "request changes": that verdict is the note alone, which should begin with
   // `## Verdict: NOT OK`. The note comes first, so that the approval event finds it.
-  async submitReview(repository: string, number: number, verdict: ReviewVerdict, body: string, commitSha?: string): Promise<void> {
+  async submitReview(
+    repository: string,
+    number: number,
+    verdict: ReviewVerdict,
+    body: string,
+    commitSha?: string,
+  ): Promise<void> {
     const text = commitSha && !body.includes(commitSha) ? body + '\n\nCommit: ' + commitSha : body;
     if (text) await this.call(repository, 'POST', '/merge_requests/' + number + '/notes', { body: text });
-    if (verdict === 'approve') await this.call(repository, 'POST', '/merge_requests/' + number + '/approve', commitSha ? { sha: commitSha } : {});
+    if (verdict === 'approve')
+      await this.call(
+        repository,
+        'POST',
+        '/merge_requests/' + number + '/approve',
+        commitSha ? { sha: commitSha } : {},
+      );
   }
 
   // The pipelines of a commit, folded into one answer. Of the pipelines that ran for the same ref and source (a rerun on the same commit)
   // only the newest counts. Cancelled and skipped ones say nothing; a pipeline waiting for a manual job is not finished.
   async commitStatus(repository: string, sha: string): Promise<CommitStatus> {
-    const list = await this.call(repository, 'GET', '/pipelines?sha=' + encodeURIComponent(sha) + '&order_by=id&sort=desc&per_page=100');
+    const list = await this.call(
+      repository,
+      'GET',
+      '/pipelines?sha=' + encodeURIComponent(sha) + '&order_by=id&sort=desc&per_page=100',
+    );
     const newest = new Map<string, string>();
     for (const pipeline of (Array.isArray(list) ? list : []) as Json[]) {
       const key = pipeline.source + ' ' + pipeline.ref;
       if (!newest.has(key) && !IGNORED.has(pipeline.status)) newest.set(key, String(pipeline.status));
     }
     const states = [...newest.values()];
-    const state = states.includes('failed') ? 'failure' : states.some((status) => NOT_FINISHED.has(status)) || !states.length ? 'pending' : 'success';
+    const state = states.includes('failed')
+      ? 'failure'
+      : states.some((status) => NOT_FINISHED.has(status)) || !states.length
+        ? 'pending'
+        : 'success';
     return { state, total_count: states.length };
   }
   async commitTime(repository: string, sha: string): Promise<string | null> {
@@ -300,19 +472,44 @@ export class GitlabForge implements Forge {
       for (const entry of entries) names.push(String(entry?.name));
     }
   }
-  async getIssue(repository: string, number: number): Promise<Issue> { return toIssue(await this.call(repository, 'GET', '/issues/' + number)); }
-  async updateIssueBody(repository: string, number: number, body: string): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { description: body }); }
-  async closeIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'close' }); }
-  async reopenIssue(repository: string, number: number): Promise<void> { await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'reopen' }); }
-  dependencies(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'is_blocked_by'); }
-  blocks(repository: string, number: number): Promise<Issue[]> { return this.links(repository, number, 'blocks'); }
+  async getIssue(repository: string, number: number): Promise<Issue> {
+    return toIssue(await this.call(repository, 'GET', '/issues/' + number));
+  }
+  async updateIssueBody(repository: string, number: number, body: string): Promise<void> {
+    await this.call(repository, 'PUT', '/issues/' + number, { description: body });
+  }
+  async closeIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'close' });
+  }
+  async reopenIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PUT', '/issues/' + number, { state_event: 'reopen' });
+  }
+  dependencies(repository: string, number: number): Promise<Issue[]> {
+    return this.links(repository, number, 'is_blocked_by');
+  }
+  blocks(repository: string, number: number): Promise<Issue[]> {
+    return this.links(repository, number, 'blocks');
+  }
   // GitLab Free has no dependencies; without Premium the link is refused, so log it instead of throwing.
   async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
     try {
-      await this.call(repository, 'POST', '/issues/' + number + '/links', { target_project_id: encodeURIComponent(repository), target_issue_iid: dependsOn, link_type: 'is_blocked_by' });
+      await this.call(repository, 'POST', '/issues/' + number + '/links', {
+        target_project_id: encodeURIComponent(repository),
+        target_issue_iid: dependsOn,
+        link_type: 'is_blocked_by',
+      });
     } catch (error) {
       if (/HTTP (402|403|404)\b/.test(error.message)) {
-        console.error('gitlab: cannot link issue ' + number + ' of ' + repository + ' to ' + dependsOn + ' (needs GitLab Premium): ' + error.message);
+        console.error(
+          'gitlab: cannot link issue ' +
+            number +
+            ' of ' +
+            repository +
+            ' to ' +
+            dependsOn +
+            ' (needs GitLab Premium): ' +
+            error.message,
+        );
         return;
       }
       throw error;
@@ -323,8 +520,9 @@ export class GitlabForge implements Forge {
   // because a number here means an issue of this project. A link into another project is dropped, never relabelled as local, because GitLab's link payload gives a project id and an IID only and the project path is not guessed.
   async links(repository: string, number: number, type: 'blocks' | 'is_blocked_by'): Promise<Issue[]> {
     let links: Json;
-    try { links = await this.call(repository, 'GET', '/issues/' + number + '/links'); }
-    catch (error) {
+    try {
+      links = await this.call(repository, 'GET', '/issues/' + number + '/links');
+    } catch (error) {
       if (/HTTP (402|403|404)\b/.test(error.message)) return [];
       throw error;
     }
@@ -332,7 +530,9 @@ export class GitlabForge implements Forge {
     if (!own.length) return [];
     const project = await this.projectId(repository);
     if (!Number.isSafeInteger(project) || project <= 0) return [];
-    return own.filter((link: Json) => link.project_id === project).map((link: Json) => ({ ...toIssue(link), dependencyRepository: repository.trim().toLowerCase() }));
+    return own
+      .filter((link: Json) => link.project_id === project)
+      .map((link: Json) => ({ ...toIssue(link), dependencyRepository: repository.trim().toLowerCase() }));
   }
   async projectId(repository: string): Promise<number> {
     const known = this.projectIds.get(repository);
@@ -344,25 +544,38 @@ export class GitlabForge implements Forge {
 
   // The notes of an issue or merge request, oldest first, without the system notes ("added label ...", "changed the description").
   async listComments(repository: string, number: number, limit: number, on: Subject = 'pull'): Promise<Comment[]> {
-    const notes = await this.call(repository, 'GET', this.base(number, on) + '/notes?sort=asc&order_by=created_at&per_page=' + Math.min(limit, 100));
+    const notes = await this.call(
+      repository,
+      'GET',
+      this.base(number, on) + '/notes?sort=asc&order_by=created_at&per_page=' + Math.min(limit, 100),
+    );
     return (Array.isArray(notes) ? notes : []).filter((note: Json) => !note.system).map(commentOf);
   }
-  async addComment(repository: string, number: number, body: string, on: Subject = 'pull'): Promise<void> { await this.call(repository, 'POST', this.base(number, on) + '/notes', { body }); }
+  async addComment(repository: string, number: number, body: string, on: Subject = 'pull'): Promise<void> {
+    await this.call(repository, 'POST', this.base(number, on) + '/notes', { body });
+  }
   // Labels are found by name. A name with `::` is a scoped label, which replaces its siblings; `ai:ready` has a single colon and is an
   // ordinary label.
   async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
     const known = await this.call(repository, 'GET', '/labels?per_page=100&search=' + encodeURIComponent(name));
     const found = (Array.isArray(known) ? known : []).find((entry: Json) => entry.name === name);
-    if (!found) await this.call(repository, 'POST', '/labels', { name, color: color.startsWith('#') ? color : '#' + color });
+    if (!found)
+      await this.call(repository, 'POST', '/labels', { name, color: color.startsWith('#') ? color : '#' + color });
     return { id: name, name };
   }
-  async labelsOf(repository: string, number: number, on: Subject = 'pull'): Promise<Label[]> { return labelsOfJson((await this.call(repository, 'GET', this.base(number, on)))?.labels); }
+  async labelsOf(repository: string, number: number, on: Subject = 'pull'): Promise<Label[]> {
+    return labelsOfJson((await this.call(repository, 'GET', this.base(number, on)))?.labels);
+  }
   async addLabels(repository: string, number: number, labels: Label[], on: Subject = 'pull'): Promise<void> {
-    await this.call(repository, 'PUT', this.base(number, on), { add_labels: labels.map((label) => label.name).join(',') });
+    await this.call(repository, 'PUT', this.base(number, on), {
+      add_labels: labels.map((label) => label.name).join(','),
+    });
   }
   async removeLabel(repository: string, number: number, label: Label, on: Subject = 'pull'): Promise<void> {
     await this.call(repository, 'PUT', this.base(number, on), { remove_labels: label.name });
   }
 
-  base(number: number, on: Subject): string { return (on === 'issue' ? '/issues/' : '/merge_requests/') + number; }
+  base(number: number, on: Subject): string {
+    return (on === 'issue' ? '/issues/' : '/merge_requests/') + number;
+  }
 }

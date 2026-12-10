@@ -133,7 +133,10 @@ test('compareSemVer orders large numeric prerelease identifiers exactly', () => 
   const veryLongA = v(1, 0, 0, ['9'.repeat(400)]);
   const veryLongB = v(1, 0, 0, ['9'.repeat(400) + '1']);
 
-  for (const [lower, higher] of [[beyondSafeIntegerA, beyondSafeIntegerB], [veryLongA, veryLongB]]) {
+  for (const [lower, higher] of [
+    [beyondSafeIntegerA, beyondSafeIntegerB],
+    [veryLongA, veryLongB],
+  ]) {
     assert.equal(compareSemVer(lower, higher), -1);
     assert.equal(compareSemVer(higher, lower), 1);
     assert.ok(!Number.isNaN(compareSemVer(lower, higher)));

@@ -9,7 +9,21 @@ import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { ctx, quiet, env, fakeApi, build, event, starts, webhook, withChanges, prPayload, prEvent, issue, pull } from './helpers/direct.ts';
+import {
+  ctx,
+  quiet,
+  env,
+  fakeApi,
+  build,
+  event,
+  starts,
+  webhook,
+  withChanges,
+  prPayload,
+  prEvent,
+  issue,
+  pull,
+} from './helpers/direct.ts';
 
 test('rounds are limited per issue; the pull request is told and marked when they are used up', async () => {
   const forgejo = [];
@@ -19,7 +33,12 @@ test('rounds are limited per issue; the pull request is told and marked when the
   const api = fakeApi();
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
-    forgejo.push({ method: request.method, path: new URL(url).pathname, body: request.body && JSON.parse(request.body), auth: request.headers.authorization });
+    forgejo.push({
+      method: request.method,
+      path: new URL(url).pathname,
+      body: request.body && JSON.parse(request.body),
+      auth: request.headers.authorization,
+    });
     const body = request.method === 'GET' ? [] : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
@@ -35,13 +54,19 @@ test('rounds are limited per issue; the pull request is told and marked when the
   // every started round first looks whether an earlier approval has to be taken back
   // (after every run the branch is looked at once, see checkBranchAfterRun, and a finished round reads its pull request once, see checkRoundsAfterRun:
   // those reads are not part of the marking)
-  const marking = forgejo.filter((call) => !(call.method === 'GET' && (call.path.endsWith('/issues/34/labels') || call.path.endsWith('/pulls/34') || call.path.includes('/branches/'))));
+  const marking = forgejo.filter(
+    (call) =>
+      !(
+        call.method === 'GET' &&
+        (call.path.endsWith('/issues/34/labels') || call.path.endsWith('/pulls/34') || call.path.includes('/branches/'))
+      ),
+  );
   const paths = marking.map((call) => call.method + ' ' + call.path);
   assert.deepEqual(paths, [
     'POST /api/v1/repos/owner/hello/issues/34/comments',
     'GET /api/v1/repos/owner/hello/labels',
     'POST /api/v1/repos/owner/hello/labels',
-    'POST /api/v1/repos/owner/hello/issues/34/labels'
+    'POST /api/v1/repos/owner/hello/issues/34/labels',
   ]);
   assert.match(marking[0].body.body, /2 follow-up rounds for issue #26/);
   assert.equal(marking[2].body.name, 'ai:blocked');
@@ -70,9 +95,13 @@ test('the webhook delivers a label on a pull request to a round', async () => {
     const raw = Buffer.from(JSON.stringify(prPayload(['ai:changes'])));
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forgejo-event': 'pull_request', 'x-forgejo-delivery': 'd-pr-1',
-        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex') },
-      body: raw
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'pull_request',
+        'x-forgejo-delivery': 'd-pr-1',
+        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
+      },
+      body: raw,
     });
     assert.equal(response.status, 202);
     assert.equal((await response.json()).status, 'queued');

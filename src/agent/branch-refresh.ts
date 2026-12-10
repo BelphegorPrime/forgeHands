@@ -6,7 +6,20 @@ import type { ForgeEvent, Job, Json, PushEvent } from '../types.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What BranchRefresher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type BranchRefresherHost = Pick<Dispatcher, 'config' | 'conflictRoundsOf' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'markForHuman' | 'merger' | 'now' | 'roundsUsedUp' | 'tick'>;
+export type BranchRefresherHost = Pick<
+  Dispatcher,
+  | 'config'
+  | 'conflictRoundsOf'
+  | 'forge'
+  | 'issueKey'
+  | 'jobs'
+  | 'logger'
+  | 'markForHuman'
+  | 'merger'
+  | 'now'
+  | 'roundsUsedUp'
+  | 'tick'
+>;
 
 export class BranchRefresher {
   host: BranchRefresherHost;
@@ -29,8 +42,11 @@ export class BranchRefresher {
     for (const [repository, moved] of [...this.mainMoved]) {
       if (now - moved.at < this.host.config.branchUpdateDelayMs) continue;
       this.mainMoved.delete(repository);
-      try { if (await this.refreshBranches(moved.event)) changed = true; }
-      catch (error) { this.host.logger.error('could not look at the pull requests of ' + repository + ':', error.message); }
+      try {
+        if (await this.refreshBranches(moved.event)) changed = true;
+      } catch (error) {
+        this.host.logger.error('could not look at the pull requests of ' + repository + ':', error.message);
+      }
     }
     return changed;
   }
@@ -60,36 +76,63 @@ export class BranchRefresher {
     const base = event.repository.full_name.toLowerCase() + '#';
     const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
     if (!match || pr.state !== 'open' || pr.merged || !pr.merge_base || pr.merge_base === tip) return none;
-    if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== event.repository.full_name.toLowerCase()) return none;
+    if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== event.repository.full_name.toLowerCase())
+      return none;
     const issue = Number(match[1]);
     if (this.host.jobs.list(true).some((job) => job.key.startsWith(base + issue + ':'))) return none;
     const labels = (pr.labels || []).map((label: Json) => label.name);
     if (labels.includes(this.host.config.blockedLabel)) return none;
     const approved = labels.includes(this.host.config.approvedLabel);
-    const prEvent = { ...event, pull_request: { number: pr.number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
-      issue: { number: issue, title: String(pr.title || '').slice(0, 1000), body: String(pr.body || '').slice(0, 50000), html_url: pr.html_url || null, comments: 0, labels } };
+    const prEvent = {
+      ...event,
+      pull_request: { number: pr.number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
+      issue: {
+        number: issue,
+        title: String(pr.title || '').slice(0, 1000),
+        body: String(pr.body || '').slice(0, 50000),
+        html_url: pr.html_url || null,
+        comments: 0,
+        labels,
+      },
+    };
     let reviewed = approved;
-    if (!reviewed) { try { reviewed = (await this.host.merger.reviewOf(event.repository.full_name, pr.number, pr.head.sha)).ok; } catch { reviewed = false; } }
+    if (!reviewed) {
+      try {
+        reviewed = (await this.host.merger.reviewOf(event.repository.full_name, pr.number, pr.head.sha)).ok;
+      } catch {
+        reviewed = false;
+      }
+    }
     // An approved or reviewed pull request is not brought up to date: that would throw the review away, and it merges as it is. But one
     // that conflicts can be merged by nobody (a human waiting to merge a protected path would find it so). Once the WIP marker is gone,
     // which approval removes, Forgejo's mergeable is reliable: a conflict starts a conflict round, after which CI and review run again.
     if (reviewed) {
-      if (pr.mergeable === false && !this.host.forge.isWip(String(pr.title || '')) && (await this.startConflictRound(prEvent, tip))) return { changed: true, deferred: false };
+      if (
+        pr.mergeable === false &&
+        !this.host.forge.isWip(String(pr.title || '')) &&
+        (await this.startConflictRound(prEvent, tip))
+      )
+        return { changed: true, deferred: false };
       return none;
     }
     // An update changes the head commit: it cancels the CI run in progress and throws away a review. So it only happens where it
     // is needed (the branch and the default branch touch the same files) and not while CI runs or just after the last update.
     if (!(await this.touchesSameFiles(event, pr, tip))) return none;
     const hold = await this.updateHold(event, pr);
-    if (hold) { this.host.logger.error(event.repository.full_name + '#' + pr.number + ': update postponed (' + hold + ')'); return { changed: false, deferred: true }; }
+    if (hold) {
+      this.host.logger.error(event.repository.full_name + '#' + pr.number + ': update postponed (' + hold + ')');
+      return { changed: false, deferred: true };
+    }
     this.lastUpdate.set(base + pr.number, this.host.now());
     try {
-      if (await this.host.forge.updateBranch(event.repository.full_name, pr.number) === 'conflict') {
+      if ((await this.host.forge.updateBranch(event.repository.full_name, pr.number)) === 'conflict') {
         metrics.inc('forgehands_branch_conflicts_total');
         if (await this.startConflictRound(prEvent, tip)) return { changed: true, deferred: false };
         return none;
       }
-      this.host.logger.error(event.repository.full_name + '#' + pr.number + ' brought up to date with the default branch');
+      this.host.logger.error(
+        event.repository.full_name + '#' + pr.number + ' brought up to date with the default branch',
+      );
       metrics.inc('forgehands_branch_updates_total');
     } catch (error) {
       this.host.logger.error('could not update #' + pr.number + ':', error.message);
@@ -111,12 +154,22 @@ export class BranchRefresher {
       const tip = await this.host.forge.branchTip(event.repository.full_name, branch);
       if (typeof tip !== 'string' || !tip) return;
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
-      const push = { type: 'push.default', source: this.host.forge.kind, repository: event.repository, sender: event.sender, after: tip } as unknown as PushEvent;
+      const push = {
+        type: 'push.default',
+        source: this.host.forge.kind,
+        repository: event.repository,
+        sender: event.sender,
+        after: tip,
+      } as unknown as PushEvent;
       const outcome = await this.refreshPull(push, pr, tip);
-      if (outcome.deferred) this.mainMoved.set(event.repository.full_name.toLowerCase(), { at: this.host.now(), event: push });
+      if (outcome.deferred)
+        this.mainMoved.set(event.repository.full_name.toLowerCase(), { at: this.host.now(), event: push });
       if (outcome.changed) this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
     } catch (error) {
-      this.host.logger.error('could not look at the branch of #' + event.pull_request.number + ' after its run:', error.message);
+      this.host.logger.error(
+        'could not look at the branch of #' + event.pull_request.number + ' after its run:',
+        error.message,
+      );
     }
   }
 
@@ -126,7 +179,13 @@ export class BranchRefresher {
     try {
       const compare = await this.host.forge.compare(event.repository.full_name, pr.merge_base, tip);
       const ours = await this.host.forge.pullFiles(event.repository.full_name, pr.number, 100);
-      if (!Array.isArray(compare?.files) || !Array.isArray(ours) || ours.length >= 100 || ((compare.total_commits ?? 0) > 0 && compare.files.length === 0)) return true;
+      if (
+        !Array.isArray(compare?.files) ||
+        !Array.isArray(ours) ||
+        ours.length >= 100 ||
+        ((compare.total_commits ?? 0) > 0 && compare.files.length === 0)
+      )
+        return true;
       const names = (list: Json[]) => list.flatMap((file) => [file.filename, file.previous_filename]).filter(Boolean);
       const theirs = new Set(names(compare.files));
       return names(ours).some((name) => theirs.has(name));
@@ -155,15 +214,35 @@ export class BranchRefresher {
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'conflict')?.[0];
     const number = event.pull_request!.number;
     if (!route) {
-      await this.host.markForHuman(event, 'ForgeHands: the pull request conflicts with ' + (event.repository.default_branch || 'the default branch') + ' and no conflict round is configured. A human has to resolve it.', 'conflict');
+      await this.host.markForHuman(
+        event,
+        'ForgeHands: the pull request conflicts with ' +
+          (event.repository.default_branch || 'the default branch') +
+          ' and no conflict round is configured. A human has to resolve it.',
+        'conflict',
+      );
       return false;
     }
     const key = this.host.issueKey(event) + ':' + route + ':' + tip.slice(0, 8);
     if (this.host.jobs.list().some((job) => job.key === key)) return false;
-    if (this.host.conflictRoundsOf(event) >= this.host.config.conflictRounds) { await this.host.roundsUsedUp(event, 'CONFLICT_ROUNDS'); return false; }
-    this.host.jobs.add({ key, label: route, status: 'queued', created: this.host.now(), event: { ...event, type: 'pull_request.conflict', label: route, base_sha: tip } });
+    if (this.host.conflictRoundsOf(event) >= this.host.config.conflictRounds) {
+      await this.host.roundsUsedUp(event, 'CONFLICT_ROUNDS');
+      return false;
+    }
+    this.host.jobs.add({
+      key,
+      label: route,
+      status: 'queued',
+      created: this.host.now(),
+      event: { ...event, type: 'pull_request.conflict', label: route, base_sha: tip },
+    });
     await this.host.merger.clearApproval(event);
-    this.host.logger.error(this.host.issueKey(event) + ': pull request #' + number + ' conflicts with the default branch, conflict round queued');
+    this.host.logger.error(
+      this.host.issueKey(event) +
+        ': pull request #' +
+        number +
+        ' conflicts with the default branch, conflict round queued',
+    );
     return true;
   }
 }

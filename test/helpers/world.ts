@@ -8,27 +8,52 @@ import { createHmac } from 'node:crypto';
 export const REPO = 'owner/hello';
 const API = '/api/v1/repos/' + REPO;
 const iso = (at) => new Date(at).toISOString();
-const answer = (value, status = 200) => status >= 400
-  ? { ok: false, status, json: async () => ({ message: 'HTTP ' + status }), text: async () => 'HTTP ' + status }
-  : { ok: true, status, json: async () => value, text: async () => JSON.stringify(value) };
-const repository = { full_name: REPO, clone_url: 'https://forge.example/' + REPO + '.git', html_url: 'https://forge.example/' + REPO, default_branch: 'main' };
+const answer = (value, status = 200) =>
+  status >= 400
+    ? { ok: false, status, json: async () => ({ message: 'HTTP ' + status }), text: async () => 'HTTP ' + status }
+    : { ok: true, status, json: async () => value, text: async () => JSON.stringify(value) };
+const repository = {
+  full_name: REPO,
+  clone_url: 'https://forge.example/' + REPO + '.git',
+  html_url: 'https://forge.example/' + REPO,
+  default_branch: 'main',
+};
 
 export function createWorld(issueCount, clock) {
   const world = {
-    issues: {}, pulls: {}, catalog: [], conversations: {}, started: [], writes: [], unknown: new Set(),
-    statuses: {}, commitTimes: {}, branches: {}, outbox: [], shas: 0, comments: 0,
+    issues: {},
+    pulls: {},
+    catalog: [],
+    conversations: {},
+    started: [],
+    writes: [],
+    unknown: new Set(),
+    statuses: {},
+    commitTimes: {},
+    branches: {},
+    outbox: [],
+    shas: 0,
+    comments: 0,
     // Epics: an issue's dependencies (its sub-issues). Commits: the first parent of a merge commit. Action runs: their state by id.
-    deps: {}, parents: {}, runs: {},
+    deps: {},
+    parents: {},
+    runs: {},
     // What happened to the pull requests, in order: pushes, labels on and off, merges. The invariants read it.
     history: [],
     // Every request to OpenHands in order, GETs included (world.writes holds only the writes). Pause control by conversation id, off by default:
     // { settle: n } makes n GETs after an accepted pause still say running before the conversation reads paused; { fail: status } refuses the pause.
-    openhands: [], pauses: {}, settling: {}
+    openhands: [],
+    pauses: {},
+    settling: {},
   };
-  for (let n = 1; n <= issueCount; n += 1) world.issues[n] = { number: n, state: 'open', labels: new Set(), comments: [] };
+  for (let n = 1; n <= issueCount; n += 1)
+    world.issues[n] = { number: n, state: 'open', labels: new Set(), comments: [] };
   const labelId = (name) => {
     let entry = world.catalog.find((label) => label.name === name);
-    if (!entry) { entry = { id: world.catalog.length + 1, name }; world.catalog.push(entry); }
+    if (!entry) {
+      entry = { id: world.catalog.length + 1, name };
+      world.catalog.push(entry);
+    }
     return entry.id;
   };
 
@@ -45,12 +70,34 @@ export function createWorld(issueCount, clock) {
   // The default branch starts green, so that a red merge after it can be told from a branch that was red before.
   world.statuses[world.branches.main] = 'success';
 
-  const issueView = (issue) => ({ number: issue.number, state: issue.state, title: 'Issue ' + issue.number, body: 'B',
-    html_url: 'https://forge.example/' + REPO + '/issues/' + issue.number, labels: labelsOf(issue.labels), user: { login: 'marcel' }, comments: issue.comments.length });
-  const pullView = (pr) => ({ number: pr.number, state: pr.state, merged: pr.merged, mergeable: pr.state === 'open', title: pr.title, body: pr.issue ? 'Closes #' + pr.issue : 'Updates a dependency.',
-    html_url: 'https://forge.example/' + REPO + '/pulls/' + pr.number, user: { login: pr.author ?? 'openhands' }, labels: labelsOf(pr.labels),
-    head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } }, base: { ref: 'main', sha: pr.base, repo: repository },
-    created_at: pr.created_at, updated_at: pr.updated_at, merged_at: pr.merged_at ?? null, merge_commit_sha: pr.merge_sha ?? null, comments: pr.comments.length });
+  const issueView = (issue) => ({
+    number: issue.number,
+    state: issue.state,
+    title: 'Issue ' + issue.number,
+    body: 'B',
+    html_url: 'https://forge.example/' + REPO + '/issues/' + issue.number,
+    labels: labelsOf(issue.labels),
+    user: { login: 'marcel' },
+    comments: issue.comments.length,
+  });
+  const pullView = (pr) => ({
+    number: pr.number,
+    state: pr.state,
+    merged: pr.merged,
+    mergeable: pr.state === 'open',
+    title: pr.title,
+    body: pr.issue ? 'Closes #' + pr.issue : 'Updates a dependency.',
+    html_url: 'https://forge.example/' + REPO + '/pulls/' + pr.number,
+    user: { login: pr.author ?? 'openhands' },
+    labels: labelsOf(pr.labels),
+    head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } },
+    base: { ref: 'main', sha: pr.base, repo: repository },
+    created_at: pr.created_at,
+    updated_at: pr.updated_at,
+    merged_at: pr.merged_at ?? null,
+    merge_commit_sha: pr.merge_sha ?? null,
+    comments: pr.comments.length,
+  });
   // Forgejo numbers issues and pull requests in one sequence: the pull request of issue n is 100 + n (a later one of the same issue 200 + n, ...).
   const thread = (number) => world.issues[number] ?? world.pulls[number];
   world.pullOf = (issue) => Object.values(world.pulls).find((pr) => pr.issue === issue && pr.state === 'open');
@@ -63,8 +110,19 @@ export function createWorld(issueCount, clock) {
     if (!pr) {
       let number = 100 + issue;
       while (world.pulls[number]) number += 100;
-      pr = world.pulls[number] = { number, issue, branch: 'ai/issue-' + issue, state: 'open', merged: false, title: 'WIP: Fix #' + issue,
-        labels: new Set(), comments: [], reviews: [], created_at: iso(clock()), base: world.branches.main };
+      pr = world.pulls[number] = {
+        number,
+        issue,
+        branch: 'ai/issue-' + issue,
+        state: 'open',
+        merged: false,
+        title: 'WIP: Fix #' + issue,
+        labels: new Set(),
+        comments: [],
+        reviews: [],
+        created_at: iso(clock()),
+        base: world.branches.main,
+      };
     }
     pr.head = sha;
     pr.files = files;
@@ -82,8 +140,19 @@ export function createWorld(issueCount, clock) {
     if (!pr) {
       let number = 300 + merged.issue;
       while (world.pulls[number]) number += 100;
-      pr = world.pulls[number] = { number, issue: merged.issue, branch, state: 'open', merged: false, title: 'Revert #' + merged.number,
-        labels: new Set(), comments: [], created_at: iso(clock()), base: world.branches.main, revertOf: merged.number };
+      pr = world.pulls[number] = {
+        number,
+        issue: merged.issue,
+        branch,
+        state: 'open',
+        merged: false,
+        title: 'Revert #' + merged.number,
+        labels: new Set(),
+        comments: [],
+        created_at: iso(clock()),
+        base: world.branches.main,
+        revertOf: merged.number,
+      };
     }
     Object.assign(pr, { head: sha, files: merged.files, updated_at: iso(clock()) });
     world.history.push({ at: clock(), pr: pr.number, what: 'push', sha });
@@ -99,8 +168,20 @@ export function createWorld(issueCount, clock) {
     if (!pr) {
       let number = 500 + k;
       while (world.pulls[number]) number += 10;
-      pr = world.pulls[number] = { number, issue: null, branch, author: 'renovate', state: 'open', merged: false, title: 'Update dependency dep-' + k,
-        labels: new Set(), comments: [], reviews: [], created_at: iso(clock()), base: world.branches.main };
+      pr = world.pulls[number] = {
+        number,
+        issue: null,
+        branch,
+        author: 'renovate',
+        state: 'open',
+        merged: false,
+        title: 'Update dependency dep-' + k,
+        labels: new Set(),
+        comments: [],
+        reviews: [],
+        created_at: iso(clock()),
+        base: world.branches.main,
+      };
     }
     Object.assign(pr, { head: sha, files: ['package-lock.json'], updated_at: iso(clock()) });
     world.history.push({ at: clock(), pr: pr.number, what: 'push', sha });
@@ -109,10 +190,28 @@ export function createWorld(issueCount, clock) {
   // A native review of the head commit by a reviewer user (VERDICT_SOURCE=review): approved or a request for changes.
   world.review = (pr, login, approve, body) => {
     pr.reviews ??= [];
-    pr.reviews.push({ id: pr.reviews.length + 1, user: { login }, state: approve ? 'APPROVED' : 'REQUEST_CHANGES', body, commit_id: pr.head,
-      submitted_at: iso(clock()), dismissed: false, stale: false, official: true });
-    return [approve ? 'pull_request_review_approved' : 'pull_request_review_rejected', { action: 'reviewed', repository, sender: { login },
-      number: pr.number, pull_request: pullView(pr), review: { type: approve ? 'pull_request_review_approved' : 'pull_request_review_rejected', content: body } }];
+    pr.reviews.push({
+      id: pr.reviews.length + 1,
+      user: { login },
+      state: approve ? 'APPROVED' : 'REQUEST_CHANGES',
+      body,
+      commit_id: pr.head,
+      submitted_at: iso(clock()),
+      dismissed: false,
+      stale: false,
+      official: true,
+    });
+    return [
+      approve ? 'pull_request_review_approved' : 'pull_request_review_rejected',
+      {
+        action: 'reviewed',
+        repository,
+        sender: { login },
+        number: pr.number,
+        pull_request: pullView(pr),
+        review: { type: approve ? 'pull_request_review_approved' : 'pull_request_review_rejected', content: body },
+      },
+    ];
   };
 
   world.send = async (url, request) => {
@@ -128,15 +227,23 @@ export function createWorld(issueCount, clock) {
       }
       const id = u.pathname.split('/').filter(Boolean)[2];
       if (request.method === 'GET' && world.conversations[id] && u.pathname.endsWith('/' + id)) {
-        if (world.settling[id] === 0) { delete world.settling[id]; world.conversations[id] = 'paused'; }
-        else if (world.settling[id] > 0) { world.settling[id] -= 1; return answer({ id, execution_status: 'running', metrics: null, tags: {} }); }
+        if (world.settling[id] === 0) {
+          delete world.settling[id];
+          world.conversations[id] = 'paused';
+        } else if (world.settling[id] > 0) {
+          world.settling[id] -= 1;
+          return answer({ id, execution_status: 'running', metrics: null, tags: {} });
+        }
       }
-      if (request.method === 'GET' && world.conversations[id] && u.pathname.endsWith('/' + id)) return answer({ id, execution_status: world.conversations[id], metrics: null, tags: {} });
+      if (request.method === 'GET' && world.conversations[id] && u.pathname.endsWith('/' + id))
+        return answer({ id, execution_status: world.conversations[id], metrics: null, tags: {} });
       if (request.method === 'GET' && world.conversations[id] && u.pathname.includes('/events/count')) return answer(1);
-      if (request.method === 'GET' && world.conversations[id] && u.pathname.includes('/events')) return answer({ items: [] });
+      if (request.method === 'GET' && world.conversations[id] && u.pathname.includes('/events'))
+        return answer({ items: [] });
       if (world.conversations[id]) {
         world.writes.push(request.method + ' ' + u.pathname);
-        const pause = request.method === 'POST' && u.pathname.endsWith('/' + id + '/pause') ? world.pauses[id] : undefined;
+        const pause =
+          request.method === 'POST' && u.pathname.endsWith('/' + id + '/pause') ? world.pauses[id] : undefined;
         if (pause?.fail) return answer({}, pause.fail);
         if (pause) world.settling[id] = pause.settle ?? 0;
         return answer({});
@@ -153,23 +260,41 @@ export function createWorld(issueCount, clock) {
       const item = thread(m[1]);
       if (!item) return answer({}, 404);
       // Forgejo refuses to close an issue that still has open dependencies (an epic with an open sub-issue).
-      if (request.method === 'PATCH' && body?.state === 'closed' && (world.deps[m[1]] ?? []).some((n) => world.issues[n].state === 'open')) return answer({}, 422);
+      if (
+        request.method === 'PATCH' &&
+        body?.state === 'closed' &&
+        (world.deps[m[1]] ?? []).some((n) => world.issues[n].state === 'open')
+      )
+        return answer({}, 422);
       // A ticket closed right after a bot's pull request was merged: a bot's pull request belongs to no ticket (see the replay invariants).
-      if (request.method === 'PATCH' && body?.state === 'closed' && world.lastMerge?.author === 'renovate') (world.botClosed ??= []).push(Number(m[1]));
+      if (request.method === 'PATCH' && body?.state === 'closed' && world.lastMerge?.author === 'renovate')
+        (world.botClosed ??= []).push(Number(m[1]));
       if (request.method === 'PATCH' && body?.state) item.state = body.state;
-      return answer(world.issues[m[1]] ? issueView(item) : { ...pullView(item), pull_request: { merged: item.merged } });
+      return answer(
+        world.issues[m[1]] ? issueView(item) : { ...pullView(item), pull_request: { merged: item.merged } },
+      );
     }
     if ((m = /^\/issues\/(\d+)\/comments$/.exec(path))) {
       const item = thread(m[1]);
       if (!item) return answer({}, 404);
-      if (request.method === 'POST') { world.comments += 1; item.comments.push({ id: 5000 + world.comments, created_at: iso(clock()), user: { login: 'forgehands' }, body: body.body }); return answer({}); }
+      if (request.method === 'POST') {
+        world.comments += 1;
+        item.comments.push({
+          id: 5000 + world.comments,
+          created_at: iso(clock()),
+          user: { login: 'forgehands' },
+          body: body.body,
+        });
+        return answer({});
+      }
       return answer(item.comments);
     }
     if ((m = /^\/issues\/(\d+)\/labels$/.exec(path))) {
       const item = thread(m[1]);
       if (!item) return answer({}, 404);
       if (request.method === 'POST') {
-        for (const entry of body.labels) item.labels.add(typeof entry === 'number' ? world.catalog.find((label) => label.id === entry).name : entry);
+        for (const entry of body.labels)
+          item.labels.add(typeof entry === 'number' ? world.catalog.find((label) => label.id === entry).name : entry);
         world.labelled(m[1]);
       }
       return answer(labelsOf(item.labels));
@@ -184,27 +309,59 @@ export function createWorld(issueCount, clock) {
       return answer(world.catalog);
     }
     // The dependencies of an issue are its sub-issues (an epic), and it blocks the issues that depend on it (its epic).
-    if ((m = /^\/issues\/(\d+)\/dependencies$/.exec(path))) return world.issues[m[1]] ? answer((world.deps[m[1]] ?? []).map((n) => issueView(world.issues[n]))) : answer({}, 404);
-    if ((m = /^\/issues\/(\d+)\/blocks$/.exec(path))) return world.issues[m[1]] ? answer(Object.keys(world.deps).filter((epic) => world.deps[epic].includes(Number(m[1]))).map((epic) => issueView(world.issues[epic]))) : answer({}, 404);
+    if ((m = /^\/issues\/(\d+)\/dependencies$/.exec(path)))
+      return world.issues[m[1]]
+        ? answer((world.deps[m[1]] ?? []).map((n) => issueView(world.issues[n])))
+        : answer({}, 404);
+    if ((m = /^\/issues\/(\d+)\/blocks$/.exec(path)))
+      return world.issues[m[1]]
+        ? answer(
+            Object.keys(world.deps)
+              .filter((epic) => world.deps[epic].includes(Number(m[1])))
+              .map((epic) => issueView(world.issues[epic])),
+          )
+        : answer({}, 404);
     // Action runs: a rerun starts the run again; it ends when the test says so (world.endReruns).
     if ((m = /^\/actions\/runs\/(\d+)\/rerun$/.exec(path)) && request.method === 'POST') {
       if (!world.runs[m[1]]) return answer({}, 404);
       world.runs[m[1]].status = 'running';
       return answer({}, 204);
     }
-    if ((m = /^\/actions\/runs\/(\d+)$/.exec(path))) return world.runs[m[1]] ? answer({ id: Number(m[1]), status: world.runs[m[1]].status, head_sha: world.runs[m[1]].sha }) : answer({}, 404);
-    if (path === '/issues') return answer(Object.values(world.issues).filter((issue) => issue.state === (u.searchParams.get('state') || 'open')).map(issueView));
+    if ((m = /^\/actions\/runs\/(\d+)$/.exec(path)))
+      return world.runs[m[1]]
+        ? answer({ id: Number(m[1]), status: world.runs[m[1]].status, head_sha: world.runs[m[1]].sha })
+        : answer({}, 404);
+    if (path === '/issues')
+      return answer(
+        Object.values(world.issues)
+          .filter((issue) => issue.state === (u.searchParams.get('state') || 'open'))
+          .map(issueView),
+      );
     if (path === '/pulls') {
       const state = u.searchParams.get('state') || 'open';
-      return answer(Object.values(world.pulls).filter((pr) => state === 'all' || pr.state === state).map(pullView));
+      return answer(
+        Object.values(world.pulls)
+          .filter((pr) => state === 'all' || pr.state === state)
+          .map(pullView),
+      );
     }
     if ((m = /^\/pulls\/(\d+)$/.exec(path))) {
       const pr = world.pulls[m[1]];
       if (!pr) return answer({}, 404);
-      if (request.method === 'PATCH') { if (body?.title) pr.title = body.title; if (body?.state) pr.state = body.state; }
+      if (request.method === 'PATCH') {
+        if (body?.title) pr.title = body.title;
+        if (body?.state) pr.state = body.state;
+      }
       return answer(pullView(pr));
     }
-    if ((m = /^\/pulls\/(\d+)\/files$/.exec(path))) return world.pulls[m[1]] ? answer(Number(u.searchParams.get('page') || 1) > 1 ? [] : world.pulls[m[1]].files.map((filename) => ({ filename, status: 'modified' }))) : answer({}, 404);
+    if ((m = /^\/pulls\/(\d+)\/files$/.exec(path)))
+      return world.pulls[m[1]]
+        ? answer(
+            Number(u.searchParams.get('page') || 1) > 1
+              ? []
+              : world.pulls[m[1]].files.map((filename) => ({ filename, status: 'modified' })),
+          )
+        : answer({}, 404);
     if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(path))) return answer(world.pulls[m[1]]?.reviews ?? []);
     // A merge moves the default branch to a merge commit, and Forgejo sends the push of it.
     if ((m = /^\/pulls\/(\d+)\/merge$/.exec(path)) && request.method === 'POST') {
@@ -225,23 +382,38 @@ export function createWorld(issueCount, clock) {
     if ((m = /^\/pulls\/(\d+)\/update$/.exec(path)) && request.method === 'POST') {
       const pr = world.pulls[m[1]];
       if (!pr || pr.state !== 'open') return answer({}, 404);
-      pr.head = commit('c'); pr.base = world.branches.main; pr.updated_at = iso(clock());
+      pr.head = commit('c');
+      pr.base = world.branches.main;
+      pr.updated_at = iso(clock());
       world.branches[pr.branch] = pr.head;
       return answer({});
     }
     if ((m = /^\/commits\/([0-9a-f]+)\/status$/.exec(path))) {
       const state = world.statuses[m[1]];
-      return answer(state ? { state, total_count: 1, statuses: [{ context: 'ci', status: state }] } : { state: 'pending', total_count: 0, statuses: [] });
+      return answer(
+        state
+          ? { state, total_count: 1, statuses: [{ context: 'ci', status: state }] }
+          : { state: 'pending', total_count: 0, statuses: [] },
+      );
     }
-    if ((m = /^\/git\/commits\/([0-9a-f]+)$/.exec(path))) return world.commitTimes[m[1]] ? answer({ sha: m[1], created: world.commitTimes[m[1]], parents: (world.parents[m[1]] ?? []).map((sha) => ({ sha })) }) : answer({}, 404);
+    if ((m = /^\/git\/commits\/([0-9a-f]+)$/.exec(path)))
+      return world.commitTimes[m[1]]
+        ? answer({
+            sha: m[1],
+            created: world.commitTimes[m[1]],
+            parents: (world.parents[m[1]] ?? []).map((sha) => ({ sha })),
+          })
+        : answer({}, 404);
     if ((m = /^\/branches\/(.+)$/.exec(path))) {
       const name = decodeURIComponent(m[1]);
       return world.branches[name] ? answer({ name, commit: { id: world.branches[name] } }) : answer({}, 404);
     }
     // The repository has CI: a workflow in .forgejo/workflows, so a commit without a status is waiting for CI, not a commit of a repository without it.
-    if (path === '/contents/.forgejo/workflows') return answer([{ type: 'file', name: 'ci.yaml', path: '.forgejo/workflows/ci.yaml' }]);
+    if (path === '/contents/.forgejo/workflows')
+      return answer([{ type: 'file', name: 'ci.yaml', path: '.forgejo/workflows/ci.yaml' }]);
     if (path.startsWith('/contents/')) return answer({}, 404);
-    if ((m = /^\/compare\/(.+)$/.exec(path))) return answer({ commits: [{ sha: world.branches.main }], files: [{ filename: 'README.md' }], total_commits: 1 });
+    if ((m = /^\/compare\/(.+)$/.exec(path)))
+      return answer({ commits: [{ sha: world.branches.main }], files: [{ filename: 'README.md' }], total_commits: 1 });
     world.unknown.add(request.method + ' ' + path.replace(/\d+/g, 'N').replace(/[0-9a-f]{40}/g, 'SHA'));
     return answer({}, 404);
   };
@@ -249,31 +421,104 @@ export function createWorld(issueCount, clock) {
   // The webhooks Forgejo sends, as [event, payload].
   const sender = { login: 'marcel' };
   const issuePayload = (issue) => ({ ...issueView(issue), labels: labelsOf(issue.labels) });
-  world.labelHook = (number, by = sender) => ['issues', { action: 'label_updated', repository, sender: by, issue: issuePayload(world.issues[number]) }];
+  world.labelHook = (number, by = sender) => [
+    'issues',
+    { action: 'label_updated', repository, sender: by, issue: issuePayload(world.issues[number]) },
+  ];
   // Forgejo sends a label webhook for a label change made through the API too, with ForgeHands' user as the sender.
   world.labelled = (number) => {
     const by = { login: 'forgehands' };
     if (world.issues[number]) world.outbox.push(world.labelHook(number, by));
-    else if (world.pulls[number]) world.outbox.push(['pull_request', { ...world.pullLabelHook(world.pulls[number])[1], sender: by }]);
+    else if (world.pulls[number])
+      world.outbox.push(['pull_request', { ...world.pullLabelHook(world.pulls[number])[1], sender: by }]);
   };
-  world.closeHook = (number) => ['issues', { action: 'closed', repository, sender, issue: issuePayload(world.issues[number]) }];
-  world.commentHook = (number, comment) => ['issue_comment', { action: 'created', repository, sender, issue: issuePayload(world.issues[number]), comment }];
-  world.pullLabelHook = (pr) => ['pull_request', { action: 'label_updated', repository, sender, number: pr.number, pull_request: pullView(pr) }];
-  world.ciHook = (pr, outcome) => ['action_run_' + outcome, { action: outcome, prior_status: 'running', repository, sender,
-    run: { id: world.shas, workflow_id: 'ci.yaml', commit_sha: pr.head, event: 'pull_request', status: outcome, html_url: 'https://forge.example/' + REPO + '/actions/runs/' + world.shas,
-      repository, trigger_user: { login: 'openhands' },
-      event_payload: JSON.stringify({ action: 'synchronized', number: pr.number, pull_request: { number: pr.number, state: pr.state, merged: pr.merged, title: pr.title,
-        body: pr.issue ? 'Closes #' + pr.issue : 'Updates a dependency.', user: { login: pr.author ?? 'openhands' }, head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } } } }) } }];
+  world.closeHook = (number) => [
+    'issues',
+    { action: 'closed', repository, sender, issue: issuePayload(world.issues[number]) },
+  ];
+  world.commentHook = (number, comment) => [
+    'issue_comment',
+    { action: 'created', repository, sender, issue: issuePayload(world.issues[number]), comment },
+  ];
+  world.pullLabelHook = (pr) => [
+    'pull_request',
+    { action: 'label_updated', repository, sender, number: pr.number, pull_request: pullView(pr) },
+  ];
+  world.ciHook = (pr, outcome) => [
+    'action_run_' + outcome,
+    {
+      action: outcome,
+      prior_status: 'running',
+      repository,
+      sender,
+      run: {
+        id: world.shas,
+        workflow_id: 'ci.yaml',
+        commit_sha: pr.head,
+        event: 'pull_request',
+        status: outcome,
+        html_url: 'https://forge.example/' + REPO + '/actions/runs/' + world.shas,
+        repository,
+        trigger_user: { login: 'openhands' },
+        event_payload: JSON.stringify({
+          action: 'synchronized',
+          number: pr.number,
+          pull_request: {
+            number: pr.number,
+            state: pr.state,
+            merged: pr.merged,
+            title: pr.title,
+            body: pr.issue ? 'Closes #' + pr.issue : 'Updates a dependency.',
+            user: { login: pr.author ?? 'openhands' },
+            head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } },
+          },
+        }),
+      },
+    },
+  ];
   // The CI run of a push to the default branch, which REVERT_ON_RED reacts to when it fails.
   world.mainCiHook = (sha, outcome) => {
     world.shas += 1;
     world.runs[world.shas] = { status: outcome, sha };
-    return ['action_run_' + outcome, { action: outcome, prior_status: 'running', repository, sender,
-      run: { id: world.shas, workflow_id: 'ci.yaml', commit_sha: sha, event: 'push', status: outcome, html_url: 'https://forge.example/' + REPO + '/actions/runs/' + world.shas,
-        repository, trigger_user: { login: 'marcel' }, event_payload: JSON.stringify({ ref: 'refs/heads/main', after: sha }) } }];
+    return [
+      'action_run_' + outcome,
+      {
+        action: outcome,
+        prior_status: 'running',
+        repository,
+        sender,
+        run: {
+          id: world.shas,
+          workflow_id: 'ci.yaml',
+          commit_sha: sha,
+          event: 'push',
+          status: outcome,
+          html_url: 'https://forge.example/' + REPO + '/actions/runs/' + world.shas,
+          repository,
+          trigger_user: { login: 'marcel' },
+          event_payload: JSON.stringify({ ref: 'refs/heads/main', after: sha }),
+        },
+      },
+    ];
   };
-  world.mainPush = (before, after, pr) => ['push', { ref: 'refs/heads/main', before, after, repository, sender,
-    commits: [{ id: after, message: 'Merge pull request #' + pr.number + ' from ' + pr.branch + (pr.issue ? '\n\nCloses #' + pr.issue : '') }], head_commit: { id: after } }];
+  world.mainPush = (before, after, pr) => [
+    'push',
+    {
+      ref: 'refs/heads/main',
+      before,
+      after,
+      repository,
+      sender,
+      commits: [
+        {
+          id: after,
+          message:
+            'Merge pull request #' + pr.number + ' from ' + pr.branch + (pr.issue ? '\n\nCloses #' + pr.issue : ''),
+        },
+      ],
+      head_commit: { id: after },
+    },
+  ];
   return world;
 }
 
@@ -283,9 +528,16 @@ export function poster(world, url, secret) {
     world.deliveries = (world.deliveries ?? 0) + 1;
     const deliveries = world.deliveries;
     const raw = JSON.stringify(payload);
-    const response = await fetch(url, { method: 'POST', body: raw, headers: {
-      'content-type': 'application/json', 'x-forgejo-event': event, 'x-forgejo-delivery': 'd' + deliveries,
-      'x-forgejo-signature': createHmac('sha256', secret).update(raw).digest('hex') } });
+    const response = await fetch(url, {
+      method: 'POST',
+      body: raw,
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': event,
+        'x-forgejo-delivery': 'd' + deliveries,
+        'x-forgejo-signature': createHmac('sha256', secret).update(raw).digest('hex'),
+      },
+    });
     return { code: response.status, status: (await response.json().catch(() => ({}))).status };
   };
 }

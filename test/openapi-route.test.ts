@@ -16,7 +16,7 @@ async function serve(extra, run) {
     OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/endpoint',
     ALLOWED_REPOS: 'owner/repo',
     DATA_FILE: join(dir, 'deliveries.json'),
-    ...extra
+    ...extra,
   });
   const server = createApp(config, new DeliveryStore(config.dataFile), undefined, { error() {} });
   try {

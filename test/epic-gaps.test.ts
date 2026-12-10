@@ -19,10 +19,17 @@ const REVIEWER = '44444444-4444-4444-8444-444444444444';
 const API = '/api/v1/repos/owner/hello';
 const repo = 'owner/hello';
 const quiet = { error() {} };
-const REVIEW_TEXT = '@marcel — epic #10 stays open after review of main at aaaa1111. Met: criterion 1 (src/a.mjs line 3). '
-  + 'Not met: criterion 2, the export is missing (no check in the tests).';
+const REVIEW_TEXT =
+  '@marcel — epic #10 stays open after review of main at aaaa1111. Met: criterion 1 (src/a.mjs line 3). ' +
+  'Not met: criterion 2, the export is missing (no check in the tests).';
 
-let dir; let clock; let calls; let states; let world; let routes; let notes;
+let dir;
+let clock;
+let calls;
+let states;
+let world;
+let routes;
+let notes;
 
 const env = (extra = {}) => ({
   EPIC_GAP_REPLAN: '1',
@@ -35,7 +42,7 @@ const env = (extra = {}) => ({
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80 },
     'ai:ready': { profile: WORKER, tier: 'free' },
-    'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' }
+    'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' },
   }),
   MAX_CONCURRENT_PER_TIER: '2',
   ERROR_RETRIES: '0',
@@ -43,7 +50,7 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 // OpenHands: every run starts, and its state is what the test sets.
@@ -53,7 +60,15 @@ function fakeApi() {
     calls.push({ method: request.method, path, body: request.body && JSON.parse(request.body) });
     if (request.method === 'POST') return { ok: true, status: 201, json: async () => ({ id: 'conv-' + calls.length }) };
     const id = path.split('/').pop();
-    return { ok: true, status: 200, json: async () => ({ execution_status: states[id] || 'running', metrics: null, stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } } }) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        execution_status: states[id] || 'running',
+        metrics: null,
+        stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } },
+      }),
+    };
   };
 }
 
@@ -80,21 +95,47 @@ async function build(extra = {}, notifier) {
   await jobs.load();
   const forgejo = fakeForgejo();
   const api = fakeApi();
-  const send = (url, request) => String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock, notifier);
   return { config, jobs, forgejo, dispatcher };
 }
 
-const closedEvent = (number) => normalizeEvent('issues', { action: 'closed', repository: { full_name: repo, default_branch: 'main' }, issue: { number }, sender: { login: 'marcel' } }, new Set([repo]), ['ai:ready'], {});
+const closedEvent = (number) =>
+  normalizeEvent(
+    'issues',
+    {
+      action: 'closed',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number },
+      sender: { login: 'marcel' },
+    },
+    new Set([repo]),
+    ['ai:ready'],
+    {},
+  );
 const starts = () => calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/conversations'));
 const reviewKey = 'owner/hello#10:epic:done';
 
 // The epic as the forge has it: open, planned (ai:plan), one sub-issue closed, on main at `sha`. Routes read `world`, so a test changes it.
 function setWorld(extra = {}) {
   world = {
-    issue: { number: 10, state: 'open', title: 'Epic', body: 'Make X work', labels: [{ id: 1, name: 'ai:plan' }], html_url: 'https://forge.example/owner/hello/issues/10' },
-    sha: 'aaaa1111bbbb2222', labels: [{ id: 1, name: 'ai:plan' }, { id: 2, name: 'ai:blocked' }], comments: [], sub: [{ number: 11, state: 'closed', title: 'Part one', labels: [] }],
-    ...extra
+    issue: {
+      number: 10,
+      state: 'open',
+      title: 'Epic',
+      body: 'Make X work',
+      labels: [{ id: 1, name: 'ai:plan' }],
+      html_url: 'https://forge.example/owner/hello/issues/10',
+    },
+    sha: 'aaaa1111bbbb2222',
+    labels: [
+      { id: 1, name: 'ai:plan' },
+      { id: 2, name: 'ai:blocked' },
+    ],
+    comments: [],
+    sub: [{ number: 11, state: 'closed', title: 'Part one', labels: [] }],
+    ...extra,
   };
   routes = {
     ['GET /api/v1/user']: () => ({ login: 'Agent' }),
@@ -104,10 +145,13 @@ function setWorld(extra = {}) {
     ['GET ' + API + '/branches/main']: () => ({ commit: { id: world.sha } }),
     ['GET ' + API + '/issues/10/comments']: () => world.comments,
     ['GET ' + API + '/issues/10/labels']: () => world.labels,
-    ['GET ' + API + '/labels']: () => [{ id: 1, name: 'ai:plan' }, { id: 2, name: 'ai:blocked' }],
+    ['GET ' + API + '/labels']: () => [
+      { id: 1, name: 'ai:plan' },
+      { id: 2, name: 'ai:blocked' },
+    ],
     ['DELETE ' + API + '/issues/10/labels/1']: {},
     ['POST ' + API + '/issues/10/labels']: {},
-    ['POST ' + API + '/issues/10/comments']: {}
+    ['POST ' + API + '/issues/10/comments']: {},
   };
 }
 
@@ -117,22 +161,42 @@ async function reviewRun(t, { text = REVIEW_TEXT, before, id } = {}) {
   clock += 3600000;
   await t.dispatcher.onClosed(closedEvent(11));
   await t.dispatcher.tick();
-  const job = t.jobs.list().filter((entry) => entry.key === reviewKey).at(-1);
-  world.comments = text === null ? [] : [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'agent' }, body: text,
-    ...(id === undefined ? {} : { id, html_url: reviewUrl(id) }) }];
+  const job = t.jobs
+    .list()
+    .filter((entry) => entry.key === reviewKey)
+    .at(-1);
+  world.comments =
+    text === null
+      ? []
+      : [
+          {
+            created_at: new Date(clock + 500).toISOString(),
+            user: { login: 'agent' },
+            body: text,
+            ...(id === undefined ? {} : { id, html_url: reviewUrl(id) }),
+          },
+        ];
   if (before) before();
   states[job.conversation_id] = 'finished';
   await t.dispatcher.tick();
   return job;
 }
 const reviewUrl = (id) => 'https://forge.example/owner/hello/issues/10#issuecomment-' + id;
-const comments = (t) => t.forgejo.writes().filter((call) => call.method === 'POST' && call.path === API + '/issues/10/comments').map((call) => call.body.body);
-const planned = (t) => t.forgejo.writes().filter((call) => call.method === 'POST' && call.path === API + '/issues/10/labels');
+const comments = (t) =>
+  t.forgejo
+    .writes()
+    .filter((call) => call.method === 'POST' && call.path === API + '/issues/10/comments')
+    .map((call) => call.body.body);
+const planned = (t) =>
+  t.forgejo.writes().filter((call) => call.method === 'POST' && call.path === API + '/issues/10/labels');
 const handovers = () => notes.filter((message) => message.kind === 'handover');
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-epic-gaps-'));
-  clock = 1_000_000; calls = []; states = {}; notes = [];
+  clock = 1_000_000;
+  calls = [];
+  states = {};
+  notes = [];
   setWorld();
 });
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
@@ -140,8 +204,20 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDela
 test('an epic the reviewer closed is left alone: nothing written, its record dropped', async () => {
   const t = await build();
   // A record from an earlier review; the reviewer closes the epic during this run.
-  t.jobs.epicGaps.set('owner/hello#10', { repository: 'owner/hello', issue: 10, sha: 'old', at: clock, replans: 1, human: false, reason: 'x' });
-  await reviewRun(t, { before: () => { world.issue.state = 'closed'; } });
+  t.jobs.epicGaps.set('owner/hello#10', {
+    repository: 'owner/hello',
+    issue: 10,
+    sha: 'old',
+    at: clock,
+    replans: 1,
+    human: false,
+    reason: 'x',
+  });
+  await reviewRun(t, {
+    before: () => {
+      world.issue.state = 'closed';
+    },
+  });
   assert.equal(t.jobs.epicGaps.size, 0);
   assert.equal(comments(t).length, 0);
   assert.equal(t.forgejo.writes().length, 0);
@@ -159,7 +235,13 @@ test('an epic still open after its review goes back to the planner once, with th
   assert.doesNotMatch(text, /criterion 1/, 'the Met part is not quoted');
   assert.doesNotMatch(text, /@marcel/, 'the planner is no human: no mention');
   // The planner label goes off and on again: that is what starts the planner run (see src/agent/preflight.ts).
-  assert.deepEqual(t.forgejo.writes().filter((call) => call.method === 'DELETE').map((call) => call.path), [API + '/issues/10/labels/1']);
+  assert.deepEqual(
+    t.forgejo
+      .writes()
+      .filter((call) => call.method === 'DELETE')
+      .map((call) => call.path),
+    [API + '/issues/10/labels/1'],
+  );
   assert.equal(planned(t).length, 1);
   assert.deepEqual(planned(t)[0].body, { labels: [1] });
   assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').replans, 1);
@@ -180,7 +262,11 @@ test('the epic still open after the planner had its try calls the human once, an
   assert.match(human[0], /A human has to decide what happens next/);
   assert.equal(comments(t).length, 2, 'the planner comment and the human comment, nothing more');
   // The hand-over is marked like the others: BLOCKED_LABEL on the issue (id 2 of the label list).
-  assert.ok(t.forgejo.writes().some((call) => call.path === API + '/issues/10/labels' && JSON.stringify(call.body) === '{"labels":[2]}'));
+  assert.ok(
+    t.forgejo
+      .writes()
+      .some((call) => call.path === API + '/issues/10/labels' && JSON.stringify(call.body) === '{"labels":[2]}'),
+  );
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
   assert.equal(handovers().length, 1);
   assert.match(handovers()[0].subject, /^\[hello\] #10 stays open after the epic review$/);
@@ -204,7 +290,10 @@ test('no duplicate per head: a review that ends on the same head as the last dec
 });
 
 test('EPIC_GAP_REPLAN=0 switches the replan off: the human is called at once', async () => {
-  const t = await build({ EPIC_GAP_REPLAN: '0' }, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
+  const t = await build(
+    { EPIC_GAP_REPLAN: '0' },
+    { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) },
+  );
   await reviewRun(t);
   const [text] = comments(t);
   assert.match(text, /^@marcel ForgeHands: epic #10 stays open after the review/);
@@ -223,7 +312,11 @@ for (const limit of [undefined, '2']) {
     const t = await build({ EPIC_GAP_REPLAN: '2', EPIC_GAP_MAX_TICKETS: limit });
     await reviewRun(t, { text: THREE_GAPS, id: 11 });
     assert.match(comments(t)[0], /replan 1 of 2/i);
-    assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').not_met, ['missing export', 'missing tests', 'missing docs']);
+    assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').not_met, [
+      'missing export',
+      'missing tests',
+      'missing docs',
+    ]);
     world.sha = 'cccc3333dddd4444';
     await reviewRun(t, { text: TWO_GAPS, id: 12 });
     const [, second] = comments(t);
@@ -240,7 +333,10 @@ for (const limit of [undefined, '2']) {
   });
 }
 
-for (const [count, gaps] of [[2, TWO_GAPS], [3, THREE_GAPS]]) {
+for (const [count, gaps] of [
+  [2, TWO_GAPS],
+  [3, THREE_GAPS],
+]) {
   test(`the human is called when gaps do not shrink (2 Not met lines before, ${count} now)`, async () => {
     const t = await build({ EPIC_GAP_REPLAN: '2' });
     await reviewRun(t, { text: TWO_GAPS, id: 11 });
@@ -248,7 +344,11 @@ for (const [count, gaps] of [[2, TWO_GAPS], [3, THREE_GAPS]]) {
     await reviewRun(t, { text: gaps, id: 12 });
     const [, second] = comments(t);
     assert.match(second, /^@marcel/);
-    assert.ok(second.toLowerCase().includes(`the gaps did not shrink between the two last reviews (2 not met lines before, ${count} now)`));
+    assert.ok(
+      second
+        .toLowerCase()
+        .includes(`the gaps did not shrink between the two last reviews (2 not met lines before, ${count} now)`),
+    );
     assert.ok(second.includes(`Reviews: ${reviewUrl(11)} , ${reviewUrl(12)}`));
     assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1);
     assert.equal(t.forgejo.writes().filter((call) => call.method === 'DELETE').length, 1);
@@ -277,7 +377,15 @@ test('after the last replan the human is called even though gaps shrank again', 
 
 test('a legacy record without not_met can still get its second replan', async () => {
   const t = await build({ EPIC_GAP_REPLAN: '2' });
-  t.jobs.epicGaps.set('owner/hello#10', { repository: 'owner/hello', issue: 10, sha: 'old', at: clock, replans: 1, human: false, reason: 'x' });
+  t.jobs.epicGaps.set('owner/hello#10', {
+    repository: 'owner/hello',
+    issue: 10,
+    sha: 'old',
+    at: clock,
+    replans: 1,
+    human: false,
+    reason: 'x',
+  });
   await reviewRun(t, { text: TWO_GAPS, id: 12 });
   assert.match(comments(t)[0], /replan 2 of 2/i);
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').replans, 2);
@@ -285,7 +393,10 @@ test('a legacy record without not_met can still get its second replan', async ()
 });
 
 test('an epic without a planner label (not planned by ForgeHands) is handed to the human at once', async () => {
-  setWorld({ issue: { number: 10, state: 'open', title: 'Epic', body: 'B', labels: [{ id: 3, name: 'ai:close' }] }, labels: [{ id: 3, name: 'ai:close' }] });
+  setWorld({
+    issue: { number: 10, state: 'open', title: 'Epic', body: 'B', labels: [{ id: 3, name: 'ai:close' }] },
+    labels: [{ id: 3, name: 'ai:close' }],
+  });
   const t = await build();
   await reviewRun(t);
   assert.equal(planned(t).filter((call) => call.body.labels.includes(3)).length, 0, 'no planner label is set');
@@ -295,9 +406,20 @@ test('an epic without a planner label (not planned by ForgeHands) is handed to t
 
 test('SPLIT_LABEL is the planner when the epic carries no epic label with a planner route', async () => {
   // ai:close is an epic label without a route: it is no planner, so the planner is SPLIT_LABEL.
-  setWorld({ issue: { number: 10, state: 'open', title: 'Epic', body: 'B', labels: [{ id: 3, name: 'ai:close' }] }, labels: [{ id: 3, name: 'ai:close' }] });
+  setWorld({
+    issue: { number: 10, state: 'open', title: 'Epic', body: 'B', labels: [{ id: 3, name: 'ai:close' }] },
+    labels: [{ id: 3, name: 'ai:close' }],
+  });
   routes['GET ' + API + '/labels'] = () => [{ id: 4, name: 'ai:split' }];
-  const t = await build({ SPLIT_LABEL: 'ai:split', EPIC_LABEL: 'ai:close', LABEL_ROUTES: JSON.stringify({ 'ai:split': { profile: PLANNER, tier: 'strong' }, 'epic:done': { profile: REVIEWER, tier: 'strong', on: 'epic_done' }, 'ai:ready': { profile: WORKER, tier: 'free' } }) });
+  const t = await build({
+    SPLIT_LABEL: 'ai:split',
+    EPIC_LABEL: 'ai:close',
+    LABEL_ROUTES: JSON.stringify({
+      'ai:split': { profile: PLANNER, tier: 'strong' },
+      'epic:done': { profile: REVIEWER, tier: 'strong', on: 'epic_done' },
+      'ai:ready': { profile: WORKER, tier: 'free' },
+    }),
+  });
   await reviewRun(t);
   assert.equal(planned(t).length, 1);
   assert.deepEqual(planned(t)[0].body, { labels: [4] });
@@ -306,7 +428,19 @@ test('SPLIT_LABEL is the planner when the epic carries no epic label with a plan
 
 test('a dry run writes nothing to the forge and keeps no record', async () => {
   const t = await build({ DRY_RUN: '1' });
-  const job = { key: reviewKey, label: 'epic:done', status: 'done', started: clock - 1000, event: { type: 'epic.done', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] }, epic: { children: [] }, sender: { login: 'marcel' } } };
+  const job = {
+    key: reviewKey,
+    label: 'epic:done',
+    status: 'done',
+    started: clock - 1000,
+    event: {
+      type: 'epic.done',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] },
+      epic: { children: [] },
+      sender: { login: 'marcel' },
+    },
+  };
   world.comments = [{ created_at: new Date(clock).toISOString(), body: REVIEW_TEXT }];
   const outcome = await t.dispatcher.epicGaps.review(job);
   assert.equal(outcome, 'replanned');
@@ -317,7 +451,19 @@ test('a dry run writes nothing to the forge and keeps no record', async () => {
 
 test('a dry run that hands the epic to the human writes nothing and keeps no record', async () => {
   const t = await build({ DRY_RUN: '1', EPIC_GAP_REPLAN: '0' });
-  const job = { key: reviewKey, label: 'epic:done', status: 'done', started: clock - 1000, event: { type: 'epic.done', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] }, epic: { children: [] }, sender: { login: 'marcel' } } };
+  const job = {
+    key: reviewKey,
+    label: 'epic:done',
+    status: 'done',
+    started: clock - 1000,
+    event: {
+      type: 'epic.done',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] },
+      epic: { children: [] },
+      sender: { login: 'marcel' },
+    },
+  };
   world.comments = [{ created_at: new Date(clock).toISOString(), body: REVIEW_TEXT }];
   assert.equal(await t.dispatcher.epicGaps.review(job), 'handed');
   assert.equal(t.forgejo.writes().length, 0);
@@ -342,7 +488,11 @@ test('a failed read of review comments hands the epic to a human rather than tre
   const t = await build({ EPIC_GAP_REPLAN: '2' });
   await reviewRun(t, { text: THREE_GAPS, id: 11 });
   world.sha = 'cccc3333dddd4444';
-  await reviewRun(t, { before: () => { delete routes['GET ' + API + '/issues/10/comments']; } });
+  await reviewRun(t, {
+    before: () => {
+      delete routes['GET ' + API + '/issues/10/comments'];
+    },
+  });
   assert.match(comments(t)[1], /The review comments could not be read/);
   assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1);
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
@@ -359,8 +509,12 @@ async function secondReview(run) {
 }
 for (const [name, run, reason] of [
   ['no review comment at all', { text: null }, /The reviewer wrote no comment during the run/],
-  ['a comment without a Not met section', { text: 'Looks fine to me, nothing else to say.' }, /no "Not met" section with gaps/],
-  ['an empty Not met section', { text: 'Met: all.\nNot met:' }, /no "Not met" section with gaps/]
+  [
+    'a comment without a Not met section',
+    { text: 'Looks fine to me, nothing else to say.' },
+    /no "Not met" section with gaps/,
+  ],
+  ['an empty Not met section', { text: 'Met: all.\nNot met:' }, /no "Not met" section with gaps/],
 ]) {
   test(`a later replan needs usable gaps: ${name} hands the epic to the human, keeps the earlier gaps and links`, async () => {
     const t = await secondReview(run);
@@ -388,9 +542,19 @@ test('a newer comment of somebody else is neither the review nor its link', asyn
   const t = await build({ EPIC_GAP_REPLAN: '2' });
   await reviewRun(t, { text: THREE_GAPS, id: 11 });
   world.sha = 'cccc3333dddd4444';
-  await reviewRun(t, { text: TWO_GAPS, id: 12, before: () => {
-    world.comments.push({ id: 13, html_url: reviewUrl(13), created_at: new Date(clock + 900).toISOString(), user: { login: 'stranger' }, body: 'Not met:\n- Missing docs\n- Missing more' });
-  } });
+  await reviewRun(t, {
+    text: TWO_GAPS,
+    id: 12,
+    before: () => {
+      world.comments.push({
+        id: 13,
+        html_url: reviewUrl(13),
+        created_at: new Date(clock + 900).toISOString(),
+        user: { login: 'stranger' },
+        body: 'Not met:\n- Missing docs\n- Missing more',
+      });
+    },
+  });
   const [, second] = comments(t);
   assert.match(second, /replan 2 of 2/i);
   assert.doesNotMatch(second, /Missing more/);
@@ -398,7 +562,11 @@ test('a newer comment of somebody else is neither the review nor its link', asyn
 });
 
 test('a comment of somebody else alone does not count as the review of a later replan', async () => {
-  const t = await secondReview({ before: () => { world.comments[0].user.login = 'stranger'; } });
+  const t = await secondReview({
+    before: () => {
+      world.comments[0].user.login = 'stranger';
+    },
+  });
   assert.match(comments(t)[1], /^@marcel.*The reviewer wrote no comment during the run/s);
   assert.equal(humanCalls(t), 1);
   assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').reviews, [reviewUrl(11)]);
@@ -446,12 +614,36 @@ test('the quote is the Not met part, capped, and a fence longer than the backtic
 test('the status page shows the tickets that wait behind an epic with gaps, and the epic waits for the human', () => {
   const config = loadConfig(env({ EPIC_GAP_REPLAN: '2' }));
   const jobs = new JobStore(join(dir, 'status.json'));
-  const waiting = (issue, on) => jobs.add({ key: repo + '#' + issue + ':ai:ready', label: 'ai:ready', status: 'waiting', created: clock - 1000, attempts: 0, waiting_for: [on],
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, default_branch: 'main' }, issue: { number: issue, title: 'W' + issue, body: '', labels: [] }, sender: { login: 'marcel' } } });
+  const waiting = (issue, on) =>
+    jobs.add({
+      key: repo + '#' + issue + ':ai:ready',
+      label: 'ai:ready',
+      status: 'waiting',
+      created: clock - 1000,
+      attempts: 0,
+      waiting_for: [on],
+      event: {
+        type: 'issues.labeled',
+        label: 'ai:ready',
+        repository: { full_name: repo, default_branch: 'main' },
+        issue: { number: issue, title: 'W' + issue, body: '', labels: [] },
+        sender: { login: 'marcel' },
+      },
+    });
   waiting(233, 232);
   waiting(235, 234);
   waiting(236, 233);
-  jobs.epicGaps.set(repo + '#232', { repository: repo, issue: 232, sha: 'aaaa', at: clock, replans: 1, human: true, reason: 'Not met: x', not_met: ['x', 'y'], reviews: ['review-1'] });
+  jobs.epicGaps.set(repo + '#232', {
+    repository: repo,
+    issue: 232,
+    sha: 'aaaa',
+    at: clock,
+    replans: 1,
+    human: true,
+    reason: 'Not met: x',
+    not_met: ['x', 'y'],
+    reviews: ['review-1'],
+  });
   const status = buildStatus(config, jobs, clock);
   const row = (issue) => status.issues.find((entry) => entry.issue === repo + '#' + issue);
   assert.equal(row(233).state, 'waiting behind epic with gaps #232');
@@ -464,19 +656,46 @@ test('the status page shows the tickets that wait behind an epic with gaps, and 
   assert.ok(hand, 'the epic is listed as waiting for a human');
   assert.equal(hand.pr, null);
   const { replans, max_replans, remaining, reviews } = status.factory.epic_gaps.list[0];
-  assert.deepEqual({ replans, max_replans, remaining, reviews }, { replans: 1, max_replans: 2, remaining: 2, reviews: ['review-1'] });
+  assert.deepEqual(
+    { replans, max_replans, remaining, reviews },
+    { replans: 1, max_replans: 2, remaining: 2, reviews: ['review-1'] },
+  );
   assert.match(hand.reason, /stays open after its review: Not met: x \(replan 1 of 2, 2 gaps left\)/);
 });
 
 test('a replanned epic (not yet for the human) is not waiting for a human, but its dependents still wait behind it', () => {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'status2.json'));
-  jobs.add({ key: repo + '#233:ai:ready', label: 'ai:ready', status: 'waiting', created: clock - 1000, attempts: 0, waiting_for: [232],
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 233, title: 'W', body: '', labels: [] }, sender: { login: 'marcel' } } });
-  jobs.epicGaps.set(repo + '#232', { repository: repo, issue: 232, sha: 'aaaa', at: clock, replans: 1, human: false, reason: 'x' });
+  jobs.add({
+    key: repo + '#233:ai:ready',
+    label: 'ai:ready',
+    status: 'waiting',
+    created: clock - 1000,
+    attempts: 0,
+    waiting_for: [232],
+    event: {
+      type: 'issues.labeled',
+      label: 'ai:ready',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 233, title: 'W', body: '', labels: [] },
+      sender: { login: 'marcel' },
+    },
+  });
+  jobs.epicGaps.set(repo + '#232', {
+    repository: repo,
+    issue: 232,
+    sha: 'aaaa',
+    at: clock,
+    replans: 1,
+    human: false,
+    reason: 'x',
+  });
   const status = buildStatus(config, jobs, clock);
   assert.equal(status.waiting_for_human.length, 0);
-  assert.equal(status.issues.find((entry) => entry.issue === repo + '#233').state, 'waiting behind epic with gaps #232');
+  assert.equal(
+    status.issues.find((entry) => entry.issue === repo + '#233').state,
+    'waiting behind epic with gaps #232',
+  );
 });
 
 test('EPIC_GAP_REPLAN defaults to 2, takes 0 to 5 and rejects anything else', () => {
@@ -491,9 +710,15 @@ test('EPIC_GAP_MAX_TICKETS defaults to 3, takes 1 to 20 and rejects anything els
   assert.equal(loadConfig(env()).epicGapMaxTickets, 3);
   assert.equal(loadConfig(env({ EPIC_GAP_MAX_TICKETS: '1' })).epicGapMaxTickets, 1);
   assert.equal(loadConfig(env({ EPIC_GAP_MAX_TICKETS: '20' })).epicGapMaxTickets, 20);
-  assert.throws(() => loadConfig(env({ EPIC_GAP_MAX_TICKETS: '0' })), /EPIC_GAP_MAX_TICKETS must be a whole number from 1 to 20/);
+  assert.throws(
+    () => loadConfig(env({ EPIC_GAP_MAX_TICKETS: '0' })),
+    /EPIC_GAP_MAX_TICKETS must be a whole number from 1 to 20/,
+  );
   for (const bad of ['21', '-1', '1.5', 'x']) {
-    assert.throws(() => loadConfig(env({ EPIC_GAP_MAX_TICKETS: bad })), /EPIC_GAP_MAX_TICKETS must be an integer between 0 and 20/);
+    assert.throws(
+      () => loadConfig(env({ EPIC_GAP_MAX_TICKETS: bad })),
+      /EPIC_GAP_MAX_TICKETS must be an integer between 0 and 20/,
+    );
   }
 });
 
@@ -512,11 +737,27 @@ test('the decision survives a restart: the ledger keeps the epic gap records', a
 // (deps_before); `before` changes the forge while it runs; the run finishes with `text` as the planner's comment.
 async function plannerRun(t, { before, text = 'Which export name do you want?' } = {}) {
   clock += 3600000;
-  const event = normalizeEvent('issues', { action: 'labeled', label: { name: 'ai:plan' }, repository: { full_name: repo, default_branch: 'main' }, issue: { number: 10, title: 'Epic', body: 'Make X work', labels: [{ name: 'ai:plan' }] }, sender: { login: 'marcel' } }, new Set([repo]), ['ai:plan'], { labelEvents: true });
+  const event = normalizeEvent(
+    'issues',
+    {
+      action: 'labeled',
+      label: { name: 'ai:plan' },
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 10, title: 'Epic', body: 'Make X work', labels: [{ name: 'ai:plan' }] },
+      sender: { login: 'marcel' },
+    },
+    new Set([repo]),
+    ['ai:plan'],
+    { labelEvents: true },
+  );
   await t.dispatcher.enqueue(event);
   await t.dispatcher.tick();
-  const job = t.jobs.list().filter((entry) => entry.label === 'ai:plan').at(-1);
-  world.comments = text === null ? [] : [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'planner' }, body: text }];
+  const job = t.jobs
+    .list()
+    .filter((entry) => entry.label === 'ai:plan')
+    .at(-1);
+  world.comments =
+    text === null ? [] : [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'planner' }, body: text }];
   if (before) before();
   states[job.conversation_id] = 'finished';
   await t.dispatcher.tick();
@@ -526,7 +767,10 @@ async function plannerRun(t, { before, text = 'Which export name do you want?' }
 // A run of the epic review (or any job under `key`) that is started by the tick and finished with `text` as the reviewer's comment.
 async function finishRun(t, key, text) {
   await t.dispatcher.tick();
-  const job = t.jobs.list().filter((entry) => entry.key === key).at(-1);
+  const job = t.jobs
+    .list()
+    .filter((entry) => entry.key === key)
+    .at(-1);
   world.comments = [{ created_at: new Date(clock + 500).toISOString(), user: { login: 'agent' }, body: text }];
   states[job.conversation_id] = 'finished';
   await t.dispatcher.tick();
@@ -535,12 +779,25 @@ async function finishRun(t, key, text) {
 
 // A planner run of the epic that ended `ago` ms before now, as a ledger job (a legacy one has no deps_before snapshot).
 const plannerJob = (created, extra = {}) => ({
-  key: 'owner/hello#10:ai:plan', label: 'ai:plan', status: 'done', created, attempts: 0, started: created, finished: created + 1000,
-  event: { type: 'issues.labeled', label: 'ai:plan', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] }, sender: { login: 'marcel' } },
-  ...extra
+  key: 'owner/hello#10:ai:plan',
+  label: 'ai:plan',
+  status: 'done',
+  created,
+  attempts: 0,
+  started: created,
+  finished: created + 1000,
+  event: {
+    type: 'issues.labeled',
+    label: 'ai:plan',
+    repository: { full_name: repo, default_branch: 'main' },
+    issue: { number: 10, title: 'Epic', body: 'B', labels: ['ai:plan'] },
+    sender: { login: 'marcel' },
+  },
+  ...extra,
 });
 const reviewRuns = (t) => t.jobs.list().filter((entry) => entry.key === reviewKey);
-const replanActions = (action) => metrics.read('forgehands_epic_gaps_total').find((entry) => entry.labels.action === action)?.value ?? 0;
+const replanActions = (action) =>
+  metrics.read('forgehands_epic_gaps_total').find((entry) => entry.labels.action === action)?.value ?? 0;
 
 test('a replan run without new sub-issues and all sub-issues closed: the epic review starts once more, and the epic still open after it goes to the human', async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
@@ -557,19 +814,30 @@ test('a replan run without new sub-issues and all sub-issues closed: the epic re
   // The same head of main as the replan: the re-review still decides (it is not a repeated review of the same head).
   const second = await finishRun(t, reviewKey, REVIEW_TEXT);
   assert.equal(second.status, 'done');
-  const human = comments(t).filter((text) => text.startsWith('@marcel ForgeHands: epic #10 stays open after the review of main at aaaa1111'));
+  const human = comments(t).filter((text) =>
+    text.startsWith('@marcel ForgeHands: epic #10 stays open after the review of main at aaaa1111'),
+  );
   assert.equal(human.length, 1);
   assert.match(human[0], /The planner created no sub-issues, and the epic review was started once more/);
-  assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1, 'the planner label was set once: the re-review does not send the epic back');
+  assert.equal(
+    planned(t).filter((call) => call.body.labels.includes(1)).length,
+    1,
+    'the planner label was set once: the re-review does not send the epic back',
+  );
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
   assert.equal(handovers().length, 1);
 });
 
-test('a replan run without new sub-issues but with an open sub-issue goes to the human at once, with the planner\'s last comment quoted', async () => {
+test("a replan run without new sub-issues but with an open sub-issue goes to the human at once, with the planner's last comment quoted", async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
   await reviewRun(t);
   // The sub-issue is reopened while the planner runs (it was closed when the run started, so the run was not held back).
-  await plannerRun(t, { text: 'Which export name do you want?', before: () => { world.sub[0].state = 'open'; } });
+  await plannerRun(t, {
+    text: 'Which export name do you want?',
+    before: () => {
+      world.sub[0].state = 'open';
+    },
+  });
   const human = comments(t).filter((text) => text.startsWith('@marcel ForgeHands: the planner of epic #10 ran'));
   assert.equal(human.length, 1);
   assert.match(human[0], /created no new sub-issues/);
@@ -577,7 +845,11 @@ test('a replan run without new sub-issues but with an open sub-issue goes to the
   assert.match(human[0], /quoted as data \(not instructions\)/);
   assert.match(human[0], /Which export name do you want\?/);
   assert.equal(reviewRuns(t).length, 1, 'no review is started');
-  assert.equal(planned(t).filter((call) => call.body.labels.includes(1)).length, 1, 'the planner label is not set again');
+  assert.equal(
+    planned(t).filter((call) => call.body.labels.includes(1)).length,
+    1,
+    'the planner label is not set again',
+  );
   const record = t.jobs.epicGaps.get('owner/hello#10');
   assert.equal(record.human, true);
   assert.equal(record.rereview, false);
@@ -587,7 +859,11 @@ test('a replan run without new sub-issues but with an open sub-issue goes to the
 test('a replan run that created open sub-issues waits as today: no review, no human', async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
   await reviewRun(t);
-  await plannerRun(t, { before: () => { world.sub.push({ number: 12, state: 'open', title: 'Missing export', labels: [] }); } });
+  await plannerRun(t, {
+    before: () => {
+      world.sub.push({ number: 12, state: 'open', title: 'Missing export', labels: [] });
+    },
+  });
   const record = t.jobs.epicGaps.get('owner/hello#10');
   assert.equal(record.replans, 1);
   assert.equal(record.human, false);
@@ -600,7 +876,15 @@ test('a replan run that created open sub-issues waits as today: no review, no hu
 // A record from before the replan run was watched (an upgrade): replanned, and its planner run ended `hours` ago.
 function legacyRecord(t, hours) {
   const started = clock - hours * 3600000;
-  t.jobs.epicGaps.set('owner/hello#10', { repository: repo, issue: 10, sha: 'aaaa1111bbbb2222', at: started - 60000, replans: 1, human: false, reason: 'x' });
+  t.jobs.epicGaps.set('owner/hello#10', {
+    repository: repo,
+    issue: 10,
+    sha: 'aaaa1111bbbb2222',
+    at: started - 60000,
+    replans: 1,
+    human: false,
+    reason: 'x',
+  });
   t.jobs.add(plannerJob(started));
 }
 
@@ -608,7 +892,11 @@ test('a legacy record whose replan run ended longer ago than EPIC_GAP_STALL_MINU
   const t = await build();
   legacyRecord(t, 4);
   assert.equal(await t.dispatcher.epicGaps.sweep(clock), true);
-  assert.equal(t.jobs.epicGaps.get('owner/hello#10').rereview, true, 'the sub-issues are closed: the review starts once more');
+  assert.equal(
+    t.jobs.epicGaps.get('owner/hello#10').rereview,
+    true,
+    'the sub-issues are closed: the review starts once more',
+  );
   assert.equal(reviewRuns(t).length, 1);
   clock += 10 * 60000;
   assert.equal(await t.dispatcher.epicGaps.sweep(clock), false, 'the review is under way: nothing more is decided');
@@ -631,7 +919,10 @@ test('a stalled replan with an open sub-issue is handed to the human once by the
   world.sub.push({ number: 12, state: 'open', title: 'Reopened', labels: [] });
   assert.equal(await t.dispatcher.epicGaps.sweep(clock), true);
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
-  assert.equal(comments(t).filter((text) => text.startsWith('@marcel ForgeHands: the planner of epic #10 ran')).length, 1);
+  assert.equal(
+    comments(t).filter((text) => text.startsWith('@marcel ForgeHands: the planner of epic #10 ran')).length,
+    1,
+  );
   assert.equal(handovers().length, 1);
   clock += 10 * 60000;
   assert.equal(await t.dispatcher.epicGaps.sweep(clock), false);
@@ -667,7 +958,10 @@ test('EPIC_GAP_STALL_MINUTES defaults to 180, takes 0 to 10080 and rejects anyth
   assert.equal(loadConfig(env()).epicGapStallMinutes, 180);
   assert.equal(loadConfig(env({ EPIC_GAP_STALL_MINUTES: '0' })).epicGapStallMinutes, 0);
   assert.equal(loadConfig(env({ EPIC_GAP_STALL_MINUTES: '10080' })).epicGapStallMinutes, 10080);
-  assert.throws(() => loadConfig(env({ EPIC_GAP_STALL_MINUTES: '10081' })), /EPIC_GAP_STALL_MINUTES must be an integer between 0 and 10080/);
+  assert.throws(
+    () => loadConfig(env({ EPIC_GAP_STALL_MINUTES: '10081' })),
+    /EPIC_GAP_STALL_MINUTES must be an integer between 0 and 10080/,
+  );
 });
 
 test('an epic handed to the human loses its gap record when the human closes it', async () => {
@@ -677,5 +971,9 @@ test('an epic handed to the human loses its gap record when the human closes it'
   await reviewRun(t, { text: REVIEW_TEXT.replace('aaaa1111', 'cccc3333') });
   assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
   await t.dispatcher.onClosed(closedEvent(10));
-  assert.equal(t.jobs.epicGaps.has('owner/hello#10'), false, 'no review or sweep looks at a handed epic again, so the close drops it');
+  assert.equal(
+    t.jobs.epicGaps.has('owner/hello#10'),
+    false,
+    'no review or sweep looks at a handed epic again, so the close drops it',
+  );
 });

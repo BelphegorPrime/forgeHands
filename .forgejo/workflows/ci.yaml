@@ -1,4 +1,4 @@
-# CI on Forgejo, the primary repository: typecheck and tests on every pull request and on master. ForgeHands starts its
+# CI on Forgejo, the primary repository: lint, typecheck and tests on every pull request and on master. ForgeHands starts its
 # reviews when this run is green. The image is still built and published by .github/workflows/ghcr.yml on GitHub, which
 # receives master and the tags through Forgejo's push mirror.
 # Jobs run in a container on the runner labelled `docker`; actions/checkout is replaced by a plain git fetch. A failed run
@@ -14,6 +14,28 @@ defaults:
   run:
     shell: bash
 jobs:
+  lint:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    steps:
+      - name: install prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git curl ca-certificates
+          rm -rf /var/lib/apt/lists/*
+      - name: checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q . && git config --global --add safe.directory "$PWD"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q "${{ github.sha }}"
+      - name: install
+        run: npm ci
+      - name: lint
+        run: npm run lint
   test:
     runs-on: docker
     timeout-minutes: 20

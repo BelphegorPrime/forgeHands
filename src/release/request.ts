@@ -1,8 +1,6 @@
 export type BumpKind = 'patch' | 'minor' | 'major' | 'rc' | 'final';
 
-export type ReleaseRequest =
-  | { kind: 'bump'; bump: BumpKind }
-  | { kind: 'version'; version: string };
+export type ReleaseRequest = { kind: 'bump'; bump: BumpKind } | { kind: 'version'; version: string };
 
 export type RequestResult =
   | { ok: true; request: ReleaseRequest; source: 'title' | 'body' }
@@ -14,13 +12,7 @@ type FieldError = { error: string };
 // \d+\.\d+\.\d+ optionally followed by - and characters from [0-9A-Za-z.-]
 const VERSION_TOKEN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-const BUMP_WORDS: readonly BumpKind[] = [
-  'patch',
-  'minor',
-  'major',
-  'rc',
-  'final',
-];
+const BUMP_WORDS: readonly BumpKind[] = ['patch', 'minor', 'major', 'rc', 'final'];
 
 function bumpFromWord(word: string): BumpKind | undefined {
   const normalized = word.toLowerCase();
@@ -103,11 +95,7 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
   const key = match[1].toLowerCase();
   let fieldValue = match[2].trim();
 
-  if (
-    fieldValue.startsWith('`') &&
-    fieldValue.endsWith('`') &&
-    fieldValue.length >= 2
-  ) {
+  if (fieldValue.startsWith('`') && fieldValue.endsWith('`') && fieldValue.length >= 2) {
     fieldValue = fieldValue.slice(1, -1).trim();
   }
 
@@ -115,9 +103,7 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
     const bump = bumpFromWord(fieldValue);
     if (bump === undefined) {
       return {
-        error:
-          'bump field: invalid value; ' +
-          'write bump: patch, minor, major, rc or final',
+        error: 'bump field: invalid value; ' + 'write bump: patch, minor, major, rc or final',
       };
     }
     return { kind: 'bump', bump };
@@ -131,9 +117,7 @@ function parseFieldLine(line: string): ReleaseRequest | FieldError | undefined {
   return { kind: 'version', version };
 }
 
-function scanBody(
-  body: string,
-): { requests: BodyRequest[] } | { error: string } {
+function scanBody(body: string): { requests: BodyRequest[] } | { error: string } {
   const requests: BodyRequest[] = [];
   let inFence = false;
   for (const [index, rawLine] of body.split('\n').entries()) {
@@ -161,10 +145,7 @@ function scanBody(
   return { requests };
 }
 
-export function parseReleaseRequest(
-  title: string,
-  body: string,
-): RequestResult {
+export function parseReleaseRequest(title: string, body: string): RequestResult {
   if (typeof title !== 'string') {
     return {
       ok: false,
@@ -192,8 +173,7 @@ export function parseReleaseRequest(
   if (requests.length === 0) {
     return {
       ok: false,
-      error:
-        'ticket needs a clear request such as `release minor` or `version: 1.4.0`',
+      error: 'ticket needs a clear request such as `release minor` or `version: 1.4.0`',
     };
   }
 

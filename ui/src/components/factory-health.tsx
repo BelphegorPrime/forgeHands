@@ -9,39 +9,31 @@ import {
   Timer,
   Undo2,
   UserRound,
-} from "lucide-react";
-import type { ReactNode } from "react";
-import { Badge } from "./ui/badge.tsx";
-import { Card, CardContent, CardHeader, CardTitle } from "./ui/card.tsx";
-import { ForgeLink, LinkedText } from "./forge-link.tsx";
-import {
-  ageText,
-  countRows,
-  operatorRows,
-  percent,
-  reasonLabel,
-  revertRows,
-  scenarioText,
-} from "../factory-view.ts";
-import type { DashboardStatus } from "../types.ts";
+} from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Badge } from './ui/badge.tsx';
+import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
+import { ForgeLink, LinkedText } from './forge-link.tsx';
+import { ageText, countRows, operatorRows, percent, reasonLabel, revertRows, scenarioText } from '../factory-view.ts';
+import type { DashboardStatus } from '../types.ts';
 
 const HANDBACK_TEXT: Record<string, string> = {
-  retry: "nothing pushed, run once more",
-  escalate: "blocker, run on the stronger route",
-  planner: "back to the planner",
-  blocked: "a human, no planner",
+  retry: 'nothing pushed, run once more',
+  escalate: 'blocker, run on the stronger route',
+  planner: 'back to the planner',
+  blocked: 'a human, no planner',
 };
 
 const shortDate = (value: string) =>
   new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   }).format(new Date(value));
 
 // Empty states say so: "None" beats a blank card.
-function None({ text = "None" }: { text?: string }) {
+function None({ text = 'None' }: { text?: string }) {
   return <p className="health-none">{text}</p>;
 }
 
@@ -50,7 +42,7 @@ function HealthCard({
   title,
   subtitle,
   count,
-  countLabel = "now",
+  countLabel = 'now',
   children,
   id,
 }: {
@@ -101,8 +93,8 @@ function StalledCard({ status }: { status: DashboardStatus }) {
       <CountList
         heading="Actions since start"
         rows={[
-          { label: "restarted once more", count: stalled.actions.restart ?? 0 },
-          { label: "handed to the human", count: stalled.actions.human ?? 0 },
+          { label: 'restarted once more', count: stalled.actions.restart ?? 0 },
+          { label: 'handed to the human', count: stalled.actions.human ?? 0 },
         ]}
       />
       {stalled.list.length ? (
@@ -111,12 +103,12 @@ function StalledCard({ status }: { status: DashboardStatus }) {
             <li key={entry.issue + entry.run}>
               <strong>
                 <ForgeLink href={entry.issue_url}>{entry.issue}</ForgeLink>
-              </strong>{" "}
-              <Badge variant={entry.action === "human" ? "danger" : "warning"}>
-                {entry.action === "human" ? "handed to human" : "restarted"}
+              </strong>{' '}
+              <Badge variant={entry.action === 'human' ? 'danger' : 'warning'}>
+                {entry.action === 'human' ? 'handed to human' : 'restarted'}
               </Badge>
               <span className="table-muted">
-                {" "}
+                {' '}
                 {ageText(entry.since, status.generated)}, restarts {entry.restarts}
               </span>
             </li>
@@ -149,11 +141,13 @@ function StuckCard({ status }: { status: DashboardStatus }) {
       {stuck.list.length ? (
         <ul className="health-list">
           {stuck.list.map((entry) => (
-            <li key={entry.issue + "#" + entry.pr}>
+            <li key={entry.issue + '#' + entry.pr}>
               <strong>
                 <ForgeLink href={entry.issue_url}>{entry.issue}</ForgeLink>
-              </strong>{" "}
-              <ForgeLink href={entry.pr_url} className="pr-tag">PR #{entry.pr}</ForgeLink>{" "}
+              </strong>{' '}
+              <ForgeLink href={entry.pr_url} className="pr-tag">
+                PR #{entry.pr}
+              </ForgeLink>{' '}
               <Badge variant="danger">{reasonLabel(entry.reason)}</Badge>
               <span className="table-muted"> blocked {ageText(entry.since, status.generated)}</span>
             </li>
@@ -179,18 +173,20 @@ function MergeCard({ status }: { status: DashboardStatus }) {
       countLabel="open, not merged"
     >
       <CountList
-        heading={"Since start: " + decisions.counts.merged + " merged"}
-        rows={countRows(decisions.counts.not_merged, (key) => "not merged: " + key)}
+        heading={'Since start: ' + decisions.counts.merged + ' merged'}
+        rows={countRows(decisions.counts.not_merged, (key) => 'not merged: ' + key)}
         empty="No refusals"
       />
       {decisions.open.length ? (
         <ul className="health-list">
           {decisions.open.map((entry) => (
-            <li key={entry.issue + "#" + entry.pr}>
+            <li key={entry.issue + '#' + entry.pr}>
               <strong>
                 <ForgeLink href={entry.issue_url}>{entry.issue}</ForgeLink>
-              </strong>{" "}
-              <ForgeLink href={entry.pr_url} className="pr-tag">PR #{entry.pr}</ForgeLink>{" "}
+              </strong>{' '}
+              <ForgeLink href={entry.pr_url} className="pr-tag">
+                PR #{entry.pr}
+              </ForgeLink>{' '}
               <Badge variant="warning">not merged: {entry.reason}</Badge>
               <span className="table-muted"> {shortDate(entry.at)}</span>
             </li>
@@ -216,8 +212,8 @@ function RevertCard({ status }: { status: DashboardStatus }) {
     >
       <p className="health-note">
         {alertPercent === null
-          ? "Alert threshold: off (REVERT_RATE_ALERT)"
-          : "Alert threshold: " + alertPercent + " % over 30 days"}
+          ? 'Alert threshold: off (REVERT_RATE_ALERT)'
+          : 'Alert threshold: ' + alertPercent + ' % over 30 days'}
       </p>
       {rows.length ? (
         <div className="health-table-wrap">
@@ -235,13 +231,12 @@ function RevertCard({ status }: { status: DashboardStatus }) {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.repository + row.window}>
-                  <td title={row.repository}>{row.repository.split("/").pop()}</td>
-                  <td>{row.window.replace(" days", " d")}</td>
+                  <td title={row.repository}>{row.repository.split('/').pop()}</td>
+                  <td>{row.window.replace(' days', ' d')}</td>
                   <td>{row.rate.merges}</td>
                   <td>{row.rate.reverted}</td>
                   <td>
-                    {percent(row.rate.ratio)}{" "}
-                    {row.alert && <Badge variant="danger">above threshold</Badge>}
+                    {percent(row.rate.ratio)} {row.alert && <Badge variant="danger">above threshold</Badge>}
                   </td>
                   <td>{row.rate.needed_human}</td>
                 </tr>
@@ -271,7 +266,7 @@ function HandbackCard({ status }: { status: DashboardStatus }) {
     >
       <CountList
         heading="Since start, by kind"
-        rows={kinds.map(([kind, text]) => ({ label: kind + ": " + text, count: status.factory.handbacks[kind] ?? 0 }))}
+        rows={kinds.map(([kind, text]) => ({ label: kind + ': ' + text, count: status.factory.handbacks[kind] ?? 0 }))}
         empty="None"
       />
     </HealthCard>
@@ -281,7 +276,7 @@ function HandbackCard({ status }: { status: DashboardStatus }) {
 // Ticket pre-flight: results and the rules behind them since start, and the advisory notes of the tickets checked.
 function PreflightCard({ status }: { status: DashboardStatus }) {
   const { preflight } = status.factory;
-  const results = ["ok", "advised", "rejected", "skipped"];
+  const results = ['ok', 'advised', 'rejected', 'skipped'];
   return (
     <HealthCard
       id="factory-preflight"
@@ -299,8 +294,8 @@ function PreflightCard({ status }: { status: DashboardStatus }) {
       <CountList
         heading="By rule"
         rows={preflight.rules
-          .filter((entry) => entry.rule !== "none" && entry.count > 0)
-          .map((entry) => ({ label: "rule " + entry.rule + " " + entry.result, count: entry.count }))}
+          .filter((entry) => entry.rule !== 'none' && entry.count > 0)
+          .map((entry) => ({ label: 'rule ' + entry.rule + ' ' + entry.result, count: entry.count }))}
         empty="No rule fired"
       />
       <p className="health-subhead">Advisory notes of current tickets</p>
@@ -344,8 +339,8 @@ function EpicCard({ status }: { status: DashboardStatus }) {
       <CountList
         heading="Since start"
         rows={[
-          { label: "replanned (back to the planner)", count: gaps.actions.replanned ?? 0 },
-          { label: "handed to the human", count: gaps.actions.handed ?? 0 },
+          { label: 'replanned (back to the planner)', count: gaps.actions.replanned ?? 0 },
+          { label: 'handed to the human', count: gaps.actions.handed ?? 0 },
         ]}
       />
       {reviews.list.length ? (
@@ -356,11 +351,12 @@ function EpicCard({ status }: { status: DashboardStatus }) {
               <li key={entry.issue}>
                 <strong>
                   <ForgeLink href={entry.issue_url}>{entry.issue}</ForgeLink>
-                </strong>{" "}
+                </strong>{' '}
                 <Badge variant="warning">epic review pending</Badge>
                 <span className="table-muted">
-                  {" "}
-                  {entry.sub_issues} sub-issue{entry.sub_issues === 1 ? "" : "s"}, last closed {shortDate(entry.closed_since)}
+                  {' '}
+                  {entry.sub_issues} sub-issue{entry.sub_issues === 1 ? '' : 's'}, last closed{' '}
+                  {shortDate(entry.closed_since)}
                 </span>
               </li>
             ))}
@@ -373,12 +369,12 @@ function EpicCard({ status }: { status: DashboardStatus }) {
             <li key={entry.issue}>
               <strong>
                 <ForgeLink href={entry.issue_url}>{entry.issue}</ForgeLink>
-              </strong>{" "}
-              <Badge variant={entry.action === "handed" ? "danger" : "warning"}>
-                {entry.action === "handed" ? "handed to human" : "replanned"}
+              </strong>{' '}
+              <Badge variant={entry.action === 'handed' ? 'danger' : 'warning'}>
+                {entry.action === 'handed' ? 'handed to human' : 'replanned'}
               </Badge>
               <span className="table-muted">
-                {" "}
+                {' '}
                 {ageText(entry.since, status.generated)}, replan {entry.replans} of {entry.max_replans}
                 {entry.remaining !== null && `, ${entry.remaining} gap${entry.remaining === 1 ? '' : 's'} left`}
               </span>
@@ -412,8 +408,8 @@ function E2eCard({ status }: { status: DashboardStatus }) {
       ) : (
         <>
           <p className="health-note">
-            Repository {e2e.repository}, version {e2e.version}, scenarios {e2e.scenarios.join(", ") || "none"}
-            {e2e.running && " · running since " + shortDate(e2e.running.since)}
+            Repository {e2e.repository}, version {e2e.version}, scenarios {e2e.scenarios.join(', ') || 'none'}
+            {e2e.running && ' · running since ' + shortDate(e2e.running.since)}
           </p>
           {e2e.last ? (
             <>
@@ -424,11 +420,27 @@ function E2eCard({ status }: { status: DashboardStatus }) {
               <ul className="health-list">
                 {e2e.last.results.map((result) => (
                   <li key={result.scenario}>
-                    <strong>{result.scenario}</strong>{" "}
-                    <Badge variant={result.ok && result.cleanup === "ok" ? "success" : "danger"}>
-                      {result.ok ? "ok" : "failed"}
+                    <strong>{result.scenario}</strong>{' '}
+                    <Badge
+                      variant={
+                        result.ok === null ? 'warning' : result.ok && result.cleanup === 'ok' ? 'success' : 'danger'
+                      }
+                    >
+                      {result.ok === null ? 'inconclusive' : result.ok ? 'ok' : 'failed'}
                     </Badge>
-                    <span className="table-muted"> {scenarioText(result)}</span>
+                    <span className="table-muted">
+                      {' '}
+                      {result.ok === null
+                        ? [
+                            result.reason && reasonLabel(result.reason),
+                            result.cleanup === 'ok'
+                              ? 'cleanup ok'
+                              : 'cleanup failed' + (result.cleanup_reason ? ': ' + result.cleanup_reason : ''),
+                          ]
+                            .filter(Boolean)
+                            .join(', ')
+                        : scenarioText({ ...result, ok: result.ok })}
+                    </span>
                     {result.notes && <p className="health-note">{result.notes}</p>}
                   </li>
                 ))}
@@ -446,7 +458,7 @@ function E2eCard({ status }: { status: DashboardStatus }) {
 function CountList({
   heading,
   rows,
-  empty = "None",
+  empty = 'None',
 }: {
   heading: string;
   rows: { label: string; count: number }[];
@@ -481,9 +493,7 @@ export function OperatorCard({ status }: { status: DashboardStatus }) {
       <CardHeader className="panel-header">
         <div>
           <CardTitle>Waiting for you: operator prerequisites</CardTitle>
-          <p className="panel-subtitle">
-            {rows.length ? "Oldest first" : "Nothing waits for you"}
-          </p>
+          <p className="panel-subtitle">{rows.length ? 'Oldest first' : 'Nothing waits for you'}</p>
         </div>
         <span className="panel-icon warm">
           <UserRound size={17} />
@@ -499,8 +509,8 @@ export function OperatorCard({ status }: { status: DashboardStatus }) {
             {rows.map((row) => (
               <li key={row.key}>
                 <ForgeLink href={row.href}>
-                  #{row.number} {row.title || "Untitled ticket"}
-                </ForgeLink>{" "}
+                  #{row.number} {row.title || 'Untitled ticket'}
+                </ForgeLink>{' '}
                 <span className="table-muted">
                   {row.repository} · open {row.age}
                 </span>
@@ -524,9 +534,7 @@ export function WaitingForHuman({ status }: { status: DashboardStatus }) {
         <div>
           <CardTitle>Waiting for a human</CardTitle>
           <p className="panel-subtitle">
-            {entries.length
-              ? entries.length + " waiting, with the reason"
-              : "Nothing is handed to you"}
+            {entries.length ? entries.length + ' waiting, with the reason' : 'Nothing is handed to you'}
           </p>
         </div>
         <span className="panel-icon warm">
@@ -537,15 +545,15 @@ export function WaitingForHuman({ status }: { status: DashboardStatus }) {
         {entries.length ? (
           <ul className="health-list waiting-list">
             {entries.map((entry) => (
-              <li key={entry.repository + "#" + entry.issue + "#" + entry.reason}>
+              <li key={entry.repository + '#' + entry.issue + '#' + entry.reason}>
                 <strong>
-                  {entry.repository}{" "}
+                  {entry.repository}{' '}
                   {entry.pr ? (
                     <ForgeLink href={entry.pr_url}>PR #{entry.pr}</ForgeLink>
                   ) : (
                     <ForgeLink href={entry.issue_url}>#{entry.issue}</ForgeLink>
                   )}
-                </strong>{" "}
+                </strong>{' '}
                 <div className="waiting-reason">
                   <p>
                     <LinkedText text={reasonLabel(entry.reason)} links={entry.reason_links} />
@@ -570,8 +578,7 @@ export function FactoryHealth({ status }: { status: DashboardStatus }) {
       <div className="health-heading">
         <p className="eyebrow">FACTORY HEALTH</p>
         <p className="page-subtitle">
-          <Activity size={13} /> Counts since{" "}
-          {shortDate(status.factory.since)} (the start of the process); lists and
+          <Activity size={13} /> Counts since {shortDate(status.factory.since)} (the start of the process); lists and
           the revert rate come from the ledger.
         </p>
       </div>

@@ -7,7 +7,22 @@ import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
-import { ctx, repo, quiet, env, fakeApi, build, event, starts, CHANGES, withChanges, prPayload, prEvent, issue, pull } from './helpers/direct.ts';
+import {
+  ctx,
+  repo,
+  quiet,
+  env,
+  fakeApi,
+  build,
+  event,
+  starts,
+  CHANGES,
+  withChanges,
+  prPayload,
+  prEvent,
+  issue,
+  pull,
+} from './helpers/direct.ts';
 
 test('route kind: only "on": "pull_request" makes a pull request route', () => {
   const routes = loadConfig(env(withChanges())).routes;
@@ -26,14 +41,20 @@ test('a label on the pull request of ai/issue-<n> becomes an event for that issu
 });
 
 test('pull request events that must not start a round are ignored', () => {
-  const norm = (payload, prLabels = ['ai:changes']) => normalizeEvent('pull_request', payload, new Set([repo]), [], { labelEvents: true, prLabels });
+  const norm = (payload, prLabels = ['ai:changes']) =>
+    normalizeEvent('pull_request', payload, new Set([repo]), [], { labelEvents: true, prLabels });
   assert.equal(norm(prPayload(['ai:changes'], { ref: 'feature/x' })), null);
   assert.equal(norm(prPayload(['ai:changes'], { state: 'closed' })), null);
   assert.equal(norm(prPayload(['ai:changes'], { merged: true })), null);
   assert.equal(norm(prPayload(['bug'])), null);
   assert.equal(norm(prPayload(['ai:changes'], { action: 'opened' })), null);
   assert.equal(norm(prPayload(['ai:changes']), []), null);
-  assert.equal(normalizeEvent('pull_request', prPayload(['ai:changes']), new Set(['other/repo']), [], { prLabels: ['ai:changes'] }), null);
+  assert.equal(
+    normalizeEvent('pull_request', prPayload(['ai:changes']), new Set(['other/repo']), [], {
+      prLabels: ['ai:changes'],
+    }),
+    null,
+  );
 });
 
 test('labels of a pull request are tracked apart from the issue with the same number', async () => {
@@ -42,7 +63,10 @@ test('labels of a pull request are tracked apart from the issue with the same nu
   dispatcher.recordLabels(prPayload(['ai:changes'], { number: 26 }), allowed);
   await jobs.persist(ctx.clock); // recordLabels saves in the background; do not leave it running into the cleanup
   assert.deepEqual(dispatcher.labelsBefore(prPayload(['ai:changes'], { number: 26 }), allowed), ['ai:changes']);
-  assert.equal(dispatcher.labelsBefore({ repository: { full_name: repo }, issue: { number: 26, labels: [] } }, allowed), null);
+  assert.equal(
+    dispatcher.labelsBefore({ repository: { full_name: repo }, issue: { number: 26, labels: [] } }, allowed),
+    null,
+  );
 });
 
 test('a round starts the pull request route on the same branch and says so in its prompt', async () => {
@@ -83,7 +107,12 @@ test('an action of the human on the pull request starts the rounds again and lif
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     forgejo.push({ method: request.method, path: new URL(url).pathname });
-    const body = request.method === 'GET' && new URL(url).pathname.endsWith('/issues/34/labels') ? [{ id: 9, name: 'ai:blocked' }] : request.method === 'GET' ? [] : { id: 77 };
+    const body =
+      request.method === 'GET' && new URL(url).pathname.endsWith('/issues/34/labels')
+        ? [{ id: 9, name: 'ai:blocked' }]
+        : request.method === 'GET'
+          ? []
+          : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
@@ -93,9 +122,16 @@ test('an action of the human on the pull request starts the rounds again and lif
   await dispatcher.tick();
   const agent = (login) => prEvent([], { sender: { login } });
   forgejo.length = 0; // the first round was started by the human too
-  assert.equal((await dispatcher.enqueue(agent('openhands'))).status, 'rounds_exceeded', 'an agent does not reset the budget');
+  assert.equal(
+    (await dispatcher.enqueue(agent('openhands'))).status,
+    'rounds_exceeded',
+    'an agent does not reset the budget',
+  );
   assert.ok(!forgejo.some((call) => call.method === 'DELETE' && call.path.endsWith('/labels/9')));
   assert.equal((await dispatcher.enqueue(agent('Marcel'))).status, 'queued', 'the human starts a fresh budget');
-  assert.ok(forgejo.some((call) => call.method === 'DELETE' && call.path === '/api/v1/repos/owner/hello/issues/34/labels/9'), 'the block comes off');
+  assert.ok(
+    forgejo.some((call) => call.method === 'DELETE' && call.path === '/api/v1/repos/owner/hello/issues/34/labels/9'),
+    'the block comes off',
+  );
   assert.equal(dispatcher.rounds(prEvent()), 1, 'only the new round counts');
 });

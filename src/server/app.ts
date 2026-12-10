@@ -1,48 +1,40 @@
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { signPayload } from "../webhook/security.ts";
-import { createForge, createTransport } from "../forge/index.ts";
-import { buildStatus, renderStatus } from "./status.ts";
-import { hasStatusSession, hasToken, statusSessionCookie } from "./auth.ts";
-import { attachWebSocket } from "./websocket.ts";
-import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from "../metrics.ts";
-import { isBodyEdit, isBranchPush, isPushEvent } from "../types.ts";
-import { DryLog, isDry } from "../dry.ts";
-import type {
-  Config,
-  DirectConfig,
-  Fetch,
-  ForgeEvent,
-  Logger,
-} from "../types.ts";
-import type { DeliveryStore } from "../store/deliveries.ts";
-import type { Dispatcher } from "../agent/dispatch.ts";
-import type { E2eController } from "../e2e/controller.ts";
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { signPayload } from '../webhook/security.ts';
+import { createForge, createTransport } from '../forge/index.ts';
+import { buildStatus, renderStatus } from './status.ts';
+import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
+import { attachWebSocket } from './websocket.ts';
+import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
+import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
+import { DryLog, isDry } from '../dry.ts';
+import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
+import type { DeliveryStore } from '../store/deliveries.ts';
+import type { Dispatcher } from '../agent/dispatch.ts';
+import type { E2eController } from '../e2e/controller.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
   });
   res.end(JSON.stringify(body));
 };
 
-const dashboardDirectory = fileURLToPath(
-  new URL("../../dist/dashboard/", import.meta.url),
-);
+const dashboardDirectory = fileURLToPath(new URL('../../dist/dashboard/', import.meta.url));
 const assetTypes: Record<string, string> = {
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-  ".png": "image/png",
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
 };
 
-const openapiPath = fileURLToPath(new URL("../../openapi.yaml", import.meta.url));
+const openapiPath = fileURLToPath(new URL('../../openapi.yaml', import.meta.url));
 
 class HttpError extends Error {
   status: number;
@@ -58,7 +50,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   for await (const chunk of req) {
     size += chunk.length;
     if (size > limit) {
-      throw new HttpError("Payload too large", 413);
+      throw new HttpError('Payload too large', 413);
     }
     chunks.push(chunk);
   }
@@ -73,12 +65,11 @@ export function createApp(
   dispatcher: Dispatcher | null = null,
   e2e: E2eController | null = null,
 ): Server {
-  if (config.mode === "direct" && !dispatcher)
-    throw new Error("direct mode needs a dispatcher");
+  if (config.mode === 'direct' && !dispatcher) throw new Error('direct mode needs a dispatcher');
   // The API description holds no data, so it is served without a token; reading it once here makes a missing file fail at start, not per request.
   let openapi: string;
   try {
-    openapi = readFileSync(openapiPath, "utf8");
+    openapi = readFileSync(openapiPath, 'utf8');
   } catch (error) {
     throw new Error(`cannot read ${openapiPath}: ${(error as Error).message}`);
   }
@@ -97,109 +88,93 @@ export function createApp(
     ),
     e2e: e2e?.state() ?? null,
   });
-  const authenticateStatus = (
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): boolean => {
+  const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
     // Without STATUS_TOKEN the page and the metrics are closed, unless STATUS_PUBLIC=1 opens them on purpose: they show ticket titles, pull
     // requests and costs, and an open default was too easy to leave exposed.
     if (!config.statusToken) {
       if (config.statusPublic) return true;
-      res.writeHead(401, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(JSON.stringify({ error: "status_closed", message: "Set STATUS_TOKEN to protect the status page, or STATUS_PUBLIC=1 to open it to everybody who can reach this port." }));
+      res.writeHead(401, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(
+        JSON.stringify({
+          error: 'status_closed',
+          message:
+            'Set STATUS_TOKEN to protect the status page, or STATUS_PUBLIC=1 to open it to everybody who can reach this port.',
+        }),
+      );
       return false;
     }
     const authorized = hasToken(req.headers.authorization, config.statusToken);
-    if (
-      !authorized &&
-      !hasStatusSession(req.headers.cookie, config.statusToken)
-    ) {
+    if (!authorized && !hasStatusSession(req.headers.cookie, config.statusToken)) {
       res.writeHead(401, {
-        "content-type": "application/json; charset=utf-8",
-        "cache-control": "no-store",
-        "www-authenticate": 'Basic realm="ForgeHands", charset="UTF-8"',
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'www-authenticate': 'Basic realm="ForgeHands", charset="UTF-8"',
       });
-      res.end(JSON.stringify({ error: "unauthorized" }));
+      res.end(JSON.stringify({ error: 'unauthorized' }));
       return false;
     }
     if (authorized) {
       const secure =
-        String(req.headers["x-forwarded-proto"] || "")
-          .split(",")[0]
+        String(req.headers['x-forwarded-proto'] || '')
+          .split(',')[0]
           .trim()
-          .toLowerCase() === "https";
-      res.setHeader(
-        "set-cookie",
-        statusSessionCookie(config.statusToken, Date.now(), secure),
-      );
+          .toLowerCase() === 'https';
+      res.setHeader('set-cookie', statusSessionCookie(config.statusToken, Date.now(), secure));
     }
     return true;
   };
   const server = createServer(async (req, res) => {
-    if (req.method === "GET" && req.url === "/healthz") {
-      return json(res, 200, { status: "ok" });
+    if (req.method === 'GET' && req.url === '/healthz') {
+      return json(res, 200, { status: 'ok' });
     }
-    const pathname = req.url?.split("?")[0];
-    if (req.method === "GET" && pathname === "/openapi.yaml") {
+    const pathname = req.url?.split('?')[0];
+    if (req.method === 'GET' && pathname === '/openapi.yaml') {
       res.writeHead(200, {
-        "content-type": "application/yaml; charset=utf-8",
-        "cache-control": "no-store",
+        'content-type': 'application/yaml; charset=utf-8',
+        'cache-control': 'no-store',
       });
       res.end(openapi);
       return;
     }
     if (
       dispatcher &&
-      req.method === "GET" &&
-      (pathname === "/" ||
-        pathname === "/api/dashboard" ||
-        pathname?.startsWith("/assets/"))
+      req.method === 'GET' &&
+      (pathname === '/' || pathname === '/api/dashboard' || pathname?.startsWith('/assets/'))
     ) {
       if (!authenticateStatus(req, res)) return;
-      if (pathname === "/api/dashboard") return json(res, 200, status());
-      const asset =
-        pathname === "/"
-          ? "index.html"
-          : /^\/assets\/([\w.-]+)$/.exec(pathname)?.[1];
-      if (!asset) return json(res, 404, { error: "not_found" });
+      if (pathname === '/api/dashboard') return json(res, 200, status());
+      const asset = pathname === '/' ? 'index.html' : /^\/assets\/([\w.-]+)$/.exec(pathname)?.[1];
+      if (!asset) return json(res, 404, { error: 'not_found' });
       try {
         const body = await readFile(
-          asset === "index.html"
-            ? join(dashboardDirectory, asset)
-            : join(dashboardDirectory, "assets", asset),
+          asset === 'index.html' ? join(dashboardDirectory, asset) : join(dashboardDirectory, 'assets', asset),
         );
         res.writeHead(200, {
-          "content-type":
-            asset === "index.html"
-              ? "text/html; charset=utf-8"
-              : assetTypes[asset.slice(asset.lastIndexOf("."))] ||
-                "application/octet-stream",
-          "cache-control":
-            asset === "index.html"
-              ? "no-store"
-              : "public, max-age=31536000, immutable",
+          'content-type':
+            asset === 'index.html'
+              ? 'text/html; charset=utf-8'
+              : assetTypes[asset.slice(asset.lastIndexOf('.'))] || 'application/octet-stream',
+          'cache-control': asset === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
         });
         return res.end(body);
       } catch {
-        return json(res, 404, { error: "not_found" });
+        return json(res, 404, { error: 'not_found' });
       }
     }
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
-    const statusPath = req.url?.split("?")[0];
-    const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split("?")[1] || "");
+    const statusPath = req.url?.split('?')[0];
+    const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
     if (
-      req.method === "GET" &&
-      (statusPath === "/status" ||
-        statusPath === "/status.json" ||
-        req.url === "/metrics") &&
+      req.method === 'GET' &&
+      (statusPath === '/status' || statusPath === '/status.json' || req.url === '/metrics') &&
       dispatcher
     ) {
       // With STATUS_TOKEN: `Authorization: Bearer <token>`, or basic auth with the token as password (so that a browser can open it).
       if (!authenticateStatus(req, res)) return;
-      if (req.url === "/metrics") {
+      if (req.url === '/metrics') {
         res.writeHead(200, {
-          "content-type": "text/plain; version=0.0.4; charset=utf-8",
-          "cache-control": "no-store",
+          'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+          'cache-control': 'no-store',
         });
         return res.end(
           metrics.render([
@@ -216,35 +191,35 @@ export function createApp(
         );
       }
       const snapshot = status(showAll);
-      if (statusPath === "/status.json") return json(res, 200, snapshot);
+      if (statusPath === '/status.json') return json(res, 200, snapshot);
       res.writeHead(200, {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
       });
       return res.end(renderStatus(snapshot));
     }
     // The end-to-end suite on demand (E2E_REPO). It changes a test repository, so it takes only the bearer token of STATUS_TOKEN (never the
     // session cookie of the status page, which another site could ride on), and it does not exist without that token.
-    if (req.method === "POST" && req.url?.split("?")[0] === "/e2e/run") {
-      if (!e2e?.repository) return json(res, 404, { error: "not_found" });
-      if (!config.statusToken) return json(res, 403, { error: "status_token_required" });
-      if (!hasToken(req.headers.authorization, config.statusToken)) return json(res, 401, { error: "unauthorized" });
-      const started = e2e.start("manual");
-      if (started.status === "started") return json(res, 202, { status: "started", scenarios: started.scenarios });
+    if (req.method === 'POST' && req.url?.split('?')[0] === '/e2e/run') {
+      if (!e2e?.repository) return json(res, 404, { error: 'not_found' });
+      if (!config.statusToken) return json(res, 403, { error: 'status_token_required' });
+      if (!hasToken(req.headers.authorization, config.statusToken)) return json(res, 401, { error: 'unauthorized' });
+      const started = e2e.start('manual');
+      if (started.status === 'started') return json(res, 202, { status: 'started', scenarios: started.scenarios });
       return json(res, 409, { status: started.status });
     }
-    if (req.method !== "POST" || req.url !== forge.webhookPath) {
-      return json(res, 404, { error: "not_found" });
+    if (req.method !== 'POST' || req.url !== forge.webhookPath) {
+      return json(res, 404, { error: 'not_found' });
     }
     if (
-      !String(req.headers["content-type"] || "")
+      !String(req.headers['content-type'] || '')
         .toLowerCase()
-        .startsWith("application/json")
+        .startsWith('application/json')
     ) {
-      return json(res, 415, { error: "expected_json" });
+      return json(res, 415, { error: 'expected_json' });
     }
     const delivered = (result: string) =>
-      metrics.inc("forgehands_webhook_deliveries_total", {
+      metrics.inc('forgehands_webhook_deliveries_total', {
         event: known(forge.eventName(req.headers), WEBHOOK_EVENTS),
         result,
       });
@@ -252,69 +227,57 @@ export function createApp(
     try {
       raw = await readBody(req, config.maxBodyBytes);
     } catch (error) {
-      return json(res, error.status || 400, { error: "invalid_body" });
+      return json(res, error.status || 400, { error: 'invalid_body' });
     }
     if (!forge.verifyWebhook(config.forgejoSecret, raw, req.headers)) {
-      delivered("rejected_signature");
-      return json(res, 401, { error: "invalid_signature" });
+      delivered('rejected_signature');
+      return json(res, 401, { error: 'invalid_signature' });
     }
     let body;
     try {
-      body = JSON.parse(raw.toString("utf8"));
+      body = JSON.parse(raw.toString('utf8'));
     } catch {
-      return json(res, 400, { error: "invalid_json" });
+      return json(res, 400, { error: 'invalid_json' });
     }
     const event = forge.eventName(req.headers);
-    const direct = config.mode === "direct";
+    const direct = config.mode === 'direct';
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).
-    const isComment = event === "issue_comment";
-    const previousLabels =
-      direct && !isComment
-        ? dispatcher!.labelsBefore(body, config.allowedRepos)
-        : null;
+    const isComment = event === 'issue_comment';
+    const previousLabels = direct && !isComment ? dispatcher!.labelsBefore(body, config.allowedRepos) : null;
     const remember = () => {
-      if (direct && !isComment)
-        dispatcher!.recordLabels(body, config.allowedRepos);
+      if (direct && !isComment) dispatcher!.recordLabels(body, config.allowedRepos);
     };
     const routeLabels = (kind: string) =>
-      [...config.routes]
-        .filter(([, route]) => (route.kind || "issue") === kind)
-        .map(([label]) => label);
+      [...config.routes].filter(([, route]) => (route.kind || 'issue') === kind).map(([label]) => label);
     const normalized = forge.normalizeEvent(
       event,
       body,
       config.allowedRepos,
       // The operator label is a trigger too, so that an operator ticket is seen (and told about) once; no run starts on it (agent/operator.ts).
-      [...routeLabels("issue"), ...(direct ? [config.operatorLabel] : [])],
+      [...routeLabels('issue'), ...(direct ? [config.operatorLabel] : [])],
       {
-        labelEvents: config.mode === "direct",
-        prLabels: direct ? routeLabels("pull_request") : [],
+        labelEvents: config.mode === 'direct',
+        prLabels: direct ? routeLabels('pull_request') : [],
         ci: direct
           ? {
-              failure: routeLabels("ci_failure")[0],
-              success: routeLabels("ci_success")[0],
-              mainRed: routeLabels("main_red")[0],
+              failure: routeLabels('ci_failure')[0],
+              success: routeLabels('ci_success')[0],
+              mainRed: routeLabels('main_red')[0],
               revertOnRed: config.revertOnRed,
             }
           : {},
         // A trusted OK from either comment-capable source ends a streak even when merging is disabled.
         approved:
-          direct && (config.mergePolicy.size > 0 || config.verdictSource !== "review")
-            ? config.approvedLabel
-            : "",
+          direct && (config.mergePolicy.size > 0 || config.verdictSource !== 'review') ? config.approvedLabel : '',
         pushes: direct && config.updateBranches,
         branchPushes:
           direct &&
           config.reviewWithoutCi &&
           !!config.forgejo &&
-          [...config.routes.values()].some(
-            (route) => route.kind === "ci_success",
-          ),
-        reviews: direct && config.verdictSource !== "comment",
+          [...config.routes.values()].some((route) => route.kind === 'ci_success'),
+        reviews: direct && config.verdictSource !== 'comment',
         humanReviews:
-          direct && config.verdictSource === "comment" && config.humanLogin
-            ? { human: config.humanLogin }
-            : undefined,
+          direct && config.verdictSource === 'comment' && config.humanLogin ? { human: config.humanLogin } : undefined,
         bots: direct
           ? {
               authors: config.botAuthors,
@@ -333,98 +296,94 @@ export function createApp(
     // Body edits have no route yet in either mode.
     if (!normalized) {
       remember();
-      delivered("ignored");
-      return json(res, 202, { status: "ignored" });
+      delivered('ignored');
+      return json(res, 202, { status: 'ignored' });
     }
     if (direct) normalized.previous_labels = previousLabels;
     // The CI outcome of a bot's pull request is let in by BOT_AUTHORS (the operator's own list), not by who triggered the run. Labels still need an allowed sender.
     // An approval needs no sender check: it only asks the merger to read the reviews, which decide. A rejection starts a round, so its author must be allowed.
     if (
       config.allowedSenders &&
-      normalized.type !== "pull_request.review_approved" &&
-      !((normalized as ForgeEvent).bot && normalized.type.startsWith("ci.")) &&
+      normalized.type !== 'pull_request.review_approved' &&
+      !((normalized as ForgeEvent).bot && normalized.type.startsWith('ci.')) &&
       // A failed default branch is judged by the ledger of ForgeHands' own merges, not by who triggered the run.
-      normalized.type !== "ci.main_failure" &&
+      normalized.type !== 'ci.main_failure' &&
       // A closed issue starts nothing a sender could steer: the dependents that wait for it and the epic review (see Dispatcher.onClosed).
       // Whoever closed it (HUMAN_LOGIN, or the account that merged a pull request with "Closes #n") must not keep the review from starting.
-      normalized.type !== "issues.closed" &&
+      normalized.type !== 'issues.closed' &&
       !isBranchPush(normalized) &&
       !isBodyEdit(normalized) &&
-      !config.allowedSenders.has(
-        String(normalized.sender.login || "").toLowerCase(),
-      )
+      !config.allowedSenders.has(String(normalized.sender.login || '').toLowerCase())
     ) {
       // An approval label of a sender that ALLOWED_SENDERS does not list never reaches the merger: said once (the reviewer's login belongs there).
-      if (normalized.type === "pull_request.approved")
-        dispatcher?.merger.report(normalized.repository.full_name, (normalized as ForgeEvent).pull_request?.number ?? 0, "sender_not_allowed", null);
+      if (normalized.type === 'pull_request.approved')
+        dispatcher?.merger.report(
+          normalized.repository.full_name,
+          (normalized as ForgeEvent).pull_request?.number ?? 0,
+          'sender_not_allowed',
+          null,
+        );
       remember();
-      delivered("ignored");
-      return json(res, 202, { status: "ignored" });
+      delivered('ignored');
+      return json(res, 202, { status: 'ignored' });
     }
     const id = forge.deliveryId(req.headers, raw, event);
-    const key = normalized.repository.full_name.toLowerCase() + ":" + id;
+    const key = normalized.repository.full_name.toLowerCase() + ':' + id;
     const state = store.acquire(key);
-    if (state === "completed") {
-      delivered("duplicate");
-      return json(res, 200, { status: "duplicate", delivery_id: id });
+    if (state === 'completed') {
+      delivered('duplicate');
+      return json(res, 200, { status: 'duplicate', delivery_id: id });
     }
-    if (state === "inflight") {
-      delivered("failed");
-      return json(res, 503, { error: "delivery_in_progress" });
+    if (state === 'inflight') {
+      delivered('failed');
+      return json(res, 503, { error: 'delivery_in_progress' });
     }
     normalized.delivery_id = id;
-    if (config.mode === "direct") {
+    if (config.mode === 'direct') {
       try {
         const result =
-          normalized.type === "pull_request.review_approved" ||
-          normalized.type === "pull_request.review_rejected" ||
-          normalized.type === "pull_request.review_comment"
+          normalized.type === 'pull_request.review_approved' ||
+          normalized.type === 'pull_request.review_rejected' ||
+          normalized.type === 'pull_request.review_comment'
             ? {
                 status: await dispatcher!.onReview(
                   normalized as ForgeEvent,
-                  normalized.type === "pull_request.review_approved",
+                  normalized.type === 'pull_request.review_approved',
                 ),
               }
-            : normalized.type === "pull_request.approved"
+            : normalized.type === 'pull_request.approved'
               ? { status: await dispatcher!.approve(normalized as ForgeEvent) }
-              : normalized.type === "issues.closed"
+              : normalized.type === 'issues.closed'
                 ? {
-                    status: await dispatcher!.onClosed(
-                      normalized as ForgeEvent,
-                    ),
+                    status: await dispatcher!.onClosed(normalized as ForgeEvent),
                   }
-                : normalized.type === "issues.commented"
+                : normalized.type === 'issues.commented'
                   ? {
-                      status: await dispatcher!.onComment(
-                        normalized as ForgeEvent,
-                      ),
+                      status: await dispatcher!.onComment(normalized as ForgeEvent),
                     }
                   : isBranchPush(normalized) || isBodyEdit(normalized)
-                    ? { status: isBranchPush(normalized)
-                        ? await dispatcher!.onBranchPush(normalized)
-                        : await dispatcher!.onBodyEdit(normalized) }
+                    ? {
+                        status: isBranchPush(normalized)
+                          ? await dispatcher!.onBranchPush(normalized)
+                          : await dispatcher!.onBodyEdit(normalized),
+                      }
                     : isPushEvent(normalized)
                       ? {
                           status:
                             (dispatcher!
                               .closeMergedTickets(normalized)
-                              .catch((error) =>
-                                logger.error(
-                                  "closing merged tickets failed:",
-                                  error.message,
-                                ),
-                              ),
+                              .catch((error) => logger.error('closing merged tickets failed:', error.message)),
                             dispatcher!.onMainMoved(normalized)),
                         }
                       : await dispatcher!.enqueue(normalized);
         remember();
         await store.mark(key);
-        delivered("accepted");
+        delivered('accepted');
         return json(res, 202, { status: result.status, delivery_id: id });
       } catch (error) {
-        delivered("failed");
-        logger.error("Enqueue failed:", error.message);
-        return json(res, 500, { error: "enqueue_failed" });
+        delivered('failed');
+        logger.error('Enqueue failed:', error.message);
+        return json(res, 500, { error: 'enqueue_failed' });
       } finally {
         store.release(key);
       }
@@ -432,38 +391,38 @@ export function createApp(
     const outgoing = Buffer.from(JSON.stringify(normalized));
     // A dry run does not forward: the call is logged and the delivery counts as handled.
     if (isDry(config, normalized.repository.full_name)) {
-      new DryLog(logger).record("OpenHands webhook", "POST", "", normalized);
+      new DryLog(logger).record('OpenHands webhook', 'POST', '', normalized);
       await store.mark(key);
       store.release(key);
-      return json(res, 202, { status: "dry_run", delivery_id: id });
+      return json(res, 202, { status: 'dry_run', delivery_id: id });
     }
     try {
       const response = await send(config.endpoint, {
-        method: "POST",
+        method: 'POST',
         headers: {
-          "content-type": "application/json",
-          "X-Signature-256": signPayload(config.openhandsSecret, outgoing),
-          "X-ForgeHands-Delivery": id,
+          'content-type': 'application/json',
+          'X-Signature-256': signPayload(config.openhandsSecret, outgoing),
+          'X-ForgeHands-Delivery': id,
         },
         body: outgoing,
         signal: AbortSignal.timeout(config.timeoutMs),
-        redirect: "error",
+        redirect: 'error',
       });
       if (!response.ok) {
-        delivered("failed");
-        logger.error("OpenHands webhook returned", response.status);
+        delivered('failed');
+        logger.error('OpenHands webhook returned', response.status);
         return json(res, 502, {
-          error: "upstream_rejected",
+          error: 'upstream_rejected',
           status_code: response.status,
         });
       }
       await store.mark(key);
-      delivered("accepted");
-      return json(res, 202, { status: "forwarded", delivery_id: id });
+      delivered('accepted');
+      return json(res, 202, { status: 'forwarded', delivery_id: id });
     } catch (error) {
-      delivered("failed");
-      logger.error("OpenHands webhook delivery failed:", error.message);
-      return json(res, 502, { error: "upstream_unavailable" });
+      delivered('failed');
+      logger.error('OpenHands webhook delivery failed:', error.message);
+      return json(res, 502, { error: 'upstream_unavailable' });
     } finally {
       store.release(key);
     }
@@ -471,7 +430,7 @@ export function createApp(
   if (dispatcher)
     attachWebSocket(
       server,
-      "/dashboard/ws",
+      '/dashboard/ws',
       // The same rule as authenticateStatus: closed without STATUS_TOKEN unless STATUS_PUBLIC=1.
       (req) =>
         config.statusToken

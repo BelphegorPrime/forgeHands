@@ -6,7 +6,19 @@ import type { ForgeKind } from './types/forge.ts';
 import { parseNotify } from './notify/config.ts';
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
-import type { Config, DirectConfig, E2eConfig, Json, Logger, MergeRule, ReleaseFieldContext, ReleaseRepoSettings, Route, RouteKind } from './types.ts';
+import { parseRiskPolicy } from './agent/risk-config.ts';
+import type {
+  Config,
+  DirectConfig,
+  E2eConfig,
+  Json,
+  Logger,
+  MergeRule,
+  ReleaseFieldContext,
+  ReleaseRepoSettings,
+  Route,
+  RouteKind,
+} from './types.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // owner/name; GitLab projects may sit in subgroups (group/sub/name).
@@ -14,7 +26,11 @@ const REPO = /^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+$/;
 
 function httpUrl(value: string, name: string): URL {
   let url: URL;
-  try { url = new URL(value); } catch { throw new Error(name + ' must be a valid URL'); }
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(name + ' must be a valid URL');
+  }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error(name + ' requires http(s) and no embedded credentials');
   }
@@ -24,14 +40,19 @@ function httpUrl(value: string, name: string): URL {
 function positiveInt<F extends number | null>(value: unknown, fallback: F, name: string, max = 100000): number | F {
   if (value === undefined || value === '') return fallback;
   const number = Number(value);
-  if (!Number.isInteger(number) || number < 1 || number > max) throw new Error(name + ' must be an integer between 1 and ' + max);
+  if (!Number.isInteger(number) || number < 1 || number > max)
+    throw new Error(name + ' must be an integer between 1 and ' + max);
   return number;
 }
 
 // LABEL_ROUTES ("on": "pull_request" for a label on a pull request, a follow-up round): {"ai:plan": {"profile": "<agent profile uuid>", "tier": "strong", "max_iterations": 80, "max_budget": 1.5}, ...}
 function parseRoutes(text: string): Map<string, Route> {
   let parsed: Json;
-  try { parsed = JSON.parse(text); } catch { throw new Error('LABEL_ROUTES must be valid JSON'); }
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('LABEL_ROUTES must be valid JSON');
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
     throw new Error('LABEL_ROUTES must be a non-empty JSON object');
   }
@@ -47,28 +68,51 @@ function parseRoutes(text: string): Map<string, Route> {
       tier: String(route.tier || 'default'),
       maxIterations: positiveInt(route.max_iterations, 100, 'max_iterations of ' + label, 1000) as number,
       maxBudget: budget,
-      maxConcurrent: route.max_concurrent === undefined ? null : positiveInt(route.max_concurrent, null, 'max_concurrent of ' + label, 100) as number,
+      maxConcurrent:
+        route.max_concurrent === undefined
+          ? null
+          : (positiveInt(route.max_concurrent, null, 'max_concurrent of ' + label, 100) as number),
       // "on": "pull_request" makes the route fire for a label on the pull request of an issue (branch ai/issue-<n>).
-      kind: (['pull_request', 'ci_failure', 'ci_success', 'epic_done', 'conflict', 'sensitive_review', 'main_red'].includes(route.on) ? route.on : 'issue') as RouteKind,
+      kind: ([
+        'pull_request',
+        'ci_failure',
+        'ci_success',
+        'epic_done',
+        'conflict',
+        'sensitive_review',
+        'main_red',
+      ].includes(route.on)
+        ? route.on
+        : 'issue') as RouteKind,
       // "escalate_to": "<label of another route>": the last round (see ESCALATE_FROM_ROUND) runs with the profile and tier of that route; an issue
       // route's worker that ends empty twice (no pull request, no comment) runs once more there before a human is called (see checkDelivery).
       escalateTo: route.escalate_to === undefined ? null : String(route.escalate_to),
       // "fallback_to": "<label of another route>": while the tier of this route is out of quota, jobs start with the profile and tier of that route.
       fallbackTo: route.fallback_to === undefined ? null : String(route.fallback_to),
       // "forgejo_token_secret": the reviewer's own Forgejo user (the author of a pull request cannot approve it), see loadConfig.
-      forgejoTokenSecret: route.forgejo_token_secret === undefined ? null : String(route.forgejo_token_secret)
+      forgejoTokenSecret: route.forgejo_token_secret === undefined ? null : String(route.forgejo_token_secret),
     });
   }
   for (const [label, route] of routes) {
     if (route.fallbackTo === null) continue;
     const target = routes.get(route.fallbackTo);
-    if (route.fallbackTo === label || !target) throw new Error('LABEL_ROUTES entry ' + label + ': fallback_to must name another configured route');
-    if (target.fallbackTo !== null) throw new Error('LABEL_ROUTES entry ' + label + ': fallback_to must name a route without a fallback_to of its own');
+    if (route.fallbackTo === label || !target)
+      throw new Error('LABEL_ROUTES entry ' + label + ': fallback_to must name another configured route');
+    if (target.fallbackTo !== null)
+      throw new Error(
+        'LABEL_ROUTES entry ' + label + ': fallback_to must name a route without a fallback_to of its own',
+      );
   }
   for (const [label, route] of routes) {
     if (route.escalateTo === null) continue;
-    if (!['pull_request', 'ci_failure', 'conflict', 'issue'].includes(route.kind)) throw new Error('LABEL_ROUTES entry ' + label + ': escalate_to only applies to a route that is a round (on: pull_request, ci_failure or conflict) or an issue route (no on)');
-    if (route.escalateTo === label || !routes.has(route.escalateTo)) throw new Error('LABEL_ROUTES entry ' + label + ': escalate_to must name another configured route');
+    if (!['pull_request', 'ci_failure', 'conflict', 'issue'].includes(route.kind))
+      throw new Error(
+        'LABEL_ROUTES entry ' +
+          label +
+          ': escalate_to only applies to a route that is a round (on: pull_request, ci_failure or conflict) or an issue route (no on)',
+      );
+    if (route.escalateTo === label || !routes.has(route.escalateTo))
+      throw new Error('LABEL_ROUTES entry ' + label + ': escalate_to must name another configured route');
   }
   return routes;
 }
@@ -79,34 +123,57 @@ function parseRoutes(text: string): Map<string, Route> {
 // Each one, taken as a literal path (wildcards become `x`), must match a deny pattern, otherwise it could never apply.
 function parseTwoKeys(name: string, value: unknown, deny: string[]): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.some((glob: unknown) => typeof glob !== 'string' || !glob.trim())) throw new Error('MERGE_POLICY: two_keys of ' + name + ' must be a list of patterns');
+  if (!Array.isArray(value) || value.some((glob: unknown) => typeof glob !== 'string' || !glob.trim()))
+    throw new Error('MERGE_POLICY: two_keys of ' + name + ' must be a list of patterns');
   if (!deny.length && value.length) throw new Error('MERGE_POLICY: two_keys of ' + name + ' needs a deny list');
   const denyRules = deny.map(globToRegExp);
   for (const glob of value as string[]) {
     const literal = glob.replace(/\*+/g, 'x').replace(/\?/g, 'x');
-    if (!denyRules.some((rule) => rule.test(literal))) throw new Error('MERGE_POLICY: two_keys pattern ' + glob + ' of ' + name + ' is not covered by a deny pattern');
+    if (!denyRules.some((rule) => rule.test(literal)))
+      throw new Error('MERGE_POLICY: two_keys pattern ' + glob + ' of ' + name + ' is not covered by a deny pattern');
   }
-  return [...value as string[]];
+  return [...(value as string[])];
 }
 
 function parseMergePolicy(text: string | undefined): Map<string, MergeRule> {
   const policy = new Map<string, MergeRule>();
   if (!text) return policy;
   let parsed: Json;
-  try { parsed = JSON.parse(text); } catch { throw new Error('MERGE_POLICY must be valid JSON'); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('MERGE_POLICY must be a JSON object');
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('MERGE_POLICY must be valid JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('MERGE_POLICY must be a JSON object');
   for (const [name, rule] of Object.entries(parsed as Record<string, Json>)) {
     if (!REPO.test(name.toLowerCase())) throw new Error('MERGE_POLICY: ' + name + ' is not owner/repository');
     const deny = rule?.deny ?? [];
-    if (!Array.isArray(deny) || deny.some((glob: unknown) => typeof glob !== 'string' || !glob)) throw new Error('MERGE_POLICY: deny of ' + name + ' must be a list of patterns');
+    if (!Array.isArray(deny) || deny.some((glob: unknown) => typeof glob !== 'string' || !glob))
+      throw new Error('MERGE_POLICY: deny of ' + name + ' must be a list of patterns');
     // Optional: why a pattern needs a human, said in the comment that hands such a pull request over.
     const reasons = rule?.reasons ?? {};
-    if (!reasons || typeof reasons !== 'object' || Array.isArray(reasons) || Object.entries(reasons).some(([pattern, reason]) => !deny.includes(pattern) || typeof reason !== 'string' || !reason.trim())) {
+    if (
+      !reasons ||
+      typeof reasons !== 'object' ||
+      Array.isArray(reasons) ||
+      Object.entries(reasons).some(
+        ([pattern, reason]) => !deny.includes(pattern) || typeof reason !== 'string' || !reason.trim(),
+      )
+    ) {
       throw new Error('MERGE_POLICY: reasons of ' + name + ' must map patterns of its deny list to a text');
     }
     const twoKeys = parseTwoKeys(name, rule?.two_keys, deny);
-    policy.set(name.toLowerCase(), { deny: deny.map(globToRegExp), patterns: [...deny], reasons: deny.map((pattern: string) => (reasons as Record<string, string>)[pattern]?.trim() || null),
-      twoKeys: twoKeys.map(globToRegExp), twoKeyPatterns: twoKeys });
+    const legacyReasons = deny.map((pattern: string) => (reasons as Record<string, string>)[pattern]?.trim() || null);
+    const risk = parseRiskPolicy(name, rule?.risk, { deny: [...deny], reasons: legacyReasons, twoKeys });
+    policy.set(name.toLowerCase(), {
+      deny: deny.map(globToRegExp),
+      patterns: [...deny],
+      reasons: legacyReasons,
+      twoKeys: twoKeys.map(globToRegExp),
+      twoKeyPatterns: twoKeys,
+      ...(risk === undefined ? {} : { risk }),
+    });
   }
   return policy;
 }
@@ -115,14 +182,16 @@ function parseMergePolicy(text: string | undefined): Map<string, MergeRule> {
 function deleteDays(value: string | undefined, name: string): number {
   if (value === undefined || value === '') return 0;
   const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 3650) throw new Error(name + ' must be an integer between 0 and 3650');
+  if (!Number.isInteger(days) || days < 0 || days > 3650)
+    throw new Error(name + ' must be an integer between 0 and 3650');
   return days;
 }
 
 function archiveDays(value: string | undefined): number {
   if (value === undefined || value === '') return 7;
   const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 3650) throw new Error('ARCHIVE_AFTER_DAYS must be an integer between 0 and 3650');
+  if (!Number.isInteger(days) || days < 0 || days > 3650)
+    throw new Error('ARCHIVE_AFTER_DAYS must be an integer between 0 and 3650');
   return days;
 }
 
@@ -131,7 +200,10 @@ function archiveDays(value: string | undefined): number {
 export function cleanupDirOf(value: string | undefined): string | null {
   const text = (value ?? '').trim();
   if (!text) return null;
-  if (!isAbsolute(text)) throw new Error('WORKSPACE_CLEANUP_DIR must be an absolute path (the directory as this container sees it), got a relative one');
+  if (!isAbsolute(text))
+    throw new Error(
+      'WORKSPACE_CLEANUP_DIR must be an absolute path (the directory as this container sees it), got a relative one',
+    );
   const dir = normalize(text).replace(/(.)\/+$/, '$1');
   if (dirname(dir) === dir) throw new Error('WORKSPACE_CLEANUP_DIR must not be the root directory');
   return dir;
@@ -141,20 +213,23 @@ export function cleanupDirOf(value: string | undefined): string | null {
 function hoursOf(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value === '') return fallback;
   const hours = Number(value);
-  if (!Number.isFinite(hours) || hours < 0 || hours > 8760) throw new Error(name + ' must be a number of hours between 0 and 8760');
+  if (!Number.isFinite(hours) || hours < 0 || hours > 8760)
+    throw new Error(name + ' must be a number of hours between 0 and 8760');
   return hours;
 }
 
 // DISK_WARN_PERCENT (an integer from 0 to 100, 0 = off) and DISK_MIN_FREE_GB (a number of gigabytes, 0 = off).
 function diskPercentOf(value: string | undefined): number {
   if (value === undefined || value === '') return 85;
-  if (!/^\d{1,3}$/.test(value) || Number(value) > 100) throw new Error('DISK_WARN_PERCENT must be an integer between 0 and 100');
+  if (!/^\d{1,3}$/.test(value) || Number(value) > 100)
+    throw new Error('DISK_WARN_PERCENT must be an integer between 0 and 100');
   return Number(value);
 }
 function diskFreeGbOf(value: string | undefined): number {
   if (value === undefined || value === '') return 3;
   const gb = Number(value);
-  if (!Number.isFinite(gb) || gb < 0 || gb > 100000) throw new Error('DISK_MIN_FREE_GB must be a number of gigabytes between 0 and 100000');
+  if (!Number.isFinite(gb) || gb < 0 || gb > 100000)
+    throw new Error('DISK_MIN_FREE_GB must be a number of gigabytes between 0 and 100000');
   return gb;
 }
 
@@ -167,7 +242,8 @@ function epicGapMaxTicketsOf(value: string | undefined): number {
 }
 export function operatorLabelOf(value: string | undefined): string {
   const name = value?.trim() || 'needs:operator';
-  if (name.length > 50 || name.includes(',')) throw new Error('OPERATOR_LABEL must be a label name of at most 50 characters without a comma');
+  if (name.length > 50 || name.includes(','))
+    throw new Error('OPERATOR_LABEL must be a label name of at most 50 characters without a comma');
   return name;
 }
 
@@ -175,30 +251,42 @@ export function operatorLabelOf(value: string | undefined): string {
 function wholeOf(value: string | undefined, fallback: number, name: string, max: number): number {
   if (value === undefined || value === '') return fallback;
   const number = Number(value);
-  if (!Number.isInteger(number) || number < 0 || number > max) throw new Error(name + ' must be an integer between 0 and ' + max);
+  if (!Number.isInteger(number) || number < 0 || number > max)
+    throw new Error(name + ' must be an integer between 0 and ' + max);
   return number;
 }
 
 function remindDays(value: string | undefined): number {
   if (value === undefined || value === '') return 0;
   const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 365) throw new Error('REMIND_AFTER_DAYS must be an integer between 0 and 365');
+  if (!Number.isInteger(days) || days < 0 || days > 365)
+    throw new Error('REMIND_AFTER_DAYS must be an integer between 0 and 365');
   return days;
 }
 
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
-  const repos = new Set((value || '').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  const repos = new Set(
+    (value || '')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
   for (const repo of repos) if (!allowed.has(repo)) throw new Error('BOT_REPOS: ' + repo + ' is not in ALLOWED_REPOS');
   return repos;
 }
 
 function parseLogins(value: string | undefined): Set<string> | null {
-  const logins = (value || '').split(',').map((login) => login.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
+  const logins = (value || '')
+    .split(',')
+    .map((login) => login.trim().replace(/^@/, '').toLowerCase())
+    .filter(Boolean);
   return logins.length ? new Set(logins) : null;
 }
 
 function parseHumanLogin(value: string | undefined): string | null {
-  const login = String(value || '').trim().replace(/^@/, '');
+  const login = String(value || '')
+    .trim()
+    .replace(/^@/, '');
   if (!login) return null;
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login)) throw new Error('HUMAN_LOGIN must be a Forgejo login');
   return login;
@@ -209,11 +297,17 @@ function parseRepoWeights(raw: string | undefined): Map<string, number> {
   const weights = new Map<string, number>();
   if (!raw || !raw.trim()) return weights;
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}'); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
   for (const [repo, weight] of Object.entries(parsed as Record<string, unknown>)) {
     if (!REPO.test(repo.toLowerCase())) throw new Error('Invalid REPO_WEIGHTS entry: ' + repo);
-    if (typeof weight !== 'number' || !(weight > 0) || weight > 1000) throw new Error('REPO_WEIGHTS: the weight of ' + repo + ' must be a number above 0 and at most 1000');
+    if (typeof weight !== 'number' || !(weight > 0) || weight > 1000)
+      throw new Error('REPO_WEIGHTS: the weight of ' + repo + ' must be a number above 0 and at most 1000');
     weights.set(repo.toLowerCase(), weight);
   }
   return weights;
@@ -223,13 +317,20 @@ function parsePriorityLabels(raw: string | undefined): Map<string, number> {
   const result = new Map<string, number>();
   if (raw === undefined || raw === '') return result;
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}'); }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
   const entries = Object.entries(parsed as Record<string, unknown>);
   if (entries.length > 50) throw new Error('PRIORITY_LABELS must have at most 50 entries');
   for (const [label, value] of entries) {
-    if (!label.trim() || label.length > 100) throw new Error('PRIORITY_LABELS labels must be non-empty and at most 100 characters');
-    if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error('PRIORITY_LABELS values must be integers');
+    if (!label.trim() || label.length > 100)
+      throw new Error('PRIORITY_LABELS labels must be non-empty and at most 100 characters');
+    if (typeof value !== 'number' || !Number.isInteger(value))
+      throw new Error('PRIORITY_LABELS values must be integers');
     if (value < -1000 || value > 1000) throw new Error('PRIORITY_LABELS values must be between -1000 and 1000');
     result.set(label.toLowerCase(), value);
   }
@@ -238,7 +339,8 @@ function parsePriorityLabels(raw: string | undefined): Map<string, number> {
 function priorityAgingHours(raw: string | undefined): number {
   if (raw === undefined) return 24;
   const hours = Number(raw);
-  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760) throw new Error('PRIORITY_AGING_HOURS must be a number of hours above 0 and at most 8760');
+  if (!Number.isFinite(hours) || hours <= 0 || hours > 8760)
+    throw new Error('PRIORITY_AGING_HOURS must be a number of hours above 0 and at most 8760');
   return hours;
 }
 function priorityInherit(raw: string | undefined): boolean {
@@ -261,7 +363,9 @@ function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSett
   const repos = new Map<string, ReleaseRepoSettings>();
   if (!raw || !raw.trim()) return repos;
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch {
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
     throw new Error('RELEASE_REPOS must be a JSON object keyed by repository such as {"owner/repo": {}}');
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -269,7 +373,10 @@ function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSett
   }
   for (const [rawKey, value] of Object.entries(parsed as Record<string, unknown>)) {
     const key = rawKey.trim().toLowerCase();
-    if (!REPO.test(key)) throw new Error('RELEASE_REPOS: invalid repository key; use a full name such as owner/name (GitLab: group/sub/name)');
+    if (!REPO.test(key))
+      throw new Error(
+        'RELEASE_REPOS: invalid repository key; use a full name such as owner/name (GitLab: group/sub/name)',
+      );
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       releaseError(key, null, 'must be an object');
     }
@@ -281,8 +388,10 @@ function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSett
     }
     const tagPattern = rawTag;
 
-    const rawVersionFiles = entry.version_files === undefined ? ['package.json', 'package-lock.json'] : entry.version_files;
-    if (!Array.isArray(rawVersionFiles)) releaseError(key, 'version_files', 'must be an array of safe relative file paths');
+    const rawVersionFiles =
+      entry.version_files === undefined ? ['package.json', 'package-lock.json'] : entry.version_files;
+    if (!Array.isArray(rawVersionFiles))
+      releaseError(key, 'version_files', 'must be an array of safe relative file paths');
     const versionFiles = rawVersionFiles.map((file) => parseReleaseFile(file, releaseField(key, 'version_files')));
 
     const changelogPath = parseReleaseFile(
@@ -292,18 +401,25 @@ function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSett
 
     const prereleaseIdentifier = entry.prerelease_identifier === undefined ? 'rc' : entry.prerelease_identifier;
     if (
-      typeof prereleaseIdentifier !== 'string'
-      || !/^[0-9A-Za-z-]+$/.test(prereleaseIdentifier)
-      || (/^[0-9]+$/.test(prereleaseIdentifier) && /^0[0-9]+$/.test(prereleaseIdentifier))
+      typeof prereleaseIdentifier !== 'string' ||
+      !/^[0-9A-Za-z-]+$/.test(prereleaseIdentifier) ||
+      (/^[0-9]+$/.test(prereleaseIdentifier) && /^0[0-9]+$/.test(prereleaseIdentifier))
     ) {
-      releaseError(key, 'prerelease_identifier', 'must be one SemVer prerelease identifier of ASCII letters, digits and hyphens, with no leading zero in a numeric identifier');
+      releaseError(
+        key,
+        'prerelease_identifier',
+        'must be one SemVer prerelease identifier of ASCII letters, digits and hyphens, with no leading zero in a numeric identifier',
+      );
     }
 
-    const upgradeNotesPath = entry.upgrade_notes_path === undefined
-      ? undefined
-      : parseReleaseFile(entry.upgrade_notes_path, releaseField(key, 'upgrade_notes_path'));
+    const upgradeNotesPath =
+      entry.upgrade_notes_path === undefined
+        ? undefined
+        : parseReleaseFile(entry.upgrade_notes_path, releaseField(key, 'upgrade_notes_path'));
     const artifact = parseReleaseArtifact(entry.artifact_check, releaseField(key, 'artifact_check'));
-    const deployment = parseReleaseDeployment(entry.deployment, releaseField(key, 'deployment'), (repository) => REPO.test(repository.toLowerCase()));
+    const deployment = parseReleaseDeployment(entry.deployment, releaseField(key, 'deployment'), (repository) =>
+      REPO.test(repository.toLowerCase()),
+    );
 
     const settings: ReleaseRepoSettings = { tagPattern, versionFiles, changelogPath, prereleaseIdentifier };
     if (upgradeNotesPath !== undefined) settings.upgradeNotesPath = upgradeNotesPath;
@@ -321,31 +437,44 @@ export const REMOVED: Record<string, string> = {
   FORGEJO_TOKEN: 'set FORGE_TOKEN instead (and FORGE_TOKEN in AGENT_SECRETS: the agent still gets it as FORGEJO_TOKEN)',
   FORGEJO_WEBHOOK_SECRET: 'set FORGE_WEBHOOK_SECRET instead',
   HUMAN_REVIEW_ROUNDS: 'a request for changes of HUMAN_LOGIN always starts a round; remove the variable',
-  HANDBACK_HANDLING: 'a run that hands its ticket back by a comment is always handled as a hand-back; remove the variable'
+  HANDBACK_HANDLING:
+    'a run that hands its ticket back by a comment is always handled as a hand-back; remove the variable',
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger = console): Config {
   for (const [name, instead] of Object.entries(REMOVED)) {
-    if (env[name] !== undefined && env[name] !== '') throw new Error(name + ' was removed in 1.0.0: ' + instead + ' (see docs/UPGRADING.md)');
+    if (env[name] !== undefined && env[name] !== '')
+      throw new Error(name + ' was removed in 1.0.0: ' + instead + ' (see docs/UPGRADING.md)');
   }
   const forge = (env.FORGE || 'forgejo').trim().toLowerCase();
-  if (!(FORGES as readonly string[]).includes(forge)) throw new Error('FORGE must be ' + FORGES.slice(0, -1).join(', ') + ' or ' + FORGES.at(-1) + ', not ' + forge);
+  if (!(FORGES as readonly string[]).includes(forge))
+    throw new Error('FORGE must be ' + FORGES.slice(0, -1).join(', ') + ' or ' + FORGES.at(-1) + ', not ' + forge);
   const forgeUrl = env.FORGE_URL || undefined;
   const forgeToken = env.FORGE_TOKEN || undefined;
   const forgejoSecret = env.FORGE_WEBHOOK_SECRET || '';
   const openhandsSecret = env.OPENHANDS_WEBHOOK_SECRET || '';
-  const allowedRepos = new Set((env.ALLOWED_REPOS || '')
-    .split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
+  const allowedRepos = new Set(
+    (env.ALLOWED_REPOS || '')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
   const direct = Boolean(env.OPENHANDS_API_URL);
-  if (!direct && (env.E2E_REPO || '').trim()) throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
+  if (!direct && (env.E2E_REPO || '').trim())
+    throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
 
   const secretName = 'FORGE_WEBHOOK_SECRET';
   if (forgejoSecret.length < 16) throw new Error(secretName + ' must be at least 16 characters');
   // A GitLab signing token (whsec_<base64>) carries a key of its own: one that does not decode to at least 24 bytes is a copy mistake.
   if (forgejoSecret.startsWith('whsec_')) {
-    if (forge !== 'gitlab') throw new Error(secretName + ' is a GitLab signing token (whsec_...), but FORGE is ' + forge);
+    if (forge !== 'gitlab')
+      throw new Error(secretName + ' is a GitLab signing token (whsec_...), but FORGE is ' + forge);
     const body = forgejoSecret.slice('whsec_'.length);
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || Buffer.from(body, 'base64').length < 24) throw new Error(secretName + ' looks like a GitLab signing token but whsec_ is not followed by the base64 of a key of at least 24 bytes');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(body) || Buffer.from(body, 'base64').length < 24)
+      throw new Error(
+        secretName +
+          ' looks like a GitLab signing token but whsec_ is not followed by the base64 of a key of at least 24 bytes',
+      );
   }
   if (allowedRepos.size === 0) throw new Error('ALLOWED_REPOS must contain at least one owner/repository');
   for (const repo of allowedRepos) {
@@ -355,13 +484,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a valid TCP port');
 
   const allowedSenders = env.ALLOWED_SENDERS
-    ? new Set(env.ALLOWED_SENDERS.split(',').map((value) => value.trim().toLowerCase()).filter(Boolean))
+    ? new Set(
+        env.ALLOWED_SENDERS.split(',')
+          .map((value) => value.trim().toLowerCase())
+          .filter(Boolean),
+      )
     : null;
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
-  const dryRunRepos = new Set((env.DRY_RUN_REPOS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
-  if (env.DRY_RUN !== undefined && env.DRY_RUN !== '' && env.DRY_RUN !== '0' && !dryRun) throw new Error('DRY_RUN must be 1 or 0');
+  const dryRunRepos = new Set(
+    (env.DRY_RUN_REPOS || '')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (env.DRY_RUN !== undefined && env.DRY_RUN !== '' && env.DRY_RUN !== '0' && !dryRun)
+    throw new Error('DRY_RUN must be 1 or 0');
   if (dryRunRepos.size && !dryRun) throw new Error('DRY_RUN_REPOS needs DRY_RUN=1');
   for (const repo of dryRunRepos) {
     if (!allowedRepos.has(repo)) throw new Error('DRY_RUN_REPOS entry ' + repo + ' is not in ALLOWED_REPOS');
@@ -370,7 +509,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const statusToken = env.STATUS_TOKEN || null;
   if (statusToken !== null && statusToken.length < 16) throw new Error('STATUS_TOKEN must be at least 16 characters');
   const statusPublic = statusPublicOf(env.STATUS_PUBLIC);
-  if (statusPublic && statusToken !== null) throw new Error('STATUS_PUBLIC=1 opens the status page to everybody, STATUS_TOKEN protects it: set one of them, not both');
+  if (statusPublic && statusToken !== null)
+    throw new Error(
+      'STATUS_PUBLIC=1 opens the status page to everybody, STATUS_TOKEN protects it: set one of them, not both',
+    );
   const dataFile = env.DATA_FILE || './data/deliveries.json';
   const common = {
     forge: forge as ForgeKind,
@@ -389,7 +531,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseRepos: parseReleaseRepos(env.RELEASE_REPOS),
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
-    priorityInherit: priorityInherit(env.PRIORITY_INHERIT)
+    priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
   };
 
   if (!direct) {
@@ -400,7 +542,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       mode: 'webhook',
       openhandsSecret,
       endpoint: httpUrl(env.OPENHANDS_WEBHOOK_URL || '', 'OPENHANDS_WEBHOOK_URL').toString(),
-      routes: new Map([['ai:ready', {}]])
+      routes: new Map([['ai:ready', {}]]),
     };
   }
 
@@ -409,10 +551,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   // AGENT_SECRETS: names of environment variables whose values every started conversation receives as secrets
   // (OpenHands exposes saved secrets only to callers that pass them in the start request).
   const agentSecrets: Record<string, string> = {};
-  for (const name of (env.AGENT_SECRETS || '').split(',').map((value) => value.trim()).filter(Boolean)) {
+  for (const name of (env.AGENT_SECRETS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error('Invalid AGENT_SECRETS name: ' + name);
     // The agent's prompt names FORGEJO_URL and FORGEJO_TOKEN, so the neutral names reach it under those.
-    const value = name === 'FORGE_URL' || name === 'FORGEJO_URL' ? forgeUrl : name === 'FORGE_TOKEN' || name === 'FORGEJO_TOKEN' ? forgeToken : env[name];
+    const value =
+      name === 'FORGE_URL' || name === 'FORGEJO_URL'
+        ? forgeUrl
+        : name === 'FORGE_TOKEN' || name === 'FORGEJO_TOKEN'
+          ? forgeToken
+          : env[name];
     if (!value) throw new Error('AGENT_SECRETS names ' + name + ', but it is not set');
     agentSecrets[name.replace(/^FORGE_/, 'FORGEJO_')] = value;
   }
@@ -421,39 +571,85 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   // VERDICT_SOURCE: `comment` (default) is a "Verdict: OK" comment plus the approval label; `review` is Forgejo's own pull request review
   // (Approve / Request changes) on the head commit, which branch protection can enforce; `both` accepts either.
   const verdictSource = (env.VERDICT_SOURCE || 'comment').trim().toLowerCase();
-  if (!['comment', 'review', 'both'].includes(verdictSource)) throw new Error('VERDICT_SOURCE must be comment, review or both');
-  if (verdictSource !== 'comment' && !(forgeUrl && forgeToken)) throw new Error('VERDICT_SOURCE=' + verdictSource + ' needs FORGEJO_URL and FORGEJO_TOKEN (or FORGE_URL and FORGE_TOKEN) to read the reviews');
+  if (!['comment', 'review', 'both'].includes(verdictSource))
+    throw new Error('VERDICT_SOURCE must be comment, review or both');
+  if (verdictSource !== 'comment' && !(forgeUrl && forgeToken))
+    throw new Error(
+      'VERDICT_SOURCE=' +
+        verdictSource +
+        ' needs FORGEJO_URL and FORGEJO_TOKEN (or FORGE_URL and FORGE_TOKEN) to read the reviews',
+    );
   const requiredApprovals = positiveInt(env.REQUIRED_APPROVALS, 1, 'REQUIRED_APPROVALS', 20) as number;
-  if (requiredApprovals > 1 && verdictSource === 'comment') throw new Error('REQUIRED_APPROVALS above 1 needs VERDICT_SOURCE=review or both (a comment verdict has no approver to count)');
+  if (requiredApprovals > 1 && verdictSource === 'comment')
+    throw new Error(
+      'REQUIRED_APPROVALS above 1 needs VERDICT_SOURCE=review or both (a comment verdict has no approver to count)',
+    );
   // A route's own Forgejo token: it has to be one of AGENT_SECRETS (so that it is read from the environment like the others) and is then
   // withheld from every other conversation. It must be another user than the one of FORGEJO_TOKEN, who authors the pull requests and cannot approve them.
   for (const [label, route] of routes) {
     const name = route.forgejoTokenSecret;
     if (name === null) {
-      if (verdictSource === 'review' && route.kind === 'ci_success') throw new Error('LABEL_ROUTES entry ' + label + ': VERDICT_SOURCE=review needs "forgejo_token_secret" on every review route (on: ci_success), the reviewer needs a Forgejo user of its own');
+      if (verdictSource === 'review' && route.kind === 'ci_success')
+        throw new Error(
+          'LABEL_ROUTES entry ' +
+            label +
+            ': VERDICT_SOURCE=review needs "forgejo_token_secret" on every review route (on: ci_success), the reviewer needs a Forgejo user of its own',
+        );
       continue;
     }
-    if (route.kind !== 'ci_success' && route.kind !== 'sensitive_review') throw new Error('LABEL_ROUTES entry ' + label + ': forgejo_token_secret only applies to a review route (on: ci_success) or a security review route (on: sensitive_review)');
+    if (route.kind !== 'ci_success' && route.kind !== 'sensitive_review')
+      throw new Error(
+        'LABEL_ROUTES entry ' +
+          label +
+          ': forgejo_token_secret only applies to a review route (on: ci_success) or a security review route (on: sensitive_review)',
+      );
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !(name in agentSecrets) || ['FORGEJO_TOKEN', 'FORGEJO_URL'].includes(name)) {
-      throw new Error('LABEL_ROUTES entry ' + label + ': forgejo_token_secret must name an extra entry of AGENT_SECRETS (not FORGE_TOKEN or FORGE_URL)');
+      throw new Error(
+        'LABEL_ROUTES entry ' +
+          label +
+          ': forgejo_token_secret must name an extra entry of AGENT_SECRETS (not FORGE_TOKEN or FORGE_URL)',
+      );
     }
-    if (agentSecrets[name] === forgeToken) throw new Error('LABEL_ROUTES entry ' + label + ': ' + name + ' is the token of FORGE_TOKEN; the reviewer needs its own Forgejo user, the author of a pull request cannot approve it');
+    if (agentSecrets[name] === forgeToken)
+      throw new Error(
+        'LABEL_ROUTES entry ' +
+          label +
+          ': ' +
+          name +
+          ' is the token of FORGE_TOKEN; the reviewer needs its own Forgejo user, the author of a pull request cannot approve it',
+      );
   }
   // Two keys name who may write the second key: a security route needs a token of its own for that, or the worker could sign as the security reviewer.
   if ([...parseMergePolicy(env.MERGE_POLICY).values()].some((rule) => rule.twoKeys.length)) {
-    for (const [label, route] of routes) if (route.kind === 'sensitive_review' && !route.forgejoTokenSecret) throw new Error('LABEL_ROUTES entry ' + label + ': MERGE_POLICY two_keys needs "forgejo_token_secret" on every sensitive_review route, so that the worker cannot sign as the security reviewer');
+    for (const [label, route] of routes)
+      if (route.kind === 'sensitive_review' && !route.forgejoTokenSecret)
+        throw new Error(
+          'LABEL_ROUTES entry ' +
+            label +
+            ': MERGE_POLICY two_keys needs "forgejo_token_secret" on every sensitive_review route, so that the worker cannot sign as the security reviewer',
+        );
   }
   const maxRounds = positiveInt(env.MAX_ROUNDS, 3, 'MAX_ROUNDS', 100) as number;
-  if (positiveInt(env.ESCALATE_FROM_ROUND, maxRounds, 'ESCALATE_FROM_ROUND', 100) as number > maxRounds) throw new Error('ESCALATE_FROM_ROUND must not be larger than MAX_ROUNDS');
+  if ((positiveInt(env.ESCALATE_FROM_ROUND, maxRounds, 'ESCALATE_FROM_ROUND', 100) as number) > maxRounds)
+    throw new Error('ESCALATE_FROM_ROUND must not be larger than MAX_ROUNDS');
   const mergePolicy = parseMergePolicy(env.MERGE_POLICY);
   const deleteAfterDays = deleteDays(env.DELETE_AFTER_DAYS, 'DELETE_AFTER_DAYS');
   const deleteFailedDays = deleteDays(env.DELETE_FAILED_AFTER_DAYS, 'DELETE_FAILED_AFTER_DAYS');
-  if (deleteAfterDays && deleteFailedDays && deleteFailedDays < deleteAfterDays) throw new Error('DELETE_FAILED_AFTER_DAYS must not be lower than DELETE_AFTER_DAYS');
+  if (deleteAfterDays && deleteFailedDays && deleteFailedDays < deleteAfterDays)
+    throw new Error('DELETE_FAILED_AFTER_DAYS must not be lower than DELETE_AFTER_DAYS');
   const mergeMethod = env.MERGE_METHOD || 'merge';
-  if (!['merge', 'squash', 'rebase', 'rebase-merge', 'fast-forward-only'].includes(mergeMethod)) throw new Error('MERGE_METHOD must be merge, squash, rebase, rebase-merge or fast-forward-only');
-  if (mergePolicy.size && !(forgeUrl && forgeToken)) throw new Error('MERGE_POLICY needs FORGEJO_URL and FORGEJO_TOKEN (or FORGE_URL and FORGE_TOKEN)');
-  if ([...mergePolicy.values()].some((rule) => rule.twoKeys.length) && !parseLogins(env.SECURITY_REVIEWERS)) throw new Error('MERGE_POLICY two_keys needs SECURITY_REVIEWERS: the logins whose security review comment counts as the second key (a user the worker does not control)');
-  if (remindDays(env.REMIND_AFTER_DAYS) && !(forgeUrl && forgeToken && parseHumanLogin(env.HUMAN_LOGIN))) throw new Error('REMIND_AFTER_DAYS needs FORGEJO_URL, FORGEJO_TOKEN and HUMAN_LOGIN (or FORGE_URL and FORGE_TOKEN)');
+  if (!['merge', 'squash', 'rebase', 'rebase-merge', 'fast-forward-only'].includes(mergeMethod))
+    throw new Error('MERGE_METHOD must be merge, squash, rebase, rebase-merge or fast-forward-only');
+  if (mergePolicy.size && !(forgeUrl && forgeToken))
+    throw new Error('MERGE_POLICY needs FORGEJO_URL and FORGEJO_TOKEN (or FORGE_URL and FORGE_TOKEN)');
+  if ([...mergePolicy.values()].some((rule) => rule.twoKeys.length) && !parseLogins(env.SECURITY_REVIEWERS))
+    throw new Error(
+      'MERGE_POLICY two_keys needs SECURITY_REVIEWERS: the logins whose security review comment counts as the second key (a user the worker does not control)',
+    );
+  if (remindDays(env.REMIND_AFTER_DAYS) && !(forgeUrl && forgeToken && parseHumanLogin(env.HUMAN_LOGIN)))
+    throw new Error(
+      'REMIND_AFTER_DAYS needs FORGEJO_URL, FORGEJO_TOKEN and HUMAN_LOGIN (or FORGE_URL and FORGE_TOKEN)',
+    );
   return {
     ...common,
     mode: 'direct',
@@ -487,7 +683,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // From this round on a route with "escalate_to" runs with the stronger profile; by default only the last round.
     escalateFromRound: positiveInt(env.ESCALATE_FROM_ROUND, maxRounds, 'ESCALATE_FROM_ROUND', 100) as number,
     // To tell the pull request that the rounds are used up (needs both; otherwise ForgeHands only logs it).
-    forgejo: forgeUrl && forgeToken ? { url: httpUrl(forgeUrl, env.FORGE_URL ? 'FORGE_URL' : 'FORGEJO_URL').toString().replace(/\/$/, ''), token: forgeToken } : null,
+    forgejo:
+      forgeUrl && forgeToken
+        ? {
+            url: httpUrl(forgeUrl, env.FORGE_URL ? 'FORGE_URL' : 'FORGEJO_URL')
+              .toString()
+              .replace(/\/$/, ''),
+            token: forgeToken,
+          }
+        : null,
     blockedLabel: env.BLOCKED_LABEL || 'ai:blocked',
     // OPERATOR_LABEL: the label of a ticket that only an operator can do (a token, a setting, access). No run starts on it (see operatorLabelOf).
     operatorLabel: operatorLabelOf(env.OPERATOR_LABEL),
@@ -504,14 +708,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // Wait this long after the last push to the default branch before looking at the pull requests (a merge is often followed by another).
     branchUpdateDelayMs: positiveInt(env.BRANCH_UPDATE_DELAY_SECONDS, 60, 'BRANCH_UPDATE_DELAY_SECONDS', 3600) * 1000,
     // At most one update of a pull request branch in this many minutes, however often the default branch moves.
-    branchUpdateMinIntervalMs: positiveInt(env.BRANCH_UPDATE_MIN_INTERVAL_MINUTES, 30, 'BRANCH_UPDATE_MIN_INTERVAL_MINUTES', 1440) * 60000,
+    branchUpdateMinIntervalMs:
+      positiveInt(env.BRANCH_UPDATE_MIN_INTERVAL_MINUTES, 30, 'BRANCH_UPDATE_MIN_INTERVAL_MINUTES', 1440) * 60000,
     // A merge needs a review comment for the current commit: it says "Verdict: OK" within its first 300 characters and has at least this
     // many characters (evidence, not a one-liner). A label alone is not a review.
     verdictSource: verdictSource as DirectConfig['verdictSource'],
     requiredApprovals,
     minReviewChars: positiveInt(env.MIN_REVIEW_CHARS, 300, 'MIN_REVIEW_CHARS', 20000),
     // An approval label without a verdict comment is checked again after this many seconds before it is taken off; 0 takes it off at once.
-    approvalGraceMs: env.APPROVAL_GRACE_SECONDS === '0' ? 0 : positiveInt(env.APPROVAL_GRACE_SECONDS, 90, 'APPROVAL_GRACE_SECONDS', 3600) * 1000,
+    approvalGraceMs:
+      env.APPROVAL_GRACE_SECONDS === '0'
+        ? 0
+        : positiveInt(env.APPROVAL_GRACE_SECONDS, 90, 'APPROVAL_GRACE_SECONDS', 3600) * 1000,
     // A run whose conversation ends in `error` (the model failed, OpenHands was restarted) is started once more after a minute, this many
     // times, before it counts as failed; 0 switches it off. A run that stays failed is reported on the issue or pull request.
     // Out of quota: hold a tier back at most this long at a time, and give a job up once its quota has been out this long.
@@ -609,17 +817,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // planner run comes first, and ai:close, which has no run of its own and only asks for that closing review.
     // Pull requests of dependency bots (Renovate): Forgejo logins and, optionally, head branch prefixes (comma separated). They get the same
     // review and merge policy as agent pull requests, without a worker. A red commit starts a fix round only with BOT_FIX_ROUNDS (per pull request).
-    botAuthors: new Set((env.BOT_AUTHORS || '').split(',').map((value) => value.trim().replace(/^@/, '').toLowerCase()).filter(Boolean)),
-    botBranchPrefixes: (env.BOT_BRANCH_PREFIXES || '').split(',').map((value) => value.trim()).filter(Boolean),
+    botAuthors: new Set(
+      (env.BOT_AUTHORS || '')
+        .split(',')
+        .map((value) => value.trim().replace(/^@/, '').toLowerCase())
+        .filter(Boolean),
+    ),
+    botBranchPrefixes: (env.BOT_BRANCH_PREFIXES || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
     // Only these repositories (comma separated owner/repository, each one of ALLOWED_REPOS) have bot pull requests; empty: all of them. A repository
     // whose bot pull requests the operator merges himself (and wants the forge's own mail for) is left out.
     botRepos: parseBotRepos(env.BOT_REPOS, allowedRepos),
-    botFixRounds: env.BOT_FIX_ROUNDS === undefined || env.BOT_FIX_ROUNDS === '' || env.BOT_FIX_ROUNDS === '0' ? 0 : positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number,
-    epicLabels: new Set((env.EPIC_LABEL || 'ai:plan,ai:close').split(',').map((value) => value.trim()).filter(Boolean)),
+    botFixRounds:
+      env.BOT_FIX_ROUNDS === undefined || env.BOT_FIX_ROUNDS === '' || env.BOT_FIX_ROUNDS === '0'
+        ? 0
+        : (positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number),
+    epicLabels: new Set(
+      (env.EPIC_LABEL || 'ai:plan,ai:close')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean),
+    ),
     pollMs: 15000,
     // The end-to-end suite: off unless E2E_REPO is set (see parseE2e).
     e2e,
-    jobsFile: env.JOBS_FILE || dataFile.replace(/[^/\\]*$/, 'jobs.json')
+    jobsFile: env.JOBS_FILE || dataFile.replace(/[^/\\]*$/, 'jobs.json'),
   };
 }
 
@@ -628,19 +852,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
 function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: boolean): E2eConfig {
   const repository = (env.E2E_REPO || '').trim().toLowerCase() || null;
   const onStart = switchOff(env.E2E_ON_START, 'E2E_ON_START');
-  const names = (env.E2E_SCENARIOS || '').split(',').map((value) => value.trim()).filter(Boolean);
+  const names = (env.E2E_SCENARIOS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   for (const name of names) {
-    if (!SCENARIO_NAMES.includes(name)) throw new Error('E2E_SCENARIOS: ' + name + ' is no scenario (known: ' + SCENARIO_NAMES.join(', ') + ')');
+    if (!SCENARIO_NAMES.includes(name))
+      throw new Error('E2E_SCENARIOS: ' + name + ' is no scenario (known: ' + SCENARIO_NAMES.join(', ') + ')');
   }
   // Minutes for one scenario (cleanup not included): a worker run takes long, so the default is generous.
   const timeoutMinutes = positiveInt(env.E2E_TIMEOUT_MINUTES, 90, 'E2E_TIMEOUT_MINUTES', 1440) as number;
   // Minutes a ticket of the suite may wait queued (other runs first) before its run is counted as never started: queueing is not a run.
   const queueMinutes = positiveInt(env.E2E_QUEUE_MINUTES, 60, 'E2E_QUEUE_MINUTES', 1440) as number;
-  if (onStart && !repository) throw new Error('E2E_ON_START=1 needs E2E_REPO, the test repository the suite runs against');
+  if (onStart && !repository)
+    throw new Error('E2E_ON_START=1 needs E2E_REPO, the test repository the suite runs against');
   if (repository) {
     if (!REPO.test(repository)) throw new Error('E2E_REPO must be owner/repository, got ' + repository);
     if (!allowed.has(repository)) throw new Error('E2E_REPO ' + repository + ' is not in ALLOWED_REPOS');
-    if (!forgeReady) throw new Error('E2E_REPO needs FORGE_URL and FORGE_TOKEN (or FORGEJO_URL and FORGEJO_TOKEN) to drive the test repository');
+    if (!forgeReady)
+      throw new Error(
+        'E2E_REPO needs FORGE_URL and FORGE_TOKEN (or FORGEJO_URL and FORGEJO_TOKEN) to drive the test repository',
+      );
   }
   return { repository, onStart, scenarios: names.length ? names : null, timeoutMinutes, queueMinutes };
 }
@@ -680,7 +912,10 @@ function ticketPreflightBlockOf(value: string | undefined): number[] {
   if (value.trim() === 'none') return [];
   const rules = value.split(',').map((entry) => entry.trim());
   if (!rules.every((entry) => /^[1-4]$/.test(entry))) {
-    throw new Error('TICKET_PREFLIGHT_BLOCK must be a comma list of rule numbers from 1 to 4 (or none), default 2,3; got ' + JSON.stringify(value));
+    throw new Error(
+      'TICKET_PREFLIGHT_BLOCK must be a comma list of rule numbers from 1 to 4 (or none), default 2,3; got ' +
+        JSON.stringify(value),
+    );
   }
   return [...new Set(rules.map(Number))].sort((a, b) => a - b);
 }
@@ -696,21 +931,24 @@ function failureEscalateOf(value: string | undefined): boolean {
 function revertRateAlertOf(value: string | undefined): number {
   if (value === undefined || value === '') return 0;
   const percent = Number(value);
-  if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw new Error('REVERT_RATE_ALERT must be a percentage from 0 (off) to 100');
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100)
+    throw new Error('REVERT_RATE_ALERT must be a percentage from 0 (off) to 100');
   return percent;
 }
 
 // NUDGE_AT_PERCENT: an integer from 0 (off) to 95, default 65.
 function nudgePercentOf(value: string | undefined): number {
   if (value === undefined || value === '') return 65;
-  if (!/^\d{1,2}$/.test(value) || Number(value) > 95) throw new Error('NUDGE_AT_PERCENT must be an integer from 0 (off) to 95');
+  if (!/^\d{1,2}$/.test(value) || Number(value) > 95)
+    throw new Error('NUDGE_AT_PERCENT must be an integer from 0 (off) to 95');
   return Number(value);
 }
 
 // NUDGE_TIMEOUT_SECONDS: an integer from 10 to 600, default 180; returned in milliseconds.
 function nudgeTimeoutOf(value: string | undefined): number {
   if (value === undefined || value === '') return 180000;
-  if (!/^\d{1,3}$/.test(value) || Number(value) < 10 || Number(value) > 600) throw new Error('NUDGE_TIMEOUT_SECONDS must be an integer from 10 to 600');
+  if (!/^\d{1,3}$/.test(value) || Number(value) < 10 || Number(value) > 600)
+    throw new Error('NUDGE_TIMEOUT_SECONDS must be an integer from 10 to 600');
   return Number(value) * 1000;
 }
 
@@ -725,7 +963,8 @@ function nudgeMessageOf(value: string | undefined): string | null {
 // COMMENT_RESTARTS: 0 to 100, default 2; 0 switches the comment restarts off.
 function commentRestartsOf(value: string | undefined): number {
   if (value === undefined || value === '') return 2;
-  if (!/^\d{1,3}$/.test(value) || Number(value) > 100) throw new Error('COMMENT_RESTARTS must be an integer between 0 and 100');
+  if (!/^\d{1,3}$/.test(value) || Number(value) > 100)
+    throw new Error('COMMENT_RESTARTS must be an integer between 0 and 100');
   return Number(value);
 }
 

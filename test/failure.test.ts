@@ -16,14 +16,19 @@ test('failed upstream deliveries are retryable', async () => {
     OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
     OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/endpoint',
     ALLOWED_REPOS: 'owner/repo',
-    DATA_FILE: join(dir, 'deliveries.json')
+    DATA_FILE: join(dir, 'deliveries.json'),
   });
   const store = new DeliveryStore(config.dataFile);
   let calls = 0;
-  const server = createApp(config, store, async () => {
-    calls++;
-    return { ok: calls > 1, status: calls > 1 ? 202 : 503 };
-  }, { error() {} });
+  const server = createApp(
+    config,
+    store,
+    async () => {
+      calls++;
+      return { ok: calls > 1, status: calls > 1 ? 202 : 503 };
+    },
+    { error() {} },
+  );
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
@@ -31,13 +36,13 @@ test('failed upstream deliveries are retryable', async () => {
       action: 'labeled',
       label: { name: 'ai:ready' },
       issue: { number: 1, labels: [{ name: 'ai:ready' }] },
-      repository: { full_name: 'owner/repo' }
+      repository: { full_name: 'owner/repo' },
     });
     const headers = {
       'content-type': 'application/json',
       'x-forgejo-event': 'issues',
       'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
-      'x-gitea-delivery': 'retry-test'
+      'x-gitea-delivery': 'retry-test',
     };
     assert.equal((await fetch(url, { method: 'POST', headers, body: raw })).status, 502);
     assert.equal((await fetch(url, { method: 'POST', headers, body: raw })).status, 202);

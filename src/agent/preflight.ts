@@ -36,7 +36,10 @@ export interface Violation {
 }
 
 /** The findings that reject a ticket under the rules of TICKET_PREFLIGHT_BLOCK, and the rest, which are advisory. */
-export function splitViolations(violations: Violation[], block: readonly number[]): { blocking: Violation[]; advisory: Violation[] } {
+export function splitViolations(
+  violations: Violation[],
+  block: readonly number[],
+): { blocking: Violation[]; advisory: Violation[] } {
   const blocking = violations.filter((violation) => violation.blockable && block.includes(violation.rule));
   return { blocking, advisory: violations.filter((violation) => !blocking.includes(violation)) };
 }
@@ -55,12 +58,82 @@ const PATH = /^(?:\.\/)?[\w@+.-]+(?:\/[\w@+.-]+)*\.[A-Za-z][A-Za-z0-9]*$/;
 const PLACEHOLDER = /^(?:\.\.\.|…|<[^>]*>|todo|tbd|command|your command here)$/i;
 // A name in Steps counts as a file only when its extension is a file type of a repository. `import.meta.url`, `process.env.X` or `Array.isArray`
 // end in no such extension, so they are code, not paths.
-const FILE_EXTENSIONS = new Set(['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'md', 'mdx', 'txt', 'py',
-  'go', 'rs', 'rb', 'java', 'kt', 'kts', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php', 'sh', 'bash', 'ps1', 'sql', 'html', 'htm', 'css', 'scss',
-  'less', 'xml', 'proto', 'graphql', 'gql', 'lock', 'ini', 'cfg', 'conf', 'tf', 'hcl', 'vue', 'svelte', 'lua', 'ex', 'exs', 'hs', 'scala', 'dart',
-  'zig', 'nix', 'gradle', 'properties', 'csv', 'tsv', 'svg', 'png', 'jpg', 'gif', 'pem', 'mk', 'cmake']);
+const FILE_EXTENSIONS = new Set([
+  'ts',
+  'tsx',
+  'mts',
+  'cts',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'json',
+  'jsonc',
+  'yaml',
+  'yml',
+  'toml',
+  'md',
+  'mdx',
+  'txt',
+  'py',
+  'go',
+  'rs',
+  'rb',
+  'java',
+  'kt',
+  'kts',
+  'swift',
+  'c',
+  'h',
+  'cc',
+  'cpp',
+  'hpp',
+  'cs',
+  'php',
+  'sh',
+  'bash',
+  'ps1',
+  'sql',
+  'html',
+  'htm',
+  'css',
+  'scss',
+  'less',
+  'xml',
+  'proto',
+  'graphql',
+  'gql',
+  'lock',
+  'ini',
+  'cfg',
+  'conf',
+  'tf',
+  'hcl',
+  'vue',
+  'svelte',
+  'lua',
+  'ex',
+  'exs',
+  'hs',
+  'scala',
+  'dart',
+  'zig',
+  'nix',
+  'gradle',
+  'properties',
+  'csv',
+  'tsv',
+  'svg',
+  'png',
+  'jpg',
+  'gif',
+  'pem',
+  'mk',
+  'cmake',
+]);
 // Words that say a file is created: "Create `x`", "add the file", "a new module", "emit", "write", "generate".
-const CREATES = /\b(create|creates|created|creating|add|adds|added|adding|new|emit|emits|emitted|emitting|write|writes|written|writing|generate|generates|generated|generating|introduce|introduces|introduced|scaffold|scaffolds)\b/i;
+const CREATES =
+  /\b(create|creates|created|creating|add|adds|added|adding|new|emit|emits|emitted|emitting|write|writes|written|writing|generate|generates|generated|generating|introduce|introduces|introduced|scaffold|scaffolds)\b/i;
 // The first segment of a URL-like path (forge.example/owner/repo): a host, not a folder.
 const HOST = /\.(com|org|net|io|dev|codes|local|example|app|de|eu)$/i;
 // The most violations a rejection comment names; the rest is counted ("and N more").
@@ -69,7 +142,11 @@ const LIST_LIMIT = 6;
 const PULL_PAGE = 50;
 const PULL_PAGES = 5;
 
-interface Heading { index: number; level: number; title: string }
+interface Heading {
+  index: number;
+  level: number;
+  title: string;
+}
 
 // The headings of the body, skipping those inside a fenced code block (a "# comment" in a shell block is not a heading).
 function headingsOf(lines: string[]): Heading[] {
@@ -81,9 +158,13 @@ function headingsOf(lines: string[]): Heading[] {
       if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) fence = null;
       return;
     }
-    if (open) { fence = open[1]; return; }
+    if (open) {
+      fence = open[1];
+      return;
+    }
     const heading = HEADING.exec(line);
-    if (heading) found.push({ index, level: heading[1].length, title: heading[2].replace(/:$/, '').trim().toLowerCase() });
+    if (heading)
+      found.push({ index, level: heading[1].length, title: heading[2].replace(/:$/, '').trim().toLowerCase() });
   });
   return found;
 }
@@ -157,7 +238,10 @@ function stepPath(token: string, fenced: boolean): string | null {
 // The files a Steps section names: its code spans and bare words, and in a fenced block only the tokens with a slash.
 function stepPaths(lines: string[]): Set<string> {
   const found = new Set<string>();
-  const add = (token: string, fenced: boolean) => { const path = stepPath(token, fenced); if (path) found.add(path); };
+  const add = (token: string, fenced: boolean) => {
+    const path = stepPath(token, fenced);
+    if (path) found.add(path);
+  };
   let fence: string | null = null;
   for (const line of lines) {
     const open = FENCE.exec(line);
@@ -166,7 +250,10 @@ function stepPaths(lines: string[]): Set<string> {
       else for (const token of line.split(/[\s,;()<>"'|`]+/)) add(token, true);
       continue;
     }
-    if (open) { fence = open[1]; continue; }
+    if (open) {
+      fence = open[1];
+      continue;
+    }
     for (const span of line.matchAll(/`([^`\n]+)`/g)) add(span[1], false);
     for (const word of line.replace(/`[^`\n]*`/g, ' ').split(/[\s,;()<>"'|]+/)) add(word, false);
   }
@@ -190,9 +277,18 @@ function hasOpenQuote(text: string): boolean {
   let quote: string | null = null;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
-    if (quote === "'") { if (char === "'") quote = null; continue; }
-    if (char === '\\') { i++; continue; }
-    if (quote === '"') { if (char === '"') quote = null; continue; }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (char === '\\') {
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') quote = null;
+      continue;
+    }
     if (char === "'" || char === '"') quote = char;
   }
   return quote !== null;
@@ -200,7 +296,11 @@ function hasOpenQuote(text: string): boolean {
 
 // Why a fenced block is not a command that can run (rule 3), or null. Comment lines of a shell block are not part of the command.
 function commandProblem(block: string): string | null {
-  const command = block.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n').trim();
+  const command = block
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n')
+    .trim();
   if (!command) return 'has only comments, no command';
   if (PLACEHOLDER.test(command)) return 'is a placeholder, not a command';
   if (hasOpenQuote(command)) return 'has a quote that is never closed, so it cannot run';
@@ -221,25 +321,48 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
     // breaks the rule unless it is a file of the default branch (the exists function says so).
     const listed = [...files.keys()];
     const names = new Set(listed.map(baseName));
-    const unlisted = [...stepPaths(steps.lines)].filter((path) => !files.has(path)
-      && !(path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)));
+    const unlisted = [...stepPaths(steps.lines)].filter(
+      (path) =>
+        !files.has(path) && !(path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)),
+    );
     for (const path of unlisted) {
       if (exists && (await exists(path)) === true) continue;
       violations.push({
-        rule: 1, blockable: true,
+        rule: 1,
+        blockable: true,
         text: '`' + path + '` is named in Steps but not listed in Files',
-        note: 'the Steps name `' + path + '`, which the Files list does not contain'
+        note: 'the Steps name `' + path + '`, which the Files list does not contain',
       });
     }
   }
 
-  if (!acceptance.found) violations.push({ rule: 2, blockable: true, text: 'the ticket has no Acceptance section with a fenced command block', note: 'the ticket has no Acceptance section with a fenced command block' });
+  if (!acceptance.found)
+    violations.push({
+      rule: 2,
+      blockable: true,
+      text: 'the ticket has no Acceptance section with a fenced command block',
+      note: 'the ticket has no Acceptance section with a fenced command block',
+    });
   else {
     const blocks = fencedBlocks(acceptance.lines).filter((block) => block.trim());
-    if (!blocks.length) violations.push({ rule: 2, blockable: true, text: 'the Acceptance section has no fenced command block', note: 'the Acceptance section has no fenced command block' });
+    if (!blocks.length)
+      violations.push({
+        rule: 2,
+        blockable: true,
+        text: 'the Acceptance section has no fenced command block',
+        note: 'the Acceptance section has no fenced command block',
+      });
     for (const block of blocks) {
       const problem = commandProblem(block);
-      if (problem) { violations.push({ rule: 3, blockable: true, text: 'the acceptance command ' + problem, note: 'the acceptance command ' + problem }); break; }
+      if (problem) {
+        violations.push({
+          rule: 3,
+          blockable: true,
+          text: 'the acceptance command ' + problem,
+          note: 'the acceptance command ' + problem,
+        });
+        break;
+      }
     }
   }
 
@@ -262,9 +385,13 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
     if (advisory || !unknown) {
       for (const path of missing) {
         violations.push({
-          rule: 4, blockable: !advisory,
-          text: '`' + path + '` is listed in Files but does not exist on the default branch (mark it new if the ticket creates it)',
-          note: '`' + path + '` is listed in Files but does not exist on the default branch and is not marked new'
+          rule: 4,
+          blockable: !advisory,
+          text:
+            '`' +
+            path +
+            '` is listed in Files but does not exist on the default branch (mark it new if the ticket creates it)',
+          note: '`' + path + '` is listed in Files but does not exist on the default branch and is not marked new',
         });
       }
     }
@@ -274,7 +401,10 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
 
 // The revision of a ticket: the hash of its title and body. The same revision is commented once; an edit makes a new one.
 export function ticketRevision(title: string, body: string): string {
-  return createHash('sha256').update(title + '\n' + body).digest('hex').slice(0, 16);
+  return createHash('sha256')
+    .update(title + '\n' + body)
+    .digest('hex')
+    .slice(0, 16);
 }
 
 export interface PreflightDeps {
@@ -311,13 +441,22 @@ export class TicketPreflight {
   // rejected (the rejection sends it to the planner, whose route closes an open pull request).
   async skipReason(repository: string, number: number): Promise<string | null> {
     const ticket = repository.toLowerCase() + '#' + number + ':';
-    const worked = this.jobs.list().some((job) => job.key.startsWith(ticket) && this.config.routes.get(job.label)?.kind === 'issue'
-      && (job.status === 'done' || job.status === 'failed' || job.finished !== undefined));
+    const worked = this.jobs
+      .list()
+      .some(
+        (job) =>
+          job.key.startsWith(ticket) &&
+          this.config.routes.get(job.label)?.kind === 'issue' &&
+          (job.status === 'done' || job.status === 'failed' || job.finished !== undefined),
+      );
     if (worked) return 'the ticket was worked on before';
     try {
       if (await this.hasOpenPull(repository, number)) return 'its pull request is open';
     } catch (error) {
-      this.logger.error(repository + '#' + number + ': could not read the open pull requests, the pre-flight is skipped:', (error as Error).message);
+      this.logger.error(
+        repository + '#' + number + ': could not read the open pull requests, the pre-flight is skipped:',
+        (error as Error).message,
+      );
       return 'the open pull requests are unknown';
     }
     return null;
@@ -341,31 +480,42 @@ export class TicketPreflight {
     const number = event.issue.number;
     const read = this.forge.fileExists?.bind(this.forge);
     const ref = event.repository.default_branch || undefined;
-    const exists: Exists | undefined = read && (async (path) => {
-      try { return await read(repository, path, ref); } catch (error) {
-        this.logger.error(repository + '#' + number + ': could not read ' + path + ' for the pre-flight, not checked:', (error as Error).message);
-        return null;
-      }
-    });
+    const exists: Exists | undefined =
+      read &&
+      (async (path) => {
+        try {
+          return await read(repository, path, ref);
+        } catch (error) {
+          this.logger.error(
+            repository + '#' + number + ': could not read ' + path + ' for the pre-flight, not checked:',
+            (error as Error).message,
+          );
+          return null;
+        }
+      });
     return ticketViolations(event.issue.body, exists);
   }
 
   // The notes of the findings that do not reject the ticket, for the worker's prompt (startJob). Empty when the pre-flight is off.
   async notesOf(event: ForgeEvent): Promise<string[]> {
     if (!this.config.ticketPreflight) return [];
-    return splitViolations(await this.violationsOf(event), this.config.ticketPreflightBlock).advisory.map((violation) => violation.note);
+    return splitViolations(await this.violationsOf(event), this.config.ticketPreflightBlock).advisory.map(
+      (violation) => violation.note,
+    );
   }
 
   // Keeps the advisory notes of a ticket for the status page (at most 100 tickets, the oldest go first); a ticket without them is removed.
   noteAdvisories(name: string, advisory: Violation[]): void {
     this.advisories.delete(name);
-    if (advisory.length) this.advisories.set(name, { notes: advisory.map((violation) => violation.note), at: this.now() });
+    if (advisory.length)
+      this.advisories.set(name, { notes: advisory.map((violation) => violation.note), at: this.now() });
     while (this.advisories.size > 100) this.advisories.delete(this.advisories.keys().next().value as string);
   }
 
   // Counts the advisory findings of a ticket, once per rule. They are counted when the ticket is checked, not when its run starts.
   countAdvised(advisory: Violation[]): void {
-    for (const rule of new Set(advisory.map((violation) => violation.rule))) metrics.inc('forgehands_preflight_total', { result: 'advised', rule: String(rule) });
+    for (const rule of new Set(advisory.map((violation) => violation.rule)))
+      metrics.inc('forgehands_preflight_total', { result: 'advised', rule: String(rule) });
   }
 
   // True when the run this event asks for must not start because the ticket breaks a blocking rule (TICKET_PREFLIGHT_BLOCK). A passing ticket,
@@ -393,27 +543,55 @@ export class TicketPreflight {
     const why = await this.skipReason(repository, number);
     if (why) {
       metrics.inc('forgehands_preflight_total', { result: 'skipped', rule: 'none' });
-      this.logger.error(repository + '#' + number + ': the pre-flight is skipped (' + why + '), the ticket is not checked');
+      this.logger.error(
+        repository + '#' + number + ': the pre-flight is skipped (' + why + '), the ticket is not checked',
+      );
       return false;
     }
-    for (const rule of new Set(violations.map((violation) => violation.rule))) metrics.inc('forgehands_preflight_total', { result: 'rejected', rule: String(rule) });
+    for (const rule of new Set(violations.map((violation) => violation.rule)))
+      metrics.inc('forgehands_preflight_total', { result: 'rejected', rule: String(rule) });
     this.countAdvised(advisory);
 
     const dry = isDry(this.config, repository);
-    const key = 'preflight:' + repository.toLowerCase() + '#' + number + ':' + ticketRevision(event.issue.title, event.issue.body);
+    const key =
+      'preflight:' +
+      repository.toLowerCase() +
+      '#' +
+      number +
+      ':' +
+      ticketRevision(event.issue.title, event.issue.body);
     const fresh = !this.jobs.noted(key);
     const now = this.now();
     const split = this.config.splitLabel;
-    this.logger.error(repository + '#' + number + ': the ticket breaks the pre-flight (' + violations.map((v) => 'rule ' + v.rule).join(', ') + '), no worker starts');
+    this.logger.error(
+      repository +
+        '#' +
+        number +
+        ': the ticket breaks the pre-flight (' +
+        violations.map((v) => 'rule ' + v.rule).join(', ') +
+        '), no worker starts',
+    );
 
     if (fresh) {
       const shown = violations.slice(0, LIST_LIMIT).map((v) => '- rule ' + v.rule + ': ' + v.text);
       if (violations.length > LIST_LIMIT) shown.push('- and ' + (violations.length - LIST_LIMIT) + ' more');
       const rules = shown.join('\n');
-      const next = split ? 'It goes back to the planner (' + split + ') to be written again.' : 'A human has to fix the ticket and set its label again.';
+      const next = split
+        ? 'It goes back to the planner (' + split + ') to be written again.'
+        : 'A human has to fix the ticket and set its label again.';
       try {
-        await this.forge.addComment(repository, number, (split ? '' : mentionOf(this.config)) + PREFLIGHT_REJECTION + ', so no worker starts on it:\n'
-          + rules + '\n' + next + ' This comment is written once per revision of the ticket.', 'issue');
+        await this.forge.addComment(
+          repository,
+          number,
+          (split ? '' : mentionOf(this.config)) +
+            PREFLIGHT_REJECTION +
+            ', so no worker starts on it:\n' +
+            rules +
+            '\n' +
+            next +
+            ' This comment is written once per revision of the ticket.',
+          'issue',
+        );
         if (!dry) this.jobs.note(key, now);
       } catch (error) {
         this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
@@ -429,11 +607,15 @@ export class TicketPreflight {
         : await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
       await this.forge.addLabels(repository, number, [target], 'issue');
     } catch (error) {
-      this.logger.error(repository + '#' + number + ': could not route the ticket after the pre-flight:', (error as Error).message);
+      this.logger.error(
+        repository + '#' + number + ': could not route the ticket after the pre-flight:',
+        (error as Error).message,
+      );
     }
 
     if (fresh && !split) this.tell('blocked', event, { why: 'ticket_preflight' });
-    if (fresh && !dry) await this.jobs.persist(now).catch((error) => this.logger.error('persist failed:', error.message));
+    if (fresh && !dry)
+      await this.jobs.persist(now).catch((error) => this.logger.error('persist failed:', error.message));
     return true;
   }
 }

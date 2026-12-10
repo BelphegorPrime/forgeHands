@@ -86,4 +86,3 @@ export function parseReleaseDeployment(
   }
   return { repository, file, pinPattern };
 }
-

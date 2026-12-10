@@ -8,7 +8,10 @@ import { IDLE_LOG_EVERY_MS, STALL_REPEAT_MS, idleLine } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What IdleReporter reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type IdleReporterHost = Pick<Dispatcher, 'config' | 'holdOf' | 'jobs' | 'lastStart' | 'logger' | 'notifier' | 'waitKeeper'>;
+export type IdleReporterHost = Pick<
+  Dispatcher,
+  'config' | 'holdOf' | 'jobs' | 'lastStart' | 'logger' | 'notifier' | 'waitKeeper'
+>;
 
 export class IdleReporter {
   host: IdleReporterHost;
@@ -26,7 +29,19 @@ export class IdleReporter {
   // job is held by holdOf. A queued job with a retry timer (next_try: a failed start, an error that is run again) waits for its time, not for a limit,
   // and is not counted.
   idleCounts(now: number): { reasons: IdleCounts; tiers: string[]; cycles: string[] } {
-    const reasons: IdleCounts = { dependencies: 0, files: 0, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 };
+    const reasons: IdleCounts = {
+      dependencies: 0,
+      files: 0,
+      quota: 0,
+      disk: 0,
+      hourly: 0,
+      concurrency: 0,
+      clone_breaker: 0,
+      control: 0,
+      could_start: 0,
+      cycle: 0,
+      stuck: 0,
+    };
     const tiers = new Set<string>();
     // Explicit dependencies only: a cycle of them is not broken by ForgeHands (the planner or a human made it), so its jobs wait for ever.
     const cycles = findCycles(waitGraph(this.host.jobs.list(), false));
@@ -43,7 +58,10 @@ export class IdleReporter {
       }
       if (job.status !== 'queued' || (job.next_try && job.next_try > now)) continue;
       const hold = this.host.holdOf(job, now);
-      if (!hold) { reasons.could_start += 1; continue; }
+      if (!hold) {
+        reasons.could_start += 1;
+        continue;
+      }
       reasons[hold.reason] += 1;
       if (hold.tier) tiers.add(hold.tier);
     }
@@ -63,7 +81,10 @@ export class IdleReporter {
     }
     if (started) this.idleLogged = null;
     if (started || !total) this.idle = null;
-    if (!total) { this.stallAlertAt = null; this.idleLogged = null; }
+    if (!total) {
+      this.stallAlertAt = null;
+      this.idleLogged = null;
+    }
     if (started || !total) return;
     this.idle = { since: this.idle?.since ?? now, reasons, tiers, cycles };
     const key = JSON.stringify([reasons, tiers]);
@@ -78,19 +99,24 @@ export class IdleReporter {
 
   // STALL_ALERT_MINUTES: work waits on a hold that is not a dependency (quota, disk, a limit, or a job that could start and did not), no run is running,
   // and nothing has started for that long: one notification (kind stalled), and not again for six hours unless nothing waits any more. The waits on
-  // dependencies and on files do not count: a chain of tickets is normal.
+  // dependencies and on files do not count: a chain of tickets is normal. A control hold (pause or drain) is intentional and does not count as a stall.
   checkStall(now: number): void {
     const minutes = this.host.config.stallAlertMinutes;
     if (!minutes || !this.idle) return;
     const { reasons, tiers, cycles } = this.idle;
     // A dependency cycle is not a normal chain: its jobs count as a hold too (the notification names the tickets).
-    if (!(reasons.quota + reasons.disk + reasons.hourly + reasons.concurrency + reasons.could_start + reasons.cycle)) return;
+    if (!(reasons.quota + reasons.disk + reasons.hourly + reasons.concurrency + reasons.could_start + reasons.cycle))
+      return;
     if (this.host.jobs.list('running').length || now - this.host.lastStart < minutes * 60000) return;
     if (this.stallAlertAt !== null && now - this.stallAlertAt < STALL_REPEAT_MS) return;
     if (!this.host.notifier.wants('stalled')) return;
     this.stallAlertAt = now;
     const quiet = Math.round((now - this.host.lastStart) / 60000);
-    this.host.logger.error('stall alert: nothing has started for ' + quiet + ' min and no run is running. ' + idleLine(reasons, tiers));
-    this.host.notifier.notify(stallMessage(this.host.config.notify.language, { minutes: quiet, reasons, tiers, cycles }));
+    this.host.logger.error(
+      'stall alert: nothing has started for ' + quiet + ' min and no run is running. ' + idleLine(reasons, tiers),
+    );
+    this.host.notifier.notify(
+      stallMessage(this.host.config.notify.language, { minutes: quiet, reasons, tiers, cycles }),
+    );
   }
 }

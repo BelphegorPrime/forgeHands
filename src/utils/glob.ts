@@ -6,7 +6,10 @@ export function globToRegExp(glob: string): RegExp {
     if (char === '*') {
       if (glob[i + 1] === '*') {
         i++;
-        if (glob[i + 1] === '/') { i++; source += '(?:.*/)?'; } else source += '.*';
+        if (glob[i + 1] === '/') {
+          i++;
+          source += '(?:.*/)?';
+        } else source += '.*';
       } else source += '[^/]*';
     } else if (char === '?') source += '[^/]';
     else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&');

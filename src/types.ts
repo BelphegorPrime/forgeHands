@@ -3,6 +3,7 @@ export type Json = any;
 
 import type { ForgeKind } from './types/forge.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
+import type { RiskPolicy } from './agent/risk-rules.ts';
 
 export type Fetch = typeof fetch;
 
@@ -14,12 +15,36 @@ export interface Logger {
 /** VERDICT_SOURCE: where the verdict of a review comes from. */
 export type VerdictSource = 'comment' | 'review' | 'both';
 
-export type ControlScope = { repository?: never; route?: never } | { repository: string; route?: never } | { route: string; repository?: never };
+export type ControlScope =
+  | { repository?: never; route?: never }
+  | { repository: string; route?: never }
+  | { route: string; repository?: never };
 export type ControlAction = 'drain' | 'pause' | 'resume';
-export interface ControlRecord { scope: string; action: ControlAction; since: string; actor: string; reason: string }
+export interface ControlRecord {
+  scope: string;
+  action: ControlAction;
+  since: string;
+  actor: string;
+  reason: string;
+}
 export type ControlState = 'running' | 'draining' | 'drained' | 'paused';
-export interface ControlEntry { scope: string; state: ControlState; active_runs: number; since: string | null; actor: string | null; reason: string | null }
-export type RouteKind = 'issue' | 'pull_request' | 'ci_failure' | 'ci_success' | 'epic_done' | 'conflict' | 'sensitive_review' | 'main_red';
+export interface ControlEntry {
+  scope: string;
+  state: ControlState;
+  active_runs: number;
+  since: string | null;
+  actor: string | null;
+  reason: string | null;
+}
+export type RouteKind =
+  | 'issue'
+  | 'pull_request'
+  | 'ci_failure'
+  | 'ci_success'
+  | 'epic_done'
+  | 'conflict'
+  | 'sensitive_review'
+  | 'main_red';
 
 export interface Route {
   profile: string;
@@ -42,19 +67,54 @@ export interface MergeRule {
   /** Deny paths that may merge with an independent security review instead of a human (`two_keys`); empty by default. */
   twoKeys: RegExp[];
   twoKeyPatterns: string[];
+  /** Optional `risk` policy of this entry (see agent/risk-config.ts); absent on legacy entries. */
+  risk?: RiskPolicy;
 }
 
 export type NotifyLanguage = 'en' | 'de';
+
+/** Actual scheduled provider infrastructure retry window (epoch milliseconds). */
+export interface ProviderWait {
+  from: number;
+  until: number;
+}
 export const NOTIFY_KINDS = ['handover', 'blocked', 'conflict', 'failed', 'reminder', 'stalled', 'checks'] as const;
 
 /** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
-export interface IdleCounts { dependencies: number; files: number; quota: number; disk: number; hourly: number; concurrency: number; clone_breaker: number; could_start: number; /** waiting jobs of a dependency cycle (no way out by itself) */ cycle: number; /** waiting jobs that wait, directly or transitively, behind a blocked pull request (see stuck.ts) */ stuck: number }
+export interface IdleCounts {
+  dependencies: number;
+  files: number;
+  quota: number;
+  disk: number;
+  hourly: number;
+  concurrency: number;
+  clone_breaker: number /** queued jobs held by a durable control hold (pause or drain) */;
+  control: number;
+  could_start: number /** waiting jobs of a dependency cycle (no way out by itself) */;
+  cycle: number /** waiting jobs that wait, directly or transitively, behind a blocked pull request (see stuck.ts) */;
+  stuck: number;
+}
 /** The last pass in which something waited and nothing could start: since when, the counts, and the tiers whose quota holds the queued jobs. */
-export interface IdleState { since: number; reasons: IdleCounts; tiers: string[]; /** the dependency cycles of the ledger, as text (see cycleText) */ cycles: string[] }
+export interface IdleState {
+  since: number;
+  reasons: IdleCounts;
+  tiers: string[] /** the dependency cycles of the ledger, as text (see cycleText) */;
+  cycles: string[];
+}
 
 /** Notifications (SMTP_*, NOTIFY_*, HUMAN_MENTION): how the human hears of what needs him without the forge's mail. */
 export interface NotifyConfig {
-  smtp: { host: string; port: number; security: 'starttls' | 'tls' | 'none'; user: string | null; password: string | null; from: string; to: string[]; tlsVerify: boolean; ca: string | null } | null;
+  smtp: {
+    host: string;
+    port: number;
+    security: 'starttls' | 'tls' | 'none';
+    user: string | null;
+    password: string | null;
+    from: string;
+    to: string[];
+    tlsVerify: boolean;
+    ca: string | null;
+  } | null;
   webhook: { url: string; auth: string | null } | null;
   /** Kinds that are sent at once (NOTIFY_IMMEDIATE); empty: none. */
   immediate: string[];
@@ -263,7 +323,12 @@ export type Config = WebhookConfig | DirectConfig;
 export type CloneBreakerState = 'closed' | 'open' | 'half_open';
 
 /** The normalized class of a confirmed clone failure. Raw clone output never gets here: only this class, the repository, the time and the conversation. */
-export const CLONE_FAILURE_CLASSES = ['clone_failed', 'repository_not_found', 'host_misconfigured', 'auth_failed'] as const;
+export const CLONE_FAILURE_CLASSES = [
+  'clone_failed',
+  'repository_not_found',
+  'host_misconfigured',
+  'auth_failed',
+] as const;
 export type CloneFailureClass = (typeof CLONE_FAILURE_CLASSES)[number];
 
 /** One confirmed clone failure, kept only while it can count toward the threshold (ten minutes). */
@@ -422,19 +487,42 @@ export const isBranchPush = (event: NormalizedEvent): event is BranchPushEvent =
 export const isBodyEdit = (event: NormalizedEvent): event is BodyEditEvent => event.type === 'pull_request.body_edited';
 
 /** Tokens of an LLM conversation, summed over its usage ids (default, condenser) and every LLM call (OpenHands' token_usages). */
-export interface TokenTotals { prompt?: number; completion?: number; cache_read?: number; cache_write?: number; reasoning?: number }
+export interface TokenTotals {
+  prompt?: number;
+  completion?: number;
+  cache_read?: number;
+  cache_write?: number;
+  reasoning?: number;
+}
 
 export const REVIEW_VERDICTS = ['approved', 'changes_requested', 'blocked', 'no_verdict'] as const;
 export const ATTEMPT_ID_MAX = 128;
 export interface AttemptRecord {
-  schemaVersion: 1; jobKey: string; conversationId: string; repository: string;
-  issue: number | null; pullRequest: number | null;
-  route: string; profile: string; tier: string; workflowKind: string; workflowStage: string;
-  round: number; retry: number; queuedAt: number | null; startedAt: number; finishedAt: number | null;
-  terminalReason: string | null; infrastructureKind: string | null;
-  requestedModel: string | null; actualModel: string | null; actualProvider: string | null;
-  tokens: TokenTotals | null; costAmount: number | null; costCurrency: string | null;
-  reviewVerdict: typeof REVIEW_VERDICTS[number] | null;
+  schemaVersion: 1;
+  jobKey: string;
+  conversationId: string;
+  repository: string;
+  issue: number | null;
+  pullRequest: number | null;
+  route: string;
+  profile: string;
+  tier: string;
+  workflowKind: string;
+  workflowStage: string;
+  round: number;
+  retry: number;
+  queuedAt: number | null;
+  startedAt: number;
+  finishedAt: number | null;
+  terminalReason: string | null;
+  infrastructureKind: string | null;
+  requestedModel: string | null;
+  actualModel: string | null;
+  actualProvider: string | null;
+  tokens: TokenTotals | null;
+  costAmount: number | null;
+  costCurrency: string | null;
+  reviewVerdict: (typeof REVIEW_VERDICTS)[number] | null;
 }
 
 // `dry`: a dry run judged and scheduled this job but started nothing. Not active, it never holds a slot or blocks an issue.
@@ -458,7 +546,13 @@ export interface MergeRecord {
 }
 
 /** Infrastructure CI retries, kept 30 days: one record per repository and commit. */
-export interface InfraRetryRecord { repository: string; sha: string; retries: number; handed: boolean; at: number }
+export interface InfraRetryRecord {
+  repository: string;
+  sha: string;
+  retries: number;
+  handed: boolean;
+  at: number;
+}
 
 /** A rerun of the failed run of a red default branch that was green before the merge (RERUN_TIMEOUT_MINUTES), kept 30 days. Once per commit. */
 export interface RerunRecord {
@@ -593,6 +687,8 @@ export interface Job {
   /** A planner run's dependencies when it started (sorted issue numbers). An answer to the plan counts the sub-issues created since (Dispatcher.planAnswer);
    * a job without it comes from before the snapshot existed. */
   deps_before?: number[];
+  /** Open dependencies of the planned ticket when its planner run started; they are copied to sub-issues. */
+  parent_deps?: number[];
   finished?: number;
   result?: string;
   error?: string;
@@ -625,6 +721,8 @@ export interface Job {
   escalated_after?: string;
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */
   fell_back?: string;
+  /** Sticky marker: a run was successfully started on the fallback route because the base tier was on an active provider hold (not a quota-only hold). Separate from `fell_back` and from the `provider_fallbacks` cap counter; once set it is never cleared by a later start. */
+  provider_fell_back?: boolean;
   archived?: boolean;
   /** DELETE_AFTER_DAYS: the conversation was deleted in OpenHands; the job and its numbers stay in the ledger. */
   conversation_deleted?: boolean;
@@ -641,6 +739,8 @@ export interface Job {
   infra_kind?: string;
   /** Infrastructure failures by kind, for /status. */
   infra_failures?: Record<string, number>;
+  /** Actual scheduled provider infrastructure retry window; replaced by each newly scheduled provider retry. */
+  provider_retry_wait?: ProviderWait;
   delivery_retry?: number;
   /** Legacy, read only: clone hand-backs counted before they used infra_retry. retryInfra adds it to infra_retry and deletes it. */
   clone_retries?: number;
@@ -685,7 +785,17 @@ export const REVIEW_ESCALATION_TEXT_LIMIT = 5000;
 export interface ReviewRoundRecord {
   at: number;
   seen: string[];
-  previous?: { id: string; head: string; source: 'comment' | 'review'; fingerprint: string; keys: string[] };
+  previous?: {
+    id: string;
+    head: string;
+    source: 'comment' | 'review';
+    fingerprint: string;
+    keys: string[];
+    /** Standalone parsed marker lines in verdict order (`[]` = explicitly none, missing = legacy data). */
+    blockingFindings?: string[];
+    /** First accepted rejection head in the current sequence. */
+    firstHead?: string;
+  };
   escalation?: { id?: string; text: string; posted: boolean };
 }
 
@@ -707,11 +817,19 @@ export interface FiledFinding {
   filed_at: number;
 }
 
-export interface ReleaseFieldContext { source: 'RELEASE_REPOS'; repository: string; field: string }
+export interface ReleaseFieldContext {
+  source: 'RELEASE_REPOS';
+  repository: string;
+  field: string;
+}
 export type ReleaseArtifact =
   | { kind: 'container'; image: string; tagForms?: string[] }
   | { kind: 'npm'; package: string; registry: string };
-export interface ReleaseDeployment { repository: string; file: string; pinPattern: string }
+export interface ReleaseDeployment {
+  repository: string;
+  file: string;
+  pinPattern: string;
+}
 /** One RELEASE_REPOS entry: the defaults are applied unless the JSON sets the field; the optional nested settings stay absent. */
 export interface ReleaseRepoSettings {
   tagPattern: string;

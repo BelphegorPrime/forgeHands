@@ -2,9 +2,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { INFRA_RETRY_LIMIT } from '../src/agent/infra-failure.ts';
-import { API, buildVerdict, buildSensitive, commentsOf, ctx, prWith, reviewJob, sensitiveRoutes } from './helpers/direct.ts';
+import {
+  API,
+  buildVerdict,
+  buildSensitive,
+  commentsOf,
+  ctx,
+  prWith,
+  reviewJob,
+  sensitiveRoutes,
+} from './helpers/direct.ts';
 
-const cloneJob = (job) => ({ ...job, status: 'queued', infra_kind: 'clone', verdict_retry: undefined, started: undefined, conversation_id: undefined });
+const cloneJob = (job) => ({
+  ...job,
+  status: 'queued',
+  infra_kind: 'clone',
+  verdict_retry: undefined,
+  started: undefined,
+  conversation_id: undefined,
+});
 
 test('queued clone retry does not spend the verdict retry or escalate', async () => {
   const { dispatcher, jobs, forgejo } = await buildVerdict(prWith([]));
@@ -22,7 +38,10 @@ test('queued clone retry does not hand a security review over', async () => {
   await dispatcher.securityReview.handOverAfterSecurity(job);
   assert.equal(job.verdict_retry, undefined);
   assert.equal(job.status, 'queued');
-  assert.deepEqual(forgejo.calls.filter((call) => call.method === 'POST'), []);
+  assert.deepEqual(
+    forgejo.calls.filter((call) => call.method === 'POST'),
+    [],
+  );
 });
 
 test('ordinary missing verdict retains the existing retry and escalation behavior', async () => {
@@ -39,7 +58,10 @@ test('clone retry does not remove existing approval', async () => {
   const { dispatcher, jobs, forgejo } = await buildVerdict(prWith(['ai:approved']));
   const job = jobs.add(cloneJob(reviewJob()));
   await dispatcher.checkVerdict(job);
-  assert.deepEqual(forgejo.calls.filter((call) => call.method === 'DELETE'), []);
+  assert.deepEqual(
+    forgejo.calls.filter((call) => call.method === 'DELETE'),
+    [],
+  );
   assert.deepEqual(forgejo.wrote(), []);
 });
 
@@ -47,10 +69,13 @@ async function replayCloneFailure({ label = 'ci:success', labels = [], infra_ret
   const routes = {
     ...prWith(labels),
     'GET /api/v1/user': { login: 'openhands' },
-    ['GET ' + API + '/issues/34/comments']: [{
-      user: { login: 'openhands' }, created_at: new Date(ctx.clock).toISOString(),
-      body: "fatal: could not read Username for 'https://x' git clone failed",
-    }],
+    ['GET ' + API + '/issues/34/comments']: [
+      {
+        user: { login: 'openhands' },
+        created_at: new Date(ctx.clock).toISOString(),
+        body: "fatal: could not read Username for 'https://x' git clone failed",
+      },
+    ],
   };
   const { dispatcher, jobs, forgejo } = await buildVerdict(routes, { LABEL_ROUTES: sensitiveRoutes() });
   const job = jobs.add({ ...reviewJob(), label, infra_retry });

@@ -13,7 +13,13 @@ export function parentOf(body: string | undefined): number | null {
 }
 
 // Never throws: a failed read ends the walk and keeps what was found, because a wrong order is better than a ticket that cannot be queued.
-export async function rootNumber(forge: Pick<Forge, 'getIssue'>, repository: string, number: number, body: string | undefined, logger: Logger): Promise<number> {
+export async function rootNumber(
+  forge: Pick<Forge, 'getIssue'>,
+  repository: string,
+  number: number,
+  body: string | undefined,
+  logger: Logger,
+): Promise<number> {
   const seen = new Set<number>([number]);
   let root = number;
   let text = body;

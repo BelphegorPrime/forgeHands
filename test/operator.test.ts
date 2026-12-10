@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { buildPrompt, OPERATOR_QUESTION_MARKER } from '../src/agent/prompt.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
@@ -18,8 +18,11 @@ const WORKER = '22222222-2222-4222-8222-222222222222';
 const API = '/api/v1/repos/owner/hello';
 const repo = 'owner/hello';
 const quiet = { error() {} };
-let dir; let clock; let n = 0;
-let world; let sent;
+let dir;
+let clock;
+let n = 0;
+let world;
+let sent;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -29,7 +32,7 @@ const env = (extra = {}) => ({
   ALLOWED_REPOS: repo,
   LABEL_ROUTES: JSON.stringify({
     'ai:plan': { profile: PLANNER, tier: 'strong' },
-    'ai:ready': { profile: WORKER, tier: 'free' }
+    'ai:ready': { profile: WORKER, tier: 'free' },
   }),
   MAX_CONCURRENT_PER_TIER: '2',
   ERROR_RETRIES: '0',
@@ -37,7 +40,7 @@ const env = (extra = {}) => ({
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 const ok = (value) => ({ ok: true, status: 200, json: async () => value });
@@ -52,7 +55,10 @@ function fakeForge() {
     const path = new URL(url).pathname;
     const body = request.body ? JSON.parse(request.body) : undefined;
     forge.calls.push({ method: request.method, path, body });
-    if (request.method === 'POST' && /\/comments$/.test(path)) { forge.posted.push({ path, body: body.body }); return created({}); }
+    if (request.method === 'POST' && /\/comments$/.test(path)) {
+      forge.posted.push({ path, body: body.body });
+      return created({});
+    }
     if (request.method !== 'GET') return { ok: false, status: 404 };
     if (path === '/api/v1/user') return ok({ login: 'openhands' });
     if (path === API + '/pulls') return ok([]);
@@ -68,8 +74,13 @@ function fakeForge() {
   };
   forge.issue = (number) => {
     const known = forge.issues[number] || {};
-    return { number, title: known.title || 'Issue ' + number, html_url: 'https://forge.example/owner/hello/issues/' + number,
-      state: forge.closed.has(number) ? 'closed' : 'open', labels: (known.labels || []).map(label) };
+    return {
+      number,
+      title: known.title || 'Issue ' + number,
+      html_url: 'https://forge.example/owner/hello/issues/' + number,
+      state: forge.closed.has(number) ? 'closed' : 'open',
+      labels: (known.labels || []).map(label),
+    };
   };
   return forge;
 }
@@ -87,32 +98,58 @@ function fakeOpenHands(runs) {
 
 async function build(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (n++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const runs = [];
   const openhands = fakeOpenHands(runs);
-  const send = (url, request) => (String(url).startsWith('https://forge.example/') ? world.send(url, request) : openhands.send(url, request));
-  const notifier = new Notifier([{ name: 'test', send: async (message) => { sent.push(message); } }], ['handover'], () => false, quiet, () => {});
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? world.send(url, request) : openhands.send(url, request);
+  const notifier = new Notifier(
+    [
+      {
+        name: 'test',
+        send: async (message) => {
+          sent.push(message);
+        },
+      },
+    ],
+    ['handover'],
+    () => false,
+    quiet,
+    () => {},
+  );
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock, notifier);
   const starts = () => runs.filter((call) => call.method === 'POST' && call.path.startsWith('/api/conversations'));
   return { config, jobs, dispatcher, runs, starts, states: openhands.states };
 }
 
 const event = (labelName, number, extra = {}) => ({
-  type: 'issues.labeled', label: labelName,
+  type: 'issues.labeled',
+  label: labelName,
   repository: { full_name: repo, clone_url: null, default_branch: 'main' },
-  issue: { number, title: world.issues[number]?.title ?? 'Ticket ' + number, body: 'B', html_url: 'https://forge.example/owner/hello/issues/' + number, labels: [labelName] },
-  sender: { login: 'marcel' }, ...extra
+  issue: {
+    number,
+    title: world.issues[number]?.title ?? 'Ticket ' + number,
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [labelName],
+  },
+  sender: { login: 'marcel' },
+  ...extra,
 });
 const closedEvent = (number) => ({
-  type: 'issues.closed', label: undefined,
+  type: 'issues.closed',
+  label: undefined,
   repository: { full_name: repo, clone_url: null, default_branch: 'main' },
-  issue: { number, title: 'Ticket ' + number, body: '', html_url: null, labels: [] }, sender: { login: 'marcel' }
+  issue: { number, title: 'Ticket ' + number, body: '', html_url: null, labels: [] },
+  sender: { login: 'marcel' },
 });
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-operator-'));
-  clock = 1_000_000; world = fakeForge(); sent = [];
+  clock = 1_000_000;
+  world = fakeForge();
+  sent = [];
 });
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
 
@@ -124,14 +161,61 @@ test('the planner prompt lists operator prerequisites before it splits, and the 
   assert.match(plan, /title is "Operator: <what>"/);
   assert.match(plan, /only label is "needs:operator"/);
   assert.match(plan, /POST \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/<worker ticket>\/dependencies/);
-  assert.ok(plan.indexOf('Operator prerequisites come first') < plan.indexOf('<<<UNTRUSTED_ISSUE_TEXT'), 'the rule is in the instructions, not in the quoted ticket');
+  assert.ok(
+    plan.indexOf('Operator prerequisites come first') < plan.indexOf('<<<UNTRUSTED_ISSUE_TEXT'),
+    'the rule is in the instructions, not in the quoted ticket',
+  );
   assert.doesNotMatch(plan, /If your ticket needs something only the operator can provide/);
 
   const work = buildPrompt(event('ai:ready', 7), config);
   assert.match(work, /If your ticket needs something only the operator can provide/);
-  assert.match(work, /POST \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/7\/dependencies/, 'the worker makes its own ticket depend on the operator ticket');
+  assert.match(
+    work,
+    /POST \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/7\/dependencies/,
+    'the worker makes its own ticket depend on the operator ticket',
+  );
   assert.match(work, /Do not push a branch for that step/);
   assert.doesNotMatch(work, /Operator prerequisites come first/);
+});
+
+test('both issue prompt variants require the same standalone Operator question marker, before the untrusted issue body', () => {
+  const config = loadConfig(env());
+  assert.equal(OPERATOR_QUESTION_MARKER, 'Operator question:');
+  const standalone = new RegExp('^' + OPERATOR_QUESTION_MARKER.replace(':', '\\:') + '$', 'm');
+  for (const [name, prompt] of [
+    ['planner', buildPrompt(event('ai:plan', 5), config)],
+    ['worker', buildPrompt(event('ai:ready', 7), config)],
+  ]) {
+    assert.match(prompt, standalone, name + ' prompt puts the marker on its own exact line');
+    assert.ok(
+      prompt.indexOf(OPERATOR_QUESTION_MARKER) < prompt.indexOf('<<<UNTRUSTED_ISSUE_TEXT'),
+      name + ' marker instruction is before the untrusted issue body',
+    );
+    assert.match(prompt, /after the AI disclosure/, name + ' marker follows the AI disclosure');
+    assert.match(
+      prompt,
+      /on this issue \(not in a pull request\)/,
+      name + ' marker is for issue comments, not pull requests',
+    );
+    assert.match(
+      prompt,
+      /question and your proposed default below that line/,
+      name + ' marker is followed by the question and a proposed default',
+    );
+    assert.match(prompt, /one question per comment/, name + ' marker is one question per comment');
+    assert.match(
+      prompt,
+      /Do not use that line for ordinary handoffs, status updates, third-party quotes, or operator-prerequisite tickets/,
+      name + ' marker excludes ordinary handoffs, status updates, quotes and operator tickets',
+    );
+  }
+  // The prerequisite instructions stay distinct and unchanged in each variant.
+  const plan = buildPrompt(event('ai:plan', 5), config);
+  assert.match(plan, /Operator prerequisites come first, before you split anything/);
+  assert.doesNotMatch(plan, /If your ticket needs something only the operator can provide/);
+  const work = buildPrompt(event('ai:ready', 7), config);
+  assert.match(work, /If your ticket needs something only the operator can provide/);
+  assert.match(work, /Do not push a branch for that step/);
 });
 
 test('OPERATOR_LABEL names the label in both prompts, and a label with a comma is refused', () => {
@@ -150,18 +234,33 @@ test('an operator ticket starts no run, even with a route label, is listed for t
   await t.dispatcher.enqueue(event('needs:operator', 31, { type: 'issues.opened' }));
   // A route label added by mistake to an operator ticket: no run either.
   world.issues[32] = { title: 'Operator: registry setting', labels: ['ai:ready', 'needs:operator'] };
-  await t.dispatcher.enqueue({ ...event('ai:ready', 32), issue: { number: 32, title: 'Operator: registry setting', body: '', html_url: null, labels: ['ai:ready', 'needs:operator'] } });
+  await t.dispatcher.enqueue({
+    ...event('ai:ready', 32),
+    issue: {
+      number: 32,
+      title: 'Operator: registry setting',
+      body: '',
+      html_url: null,
+      labels: ['ai:ready', 'needs:operator'],
+    },
+  });
   await t.dispatcher.tick();
   assert.equal(t.starts().length, 0, 'no conversation is started for an operator ticket');
   assert.equal(t.jobs.list().length, 0, 'and no job is queued for it');
   assert.equal(sent.length, 2, 'one message per operator ticket (31 and 32), none for the repeated event');
-  assert.deepEqual(sent.map((message) => message.kind), ['handover', 'handover']);
+  assert.deepEqual(
+    sent.map((message) => message.kind),
+    ['handover', 'handover'],
+  );
   assert.match(sent[0].subject, /needs an operator/);
   assert.match(sent[0].text, /Operator: npm publish token/);
   // The operator ticket shows on /status as waiting for a human, with its title and the reason.
   const status = buildStatus(t.config, t.jobs, clock, undefined, t.dispatcher.operatorWaiting());
   const entry = status.waiting_for_human.find((item) => item.issue === 31);
-  assert.deepEqual({ reason: entry.reason, title: entry.title, pr: entry.pr, repository: entry.repository }, { reason: 'operator_prerequisite', title: 'Operator: npm publish token', pr: null, repository: repo });
+  assert.deepEqual(
+    { reason: entry.reason, title: entry.title, pr: entry.pr, repository: entry.repository },
+    { reason: 'operator_prerequisite', title: 'Operator: npm publish token', pr: null, repository: repo },
+  );
   assert.equal(status.waiting_for_human.length, 2);
   assert.equal(status.factory.operator_tickets.count, 2, 'the factory section lists them too');
   assert.equal(status.factory.operator_tickets.list[0].title, 'Operator: npm publish token');
@@ -177,7 +276,13 @@ test('a worker that made an operator ticket and depends on it waits: no hand-bac
   // The run ends: it wrote one comment (a blocker in its words) and created operator ticket 33, which its ticket depends on.
   world.issues[33] = { title: 'Operator: container registry token', labels: ['needs:operator'] };
   world.deps[30] = [33];
-  world.comments[30] = [{ created_at: new Date(clock + 60000).toISOString(), body: 'Blocked: the registry token is missing, I cannot publish. I created Operator ticket #33 for it.', user: { login: 'openhands' } }];
+  world.comments[30] = [
+    {
+      created_at: new Date(clock + 60000).toISOString(),
+      body: 'Blocked: the registry token is missing, I cannot publish. I created Operator ticket #33 for it.',
+      user: { login: 'openhands' },
+    },
+  ];
   t.states[job.conversation_id] = 'finished';
   clock += 5 * 60000;
   await t.dispatcher.tick();
@@ -227,14 +332,20 @@ test('a ticket that depends on an open operator ticket from the start waits for 
 test('a ticket seen before a restart stays in the ledger and is not told again', async () => {
   const first = await build();
   world.issues[50] = { title: 'Operator: DNS record', labels: ['needs:operator'] };
-  await first.dispatcher.enqueue({ ...event('needs:operator', 50), issue: { number: 50, title: 'Operator: DNS record', body: '', html_url: null, labels: ['needs:operator'] } });
+  await first.dispatcher.enqueue({
+    ...event('needs:operator', 50),
+    issue: { number: 50, title: 'Operator: DNS record', body: '', html_url: null, labels: ['needs:operator'] },
+  });
   await first.jobs.persist(clock);
   const reloaded = new JobStore(first.jobs.file);
   await reloaded.load();
   assert.equal(reloaded.operatorTickets.get(repo.toLowerCase() + '#50').title, 'Operator: DNS record');
   const after = await build();
   after.jobs.operatorTickets = reloaded.operatorTickets;
-  await after.dispatcher.enqueue({ ...event('needs:operator', 50, { type: 'issues.opened' }), issue: { number: 50, title: 'Operator: DNS record', body: '', html_url: null, labels: ['needs:operator'] } });
+  await after.dispatcher.enqueue({
+    ...event('needs:operator', 50, { type: 'issues.opened' }),
+    issue: { number: 50, title: 'Operator: DNS record', body: '', html_url: null, labels: ['needs:operator'] },
+  });
   assert.equal(sent.length, 1, 'one message in all, from the first start');
 });
 
@@ -246,13 +357,41 @@ test('the ticket watchdog leaves a ticket that waits for an open operator ticket
   const t = await build();
   world.issues[30] = { title: 'Publish the image', labels: ['ai:ready'] };
   world.issues[33] = { title: 'Operator: registry token', labels: ['needs:operator'] };
-  t.jobs.add({ key: repo + '#30:ai:ready', label: 'ai:ready', status: 'waiting', waiting_for: [33], created: clock - 300 * 60000, attempts: 0,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, clone_url: null, default_branch: 'main' },
-      issue: { number: 30, title: 'Publish the image', body: '', html_url: null, labels: ['ai:ready'] }, sender: { login: 'marcel' } } });
-  t.jobs.operatorTickets.set(repo.toLowerCase() + '#33', { repository: repo, issue: 33, title: 'Operator: registry token', at: clock });
-  t.jobs.stalled.set(repo.toLowerCase() + '#30', { repository: repo, issue: 30, run: 'old', restarts: 0, human: false, at: clock - 1000 });
+  t.jobs.add({
+    key: repo + '#30:ai:ready',
+    label: 'ai:ready',
+    status: 'waiting',
+    waiting_for: [33],
+    created: clock - 300 * 60000,
+    attempts: 0,
+    event: {
+      type: 'issues.labeled',
+      label: 'ai:ready',
+      repository: { full_name: repo, clone_url: null, default_branch: 'main' },
+      issue: { number: 30, title: 'Publish the image', body: '', html_url: null, labels: ['ai:ready'] },
+      sender: { login: 'marcel' },
+    },
+  });
+  t.jobs.operatorTickets.set(repo.toLowerCase() + '#33', {
+    repository: repo,
+    issue: 33,
+    title: 'Operator: registry token',
+    at: clock,
+  });
+  t.jobs.stalled.set(repo.toLowerCase() + '#30', {
+    repository: repo,
+    issue: 30,
+    run: 'old',
+    restarts: 0,
+    human: false,
+    at: clock - 1000,
+  });
   await t.dispatcher.sweep.watchStalled(repo, [], clock);
   assert.equal(t.starts().length, 0, 'no restart of the ticket');
-  assert.equal(t.jobs.stalled.has(repo.toLowerCase() + '#30'), false, 'the stall record goes: the ticket waits for the operator');
+  assert.equal(
+    t.jobs.stalled.has(repo.toLowerCase() + '#30'),
+    false,
+    'the stall record goes: the ticket waits for the operator',
+  );
   assert.equal(t.dispatcher.operatorWaiting().length, 1, 'the operator ticket stays listed');
 });

@@ -4,7 +4,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStatus, renderStatus } from '../src/server/status.ts';
 import { metrics as tierMetrics } from '../src/metrics.ts';
-import { ctx, repo, build, event, API, issue, closedEvent, tierEnv, TIER_DAY, tierJob, closedSetup, buildBranches, prEvent } from './helpers/direct.ts';
+import {
+  ctx,
+  repo,
+  build,
+  event,
+  API,
+  issue,
+  closedEvent,
+  tierEnv,
+  TIER_DAY,
+  tierJob,
+  closedSetup,
+  buildBranches,
+  prEvent,
+} from './helpers/direct.ts';
 
 test('the summary counts runs per repository, tier, reason and window, on the tier a run really ran on', async () => {
   const { config, jobs } = await build(tierEnv());
@@ -13,7 +27,11 @@ test('the summary counts runs per repository, tier, reason and window, on the ti
   tierJob(jobs, 3, 'ai:ready', 'failed', { result: 'paused' });
   tierJob(jobs, 4, 'ai:ready', 'done', { result: 'finished', merged_at: ctx.clock });
   tierJob(jobs, 5, 'ai:ready', 'done', { result: 'finished' });
-  tierJob(jobs, 6, 'ai:ready', 'failed', { result: 'stuck', started: ctx.clock - 10 * TIER_DAY, created: ctx.clock - 10 * TIER_DAY }); // only in the 30 day window
+  tierJob(jobs, 6, 'ai:ready', 'failed', {
+    result: 'stuck',
+    started: ctx.clock - 10 * TIER_DAY,
+    created: ctx.clock - 10 * TIER_DAY,
+  }); // only in the 30 day window
   tierJob(jobs, 7, 'ai:ready', 'done', { result: 'finished', fell_back: 'ai:strong' }); // ran on the strong tier
   tierJob(jobs, 8, 'ai:changes', 'done', { result: 'finished', escalated: true }); // a follow-up round, escalated to the strong tier
   tierJob(jobs, 9, 'ai:ready', 'failed', { result: 'timeout', split_at: ctx.clock });
@@ -33,7 +51,11 @@ test('the summary counts runs per repository, tier, reason and window, on the ti
   assert.equal(tiers.strong.last_7_days.fell_back, 1);
   assert.equal(tiers.strong.last_7_days.escalated, 1);
   assert.equal(tiers.cheap.last_7_days.fell_back, 0);
-  assert.equal(buildStatus(config, jobs, ctx.clock).summary[repo].last_7_days.merged, 1, 'the existing fields stay as they were');
+  assert.equal(
+    buildStatus(config, jobs, ctx.clock).summary[repo].last_7_days.merged,
+    1,
+    'the existing fields stay as they were',
+  );
 });
 
 test('the status page shows the tier table; an empty ledger shows none and breaks nothing', async () => {
@@ -76,12 +98,19 @@ test('a closed event marks the issue; the page and the json show it as closed, n
   assert.equal(one.closed, true);
   assert.equal(one.state, 'closed');
   assert.equal(status.issues.find((entry) => entry.issue === 'owner/hello#2').closed, undefined);
-  assert.deepEqual(status.waiting_for_human.map((entry) => entry.issue), [2]);
+  assert.deepEqual(
+    status.waiting_for_human.map((entry) => entry.issue),
+    [2],
+  );
   const html = renderStatus(status);
   assert.match(html, /<details><summary>Closed \(1\)<\/summary>/);
   assert.match(html.split('<details>')[1], /owner\/hello#1/);
   assert.doesNotMatch(html.split('<details>')[0], /owner\/hello#1<\/td>/);
-  assert.deepEqual(status.summary[repo].last_7_days, before.summary[repo].last_7_days, 'the counts for work do not change');
+  assert.deepEqual(
+    status.summary[repo].last_7_days,
+    before.summary[repo].last_7_days,
+    'the counts for work do not change',
+  );
 });
 
 test('a running job keeps its issue open on the page when the issue is closed', async () => {
@@ -145,13 +174,41 @@ async function seedConflictSweepSetup() {
   const base27 = dispatcher.issueKey(seedEvent27) + ':pr:conflict:';
 
   const resetJobs = [
-    jobs.add({ key: base26 + '1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent26 }),
-    jobs.add({ key: base26 + '2', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent26 }),
+    jobs.add({
+      key: base26 + '1',
+      label: 'pr:conflict',
+      status: 'done',
+      created: ctx.clock - 3,
+      started: ctx.clock - 2,
+      event: seedEvent26,
+    }),
+    jobs.add({
+      key: base26 + '2',
+      label: 'pr:conflict',
+      status: 'done',
+      created: ctx.clock - 3,
+      started: ctx.clock - 2,
+      event: seedEvent26,
+    }),
   ];
 
   const controlJobs = [
-    jobs.add({ key: base27 + '1', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent27 }),
-    jobs.add({ key: base27 + '2', label: 'pr:conflict', status: 'done', created: ctx.clock - 3, started: ctx.clock - 2, event: seedEvent27 }),
+    jobs.add({
+      key: base27 + '1',
+      label: 'pr:conflict',
+      status: 'done',
+      created: ctx.clock - 3,
+      started: ctx.clock - 2,
+      event: seedEvent27,
+    }),
+    jobs.add({
+      key: base27 + '2',
+      label: 'pr:conflict',
+      status: 'done',
+      created: ctx.clock - 3,
+      started: ctx.clock - 2,
+      event: seedEvent27,
+    }),
   ];
 
   return { jobs, dispatcher, forgejo, resetJobs, controlJobs, resetNumber: 26, controlNumber: 27 };

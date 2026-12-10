@@ -21,8 +21,17 @@ const MINUTE = 60000;
 const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 const SHA2 = '0123456789abcdef0123456789abcdef01234567';
 const PARENT = '7777777777777777777777777777777777777777'; // the first parent of every merge commit in these tests: green unless a test says otherwise
-let dir; let clock; let world; let openhands; let counter = 0; let logs;
-const logger = { error(...args) { logs.push(args.join(' ')); } };
+let dir;
+let clock;
+let world;
+let openhands;
+let counter = 0;
+let logs;
+const logger = {
+  error(...args) {
+    logs.push(args.join(' '));
+  },
+};
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -34,38 +43,54 @@ const env = (extra = {}) => ({
   LABEL_ROUTES: JSON.stringify({
     'ai:ready': { profile: WORKER, tier: 'free' },
     'ai:changes': { profile: WORKER, tier: 'free', on: 'pull_request' },
-    'main:red': { profile: REVERTER, tier: 'free', on: 'main_red' }
+    'main:red': { profile: REVERTER, tier: 'free', on: 'main_red' },
   }),
   ERROR_RETRIES: '0',
   AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
   FORGE_TOKEN: 'tok-secret-value',
   FORGE_URL: 'https://forge.example',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
-const answer = (value) => value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
+const answer = (value) =>
+  value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
 // A fake Forgejo: the issue 26 (state and labels), pull requests by number, the closed list, commit statuses. Writes are recorded.
 function freshWorld() {
   return {
-    issue: { number: 26, title: 'Add the feature', body: 'Do the thing', state: 'closed', labels: [], html_url: 'https://forge.example/owner/hello/issues/26' },
+    issue: {
+      number: 26,
+      title: 'Add the feature',
+      body: 'Do the thing',
+      state: 'closed',
+      labels: [],
+      html_url: 'https://forge.example/owner/hello/issues/26',
+    },
     pulls: {},
     closed: [],
     statuses: { [PARENT]: { state: 'success', total_count: 1 } },
     writes: [],
     reopenFails: false,
-    commentFails: false
+    commentFails: false,
   };
 }
 async function send(url, request) {
   const u = new URL(url);
   if (u.host !== 'forge.example') {
-    if (request.method === 'POST') { openhands.push(JSON.parse(request.body)); return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) }; }
-    return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } }) };
+    if (request.method === 'POST') {
+      openhands.push(JSON.parse(request.body));
+      return { ok: true, status: 201, json: async () => ({ id: 'conv-' + openhands.length }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ execution_status: 'running', metrics: null, stats: { usage_to_metrics: {} } }),
+    };
   }
   const path = u.pathname.replace(API, '');
   const body = request.body ? JSON.parse(request.body) : undefined;
-  if (request.method === 'POST' && path === '/issues/26/comments' && world.commentFails) return answer({ __status: 500 });
+  if (request.method === 'POST' && path === '/issues/26/comments' && world.commentFails)
+    return answer({ __status: 500 });
   if (request.method !== 'GET') world.writes.push({ method: request.method, path, body });
   if (request.method === 'GET') {
     if (path === '/pulls') return answer(world.closed);
@@ -88,34 +113,97 @@ async function send(url, request) {
 }
 async function build(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + (counter++) + '.json'));
+  const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher };
 }
 // The ledger before the red default branch: the worker's done run of ticket 26, and the merge of its pull request #27 (ai/issue-26).
 function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA } = {}) {
-  t.jobs.add({ key: repo + '#26:ai:ready', label: 'ai:ready', status: 'done', created: clock - 3600000, finished: clock - 3000000, attempts: 0,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 26, title: 'Add the feature', body: '', labels: [] }, sender: { login: 'marcel' } } });
+  t.jobs.add({
+    key: repo + '#26:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: clock - 3600000,
+    finished: clock - 3000000,
+    attempts: 0,
+    event: {
+      type: 'issues.labeled',
+      label: 'ai:ready',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 26, title: 'Add the feature', body: '', labels: [] },
+      sender: { login: 'marcel' },
+    },
+  });
   t.jobs.merges.push({ repository: repo, number, branch, sha, merged_at: clock - 10 * MINUTE, two_keys: false });
-  world.pulls[number] = { number, state: 'closed', merged: true, title: 'Add the feature', head: { ref: branch, sha }, base: { ref: 'main' } };
+  world.pulls[number] = {
+    number,
+    state: 'closed',
+    merged: true,
+    title: 'Add the feature',
+    head: { ref: branch, sha },
+    base: { ref: 'main' },
+  };
 }
-const red = (sha = SHA) => ({ type: 'ci.main_failure', source: 'forgejo', action: 'action_run_failure', label: 'main:red', repository: { full_name: repo, default_branch: 'main' },
-  issue: { number: 0, title: '', body: '', html_url: null, comments: 0, labels: [] }, ci: { run_id: 1, workflow: 'ci.yaml', commit_sha: sha, status: 'failure', html_url: null }, sender: { login: null } });
+const red = (sha = SHA) => ({
+  type: 'ci.main_failure',
+  source: 'forgejo',
+  action: 'action_run_failure',
+  label: 'main:red',
+  repository: { full_name: repo, default_branch: 'main' },
+  issue: { number: 0, title: '', body: '', html_url: null, comments: 0, labels: [] },
+  ci: { run_id: 1, workflow: 'ci.yaml', commit_sha: sha, status: 'failure', html_url: null },
+  sender: { login: null },
+});
 // The revert pull request ai/revert-<n> as merged (by ForgeHands or a human) and the original, both listed as closed.
-function merged(revertNumber, original, { body = 'Step: lint. error TS2322: Type string is not assignable to number.', mergedBy = 'forgehands', sha = SHA } = {}) {
-  const revert = { number: revertNumber, state: 'closed', merged: true, merged_at: new Date(clock).toISOString(), merged_by: { login: mergedBy }, title: 'WIP: Revert: Add the feature',
-    body, head: { ref: 'ai/revert-' + original, sha: 'beef' + '0'.repeat(36) }, base: { ref: 'main', repo: { default_branch: 'main' } } };
+function merged(
+  revertNumber,
+  original,
+  {
+    body = 'Step: lint. error TS2322: Type string is not assignable to number.',
+    mergedBy = 'forgehands',
+    sha = SHA,
+  } = {},
+) {
+  const revert = {
+    number: revertNumber,
+    state: 'closed',
+    merged: true,
+    merged_at: new Date(clock).toISOString(),
+    merged_by: { login: mergedBy },
+    title: 'WIP: Revert: Add the feature',
+    body,
+    head: { ref: 'ai/revert-' + original, sha: 'beef' + '0'.repeat(36) },
+    base: { ref: 'main', repo: { default_branch: 'main' } },
+  };
   world.pulls[revertNumber] = revert;
   world.closed = [revert, { ...world.pulls[original], merged_at: new Date(clock).toISOString() }];
   return revert;
 }
-const pushDefault = () => ({ type: 'push.default', source: 'forgejo', repository: { full_name: repo, default_branch: 'main' }, sender: { login: 'forgehands' }, after: SHA });
-const comments = () => world.writes.filter((write) => write.method === 'POST' && write.path === '/issues/26/comments').map((write) => write.body.body);
-const reopens = () => world.writes.filter((write) => write.method === 'PATCH' && write.path === '/issues/26' && write.body.state === 'open');
+const pushDefault = () => ({
+  type: 'push.default',
+  source: 'forgejo',
+  repository: { full_name: repo, default_branch: 'main' },
+  sender: { login: 'forgehands' },
+  after: SHA,
+});
+const comments = () =>
+  world.writes
+    .filter((write) => write.method === 'POST' && write.path === '/issues/26/comments')
+    .map((write) => write.body.body);
+const reopens = () =>
+  world.writes.filter(
+    (write) => write.method === 'PATCH' && write.path === '/issues/26' && write.body.state === 'open',
+  );
 const starts = () => openhands.filter((body) => body.agent_profile_id === WORKER);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-after-revert-')); clock = Date.parse('2026-11-18T12:00:00Z'); world = freshWorld(); openhands = []; logs = []; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-after-revert-'));
+  clock = Date.parse('2026-11-18T12:00:00Z');
+  world = freshWorld();
+  openhands = [];
+  logs = [];
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('a merged revert reopens the ticket, quotes the cause once, and starts the worker again with the new line', async () => {
@@ -130,7 +218,10 @@ test('a merged revert reopens the ticket, quotes the cause once, and starts the 
   assert.equal(reopens().length, 1);
   const cause = comments().filter((text) => /turned the CI of main red/.test(text));
   assert.equal(cause.length, 1, 'one comment with the cause');
-  assert.match(cause[0], /the merge of #27 turned the CI of main red \(commit abcdef01\); it was reverted by #40\. Fix the cause, do not repeat the change that broke it\. Cause as the revert run found it:/);
+  assert.match(
+    cause[0],
+    /the merge of #27 turned the CI of main red \(commit abcdef01\); it was reverted by #40\. Fix the cause, do not repeat the change that broke it\. Cause as the revert run found it:/,
+  );
   assert.match(cause[0], /> Step: lint\. error TS2322/);
   const restarted = t.jobs.list().filter((job) => job.event.revert_retry);
   assert.equal(restarted.length, 1);
@@ -139,7 +230,10 @@ test('a merged revert reopens the ticket, quotes the cause once, and starts the 
   assert.equal(t.jobs.reverts[0].state, 'handled');
   await t.dispatcher.tick();
   assert.equal(starts().length, 1);
-  assert.match(starts()[0].initial_message.content[0].text, /You are started again because your earlier change broke the CI of the default branch and was reverted\. Read the comment on this issue with the cause first; do not repeat it\./);
+  assert.match(
+    starts()[0].initial_message.content[0].text,
+    /You are started again because your earlier change broke the CI of the default branch and was reverted\. Read the comment on this issue with the cause first; do not repeat it\./,
+  );
   // the same event again (a second push, a duplicate delivery): nothing more
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);
@@ -223,7 +317,11 @@ test('a reopen that fails is logged and does not crash; the next push tries agai
   world.reopenFails = true;
   assert.equal(await t.dispatcher.closeMergedTickets(pushDefault()), 0);
   assert.ok(logs.some((line) => /could not reopen #26 of owner\/hello after its revert #40/.test(line)));
-  assert.equal(comments().filter((text) => /turned the CI/.test(text)).length, 0, 'no comment before the reopen worked');
+  assert.equal(
+    comments().filter((text) => /turned the CI/.test(text)).length,
+    0,
+    'no comment before the reopen worked',
+  );
   assert.equal(t.jobs.reverts[0].state, 'merged');
   world.reopenFails = false;
   await t.dispatcher.closeMergedTickets(pushDefault());
@@ -250,21 +348,44 @@ test('the revert record survives a restart: the ledger reloads it, and the dupli
 
 test('the restarted run message carries the line; a first run does not', () => {
   const config = loadConfig(env());
-  const event = { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo, default_branch: 'main' }, issue: { number: 26, title: 'T', body: 'B', labels: [] }, sender: { login: null } };
+  const event = {
+    type: 'issues.labeled',
+    label: 'ai:ready',
+    repository: { full_name: repo, default_branch: 'main' },
+    issue: { number: 26, title: 'T', body: 'B', labels: [] },
+    sender: { login: null },
+  };
   assert.ok(!buildPrompt(event, config).includes('You are started again'));
-  assert.match(buildPrompt({ ...event, revert_retry: true }, config), /You are started again because your earlier change broke the CI of the default branch and was reverted\. Read the comment on this issue with the cause first; do not repeat it\./);
+  assert.match(
+    buildPrompt({ ...event, revert_retry: true }, config),
+    /You are started again because your earlier change broke the CI of the default branch and was reverted\. Read the comment on this issue with the cause first; do not repeat it\./,
+  );
 });
 
 test('the revert run ends with a comment that names the failing step, and writes it into the pull request body', () => {
   const config = loadConfig(env());
-  const prompt = buildPrompt({ type: 'ci.main_failure', source: 'forgejo', action: 'main_red', label: 'main:red', repository: { full_name: repo, default_branch: 'main' },
-    issue: { number: 27, title: 'Add', body: '', labels: [] }, ci: { commit_sha: SHA, workflow: 'ci.yaml' }, sender: { login: null } }, config);
+  const prompt = buildPrompt(
+    {
+      type: 'ci.main_failure',
+      source: 'forgejo',
+      action: 'main_red',
+      label: 'main:red',
+      repository: { full_name: repo, default_branch: 'main' },
+      issue: { number: 27, title: 'Add', body: '', labels: [] },
+      ci: { commit_sha: SHA, workflow: 'ci.yaml' },
+      sender: { login: null },
+    },
+    config,
+  );
   assert.match(prompt, /names the failing step \(the command or the check\) and the first lines of its error/);
   assert.match(prompt, /put the same text into the body of the revert pull request/);
 });
 
 test('secrets and tokens in the quoted cause are redacted; commit ids stay', () => {
-  assert.equal(redact('token=abcdef12 and tok-secret-value here', ['tok-secret-value']), 'token=[redacted] and [redacted] here');
+  assert.equal(
+    redact('token=abcdef12 and tok-secret-value here', ['tok-secret-value']),
+    'token=[redacted] and [redacted] here',
+  );
   assert.equal(redact('password: hunter22', []), 'password: [redacted]');
   assert.equal(redact('commit ' + SHA, []), 'commit ' + SHA);
   assert.equal(redact('key ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', []), 'key [redacted]');
@@ -283,12 +404,28 @@ test('a token in the revert pull request body never reaches the comment', async 
 
 // Forgejo's shape of a merged pull request whose head branch was deleted: head.ref is refs/pull/<n>/head, head.label still names the branch.
 function forgejoShape(number, label, { sha = SHA, title = 'Add the feature', body = '' } = {}) {
-  return { number, state: 'closed', merged: true, merged_at: new Date(clock).toISOString(), title, body,
-    head: { ref: 'refs/pull/' + number + '/head', label, sha }, base: { ref: 'main', repo: { default_branch: 'main' } } };
+  return {
+    number,
+    state: 'closed',
+    merged: true,
+    merged_at: new Date(clock).toISOString(),
+    title,
+    body,
+    head: { ref: 'refs/pull/' + number + '/head', label, sha },
+    base: { ref: 'main', repo: { default_branch: 'main' } },
+  };
 }
 // Pull request 27 (ticket 26) and its revert 40 as Forgejo lists them after the merges: both branches are gone, both are listed as closed.
-function mergedAsForgejo(revertNumber, original, { body = 'Step: lint. error TS2322: Type string is not assignable to number.' } = {}) {
-  const revert = forgejoShape(revertNumber, 'ai/revert-' + original, { title: 'WIP: Revert: Add the feature', body, sha: 'beef' + '0'.repeat(36) });
+function mergedAsForgejo(
+  revertNumber,
+  original,
+  { body = 'Step: lint. error TS2322: Type string is not assignable to number.' } = {},
+) {
+  const revert = forgejoShape(revertNumber, 'ai/revert-' + original, {
+    title: 'WIP: Revert: Add the feature',
+    body,
+    sha: 'beef' + '0'.repeat(36),
+  });
   world.pulls[revertNumber] = revert;
   world.pulls[original] = forgejoShape(original, 'ai/issue-26');
   world.closed = [revert, world.pulls[original]];
@@ -310,11 +447,20 @@ test('the helper names the branch of a Forgejo pull request: head.ref when it is
 
 test('a revert of a bot or ticketless pull request is recognised by its label too: the bot path, a fork is not', () => {
   const rules = { authors: new Set(), prefixes: [] };
-  const revert = { head: { ref: 'refs/pull/30/head', label: 'ai/revert-29', repo: { full_name: repo } }, user: { login: 'forgehands' } };
+  const revert = {
+    head: { ref: 'refs/pull/30/head', label: 'ai/revert-29', repo: { full_name: repo } },
+    user: { login: 'forgehands' },
+  };
   assert.equal(isBotPull(rules, revert, repo), true);
-  const fork = { head: { ref: 'refs/pull/30/head', label: 'forker:ai/revert-29', repo: { full_name: 'forker/hello' } }, user: { login: 'forker' } };
+  const fork = {
+    head: { ref: 'refs/pull/30/head', label: 'forker:ai/revert-29', repo: { full_name: 'forker/hello' } },
+    user: { login: 'forker' },
+  };
   assert.equal(isBotPull(rules, fork, repo), false);
-  const agent = { head: { ref: 'refs/pull/27/head', label: 'ai/issue-26', repo: { full_name: repo } }, user: { login: 'forgehands' } };
+  const agent = {
+    head: { ref: 'refs/pull/27/head', label: 'ai/issue-26', repo: { full_name: repo } },
+    user: { login: 'forgehands' },
+  };
   assert.equal(isBotPull(rules, agent, repo), false, 'an agent branch is never a bot pull request');
 });
 
@@ -356,7 +502,14 @@ test('onMainFailure names the branch from the pull request when the ledger holds
 
 test('a red revert whose ledger holds a pull request ref is told as a revert, not as an agent merge', async () => {
   const t = await build();
-  t.jobs.merges.push({ repository: repo, number: 40, branch: 'refs/pull/40/head', sha: SHA, merged_at: clock - MINUTE, two_keys: false });
+  t.jobs.merges.push({
+    repository: repo,
+    number: 40,
+    branch: 'refs/pull/40/head',
+    sha: SHA,
+    merged_at: clock - MINUTE,
+    two_keys: false,
+  });
   world.pulls[40] = forgejoShape(40, 'ai/revert-27', { title: 'WIP: Revert: Add the feature' });
   assert.equal((await t.dispatcher.enqueue(red())).status, 'revert_red_told');
   assert.equal(t.jobs.reverts.length, 0, 'no record for a revert of a revert');
@@ -373,7 +526,9 @@ test('a missing record of a merged revert is made again from the ledger: the tic
   assert.equal(t.jobs.reverts.length, 1, 'the record is made now');
   assert.equal(t.jobs.reverts[0].issue, 26);
   assert.equal(t.jobs.reverts[0].sha, SHA);
-  assert.ok(logs.some((line) => /the record of its revert was missing, made again from the ledger \(ticket #26\)/.test(line)));
+  assert.ok(
+    logs.some((line) => /the record of its revert was missing, made again from the ledger \(ticket #26\)/.test(line)),
+  );
   assert.equal(reopens().length, 1);
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);
   assert.equal(t.jobs.list().filter((job) => job.event.revert_retry).length, 1);
@@ -417,7 +572,7 @@ test('two pushes that see the same merged revert at once: one cause comment, one
   merged(40, 27);
   const [first, second] = await Promise.all([
     t.dispatcher.closeMergedTickets(pushDefault()),
-    t.dispatcher.closeMergedTickets(pushDefault())
+    t.dispatcher.closeMergedTickets(pushDefault()),
   ]);
   assert.equal(first + second, 1, 'one of the two does the work');
   assert.equal(reopens().length, 1, 'one reopen');
@@ -434,10 +589,7 @@ test('two pushes that see a missing record at once: one record, one cause commen
   t.jobs.merges[0].branch = 'refs/pull/27/head'; // its branch is read from the forge, which waits: both events reach recoverRevert
   world.pulls[27] = forgejoShape(27, 'ai/issue-26');
   mergedAsForgejo(40, 27);
-  await Promise.all([
-    t.dispatcher.closeMergedTickets(pushDefault()),
-    t.dispatcher.closeMergedTickets(pushDefault())
-  ]);
+  await Promise.all([t.dispatcher.closeMergedTickets(pushDefault()), t.dispatcher.closeMergedTickets(pushDefault())]);
   assert.equal(t.jobs.reverts.length, 1, 'one record for the merge');
   assert.equal(reopens().length, 1);
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);

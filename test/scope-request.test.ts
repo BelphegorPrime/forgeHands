@@ -6,7 +6,8 @@ const report = 'Needs files: src/a.ts, .forgejo/workflows/ci.yaml, src/a.ts — 
 
 test('parses one standalone CRLF report, deduplicating without excluding protected files', () => {
   assert.deepEqual(parseScopeRequest(`Summary\r\n${report}\r\n`), {
-    paths: ['src/a.ts', '.forgejo/workflows/ci.yaml'], reason: 'Update the checks',
+    paths: ['src/a.ts', '.forgejo/workflows/ci.yaml'],
+    reason: 'Update the checks',
   });
 });
 
@@ -26,7 +27,8 @@ test('closes ordered-list fences at the actual content column', () => {
   for (const marker of ['10.', '123456.']) {
     const indent = ' '.repeat(marker.length + 1);
     assert.deepEqual(parseScopeRequest(`${marker} \`\`\`\n${indent}code\n${indent}\`\`\`\n\nNeeds files: a — reason`), {
-      paths: ['a'], reason: 'reason',
+      paths: ['a'],
+      reason: 'reason',
     });
   }
 });
@@ -43,7 +45,27 @@ test('enforces report length, path count and nonempty reason', () => {
 });
 
 test('rejects invalid literal paths when parsing and extending', () => {
-  for (const path of ['/a', 'C:a', 'C:/a', 'a\\b', 'a//b', './a', 'a/../b', 'a/.GiT/b', 'a/', 'a\t/b', 'a\x7fb', 'a`b', 'a*b', 'a?b', 'a[b', 'a]b', 'a{b', 'a}b', '']) {
+  for (const path of [
+    '/a',
+    'C:a',
+    'C:/a',
+    'a\\b',
+    'a//b',
+    './a',
+    'a/../b',
+    'a/.GiT/b',
+    'a/',
+    'a\t/b',
+    'a\x7fb',
+    'a`b',
+    'a*b',
+    'a?b',
+    'a[b',
+    'a]b',
+    'a{b',
+    'a}b',
+    '',
+  ]) {
     assert.equal(parseScopeRequest(`Needs files: ${path} — reason`), null, JSON.stringify(path));
     assert.equal(extendScopeFiles('## Files\n', [path]), null, JSON.stringify(path));
   }
@@ -74,18 +96,27 @@ test('extends a single section without disturbing CRLF or other content', () => 
 test('recognizes file-list heading aliases with mixed casing and trailing colons', () => {
   for (const heading of ['fIlEs:', 'eXaCt FiLeS:', 'fIlE LiSt:']) {
     const body = `## ${heading}\n\n## Steps\nKeep this text.`;
-    assert.equal(extendScopeFiles(body, ['src/a.ts']), `## ${heading}\n- ` + '`src/a.ts`' + `\n\n## Steps\nKeep this text.`);
+    assert.equal(
+      extendScopeFiles(body, ['src/a.ts']),
+      `## ${heading}\n- ` + '`src/a.ts`' + `\n\n## Steps\nKeep this text.`,
+    );
   }
 });
 test('rejects quoted file headings and inserts only under the real heading', () => {
   assert.equal(extendScopeFiles('> ## Files\n', ['src/a.ts']), null);
   const body = '> ## Files\n```md\n## Exact files\n```\n## File list\n\n## Steps\nKeep this text.';
-  assert.equal(extendScopeFiles(body, ['src/a.ts']), '> ## Files\n```md\n## Exact files\n```\n## File list\n- `src/a.ts`\n\n## Steps\nKeep this text.');
+  assert.equal(
+    extendScopeFiles(body, ['src/a.ts']),
+    '> ## Files\n```md\n## Exact files\n```\n## File list\n- `src/a.ts`\n\n## Steps\nKeep this text.',
+  );
 });
 test('rejects missing and ambiguous file sections, ignoring fenced headings', () => {
   assert.equal(extendScopeFiles('```md\n## Files\n```', ['a']), null);
   assert.equal(extendScopeFiles('## Files\n## Exact files\n', ['a']), null);
-  assert.equal(extendScopeFiles('```md\n## Files\n```\n## File list\n', ['a']), '```md\n## Files\n```\n## File list\n- `a`\n');
+  assert.equal(
+    extendScopeFiles('```md\n## Files\n```\n## File list\n', ['a']),
+    '```md\n## Files\n```\n## File list\n- `a`\n',
+  );
 });
 test('adds literal compose.yaml and only missing paths in request order', () => {
   const body = '## Files\r\n- `src/a.ts` (existing note)';

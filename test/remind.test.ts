@@ -13,7 +13,12 @@ const WORKER = '22222222-2222-4222-8222-222222222222';
 const DAY = 86400000;
 const repo = 'owner/hello';
 const quiet = { error() {} };
-let dir; let clock; let posts; let pulls; let comments; let dependencies;
+let dir;
+let clock;
+let posts;
+let pulls;
+let comments;
+let dependencies;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -27,12 +32,21 @@ const env = (extra = {}) => ({
   REMIND_AFTER_DAYS: '3',
   ARCHIVE_AFTER_DAYS: '0',
   DATA_FILE: join(dir, 'deliveries.json'),
-  ...extra
+  ...extra,
 });
 
 const iso = (at) => new Date(at).toISOString();
-const pull = (number, labels, extra = {}) => ({ number, state: 'open', merged: false, title: 'T', head: { ref: 'ai/issue-' + (number - 100), sha: 'abcdef123456', repo: { full_name: repo } },
-  labels: labels.map((name) => ({ name })), created_at: iso(clock - 10 * DAY), updated_at: iso(clock - 5 * DAY), ...extra });
+const pull = (number, labels, extra = {}) => ({
+  number,
+  state: 'open',
+  merged: false,
+  title: 'T',
+  head: { ref: 'ai/issue-' + (number - 100), sha: 'abcdef123456', repo: { full_name: repo } },
+  labels: labels.map((name) => ({ name })),
+  created_at: iso(clock - 10 * DAY),
+  updated_at: iso(clock - 5 * DAY),
+  ...extra,
+});
 const comment = (body, at, login = 'forgehands-bot') => ({ body, created_at: iso(at), user: { login } });
 
 async function build(extra) {
@@ -43,7 +57,10 @@ async function build(extra) {
     const parsed = new URL(url);
     const path = (parsed.pathname + parsed.search).replace('/api/v1/repos/' + repo, '');
     const reply = (data) => ({ ok: true, status: 200, json: async () => data });
-    if (request.method === 'POST') { posts.push({ path, body: JSON.parse(request.body) }); return reply({ id: 40 }); }
+    if (request.method === 'POST') {
+      posts.push({ path, body: JSON.parse(request.body) });
+      return reply({ id: 40 });
+    }
     if (path.startsWith('/pulls?')) return reply(pulls);
     const issue = /^\/issues\/(\d+)\/comments/.exec(path);
     if (issue) return reply(comments[issue[1]] || []);
@@ -58,7 +75,14 @@ async function build(extra) {
 }
 const reminders = () => posts.filter((post) => post.path.endsWith('/comments')).map((post) => post.body.body);
 
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'forgehands-remind-')); clock = Date.parse('2026-11-16T10:00:00Z'); posts = []; pulls = []; comments = {}; dependencies = {}; });
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-remind-'));
+  clock = Date.parse('2026-11-16T10:00:00Z');
+  posts = [];
+  pulls = [];
+  comments = {};
+  dependencies = {};
+});
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('REMIND_AFTER_DAYS is off by default and needs Forgejo access and HUMAN_LOGIN', () => {
@@ -89,7 +113,10 @@ test('one reminder after n days, mentioning only the human, and not twice within
   comments[101] = [comment('@marcel ForgeHands: handed over', clock - 4 * DAY)];
   await dispatcher.tick();
   assert.equal(reminders().length, 1);
-  assert.match(reminders()[0], /^@marcel ForgeHands: reminder 1 of 3: this pull request has been waiting for you since 2026-11-12 \(it is marked ai:blocked\)\.$/);
+  assert.match(
+    reminders()[0],
+    /^@marcel ForgeHands: reminder 1 of 3: this pull request has been waiting for you since 2026-11-12 \(it is marked ai:blocked\)\.$/,
+  );
   assert.equal([...reminders()[0].matchAll(/@\w+/g)].length, 1);
   // The daily look does not repeat inside a day ...
   clock += 2 * 3600000;
@@ -109,11 +136,20 @@ test('one reminder after n days, mentioning only the human, and not twice within
 test('REMIND_MAX stops the reminders, and STALE_LABEL goes on after the last one', async () => {
   const { dispatcher } = await build({ REMIND_MAX: '2', STALE_LABEL: 'ai:stale' });
   pulls = [pull(101, ['ai:blocked'])];
-  comments[101] = [comment('@marcel ForgeHands: handed over', clock - 10 * DAY), comment('@marcel ForgeHands: reminder 1 of 2: x', clock - 4 * DAY)];
+  comments[101] = [
+    comment('@marcel ForgeHands: handed over', clock - 10 * DAY),
+    comment('@marcel ForgeHands: reminder 1 of 2: x', clock - 4 * DAY),
+  ];
   await dispatcher.tick();
   assert.match(reminders()[0], /reminder 2 of 2.* This is the last reminder\.$/);
-  assert.ok(posts.some((post) => post.path === '/labels' && post.body.name === 'ai:stale'), 'label created');
-  assert.ok(posts.some((post) => post.path === '/issues/101/labels'), 'label added');
+  assert.ok(
+    posts.some((post) => post.path === '/labels' && post.body.name === 'ai:stale'),
+    'label created',
+  );
+  assert.ok(
+    posts.some((post) => post.path === '/issues/101/labels'),
+    'label added',
+  );
   comments[101].push(comment(reminders()[0], clock));
   posts.length = 0;
   clock += 5 * DAY;
@@ -124,7 +160,11 @@ test('REMIND_MAX stops the reminders, and STALE_LABEL goes on after the last one
 test('a comment of the human resets the count and holds the next reminder back', async () => {
   const { dispatcher } = await build({ REMIND_MAX: '1' });
   pulls = [pull(101, ['ai:blocked'])];
-  comments[101] = [comment('@marcel ForgeHands: handed over', clock - 20 * DAY), comment('@marcel ForgeHands: reminder 1 of 1: x', clock - 10 * DAY), comment('looking', clock - 5 * DAY, 'Marcel')];
+  comments[101] = [
+    comment('@marcel ForgeHands: handed over', clock - 20 * DAY),
+    comment('@marcel ForgeHands: reminder 1 of 1: x', clock - 10 * DAY),
+    comment('looking', clock - 5 * DAY, 'Marcel'),
+  ];
   await dispatcher.tick();
   assert.equal(reminders().length, 1, 'the used-up count started again after his comment');
   assert.match(reminders()[0], /reminder 1 of 1/);
@@ -138,7 +178,13 @@ test('a comment of the human resets the count and holds the next reminder back',
 test('approved and green on a protected path is reminded, a pull request in flight or recently touched is not', async () => {
   const { dispatcher, jobs } = await build({ MERGE_POLICY: JSON.stringify({ [repo]: { deny: ['.forgejo/**'] } }) });
   pulls = [pull(101, ['ai:approved']), pull(102, [], { updated_at: iso(clock - DAY) }), pull(103, [])];
-  jobs.add({ key: 'owner/hello#3:ai:ready', label: 'ai:ready', status: 'running', created: clock, event: { repository: { full_name: repo }, issue: { number: 3 } } });
+  jobs.add({
+    key: 'owner/hello#3:ai:ready',
+    label: 'ai:ready',
+    status: 'running',
+    created: clock,
+    event: { repository: { full_name: repo }, issue: { number: 3 } },
+  });
   comments[101] = [comment('@marcel ForgeHands: approved and green', clock - 4 * DAY)];
   await dispatcher.tick();
   assert.equal(reminders().length, 1);
@@ -151,16 +197,40 @@ test('approved and green on a protected path is reminded, a pull request in flig
 
 test('a waiting job whose dependencies are all closed is started instead of reminded', async () => {
   const { dispatcher, jobs } = await build();
-  const job = jobs.add({ key: 'owner/hello#7:ai:ready', label: 'ai:ready', status: 'waiting', waiting_for: [5], created: clock - 9 * DAY,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo }, issue: { number: 7, title: 'T', body: '', labels: ['ai:ready'] }, sender: { login: 'marcel' } } });
+  const job = jobs.add({
+    key: 'owner/hello#7:ai:ready',
+    label: 'ai:ready',
+    status: 'waiting',
+    waiting_for: [5],
+    created: clock - 9 * DAY,
+    event: {
+      type: 'issues.labeled',
+      label: 'ai:ready',
+      repository: { full_name: repo },
+      issue: { number: 7, title: 'T', body: '', labels: ['ai:ready'] },
+      sender: { login: 'marcel' },
+    },
+  });
   dependencies[7] = [{ number: 5, state: 'closed' }];
   await dispatcher.tick();
   assert.notEqual(job.status, 'waiting');
   assert.equal(job.waiting_for, undefined);
   assert.deepEqual(reminders(), []);
   const open = await build();
-  const other = open.jobs.add({ key: 'owner/hello#8:ai:ready', label: 'ai:ready', status: 'waiting', waiting_for: [5], created: clock,
-    event: { type: 'issues.labeled', label: 'ai:ready', repository: { full_name: repo }, issue: { number: 8, title: 'T', body: '', labels: ['ai:ready'] }, sender: { login: 'marcel' } } });
+  const other = open.jobs.add({
+    key: 'owner/hello#8:ai:ready',
+    label: 'ai:ready',
+    status: 'waiting',
+    waiting_for: [5],
+    created: clock,
+    event: {
+      type: 'issues.labeled',
+      label: 'ai:ready',
+      repository: { full_name: repo },
+      issue: { number: 8, title: 'T', body: '', labels: ['ai:ready'] },
+      sender: { login: 'marcel' },
+    },
+  });
   dependencies[8] = [{ number: 5, state: 'open' }];
   await open.dispatcher.tick();
   assert.equal(other.status, 'waiting');
@@ -172,13 +242,28 @@ test('/status shows what waits for a human since when', async () => {
   comments[101] = [comment('@marcel ForgeHands: handed over', clock - 4 * DAY)];
   await dispatcher.tick();
   const status = buildStatus(config, jobs, clock, undefined, [...dispatcher.reminder.waiting.values()]);
-  assert.deepEqual(status.waiting_for_human, [{ repository: repo, issue: 1, pr: 101, since: '2026-11-12', reason: 'it is marked ai:blocked', issue_url: 'https://forge.example/owner/hello/issues/1', pr_url: 'https://forge.example/owner/hello/pulls/101', reason_links: {} }]);
+  assert.deepEqual(status.waiting_for_human, [
+    {
+      repository: repo,
+      issue: 1,
+      pr: 101,
+      since: '2026-11-12',
+      reason: 'it is marked ai:blocked',
+      issue_url: 'https://forge.example/owner/hello/issues/1',
+      pr_url: 'https://forge.example/owner/hello/pulls/101',
+      reason_links: {},
+    },
+  ]);
   assert.match(renderStatus(status), /waiting for a human since 2026-11-12/);
 });
 
 test('a blocked dependency bot pull request is reminded, an unblocked one is not', async () => {
   const { dispatcher } = await build({ BOT_AUTHORS: 'renovate' });
-  const bot = (number, labels) => pull(number, labels, { head: { ref: 'renovate/x', sha: 'abc', repo: { full_name: repo } }, user: { login: 'renovate' } });
+  const bot = (number, labels) =>
+    pull(number, labels, {
+      head: { ref: 'renovate/x', sha: 'abc', repo: { full_name: repo } },
+      user: { login: 'renovate' },
+    });
   pulls = [bot(201, ['ai:blocked']), bot(202, [])];
   comments[201] = [comment('@marcel ForgeHands: handed over', clock - 4 * DAY)];
   await dispatcher.tick();

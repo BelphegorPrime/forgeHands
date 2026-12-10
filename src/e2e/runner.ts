@@ -5,9 +5,10 @@
 // from the first ticket of the run on. A wait for a run counts its time from the start of the run; queueing has its own allowance.
 // A ticket that the pre-flight rejects ends the scenario at once (preflight_rejected): no worker starts on it, so no pull request comes.
 import { PREFLIGHT_REJECTION } from '../agent/preflight.ts';
+import type { ProviderWait } from '../types.ts';
 import type { Predicate, Scenario, Step } from './format.ts';
-import { branchOf, probe, runTicketOf, type Probe, type Verdict } from './predicates.ts';
 import type { E2eForge, LedgerPort, TicketRun } from './port.ts';
+import { branchOf, numberOf, type Probe, probe, runTicketOf, type Verdict } from './predicates.ts';
 
 export interface RunOptions {
   repository: string;
@@ -33,6 +34,8 @@ export interface ScenarioResult {
   scenario: string;
   /** The steps held. A failed cleanup does not change it: it is reported in `cleanup` and `cleanup_reason`. */
   ok: boolean;
+  /** A wait exhausted its allowance with relevant provider degradation; not a successful scenario. */
+  inconclusive?: true;
   started: number;
   finished: number;
   /** The index of the step that failed; null when the scenario held, or when it failed before its first step. */
@@ -50,8 +53,27 @@ export interface ScenarioResult {
 
 // A step that does not hold: its message is the reason the report gives.
 class StepFailed extends Error {}
+class ProviderExhausted extends StepFailed {}
 
-const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+// Sorted, disjoint elapsed intervals. Merging at observation time keeps repeated polls and duplicate ledger rows bounded.
+function unionWaits(waits: ProviderWait[]): ProviderWait[] {
+  const merged: ProviderWait[] = [];
+  for (const { from, until } of waits.sort((a, b) => a.from - b.from)) {
+    const previous = merged.at(-1);
+    if (previous && from <= previous.until) previous.until = Math.max(previous.until, until);
+    else merged.push({ from, until });
+  }
+  return merged;
+}
+
+function elapsedWaits(waits: ProviderWait[], since: number): number {
+  return waits.reduce((sum, { from, until }) => sum + Math.max(0, until - Math.max(from, since)), 0);
+}
+
+const pause = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 const PREDICATE_KINDS = ['issue', 'pull', 'findPull', 'mergeCommit', 'branch', 'runs', 'revertRestarts'] as const;
 const MINUTE = 60000;
 /** How long a run of the suite's ticket may wait queued before its wait fails (E2E_QUEUE_MINUTES sets it in production). */
@@ -94,7 +116,13 @@ const SETTLE_MS = [2000, 4000, 8000, 16000, 30000];
 
 // The paths a compare lists, the old name of a renamed file included.
 function pathsOf(diff: { files?: { filename: string; previous_filename?: string }[] }): string[] {
-  return [...new Set((diff.files || []).flatMap((file) => [file.filename, file.previous_filename]).filter((path): path is string => Boolean(path)))];
+  return [
+    ...new Set(
+      (diff.files || [])
+        .flatMap((file) => [file.filename, file.previous_filename])
+        .filter((path): path is string => Boolean(path)),
+    ),
+  ];
 }
 
 // A path list for a message: the first ten, then the count of the rest. Paths only, never contents.
@@ -107,15 +135,31 @@ function listOf(paths: string[]): string {
 // `tip` is the commit the branch has now: the file is read at that commit, not at the branch name (a name can be answered from a cache).
 // Returns the commit the write made (null when the forge named none), or null when the file already is as it should be. A file the contents
 // API cannot read throws.
-async function restorePath(forge: E2eForge, repository: string, branch: string, tip: string, sha: string, path: string): Promise<{ commit: string | null } | null> {
+async function restorePath(
+  forge: E2eForge,
+  repository: string,
+  branch: string,
+  tip: string,
+  sha: string,
+  path: string,
+): Promise<{ commit: string | null } | null> {
   const before = await forge.readFile(repository, path, sha);
   const now = await forge.readFile(repository, path, tip);
   if (!before && !now) return null;
   // Base64 of the same bytes is the same text, so this compares the bytes; the line breaks of the encoding do not count.
   if (before && now && before.content.replace(/\s+/g, '') === now.content.replace(/\s+/g, '')) return null;
   const message = 'e2e: restore ' + path + ' as of ' + sha.slice(0, 8);
-  if (before) return { commit: await forge.writeFile(repository, path, { message, branch, content: before.content, ...(now ? { sha: now.sha } : {}) }) ?? null };
-  if (now) return { commit: await forge.deleteFile(repository, path, { message, branch, sha: now.sha }) ?? null };
+  if (before)
+    return {
+      commit:
+        (await forge.writeFile(repository, path, {
+          message,
+          branch,
+          content: before.content,
+          ...(now ? { sha: now.sha } : {}),
+        })) ?? null,
+    };
+  if (now) return { commit: (await forge.deleteFile(repository, path, { message, branch, sha: now.sha })) ?? null };
   return null;
 }
 
@@ -136,8 +180,13 @@ async function differsAt(forge: E2eForge, repository: string, sha: string, at: s
  * What commit `at` still differs from `sha` in. The candidates are the paths the compare lists and the paths of the run; every candidate is
  * then read at `at` itself, so a compare that answers late cannot make a difference (or hide one of the run's paths).
  */
-async function verdictAt(forge: E2eForge, repository: string, sha: string, at: string, touched: ReadonlySet<string> | null | undefined):
-  Promise<{ mine: string[]; untouched: string[] }> {
+async function verdictAt(
+  forge: E2eForge,
+  repository: string,
+  sha: string,
+  at: string,
+  touched: ReadonlySet<string> | null | undefined,
+): Promise<{ mine: string[]; untouched: string[] }> {
   const listed = at === sha ? [] : pathsOf(await forge.compare(repository, sha, at));
   const candidates = [...new Set([...listed, ...(touched ?? [])])];
   const mine: string[] = [];
@@ -158,7 +207,13 @@ async function verdictAt(forge: E2eForge, repository: string, sha: string, at: s
  * a path the run touched still differs after all of that; the others are returned. Commits of someone else after the restore are not judged
  * except for the paths of the run, which come back as `moved`.
  */
-export async function restoreBranch(forge: E2eForge, repository: string, branch: string, sha: string, options: RestoreOptions = {}): Promise<RestoreResult> {
+export async function restoreBranch(
+  forge: E2eForge,
+  repository: string,
+  branch: string,
+  sha: string,
+  options: RestoreOptions = {},
+): Promise<RestoreResult> {
   const attempts = Math.max(1, options.attempts ?? 3);
   const sleep = options.sleep ?? pause;
   const waitMs = options.waitMs ?? 2000;
@@ -210,11 +265,24 @@ export async function restoreBranch(forge: E2eForge, repository: string, branch:
     target = await pass();
     verdict = await verdictAt(forge, repository, sha, target, touched);
   }
-  if (verdict.mine.length) throw new Error(branch + ' still differs from ' + sha.slice(0, 8) + ' in ' + verdict.mine.length + ' file(s) of the run: ' + listOf(verdict.mine));
+  if (verdict.mine.length)
+    throw new Error(
+      branch +
+        ' still differs from ' +
+        sha.slice(0, 8) +
+        ' in ' +
+        verdict.mine.length +
+        ' file(s) of the run: ' +
+        listOf(verdict.mine),
+    );
   // A commit of someone else that landed after the restore: its changes to the paths of the run are reported, not repaired.
   let moved: string[] = [];
   let latest: string | null = null;
-  try { latest = await forge.branchTip(repository, branch); } catch { latest = null; }
+  try {
+    latest = await forge.branchTip(repository, branch);
+  } catch {
+    latest = null;
+  }
   if (latest && !seen.has(latest) && latest !== target) {
     moved = pathsOf(await forge.compare(repository, target, latest)).filter((path) => !touched || touched.has(path));
   }
@@ -260,7 +328,8 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? pause;
   const started = now();
-  const deadline = started + options.timeoutMs;
+  const baseDeadline = started + options.timeoutMs;
+  const hardDeadline = baseDeadline + options.timeoutMs;
   const { repository, forge } = options;
   const vars = new Map<string, number>();
   const tickets: number[] = [];
@@ -268,21 +337,77 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   let baseline: string | null = null;
   let failedStep: number | null = null;
   let reason: string | null = null;
+  let inconclusive = false;
 
   const probeOf = (): Probe => ({ forge, repository, defaultBranch, ledger: options.ledger, vars });
   // When each ticket of this run was created: a run-dependent wait with no run yet counts its queue allowance from there.
   const createdAt = new Map<number, number>();
   const queueMs = options.queueMs ?? DEFAULT_QUEUE_MS;
+  const providerWaits = new Map<number, ProviderWait[]>();
+  const degradedTickets = new Set<number>();
+
+  // Only the issue numbers created by this scenario can contribute provider evidence. Keep elapsed evidence even if the ledger
+  // stops returning a hold after recovery. Never grant credit for the future portion of an advertised hold.
+  const observeProvider = (): Map<number, TicketRun[]> => {
+    const currentRuns = new Map<number, TicketRun[]>();
+    const observed = now();
+    for (const ticket of tickets) {
+      let runs: TicketRun[];
+      try {
+        runs = options.ledger.runsStateOf(repository, ticket);
+      } catch {
+        continue;
+      }
+      currentRuns.set(ticket, runs);
+      const intervals: ProviderWait[] = [];
+      for (const row of runs) {
+        if (row.provider_degraded !== true) continue;
+        // An observation without an interval (e.g. a fallback) must itself belong to this scenario.
+        // Old rows and intervals from before the scenario cannot turn an ordinary failure into an inconclusive one.
+        if (
+          !row.provider_waits?.length &&
+          Math.max(row.created, row.started ?? row.created, row.finished ?? row.created) >= started
+        )
+          degradedTickets.add(ticket);
+        for (const wait of row.provider_waits ?? []) {
+          const from = Math.max(started, wait.from);
+          const until = Math.min(observed, wait.until);
+          if (Number.isFinite(from) && Number.isFinite(until) && from < until) intervals.push({ from, until });
+        }
+      }
+      if (intervals.length) {
+        degradedTickets.add(ticket);
+        providerWaits.set(ticket, unionWaits([...(providerWaits.get(ticket) ?? []), ...intervals]));
+      }
+    }
+    return currentRuns;
+  };
+
+  const deadline = (): number =>
+    Math.min(hardDeadline, baseDeadline + elapsedWaits(unionWaits([...providerWaits.values()].flat()), started));
 
   // The reason a ticket of this run was rejected by the pre-flight, or null. A read that fails is no rejection: the wait goes on.
   const rejectedTicket = async (): Promise<string | null> => {
     for (const number of tickets) {
       let comments: { body?: string }[];
-      try { comments = await forge.listComments(repository, number, 100); } catch { continue; }
+      try {
+        comments = await forge.listComments(repository, number, 100);
+      } catch {
+        continue;
+      }
       const note = comments.find((comment) => String(comment.body || '').includes(PREFLIGHT_REJECTION));
       if (!note) continue;
-      const rules = String(note.body).split('\n').filter((line) => line.startsWith('- rule')).map((line) => line.slice(2)).join('; ');
-      return 'preflight_rejected: ticket #' + number + ' breaks the pre-flight, so no worker starts on it' + (rules ? ' (' + rules.slice(0, 400) + ')' : '');
+      const rules = String(note.body)
+        .split('\n')
+        .filter((line) => line.startsWith('- rule'))
+        .map((line) => line.slice(2))
+        .join('; ');
+      return (
+        'preflight_rejected: ticket #' +
+        number +
+        ' breaks the pre-flight, so no worker starts on it' +
+        (rules ? ' (' + rules.slice(0, 400) + ')' : '')
+      );
     }
     return null;
   };
@@ -292,41 +417,82 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
   // ticket's runs in the ledger (runClockOf). A run that is queued past queueMs fails with queued_too_long, not with a timeout.
   const waitFor = async (step: Extract<Step, { do: 'wait' }>): Promise<void> => {
     const waitStart = now();
-    const fixedLimit = step.timeoutMinutes === undefined ? deadline : Math.min(deadline, waitStart + step.timeoutMinutes * 60000);
-    const runMs = step.timeoutMinutes === undefined ? deadline - waitStart : step.timeoutMinutes * 60000;
+    const explicitMs = step.timeoutMinutes === undefined ? undefined : step.timeoutMinutes * MINUTE;
+    // Freeze the run allowance at the opening of this wait, not the queue's start. A fallback starts that allowance afresh.
+    const runMs = explicitMs ?? deadline() - waitStart;
     const runDependent = 'runs' in step.for || 'revertRestarts' in step.for || 'findPull' in step.for;
     let verdict: Verdict = { ok: false, detail: 'not checked yet' };
     for (;;) {
       const rejected = await rejectedTicket();
       if (rejected) throw new StepFailed(rejected);
-      try { verdict = await probe(step.for, probeOf()); }
-      catch (error) { verdict = { ok: false, detail: 'read failed: ' + String(error?.message || error).slice(0, 200) }; }
-      if (verdict.ok) {
+      try {
+        verdict = await probe(step.for, probeOf());
+      } catch (error) {
+        verdict = { ok: false, detail: 'read failed: ' + String(error?.message || error).slice(0, 200) };
+      }
+      const currentRuns = observeProvider();
+      const scenarioLimit = deadline();
+      if (verdict.ok && now() <= scenarioLimit) {
         if (step.as) vars.set(step.as, verdict.captured as number);
         return;
       }
-      let limit = fixedLimit;
+      const ticket = runDependent ? await runTicketOf(step.for, probeOf()).catch(() => null) : null;
+      let stepLimit = explicitMs === undefined ? Infinity : waitStart + explicitMs;
       let clock: RunClock | null = null;
-      if (runDependent) {
-        const ticket = await runTicketOf(step.for, probeOf()).catch(() => null);
-        if (ticket !== null) {
-          clock = runClockOf(options.ledger.runsStateOf(repository, ticket), createdAt.get(ticket) ?? waitStart, runMs, queueMs);
-          limit = Math.min(deadline, clock.limit);
+      let queueCredit = 0;
+      if (ticket !== null) {
+        try {
+          const runs = currentRuns.get(ticket) ?? options.ledger.runsStateOf(repository, ticket);
+          clock = runClockOf(runs, createdAt.get(ticket) ?? waitStart, runMs, queueMs);
+          // Prior delays do not buy a fresh queue window: credit only time elapsed in this ticket's current queue/idle allowance.
+          queueCredit =
+            clock.state === 'running'
+              ? 0
+              : Math.min(options.timeoutMs, elapsedWaits(providerWaits.get(ticket) ?? [], clock.limit - queueMs));
+          stepLimit = clock.limit + queueCredit;
+        } catch (error) {
+          verdict = { ok: false, detail: 'read failed: ' + String(error?.message || error).slice(0, 200) };
         }
       }
+      const limit = Math.min(scenarioLimit, stepLimit);
       if (now() >= limit) {
-        if (clock?.state === 'queued') {
-          throw new StepFailed('queued_too_long: ' + clock.ahead + ' runs ahead, the run waited more than ' + Math.round(queueMs / MINUTE)
-            + ' minutes in the queue; last seen: ' + verdict.detail);
+        let affected = ticket === null ? !runDependent && degradedTickets.size > 0 : degradedTickets.has(ticket);
+        if ('issue' in step.for) {
+          try {
+            affected = degradedTickets.has(numberOf(step.for.issue, vars));
+          } catch {
+            affected = false;
+          }
         }
-        throw new StepFailed('timed out; last seen: ' + verdict.detail);
+        const explicitExhausted =
+          explicitMs !== undefined && (!clock || clock.state === 'running') && stepLimit <= scenarioLimit;
+        const providerExhausted =
+          !explicitExhausted &&
+          ((affected && scenarioLimit <= stepLimit) || (queueCredit > 0 && stepLimit <= scenarioLimit));
+        const Failure = providerExhausted ? ProviderExhausted : StepFailed;
+        if (clock?.state === 'queued') {
+          throw new Failure(
+            'queued_too_long: ' +
+              clock.ahead +
+              ' runs ahead, the run waited more than ' +
+              Math.round(queueMs / MINUTE) +
+              ' minutes in the queue; last seen: ' +
+              verdict.detail,
+          );
+        }
+        throw new Failure('timed out; last seen: ' + verdict.detail);
       }
       await sleep(Math.max(1, Math.min(options.pollMs, limit - now())));
     }
   };
 
   const runStep = async (step: Step): Promise<void> => {
-    if (now() >= deadline) throw new StepFailed('the scenario ran out of its time');
+    observeProvider();
+    const limit = deadline();
+    if (now() >= limit) {
+      const Failure = degradedTickets.size ? ProviderExhausted : StepFailed;
+      throw new Failure('the scenario ran out of its time');
+    }
     if (step.do === 'ticket') {
       // The ticket is remembered before its label is set, so that the cleanup closes it even when the label call fails.
       const issue = await forge.createIssue(repository, step.title, step.body);
@@ -346,7 +512,10 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
       if (!verdict.ok) throw new StepFailed((step.message ? step.message + ': ' : '') + verdict.detail);
       return;
     }
-    if (now() + step.seconds * 1000 > deadline) throw new StepFailed('the scenario ran out of its time before a settle');
+    if (now() + step.seconds * 1000 > limit) {
+      const Failure = degradedTickets.size ? ProviderExhausted : StepFailed;
+      throw new Failure('the scenario ran out of its time before a settle');
+    }
     await sleep(step.seconds * 1000);
   };
 
@@ -362,16 +531,24 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
     }
     failedStep = null;
   } catch (error) {
-    const where = failedStep === null ? 'before the first step' : 'step ' + (failedStep + 1) + ' (' + describeStep(scenario.steps[failedStep]) + ')';
-    reason = where + ': ' + String(error?.message || error).slice(0, 600);
+    const where =
+      failedStep === null
+        ? 'before the first step'
+        : 'step ' + (failedStep + 1) + ' (' + describeStep(scenario.steps[failedStep]) + ')';
+    inconclusive = error instanceof ProviderExhausted;
+    reason = (inconclusive ? 'provider_degraded: ' : '') + where + ': ' + String(error?.message || error).slice(0, 600);
   }
 
-  const outcome = await cleanup(repository, forge, { tickets, defaultBranch, baseline, started },
-    { sleep, ledger: options.ledger, pollMs: options.pollMs, leftoverMs: options.leftoverMs, log: options.log })
-    .catch((error): CleanupOutcome => ({ problem: String(error?.message || error).slice(0, 600), note: null }));
+  const outcome = await cleanup(
+    repository,
+    forge,
+    { tickets, defaultBranch, baseline, started },
+    { sleep, ledger: options.ledger, pollMs: options.pollMs, leftoverMs: options.leftoverMs, log: options.log },
+  ).catch((error): CleanupOutcome => ({ problem: String(error?.message || error).slice(0, 600), note: null }));
   return {
     scenario: scenario.name,
     ok: reason === null,
+    ...(inconclusive ? { inconclusive: true } : {}),
     started,
     finished: now(),
     failed_step: reason === null ? null : failedStep,
@@ -388,16 +565,33 @@ export function runNotes(ledger: LedgerPort, repository: string, tickets: number
   const parts: string[] = [];
   for (const number of tickets) {
     let runs: TicketRun[];
-    try { runs = ledger.runsStateOf(repository, number); } catch { continue; }
+    try {
+      runs = ledger.runsStateOf(repository, number);
+    } catch {
+      continue;
+    }
     if (!runs.length) continue;
-    parts.push('#' + number + ': ' + runs.length + ' run(s) (' + runs.map((run) => run.label + ', ' + run.status + ', ' + run.why).join('; ') + ')');
+    parts.push(
+      '#' +
+        number +
+        ': ' +
+        runs.length +
+        ' run(s) (' +
+        runs.map((run) => run.label + ', ' + run.status + ', ' + run.why).join('; ') +
+        ')',
+    );
   }
   return parts.length ? parts.join(' | ') : null;
 }
 
 // What a run created and must undo. `tickets` are the issues it opened; `baseline` the commit the default branch had at the start; `started`
 // the time the run started (ms): an open issue that blocks one of the tickets and was created after it is the run's own.
-interface Created { tickets: number[]; defaultBranch: string; baseline: string | null; started?: number }
+interface Created {
+  tickets: number[];
+  defaultBranch: string;
+  baseline: string | null;
+  started?: number;
+}
 
 export interface CleanupOutcome {
   /** What failed, or null when all of it held. */
@@ -417,7 +611,12 @@ const isRunBranch = (name: string, first: number): boolean => {
  * (ai/issue-<n> or ai/revert-<n>) with a number from `first` on: a delivery of an earlier scenario's ticket that lands during this run is not
  * this run's, however high its pull request number is. Null when they cannot be read; the restore then treats every difference as the run's.
  */
-async function pathsOfRun(forge: E2eForge, repository: string, baseline: string, first: number): Promise<Set<string> | null> {
+async function pathsOfRun(
+  forge: E2eForge,
+  repository: string,
+  baseline: string,
+  first: number,
+): Promise<Set<string> | null> {
   try {
     const heads = new Set<string>();
     for (const pr of await forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' })) {
@@ -427,7 +626,8 @@ async function pathsOfRun(forge: E2eForge, repository: string, baseline: string,
       if (isRunBranch(branch.name, first) && branch.sha) heads.add(branch.sha);
     }
     const paths = new Set<string>();
-    for (const head of heads) for (const path of pathsOf(await forge.compare(repository, baseline, head))) paths.add(path);
+    for (const head of heads)
+      for (const path of pathsOf(await forge.compare(repository, baseline, head))) paths.add(path);
     return paths;
   } catch {
     return null;
@@ -451,11 +651,19 @@ export interface CleanupPacing {
   log?: (line: string) => void;
 }
 
-export async function cleanup(repository: string, forge: E2eForge, created: Created, pacing: CleanupPacing = {}): Promise<CleanupOutcome> {
+export async function cleanup(
+  repository: string,
+  forge: E2eForge,
+  created: Created,
+  pacing: CleanupPacing = {},
+): Promise<CleanupOutcome> {
   const problems: string[] = [];
   const attempt = async (what: string, action: () => Promise<unknown>): Promise<void> => {
-    try { await action(); }
-    catch (error) { problems.push(what + ': ' + String(error?.message || error).slice(0, 200)); }
+    try {
+      await action();
+    } catch (error) {
+      problems.push(what + ': ' + String(error?.message || error).slice(0, 200));
+    }
   };
   // The open issues that block `number` and were created by this run (after its start). A worker can make a ticket depend on an operator
   // ticket it opened; Forgejo then answers the close of the ticket with 412, so the run's own blockers are closed first. A blocker the run did
@@ -463,11 +671,15 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
   const closeBlockers = async (number: number): Promise<void> => {
     if (created.started === undefined) return;
     let blockers: unknown;
-    try { blockers = await forge.dependencies(repository, number); }
-    catch { return; }
+    try {
+      blockers = await forge.dependencies(repository, number);
+    } catch {
+      return;
+    }
     const own = (Array.isArray(blockers) ? blockers : []) as { number: number; state?: string; created_at?: string }[];
     for (const blocker of own) {
-      if (blocker?.state !== 'open' || !(Date.parse(String(blocker.created_at ?? '')) >= (created.started as number))) continue;
+      if (blocker?.state !== 'open' || !(Date.parse(String(blocker.created_at ?? '')) >= (created.started as number)))
+        continue;
       await forge.closeIssue(repository, blocker.number);
     }
   };
@@ -475,8 +687,12 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
   // once more and retries the close once; a second 412 is the failure the cleanup reports.
   const closeTicket = async (number: number): Promise<void> => {
     await closeBlockers(number);
-    try { await forge.closeIssue(repository, number); return; }
-    catch (error) { if (!/HTTP 412\b/.test(String(error?.message))) throw error; }
+    try {
+      await forge.closeIssue(repository, number);
+      return;
+    } catch (error) {
+      if (!/HTTP 412\b/.test(String(error?.message))) throw error;
+    }
     await closeBlockers(number);
     await forge.closeIssue(repository, number);
   };
@@ -490,14 +706,16 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
     const first = Math.min(...created.tickets);
     await attempt('list pull requests', async () => {
       const pulls = await forge.listPulls(repository, { state: 'open', limit: 50, sort: 'recentupdate' });
-      for (const pr of pulls.filter((entry) => isRunBranch(branchOf(entry), first))) await attempt('close pull request #' + pr.number, () => forge.closePull(repository, pr.number));
+      for (const pr of pulls.filter((entry) => isRunBranch(branchOf(entry), first)))
+        await attempt('close pull request #' + pr.number, () => forge.closePull(repository, pr.number));
     });
     for (const number of created.tickets) await attempt('close ticket #' + number, () => closeTicket(number));
     // A closed ticket's run that is only queued would start later and deliver onto the branch of the next scenario: it is dropped here.
     // A run that is already going cannot be stopped; the cleanup waits for it below.
     if (pacing.ledger) {
       const ledger = pacing.ledger;
-      for (const number of created.tickets) await attempt('drop the queued runs of #' + number, () => ledger.dropQueued(repository, number));
+      for (const number of created.tickets)
+        await attempt('drop the queued runs of #' + number, () => ledger.dropQueued(repository, number));
     }
     // A ticket the planner split (or a run that opened another ticket) has its issues above the first ticket, and the pull request of a
     // sub-issue can merge without closing it: those are closed too. Issues and pull requests share one number space, so the walk goes up
@@ -506,12 +724,19 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
       let missing = 0;
       for (let number = first; missing < 3; number++) {
         let issue: { state: string; pull_request?: unknown } | null = null;
-        try { issue = await forge.getIssue(repository, number); }
-        catch (error) { if (!/HTTP 404\b/.test(String(error?.message))) throw error; }
-        if (!issue) { missing++; continue; }
+        try {
+          issue = await forge.getIssue(repository, number);
+        } catch (error) {
+          if (!/HTTP 404\b/.test(String(error?.message))) throw error;
+        }
+        if (!issue) {
+          missing++;
+          continue;
+        }
         missing = 0;
         // The issue endpoint answers for pull requests too: a pull request is not a sub-issue (the pull requests of the run are closed above).
-        if (issue.state === 'open' && !issue.pull_request) await attempt('close issue #' + number, () => forge.closeIssue(repository, number));
+        if (issue.state === 'open' && !issue.pull_request)
+          await attempt('close issue #' + number, () => forge.closeIssue(repository, number));
       }
     });
     if (pacing.ledger) {
@@ -522,15 +747,24 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
       for (let poll = 0; ; poll++) {
         let active: string[];
         try {
-          active = created.tickets.flatMap((number) => ledger.runsStateOf(repository, number)
-            .filter((run) => ACTIVE_RUN.has(run.status)).map((run) => '#' + number + ' ' + run.status));
+          active = created.tickets.flatMap((number) =>
+            ledger
+              .runsStateOf(repository, number)
+              .filter((run) => ACTIVE_RUN.has(run.status))
+              .map((run) => '#' + number + ' ' + run.status),
+          );
         } catch (error) {
           problems.push('read the runs of the tickets: ' + String(error?.message || error).slice(0, 200));
           break;
         }
         if (!active.length) break;
         if (poll >= polls) {
-          problems.push('runs of the tickets still going after ' + Math.round((pacing.leftoverMs ?? DEFAULT_LEFTOVER_MS) / 1000) + ' s: ' + listOf(active));
+          problems.push(
+            'runs of the tickets still going after ' +
+              Math.round((pacing.leftoverMs ?? DEFAULT_LEFTOVER_MS) / 1000) +
+              ' s: ' +
+              listOf(active),
+          );
           break;
         }
         await nap(pollMs);
@@ -538,7 +772,8 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
     }
     await attempt('list branches', async () => {
       for (const branch of await forge.listBranches(repository)) {
-        if (isRunBranch(branch.name, first)) await attempt('delete branch ' + branch.name, () => forge.deleteBranch(repository, branch.name));
+        if (isRunBranch(branch.name, first))
+          await attempt('delete branch ' + branch.name, () => forge.deleteBranch(repository, branch.name));
       }
     });
   }
@@ -546,15 +781,31 @@ export async function cleanup(repository: string, forge: E2eForge, created: Crea
   if (created.baseline && created.defaultBranch) {
     const baseline = created.baseline;
     await attempt('reset ' + created.defaultBranch, async () => {
-      const result = await restoreBranch(forge, repository, created.defaultBranch, baseline, { touched, sleep: pacing.sleep, log: pacing.log });
+      const result = await restoreBranch(forge, repository, created.defaultBranch, baseline, {
+        touched,
+        sleep: pacing.sleep,
+        log: pacing.log,
+      });
       const notes: string[] = [];
       if (result.untouched.length) {
-        notes.push(created.defaultBranch + ' still differs from ' + baseline.slice(0, 8) + ' in ' + result.untouched.length
-          + ' file(s) the run did not touch, left alone: ' + listOf(result.untouched));
+        notes.push(
+          created.defaultBranch +
+            ' still differs from ' +
+            baseline.slice(0, 8) +
+            ' in ' +
+            result.untouched.length +
+            ' file(s) the run did not touch, left alone: ' +
+            listOf(result.untouched),
+        );
       }
       if (result.moved.length) {
-        notes.push(created.defaultBranch + ' moved on after the restore: a commit of someone else changed ' + result.moved.length
-          + ' file(s) of the run, left alone: ' + listOf(result.moved));
+        notes.push(
+          created.defaultBranch +
+            ' moved on after the restore: a commit of someone else changed ' +
+            result.moved.length +
+            ' file(s) of the run, left alone: ' +
+            listOf(result.moved),
+        );
       }
       if (notes.length) note = notes.join('; ');
     });

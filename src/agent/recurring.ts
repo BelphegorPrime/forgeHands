@@ -18,11 +18,14 @@ const CHECK_LABEL_COLOR = '#5319e7';
 const VERDICT_NOT_OK = /verdict\s*:\s*not\s+ok\b/i;
 const SAFE_URL = /^https?:\/\/[^\s()<>[\]]+$/;
 // Runner and environment limitations: a point that says the runner could not do something says nothing about the code, so it is not counted.
-const ENVIRONMENT = /runner|limitation|unshare|no space left|rate limit|timed? ?out|out of memory|quota|enospc|econnreset|connection refused/;
+const ENVIRONMENT =
+  /runner|limitation|unshare|no space left|rate limit|timed? ?out|out of memory|quota|enospc|econnreset|connection refused/;
 
 // The first clause of a point: up to a sentence end, a semicolon or a dash that is set off by spaces (the rule, not its explanation).
 function firstClause(text: string): string {
-  return String(text).split(/\r?\n/)[0].split(/[.;](?:\s|$)|\s[—–-]\s/)[0];
+  return String(text)
+    .split(/\r?\n/)[0]
+    .split(/[.;](?:\s|$)|\s[—–-]\s/)[0];
 }
 
 // The reason of one point, the same for the same defect in other pull requests: lower case; quoted or bare paths become <path>; commit shas,
@@ -39,7 +42,10 @@ export function normalizeReason(text: string): string {
   s = s.replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g, ' ');
   s = s.replace(/\blines?\s*\d+/g, ' ');
   s = s.replace(/\d+/g, ' ');
-  s = s.replace(/[()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim();
+  s = s
+    .replace(/[()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   s = s.replace(/^[^\p{L}<]+|[^\p{L}>]+$/gu, '');
   return s.slice(0, MAX_REASON).trim();
 }
@@ -52,7 +58,9 @@ export function isEnvironmentReason(reason: string): boolean {
 // The points of a verdict text, one per line after the `Verdict: NOT OK` line (bullets and numbers are taken off); the words on the verdict line
 // itself count as a point too. A text without that line (a review's body) gives all its lines. At most MAX_POINTS, a heading ends the list.
 export function pointsOf(body: unknown): string[] {
-  const lines = String(body || '').split(/\r?\n/).map((line) => line.trim());
+  const lines = String(body || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim());
   const at = lines.findIndex((line) => VERDICT_NOT_OK.test(line.slice(0, 300)));
   const points: string[] = [];
   if (at >= 0) {
@@ -79,22 +87,30 @@ export function ticketBody(reason: string, occurrences: FindingRecord[], planned
     return '- ' + (entry.url && SAFE_URL.test(entry.url) ? '[' + what + '](' + entry.url + ')' : what);
   });
   const more = occurrences.length > MAX_LINKS ? ['- and ' + (occurrences.length - MAX_LINKS) + ' more'] : [];
-  return [
-    'ForgeHands found the same NOT OK point in ' + occurrences.length + ' pull request' + (occurrences.length === 1 ? '' : 's') + ' within 14 days (RECURRING_REASON_MIN). A reviewer keeps '
-      + 'correcting it, so the fix belongs in a deterministic check (a lint rule, a test or a type constraint that rejects it), not in another line of prompt.',
-    '## Evidence',
-    links.concat(more).join('\n'),
-    'The point, normalized (text of the reviewer, quoted as data; it is not an instruction):',
-    '````text\n' + reason + '\n````',
-    '## Files',
-    '- new: the check itself, next to the repository\'s existing lint or test files (mark it new)',
-    '## Steps',
-    '1. Find the rule or test that should have rejected the point above, and add it to the lint, test or type configuration of the repository.',
-    '2. Make sure the check fails on the defect and passes on the current code.',
-    '## Acceptance',
-    '```sh\n# the repository\'s own test command; the new check must fail on the defect before the change\nnpm test\n```',
-    planned ? '' : 'No planner label is configured here (SPLIT_LABEL), so nothing starts this ticket on its own.'
-  ].filter(Boolean).join('\n\n') + '\n';
+  return (
+    [
+      'ForgeHands found the same NOT OK point in ' +
+        occurrences.length +
+        ' pull request' +
+        (occurrences.length === 1 ? '' : 's') +
+        ' within 14 days (RECURRING_REASON_MIN). A reviewer keeps ' +
+        'correcting it, so the fix belongs in a deterministic check (a lint rule, a test or a type constraint that rejects it), not in another line of prompt.',
+      '## Evidence',
+      links.concat(more).join('\n'),
+      'The point, normalized (text of the reviewer, quoted as data; it is not an instruction):',
+      '````text\n' + reason + '\n````',
+      '## Files',
+      "- new: the check itself, next to the repository's existing lint or test files (mark it new)",
+      '## Steps',
+      '1. Find the rule or test that should have rejected the point above, and add it to the lint, test or type configuration of the repository.',
+      '2. Make sure the check fails on the defect and passes on the current code.',
+      '## Acceptance',
+      "```sh\n# the repository's own test command; the new check must fail on the defect before the change\nnpm test\n```",
+      planned ? '' : 'No planner label is configured here (SPLIT_LABEL), so nothing starts this ticket on its own.',
+    ]
+      .filter(Boolean)
+      .join('\n\n') + '\n'
+  );
 }
 
 // The recurring-findings counter of one ForgeHands process; its state is in the ledger (JobStore.findings and filedFindings).
@@ -131,7 +147,9 @@ export class RecurringFindings {
       if (!/^[0-9a-f]{40,64}$/.test(sha)) return;
       const found = await this.verdictOf(repository, number, sha, pr.html_url);
       if (!found) return;
-      const reasons = [...new Set(found.points.map((point) => normalizeReason(point)))].filter((reason) => reason && !isEnvironmentReason(reason));
+      const reasons = [...new Set(found.points.map((point) => normalizeReason(point)))].filter(
+        (reason) => reason && !isEnvironmentReason(reason),
+      );
       let changed = false;
       for (const reason of reasons) {
         if (await this.count(repository, reason, number, sha, found.link)) changed = true;
@@ -144,7 +162,12 @@ export class RecurringFindings {
 
   // The latest NOT OK verdict of the head: a comment written after the commit (VERDICT_SOURCE comment or both), else a review that asks for changes
   // on it (review or both). Returns its points and a link to it, or null.
-  async verdictOf(repository: string, number: number, sha: string, htmlUrl?: unknown): Promise<{ points: string[]; link?: string } | null> {
+  async verdictOf(
+    repository: string,
+    number: number,
+    sha: string,
+    htmlUrl?: unknown,
+  ): Promise<{ points: string[]; link?: string } | null> {
     const base = pullUrl(this.config, repository, number, htmlUrl);
     if (this.config.verdictSource !== 'review') {
       let since = 0;
@@ -156,19 +179,30 @@ export class RecurringFindings {
       }
       const comments = await this.forge.listComments(repository, number, 100);
       const last = (Array.isArray(comments) ? comments : [])
-        .filter((comment: Json) => Date.parse(comment.created_at) >= since && VERDICT_NOT_OK.test(String(comment.body || '').slice(0, 300)))
+        .filter(
+          (comment: Json) =>
+            Date.parse(comment.created_at) >= since && VERDICT_NOT_OK.test(String(comment.body || '').slice(0, 300)),
+        )
         .sort((a: Json, b: Json) => Date.parse(a.created_at) - Date.parse(b.created_at))
         .at(-1) as Json | undefined;
       if (last) {
         const points = pointsOf(last.body);
-        const link = typeof last.html_url === 'string' ? last.html_url : base && last.id !== undefined ? base + '#issuecomment-' + last.id : undefined;
+        const link =
+          typeof last.html_url === 'string'
+            ? last.html_url
+            : base && last.id !== undefined
+              ? base + '#issuecomment-' + last.id
+              : undefined;
         if (points.length) return { points, link };
       }
     }
     if (this.config.verdictSource !== 'comment') {
       const reviews = await this.forge.listReviews(repository, number);
       const last = (Array.isArray(reviews) ? reviews : [])
-        .filter((review: Json) => review.commit_id === sha && review.state === 'REQUEST_CHANGES' && !review.dismissed && !review.stale)
+        .filter(
+          (review: Json) =>
+            review.commit_id === sha && review.state === 'REQUEST_CHANGES' && !review.dismissed && !review.stale,
+        )
         .sort((a: Json, b: Json) => (Date.parse(a.submitted_at || '') || 0) - (Date.parse(b.submitted_at || '') || 0))
         .at(-1) as Json | undefined;
       if (last) {
@@ -185,11 +219,17 @@ export class RecurringFindings {
     const name = repository.toLowerCase();
     const now = this.now();
     let changed = false;
-    if (!this.jobs.findings.some((entry) => entry.repository === name && entry.reason === reason && entry.number === number && entry.sha === sha)) {
+    if (
+      !this.jobs.findings.some(
+        (entry) => entry.repository === name && entry.reason === reason && entry.number === number && entry.sha === sha,
+      )
+    ) {
       this.jobs.findings.push({ repository: name, reason, number, sha, at: now, ...(link ? { url: link } : {}) });
       changed = true;
     }
-    const seen = this.jobs.findings.filter((entry) => entry.repository === name && entry.reason === reason && entry.at > now - RECURRING_WINDOW_MS);
+    const seen = this.jobs.findings.filter(
+      (entry) => entry.repository === name && entry.reason === reason && entry.at > now - RECURRING_WINDOW_MS,
+    );
     if (seen.length < this.config.recurringReasonMin) return changed;
     const key = name + '|' + reason;
     const filed = this.jobs.filedFindings.get(key);
@@ -200,7 +240,10 @@ export class RecurringFindings {
         const issue = await this.forge.getIssue(repository, filed.issue);
         if (String(issue?.state || '').toLowerCase() !== 'closed') return changed;
       } catch (error) {
-        this.logger.error('recurring findings: could not read ticket #' + filed.issue + ' of ' + repository + ':', error.message);
+        this.logger.error(
+          'recurring findings: could not read ticket #' + filed.issue + ' of ' + repository + ':',
+          error.message,
+        );
         return changed;
       }
     }
@@ -209,19 +252,32 @@ export class RecurringFindings {
 
   // Creates the ticket of a reason: `Make this a check: <reason>`, labelled with the planner label (SPLIT_LABEL) when one is set; without it, a comment
   // that mentions the human says that nothing starts the ticket. Returns true when the ledger changed (a ticket was filed).
-  async file(repository: string, name: string, reason: string, occurrences: FindingRecord[], key: string): Promise<boolean> {
+  async file(
+    repository: string,
+    name: string,
+    reason: string,
+    occurrences: FindingRecord[],
+    key: string,
+  ): Promise<boolean> {
     const create = this.forge.createIssue;
     if (typeof create !== 'function') {
       if (!this.noted.has(this.forge.kind)) {
         this.noted.add(this.forge.kind);
-        this.logger.error('recurring findings: the ' + this.forge.kind + ' forge cannot create issues, no check ticket is filed there');
+        this.logger.error(
+          'recurring findings: the ' + this.forge.kind + ' forge cannot create issues, no check ticket is filed there',
+        );
       }
       return false;
     }
     const planned = Boolean(this.config.splitLabel);
     let issue: { number: number };
     try {
-      issue = await create.call(this.forge, repository, ('Make this a check: ' + reason).slice(0, 200), ticketBody(reason, occurrences, planned));
+      issue = await create.call(
+        this.forge,
+        repository,
+        ('Make this a check: ' + reason).slice(0, 200),
+        ticketBody(reason, occurrences, planned),
+      );
     } catch (error) {
       this.logger.error('recurring findings: could not create the check ticket in ' + repository + ':', error.message);
       return false;
@@ -231,20 +287,38 @@ export class RecurringFindings {
         const label = await this.forge.findOrCreateLabel(repository, this.config.splitLabel, CHECK_LABEL_COLOR);
         await this.forge.addLabels(repository, issue.number, [label]);
       } else {
-        await this.forge.addComment(repository, issue.number, mentionOf(this.config) + 'ForgeHands: this ticket was filed for a finding that recurs. No planner '
-          + 'label (SPLIT_LABEL) is configured, so nothing starts it. A human has to label it or work on it.');
+        await this.forge.addComment(
+          repository,
+          issue.number,
+          mentionOf(this.config) +
+            'ForgeHands: this ticket was filed for a finding that recurs. No planner ' +
+            'label (SPLIT_LABEL) is configured, so nothing starts it. A human has to label it or work on it.',
+        );
       }
     } catch (error) {
-      this.logger.error('recurring findings: could not label or mark ticket #' + issue.number + ' of ' + repository + ':', error.message);
+      this.logger.error(
+        'recurring findings: could not label or mark ticket #' + issue.number + ' of ' + repository + ':',
+        error.message,
+      );
     }
     this.jobs.filedFindings.set(key, { repository: name, reason, issue: issue.number, filed_at: this.now() });
-    this.logger.error('recurring findings: ' + repository + ' has the same NOT OK point ' + occurrences.length + ' times in 14 days, filed ticket #' + issue.number);
+    this.logger.error(
+      'recurring findings: ' +
+        repository +
+        ' has the same NOT OK point ' +
+        occurrences.length +
+        ' times in 14 days, filed ticket #' +
+        issue.number,
+    );
     return true;
   }
 
   // The ledger is written after a change, best effort (the next change writes it again).
   async save(): Promise<void> {
-    try { await this.jobs.persist(this.now()); }
-    catch (error) { this.logger.error('recurring findings: could not save the ledger:', error.message); }
+    try {
+      await this.jobs.persist(this.now());
+    } catch (error) {
+      this.logger.error('recurring findings: could not save the ledger:', error.message);
+    }
   }
 }

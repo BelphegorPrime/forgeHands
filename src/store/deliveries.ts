@@ -35,17 +35,21 @@ export class DeliveryStore {
     this.inflight.add(key);
     return 'new';
   }
-  release(key: string): void { this.inflight.delete(key); }
+  release(key: string): void {
+    this.inflight.delete(key);
+  }
   async mark(key: string): Promise<void> {
     this.records.set(key, Date.now());
-    this.writes = this.writes.catch(() => {}).then(async () => {
-      const cutoff = Date.now() - TTL_MS;
-      for (const [id, value] of this.records) if (value < cutoff) this.records.delete(id);
-      await mkdir(dirname(this.file), { recursive: true });
-      const temp = this.file + '.' + process.pid + '.tmp';
-      await writeFile(temp, JSON.stringify(Object.fromEntries(this.records)), { mode: 0o600 });
-      await rename(temp, this.file);
-    });
+    this.writes = this.writes
+      .catch(() => {})
+      .then(async () => {
+        const cutoff = Date.now() - TTL_MS;
+        for (const [id, value] of this.records) if (value < cutoff) this.records.delete(id);
+        await mkdir(dirname(this.file), { recursive: true });
+        const temp = this.file + '.' + process.pid + '.tmp';
+        await writeFile(temp, JSON.stringify(Object.fromEntries(this.records)), { mode: 0o600 });
+        await rename(temp, this.file);
+      });
     await this.writes;
   }
 }

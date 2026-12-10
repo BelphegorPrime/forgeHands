@@ -35,8 +35,10 @@ const STALL_MAX_READS = 20;
 // The line the restarted run of a stalled ticket is given (its message, after the ticket's text). Empty for any other run.
 export function stallLine(event: ForgeEvent): string {
   return event.stall_retry
-    ? '\n\nYour last run on this ticket ended without a pull request, without a comment and with the ticket still open, so nothing was delivered. '
-      + 'This is a fresh run: deliver this time, by pushing the branch ai/issue-' + event.issue.number + ' and opening its pull request, or by closing the ticket when it is done.'
+    ? '\n\nYour last run on this ticket ended without a pull request, without a comment and with the ticket still open, so nothing was delivered. ' +
+        'This is a fresh run: deliver this time, by pushing the branch ai/issue-' +
+        event.issue.number +
+        ' and opening its pull request, or by closing the ticket when it is done.'
     : '';
 }
 
@@ -71,8 +73,17 @@ export class ReviewSweep {
   timer: NodeJS.Timeout | undefined;
   firstTimer: NodeJS.Timeout | undefined;
 
-  constructor(config: DirectConfig, jobs: JobStore, forge: Forge, merger: Merger, enqueue: (event: ForgeEvent) => Promise<{ status: string }>, logger: Logger, now: () => number = Date.now,
-    hooks: StuckHooks = { block: async () => {}, rounds: () => 0 }, epics: EpicSweepHooks = { startReview: async () => false }) {
+  constructor(
+    config: DirectConfig,
+    jobs: JobStore,
+    forge: Forge,
+    merger: Merger,
+    enqueue: (event: ForgeEvent) => Promise<{ status: string }>,
+    logger: Logger,
+    now: () => number = Date.now,
+    hooks: StuckHooks = { block: async () => {}, rounds: () => 0 },
+    epics: EpicSweepHooks = { startReview: async () => false },
+  ) {
     this.config = config;
     this.jobs = jobs;
     this.forge = forge;
@@ -86,14 +97,22 @@ export class ReviewSweep {
 
   // Needs the forge (FORGEJO_URL and FORGEJO_TOKEN) and a route of kind ci_success: without them a review has no way to start.
   get enabled(): boolean {
-    return this.config.reviewSweepMinutes > 0 && this.config.forgejo !== null && [...this.config.routes.values()].some((route) => route.kind === 'ci_success');
+    return (
+      this.config.reviewSweepMinutes > 0 &&
+      this.config.forgejo !== null &&
+      [...this.config.routes.values()].some((route) => route.kind === 'ci_success')
+    );
   }
 
   start(): void {
     if (!this.enabled) return;
-    this.firstTimer = setTimeout(() => { void this.run(); }, FIRST_PASS_MS);
+    this.firstTimer = setTimeout(() => {
+      void this.run();
+    }, FIRST_PASS_MS);
     this.firstTimer.unref?.();
-    this.timer = setInterval(() => { void this.run(); }, this.config.reviewSweepMinutes * 60000);
+    this.timer = setInterval(() => {
+      void this.run();
+    }, this.config.reviewSweepMinutes * 60000);
     this.timer.unref?.();
   }
 
@@ -107,8 +126,13 @@ export class ReviewSweep {
     if (!this.enabled) return Promise.resolve(0);
     if (!this.running) {
       this.running = this.pass()
-        .catch((error) => { this.logger.error('review sweep failed:', error.message); return 0; })
-        .finally(() => { this.running = null; });
+        .catch((error) => {
+          this.logger.error('review sweep failed:', error.message);
+          return 0;
+        })
+        .finally(() => {
+          this.running = null;
+        });
     }
     return this.running;
   }
@@ -147,7 +171,16 @@ export class ReviewSweep {
         try {
           state = await this.merger.ciGreen(repository, sha);
         } catch (error) {
-          this.logger.error('review sweep: could not read the status of ' + sha.slice(0, 7) + ' (' + repository + '#' + pr.number + '):', error.message);
+          this.logger.error(
+            'review sweep: could not read the status of ' +
+              sha.slice(0, 7) +
+              ' (' +
+              repository +
+              '#' +
+              pr.number +
+              '):',
+            error.message,
+          );
           continue;
         }
         if (!state) continue; // pending, failed or not reported: the CI events own that commit
@@ -157,10 +190,15 @@ export class ReviewSweep {
           if (result.status === 'queued' || result.status === 'deferred') {
             starts += 1;
             metrics.inc('forgehands_review_sweep_starts_total');
-            this.logger.error(repository + '#' + pr.number + ': head ' + sha.slice(0, 7) + ' has no review, starting it');
+            this.logger.error(
+              repository + '#' + pr.number + ': head ' + sha.slice(0, 7) + ' has no review, starting it',
+            );
           }
         } catch (error) {
-          this.logger.error('review sweep: could not start the review of ' + repository + '#' + pr.number + ':', error.message);
+          this.logger.error(
+            'review sweep: could not start the review of ' + repository + '#' + pr.number + ':',
+            error.message,
+          );
         }
       }
     }
@@ -171,7 +209,10 @@ export class ReviewSweep {
   // The ledger is saved when it changed; a failed save is logged (the next pass saves again).
   async sweepEpicReviews(repository: string, now: number): Promise<void> {
     try {
-      const changed = await sweepEpics({ config: this.config, jobs: this.jobs, forge: this.forge, logger: this.logger, now, hooks: this.epics }, repository);
+      const changed = await sweepEpics(
+        { config: this.config, jobs: this.jobs, forge: this.forge, logger: this.logger, now, hooks: this.epics },
+        repository,
+      );
       if (changed) await this.jobs.persist(now);
     } catch (error) {
       this.logger.error('epic sweep failed for ' + repository + ':', (error as Error).message);
@@ -181,18 +222,43 @@ export class ReviewSweep {
   // Is this an agent pull request (ai/issue-<n>, in the repository itself), a revert pull request, or a bot pull request the config lets through?
   // Labels that already say something (approved, changes, blocked, hold), a draft, a head from a fork, or a pull request too old: no.
   candidate(repository: string, pr: Json): { issue: number; bot: boolean } | null {
-    if (!pr || pr.state !== 'open' || pr.merged || this.isDraft(pr) || typeof pr.head?.sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)) return null;
+    if (
+      !pr ||
+      pr.state !== 'open' ||
+      pr.merged ||
+      this.isDraft(pr) ||
+      typeof pr.head?.sha !== 'string' ||
+      !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)
+    )
+      return null;
     if (!Number.isSafeInteger(pr.number) || pr.number <= 0) return null;
     const ref = pullBranch(pr);
-    if (typeof pr.head?.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()) return null;
+    if (
+      typeof pr.head?.repo?.full_name === 'string' &&
+      pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()
+    )
+      return null;
     if (this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation) return null;
     const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
-    if ([this.config.approvedLabel, this.config.changesLabel, this.config.blockedLabel, this.config.holdLabel, REVIEW_ESCALATE_LABEL].some((name) => labels.includes(name))) return null;
+    if (
+      [
+        this.config.approvedLabel,
+        this.config.changesLabel,
+        this.config.blockedLabel,
+        this.config.holdLabel,
+        REVIEW_ESCALATE_LABEL,
+      ].some((name) => labels.includes(name))
+    )
+      return null;
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || this.now() - created > MAX_AGE_MS) return null;
     const agent = /^ai\/issue-(\d+)$/.exec(ref);
     if (agent) return { issue: Number(agent[1]), bot: false };
-    const bots = { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos };
+    const bots = {
+      authors: this.config.botAuthors,
+      prefixes: this.config.botBranchPrefixes,
+      repos: this.config.botRepos,
+    };
     if (REVERT_BRANCH.test(ref) || isBotPull(bots, pr, repository)) return { issue: pr.number, bot: true };
     return null;
   }
@@ -218,7 +284,8 @@ export class ReviewSweep {
     const issueKey = candidate.bot ? name + '!pr' + number : name + '#' + candidate.issue;
     if (this.activeOn(repository, number, issueKey)) return true;
     return this.jobs.list().some((job: Job) => {
-      const onPull = job.event?.repository?.full_name?.toLowerCase() === name && job.event?.pull_request?.number === number;
+      const onPull =
+        job.event?.repository?.full_name?.toLowerCase() === name && job.event?.pull_request?.number === number;
       if (!onPull || job.event.ci?.commit_sha?.toLowerCase() !== sha) return false;
       const kind = this.config.routes.get(job.label)?.kind;
       return kind === 'ci_success' || kind === 'sensitive_review';
@@ -229,7 +296,8 @@ export class ReviewSweep {
   activeOn(repository: string, number: number, issueKey: string): boolean {
     const name = repository.toLowerCase();
     return this.jobs.list().some((job: Job) => {
-      const onPull = job.event?.repository?.full_name?.toLowerCase() === name && job.event?.pull_request?.number === number;
+      const onPull =
+        job.event?.repository?.full_name?.toLowerCase() === name && job.event?.pull_request?.number === number;
       return ACTIVE.has(job.status) && (onPull || job.key.split(':')[0] === issueKey);
     });
   }
@@ -264,8 +332,11 @@ export class ReviewSweep {
       changed = true;
     }
     if (changed) {
-      try { await this.jobs.persist(now); }
-      catch (error) { this.logger.error('stuck watchdog: could not save the ledger:', error.message); }
+      try {
+        await this.jobs.persist(now);
+      } catch (error) {
+        this.logger.error('stuck watchdog: could not save the ledger:', error.message);
+      }
     }
   }
 
@@ -296,7 +367,12 @@ export class ReviewSweep {
       if (!Number.isSafeInteger(number)) continue;
       runs.set(number, [...(runs.get(number) ?? []), job]);
     }
-    const numbers = new Set([...runs.keys(), ...[...this.jobs.stalled.values()].filter((record) => record.repository.toLowerCase() === name).map((record) => record.issue)]);
+    const numbers = new Set([
+      ...runs.keys(),
+      ...[...this.jobs.stalled.values()]
+        .filter((record) => record.repository.toLowerCase() === name)
+        .map((record) => record.issue),
+    ]);
     let acted = 0;
     let dirty = false;
     // The cheap decisions come first (no forge read): what still needs a read is a candidate, and the candidates are read oldest finished run first.
@@ -305,17 +381,49 @@ export class ReviewSweep {
       const key = name + '#' + number;
       const record = this.jobs.stalled.get(key);
       const own = runs.get(number) ?? [];
-      if (exempt(number)) { if (record) { this.jobs.stalled.delete(key); acted += 1; } continue; }
+      if (exempt(number)) {
+        if (record) {
+          this.jobs.stalled.delete(key);
+          acted += 1;
+        }
+        continue;
+      }
       // A ticket that waits for an open operator ticket (OPERATOR_LABEL, see agent/operator.ts) is not stalled: a person has to do the operator's
       // part first, and the ticket starts when that is closed. Its record, if any, goes.
-      if (own.some((job) => (job.waiting_for ?? []).some((waited) => this.jobs.operatorTickets.has(name + '#' + waited)))) { if (record) { this.jobs.stalled.delete(key); acted += 1; } continue; }
+      if (
+        own.some((job) => (job.waiting_for ?? []).some((waited) => this.jobs.operatorTickets.has(name + '#' + waited)))
+      ) {
+        if (record) {
+          this.jobs.stalled.delete(key);
+          acted += 1;
+        }
+        continue;
+      }
       // A run that waits, is queued or runs: the ticket moves on (its record, if any, stays).
       if (own.some((job) => ACTIVE.has(job.status))) continue;
-      if (agent.has(number)) { if (record) { this.jobs.stalled.delete(key); acted += 1; } continue; }
-      const last = own.reduce<Job | null>((newest, job) => (!newest || endOf(job) > endOf(newest) ? job : newest), null);
-      if (!last || (last.status !== 'done' && last.status !== 'failed')) { if (!last && record) this.jobs.stalled.delete(key); continue; }
+      if (agent.has(number)) {
+        if (record) {
+          this.jobs.stalled.delete(key);
+          acted += 1;
+        }
+        continue;
+      }
+      const last = own.reduce<Job | null>(
+        (newest, job) => (!newest || endOf(job) > endOf(newest) ? job : newest),
+        null,
+      );
+      if (!last || (last.status !== 'done' && last.status !== 'failed')) {
+        if (!last && record) this.jobs.stalled.delete(key);
+        continue;
+      }
       // The ledger knows the ticket as closed (every job marked archived_view, see JobStore.markClosed) or deleted in the forge: it is not read at all.
-      if (own.every((job) => job.archived_view) || this.jobs.isDeletedInForge(key)) { if (record) { this.jobs.stalled.delete(key); acted += 1; } continue; }
+      if (own.every((job) => job.archived_view) || this.jobs.isDeletedInForge(key)) {
+        if (record) {
+          this.jobs.stalled.delete(key);
+          acted += 1;
+        }
+        continue;
+      }
       // Without a record only a restart can come of a read, and a run that ended less than the stall time ago is not stalled yet.
       if (!record && now - endOf(last) < minutes * MINUTE_MS) continue;
       candidates.push({ number, key, record, own, last });
@@ -343,18 +451,25 @@ export class ReviewSweep {
         // reads of the pass (it happens once per ticket).
         if (issue?.state === 'closed' && this.jobs.markClosed(own[0].key.split(':')[0])) dirty = true;
         else reads += 1;
-        if (record) { this.jobs.stalled.delete(key); acted += 1; }
+        if (record) {
+          this.jobs.stalled.delete(key);
+          acted += 1;
+        }
         continue;
       }
       reads += 1;
       const labels: string[] = (issue.labels || []).map((label: Json) => label?.name);
       if (labels.some((label) => this.config.epicLabels.has(label) || label === this.config.splitLabel)) continue; // epics and planner tickets: the epic-gap path
       // The human took BLOCKED_LABEL off: the record goes, and the ticket is looked at afresh.
-      if (record?.human && !labels.includes(this.config.blockedLabel)) { this.jobs.stalled.delete(key); acted += 1; }
+      if (record?.human && !labels.includes(this.config.blockedLabel)) {
+        this.jobs.stalled.delete(key);
+        acted += 1;
+      }
       const current = this.jobs.stalled.get(key);
       if (labels.includes(this.config.blockedLabel) || labels.includes(this.config.holdLabel)) continue;
       const route = this.config.routes.get(last.label);
-      if (route?.kind !== 'issue' || this.config.epicLabels.has(last.label) || last.label === this.config.splitLabel) continue;
+      if (route?.kind !== 'issue' || this.config.epicLabels.has(last.label) || last.label === this.config.splitLabel)
+        continue;
       if (current?.run === last.id) continue; // acted on this run already
       if (now - endOf(last) < minutes * MINUTE_MS) continue;
       if (!current) {
@@ -363,45 +478,108 @@ export class ReviewSweep {
         try {
           status = (await this.enqueue(this.stallEvent(last.event, target))).status;
         } catch (error) {
-          this.logger.error('ticket watchdog: could not start ' + repository + '#' + number + ' once more:', error.message);
+          this.logger.error(
+            'ticket watchdog: could not start ' + repository + '#' + number + ' once more:',
+            error.message,
+          );
         }
         const restarted = status === 'queued' || status === 'waiting' || status === 'deferred';
         metrics.inc('forgehands_stalled_ticket_actions_total', { action: restarted ? 'restart' : 'human' });
-        this.logger.error(repository + '#' + number + ': stalled (its last run ' + last.id + ' ended without a delivery), ' + (restarted ? 'started once more on ' + target : 'the start failed, the human is called'));
-        this.jobs.stalled.set(key, { repository: name, issue: number, run: last.id, restarts: 1, human: !restarted, at: now });
+        this.logger.error(
+          repository +
+            '#' +
+            number +
+            ': stalled (its last run ' +
+            last.id +
+            ' ended without a delivery), ' +
+            (restarted ? 'started once more on ' + target : 'the start failed, the human is called'),
+        );
+        this.jobs.stalled.set(key, {
+          repository: name,
+          issue: number,
+          run: last.id,
+          restarts: 1,
+          human: !restarted,
+          at: now,
+        });
         acted += 1;
-        if (!restarted) await this.hooks.block(this.ticketEvent(last.event), this.stalledText(number, minutes, 'the start did not work'), 'stalled_ticket');
+        if (!restarted)
+          await this.hooks.block(
+            this.ticketEvent(last.event),
+            this.stalledText(number, minutes, 'the start did not work'),
+            'stalled_ticket',
+          );
         continue;
       }
       // A restarted run that ended without a delivery too: the human is called.
       metrics.inc('forgehands_stalled_ticket_actions_total', { action: 'human' });
-      this.logger.error(repository + '#' + number + ': stalled again after the restart (' + last.id + '), the human is called');
-      this.jobs.stalled.set(key, { repository: name, issue: number, run: last.id, restarts: current.restarts, human: true, at: now });
+      this.logger.error(
+        repository + '#' + number + ': stalled again after the restart (' + last.id + '), the human is called',
+      );
+      this.jobs.stalled.set(key, {
+        repository: name,
+        issue: number,
+        run: last.id,
+        restarts: current.restarts,
+        human: true,
+        at: now,
+      });
       acted += 1;
-      await this.hooks.block(this.ticketEvent(last.event), this.stalledText(number, minutes, 'the run started once more ended the same way'), 'stalled_ticket');
+      await this.hooks.block(
+        this.ticketEvent(last.event),
+        this.stalledText(number, minutes, 'the run started once more ended the same way'),
+        'stalled_ticket',
+      );
     }
     if (candidates.length) this.stallCursor.set(name, (start + visited) % candidates.length);
     if (acted || dirty) {
-      try { await this.jobs.persist(now); }
-      catch (error) { this.logger.error('ticket watchdog: could not save the ledger:', error.message); }
+      try {
+        await this.jobs.persist(now);
+      } catch (error) {
+        this.logger.error('ticket watchdog: could not save the ledger:', error.message);
+      }
     }
     return acted;
   }
 
   // The event a restart is enqueued with: the ticket of the last run, on the label to start with, marked as a stall retry.
   stallEvent(base: ForgeEvent, label: string): ForgeEvent {
-    return { ...base, label, label_event: false, previous_labels: undefined, ci: undefined, comment: undefined, stall_retry: true } as ForgeEvent;
+    return {
+      ...base,
+      label,
+      label_event: false,
+      previous_labels: undefined,
+      ci: undefined,
+      comment: undefined,
+      stall_retry: true,
+    } as ForgeEvent;
   }
 
   // The ticket of a run as the human notice needs it (markForHuman reads the repository and the issue).
   ticketEvent(base: ForgeEvent): ForgeEvent {
-    return { ...base, label: undefined, label_event: undefined, ci: undefined, pull_request: undefined, bot: undefined } as ForgeEvent;
+    return {
+      ...base,
+      label: undefined,
+      label_event: undefined,
+      ci: undefined,
+      pull_request: undefined,
+      bot: undefined,
+    } as ForgeEvent;
   }
 
   // The words of the notice for a stalled ticket (the mention is added by markForHuman).
   stalledText(number: number, minutes: number, detail: string): string {
-    return 'ForgeHands: issue #' + number + ' is stalled: its last run ended without a pull request, without a comment and with the ticket still open, and ' + detail
-      + '. A human has to look at the ticket. Removing ' + this.config.blockedLabel + ' lets ForgeHands look at it again (it waits ' + minutes + ' minutes after its last run).';
+    return (
+      'ForgeHands: issue #' +
+      number +
+      ' is stalled: its last run ended without a pull request, without a comment and with the ticket still open, and ' +
+      detail +
+      '. A human has to look at the ticket. Removing ' +
+      this.config.blockedLabel +
+      ' lets ForgeHands look at it again (it waits ' +
+      minutes +
+      ' minutes after its last run).'
+    );
   }
 
   // One pull request of the watchdog. Returns true when the ledger's stuck records changed. An agent pull request (ai/issue-<n>) has its ticket
@@ -413,11 +591,19 @@ export class ReviewSweep {
     if (!agent && !REVERT_BRANCH.test(branch)) return false;
     if (!Number.isSafeInteger(pr.number) || pr.number <= 0) return false;
     if (typeof pr.head?.sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)) return false;
-    if (typeof pr.head?.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()) return false;
+    if (
+      typeof pr.head?.repo?.full_name === 'string' &&
+      pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()
+    )
+      return false;
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || now - created > MAX_AGE_MS) return false;
     const names = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
-    if (names.includes(REVIEW_ESCALATE_LABEL) || this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation) return false;
+    if (
+      names.includes(REVIEW_ESCALATE_LABEL) ||
+      this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation
+    )
+      return false;
     // An approval or a hold is somebody's decision (the merger's, or the operator's): the watchdog keeps out of it.
     if ([this.config.approvedLabel, this.config.holdLabel].some((name) => names.includes(name))) return false;
     const issue = agent ? Number(agent[1]) : (this.revertTicket(repository, pr.number) ?? 0);
@@ -429,7 +615,16 @@ export class ReviewSweep {
     if (names.includes(this.config.blockedLabel)) {
       if (record?.blocked) return false;
       // Blocked by somebody else (a human, or rounds that ran out before this watchdog): the record only tells the tickets that wait behind it.
-      this.jobs.stuck.set(key, { repository, issue, number: pr.number, sha, why: 'label', blocked: true, eligible_at: now, blocked_at: now });
+      this.jobs.stuck.set(key, {
+        repository,
+        issue,
+        number: pr.number,
+        sha,
+        why: 'label',
+        blocked: true,
+        eligible_at: now,
+        blocked_at: now,
+      });
       return true;
     }
     if (record?.blocked) {
@@ -445,7 +640,16 @@ export class ReviewSweep {
     }
     // A new head or another reason starts a new record; its grace counts from now, except for rounds used up on a pull request never seen before.
     if (!record || record.sha !== sha || record.why !== reason) {
-      record = { repository, issue, number: pr.number, sha, why: reason, blocked: false, eligible_at: !record && reason === 'stuck_rounds' ? now : now + this.config.stuckPrMinutes * MINUTE_MS, blocked_at: null };
+      record = {
+        repository,
+        issue,
+        number: pr.number,
+        sha,
+        why: reason,
+        blocked: false,
+        eligible_at: !record && reason === 'stuck_rounds' ? now : now + this.config.stuckPrMinutes * MINUTE_MS,
+        blocked_at: null,
+      };
       this.jobs.stuck.set(key, record);
       changed = true;
     }
@@ -453,7 +657,16 @@ export class ReviewSweep {
     record.blocked = true;
     record.blocked_at = now;
     metrics.inc('forgehands_stuck_pr_blocks_total', { reason });
-    this.logger.error(repository + '#' + pr.number + ': stuck (' + reason + ') at head ' + sha.slice(0, 7) + ', blocking it for a human');
+    this.logger.error(
+      repository +
+        '#' +
+        pr.number +
+        ': stuck (' +
+        reason +
+        ') at head ' +
+        sha.slice(0, 7) +
+        ', blocking it for a human',
+    );
     await this.hooks.block(event, await this.stuckText(repository, pr, event, sha, reason), reason);
     return true;
   }
@@ -461,7 +674,9 @@ export class ReviewSweep {
   // The ticket (issue number) of a revert pull request, from the revert ledger; null when the ledger has no record of it.
   revertTicket(repository: string, number: number): number | null {
     const name = repository.toLowerCase();
-    const record = this.jobs.reverts.find((entry) => entry.repository.toLowerCase() === name && entry.number === number);
+    const record = this.jobs.reverts.find(
+      (entry) => entry.repository.toLowerCase() === name && entry.number === number,
+    );
     return record && Number.isSafeInteger(record.issue) && record.issue > 0 ? record.issue : null;
   }
 
@@ -469,7 +684,12 @@ export class ReviewSweep {
   // (a) the rounds are used up and the latest verdict on the head is not OK (`stuck_rounds`); (b) Forgejo reports a merge conflict with the default
   // branch and no conflict round is on its way (`stuck_conflict`, never for a WIP title: see `conflicts`); (c) the latest verdict says NOT OK or asks for changes (`stuck_verdict`).
   // No verdict and no conflict says nothing was decided, so the pull request is left alone. An approval that is not merged yet is the merger's business.
-  async stuckReason(repository: string, pr: Json, event: ForgeEvent, sha: string): Promise<'stuck_rounds' | 'stuck_verdict' | 'stuck_conflict' | null> {
+  async stuckReason(
+    repository: string,
+    pr: Json,
+    event: ForgeEvent,
+    sha: string,
+  ): Promise<'stuck_rounds' | 'stuck_verdict' | 'stuck_conflict' | null> {
     const name = repository.toLowerCase();
     const issueKey = event.bot ? name + '!pr' + pr.number : name + '#' + event.issue.number;
     if (this.activeOn(repository, pr.number, issueKey)) return null;
@@ -488,20 +708,56 @@ export class ReviewSweep {
     const issue = event.issue.number;
     const subject = issue ? 'issue #' + issue : 'this pull request';
     const rounds = this.hooks.rounds(event);
-    const why = reason === 'stuck_rounds'
-      ? 'the follow-up rounds for ' + subject + ' are used up (' + rounds + '/' + this.config.maxRounds + ') and commit ' + short + ' has a review that does not approve it'
-      : reason === 'stuck_conflict'
-        ? 'commit ' + short + ' conflicts with ' + (event.repository.default_branch || 'the default branch') + ' (Forgejo says it is not mergeable), and no run is queued or running on it'
-        : 'the latest review of commit ' + short + ' says NOT OK, no run is queued or running for ' + subject + ', and nothing has changed for ' + minutes + ' minutes';
+    const why =
+      reason === 'stuck_rounds'
+        ? 'the follow-up rounds for ' +
+          subject +
+          ' are used up (' +
+          rounds +
+          '/' +
+          this.config.maxRounds +
+          ') and commit ' +
+          short +
+          ' has a review that does not approve it'
+        : reason === 'stuck_conflict'
+          ? 'commit ' +
+            short +
+            ' conflicts with ' +
+            (event.repository.default_branch || 'the default branch') +
+            ' (Forgejo says it is not mergeable), and no run is queued or running on it'
+          : 'the latest review of commit ' +
+            short +
+            ' says NOT OK, no run is queued or running for ' +
+            subject +
+            ', and nothing has changed for ' +
+            minutes +
+            ' minutes';
     let quote = '';
     try {
       const lines = await this.merger.verdictLines(repository, pr.number, sha);
-      if (lines.length) quote = 'The last verdict starts:\n' + lines.slice(0, QUOTED_LINES).map((line) => '> ' + line).join('\n') + '\n';
+      if (lines.length)
+        quote =
+          'The last verdict starts:\n' +
+          lines
+            .slice(0, QUOTED_LINES)
+            .map((line) => '> ' + line)
+            .join('\n') +
+          '\n';
     } catch (error) {
-      this.logger.error('stuck watchdog: could not read the verdict of ' + repository + '#' + pr.number + ':', error.message);
+      this.logger.error(
+        'stuck watchdog: could not read the verdict of ' + repository + '#' + pr.number + ':',
+        error.message,
+      );
     }
-    return 'ForgeHands: this pull request is stuck: ' + why + '.\n' + quote + 'A human has to look at it. Pushing a commit, or removing ' + this.config.blockedLabel
-      + ', lets ForgeHands look at it again.';
+    return (
+      'ForgeHands: this pull request is stuck: ' +
+      why +
+      '.\n' +
+      quote +
+      'A human has to look at it. Pushing a commit, or removing ' +
+      this.config.blockedLabel +
+      ', lets ForgeHands look at it again.'
+    );
   }
 
   // The approval safety net: an open pull request that carries the approval label, whose head has an OK verdict and green CI and is not merged, is
@@ -517,18 +773,34 @@ export class ReviewSweep {
       const sha = String(pr.head.sha).toLowerCase();
       const key = repository + '#' + pr.number + '@' + sha;
       if ((this.approvalCooldown.get(key) || 0) > now) continue;
-      if (this.activeOn(repository, pr.number, ref.issueKey) || this.merger.ledger?.holds.has(holdKey(repository, pr.number))) continue;
+      if (
+        this.activeOn(repository, pr.number, ref.issueKey) ||
+        this.merger.ledger?.holds.has(holdKey(repository, pr.number))
+      )
+        continue;
       try {
         if (!(await this.merger.reviewOf(repository, pr.number, sha)).ok) continue;
         if (!(await this.merger.ciGreen(repository, sha))) continue;
         const policy = this.config.mergePolicy.get(repository.toLowerCase())!;
-        if ((await this.merger.changedFiles(repository, pr.number)).some((name) => policy.deny.some((pattern) => pattern.test(name)))) continue;
+        if (
+          (await this.merger.changedFiles(repository, pr.number)).some((name) =>
+            policy.deny.some((pattern) => pattern.test(name)),
+          )
+        )
+          continue;
       } catch (error) {
         this.logger.error('approval sweep: could not read ' + repository + '#' + pr.number + ':', error.message);
         continue;
       }
       this.approvalCooldown.set(key, now + APPROVAL_RECHECK_MS);
-      this.logger.error(repository + '#' + pr.number + ': approved and green at head ' + sha.slice(0, 7) + ' but not merged, the approval sweep hands it to the merger');
+      this.logger.error(
+        repository +
+          '#' +
+          pr.number +
+          ': approved and green at head ' +
+          sha.slice(0, 7) +
+          ' but not merged, the approval sweep hands it to the merger',
+      );
       handled += 1;
       await this.merger.handle(this.approvalEvent(repository, pr, ref.issue));
     }
@@ -538,19 +810,40 @@ export class ReviewSweep {
   // The candidates of sweepApproved: an open agent, revert or listed bot pull request in this repository, with the approval label, no label that
   // holds it back, not a draft, from the repository itself; `issueKey` is its ledger key ("repo#<issue>" or "repo!pr<n>").
   approvedCandidate(repository: string, pr: Json): { issue: number; issueKey: string } | null {
-    if (!pr || pr.state !== 'open' || pr.merged || this.isDraft(pr) || typeof pr.head?.sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)) return null;
+    if (
+      !pr ||
+      pr.state !== 'open' ||
+      pr.merged ||
+      this.isDraft(pr) ||
+      typeof pr.head?.sha !== 'string' ||
+      !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)
+    )
+      return null;
     if (!Number.isSafeInteger(pr.number) || pr.number <= 0) return null;
-    if (typeof pr.head?.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()) return null;
+    if (
+      typeof pr.head?.repo?.full_name === 'string' &&
+      pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()
+    )
+      return null;
     const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
-    if (!labels.includes(this.config.approvedLabel) || [this.config.blockedLabel, this.config.holdLabel].some((name) => labels.includes(name))) return null;
+    if (
+      !labels.includes(this.config.approvedLabel) ||
+      [this.config.blockedLabel, this.config.holdLabel].some((name) => labels.includes(name))
+    )
+      return null;
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || this.now() - created > MAX_AGE_MS) return null;
     const ref = pullBranch(pr);
     const agent = /^ai\/issue-(\d+)$/.exec(ref);
     const name = repository.toLowerCase();
     if (agent) return { issue: Number(agent[1]), issueKey: name + '#' + Number(agent[1]) };
-    const bots = { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos };
-    if (REVERT_BRANCH.test(ref) || isBotPull(bots, pr, repository)) return { issue: pr.number, issueKey: name + '!pr' + pr.number };
+    const bots = {
+      authors: this.config.botAuthors,
+      prefixes: this.config.botBranchPrefixes,
+      repos: this.config.botRepos,
+    };
+    if (REVERT_BRANCH.test(ref) || isBotPull(bots, pr, repository))
+      return { issue: pr.number, issueKey: name + '!pr' + pr.number };
     return null;
   }
 
@@ -558,11 +851,26 @@ export class ReviewSweep {
   approvalEvent(repository: string, pr: Json, issue: number): ForgeEvent {
     const base = pr.base?.repo || {};
     return {
-      type: 'pull_request.approved', source: this.forge.kind, action: 'sweep', label: this.config.approvedLabel,
-      repository: { full_name: repository, clone_url: base.clone_url || null, html_url: base.html_url || null, default_branch: base.default_branch || null },
-      issue: { number: issue, title: String(pr.title || '').slice(0, 1000), body: '', html_url: pr.html_url || null, comments: 0, labels: [] },
+      type: 'pull_request.approved',
+      source: this.forge.kind,
+      action: 'sweep',
+      label: this.config.approvedLabel,
+      repository: {
+        full_name: repository,
+        clone_url: base.clone_url || null,
+        html_url: base.html_url || null,
+        default_branch: base.default_branch || null,
+      },
+      issue: {
+        number: issue,
+        title: String(pr.title || '').slice(0, 1000),
+        body: '',
+        html_url: pr.html_url || null,
+        comments: 0,
+        labels: [],
+      },
       pull_request: { number: pr.number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
-      sender: { login: null }
+      sender: { login: null },
     } as ForgeEvent;
   }
 
@@ -571,25 +879,68 @@ export class ReviewSweep {
   stuckEvent(repository: string, pr: Json, issue: number, bot: boolean): ForgeEvent {
     const base = pr.base?.repo || {};
     return {
-      type: 'ci.success', source: this.forge.kind, action: 'stuck', ...(bot ? { bot: true } : {}),
-      repository: { full_name: repository, clone_url: base.clone_url || null, html_url: base.html_url || null, default_branch: base.default_branch || null },
-      issue: { number: issue, title: String(pr.title || '').slice(0, 1000), body: '', html_url: pr.html_url || null, comments: 0, labels: [] },
+      type: 'ci.success',
+      source: this.forge.kind,
+      action: 'stuck',
+      ...(bot ? { bot: true } : {}),
+      repository: {
+        full_name: repository,
+        clone_url: base.clone_url || null,
+        html_url: base.html_url || null,
+        default_branch: base.default_branch || null,
+      },
+      issue: {
+        number: issue,
+        title: String(pr.title || '').slice(0, 1000),
+        body: '',
+        html_url: pr.html_url || null,
+        comments: 0,
+        labels: [],
+      },
       pull_request: { number: pr.number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
-      sender: { login: null }
+      sender: { login: null },
     } as ForgeEvent;
   }
 
   // The event a green commit makes (see onBranchPush and normalizeCiRun): a ci.success of this pull request, with the action `sweep`.
-  eventOf(repository: string, pr: Json, candidate: { issue: number; bot: boolean }, sha: string, label: string, state: 'green' | 'no_ci'): ForgeEvent {
+  eventOf(
+    repository: string,
+    pr: Json,
+    candidate: { issue: number; bot: boolean },
+    sha: string,
+    label: string,
+    state: 'green' | 'no_ci',
+  ): ForgeEvent {
     const base = pr.base?.repo || {};
     return {
-      type: 'ci.success', source: this.forge.kind, action: 'sweep', ...(candidate.bot ? { bot: true } : {}), label,
-      repository: { full_name: repository, clone_url: base.clone_url || null, html_url: base.html_url || null, default_branch: base.default_branch || null },
-      issue: { number: candidate.issue, title: String(pr.title || '').slice(0, 1000), body: String(pr.body || '').slice(0, 50000), html_url: pr.html_url || null,
-        comments: Number.isSafeInteger(pr.comments) && pr.comments > 0 ? pr.comments : 0, labels: [] },
+      type: 'ci.success',
+      source: this.forge.kind,
+      action: 'sweep',
+      ...(candidate.bot ? { bot: true } : {}),
+      label,
+      repository: {
+        full_name: repository,
+        clone_url: base.clone_url || null,
+        html_url: base.html_url || null,
+        default_branch: base.default_branch || null,
+      },
+      issue: {
+        number: candidate.issue,
+        title: String(pr.title || '').slice(0, 1000),
+        body: String(pr.body || '').slice(0, 50000),
+        html_url: pr.html_url || null,
+        comments: Number.isSafeInteger(pr.comments) && pr.comments > 0 ? pr.comments : 0,
+        labels: [],
+      },
       pull_request: { number: pr.number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
-      ci: { run_id: null, workflow: '', commit_sha: sha, status: state === 'no_ci' ? 'no_ci' : 'success', html_url: null },
-      sender: { login: pr.user?.login || null }
+      ci: {
+        run_id: null,
+        workflow: '',
+        commit_sha: sha,
+        status: state === 'no_ci' ? 'no_ci' : 'success',
+        html_url: null,
+      },
+      sender: { login: pr.user?.login || null },
     };
   }
 }
