@@ -648,6 +648,7 @@ test('exhaustion split lookup matches canonical in-memory markers', () => {
 
 test('exhaustion split lookup rejects malformed inputs even when seeded', () => {
   const store = new JobStore(join(dir, 'jobs.json'));
+  store.exhaustionSplits.set('owner/repo#7', true);
   const malformedRepos = [
     '/repo',
     'owner/',
@@ -664,7 +665,6 @@ test('exhaustion split lookup rejects malformed inputs even when seeded', () => 
     store.exhaustionSplits.set(`${repository}#7`, true);
     assert.equal(store.hasExhaustionSplit(repository, 7), false, 'malformed repo: ' + repository);
   }
-  store.exhaustionSplits.set('owner/repo#7', true);
   assert.equal(store.hasExhaustionSplit('owner/repo', 7), true, 'control owner/repo#7');
   const malformedNumbers = [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
   for (const number of malformedNumbers) {
