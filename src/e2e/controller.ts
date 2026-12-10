@@ -1,5 +1,5 @@
-// The end-to-end suite as ForgeHands runs it: when (E2E_ON_START after a version change, or on demand through POST /e2e/run), one run at a
-// time, the result kept in the ledger (so that a restart does not run it again for the same version), the gauge, the status section and a
+// The end-to-end suite as ForgeHands runs it: only on demand through POST /e2e/run, one run at a
+// time, with the result kept in the ledger, the gauge, the status section and a
 // notification of kind `failed` for every scenario that fails. The suite is off unless E2E_REPO names a test repository.
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
@@ -16,7 +16,7 @@ export interface E2eDeps {
   forge: Forge;
   jobs: JobStore;
   notifier: Notify;
-  /** The ForgeHands version (package.json): a start with another one than the ledger's runs the suite once. */
+  /** The ForgeHands version (package.json): the live result records the version it tested. */
   version: string;
   logger: Logger;
   now?: () => number;
@@ -35,10 +35,9 @@ export interface E2eDeps {
 /** What the status page and /status.json show of the suite. */
 export interface E2eState {
   repository: string;
-  on_start: boolean;
   scenarios: string[];
   version: string;
-  running: { trigger: 'start' | 'manual'; since: string } | null;
+  running: { trigger: 'manual'; since: string } | null;
   last: {
     version: string;
     trigger: 'start' | 'manual';
@@ -148,7 +147,7 @@ export function ledgerOf(
 
 export class E2eController {
   private readonly deps: E2eDeps;
-  private busy: { trigger: 'start' | 'manual'; since: number } | null = null;
+  private busy: { trigger: 'manual'; since: number } | null = null;
 
   constructor(deps: E2eDeps) {
     this.deps = deps;
@@ -164,7 +163,7 @@ export class E2eController {
   }
 
   /** Starts a run in the background, unless it may not run now. `done` resolves when the run is over (it never rejects). */
-  start(trigger: 'start' | 'manual'): StartResult {
+  start(trigger: 'manual'): StartResult {
     const { config, forge, jobs } = this.deps;
     const repository = config.e2e.repository;
     if (!repository) return { status: 'off' };
@@ -192,31 +191,9 @@ export class E2eController {
     return { status: 'started', done, scenarios: scenarios.map((scenario) => scenario.name) };
   }
 
-  /** At a start: with E2E_ON_START=1 and a version the ledger has no e2e run for, the suite runs once. Returns whether it started. */
-  onStart(): StartResult | { status: 'skipped' } {
-    const { config, jobs, version, logger } = this.deps;
-    if (!config.e2e.repository || !config.e2e.onStart) return { status: 'skipped' };
-    if (completedE2eRecord(jobs.meta.e2e)?.version === version) {
-      logger.log?.('e2e: version ' + version + ' was tested already, not run again at this start');
-      return { status: 'skipped' };
-    }
-    const result = this.start('start');
-    if (result.status === 'started')
-      logger.log?.(
-        'e2e: version ' +
-          version +
-          ' is new, running ' +
-          result.scenarios.join(', ') +
-          ' against ' +
-          config.e2e.repository,
-      );
-    else logger.error('e2e: not run at this start (' + result.status + ')');
-    return result;
-  }
-
   // The run itself: scenario by scenario, a notification for each failure, then the record in the ledger.
   private async execute(
-    trigger: 'start' | 'manual',
+    trigger: 'manual',
     forge: E2eForge,
     scenarios: Scenario[],
     ledger: LedgerPort,
@@ -368,7 +345,6 @@ export class E2eController {
     const iso = (at: number) => new Date(at).toISOString();
     return {
       repository: config.e2e.repository,
-      on_start: config.e2e.onStart,
       scenarios: this.scenarios().map((scenario) => scenario.name),
       version,
       running: this.busy ? { trigger: this.busy.trigger, since: iso(this.busy.since) } : null,
