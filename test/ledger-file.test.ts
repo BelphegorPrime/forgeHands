@@ -279,6 +279,47 @@ test('a ledger file without a version is read as version 2, as before versions w
   assert.equal(saved.version, 3);
 });
 
+test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
+  const { store, saved } = await roundTrip(fullLedger());
+  assert.deepEqual(store.orphanHeads, new Map());
+  assert.equal(Object.hasOwn(saved, 'orphan_heads'), false);
+
+  const file = join(dir, 'jobs.json');
+  const keyA = store.reviewKey(repo.toUpperCase(), 4);
+  const keyB = store.reviewKey(repo, 7);
+  const first = 'a'.repeat(40);
+  const next = 'b'.repeat(40);
+  const other = 'c'.repeat(64);
+  store.orphanHeads.set(keyA, first);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.orphanHeads, new Map([[keyA, first]]));
+
+  reloaded.orphanHeads.set(keyA, next);
+  reloaded.orphanHeads.set(keyB, other);
+  await reloaded.persist(NOW);
+  const latest = new JobStore(file, { error() {} });
+  await latest.load();
+  assert.deepEqual(latest.orphanHeads, new Map([[keyA, next], [keyB, other]]));
+});
+
+test('orphan_heads drops malformed stored values without dropping valid siblings', async () => {
+  const valid = { [`${repo}#pr4`]: 'a'.repeat(40), [`${repo}#pr7`]: 'b'.repeat(64) };
+  const { store, saved } = await roundTrip({
+    ...fullLedger(),
+    orphan_heads: {
+      ...valid,
+      [`${repo}#pr8`]: 'c'.repeat(39),
+      [`${repo}#pr9`]: 'g'.repeat(40),
+      [`${repo}#pr10`]: 'A'.repeat(40),
+      [`${repo}#pr11`]: 123,
+    },
+  });
+  assert.deepEqual(store.orphanHeads, new Map(Object.entries(valid)));
+  assert.deepEqual(saved.orphan_heads, valid);
+});
+
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
   const text = JSON.stringify({ ...fullLedger(), version: 4 });

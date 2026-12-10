@@ -106,6 +106,7 @@ export class JobStore {
   reviewKey(repository: string, number: number): string {
     return repository.toLowerCase() + '#pr' + number;
   }
+  orphanHeads = new Map<string, string>();
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
   /** Infrastructure CI retry records, keyed by "repository@sha" and kept 30 days. */
@@ -674,6 +675,13 @@ const COLLECTIONS: Collection[] = [
       );
     },
     { age: (v) => v.at },
+    true,
+  ),
+  mapOf<string>(
+    'orphan_heads',
+    (s) => s.orphanHeads,
+    (v) => string(v) && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(v),
+    'kept',
     true,
   ),
   mapOf<Hold>(
