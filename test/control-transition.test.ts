@@ -147,3 +147,23 @@ test('a drain is not complete while its run is active', async () => {
   assert.equal(global().state, 'drained');
   assert.equal(global().active_runs, 0);
 });
+
+test('a durable resume requests a fresh pass without waiting for the upstream start', { timeout: 5000 }, async (t) => {
+  const { jobs, dispatcher, arrived, release, seed } = await setup();
+  t.after(release);
+  const job = seed(1);
+  await dispatcher.changeControl('pause', {}, 'maintenance');
+
+  const resumed = dispatcher.changeControl('resume', {}, 'ready');
+  try {
+    await Promise.all([resumed, arrived]);
+    assert.equal(jobs.meta.control.global.action, 'resume');
+    assert.equal(job.status, 'queued');
+    assert.ok(dispatcher.current, 'the resume pass should still be waiting for the POST');
+  } finally {
+    release();
+  }
+  await dispatcher.current;
+  assert.equal(starts().length, 1);
+  assert.equal(job.status, 'running');
+});
