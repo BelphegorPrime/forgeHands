@@ -184,11 +184,20 @@ for (const item of [
   });
 }
 
-test('configuration preserves internal spaces and ignores empty and duplicate names', () => {
-  const config = loadConfig(env({ EPIC_GAP_LABELS: ' Prio:High,  , Needs Review, prio:high ' }));
-  const empty = loadConfig(env({ EPIC_GAP_LABELS: ', , ,' }));
+test('configuration keeps EPIC_GAP_LABELS empty when unset, blank, or only separators', () => {
+  for (const value of [undefined, '', ' ', ', , ']) {
+    const config = loadConfig(env({ EPIC_GAP_LABELS: value }));
+    assert.equal(config.mode, 'direct');
+    assert.deepEqual(config.epicGapLabels, []);
+    assert.equal(config.epicGapReplan, 2);
+  }
+});
+
+test('configuration normalizes labels, deduplicates in order, and preserves internal spaces', () => {
+  const config = loadConfig(
+    env({ EPIC_GAP_LABELS: ' Prio:Urgent, In Review,, prio:urgent, PRIO:HIGH ', EPIC_GAP_REPLAN: '3' }),
+  );
   assert.equal(config.mode, 'direct');
-  assert.equal(empty.mode, 'direct');
-  assert.deepEqual(config.epicGapLabels, ['prio:high', 'needs review']);
-  assert.deepEqual(empty.epicGapLabels, []);
+  assert.deepEqual(config.epicGapLabels, ['prio:urgent', 'in review', 'prio:high']);
+  assert.equal(config.epicGapReplan, 3);
 });
