@@ -690,3 +690,43 @@ test('tokenUsage prefers accumulated_token_usage with sparse data', () => {
     { prompt: 30 },
   );
 });
+
+test('a partial observation persists only observed keys', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-p1');
+  t.oh.usage['conv-p1'] = { default: { token_usages: [{ prompt_tokens: 10 }] } };
+  t.oh.states['conv-p1'] = 'finished';
+  clock += 5 * MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'done');
+  assert.deepEqual(job.tokens, { prompt: 10 });
+  assert.deepEqual(job.tokens_seen, { prompt: 10 });
+  assert.equal(tokens('prompt'), 10);
+  assert.equal(tokens('completion'), 0);
+});
+
+test('unobserved stored values are preserved', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-p2', {
+    tokens: { completion: 4, cache_write: 0 },
+    tokens_seen: { completion: 4 },
+  });
+  t.oh.usage['conv-p2'] = { default: { token_usages: [{ prompt_tokens: 6 }] } };
+  t.oh.states['conv-p2'] = 'finished';
+  clock += 5 * MINUTE;
+  await t.dispatcher.tick();
+  assert.deepEqual(job.tokens, { completion: 4, cache_write: 0, prompt: 6 });
+  assert.deepEqual(job.tokens_seen, { completion: 4, prompt: 6 });
+});
+
+test('invalid-only observations store no token keys', async () => {
+  const t = await setup();
+  const job = addRunning(t, 'ai:changes', 'conv-p3');
+  t.oh.usage['conv-p3'] = { default: { token_usages: [{ prompt_tokens: -1 }] } };
+  t.oh.states['conv-p3'] = 'finished';
+  clock += 5 * MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(Object.hasOwn(job, 'tokens'), false);
+  assert.equal(Object.hasOwn(job, 'tokens_seen'), false);
+});
+
