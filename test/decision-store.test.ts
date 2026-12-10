@@ -79,3 +79,23 @@ test('parseDecisionRequest rejects an uppercase head', () => {
   r.head = 'A'.repeat(40);
   assert.strictEqual(parseDecisionRequest(r), null);
 });
+
+test('parseDecisionRequest rejects no options', () => {
+  const r: any = validRequest();
+  r.options = [];
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects 11 options', () => {
+  const r: any = validRequest();
+  r.options = Array.from({ length: 11 }, (_, i) => ({ id: 'o' + i, label: 'L', consequence: 'C' }));
+  r.recommended = 'o0';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
+test('parseDecisionRequest rejects duplicate option ids', () => {
+  const r: any = validRequest();
+  r.options = [{ id: 'retry', label: 'A', consequence: 'x' }, { id: 'retry', label: 'B', consequence: 'y' }];
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+
