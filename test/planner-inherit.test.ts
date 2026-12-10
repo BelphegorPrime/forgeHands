@@ -1,0 +1,71 @@
+// @ts-nocheck -- fixtures and fakes are deliberately loose (see test/plan-answers.test.ts)
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { InheritDeps } from '../src/agent/inherit-deps.ts';
+
+const config = { forgejo: true, dryRun: false, dryRunRepos: new Set(), operatorLabel: 'needs:operator' };
+const hooks = {
+  created: (job, deps) => deps.filter((d) => d.number >= 30),
+  isPlanner: (label) => label === 'ai:plan',
+};
+const job = {
+  status: 'done',
+  label: 'ai:plan',
+  parent_deps: [1],
+  event: { repository: { full_name: 'owner/hello' }, issue: { number: 26 } },
+};
+
+function issue(number, state = 'open', labels = []) {
+  return { number, state, labels };
+}
+
+function setup(dependencies, failingIssue?) {
+  const calls = [];
+  const messages = [];
+  const forge = {
+    async dependencies(repo, n) {
+      return dependencies.get(n) ?? [];
+    },
+    async addDependency(repo, n, dep) {
+      if (n === failingIssue) throw new Error('boom');
+      calls.push([n, dep]);
+    },
+  };
+  const logger = { error: (...args) => messages.push(args.join(' ')) };
+  return { inherit: new InheritDeps(config, forge, logger, hooks), calls, messages };
+}
+
+test('a closed dependency of the planned ticket is not copied', async () => {
+  const { inherit, calls } = setup(new Map([[26, [issue(30, 'closed')]]]));
+  assert.equal(await inherit.afterPlanner(job), 0);
+  assert.deepEqual(calls, []);
+});
+
+test('a sub-issue that already has the dependency, an operator ticket and the dependency itself get no second link', async () => {
+  const { inherit, calls } = setup(
+    new Map([
+      [26, [issue(30), issue(31, 'open', [{ name: 'needs:operator' }]), issue(32)]],
+      [30, [issue(1)]],
+    ]),
+  );
+  assert.equal(await inherit.afterPlanner({ ...job, parent_deps: [1, 32] }), 1);
+  assert.deepEqual(calls, [[30, 32]]);
+});
+
+test('a dependency that would make a cycle is not added', async () => {
+  const { inherit, calls } = setup(
+    new Map([
+      [26, [issue(30)]],
+      [1, [issue(30)]],
+    ]),
+  );
+  assert.equal(await inherit.afterPlanner(job), 0);
+  assert.deepEqual(calls, []);
+});
+
+test('a failing write is logged and the other sub-issues still get theirs', async () => {
+  const { inherit, calls, messages } = setup(new Map([[26, [issue(30), issue(31)]]]), 30);
+  assert.equal(await inherit.afterPlanner(job), 1);
+  assert.deepEqual(calls, [[31, 1]]);
+  assert.ok(messages.some((message) => message.includes('could not add the dependency #1 to #30:')));
+});
