@@ -261,6 +261,7 @@ export class JobStore {
     // An epic's gap record goes when the epic is closed, whoever closed it: once it was handed to the human, no review or sweep looks at it
     // again, and the record would stay for good.
     if (this.epicGaps.delete(ticket.toLowerCase())) changed = true;
+    if (this.scopeRequests.delete(ticket.toLowerCase())) changed = true;
     return changed;
   }
   // The ledger sync asked the forge about this ticket at `now`: every job of the ticket keeps it (the oldest-checked ticket is asked first).
@@ -369,8 +370,13 @@ export class JobStore {
       .catch(() => {})
       .then(async () => {
         const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
+        // A pending scope request still needs the originating worker's context.
+        const pinnedWorkers = new Set<string>();
+        for (const request of this.scopeRequests.values()) {
+          if (request.phase === 'pending' || request.phase === 'planning') pinnedWorkers.add(request.jobId);
+        }
         for (const [id, job] of this.jobs) {
-          if (!expired(job)) continue;
+          if (!expired(job) || pinnedWorkers.has(id)) continue;
           // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
           if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key))
             continue;
