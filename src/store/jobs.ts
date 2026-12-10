@@ -74,11 +74,21 @@ type AttemptPatch = Partial<
   >
 >;
 
+function exhaustionSplitKey(repository: string, number: number): string | undefined {
+  if (/\s/.test(repository) || repository.includes('#')) return undefined;
+  const parts = repository.split('/');
+  if (parts.length !== 2) return undefined;
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return undefined;
+  if (!Number.isSafeInteger(number) || number < 1) return undefined;
+  return `${repository.toLowerCase()}#${number}`;
+}
+
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 export class JobStore {
   file: string;
   jobs = new Map<string, Job>();
   labels = new Map<string, SeenLabels>(); // repo#issue -> { labels, seen }: the labels seen on the last event of an issue
+  exhaustionSplits = new Map<string, true>();
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
@@ -142,6 +152,11 @@ export class JobStore {
     Object.defineProperty(setters, label, { value: by, enumerable: true, writable: true, configurable: true });
     this.prioritySetters.set(issueKey, setters);
     return true;
+  }
+
+  hasExhaustionSplit(repository: string, number: number): boolean {
+    const key = exhaustionSplitKey(repository, number);
+    return key === undefined ? false : this.exhaustionSplits.has(key);
   }
 
   clearPrioritySetter(issueKey: string, label: string): boolean {
