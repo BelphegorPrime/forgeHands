@@ -797,6 +797,32 @@ test('exhaustion split markers preserve only canonical keys across a real file r
   assert.equal(reloaded.hasExhaustionSplit('owner/repo', 7), true);
 });
 
+test('recorded exhaustion split survives pruning an expired job and restart', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [job('expired', 7, { created: OLD, finished: OLD })] }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.equal(store.jobs.has('expired'), true);
+
+  store.recordExhaustionSplit('Owner/Repo', 7);
+  store.recordExhaustionSplit('owner/repo', 7);
+  store.recordExhaustionSplit('bad//repo', 7);
+  store.recordExhaustionSplit('owner/repo', Number.MAX_SAFE_INTEGER + 1);
+  assert.equal(store.hasExhaustionSplit('OWNER/REPO', 7), true);
+  assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.exhaustion_splits, { 'owner/repo#7': true });
+  assert.equal(saved.jobs.some((entry) => entry.id === 'expired'), false);
+
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.equal(reloaded.jobs.has('expired'), false);
+  assert.equal(reloaded.hasExhaustionSplit('Owner/Repo', 7), true);
+});
+
+
 test('exhaustion split lookup matches canonical in-memory markers', () => {
   const store = new JobStore(join(dir, 'jobs.json'));
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), false);
