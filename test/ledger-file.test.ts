@@ -1011,3 +1011,31 @@ test('running and interrupted E2E checkpoints survive beside the same completed 
   assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
   assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
 });
+
+test('malformed running E2E checkpoints fail to load without rewriting the v4 ledger', async () => {
+  const cases = [
+    { ...runningE2e, firstTicket: 0 },
+    { ...runningE2e, trigger: 'cron' },
+    { ...runningE2e, startTree: 5 },
+    'text',
+  ];
+  for (const [index, running] of cases.entries()) {
+    const file = join(dir, 'malformed-running-' + index + '.json');
+    const ledger = { ...fullLedger(), version: 4 };
+    ledger.meta.e2e = { running };
+    await writeFile(file, JSON.stringify(ledger));
+    const bytes = await readFile(file);
+    await assert.rejects(new JobStore(file).load(), /meta\.e2e\.running is malformed/, 'variant ' + index);
+    assert.deepEqual(await readFile(file), bytes, 'ledger was rewritten for variant ' + index);
+  }
+});
+
+test('a malformed interrupted E2E checkpoint fails to load without rewriting the v4 ledger', async () => {
+  const file = join(dir, 'malformed-interrupted.json');
+  const ledger = { ...fullLedger(), version: 4 };
+  ledger.meta.e2e = { interrupted: { ...interruptedE2e, interrupted: -1 } };
+  await writeFile(file, JSON.stringify(ledger));
+  const bytes = await readFile(file);
+  await assert.rejects(new JobStore(file).load(), /meta\.e2e\.interrupted is malformed/);
+  assert.deepEqual(await readFile(file), bytes);
+});
