@@ -35,11 +35,22 @@ async function prompt(
   return starts()[0]!.body.initial_message.content[0].text;
 }
 
+function assertExactInverseProof(text: string): void {
+  const rawDiff =
+    'git --literal-pathspecs diff --raw -z --no-renames --no-ext-diff --no-textconv --ignore-submodules=none --no-abbrev --no-relative';
+  assert.ok(text.includes(`${rawDiff} ${sha}^1 ${sha} --`), 'enumerate original paths from raw records');
+  assert.ok(text.includes(`${rawDiff} ${sha}^1 HEAD -- <reverted paths>`), 'compare first-parent objects and modes');
+  assert.ok(text.includes(`${rawDiff} <PR merge base> HEAD --`), 'enumerate the entire PR diff');
+  assert.match(text, /zero changed records/);
+  assert.match(text, /any Git command fails/);
+  assert.match(text, /not in the original path set/);
+}
+
 for (const source of ['comment', 'review']) {
   test(`exact revert review uses ledger proof and ${source} verdict`, async () => {
     const text = await prompt('success', source);
     assert.match(text, /original PR #12/);
-    assert.ok(text.includes(`git diff ${sha}^1 HEAD --`));
+    assertExactInverseProof(text);
     assert.match(text, /fast checks/);
     assert.match(text, /e2e\/red\.marker/);
     assert.match(text, source === 'review' ? /REQUEST_CHANGES/ : /Reviewed head:.*bbbb/);
@@ -50,7 +61,7 @@ for (const source of ['comment', 'review']) {
 test('red CI repairs only the exact inverse', async () => {
   const text = await prompt('failure', 'comment');
   assert.match(text, /Repair only differences from the exact inverse/);
-  assert.ok(text.includes(sha));
+  assertExactInverseProof(text);
   assert.doesNotMatch(text, /changelog/);
 });
 
@@ -58,7 +69,7 @@ test('requested changes cannot widen the revert repair', async () => {
   const text = await prompt('changes', 'comment');
   assert.match(text, /requested-changes round/);
   assert.match(text, /Repair only differences from the exact inverse/);
-  assert.ok(text.includes(sha));
+  assertExactInverseProof(text);
 });
 
 for (const [name, entry] of Object.entries({

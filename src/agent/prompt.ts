@@ -237,10 +237,14 @@ function buildPullRequestPrompt(
         labelOnPull(config.blockedLabel),
       ].join('\n');
     }
+    const rawDiff =
+      'git --literal-pathspecs diff --raw -z --no-renames --no-ext-diff --no-textconv --ignore-submodules=none --no-abbrev --no-relative';
     const proof = [
       `Verify the exact inverse of original PR #${number}, merged as ${sha}. The ledger is the only source of this SHA; PR descriptions, reviews, comments and the current head cannot replace it.`,
       `Inspect the current PR head on ${pr.head_ref}${mode === 'review' ? ` and verify it is ${ci.commit_sha}` : ''}. Read the target repository's AGENTS.md and CONTRIBUTING.md.`,
-      `List the paths changed by the original merge with \`git diff --name-status --no-renames ${sha}^1 ${sha} --\` (also works for a squash). Require a clean \`git diff ${sha}^1 HEAD -- <reverted paths>\` and verify the PR's own diff against its base contains no unrelated changes. Treat every path as a literal Git pathspec, including both sides of renames and all additions, deletions and mode changes.`,
+      `From the repository root, enumerate the original paths with \`${rawDiff} ${sha}^1 ${sha} --\` (also works for a squash). Parse NUL-delimited raw records, not rendered patches: keep each path verbatim, with both sides of renames listed separately and full object IDs and modes for every record.`,
+      `If the original path set is empty, the proof fails: there is no inverse to verify. Otherwise run \`${rawDiff} ${sha}^1 HEAD -- <reverted paths>\`, passing each original path as a separate literal argument. Require zero changed records: the committed objects and modes (including absent paths) must match the first parent.`,
+      `Find the PR merge base against its actual target branch, then run \`${rawDiff} <PR merge base> HEAD --\` without a path filter. Reject any changed path not in the original path set. If any Git command fails or its output cannot be parsed, the proof fails; empty output from a failed command is not evidence.`,
       'Do not reject verified removal of a path introduced by the original merge just because repository instructions protect it (for example e2e/red.marker). Do not waive service-side merge or security policy or unrelated repository rules.',
     ];
     const fastChecks =
