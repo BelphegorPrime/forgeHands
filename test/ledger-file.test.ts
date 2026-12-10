@@ -635,3 +635,10 @@ test('review round snapshot boundary values load fine', async () => {
   assert.equal(store.reviewRounds.size, 3);
   for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);
 });
+
+test('exhaustion split lookup starts empty and folds repository case', () => {
+  const store = new JobStore(join(dir, 'jobs.json'));
+  assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), false);
+  store.exhaustionSplits.set('owner/repo#7', true);
+  assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
+});
