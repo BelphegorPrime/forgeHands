@@ -637,6 +637,7 @@ export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notific
     'hourly',
     'concurrency',
     'clone_breaker',
+    'control',
     'could_start',
     'cycle',
     'stuck',
