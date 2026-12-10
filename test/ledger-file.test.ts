@@ -187,7 +187,7 @@ test('control keeps valid records and drops invalid siblings', async () => {
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
   assert.deepEqual(
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
@@ -277,7 +277,7 @@ test('a ledger file without a version is read as version 2, as before versions w
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
   );
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
 });
 
 test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
@@ -323,11 +323,11 @@ test('orphan_heads drops malformed stored values without dropping valid siblings
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 4 });
+  const text = JSON.stringify({ ...fullLedger(), version: 5 });
   await writeFile(file, text);
   await assert.rejects(
     new JobStore(file).load(),
-    /written by a newer ForgeHands \(version 4, this one reads up to 3\)/,
+    /written by a newer ForgeHands \(version 5, this one reads up to 4\)/,
   );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
@@ -359,10 +359,10 @@ test('every invalid entry dropped on load is logged with its collection and key'
   ]);
 });
 
-test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
+test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
     const { saved } = await roundTrip(content);
-    assert.equal(saved.version, 3);
+    assert.equal(saved.version, 4);
     assert.deepEqual(saved.attempts, []);
     assert.deepEqual(
       saved.jobs.map((entry) => entry.id),

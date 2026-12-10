@@ -1,3 +1,4 @@
+- **Ledger version 4.** Persists E2E running and interrupted checkpoints; older releases refuse this file.
 # Changelog
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
