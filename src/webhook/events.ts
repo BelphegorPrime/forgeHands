@@ -97,6 +97,7 @@ export function normalizeEvent(
     source: 'forgejo',
     action: isLabelEvent ? 'labeled' : payload.action,
     ...(isLabelEvent ? { label_event: true } : {}),
+    ...(!isLabelEvent && payload.action === 'labeled' && matched ? { native_label_added: matched } : {}),
     label: matched,
     repository: {
       full_name: fullName,
