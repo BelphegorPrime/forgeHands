@@ -81,6 +81,7 @@ function parseRoutes(text: string): Map<string, Route> {
         'conflict',
         'sensitive_review',
         'main_red',
+        'release',
       ].includes(route.on)
         ? route.on
         : 'issue') as RouteKind,
@@ -292,6 +293,21 @@ function parseHumanLogin(value: string | undefined): string | null {
   return login;
 }
 
+// RELEASE_ALLOWED_SENDERS: only these logins, plus HUMAN_LOGIN, may authorize a release route; never echo a rejected value.
+function parseLoginList(value: string | undefined, name: string): string[] {
+  if (!value) return [];
+  const logins: string[] = [];
+  for (const entry of value.split(',')) {
+    const login = entry.trim().replace(/^@/, '');
+    if (!login) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login)) {
+      throw new Error(name + ' has an invalid login');
+    }
+    logins.push(login.toLowerCase());
+  }
+  return logins;
+}
+
 // REPO_WEIGHTS: {"owner/repo": 5, ...}. A repository without an entry has weight 1; a higher weight means a larger share of the starts.
 function parseRepoWeights(raw: string | undefined): Map<string, number> {
   const weights = new Map<string, number>();
@@ -490,6 +506,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
           .filter(Boolean),
       )
     : null;
+  // Release admission has its own sender list: HUMAN_LOGIN plus RELEASE_ALLOWED_SENDERS, never ALLOWED_SENDERS.
+  const humanLogin = parseHumanLogin(env.HUMAN_LOGIN);
+  const releaseAllowedSenders = new Set<string>(parseLoginList(env.RELEASE_ALLOWED_SENDERS, 'RELEASE_ALLOWED_SENDERS'));
+  if (humanLogin) releaseAllowedSenders.add(humanLogin.toLowerCase());
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -529,12 +549,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     dryRun,
     dryRunRepos,
     releaseRepos: parseReleaseRepos(env.RELEASE_REPOS),
+    releaseAllowedSenders,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
   };
 
   if (!direct) {
+    // A release route needs direct mode, so peek at LABEL_ROUTES before the relay branch returns; bad JSON is reported by the direct path.
+    let peekHasReleaseRoute = false;
+    try {
+      const parsedPeek: unknown = env.LABEL_ROUTES ? JSON.parse(env.LABEL_ROUTES) : null;
+      if (parsedPeek && typeof parsedPeek === 'object' && !Array.isArray(parsedPeek)) {
+        peekHasReleaseRoute = Object.values(parsedPeek as Record<string, unknown>).some(
+          (route) => Boolean(route) && typeof route === 'object' && (route as { on?: unknown }).on === 'release',
+        );
+      }
+    } catch {
+      peekHasReleaseRoute = false;
+    }
+    if (peekHasReleaseRoute) throw new Error('a release route needs direct mode (OPENHANDS_API_URL), which is not set');
     // Legacy mode: signed webhook to an OpenHands automation, one label.
     if (openhandsSecret.length < 16) throw new Error('OPENHANDS_WEBHOOK_SECRET must be at least 16 characters');
     return {
@@ -567,6 +601,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     agentSecrets[name.replace(/^FORGE_/, 'FORGEJO_')] = value;
   }
   const routes = parseRoutes(env.LABEL_ROUTES || '');
+  // A release route needs authorized senders, release settings and a forge transport; each check names that route kind.
+  if ([...routes.values()].some((route) => route.kind === 'release')) {
+    if (!releaseAllowedSenders.size)
+      throw new Error('a release route needs at least one authorized sender (HUMAN_LOGIN or RELEASE_ALLOWED_SENDERS)');
+    if (!common.releaseRepos.size) throw new Error('a release route needs RELEASE_REPOS with at least one repository');
+    if (!(forgeUrl && forgeToken))
+      throw new Error('a release route needs a forge transport (FORGE_URL and FORGE_TOKEN)');
+  }
   const e2e = parseE2e(env, allowedRepos, Boolean(forgeUrl && forgeToken));
   // VERDICT_SOURCE: `comment` (default) is a "Verdict: OK" comment plus the approval label; `review` is Forgejo's own pull request review
   // (Approve / Request changes) on the head commit, which branch protection can enforce; `both` accepts either.
@@ -772,7 +814,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     statusHideDays: wholeOf(env.STATUS_HIDE_DAYS, 7, 'STATUS_HIDE_DAYS', 3650),
     // The Forgejo login to mention in the comments that hand something to a human (and only there), so that Forgejo mails him when his
     // notification setting is "only on mention". Needs an agent user of its own: Forgejo does not mail the actor of an action.
-    humanLogin: parseHumanLogin(env.HUMAN_LOGIN),
+    humanLogin,
     // A comment of HUMAN_LOGIN on an issue whose last run failed (or waits for him) starts that run again; this many times per issue and label.
     commentRestarts: commentRestartsOf(env.COMMENT_RESTARTS),
     // PLAN_ANSWER_RESTARTS: 0 to 20, default 5; a comment of HUMAN_LOGIN answers a planner that finished without sub-issues (0 switches it off).
