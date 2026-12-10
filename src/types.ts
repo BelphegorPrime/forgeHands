@@ -572,7 +572,7 @@ export interface RevertRecord {
   repository: string;
   /** The original pull request (its number is the one of the revert branch ai/revert-<n>). */
   number: number;
-  /** The ticket of the original pull request (ai/issue-<m>). */
+  /** The ticket of the original pull request (ai/issue-<m>); 0 means review metadata only (bot or ticketless merge, or REVERT_RETRIES=0): no original ticket, nothing to reopen, comment or restart. */
   issue: number;
   sha: string;
   /** started: the revert run runs; merged: the revert pull request is merged; handled: done (or given to the human). */

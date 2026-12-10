@@ -271,11 +271,15 @@ test('the second revert of the same ticket hits the limit: the ticket is blocked
   assert.equal(t.jobs.reverts.find((entry) => entry.number === 29).blocked, true);
 });
 
-test('REVERT_RETRIES=0 does nothing new: no record, no reopen, no comment, no restart', async () => {
+test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no restart', async () => {
   const t = await build({ REVERT_RETRIES: '0' });
   seed(t);
   await t.dispatcher.enqueue(red());
-  assert.equal(t.jobs.reverts.length, 0);
+  assert.equal(t.jobs.reverts.length, 1);
+  assert.equal(t.jobs.reverts[0].issue, 0);
+  assert.equal(t.jobs.reverts[0].sha, SHA);
+  assert.equal(t.dispatcher.revertKeeper.reviewSource('Owner/Hello', 27), t.jobs.reverts[0]);
+  assert.equal(t.dispatcher.revertKeeper.revertOf('owner/hello', 27), undefined);
   merged(40, 27);
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(reopens().length, 0);
@@ -286,11 +290,12 @@ test('REVERT_RETRIES=0 does nothing new: no record, no reopen, no comment, no re
   assert.throws(() => loadConfig(env({ REVERT_RETRIES: '6' })), /REVERT_RETRIES must be an integer between 0 and 5/);
 });
 
-test('a revert of a bot pull request or of a pull request without a ticket does nothing new', async () => {
+test('a revert of a bot pull request or of a pull request without a ticket is review metadata only', async () => {
   const t = await build();
   seed(t, { number: 30, branch: 'renovate/dep-1.x' });
   await t.dispatcher.enqueue(red());
-  assert.equal(t.jobs.reverts.length, 0, 'no record for a bot pull request');
+  assert.equal(t.jobs.reverts.length, 1, 'review metadata for a bot pull request');
+  assert.equal(t.jobs.reverts[0].issue, 0);
   merged(50, 30);
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(reopens().length, 0);
