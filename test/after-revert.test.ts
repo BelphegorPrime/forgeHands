@@ -214,6 +214,7 @@ test('a merged revert reopens the ticket, quotes the cause once, and starts the 
   await t.dispatcher.enqueue(red());
   assert.equal(t.jobs.reverts.length, 1);
   assert.equal(t.jobs.reverts[0].issue, 26);
+  assert.equal(t.dispatcher.revertKeeper.reviewSource('owner/hello', 27)?.issue, 26);
   merged(40, 27);
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(world.issue.state, 'open', 'the ticket is reopened');
