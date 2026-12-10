@@ -6,7 +6,7 @@ import { retryInfra } from './infra-failure.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
 import { metrics } from '../metrics.ts';
-import type { ForgeEvent, Job, Json } from '../types.ts';
+import type { AttemptRecord, ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
 import type { CloneTrialOutcome } from './clone-breaker.ts';
 import type { Dispatcher } from './dispatch.ts';
@@ -693,6 +693,16 @@ export class DeliveryCheck {
       );
     } catch (error) {
       this.host.logger.error('could not check the verdict of #' + event.pull_request.number + ':', error.message);
+    }
+  }
+
+  private async recordVerdict(key: string, conversationId: string | undefined, reviewVerdict: NonNullable<AttemptRecord['reviewVerdict']>): Promise<void> {
+    if (!conversationId) return;
+    try {
+      this.host.jobs.updateAttempt(key, conversationId, { reviewVerdict });
+      await this.host.jobs.persist(this.host.now());
+    } catch (error) {
+      this.host.logger.error('could not record the verdict of ' + key + ':', error.message);
     }
   }
 }
