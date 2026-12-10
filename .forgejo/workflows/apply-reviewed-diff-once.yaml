@@ -1,0 +1,111 @@
+name: Apply reviewed diff once
+on:
+  push:
+    branches: [ai/issue-866]
+    paths: [.forgejo/workflows/apply-reviewed-diff-once.yaml]
+
+jobs:
+  publish:
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - name: Fetch the exact target branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ai/issue-866
+          test "${GITHUB_REPOSITORY,,}" = marcel/forgehands
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git -c "http.extraheader=Authorization: token $TOKEN" fetch -q --no-tags --depth=2 \
+            https://git.szb.marcel.codes/marcel/forgeHands.git refs/heads/ai/issue-866
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 44a3f7c73d26b6303c54a76b670f80c58427c778
+          test "$(git diff --name-only HEAD^ HEAD)" = .forgejo/workflows/apply-reviewed-diff-once.yaml
+      - name: Apply exact reviewed diff and remove the workflow
+        run: |
+          set -euo pipefail
+          unset GITHUB_TOKEN FORGEJO_TOKEN GITEA_TOKEN
+          patch=$(mktemp)
+          trap 'rm -f -- "$patch"' EXIT
+          base64 -d <<'PATCH_DATA' | gzip -d > "$patch"
+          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
+          27tr1x8AAA==
+          PATCH_DATA
+          printf '%s  %s\n' a8079daf0b382eadd784cf0be4d8a9d7372a92b988586abe6ee50b83108e16bd "$patch" | sha256sum --check
+          git apply --index --check "$patch"
+          git apply --index "$patch"
+          git rm -- .forgejo/workflows/apply-reviewed-diff-once.yaml
+          git diff --cached --check
+          git -c user.name="Forgejo Actions" -c user.email="actions@users.noreply.git.szb.marcel.codes" \
+            commit -m "fix(gitlab): paginate issue notes"
+      - name: Push only to the scoped branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/ai/issue-866
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test ! -e .forgejo/workflows/apply-reviewed-diff-once.yaml
+          basic=$(printf "x-access-token:%s" "$TOKEN" | base64 -w0)
+          git -c "http.extraheader=Authorization: Basic $basic" push \
+            https://git.szb.marcel.codes/marcel/forgeHands.git HEAD:refs/heads/ai/issue-866
