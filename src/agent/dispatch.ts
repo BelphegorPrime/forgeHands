@@ -2455,6 +2455,9 @@ export class Dispatcher {
   pickNext(...args: Parameters<Scheduler['pickNext']>): ReturnType<Scheduler['pickNext']> {
     return this.scheduler.pickNext(...args);
   }
+  orderQueued(...args: Parameters<Scheduler['orderQueued']>): ReturnType<Scheduler['orderQueued']> {
+    return this.scheduler.orderQueued(...args);
+  }
   holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> {
     return this.scheduler.holdOf(...args);
   }

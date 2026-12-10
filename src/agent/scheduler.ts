@@ -216,12 +216,17 @@ export class Scheduler {
   // The priorities that waiting tickets lend to their open dependencies (PRIORITY_INHERIT, see inheritedPriorities) are read once per pass.
   pickNext(now: number, tried: Set<string>): Job | null {
     const heads = new Map<string, Job>();
-    const inherited = inheritedPriorities(this.host, now);
+    const candidates = new Map<string, Job[]>();
     for (const job of this.host.jobs.list('queued')) {
       if (tried.has(job.id) || (job.next_try && job.next_try > now) || !this.hasRoom(job, now)) continue;
       const repo = job.event.repository.full_name.toLowerCase();
-      const best = heads.get(repo);
-      if (!best || this.before(job, best, now, inherited)) heads.set(repo, job);
+      const list = candidates.get(repo) ?? [];
+      list.push(job);
+      candidates.set(repo, list);
+    }
+    for (const [repo, list] of candidates) {
+      const head = this.orderQueued(list, now)[0];
+      if (head) heads.set(repo, head);
     }
     if (!heads.size) return null;
     const recent = new Map<string, number>();
@@ -245,6 +250,13 @@ export class Scheduler {
         pick = { repo, job, score, weight };
     }
     return pick!.job;
+  }
+
+  // The start order of one repository's jobs (see `before`): `pickNext` takes its head from this sort, so a queue view built on it cannot drift
+  // from what actually starts. Inherited priorities are read once per sort.
+  orderQueued(jobs: Job[], now: number): Job[] {
+    const inherited = inheritedPriorities(this.host, now);
+    return [...jobs].sort((a, b) => (this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0));
   }
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so
