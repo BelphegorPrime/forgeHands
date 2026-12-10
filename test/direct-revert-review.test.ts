@@ -38,6 +38,16 @@ async function prompt(
 function assertExactInverseProof(text: string): void {
   const rawDiff =
     'git --literal-pathspecs diff --raw -z --no-renames --no-ext-diff --no-textconv --ignore-submodules=none --no-abbrev --no-relative';
+  const formatCheck = text.indexOf('git rev-parse --show-object-format');
+  const identityCheck = text.indexOf(`git rev-parse --verify --end-of-options "${sha}^{commit}"`);
+  const firstDiff = text.indexOf(rawDiff);
+  assert.ok(
+    formatCheck >= 0 && formatCheck < identityCheck && identityCheck < firstDiff,
+    'verify the ledger commit before the first diff',
+  );
+  assert.match(text, /SHA-1: 40; SHA-256: 64/);
+  assert.match(text, /return exactly the ledger object ID, ignoring hex case/);
+  assert.match(text, /stop before any diff; hand off without approval, edits, or push/);
   assert.ok(text.includes(`${rawDiff} ${sha}^1 ${sha} --`), 'enumerate original paths from raw records');
   assert.ok(text.includes(`${rawDiff} ${sha}^1 HEAD -- <reverted paths>`), 'compare first-parent objects and modes');
   assert.ok(text.includes(`${rawDiff} <PR merge base> HEAD --`), 'enumerate the entire PR diff');
