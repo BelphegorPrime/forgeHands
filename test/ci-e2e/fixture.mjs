@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const forge = process.env.FIXTURE_FORGE;
+const app = process.env.FIXTURE_APP;
+const mock = process.env.FIXTURE_MOCK;
+const base = '/repos/fixture/e2e';
+const secret = 'ephemeral-disposable-webhook-secret';
+const status = 'ephemeral-disposable-status-token';
+const backendKey = 'ephemeral-openhands-fixture-key';
+const worker = '11111111-1111-4111-8111-111111111111';
+const reviewer = '22222222-2222-4222-8222-222222222222';
+const reverter = '33333333-3333-4333-8333-333333333333';
+const marker = 'red.marker';
+const auth = { Authorization: 'Bearer ' + status };
+const mode = process.argv[2];
+
+// No production endpoints, redirects or credentials are allowed in this fixture.
+for (const [url, host] of [
+  [forge, 'forgejo'],
+  [app, 'forgehands'],
+  [mock, 'mock'],
+]) {
+  const target = new URL(url);
+  assert.equal(target.protocol, 'http:');
+  assert.ok([host, '127.0.0.1'].includes(target.hostname));
+  assert.equal(target.origin, url);
+}
+assert.ok(process.env.FIXTURE_TOKEN);
+async function request(url, method = 'GET', body, headers = {}, allowed = []) {
+  const response = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(6000),
+  });
+  const result = await response.text();
+  if (!response.ok && !allowed.includes(response.status)) {
+    throw new Error(method + ' ' + new URL(url).pathname + ': HTTP ' + response.status + ' ' + result.slice(0, 400));
+  }
+  return result ? JSON.parse(result) : null;
+}
+const api = (path, method, data, allowed) =>
+  request(forge + '/api/v1' + path, method, data, { Authorization: 'token ' + process.env.FIXTURE_TOKEN }, allowed);
+const repo = (path, method, data, allowed) => api(base + path, method, data, allowed);
+const control = (path, method, data) => request(mock + '/fixture/' + path, method, data);
+const health = () => request(app + '/healthz');
+const readLedger = async () => JSON.parse(await readFile(process.env.FIXTURE_LEDGER ?? '/work/jobs.json', 'utf8'));
+async function eventually(description, predicate, timeout = 65000) {
+  const expires = Date.now() + timeout;
+  let last;
+  do {
+    try {
+      return await predicate();
+    } catch (error) {
+      last = error;
+      await delay(350);
+    }
+  } while (Date.now() < expires);
+  throw new Error(description, { cause: last });
+}
+const content = (s) => Buffer.from(s).toString('base64');
+const listPulls = () => repo('/pulls?state=all');
+const pull = (n) => repo('/pulls/' + n);
+const issue = (n) => repo('/issues/' + n);
+const comments = (n) => repo('/issues/' + n + '/comments');
+const main = async () => (await repo('/branches/main')).commit.id;
+async function mark(sha, state) {
+  await repo('/statuses/' + sha, 'POST', { state, context: 'fixture-ci', description: 'Deterministic fixture' });
+}
+async function ci(runEvent, state, sha, payload) {
+  const raw = {
+    run: {
+      id: state === 'success' ? 100 : 200,
+      event: runEvent,
+      event_payload: JSON.stringify(payload),
+      status: state,
+      workflow_id: 'fixture-ci',
+      repository: await repo(''),
+      commit_sha: sha,
+      trigger_user: { login: 'fixture' },
+    },
+  };
+  return request(app + '/webhooks/forgejo', 'POST', raw, {
+    'x-forgejo-event': 'action_run_' + state,
+    'x-forgejo-signature': createHmac('sha256', secret).update(JSON.stringify(raw)).digest('hex'),
+    'x-gitea-delivery': randomUUID(),
+  });
+}
+async function makePull(branch, title, body, file, undo = false) {
+  await repo('/branches', 'POST', { new_branch_name: branch, old_branch_name: 'main' });
+  if (undo) {
+    const previous = await repo('/contents/' + file + '?ref=' + encodeURIComponent(branch));
+    await repo('/contents/' + file, 'DELETE', { branch, sha: previous.sha, message: 'Revert fixture marker' });
+  } else {
+    await repo('/contents/' + file, 'POST', { branch, content: content('fixture\n'), message: 'Add fixture marker' });
+  }
+  return repo('/pulls', 'POST', { head: branch, base: 'main', title: 'WIP: ' + title, body });
+}
+async function approve(pr) {
+  await mark(pr.head.sha, 'success');
+  await repo('/issues/' + pr.number + '/comments', 'POST', {
+    body: 'Verdict: OK\n' + 'The fixture verifies the exact PR head and the expected marker file change. '.repeat(5),
+  });
+  const labels = await repo('/labels');
+  await repo('/issues/' + pr.number + '/labels', 'POST', {
+    labels: [labels.find((label) => label.name === 'ai:approved').id],
+  });
+}
+if (mode === 'serve') {
+  const pending = [];
+  const calls = [];
+  const failures = [];
+  const serve = createServer(async (req, res) => {
+    const send = (code, data) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    try {
+      const { method, url } = req;
+      const isAgent = url.startsWith('/api/conversations');
+      if (isAgent && req.headers['x-session-api-key'] !== backendKey) return send(401, {});
+      if (method === 'GET' && url === '/fixture/state') return send(200, { calls, failures, pending: pending.length });
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const data = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
+      if (method === 'POST' && url === '/fixture/checkpoint') {
+        assert.equal(calls.length, 1);
+        assert.equal(calls[0].execution_status, 'running');
+        calls[0].readsAtRestart = calls[0].reads ?? 0;
+        return send(200, {});
+      }
+      if (method === 'POST' && url === '/fixture/plan') {
+        pending.push(...data);
+        return send(200, { pending: pending.length });
+      }
+      if (method === 'POST' && url === '/api/conversations') {
+        const plan = pending.shift();
+        assert.equal(data.agent_profile_id, plan?.profile, 'unexpected agent start');
+        const id = randomUUID();
+        calls.push({ id, ...plan, execution_status: 'running' });
+        return send(201, { id });
+      }
+      const conversation = calls.find(({ id }) => url === '/api/conversations/' + id);
+      if (method === 'GET' && conversation) {
+        conversation.reads = (conversation.reads ?? 0) + 1;
+        return send(200, {
+          execution_status: conversation.execution_status,
+          stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } },
+        });
+      }
+      const step = calls.find(({ id }) => url === '/fixture/finish/' + id);
+      if (method === 'POST' && step) {
+        assert.equal(step.execution_status, 'running');
+        if (step.kind === 'worker') {
+          step.pr = (
+            await makePull('ai/issue-' + step.issue, 'Fixture delivery', 'Closes #' + step.issue, marker)
+          ).number;
+        } else if (step.kind === 'review') {
+          await approve(await pull(step.pr));
+        } else if (step.kind === 'revert') {
+          const pr = await makePull(
+            'ai/revert-' + step.pr,
+            'Revert fixture delivery',
+            'Default-branch CI rejected the marker.',
+            marker,
+            true,
+          );
+          step.revert = pr.number;
+          await approve(pr);
+        } else if (step.kind === 'retry') {
+          await repo('/issues/' + step.issue + '/comments', 'POST', {
+            body: 'Fixture restart completed; no further changes requested.',
+          });
+        } else {
+          assert.fail('unknown fixture operation');
+        }
+        step.execution_status = 'finished';
+        return send(200, step);
+      }
+      send(404, { error: 'unknown fixture path' });
+    } catch (error) {
+      failures.push(String(error));
+      send(500, { error: String(error) });
+    }
+  });
+  serve.listen(Number(new URL(mock).port), process.env.FIXTURE_BIND ?? '0.0.0.0');
+} else if (mode === 'checkpoint') {
+  await control('checkpoint', 'POST', {});
+} else if (mode === 'prepare') {
+  await eventually('ForgeHands did not boot', async () => assert.equal((await health()).status, 'ok'));
+  await eventually('OpenHands fixture did not boot', async () => assert.deepEqual((await control('state')).calls, []));
+  assert.equal((await request(app + '/api/dashboard', 'GET', undefined, {}, [401])).error, 'unauthorized');
+  await request(app + '/api/dashboard', 'GET', undefined, auth);
+  await api('/user/repos', 'POST', { name: 'e2e', private: true, auto_init: true, default_branch: 'main' });
+  for (const name of ['ai:ready', 'ai:approved', 'ai:blocked'])
+    await repo('/labels', 'POST', { name, color: '336699' });
+  await mark(await main(), 'success');
+  await repo('/hooks', 'POST', {
+    type: 'forgejo',
+    active: true,
+    events: ['issues', 'issue_label', 'pull_request', 'pull_request_label', 'push'],
+    config: { url: app + '/webhooks/forgejo', content_type: 'json', secret },
+  });
+} else {
+  assert.ok(['start', 'finish'].includes(mode), 'unknown fixture phase');
+  async function started(count) {
+    return eventually('expected observation of conversation ' + count, async () => {
+      const { calls, failures } = await control('state');
+      assert.deepEqual(failures, []);
+      assert.equal(calls.length, count);
+      return calls.at(-1);
+    });
+  }
+  const finish = (step) => control('finish/' + step.id, 'POST', {});
+  if (mode === 'start') {
+    const ticket = await repo('/issues', 'POST', {
+      title: 'Fixture: deliver a marker',
+      body: 'Disposable test change.',
+    });
+    await control('plan', 'POST', [{ profile: worker, kind: 'worker', issue: ticket.number }]);
+    const labels = await repo('/labels');
+    await repo('/issues/' + ticket.number + '/labels', 'POST', {
+      labels: [labels.find((label) => label.name === 'ai:ready').id],
+    });
+    const first = await started(1);
+    await eventually('first conversation was not persisted', async () => {
+      const state = await readLedger();
+      assert.equal(state.jobs[0]?.status, 'running');
+      assert.equal(state.attempts[0]?.conversationId, first.id);
+      assert.equal(state.attempts[0]?.finishedAt, null);
+    });
+    console.log('PASS Forgejo label webhook started and persisted exactly one conversation');
+  } else {
+    const first = await started(1);
+    await eventually('ForgeHands did not observe the original conversation after restart', async () => {
+      assert.equal((await health()).status, 'ok');
+      const current = await started(1);
+      assert.ok(Number.isInteger(current.readsAtRestart));
+      assert.ok(current.reads > current.readsAtRestart);
+      assert.equal((await readLedger()).attempts[0]?.conversationId, first.id);
+    });
+    const delivered = await finish(first);
+    const pr = await pull(delivered.pr);
+    assert.match(pr.title, /^WIP: /);
+    await control('plan', 'POST', [{ profile: reviewer, kind: 'review', pr: pr.number }]);
+    await mark(pr.head.sha, 'success');
+    await ci('pull_request', 'success', pr.head.sha, { pull_request: pr });
+    await finish(await started(2));
+    const merged = await eventually('first PR was not merged and ticket closed', async () => {
+      const record = await pull(pr.number);
+      assert.equal(record.merged, true);
+      assert.equal((await issue(first.issue)).state, 'closed');
+      const saved = await readLedger();
+      assert.equal(saved.merges.find((entry) => entry.number === pr.number)?.sha, record.merge_commit_sha);
+      assert.equal(saved.attempts.filter((a) => a.conversationId === first.id).length, 1);
+      assert.ok(saved.attempts.find((a) => a.conversationId === first.id)?.finishedAt);
+      assert.deepEqual(
+        (await listPulls()).map(({ number }) => number),
+        [pr.number],
+      );
+      return record;
+    });
+    console.log('PASS persisted restart, one worker PR, CI review, merge and ticket close');
+    const sha = merged.merge_commit_sha;
+    await control('plan', 'POST', [
+      { profile: reverter, kind: 'revert', pr: pr.number },
+      { profile: worker, kind: 'retry', issue: first.issue },
+    ]);
+    await mark(sha, 'failure');
+    await ci('push', 'failure', sha, { ref: 'refs/heads/main' });
+    const reverted = await finish(await started(3));
+    const retry = await started(4);
+    await finish(retry);
+    await eventually('revert did not restore the branch and restart the ticket once', async () => {
+      assert.equal((await pull(reverted.revert)).merged, true);
+      assert.equal((await issue(first.issue)).state, 'open');
+      assert.equal((await comments(first.issue)).filter((entry) => entry.body.includes('was reverted by')).length, 1);
+      const paths = await repo('/contents?ref=main');
+      assert.ok(paths.every((entry) => entry.path !== marker));
+      const saved = await readLedger();
+      assert.equal(saved.jobs.filter((job) => job.event.revert_retry).length, 1);
+      assert.equal(saved.reverts.find((entry) => entry.number === pr.number)?.state, 'handled');
+      assert.ok(saved.attempts.find((attempt) => attempt.conversationId === retry.id)?.finishedAt);
+    });
+    const final = await control('state');
+    assert.equal(final.calls.length, 4);
+    assert.equal(final.pending, 0);
+    assert.deepEqual(final.failures, []);
+    console.log('PASS red default branch, real revert PR, marker removed and exactly one restart');
+  }
+}
