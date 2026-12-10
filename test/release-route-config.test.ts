@@ -197,3 +197,14 @@ test('config without release routes loads as before', () => {
   assert.equal(config.releaseAllowedSenders.size, 0);
   assert.equal(config.releaseRepos.size, 0);
 });
+
+test('relay mode does not validate legacy HUMAN_LOGIN without release routes', () => {
+  const config = loadConfig({
+    FORGE_WEBHOOK_SECRET: 'x'.repeat(24),
+    OPENHANDS_WEBHOOK_SECRET: 'x'.repeat(24),
+    OPENHANDS_WEBHOOK_URL: 'https://example.com',
+    ALLOWED_REPOS: 'a/b',
+    HUMAN_LOGIN: 'not a login',
+  });
+  assert.equal(config.mode, 'webhook');
+});
