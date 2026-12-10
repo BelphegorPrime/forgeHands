@@ -210,6 +210,7 @@ export function toIssue(issue: Json): Issue {
     body: String(issue.description ?? ''),
     state: issue.state === 'closed' ? 'closed' : 'open',
     html_url: issue.web_url ?? null,
+    created_at: issue.created_at,
     comments: issue.user_notes_count ?? 0,
     labels: labelsOfJson(issue.labels),
   };
@@ -475,6 +476,16 @@ export class GitlabForge implements Forge {
   }
   async getIssue(repository: string, number: number): Promise<Issue> {
     return toIssue(await this.call(repository, 'GET', '/issues/' + number));
+  }
+  async listIssues(
+    repository: string,
+    { state, limit, page }: Parameters<NonNullable<Forge['listIssues']>>[1],
+  ): Promise<Issue[]> {
+    const filter = state === 'all' ? '' : '&state=' + (state === 'open' ? 'opened' : 'closed');
+    const path = '/issues?scope=all&per_page=' + Math.min(limit, 100) + '&page=' + page + filter;
+    const issues = await this.call(repository, 'GET', path);
+    if (!Array.isArray(issues)) throw new Error('GET ' + path + ' did not answer with a list');
+    return issues.map(toIssue);
   }
   async updateIssueBody(repository: string, number: number, body: string): Promise<void> {
     await this.call(repository, 'PUT', '/issues/' + number, { description: body });

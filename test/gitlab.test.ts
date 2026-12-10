@@ -644,6 +644,75 @@ test('issues and their links: blocks and is_blocked_by, only issues of this proj
   assert.equal(Object.hasOwn(issue, 'dependencyRepository'), false);
 });
 
+test('GitLab project issue lists preserve issue fields and request the selected state and page', async () => {
+  const open1 = '/issues?scope=all&per_page=2&page=1&state=opened';
+  const open2 = '/issues?scope=all&per_page=2&page=2&state=opened';
+  const closed = '/issues?scope=all&per_page=100&page=3&state=closed';
+  const all = '/issues?scope=all&per_page=2&page=4';
+  const issue = {
+    id: 700,
+    iid: 12,
+    title: 'T',
+    description: 'D',
+    state: 'opened',
+    web_url: 'https://gitlab.example/group/sub/hello/-/issues/12',
+    created_at: '2026-12-01T10:00:00Z',
+    user_notes_count: 7,
+    labels: ['ai:ready', 'bug'],
+  };
+  const { call, calls } = recorder({
+    ['GET ' + open1]: [issue],
+    ['GET ' + open2]: [],
+    ['GET ' + closed]: [{ ...issue, state: 'closed' }],
+    ['GET ' + all]: [issue, { ...issue, iid: 14, state: 'closed' }],
+  });
+  const gitlab = new GitlabForge(call);
+  assert.deepEqual(await gitlab.listIssues(repo, { state: 'open', limit: 2, page: 1 }), [
+    {
+      number: 12,
+      title: 'T',
+      body: 'D',
+      state: 'open',
+      html_url: issue.web_url,
+      created_at: issue.created_at,
+      comments: 7,
+      labels: [
+        { id: 'ai:ready', name: 'ai:ready' },
+        { id: 'bug', name: 'bug' },
+      ],
+    },
+  ]);
+  assert.deepEqual(await gitlab.listIssues(repo, { state: 'open', limit: 2, page: 2 }), []);
+  assert.equal((await gitlab.listIssues(repo, { state: 'closed', limit: 200, page: 3 }))[0].state, 'closed');
+  assert.deepEqual(
+    (await gitlab.listIssues(repo, { state: 'all', limit: 2, page: 4 })).map(({ number, state }) => [number, state]),
+    [
+      [12, 'open'],
+      [14, 'closed'],
+    ],
+  );
+  assert.deepEqual(calls, [
+    ['GET', open1, undefined],
+    ['GET', open2, undefined],
+    ['GET', closed, undefined],
+    ['GET', all, undefined],
+  ]);
+});
+
+test('GitLab project issue lists reject non-list responses and propagate transport errors', async () => {
+  const path = '/issues?scope=all&per_page=2&page=1';
+  const options = { state: 'all', limit: 2, page: 1 };
+  const transportError = new Error('HTTP 503');
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: {} }).call).listIssues(repo, options),
+    /did not answer with a list/,
+  );
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: transportError }).call).listIssues(repo, options),
+    (error) => error === transportError,
+  );
+});
+
 test('closing an issue and the notes of an issue or a merge request go to different resources', async () => {
   const notes = [
     { id: 21, created_at: 'a', body: 'one', author: { username: 'bot' }, system: false },
