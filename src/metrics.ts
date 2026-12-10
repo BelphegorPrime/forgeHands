@@ -45,7 +45,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_workspace_cleaned_total:
     'Clone directories of the workspace deleted by the cleanup (WORKSPACE_CLEANUP_DIR).',
   forgehands_notifications_total:
-    'Notifications to the human by channel, kind (handover, blocked, conflict, failed, reminder, digest, disk_full) and result (sent, failed, dry).',
+    'Notifications to the human by channel, kind (handover, blocked, conflict, failed, reminder, digest, disk_full, idle) and result (sent, failed, dry).',
   forgehands_dry_run_writes_total: 'Writes that a dry run only logged (DRY_RUN).',
   forgehands_revert_retries_total:
     'Tickets started again after their change was reverted for turning the default branch red (REVERT_RETRIES).',
