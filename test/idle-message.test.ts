@@ -1,7 +1,9 @@
 // @ts-nocheck -- configuration fixtures are deliberately loose.
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
+import { Notifier, createChannels } from '../src/notify/index.ts';
 import { idleMessage } from '../src/notify/texts.ts';
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -49,4 +51,74 @@ test('idle message lists counts and up to ten blockers', () => {
 test('idle is accepted as immediate notification kind', () => {
   assert.doesNotThrow(() => loadConfig(env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idle' })));
   assert.throws(() => loadConfig(env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idel' })), /NOTIFY_IMMEDIATE/);
+});
+test('idle travels through the configured immediate webhook', async () => {
+  assert.deepEqual(createChannels(loadConfig(env()).notify), []);
+  const quietLogger = { error() {} };
+  const message = idleMessage('en', {
+    reasons,
+    blockers: [blocker(12, { issue_url: 'https://forge.example/owner/repo/issues/12' })],
+  });
+
+  const collectServer = () => {
+    const requests = [];
+    const server = createServer((request, response) => {
+      const chunks = [];
+      request.on('data', (chunk) => chunks.push(chunk));
+      request.on('end', () => {
+        requests.push({ method: request.method, url: request.url, body: Buffer.concat(chunks).toString('utf8') });
+        response.writeHead(204);
+        response.end();
+      });
+    });
+    return { requests, server };
+  };
+  const listen = (server) =>
+    new Promise((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+    });
+  const waitForRequest = async (requests) => {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (requests.length) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  const optedIn = collectServer();
+  try {
+    const port = await listen(optedIn.server);
+    const config = loadConfig(
+      env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'idle' }),
+    );
+    const notifier = new Notifier(createChannels(config.notify), config.notify.immediate, () => false, quietLogger, () => {});
+    assert.equal(notifier.wants('idle'), true);
+    notifier.notify(message);
+    await waitForRequest(optedIn.requests);
+    assert.equal(optedIn.requests.length, 1);
+    assert.equal(optedIn.requests[0].method, 'POST');
+    const body = JSON.parse(optedIn.requests[0].body);
+    assert.equal(body.kind, 'idle');
+    assert.equal(body.subject, message.subject);
+    assert.equal(body.text, message.text);
+    assert.match(body.text, /owner\/repo#12/);
+    assert.match(body.text, /https:\/\/forge\.example\/owner\/repo\/issues\/12/);
+  } finally {
+    await new Promise((resolve) => optedIn.server.close(resolve));
+  }
+
+  const notOptedIn = collectServer();
+  try {
+    const port = await listen(notOptedIn.server);
+    const config = loadConfig(
+      env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'failed' }),
+    );
+    const notifier = new Notifier(createChannels(config.notify), config.notify.immediate, () => false, quietLogger, () => {});
+    assert.equal(notifier.wants('idle'), false);
+    notifier.notify(message);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(notOptedIn.requests.length, 0);
+  } finally {
+    await new Promise((resolve) => notOptedIn.server.close(resolve));
+  }
 });
