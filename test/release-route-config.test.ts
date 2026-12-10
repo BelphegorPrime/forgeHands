@@ -58,7 +58,7 @@ test('explicit release senders are normalized, deduplicated, and keep HUMAN_LOGI
   const config = directConfig({
     LABEL_ROUTES: releaseRoutes(),
     HUMAN_LOGIN: '@Marcel',
-    RELEASE_ALLOWED_SENDERS: ' @Alice , bob, @ALICE, marcel ',
+    RELEASE_ALLOWED_SENDERS: ' @Alice , , bob, @ALICE, marcel , ',
     RELEASE_REPOS: JSON.stringify({ [repo]: {} }),
   });
   assert.deepEqual([...config.releaseAllowedSenders].sort(), ['alice', 'bob', 'marcel']);
@@ -87,6 +87,11 @@ test('an invalid release sender throws without echoing the value', () => {
   assert.match(message, /RELEASE_ALLOWED_SENDERS has an invalid login/);
   assert.ok(!message.includes('secret-9'));
   assert.ok(!message.includes('not a login'));
+});
+
+test('a bare at-sign release sender throws without echoing the value', () => {
+  const message = messageOf(() => loadConfig(env({ RELEASE_ALLOWED_SENDERS: 'alice, @ , bob' })));
+  assert.equal(message, 'RELEASE_ALLOWED_SENDERS has an invalid login');
 });
 
 test('RELEASE_ALLOWED_SENDERS is validated even without a release route', () => {
