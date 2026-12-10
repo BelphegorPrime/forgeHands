@@ -7,7 +7,7 @@ export function releaseDecision(config: DirectConfig, evidence: ReleaseAuthoriza
   const configured = [...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository);
   if (config.routes.get(evidence.label)?.kind !== 'release' || !configured) return 'ignore';
 
-  const login = evidence.login.toLowerCase();
+  const login = (evidence.login ?? '').toLowerCase();
   if (
     login &&
     config.releaseAllowedSenders.has(login) &&
@@ -32,7 +32,7 @@ export async function denyRelease(
     await host.forge.addComment(
       evidence.repository,
       evidence.issue,
-      'This comment created by an AI agent (ForgeHands) on behalf of repository operator. ' +
+      'This comment was created by an AI agent (ForgeHands) on behalf of the repository operator. ' +
         'The release label was removed because the sender is not authorized to request a release. ' +
         'Ask the repository operator to add the sender to RELEASE_ALLOWED_SENDERS if this label should be authorized.',
       'issue',

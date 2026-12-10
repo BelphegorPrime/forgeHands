@@ -36,6 +36,7 @@ test('releaseDecision authorizes only an explicitly allowed release sender', () 
   assert.equal(releaseDecision(config, { ...evidence, login: 'ALICE' }), 'authorized');
   assert.equal(releaseDecision(config, { ...evidence, login: 'bob' }), 'unauthorized');
   assert.equal(releaseDecision(config, { ...evidence, login: '' }), 'unauthorized');
+  assert.equal(releaseDecision(config, { ...evidence, login: undefined as unknown as string }), 'unauthorized');
 
   const excluded = directConfig({
     RELEASE_ALLOWED_SENDERS: 'alice',
@@ -90,7 +91,7 @@ test('denyRelease removes only the release label and posts one denial comment', 
   });
   assert.equal(calls[1].method, 'addComment');
   if (calls[1].method === 'addComment') {
-    assert.match(calls[1].body, /^This comment created by an AI agent/);
+    assert.match(calls[1].body, /^This comment was created by an AI agent \(ForgeHands\) on behalf of the repository operator\./);
     assert.match(calls[1].body, /label .* removed.* not authorized/i);
     assert.match(calls[1].body, /RELEASE_ALLOWED_SENDERS/);
     assert.doesNotMatch(calls[1].body, /marcel/);
