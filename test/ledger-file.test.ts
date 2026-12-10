@@ -636,9 +636,12 @@ test('review round snapshot boundary values load fine', async () => {
   for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);
 });
 
-test('exhaustion split lookup starts empty and folds repository case', () => {
+test('exhaustion split lookup matches canonical in-memory markers', () => {
   const store = new JobStore(join(dir, 'jobs.json'));
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), false);
   store.exhaustionSplits.set('owner/repo#7', true);
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
+  store.exhaustionSplits.set('owner/repo#9007199254740991', true);
+  assert.equal(store.hasExhaustionSplit('OwNeR/RePo', Number.MAX_SAFE_INTEGER), true);
+  assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
 });
