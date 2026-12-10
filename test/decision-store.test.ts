@@ -114,3 +114,45 @@ test('parseDecisionRequest rejects confidence 1.5', () => {
   r.confidence = 1.5;
   assert.strictEqual(parseDecisionRequest(r), null);
 });
+
+test('parseDecisionRequest rejects a timestamp without Z', () => {
+  assert.equal(parseDecisionRequest({ ...validRequest(), createdAt: '2026-01-01T00:00:00+00:00' }), null);
+});
+
+test('parseDecisionRequest rejects a timestamp that is not canonical', () => {
+  assert.equal(parseDecisionRequest({ ...validRequest(), createdAt: '2026-01-01' }), null);
+});
+
+test('parseDecisionRequest rejects expiresAt equal to createdAt', () => {
+  const input = validRequest();
+  assert.equal(parseDecisionRequest({ ...input, expiresAt: input.createdAt }), null);
+});
+
+test('parseDecisionRequest rejects non-object input', () => {
+  for (const input of [null, [], 'x']) {
+    assert.equal(parseDecisionRequest(input), null);
+  }
+});
+
+test('parseDecisionRequest drops unknown keys', () => {
+  const input = validRequest();
+  const options = input.options.map((option, index) => (index === 0 ? { ...option, extra: 1 } : option));
+  assert.deepEqual(parseDecisionRequest({ ...input, extra: 1, options }), validRequest());
+});
+
+test('parseDecisionRequest does not mutate the input', () => {
+  const input = validRequest();
+  const before = structuredClone(input);
+  assert.ok(parseDecisionRequest(input));
+  assert.deepEqual(input, before);
+});
+
+test('parseDecisionRequest output shares no nested references with the input', () => {
+  const input = validRequest();
+  const out = parseDecisionRequest(input);
+  assert.ok(out);
+  assert.notStrictEqual(out.options, input.options);
+  assert.notStrictEqual(out.options[0], input.options[0]);
+  assert.notStrictEqual(out.evidence, input.evidence);
+  assert.notStrictEqual(out.evidence[0], input.evidence[0]);
+});
