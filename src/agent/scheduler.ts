@@ -224,14 +224,16 @@ export class Scheduler {
       list.push(job);
       candidates.set(repo, list);
     }
-    // One inheritance snapshot for the whole pass: recomputing it per repository would re-read the waiting ledger once per eligible
-    // repository, and a queue view and the start must still agree, so both sort through the same helper below.
-    const inherited = candidates.size ? inheritedPriorities(this.host, now) : new Map<string, number>();
+    if (!candidates.size) return null;
+    const inherited = inheritedPriorities(this.host, now);
+    // Pick only the head in each repository. Sorting every candidate list here repeats work for each dispatched job.
     for (const [repo, list] of candidates) {
-      const head = this.sortQueued(list, now, inherited)[0];
+      let head: Job | undefined;
+      for (const job of list) {
+        if (!head || this.before(job, head, now, inherited)) head = job;
+      }
       if (head) heads.set(repo, head);
     }
-    if (!heads.size) return null;
     const recent = new Map<string, number>();
     for (const job of this.host.jobs
       .list()
@@ -255,15 +257,12 @@ export class Scheduler {
     return pick!.job;
   }
 
-  // The start order of one repository's jobs (see `before`): `pickNext` takes its head from this sort, so a queue view built on it cannot drift
-  // from what actually starts. A standalone caller reads its own inheritance snapshot; `pickNext` passes the one snapshot of its pass.
+  // The queue view sorts by the same comparison that pickNext uses to pick a single head.
   orderQueued(jobs: Job[], now: number): Job[] {
-    return this.sortQueued(jobs, now, inheritedPriorities(this.host, now));
-  }
-
-  // Copy `jobs` sorted with `before` against the given inheritance snapshot, so every caller sorts by the same comparison.
-  private sortQueued(jobs: Job[], now: number, inherited: Map<string, number>): Job[] {
-    return [...jobs].sort((a, b) => (this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0));
+    const inherited = inheritedPriorities(this.host, now);
+    return [...jobs].sort((a, b) =>
+      this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0,
+    );
   }
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so

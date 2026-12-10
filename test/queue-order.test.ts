@@ -82,7 +82,13 @@ test('pickNext reads inherited priorities once for several eligible repositories
         type: 'issues.labeled',
         label: 'ai:ready',
         repository: { full_name: full, clone_url: 'https://forge.example/' + full + '.git', default_branch: 'main' },
-        issue: { number: 9, title: 'T', body: 'B', html_url: 'https://forge.example/' + full + '/issues/9', labels: ['ai:ready'] },
+        issue: {
+          number: 9,
+          title: 'T',
+          body: 'B',
+          html_url: 'https://forge.example/' + full + '/issues/9',
+          labels: ['ai:ready'],
+        },
         sender: { login: 'marcel' },
       },
       status: 'waiting',
@@ -104,8 +110,32 @@ test('pickNext reads inherited priorities once for several eligible repositories
   // The snapshot is really used: each repository head is its blocker #3, lent the waiting ticket's priority.
   assert.equal(pick.event.repository.full_name + '#' + pick.event.issue.number, 'o/a#3');
   assert.deepEqual(
-    dispatcher.orderQueued(jobs.list('queued').filter((job) => job.event.repository.full_name === 'o/b'), ctx.clock).map((job) => job.event.issue.number),
+    dispatcher
+      .orderQueued(
+        jobs.list('queued').filter((job) => job.event.repository.full_name === 'o/b'),
+        ctx.clock,
+      )
+      .map((job) => job.event.issue.number),
     [3, 1],
   );
 });
 
+test('pickNext finds the first queued job without sorting all eligible jobs', async () => {
+  // A deterministic permutation, so the former sort cannot fast-path an already ordered queue.
+  const length = 64;
+  const tickets = Array.from({ length }, (_, i) => ['o/a', ((i * 37) % length) + 1]);
+  const { dispatcher } = await buildQueue(
+    { ALLOWED_REPOS: 'o/a', MAX_CONCURRENT: '1' },
+    tickets,
+    'queue-order-linear.json',
+  );
+  const scheduler = dispatcher.scheduler;
+  const before = scheduler.before.bind(scheduler);
+  let comparisons = 0;
+  scheduler.before = (...args) => {
+    comparisons++;
+    return before(...args);
+  };
+  assert.equal(dispatcher.pickNext(ctx.clock, new Set())?.event.issue.number, 1);
+  assert.equal(comparisons, length - 1, 'select one head with a single scan');
+});
