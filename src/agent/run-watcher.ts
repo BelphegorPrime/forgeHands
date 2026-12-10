@@ -294,6 +294,7 @@ export class RunWatcher {
             job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
           );
         } else {
+          this.finishAttempt(job, 'error', now, attemptUsage, infra);
           Object.assign(job, { status: 'failed', result: 'error', finished: now });
           await this.host.jobs.persist(now);
           if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
@@ -351,6 +352,7 @@ export class RunWatcher {
         }
       }
       if (stopped) {
+        this.finishAttempt(job, state, now, attemptUsage);
         Object.assign(job, { status: 'failed', result: state, finished: now });
         this.host.logger.error(job.key + ': paused, ' + stopped + ': not resumed');
         this.runEnded(job, state, now);
@@ -360,34 +362,52 @@ export class RunWatcher {
       }
       if (await this.resume(job, state, now)) return true;
       Object.assign(job, { status: state === 'finished' ? 'done' : 'failed', result: state, finished: now });
-      this.runEnded(job, state, now);
-      await this.host.branchRefresher.checkBranchAfterRun(job);
-      await this.host.waitKeeper.releaseFileWaits();
-      const done = this.host.config.routes.get(job.label)?.kind;
-      // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
-      // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
-      if (
-        (done === 'pull_request' || (state !== 'finished' && state !== 'error')) &&
-        (await this.host.deliveryCheck.cloneHandback(job))
-      )
-        return true;
-      // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
-      if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
-      if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
-      else if (done === 'sensitive_review') {
-        if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
-        else await this.host.securityReview.handOverAfterSecurity(job);
-      } else if (state !== 'finished') {
-        if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
-      } else if (done === 'issue') {
-        if (await this.handlePlannerCompletion(job, now)) return true;
-        await this.host.deliveryCheck.checkDelivery(job);
-      } else if (done === 'pull_request') {
-        if ((await this.host.deliveryCheck.judgeRoundHead(job)) === 'unchanged') await this.roundWithoutCommit(job);
-        else await this.host.checkRoundsAfterRun(job);
-      } else if (done === 'epic_done') await this.host.epicGaps.review(job);
-      // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
-      await this.host.epicGaps.afterReplan(job, now);
+      const conversationId = job.conversation_id;
+      const deliveryRetry = job.delivery_retry;
+      let infrastructureKind: string | null = null;
+      // Delivery checks can classify a finished run as no_delivery or clear its conversation before a retry.
+      try {
+        this.runEnded(job, state, now);
+        await this.host.branchRefresher.checkBranchAfterRun(job);
+        await this.host.waitKeeper.releaseFileWaits();
+        const done = this.host.config.routes.get(job.label)?.kind;
+        // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
+        // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
+        if (
+          (done === 'pull_request' || (state !== 'finished' && state !== 'error')) &&
+          (await this.host.deliveryCheck.cloneHandback(job))
+        ) {
+          infrastructureKind = 'clone';
+          return true;
+        }
+        // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
+        if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
+        if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
+        else if (done === 'sensitive_review') {
+          if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
+          else await this.host.securityReview.handOverAfterSecurity(job);
+        } else if (state !== 'finished') {
+          if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
+        } else if (done === 'issue') {
+          if (await this.handlePlannerCompletion(job, now)) return true;
+          await this.host.deliveryCheck.checkDelivery(job);
+        } else if (done === 'pull_request') {
+          if ((await this.host.deliveryCheck.judgeRoundHead(job)) === 'unchanged') await this.roundWithoutCommit(job);
+          else await this.host.checkRoundsAfterRun(job);
+        } else if (done === 'epic_done') await this.host.epicGaps.review(job);
+        // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
+        await this.host.epicGaps.afterReplan(job, now);
+      } finally {
+        const noDelivery = job.result === 'no_delivery' || job.delivery_retry !== deliveryRetry;
+        this.finishAttempt(
+          job,
+          noDelivery ? 'no_delivery' : state,
+          now,
+          attemptUsage,
+          infrastructureKind,
+          conversationId,
+        );
+      }
       return true;
     }
     // A running worker that has used much of its iteration limit without a branch is nudged (NUDGE_AT_PERCENT).
@@ -397,7 +417,7 @@ export class RunWatcher {
     if (job.started && (job.resumed_at ?? job.started) + this.host.config.maxRunMs < now) {
       this.countTokens(job, usage);
       if (await this.resume(job, 'timeout', now)) return true;
-      return this.failed(job, 'timeout', now);
+      return this.failed(job, 'timeout', now, attemptUsage);
     }
     return costChanged;
   }
@@ -806,11 +826,16 @@ export class RunWatcher {
   }
 
   // A run that ran out of time (a continuation that never started counts the same): it is either escalated (stage B) or reported (stage C, as before).
-  async failed(job: Job, state: string, now: number): Promise<boolean> {
+  async failed(job: Job, state: string, now: number, usage: AttemptUsage | null = null): Promise<boolean> {
+    const conversationId = job.conversation_id;
     Object.assign(job, { status: 'failed', result: state, finished: now });
     this.runEnded(job, state, now);
     // A failed run that was actually a clone failure is queued again instead of escalated or reported (see clone-handback.ts).
-    if (await this.host.deliveryCheck.cloneHandback(job)) return true;
+    if (await this.host.deliveryCheck.cloneHandback(job)) {
+      this.finishAttempt(job, state, now, usage, 'clone', conversationId);
+      return true;
+    }
+    this.finishAttempt(job, state, now, usage, null, conversationId);
     await this.settleTrial(job, state);
     if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
     return true;
