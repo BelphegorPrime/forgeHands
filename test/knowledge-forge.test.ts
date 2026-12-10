@@ -227,20 +227,22 @@ for (const kind of ['forgejo', 'gitea'] as const) {
     const text = 'pinned knowledge';
     const encoded = Buffer.from(text).toString('base64');
     const invalids = [
-      { type: 'dir' },
+      [{ type: 'file', path: 'x.md' }],
       { type: 'symlink' },
       { type: 'submodule' },
       { type: 'unknown' },
       { type: 'file', path: 'other.md', encoding: 'base64', content: encoded },
-      { type: 'file', encoding: 'utf-8', content: encoded },
-      { type: 'file', encoding: 'base64', content: 'abc' },
-      { type: 'file', encoding: 'base64', content: '/w==' },
-      { type: 'file', encoding: 'base64', content: 'AA==' },
-      { type: 'file', encoding: 'base64', content: Buffer.from('01234567890').toString('base64') },
-      { type: 'file', encoding: 'base64', content: Buffer.from('0123456789').toString('base64'), size: 11 },
+      { type: 'file', path: 'case-5.md', encoding: 'utf-8', content: encoded },
+      { type: 'file', path: 'case-6.md', encoding: 'base64', content: 'abc' },
+      { type: 'file', path: 'case-7.md', encoding: 'base64', content: '/w==' },
+      { type: 'file', path: 'case-8.md', encoding: 'base64', content: 'AA==' },
+      { type: 'file', path: 'case-9.md', encoding: 'base64', content: Buffer.from('01234567890').toString('base64') },
+      { type: 'file', path: 'case-10.md', encoding: 'base64', content: Buffer.from('0123456789').toString('base64'), size: 11 },
     ];
+    const caps = new Map([[9, 10], [10, 10]]);
     let missingStatus = 403;
     const server = createServer((req, res) => {
+      assert.equal(req.method, 'GET');
       assert.equal(req.headers.authorization, 'token tok');
       if (req.url === `/api/v1/repos/o/r/contents/${encodeURIComponent('docs')}/adr/0001%20x.md?ref=${commit}`) {
         res.end(
@@ -300,7 +302,7 @@ for (const kind of ['forgejo', 'gitea'] as const) {
     const forge = createForge(config, createTransport(config, fetch));
     assert.equal(await forge.readKnowledgeFile!('o/r', path, commit, 100), text);
     for (let i = 0; i < invalids.length; i++)
-      assert.equal(await forge.readKnowledgeFile!('o/r', `case-${i}.md`, commit, 100), null);
+      assert.equal(await forge.readKnowledgeFile!('o/r', `case-${i}.md`, commit, caps.get(i) ?? 100), null);
     for (const status of [403, 404, 500])
       assert.equal(await forge.readKnowledgeFile!('o/r', 'missing.md', commit, 100), null);
     assert.equal(await forge.readKnowledgeFile!('o/r', 'small.md', commit, 10), '0123456789');
