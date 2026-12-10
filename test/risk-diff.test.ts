@@ -107,3 +107,25 @@ test('a mergeBase that is not a 40-hex SHA answers unknown as malformed', async 
     reason: 'malformed diff',
   });
 });
+
+test('an unknown result with a reason is returned unchanged', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve({ status: 'unknown', reason: 'too many files' }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'too many files',
+  });
+});
+
+test('an unknown result without a reason answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve({ status: 'unknown' }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
