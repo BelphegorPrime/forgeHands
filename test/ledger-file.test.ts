@@ -776,27 +776,27 @@ test('exhaustion split markers preserve only canonical keys across a real file r
 
 test('recorded exhaustion split survives pruning an expired job and restart', async () => {
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ version: 3, jobs: [job('expired', 7, { created: OLD, finished: OLD })] }));
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [job('expired', 7, { created: OLD, finished: OLD, repository: 'owner/hello', event: { ...event(7), repository: { full_name: 'owner/hello' } } })] }));
   const store = new JobStore(file);
   await store.load();
   assert.equal(store.jobs.has('expired'), true);
 
-  store.recordExhaustionSplit('Owner/Repo', 7);
-  store.recordExhaustionSplit('owner/repo', 7);
+  store.recordExhaustionSplit('Owner/Hello', 7);
+  store.recordExhaustionSplit('owner/hello', 7);
   store.recordExhaustionSplit('bad//repo', 7);
-  store.recordExhaustionSplit('owner/repo', Number.MAX_SAFE_INTEGER + 1);
-  assert.equal(store.hasExhaustionSplit('OWNER/REPO', 7), true);
+  store.recordExhaustionSplit('owner/hello', Number.MAX_SAFE_INTEGER + 1);
+  assert.equal(store.hasExhaustionSplit('OWNER/HELLO', 7), true);
   assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
 
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(saved.exhaustion_splits, { 'owner/repo#7': true });
+  assert.deepEqual(saved.exhaustion_splits, { 'owner/hello#7': true });
   assert.equal(saved.jobs.some((entry) => entry.id === 'expired'), false);
 
   const reloaded = new JobStore(file);
   await reloaded.load();
   assert.equal(reloaded.jobs.has('expired'), false);
-  assert.equal(reloaded.hasExhaustionSplit('Owner/Repo', 7), true);
+  assert.equal(reloaded.hasExhaustionSplit('Owner/Hello', 7), true);
 });
 
 
