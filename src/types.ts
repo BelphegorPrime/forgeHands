@@ -378,7 +378,7 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
-/** The last end-to-end run, kept in the ledger (meta.e2e): its ForgeHands version, what started it and the result of each scenario. */
+/** The last end-to-end run, kept in the ledger (meta.e2e): `E2eRecord` is its completed part. `meta.e2e` is now an `E2eLedger`, whose completed fields stay exactly as in `E2eRecord` but all optional, so an envelope with only `running` or `interrupted` has no `version`. */
 export interface E2eRecord {
   version: string;
   trigger: 'start' | 'manual';
@@ -388,6 +388,26 @@ export interface E2eRecord {
   error: string | null;
   results: ScenarioResult[];
 }
+
+/** A run that is currently going: its version, what started it, when it began, and the baseline state. */
+export interface E2eRunningRecord {
+  version: string;
+  repository: string;
+  trigger: 'start' | 'manual';
+  started: number;
+  firstTicket: number;
+  defaultBranch: string;
+  startTree: string;
+  scenario: string | null;
+}
+
+/** A run that was interrupted mid-run: a running record plus the interruption time. */
+export interface E2eInterruptedRecord extends E2eRunningRecord {
+  interrupted: number;
+}
+
+/** The envelope kept in meta.e2e: either a completed record, or an `running`/`interrupted` entry, or both. */
+export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
   full_name: string;

@@ -14,7 +14,9 @@ import type {
   ControlAction,
   ControlRecord,
   CloneBreakerState,
+  E2eLedger,
   E2eRecord,
+  E2eRunningRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -83,6 +85,16 @@ function exhaustionSplitKey(repository: string, number: number): string | undefi
   return `${repository.toLowerCase()}#${number}`;
 }
 
+/** Returns the completed part of an `E2eLedger` envelope, or `undefined` when it has no completed record. */
+export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | undefined {
+  if (!meta) return undefined;
+  if (typeof meta.version !== 'string') return undefined;
+  if (typeof meta.finished !== 'number') return undefined;
+  if (!Array.isArray(meta.results)) return undefined;
+  const { running, interrupted, ...completed } = meta;
+  return completed as E2eRecord;
+}
+
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 export class JobStore {
   file: string;
@@ -94,7 +106,7 @@ export class JobStore {
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
   meta: {
     digest_sent?: string;
-    e2e?: E2eRecord;
+    e2e?: E2eLedger;
     clone_breaker?: CloneBreakerRecord;
     control?: Record<string, ControlRecord>;
   } = {};
@@ -535,7 +547,7 @@ const META: Collection = {
   load(store, raw) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
-    if (isObject(raw.e2e) && string(raw.e2e.version)) store.meta.e2e = raw.e2e as E2eRecord;
+    if (isObject(raw.e2e)) store.meta.e2e = raw.e2e as E2eLedger;
     if (isCloneBreaker(raw.clone_breaker)) store.meta.clone_breaker = raw.clone_breaker;
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
