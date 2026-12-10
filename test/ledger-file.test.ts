@@ -681,14 +681,31 @@ test('review round snapshot boundary values load fine', async () => {
 test('exhaustion split markers preserve only canonical keys across a real file round trip', async () => {
   const file = join(dir, 'jobs.json');
   const errors = [];
+  const invalidMarkers = {
+    'Owner/repo#7': true,
+    'owner/repo#07': true,
+    'owner/repo#1e1': true,
+    'owner/repo#0': true,
+    'owner/repo#9007199254740992': true,
+    'owner//repo#7': true,
+    'owner/repo#7\n': true,
+    'owner/repo#8': false,
+    'owner/repo#9': 1,
+    'owner/repo#10': 'true',
+  };
   await writeFile(
     file,
-    JSON.stringify({ version: 2, jobs: [], exhaustion_splits: { 'owner/repo#7': true, 'owner/repo#07': true } }),
+    JSON.stringify({ version: 2, jobs: [], exhaustion_splits: { 'owner/repo#7': true, ...invalidMarkers } }),
   );
   const store = new JobStore(file, { error: (message) => errors.push(message) });
   await store.load();
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
-  assert.deepEqual(errors, ['ledger: dropped an invalid entry of exhaustion_splits (owner/repo#07)']);
+  assert.equal(store.hasExhaustionSplit('owner//repo', 7), false);
+  assert.equal(store.hasExhaustionSplit('other/repo', 7), false);
+  assert.deepEqual(
+    errors,
+    Object.keys(invalidMarkers).map((key) => 'ledger: dropped an invalid entry of exhaustion_splits (' + key + ')'),
+  );
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(saved.exhaustion_splits, { 'owner/repo#7': true });
