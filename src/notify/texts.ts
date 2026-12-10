@@ -644,7 +644,7 @@ export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notific
   const clean = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   const lines = keys.map((key) => key + ': ' + facts.reasons[key]);
   const blockers = facts.blockers.slice(0, 10).map((blocker) => {
-    const url = safeUrl(blocker.issue_url) || safeUrl(blocker.pr_url);
+    const url = safeUrl(blocker.issue_url ?? blocker.pr_url);
     const line =
       clean(blocker.repository) + '#' + blocker.issue + ': ' + clean(blocker.reason) + (url ? ' - ' + url : '');
     return { line, url };

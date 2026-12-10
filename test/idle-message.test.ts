@@ -35,6 +35,13 @@ test('idle message lists counts and up to ten blockers', () => {
   const links = idleMessage('en', { reasons, blockers: [blocker(1, { pr_url: 'https://example.test/pr/1' }), blocker(2)] }).text;
   assert.match(links, /https:\/\/example.test\/pr\/1/);
   assert.doesNotMatch(links, /owner\/repo#2: waiting - http/);
+  const rejectedIssueUrl = idleMessage('en', {
+    reasons,
+    blockers: [blocker(3, { issue_url: 'ftp://example.test/issue/3', pr_url: 'https://example.test/pr/3' })],
+  }).text;
+  assert.match(rejectedIssueUrl, /owner\/repo#3: waiting$/m);
+  assert.doesNotMatch(rejectedIssueUrl, /https:\/\/example\.test\/pr\/3/);
+  assert.doesNotMatch(rejectedIssueUrl, /ftp:\/\/example\.test\/issue\/3/);
   assert.match(idleMessage('en', { reasons, blockers: [blocker(1, { reason: 'a\u0000b\nc\u0007' })] }).text, /owner\/repo#1: a b c/);
   assert.match(idleMessage('en', { reasons, blockers: [] }).text, /dependencies: 0/);
   assert.match(idleMessage('de', { reasons, blockers: [] }).subject, /Leerlauf/);
