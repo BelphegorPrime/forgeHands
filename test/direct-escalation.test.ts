@@ -312,3 +312,72 @@ test('an escalated round whose escalation tier is on hold and has no fallback wa
   assert.equal(jobs.list()[0].fell_back, 'ai:escalate-free');
   assert.equal(starts()[0].body.agent_profile_id, FREE);
 });
+
+test('resuming a stuck conversation leaves its one attempt open until it finishes', async () => {
+  const { jobs, dispatcher } = await build({ RESUME_ATTEMPTS: '1' });
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  const job = jobs.list()[0];
+  const id = job.conversation_id;
+  ctx.states[id] = 'stuck';
+  ctx.costs[id] = 0.25;
+  await dispatcher.tick();
+  assert.equal(job.resumes, 1);
+  assert.equal(job.conversation_id, id);
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].finishedAt, null);
+  assert.equal(jobs.attempts[0].terminalReason, null);
+
+  ctx.clock += 61000;
+  ctx.states[id] = 'finished';
+  ctx.costs[id] = 0.5;
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].conversationId, id);
+  assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
+  assert.equal(jobs.attempts[0].terminalReason, 'finished');
+  assert.equal(jobs.attempts[0].costAmount, 0.5);
+});
+
+test('a failed round closes its own attempt before the escalation opens another', async () => {
+  const { jobs, dispatcher } = await build(escalating({ RESUME_ATTEMPTS: '0' }));
+  const pr = prEvent();
+  dispatcher.forge.getPull = async () => ({
+    ...pr.pull_request,
+    state: 'open',
+    head: { ...pr.pull_request.head, sha: 'a'.repeat(40) },
+  });
+  await dispatcher.enqueue(pr);
+  await dispatcher.tick();
+  const id = jobs.list()[0].conversation_id;
+  ctx.states[id] = 'stuck';
+  await dispatcher.tick();
+  await dispatcher.tick();
+  const [first, second] = jobs.attempts;
+  assert.equal(jobs.attempts.length, 2);
+  assert.equal(first.conversationId, id);
+  assert.equal(first.finishedAt, ctx.clock);
+  assert.equal(first.terminalReason, 'stuck');
+  assert.notEqual(second.conversationId, id);
+  assert.equal(second.route, 'ai:escalate');
+  assert.equal(second.finishedAt, null);
+});
+
+test('an OpenHands 404 closes the deleted attempt without usage', async () => {
+  const { jobs, dispatcher } = await build({});
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  const id = jobs.list()[0].conversation_id;
+  const api = dispatcher.api.bind(dispatcher);
+  dispatcher.api = (method, path, ...args) =>
+    method === 'GET' && path === '/api/conversations/' + id
+      ? Promise.resolve({ ok: false, status: 404 })
+      : api(method, path, ...args);
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].conversationId, id);
+  assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
+  assert.equal(jobs.attempts[0].terminalReason, 'deleted');
+  assert.equal(jobs.attempts[0].tokens, null);
+  assert.equal(jobs.attempts[0].costAmount, null);
+});
