@@ -403,7 +403,7 @@ export class Scheduler {
     // PLAN_ANSWER_RESTARTS: a planner run records the dependencies it starts with; an answer later counts only the sub-issues created since (planAnswer).
     // Without a readable forge the snapshot stays out, and planAnswer falls back to the creation dates.
     delete job.deps_before;
-    delete job.parent_deps;
+    delete job.local_parent_deps;
     if (this.host.isPlannerLabel(job.label) && !job.event.pull_request && this.host.config.forgejo) {
       try {
         const before = await this.host.forge.dependencies(job.event.repository.full_name, job.event.issue.number);
@@ -413,8 +413,14 @@ export class Scheduler {
             .filter((number: unknown) => Number.isInteger(number))
             .sort((a: number, b: number) => a - b);
         if (Array.isArray(before))
-          job.parent_deps = before
-            .filter((issue: Json) => issue.state === 'open' && Number.isInteger(issue.number))
+          job.local_parent_deps = before
+            .filter(
+              (issue) =>
+                issue.dependencyRepository === job.event.repository.full_name.toLowerCase() &&
+                issue.state === 'open' &&
+                Number.isSafeInteger(issue.number) &&
+                issue.number > 0,
+            )
             .map((issue: Json) => issue.number)
             .sort((a: number, b: number) => a - b);
       } catch (error) {

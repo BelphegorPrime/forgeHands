@@ -86,6 +86,26 @@ test('dependency added after planner label was queued holds planner back before 
   assert.deepEqual(jobs.list()[0].waiting_for, [1]);
 });
 
+test('planner snapshot records only verified local open blockers for inheritance', async () => {
+  let reads = 0;
+  const { dispatcher, jobs } = await buildPlanner({
+    ['GET ' + API + '/issues/4/dependencies']: () =>
+      ++reads < 3
+        ? []
+        : [
+            issue(1, 'open', { repository: { full_name: 'OWNER/HELLO' } }),
+            issue(2, 'open', { repository: { full_name: 'owner/other' } }),
+            issue(3, 'open'),
+            issue(4, 'closed', { repository: { full_name: 'owner/hello' } }),
+          ],
+  });
+  assert.equal((await dispatcher.enqueue(event('ai:plan', 4))).status, 'queued');
+  await dispatcher.tick();
+  const running = jobs.list('running')[0];
+  assert.deepEqual(running.deps_before, [1, 2, 3, 4]);
+  assert.deepEqual(running.local_parent_deps, [1]);
+});
+
 test('closing last dependency starts waiting planner', async () => {
   let dependencies = [issue(1, 'open')];
   const routes = {
