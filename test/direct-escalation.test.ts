@@ -81,6 +81,40 @@ test('only the last round starts with the profile and tier of the escalation tar
   assert.equal((await dispatcher.enqueue(prEvent())).status, 'rounds_exceeded');
 });
 
+test('escalated round records its own attempt with escalation route, profile and tier', async () => {
+  const { jobs } = await runRounds({}, 3);
+  const attempts = jobs.attempts;
+  assert.equal(attempts.length, 3);
+  for (const attempt of attempts.slice(0, 2)) {
+    assert.equal(attempt.route, 'ai:changes');
+    assert.equal(attempt.profile, CHANGES);
+    assert.equal(attempt.workflowStage, 'ordinary');
+  }
+  assert.equal(attempts[2].route, 'ai:escalate');
+  assert.equal(attempts[2].profile, ESCALATE);
+  assert.equal(attempts[2].tier, 'strong');
+  assert.equal(attempts[2].workflowStage, 'escalated');
+  assert.equal(attempts[2].workflowKind, 'pull_request');
+  assert.equal(attempts[2].workflowKind, attempts[0].workflowKind);
+  assert.equal(new Set(attempts.map((attempt) => attempt.conversationId)).size, 3);
+});
+
+test('dry run records no attempt', async () => {
+  const { jobs, dispatcher } = await build(escalating({ DRY_RUN: '1' }));
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 0);
+  assert.equal(starts().length, 0);
+});
+
+test('failed create records no attempt', async () => {
+  const { jobs, dispatcher } = await build(escalating());
+  ctx.failStarts = true;
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 0);
+});
+
 test('ESCALATE_FROM_ROUND escalates earlier', async () => {
   await runRounds({ ESCALATE_FROM_ROUND: '2' }, 3);
   assert.deepEqual(
