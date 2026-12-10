@@ -620,12 +620,19 @@ export class DeliveryCheck {
   // for ever, green and unseen. Unless it moved on meanwhile, run it once more; after the second miss hand it to a human.
   async checkVerdict(job: Job): Promise<void> {
     const event = job.event;
+    const attemptKey = job.key;
+    const attemptConversation = job.conversation_id;
     if (job.infra_kind === 'clone' && job.status === 'queued') return;
     if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
       const names = (pr.labels || []).map((label: Json) => label.name);
+      if (!event.same_head_review && this.host.config.verdictSource !== 'review') {
+        const { approvedLabel, changesLabel, blockedLabel } = this.host.config;
+        const found = ([[approvedLabel, 'approved'], [changesLabel, 'changes_requested'], [blockedLabel, 'blocked']] as const).filter(([label]) => names.includes(label));
+        if (found.length === 1) await this.recordVerdict(attemptKey, attemptConversation, found[0][1]);
+      }
       // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a review that asks for changes hands it to a human, as the reviewer should have.
       if (
         event.bot &&
