@@ -235,7 +235,8 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
 });
 
 test('the ledger file keeps its keys in a fixed order', async () => {
-  const { saved } = await roundTrip(fullLedger());
+  const { saved, store } = await roundTrip(fullLedger());
+  assert.equal(store.hasExhaustionSplit('owner/repo', 7), false);
   assert.deepEqual(Object.keys(saved), [
     'version',
     'jobs',
@@ -675,6 +676,27 @@ test('review round snapshot boundary values load fine', async () => {
   const { store } = await loadRounds(rounds);
   assert.equal(store.reviewRounds.size, 3);
   for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);
+});
+
+test('exhaustion split markers preserve only canonical keys across a real file round trip', async () => {
+  const file = join(dir, 'jobs.json');
+  const errors = [];
+  await writeFile(
+    file,
+    JSON.stringify({ version: 2, jobs: [], exhaustion_splits: { 'owner/repo#7': true, 'owner/repo#07': true } }),
+  );
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
+  assert.deepEqual(errors, ['ledger: dropped an invalid entry of exhaustion_splits (owner/repo#07)']);
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.exhaustion_splits, { 'owner/repo#7': true });
+  const keys = Object.keys(saved);
+  assert.equal(keys[keys.indexOf('attempts') + 1], 'exhaustion_splits');
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.equal(reloaded.hasExhaustionSplit('owner/repo', 7), true);
 });
 
 test('exhaustion split lookup matches canonical in-memory markers', () => {
