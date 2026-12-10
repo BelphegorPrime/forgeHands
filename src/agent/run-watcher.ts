@@ -4,6 +4,7 @@ import { isDry } from '../dry.ts';
 import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
 import type { TokenTotals, Job, Json } from '../types.ts';
+import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
 import {
   TERMINAL,
   ROUND_KINDS,
@@ -145,6 +146,23 @@ export class RunWatcher {
     });
   }
 
+  finishAttempt(
+    job: Job,
+    reason: string,
+    now: number,
+    usage: AttemptUsage | null,
+    infrastructureKind: string | null = null,
+    conversationId = job.conversation_id,
+  ): void {
+    if (conversationId === undefined) return;
+    this.host.jobs.updateAttempt(job.key, conversationId, {
+      finishedAt: now,
+      terminalReason: reason,
+      infrastructureKind,
+      ...(usage ?? {}),
+    });
+  }
+
   async poll(job: Job, now: number): Promise<boolean> {
     // A continued run whose run call was not answered yet: the message is in its conversation already, so only the run call is repeated.
     // Past the run timeout the continuation is given up and the run counts as timed out, without a second message.
@@ -160,6 +178,7 @@ export class RunWatcher {
     let state: string | null = null;
     let costChanged = false;
     let usage: TokenTotals | null = null; // the tokens of the conversation as this read sees them (null: the read failed)
+    let attemptUsage: AttemptUsage | null = null;
     try {
       const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!));
       if (response.status === 404) state = 'deleted';
@@ -174,6 +193,7 @@ export class RunWatcher {
           costChanged = true;
         }
         usage = tokenUsage(data);
+        attemptUsage = parseAttemptUsage(data);
       }
     } catch (error) {
       this.host.logger.error('polling ' + job.key + ' failed:', error.message);
@@ -199,6 +219,7 @@ export class RunWatcher {
           );
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
           const next = this.host.earliestStart(job, now);
+          this.finishAttempt(job, 'rate_limited', now, attemptUsage);
           Object.assign(job, {
             status: 'queued',
             started: undefined,
@@ -251,6 +272,7 @@ export class RunWatcher {
               base.fallbackTo,
           );
           metrics.inc('forgehands_provider_fallbacks_total');
+          this.finishAttempt(job, 'error', now, attemptUsage, infra);
           Object.assign(job, {
             status: 'queued',
             started: undefined,
@@ -264,7 +286,10 @@ export class RunWatcher {
           });
           return true;
         }
+        // The helper owns the retry decision and clears the conversation on success.
+        const conversationId = job.conversation_id;
         if (await retryInfra(this.host, job, infra, now)) {
+          this.finishAttempt(job, 'error', now, attemptUsage, infra, conversationId);
           this.host.logger.error(
             job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
           );
@@ -294,6 +319,7 @@ export class RunWatcher {
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
+      this.finishAttempt(job, 'error', now, attemptUsage);
       Object.assign(job, {
         status: 'queued',
         started: undefined,

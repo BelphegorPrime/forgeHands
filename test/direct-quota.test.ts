@@ -55,7 +55,9 @@ test('quota replay keeps first attempt and records second conversation', async (
   await dispatcher.tick();
   assert.equal(jobs.attempts.length, 1);
   assert.equal(jobs.attempts[0].finishedAt, null);
+  ctx.costs[job.conversation_id] = 0.125;
   ctx.states[job.conversation_id] = 'error';
+  const finishedAt = ctx.clock;
   await dispatcher.tick();
   ctx.clock += 7200 * 1000 + 1;
   await dispatcher.tick();
@@ -63,7 +65,11 @@ test('quota replay keeps first attempt and records second conversation', async (
   assert.equal(jobs.attempts.length, 2);
   assert.notEqual(jobs.attempts[0].conversationId, jobs.attempts[1].conversationId);
   assert.equal(jobs.attempts[0].jobKey, jobs.attempts[1].jobKey);
-  assert.equal(jobs.attempts[0].finishedAt, null);
+  assert.equal(jobs.attempts[0].finishedAt, finishedAt);
+  assert.equal(jobs.attempts[0].terminalReason, 'rate_limited');
+  assert.equal(jobs.attempts[0].costAmount, 0.125);
+  assert.equal(jobs.attempts[0].tokens, null);
+  assert.equal(jobs.attempts[1].finishedAt, null);
 });
 test('another failure, an unreadable error and too many retries end the run as before', async () => {
   for (const events of [
@@ -149,7 +155,9 @@ test('no model available (503, bad gateway, timeout) retries the job without hol
       verdict_retry: 1,
     });
     await dispatcher.tick();
-    ctx.states[job.conversation_id] = 'error';
+    const firstId = job.conversation_id;
+    ctx.costs[firstId] = 0.25;
+    ctx.states[firstId] = 'error';
     await dispatcher.tick();
     assert.equal(job.status, 'queued', code);
     assert.equal(job.next_try - ctx.clock, 10 * 60 * 1000, code + ': the first wait is ten minutes');
@@ -158,6 +166,16 @@ test('no model available (503, bad gateway, timeout) retries the job without hol
     assert.equal(job.error_retry, undefined, code + ': not an ordinary error retry');
     assert.deepEqual(forgejo.wrote(), [], code + ': nobody is called');
     assert.equal(dispatcher.cooldowns.has('strong'), false, code + ': the tier does not wait');
+    assert.equal(jobs.attempts[0].conversationId, firstId);
+    assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
+    assert.equal(jobs.attempts[0].terminalReason, 'error');
+    assert.equal(jobs.attempts[0].infrastructureKind, 'provider');
+    assert.equal(jobs.attempts[0].costAmount, 0.25);
+    ctx.clock = job.next_try + 1;
+    await dispatcher.tick();
+    assert.equal(jobs.attempts.length, 2);
+    assert.notEqual(jobs.attempts[1].conversationId, firstId);
+    assert.equal(jobs.attempts[1].finishedAt, null);
   }
   // a rate limit without a time keeps its 15 minutes
   const limited = await buildQuota(
