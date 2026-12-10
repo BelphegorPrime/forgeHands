@@ -254,6 +254,8 @@ export interface DirectConfig extends BaseConfig {
   deleteFailedAfterDays: number;
   /** RUN_HISTORY (default off): opt in to planned run history capture. */
   runHistory: boolean;
+  /** RUN_HISTORY_DAYS (default 90): retention for planned ledger-side history, independent of conversation deletion. */
+  runHistoryDays: number;
   /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
   ledgerSyncHours: number;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
