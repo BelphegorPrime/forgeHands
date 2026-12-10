@@ -661,3 +661,32 @@ test('countTokens stores nothing for a missing field and keeps explicit zero as 
   assert.deepEqual(job.tokens, { cache_write: 0 });
   assert.deepEqual(job.tokens_seen, { cache_write: 0 });
 });
+test('tokenUsage falls back to metrics.usage_to_metrics, and stats wins when both exist', () => {
+  assert.deepEqual(
+    tokenUsage({ metrics: { usage_to_metrics: { a: { token_usages: [{ prompt_tokens: 4 }] } } } }),
+    { prompt: 4 },
+  );
+  assert.deepEqual(
+    tokenUsage({
+      metrics: { usage_to_metrics: { a: { token_usages: [{ prompt_tokens: 4 }] } } },
+      stats: { usage_to_metrics: { b: { token_usages: [{ prompt_tokens: 9 }] } } },
+    }),
+    { prompt: 9 },
+  );
+});
+
+test('tokenUsage prefers accumulated_token_usage with sparse data', () => {
+  assert.deepEqual(
+    tokenUsage({
+      stats: {
+        usage_to_metrics: {
+          a: {
+            accumulated_token_usage: { prompt_tokens: 30 },
+            token_usages: [{ prompt_tokens: 10 }, { completion_tokens: 1 }],
+          },
+        },
+      },
+    }),
+    { prompt: 30 },
+  );
+});
