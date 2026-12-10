@@ -446,7 +446,7 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 function mapOf<T>(
   file: string,
   get: (store: JobStore) => Map<string, T>,
-  valid: (value: Json) => boolean,
+  valid: (value: Json, key: string) => boolean,
   keep: Keep<T>,
   optional = false,
 ): Collection {
@@ -455,7 +455,7 @@ function mapOf<T>(
     load(store, raw, drop) {
       if (!isObject(raw)) return;
       for (const [key, value] of Object.entries(raw)) {
-        if (valid(value)) get(store).set(key, value as T);
+        if (valid(value, key)) get(store).set(key, value as T);
         else drop(file, key);
       }
     },
@@ -837,5 +837,16 @@ const COLLECTIONS: Collection[] = [
     { age: (v) => v.at },
   ),
   ATTEMPTS,
+  mapOf<true>(
+    'exhaustion_splits',
+    (store) => store.exhaustionSplits,
+    (value, key) => {
+      if (value !== true) return false;
+      const parts = key.split('#');
+      return parts.length === 2 && exhaustionSplitKey(parts[0], Number(parts[1])) === key;
+    },
+    'kept',
+    true,
+  ),
   SCOPE_REQUESTS,
 ];
