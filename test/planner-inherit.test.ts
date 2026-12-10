@@ -83,7 +83,7 @@ test('DRY_RUN adds nothing', async () => {
   assert.deepEqual(calls, []);
 });
 
-test('planner that failed or created nothing adds nothing', async () => {
+test('a planner that failed or created nothing adds nothing', async () => {
   const failed = setup(new Map([[26, [issue(30)]]]));
   assert.equal(await failed.inherit.afterPlanner({ ...job, status: 'failed' }), 0);
   assert.deepEqual(failed.calls, []);
@@ -99,7 +99,7 @@ test('planner that failed or created nothing adds nothing', async () => {
   assert.deepEqual(noParentDeps.calls, []);
 });
 
-test('every open sub-issue gets open dependencies', async () => {
+test('every open sub-issue gets the open dependencies', async () => {
   const { inherit, calls } = setup(new Map([[26, [issue(30), issue(31)]]]));
   assert.equal(await inherit.afterPlanner(job), 2);
   assert.deepEqual(calls, [[30, 1], [31, 1]]);
