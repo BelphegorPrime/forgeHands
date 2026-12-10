@@ -31,7 +31,7 @@ Configuration that must change:
 - **The ledger is version 3.** The ledger (`jobs.json`) gains an `attempts` collection. Version 2 and versionless files migrate on the first start without backfill: no historical attempts are invented. The next save writes version 3.
 - **What an attempt record holds.** Scalar telemetry only: identifiers, route, profile and tier, workflow kind and stage, round, retry, timestamps in milliseconds, terminal reason, infrastructure kind, models, provider, token totals, cost amount and currency, and review verdict. A record never holds prompts, event bodies, credentials, personal data or provider payloads.
 - **Retention.** The newest 10,000 attempts are kept. A terminal attempt is removed 30 days after it finished, a non-terminal one 30 days after it started. Job and merge retention are unchanged.
-- **Nothing writes attempt records yet.** The store and the format exist; the dispatcher does not record attempts in this release.
+- **Attempt capture.** Version 1.0.0-rc.7 introduced the store but did not write attempts. For behaviour on `master`, see [Attempt telemetry](../README.md#attempt-telemetry); earlier conversations are not backfilled.
 - **Rollback is not compatible.** Before upgrading, take a backup copy of `jobs.json`. An older build refuses a version 3 file, saying it was written by a newer ForgeHands. To roll back, restore the backup (attempts recorded after the upgrade are lost), or move the file away to start with an empty ledger.
 
 ## Upgrading to 0.10.0: `ai:hold` stops every merge, and the ledger checks its version
