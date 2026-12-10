@@ -25,10 +25,16 @@ function repositoryOf(payload: Json, allowedRepos: Set<string>): ForgeEvent['rep
 }
 
 // The labels before and after a change (`changes.labels`), or null when the change does not touch labels.
-function labelChange(payload: Json): { previous: string[]; current: string[] } | null {
+// `previousPresent` is true only when the payload actually carried a `previous` array (not omitted),
+// so an omitted `previous` can never be mistaken for an empty one.
+function labelChange(payload: Json): { previous: string[]; current: string[]; previousPresent: boolean } | null {
   const change = payload?.changes?.labels;
   if (!change || typeof change !== 'object') return null;
-  return { previous: names(change.previous), current: names(change.current) };
+  return {
+    previous: names(change.previous),
+    current: names(change.current),
+    previousPresent: change.previous !== undefined,
+  };
 }
 
 export function normalizeGitlabEvent(
@@ -83,8 +89,9 @@ function normalizeIssue(
     ? triggers.find((name) => change.current.includes(name))
     : triggers.find((name) => change.current.includes(name) && !change.previous.includes(name));
   if (!matched) return null;
-  // Positive addition evidence is computed separately from labelEvents matching: the matched label must be newly current.
-  const nativeLabelAdded = change.current.includes(matched) && !change.previous.includes(matched);
+  // Positive addition evidence requires both before/after arrays and exactly one net addition, equal to matched.
+  const added = change.current.filter((name) => !change.previous.includes(name));
+  const nativeLabelAdded = change.previousPresent && added.length === 1 && added[0] === matched;
   return {
     ...base,
     type: 'issues.labeled',
