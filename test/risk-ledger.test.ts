@@ -251,3 +251,27 @@ for (const [name, set] of Object.entries(listLocations)) {
     assert.notEqual(sanitizeRiskRecord(input), null);
   });
 }
+
+for (const [name, set] of Object.entries(listLocations)) {
+  test(`${name}: empty string element returns null`, () => {
+    const input = structuredClone(valid);
+    set(input, ['']);
+    assert.equal(sanitizeRiskRecord(input), null);
+  });
+  test(`${name}: number element returns null`, () => {
+    const input = structuredClone(valid);
+    set(input, [5]);
+    assert.equal(sanitizeRiskRecord(input), null);
+  });
+  test(`${name}: character outside allowed set returns null`, () => {
+    const input = structuredClone(valid);
+    set(input, ['bad;name']);
+    assert.equal(sanitizeRiskRecord(input), null);
+  });
+  test(`${name}: non-array list returns null`, () => {
+    const input = structuredClone(valid);
+    set(input, 'not-a-list');
+    assert.equal(sanitizeRiskRecord(input), null);
+  });
+}
+
