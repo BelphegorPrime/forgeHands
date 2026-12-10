@@ -620,3 +620,53 @@ export function digestMessage(
 // A run's end state (max_iterations, error, ...) in words.
 const reasonLabel = (language: NotifyLanguage, result: string): string =>
   (T[language].reasons as Record<string, string>)[result] ?? cleanTitle(result);
+
+export interface IdleFacts {
+  reasons: IdleCounts;
+  blockers: readonly { repository: string; issue: number; issue_url: string | null; pr_url: string | null; reason: string }[];
+}
+
+export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notification {
+  const german = language === 'de';
+  const subject = german ? 'ForgeHands: Leerlauf, Arbeit wartet' : 'ForgeHands: idle, work waits';
+  const keys: (keyof IdleCounts)[] = [
+        'dependencies',
+    'files',
+    'quota',
+    'disk',
+    'hourly',
+    'concurrency',
+    'clone_breaker',
+    'could_start',
+    'cycle',
+    'stuck',
+  ];
+  const clean = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const lines = keys.map((key) => key + ': ' + facts.reasons[key]);
+  const blockers = facts.blockers.slice(0, 10).map((blocker) => {
+    const url = safeUrl(blocker.issue_url ?? blocker.pr_url);
+    const line =
+      clean(blocker.repository) + '#' + blocker.issue + ': ' + clean(blocker.reason) + (url ? ' - ' + url : '');
+    return { line, url };
+  });
+  if (!blockers.length) lines.push(german ? 'Kein bekannter Blocker.' : 'No blocker is known.');
+  else lines.push(...blockers.map((blocker) => blocker.line));
+  const html = page(
+    '<p style="margin:0 0 4px;font-size:16px;font-weight:600">' +
+      esc(subject) +
+      '</p><p style="margin:0">' +
+      lines
+        .map((line, i) => {
+          const blocker = blockers[i - keys.length];
+          if (!blocker?.url) return esc(line);
+          const suffix = ' - ' + blocker.url;
+          return (
+            esc(line.slice(0, -suffix.length)) +
+            ' - <a href="' + esc(blocker.url) + '">' + esc(blocker.url) + '</a>'
+          );
+        })
+        .join('<br>') +
+      '</p>',
+  );
+  return { kind: 'idle', subject, text: lines.join('\n'), html };
+}
