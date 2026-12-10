@@ -275,3 +275,28 @@ for (const [name, set] of Object.entries(listLocations)) {
   });
 }
 
+
+test('matchedRuleIds duplicates collapse and order is kept', () => {
+  const input = structuredClone(valid);
+  input.matchedRuleIds = ['b', 'a', 'b', 'c', 'a'];
+  assert.deepEqual(sanitizeRiskRecord(input).matchedRuleIds, ['b', 'a', 'c']);
+});
+
+test('gates.requiredChecks duplicates collapse and order is kept', () => {
+  const input = structuredClone(valid);
+  input.gates.requiredChecks = ['b', 'a', 'b', 'c', 'a'];
+  assert.deepEqual(sanitizeRiskRecord(input).gates.requiredChecks, ['b', 'a', 'c']);
+});
+
+test('extra body, comment and token keys are dropped', () => {
+  const input = structuredClone(valid);
+  input.body = 'forge text';
+  input.comment = 'forge comment';
+  input.token = 'secret-token-value';
+  input.gates.token = 'secret-token-value';
+  const result = sanitizeRiskRecord(input);
+  assert.deepEqual(Object.keys(result).sort(), Object.keys(valid).sort());
+  assert.deepEqual(Object.keys(result.gates).sort(), Object.keys(valid.gates).sort());
+  assert.equal(JSON.stringify(result).includes('secret-token-value'), false);
+  assert.equal(JSON.stringify(result).includes('forge text'), false);
+});
