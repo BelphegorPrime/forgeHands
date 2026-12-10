@@ -33,8 +33,8 @@ export class InheritDeps {
       !this.hooks.isPlanner(job.label) ||
       job.event.pull_request ||
       !this.config.forgejo ||
-      !Array.isArray(job.parent_deps) ||
-      !job.parent_deps.length ||
+      !Array.isArray(job.local_parent_deps) ||
+      !job.local_parent_deps.length ||
       isDry(this.config, repository)
     ) {
       return 0;
@@ -51,9 +51,21 @@ export class InheritDeps {
       return 0;
     }
 
-    const parentDeps = job.parent_deps;
+    // The Forge write only supports local links. Old number-only snapshots are not evidence of local provenance.
+    const own = repository.toLowerCase();
+    const stillOpen = new Set(
+      dependencies
+        .filter((issue) => issue.dependencyRepository === own && issue.state === 'open')
+        .map((issue) => issue.number),
+    );
+    const parentDeps = job.local_parent_deps.filter(
+      (number) => Number.isSafeInteger(number) && number > 0 && stillOpen.has(number),
+    );
+    if (!parentDeps.length) return 0;
+
     let added = 0;
     for (const sub of this.hooks.created(job, dependencies)) {
+      if (sub.dependencyRepository !== own || !Number.isSafeInteger(sub.number) || sub.number <= 0) continue;
       added += await this.inheritForSubIssue(repository, sub, parentDeps);
     }
     return added;

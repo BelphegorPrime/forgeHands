@@ -11,17 +11,19 @@ const hooks = {
 const job = {
   status: 'done',
   label: 'ai:plan',
-  parent_deps: [1],
+  local_parent_deps: [1],
   event: { repository: { full_name: 'owner/hello' }, issue: { number: 26 } },
 };
 
-function issue(number, state = 'open', labels = []) {
-  return { number, state, labels };
+function issue(number, state = 'open', labels = [], dependencyRepository = 'owner/hello') {
+  return { number, state, labels, dependencyRepository };
 }
 
 function setup(dependencies, failingIssue?, options = {}) {
   const calls = [];
   const messages = [];
+  // The planner's current dependency list includes #1 for fixtures unless overridden.
+  if (!options.explicitParent) dependencies.set(26, [issue(1), ...(dependencies.get(26) ?? [])]);
   const forge = {
     async dependencies(repo, n) {
       return dependencies.get(n) ?? [];
@@ -53,7 +55,7 @@ test('a sub-issue that already has the dependency, an operator ticket and the de
       [30, [issue(1)]],
     ]),
   );
-  assert.equal(await inherit.afterPlanner({ ...job, parent_deps: [1, 32] }), 1);
+  assert.equal(await inherit.afterPlanner({ ...job, local_parent_deps: [1, 32] }), 1);
   assert.deepEqual(calls, [[30, 32]]);
 });
 
@@ -95,12 +97,45 @@ test('a planner that failed or created nothing adds nothing', async () => {
   assert.deepEqual(noSubIssues.calls, []);
 
   const noParentDeps = setup(new Map([[26, [issue(30)]]]));
-  assert.equal(await noParentDeps.inherit.afterPlanner({ ...job, parent_deps: [] }), 0);
+  assert.equal(await noParentDeps.inherit.afterPlanner({ ...job, local_parent_deps: [] }), 0);
   assert.deepEqual(noParentDeps.calls, []);
 });
 
 test('every open sub-issue gets the open dependencies', async () => {
   const { inherit, calls } = setup(new Map([[26, [issue(30), issue(31)]]]));
   assert.equal(await inherit.afterPlanner(job), 2);
-  assert.deepEqual(calls, [[30, 1], [31, 1]]);
+  assert.deepEqual(calls, [
+    [30, 1],
+    [31, 1],
+  ]);
+});
+
+test('inheritance ignores closed blockers and foreign or unverified links with the same issue number', async () => {
+  const { inherit, calls } = setup(
+    new Map([
+      [
+        26,
+        [
+          issue(1, 'open', [], 'owner/other'),
+          issue(2, 'closed'),
+          issue(3, 'open', [], ''),
+          issue(4),
+          issue(30, 'open', [], 'owner/other'),
+          issue(31, 'open', [], ''),
+          issue(32),
+        ],
+      ],
+    ]),
+    undefined,
+    { explicitParent: true },
+  );
+  assert.equal(await inherit.afterPlanner({ ...job, local_parent_deps: [1, 2, 3, 4] }), 1);
+  assert.deepEqual(calls, [[32, 4]]);
+});
+
+test('legacy number-only snapshots cannot cause dependency writes', async () => {
+  const { inherit, calls } = setup(new Map([[26, [issue(30)]]]));
+  const { local_parent_deps: _unverified, ...oldJob } = job;
+  assert.equal(await inherit.afterPlanner({ ...oldJob, parent_deps: [1] }), 0);
+  assert.deepEqual(calls, []);
 });
