@@ -99,3 +99,18 @@ test('parseDecisionRequest rejects duplicate option ids', () => {
   assert.strictEqual(parseDecisionRequest(r), null);
 });
 
+test('parseDecisionRequest rejects a recommended id not in options', () => {
+  const r: any = validRequest();
+  r.recommended = 'missing';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+test('parseDecisionRequest rejects risk critical', () => {
+  const r: any = validRequest();
+  r.risk = 'critical';
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
+test('parseDecisionRequest rejects confidence 1.5', () => {
+  const r: any = validRequest();
+  r.confidence = 1.5;
+  assert.strictEqual(parseDecisionRequest(r), null);
+});
