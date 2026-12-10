@@ -2,12 +2,14 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { controlSnapshot } from '../src/agent/control.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { ctx, env, event, fakeApi, quiet, starts } from './helpers/direct.ts';
+import { ctx, env, event, fakeApi, finishAll, quiet, starts } from './helpers/direct.ts';
 
-async function setup() {
+async function setup({ latchStarts = true } = {}) {
   const config = loadConfig(env({ ALLOWED_REPOS: 'owner/hello', MAX_CONCURRENT: '5', MAX_RUNS_PER_HOUR: '1000' }));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
@@ -18,7 +20,7 @@ async function setup() {
   const base = fakeApi();
   const api = async (url, request) => {
     const path = new URL(url).pathname;
-    if (request.method === 'POST' && path.startsWith('/api/conversations')) {
+    if (latchStarts && request.method === 'POST' && path.startsWith('/api/conversations')) {
       arrive();
       await latch;
     }
@@ -80,4 +82,68 @@ test('no start overtakes a queued control write', async () => {
   assert.equal(second.status, 'queued');
   assert.equal(starts().length, 1);
   assert.equal(jobs.meta.control.global.action, 'pause');
+});
+
+test('a rejected control write keeps the prior state and the next write and pass succeed', async () => {
+  const { jobs, dispatcher, seed } = await setup({ latchStarts: false });
+  seed(1);
+  await dispatcher.changeControl('pause', {}, 'first');
+  const persist = jobs.persist;
+  jobs.persist = async () => {
+    throw new Error('write failed');
+  };
+  try {
+    await assert.rejects(dispatcher.changeControl('resume', {}, 'second'), /write failed/);
+    assert.equal(jobs.meta.control.global.action, 'pause');
+    assert.equal(jobs.meta.control.global.reason, 'first');
+  } finally {
+    jobs.persist = persist;
+  }
+  await dispatcher.changeControl('resume', {}, 'third');
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+});
+
+test('a failed write queued behind a start does not block later starts', async () => {
+  const { jobs, dispatcher, arrived, release, seed } = await setup();
+  const first = seed(1);
+  const second = seed(2);
+  const persist = jobs.persist;
+  jobs.persist = async () => {
+    if (jobs.meta.control?.global?.action === 'pause') throw new Error('write failed');
+    await persist.call(jobs);
+  };
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.once('unhandledRejection', onUnhandled);
+  try {
+    const starting = dispatcher.startJob(first, ctx.clock);
+    await arrived;
+    const rejected = assert.rejects(dispatcher.changeControl('pause', {}, 'maintenance'), /write failed/);
+    const later = dispatcher.startJob(second, ctx.clock);
+    release();
+    await Promise.all([starting, rejected, later]);
+    assert.equal(first.status, 'running');
+    assert.equal(second.status, 'running');
+    assert.equal(starts().length, 2);
+    // Give Node a turn to report any rejection leaked by the gate's internal promise.
+    await setImmediate();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    release();
+    jobs.persist = persist;
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('a drain is not complete while its run is active', async () => {
+  const { jobs, dispatcher, seed } = await setup({ latchStarts: false });
+  await dispatcher.startJob(seed(1), ctx.clock);
+  await dispatcher.changeControl('drain', {}, 'maintenance');
+  const global = () => controlSnapshot(jobs).find((entry) => entry.scope === 'global');
+  assert.equal(global().state, 'draining');
+  assert.equal(global().active_runs, 1);
+  await finishAll(dispatcher, jobs);
+  assert.equal(global().state, 'drained');
+  assert.equal(global().active_runs, 0);
 });
