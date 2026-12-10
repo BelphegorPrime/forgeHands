@@ -275,6 +275,8 @@ export interface DirectConfig extends BaseConfig {
   planAnswerRestarts: number;
   /** STALL_ALERT_MINUTES: a notification when nothing has started for this long while work waits on a hold that is not a dependency (0 = off). */
   stallAlertMinutes: number;
+  /** IDLE_ALERT_HOURS (0 = off): hours without a start before the idle alarm. */
+  idleAlertHours: number;
   /** NUDGE_AT_PERCENT: the share of a worker run's iteration limit after which, without a branch ai/issue-<n>, the run is nudged (0 = off). */
   nudgeAtPercent: number;
   /** NUDGE_MESSAGE: the text of the nudge instead of the default (null: the default). */
