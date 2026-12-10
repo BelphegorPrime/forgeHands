@@ -19,7 +19,7 @@ function issue(number, state = 'open', labels = []) {
   return { number, state, labels };
 }
 
-function setup(dependencies, failingIssue?) {
+function setup(dependencies, failingIssue?, options = {}) {
   const calls = [];
   const messages = [];
   const forge = {
@@ -32,7 +32,12 @@ function setup(dependencies, failingIssue?) {
     },
   };
   const logger = { error: (...args) => messages.push(args.join(' ')) };
-  return { inherit: new InheritDeps(config, forge, logger, hooks), calls, messages };
+  const testHooks = { ...hooks, ...options.hooks };
+  return {
+    inherit: new InheritDeps({ ...config, ...options.config }, forge, logger, testHooks),
+    calls,
+    messages,
+  };
 }
 
 test('a closed dependency of the planned ticket is not copied', async () => {
@@ -68,4 +73,34 @@ test('a failing write is logged and the other sub-issues still get theirs', asyn
   assert.equal(await inherit.afterPlanner(job), 1);
   assert.deepEqual(calls, [[31, 1]]);
   assert.ok(messages.some((message) => message.includes('could not add the dependency #1 to #30:')));
+});
+
+test('DRY_RUN adds nothing', async () => {
+  const { inherit, calls } = setup(new Map([[26, [issue(30)]]]), undefined, {
+    config: { dryRun: true },
+  });
+  assert.equal(await inherit.afterPlanner(job), 0);
+  assert.deepEqual(calls, []);
+});
+
+test('a planner that failed or created nothing adds nothing', async () => {
+  const failed = setup(new Map([[26, [issue(30)]]]));
+  assert.equal(await failed.inherit.afterPlanner({ ...job, status: 'failed' }), 0);
+  assert.deepEqual(failed.calls, []);
+
+  const noSubIssues = setup(new Map([[26, []]]), undefined, {
+    hooks: { created: () => [] },
+  });
+  assert.equal(await noSubIssues.inherit.afterPlanner(job), 0);
+  assert.deepEqual(noSubIssues.calls, []);
+
+  const noParentDeps = setup(new Map([[26, [issue(30)]]]));
+  assert.equal(await noParentDeps.inherit.afterPlanner({ ...job, parent_deps: [] }), 0);
+  assert.deepEqual(noParentDeps.calls, []);
+});
+
+test('every open sub-issue gets the open dependencies', async () => {
+  const { inherit, calls } = setup(new Map([[26, [issue(30), issue(31)]]]));
+  assert.equal(await inherit.afterPlanner(job), 2);
+  assert.deepEqual(calls, [[30, 1], [31, 1]]);
 });
