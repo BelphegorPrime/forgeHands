@@ -16,7 +16,6 @@ import type {
   CloneBreakerState,
   E2eLedger,
   E2eRecord,
-  E2eRunningRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -85,7 +84,6 @@ function exhaustionSplitKey(repository: string, number: number): string | undefi
   return `${repository.toLowerCase()}#${number}`;
 }
 
-/** Returns the completed part of an `E2eLedger` envelope, or `undefined` when it has no completed record. */
 export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | undefined {
   if (!meta) return undefined;
   if (typeof meta.version !== 'string') return undefined;
@@ -547,7 +545,7 @@ const META: Collection = {
   load(store, raw) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
-    if (isObject(raw.e2e)) store.meta.e2e = raw.e2e as E2eLedger;
+    if (isObject(raw.e2e) && string(raw.e2e.version)) store.meta.e2e = raw.e2e as E2eLedger;
     if (isCloneBreaker(raw.clone_breaker)) store.meta.clone_breaker = raw.clone_breaker;
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};

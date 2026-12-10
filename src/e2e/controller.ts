@@ -3,8 +3,7 @@
 // notification of kind `failed` for every scenario that fails. The suite is off unless E2E_REPO names a test repository.
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import type { JobStore } from '../store/jobs.ts';
-import { completedE2eRecord } from '../store/jobs.ts';
+import { completedE2eRecord, type JobStore } from '../store/jobs.ts';
 import type { DirectConfig, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
 import type { Scenario } from './format.ts';

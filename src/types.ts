@@ -378,7 +378,7 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
-/** The last end-to-end run, kept in the ledger (meta.e2e): `E2eRecord` is its completed part. `meta.e2e` is now an `E2eLedger`, whose completed fields stay exactly as in `E2eRecord` but all optional, so an envelope with only `running` or `interrupted` has no `version`. */
+/** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;
   trigger: 'start' | 'manual';
@@ -389,7 +389,6 @@ export interface E2eRecord {
   results: ScenarioResult[];
 }
 
-/** A run that is currently going: its version, what started it, when it began, and the baseline state. */
 export interface E2eRunningRecord {
   version: string;
   repository: string;
@@ -397,16 +396,14 @@ export interface E2eRunningRecord {
   started: number;
   firstTicket: number;
   defaultBranch: string;
-  startTree: string;
+  startTree: string; // Baseline commit SHA.
   scenario: string | null;
 }
 
-/** A run that was interrupted mid-run: a running record plus the interruption time. */
 export interface E2eInterruptedRecord extends E2eRunningRecord {
-  interrupted: number;
+  interrupted: number; // Epoch milliseconds.
 }
 
-/** The envelope kept in meta.e2e: either a completed record, or an `running`/`interrupted` entry, or both. */
 export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
