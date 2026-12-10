@@ -479,6 +479,7 @@ export class RevertKeeper {
     // REVERT_RETRIES: the revert of an agent's merge is recorded, so that its merged revert can reopen and restart the ticket (see revertMerged). Every newly queued revert is recorded; a record with issue 0 is review metadata only.
     const ticket = /^ai\/issue-(\d+)$/.exec(head);
     let record = this.reviewSource(repository, number);
+    let insertedRecord: RevertRecord | undefined;
     if (!record) {
       record = {
         repository: repository.toLowerCase(),
@@ -488,6 +489,7 @@ export class RevertKeeper {
         state: 'started' as const,
         at: this.host.now(),
       };
+      insertedRecord = record;
       this.host.jobs.reverts.push(record);
     }
     const job = this.host.jobs.add({
@@ -511,7 +513,10 @@ export class RevertKeeper {
     } catch (error) {
       this.host.jobs.remove(job.id); // not durable: the retried delivery must be able to start it again
       this.host.jobs.dedupe.delete(key);
-      this.host.jobs.reverts.splice(this.host.jobs.reverts.indexOf(record), 1);
+      if (insertedRecord) {
+        const index = this.host.jobs.reverts.indexOf(insertedRecord);
+        if (index !== -1) this.host.jobs.reverts.splice(index, 1);
+      }
       throw error;
     }
     this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
