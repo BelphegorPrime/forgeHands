@@ -37,8 +37,20 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
+      - name: Test and measure backend coverage
+        run: |
+          ./node_modules/.bin/c8 --all --include 'src/**/*.ts' --extension .ts \
+            --temp-directory "$RUNNER_TEMP/forgehands-suite-v8" \
+            --reporter text-summary --reporter json-summary --reporter lcov \
+            --reports-dir "$RUNNER_TEMP/forgehands-suite-coverage" npm test
+
+      - name: Upload full test-suite coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: forgehands-suite-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/forgehands-suite-coverage
+          if-no-files-found: error
+          retention-days: 7
 
   build:
     name: Build image once
