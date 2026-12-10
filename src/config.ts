@@ -298,8 +298,9 @@ function parseLoginList(value: string | undefined, name: string): string[] {
   if (!value) return [];
   const logins: string[] = [];
   for (const entry of value.split(',')) {
-    const login = entry.trim().replace(/^@/, '');
-    if (!login) continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const login = trimmed.replace(/^@/, '');
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login)) {
       throw new Error(name + ' has an invalid login');
     }
