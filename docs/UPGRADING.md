@@ -2,6 +2,10 @@
 
 The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each section covers one release, oldest first, and says what changes for an operator. [CHANGELOG.md](../CHANGELOG.md) lists everything else.
 
+## Removing startup E2E runs
+
+Remove `E2E_ON_START` from your deployment. ForgeHands ignores the old variable and no longer starts a new suite at startup. The former default scenarios run against isolated test services before the release image is published. Keep `E2E_REPO` only if you want to run the live suite manually. Historical startup results remain readable.
+
 ## From 0.4.x to 0.10.0 at a glance
 
 Many features added since 0.4.0 are **on by default**, so a setup that only changes the image gets them. Check each row before you upgrade, and set its switch if you want the old behaviour:
@@ -336,9 +340,9 @@ Review runs now get the forge's check result of their head as data (`ForgeHands 
 **A new feature, nothing changes until you switch it on.** ForgeHands can run a suite of scenarios against a dedicated test repository: a ticket goes through its run, the pull request is reviewed and merged, a change that turns the default branch red is reverted and its ticket started again once. The scenarios clean up after themselves. The suite is described in [docs/e2e.md](e2e.md).
 
 - Nothing to set: without `E2E_REPO` the suite is off, no endpoint answers runs (`/e2e/run` is `404`), and no metric or notification changes. `/status.json` has `"e2e": null`.
-- To use it, prepare a dedicated test repository first (its own `ALLOWED_REPOS` entry, the worker label, the CI step of docs/e2e.md) and set `E2E_REPO`. Then `E2E_ON_START=1` runs the suite once per version after a start, and `POST /e2e/run` with `Authorization: Bearer <STATUS_TOKEN>` runs it on demand. Never point it at a repository with real work in it.
+- To use it, prepare a dedicated test repository first (its own `ALLOWED_REPOS` entry, the worker label, the CI step of docs/e2e.md) and set `E2E_REPO`. In that release, `E2E_ON_START=1` ran the suite once per version after a start (now removed), and `POST /e2e/run` with `Authorization: Bearer <STATUS_TOKEN>` runs it on demand. Never point it at a repository with real work in it.
 - The new gauge `forgehands_e2e_scenario_ok{scenario}` (1 held, 0 failed) appears after the first run. `failed` notifications need `failed` in `NOTIFY_IMMEDIATE`, as every other immediate kind.
-- The result of the last run is kept in the ledger (`meta.e2e` in `jobs.json`). A version the ledger has a run for does not run again at a start, so an upgrade with `E2E_ON_START=1` runs the suite once, after which a restart of the same version runs nothing.
+- The result of the last run is kept in the ledger (`meta.e2e` in `jobs.json`). Existing results remain readable.
 - The cleanup restores the default branch with commits (the forge's REST API cannot move a branch pointer): the test repository's history grows by a commit per changed file in each run, and CI runs on them. This is why the repository must be a test repository.
 - Rollback: unset `E2E_REPO` (or go back to the previous version). The ledger's `meta.e2e` is ignored by the previous version.
 

@@ -915,7 +915,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
 // (FORGE_URL, FORGE_TOKEN) to read and write the test repository, and it must be one of ALLOWED_REPOS, so that the forge's webhooks reach it.
 function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: boolean): E2eConfig {
   const repository = (env.E2E_REPO || '').trim().toLowerCase() || null;
-  const onStart = switchOff(env.E2E_ON_START, 'E2E_ON_START');
   const names = (env.E2E_SCENARIOS || '')
     .split(',')
     .map((value) => value.trim())
@@ -928,8 +927,6 @@ function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: bool
   const timeoutMinutes = positiveInt(env.E2E_TIMEOUT_MINUTES, 90, 'E2E_TIMEOUT_MINUTES', 1440) as number;
   // Minutes a ticket of the suite may wait queued (other runs first) before its run is counted as never started: queueing is not a run.
   const queueMinutes = positiveInt(env.E2E_QUEUE_MINUTES, 60, 'E2E_QUEUE_MINUTES', 1440) as number;
-  if (onStart && !repository)
-    throw new Error('E2E_ON_START=1 needs E2E_REPO, the test repository the suite runs against');
   if (repository) {
     if (!REPO.test(repository)) throw new Error('E2E_REPO must be owner/repository, got ' + repository);
     if (!allowed.has(repository)) throw new Error('E2E_REPO ' + repository + ' is not in ALLOWED_REPOS');
@@ -938,7 +935,7 @@ function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: bool
         'E2E_REPO needs FORGE_URL and FORGE_TOKEN (or FORGEJO_URL and FORGEJO_TOKEN) to drive the test repository',
       );
   }
-  return { repository, onStart, scenarios: names.length ? names : null, timeoutMinutes, queueMinutes };
+  return { repository, scenarios: names.length ? names : null, timeoutMinutes, queueMinutes };
 }
 
 // STATUS_PUBLIC: a 0/1 switch that is off unless set to 1; any other value is a mistake worth a clear message.

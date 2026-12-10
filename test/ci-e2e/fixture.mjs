@@ -15,6 +15,7 @@ const worker = '11111111-1111-4111-8111-111111111111';
 const reviewer = '22222222-2222-4222-8222-222222222222';
 const reverter = '33333333-3333-4333-8333-333333333333';
 const marker = 'red.marker';
+const deliveryFile = 'delivery.txt';
 const auth = { Authorization: 'Bearer ' + status };
 const mode = process.argv[2];
 
@@ -91,13 +92,17 @@ async function ci(runEvent, state, sha, payload) {
     'x-gitea-delivery': randomUUID(),
   });
 }
-async function makePull(branch, title, body, file, undo = false) {
+async function makePull(branch, title, body, file, value = null) {
   await repo('/branches', 'POST', { new_branch_name: branch, old_branch_name: 'main' });
-  if (undo) {
+  if (value === null) {
     const previous = await repo('/contents/' + file + '?ref=' + encodeURIComponent(branch));
     await repo('/contents/' + file, 'DELETE', { branch, sha: previous.sha, message: 'Revert fixture marker' });
   } else {
-    await repo('/contents/' + file, 'POST', { branch, content: content('fixture\n'), message: 'Add fixture marker' });
+    await repo('/contents/' + file, 'POST', {
+      branch,
+      content: content(value + '\n'),
+      message: 'Deliver fixture file',
+    });
   }
   return repo('/pulls', 'POST', { head: branch, base: 'main', title: 'WIP: ' + title, body });
 }
@@ -155,7 +160,7 @@ if (mode === 'serve') {
         assert.equal(step.execution_status, 'running');
         if (step.kind === 'worker') {
           step.pr = (
-            await makePull('ai/issue-' + step.issue, 'Fixture delivery', 'Closes #' + step.issue, marker)
+            await makePull('ai/issue-' + step.issue, 'Fixture delivery', 'Closes #' + step.issue, step.file, step.value)
           ).number;
         } else if (step.kind === 'review') {
           await approve(await pull(step.pr));
@@ -165,7 +170,6 @@ if (mode === 'serve') {
             'Revert fixture delivery',
             'Default-branch CI rejected the marker.',
             marker,
-            true,
           );
           step.revert = pr.number;
           await approve(pr);
@@ -214,16 +218,37 @@ if (mode === 'serve') {
     });
   }
   const finish = (step) => control('finish/' + step.id, 'POST', {});
-  if (mode === 'start') {
-    const ticket = await repo('/issues', 'POST', {
-      title: 'Fixture: deliver a marker',
-      body: 'Disposable test change.',
-    });
-    await control('plan', 'POST', [{ profile: worker, kind: 'worker', issue: ticket.number }]);
+  async function queueDelivery(title, file, value) {
+    const ticket = await repo('/issues', 'POST', { title, body: 'Disposable test change.' });
+    await control('plan', 'POST', [{ profile: worker, kind: 'worker', issue: ticket.number, file, value }]);
     const labels = await repo('/labels');
     await repo('/issues/' + ticket.number + '/labels', 'POST', {
       labels: [labels.find((label) => label.name === 'ai:ready').id],
     });
+  }
+  async function reviewAndMerge(workerStep, count) {
+    const delivered = await finish(workerStep);
+    const pr = await pull(delivered.pr);
+    assert.match(pr.title, /^WIP: /);
+    await control('plan', 'POST', [{ profile: reviewer, kind: 'review', pr: pr.number }]);
+    await mark(pr.head.sha, 'success');
+    await ci('pull_request', 'success', pr.head.sha, { pull_request: pr });
+    await finish(await started(count));
+    return eventually('PR was not reviewed and merged and ticket closed', async () => {
+      const record = await pull(pr.number);
+      assert.equal(record.merged, true);
+      assert.equal((await issue(workerStep.issue)).state, 'closed');
+      assert.equal((await comments(pr.number)).filter((entry) => entry.body.startsWith('Verdict: OK')).length, 1);
+      const saved = await readLedger();
+      assert.equal(saved.merges.find((entry) => entry.number === pr.number)?.sha, record.merge_commit_sha);
+      const attempts = saved.attempts.filter((a) => a.conversationId === workerStep.id);
+      assert.equal(attempts.length, 1);
+      assert.ok(attempts[0].finishedAt);
+      return record;
+    });
+  }
+  if (mode === 'start') {
+    await queueDelivery('Normal delivery', deliveryFile, 'delivered');
     const first = await started(1);
     await eventually('first conversation was not persisted', async () => {
       const state = await readLedger();
@@ -241,53 +266,61 @@ if (mode === 'serve') {
       assert.ok(current.reads > current.readsAtRestart);
       assert.equal((await readLedger()).attempts[0]?.conversationId, first.id);
     });
-    const delivered = await finish(first);
-    const pr = await pull(delivered.pr);
-    assert.match(pr.title, /^WIP: /);
-    await control('plan', 'POST', [{ profile: reviewer, kind: 'review', pr: pr.number }]);
-    await mark(pr.head.sha, 'success');
-    await ci('pull_request', 'success', pr.head.sha, { pull_request: pr });
-    await finish(await started(2));
-    const merged = await eventually('first PR was not merged and ticket closed', async () => {
-      const record = await pull(pr.number);
-      assert.equal(record.merged, true);
-      assert.equal((await issue(first.issue)).state, 'closed');
-      const saved = await readLedger();
-      assert.equal(saved.merges.find((entry) => entry.number === pr.number)?.sha, record.merge_commit_sha);
-      assert.equal(saved.attempts.filter((a) => a.conversationId === first.id).length, 1);
-      assert.ok(saved.attempts.find((a) => a.conversationId === first.id)?.finishedAt);
-      assert.deepEqual(
-        (await listPulls()).map(({ number }) => number),
-        [pr.number],
-      );
-      return record;
-    });
-    console.log('PASS persisted restart, one worker PR, CI review, merge and ticket close');
-    const sha = merged.merge_commit_sha;
+    const merged = await reviewAndMerge(first, 2);
+    assert.deepEqual(
+      (await listPulls()).map(({ number }) => number),
+      [merged.number],
+    );
+    const delivery = await repo('/contents/' + deliveryFile + '?ref=' + merged.merge_commit_sha);
+    assert.equal(Buffer.from(delivery.content, 'base64').toString('utf8'), 'delivered\n');
+    await mark(merged.merge_commit_sha, 'success');
+    console.log('PASS normal-delivery: persisted restart, one reviewed PR, merge and ticket close');
+
+    // An independent delivery must turn main red; the successful delivery above is never reverted.
+    const beforeRed = await main();
+    const beforePaths = await repo('/contents?ref=' + beforeRed);
+    await queueDelivery('Revert on red', marker, 'red');
+    const redWorker = await started(3);
+    const redMerge = await reviewAndMerge(redWorker, 4);
+    const sha = redMerge.merge_commit_sha;
     await control('plan', 'POST', [
-      { profile: reverter, kind: 'revert', pr: pr.number },
-      { profile: worker, kind: 'retry', issue: first.issue },
+      { profile: reverter, kind: 'revert', pr: redMerge.number },
+      { profile: worker, kind: 'retry', issue: redWorker.issue },
     ]);
     await mark(sha, 'failure');
+    assert.equal((await repo('/commits/' + sha + '/status')).state, 'failure');
     await ci('push', 'failure', sha, { ref: 'refs/heads/main' });
-    const reverted = await finish(await started(3));
-    const retry = await started(4);
+    const reverted = await finish(await started(5));
+    const retry = await started(6);
     await finish(retry);
-    await eventually('revert did not restore the branch and restart the ticket once', async () => {
-      assert.equal((await pull(reverted.revert)).merged, true);
-      assert.equal((await issue(first.issue)).state, 'open');
-      assert.equal((await comments(first.issue)).filter((entry) => entry.body.includes('was reverted by')).length, 1);
-      const paths = await repo('/contents?ref=main');
-      assert.ok(paths.every((entry) => entry.path !== marker));
+    const revertHead = await eventually('revert did not restore the branch and restart the ticket once', async () => {
+      const revert = await pull(reverted.revert);
+      assert.equal(revert.merged, true);
+      assert.equal(await main(), revert.merge_commit_sha);
+      assert.equal((await issue(redWorker.issue)).state, 'open');
+      assert.equal((await issue(first.issue)).state, 'closed');
+      assert.equal(
+        (await comments(redWorker.issue)).filter((entry) => entry.body.includes('was reverted by #' + reverted.revert))
+          .length,
+        1,
+      );
+      const paths = await repo('/contents?ref=' + revert.merge_commit_sha);
+      assert.deepEqual(
+        paths.map(({ path, sha: blob }) => [path, blob]),
+        beforePaths.map(({ path, sha: blob }) => [path, blob]),
+      );
       const saved = await readLedger();
       assert.equal(saved.jobs.filter((job) => job.event.revert_retry).length, 1);
-      assert.equal(saved.reverts.find((entry) => entry.number === pr.number)?.state, 'handled');
+      assert.equal(saved.reverts.find((entry) => entry.number === redMerge.number)?.state, 'handled');
       assert.ok(saved.attempts.find((attempt) => attempt.conversationId === retry.id)?.finishedAt);
+      return revert.merge_commit_sha;
     });
+    await mark(revertHead, 'success');
+    assert.equal((await repo('/commits/' + (await main()) + '/status')).state, 'success');
     const final = await control('state');
-    assert.equal(final.calls.length, 4);
+    assert.equal(final.calls.length, 6);
     assert.equal(final.pending, 0);
     assert.deepEqual(final.failures, []);
-    console.log('PASS red default branch, real revert PR, marker removed and exactly one restart');
+    console.log('PASS revert-on-red: cause once, branch green again, exactly one restart');
   }
 }

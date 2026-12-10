@@ -318,11 +318,9 @@ export interface DirectConfig extends BaseConfig {
   recurringReasonMin: number;
 }
 
-/** E2E_REPO, E2E_ON_START, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
+/** E2E_REPO, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
 export interface E2eConfig {
   repository: string | null;
-  /** E2E_ON_START=1: run the suite once after a start whose version differs from the last recorded e2e version. */
-  onStart: boolean;
   /** E2E_SCENARIOS: the names to run; null means every scenario that is not experimental. */
   scenarios: string[] | null;
   /** E2E_TIMEOUT_MINUTES: the time one scenario may take, cleanup not included. A wait for a run counts it from the start of the run. */

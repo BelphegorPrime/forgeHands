@@ -540,10 +540,9 @@ test('the format rejects a reference to a value no earlier step sets, and an exp
   );
 });
 
-test('the suite is off by default: no repository, no start, no run at a start, and the endpoint does not exist', async () => {
+test('the suite is off by default: no configured test repository', async () => {
   const config = loadConfig(base, quiet);
   assert.equal(config.e2e.repository, null);
-  assert.equal(config.e2e.onStart, false);
   assert.equal(config.e2e.scenarios, null);
   assert.equal(config.e2e.timeoutMinutes, 90);
   const forge = new FakeForge();
@@ -557,12 +556,11 @@ test('the suite is off by default: no repository, no start, no run at a start, a
     logger: quiet,
   });
   assert.equal(controller.start('manual').status, 'off');
-  assert.equal(controller.onStart().status, 'skipped');
   assert.equal(forge.calls.length, 0, 'nothing was asked of the forge');
   assert.equal(controller.state(), null);
 });
 
-test('E2E_* values are validated: a repository outside ALLOWED_REPOS, an unknown scenario, on start without a repository', () => {
+test('E2E_* values are validated: a repository outside ALLOWED_REPOS, an unknown scenario, and invalid timeout values', () => {
   assert.throws(
     () => loadConfig(withE2e({ E2E_REPO: 'owner/other' }), quiet),
     /E2E_REPO owner\/other is not in ALLOWED_REPOS/,
@@ -571,25 +569,24 @@ test('E2E_* values are validated: a repository outside ALLOWED_REPOS, an unknown
     () => loadConfig(withE2e({ E2E_SCENARIOS: 'normal-delivery,nope' }), quiet),
     /E2E_SCENARIOS: nope is no scenario/,
   );
-  assert.throws(() => loadConfig({ ...base, E2E_ON_START: '1' }, quiet), /E2E_ON_START=1 needs E2E_REPO/);
-  assert.throws(() => loadConfig(withE2e({ E2E_ON_START: 'yes' }), quiet), /E2E_ON_START must be 0 or 1/);
   assert.throws(
     () => loadConfig(withE2e({ E2E_TIMEOUT_MINUTES: '0' }), quiet),
     /E2E_TIMEOUT_MINUTES must be an integer/,
   );
-  const config = loadConfig(
-    withE2e({ E2E_ON_START: '1', E2E_SCENARIOS: 'conflict-round', E2E_TIMEOUT_MINUTES: '45' }),
-    quiet,
-  );
+  const config = loadConfig(withE2e({ E2E_SCENARIOS: 'conflict-round', E2E_TIMEOUT_MINUTES: '45' }), quiet);
   assert.deepEqual(config.e2e, {
     repository: 'owner/hello',
-    onStart: true,
     scenarios: ['conflict-round'],
     timeoutMinutes: 45,
     queueMinutes: 60,
   });
   assert.equal(loadConfig(withE2e({ E2E_QUEUE_MINUTES: '30' }), quiet).e2e.queueMinutes, 30);
   assert.throws(() => loadConfig(withE2e({ E2E_QUEUE_MINUTES: '0' }), quiet), /E2E_QUEUE_MINUTES must be an integer/);
+});
+
+test('obsolete startup setting is ignored, with or without a live test repository', () => {
+  assert.deepEqual(loadConfig({ ...base, E2E_ON_START: '1' }, quiet), loadConfig(base, quiet));
+  assert.deepEqual(loadConfig(withE2e({ E2E_ON_START: '1' }), quiet), loadConfig(withE2e(), quiet));
 });
 
 test('every ticket of every built-in scenario passes the real ticket pre-flight, the experimental ones too', async () => {
@@ -1032,44 +1029,6 @@ async function controllerFor(env, version, { scenarios, file, sent = [] } = {}) 
   });
   return { controller, forge, jobs, sent };
 }
-
-test('with E2E_ON_START the suite runs once per version: a restart of the same version runs nothing, a new version runs again', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'e2e-version-'));
-  const file = join(dir, 'jobs.json');
-  try {
-    const smoke = [scenario([{ do: 'assert', that: { branch: 'default', status: 'success' } }], { name: 'smoke' })];
-    const env = withE2e({ E2E_ON_START: '1' });
-    const first = await controllerFor(env, '0.9.8', { scenarios: smoke, file });
-    const started = first.controller.onStart();
-    assert.equal(started.status, 'started');
-    await started.done;
-    assert.equal(first.jobs.meta.e2e.version, '0.9.8', 'the version is recorded in the ledger');
-    assert.equal(
-      first.controller.onStart().status,
-      'skipped',
-      'the same process does not start it again for the same version',
-    );
-
-    const restarted = await controllerFor(env, '0.9.8', { scenarios: smoke, file });
-    assert.equal(
-      restarted.controller.onStart().status,
-      'skipped',
-      'a restart of the same version does not run the suite again',
-    );
-
-    const upgraded = await controllerFor(env, '0.9.9', { scenarios: smoke, file });
-    const again = upgraded.controller.onStart();
-    assert.equal(again.status, 'started');
-    await again.done;
-    assert.equal(upgraded.jobs.meta.e2e.version, '0.9.9');
-    assert.equal(
-      (await controllerFor(env, '0.9.9', { scenarios: smoke, file })).controller.onStart().status,
-      'skipped',
-    );
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
 
 test('a failing scenario sends a notification of kind failed, and the gauge shows each scenario of the last run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'e2e-gauge-'));
