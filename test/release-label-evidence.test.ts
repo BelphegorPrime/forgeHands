@@ -143,4 +143,22 @@ for (const labelEvents of [false, true]) {
     const event = normalizeGitlabEvent('Issue Hook', payload, allowed, [label], options);
     assert.equal(event, null);
   });
+
+  test(`GitLab update with two additions does not set native label evidence ${mode} labelEvents`, () => {
+    const event = normalizeGitlabEvent(
+      'Issue Hook',
+      gitlabPayload('update', [label, 'bug'], []),
+      allowed,
+      [label],
+      options,
+    );
+    assert.equal(event?.native_label_added, undefined);
+  });
+
+  test(`GitLab update with missing previous does not set native label evidence ${mode} labelEvents`, () => {
+    const payload = gitlabPayload('update', [label], []);
+    delete payload.changes.labels.previous;
+    const event = normalizeGitlabEvent('Issue Hook', payload, allowed, [label], options);
+    assert.equal(event?.native_label_added, undefined);
+  });
 }
