@@ -296,6 +296,33 @@ test('runs: started and finished by kind and end state, duration, error retries,
   assert.equal(sample(metrics.render(), 'forgehands_openhands_api_errors_total{class="5xx"}'), 1);
 });
 
+test('orphan sweep actions render a distinct counter series with one-step deltas', () => {
+  const name = 'forgehands_orphan_sweep_actions_total';
+  const actions = ['review', 'changes', 'conflict', 'branch_update', 'handover'];
+  const initial = metrics.render();
+  assert.ok(initial.includes('# HELP ' + name + ' '));
+  assert.ok(initial.includes('# TYPE ' + name + ' counter'));
+  assert.equal(sample(initial, name), undefined);
+  const oldSweep = sample(initial, 'forgehands_review_sweep_starts_total');
+
+  const values = () => actions.map((action) => sample(metrics.render(), name + '{action="' + action + '"}') ?? 0);
+  for (const action of [...actions, 'review']) {
+    const before = values();
+    metrics.inc(name, { action });
+    assert.deepEqual(
+      values(),
+      before.map((count, i) => count + Number(actions[i] === action)),
+    );
+  }
+  const lines = metrics
+    .render()
+    .split('\n')
+    .filter((line) => line.startsWith(name));
+  assert.equal(lines.length, actions.length);
+  assert.ok(lines.every((line) => /^forgehands_orphan_sweep_actions_total\{action="[a-z_]+"\} [12]$/.test(line)));
+  assert.equal(sample(metrics.render(), 'forgehands_review_sweep_starts_total'), oldSweep);
+});
+
 test('Forgejo API errors count by class', async () => {
   const { dispatcher } = await build();
   forgejoStatus = 503;
