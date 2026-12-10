@@ -52,6 +52,8 @@ function normalize(files: unknown, statuses: Record<string, RiskChangeKind>): Ri
   const result: RiskChange[] = [];
   for (const entry of files) {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null;
+    const proto = Object.getPrototypeOf(entry);
+    if (proto !== Object.prototype && proto !== null) return null;
     const { filename, status, previous_filename } = entry as Record<string, unknown>;
     if (!isSafePath(filename)) return null;
     if (typeof status !== 'string' || !Object.hasOwn(statuses, status)) return null;
@@ -61,11 +63,9 @@ function normalize(files: unknown, statuses: Record<string, RiskChangeKind>): Ri
       result.push({ path: filename, previousPath: previous_filename, kind });
       continue;
     }
-    // Any non-renamed entry: an empty or absent previous_filename is fine,
-    // anything else (a non-empty string or a non-string) is rejected.
-    if (previous_filename !== undefined && (typeof previous_filename !== 'string' || previous_filename !== '')) {
-      return null;
-    }
+    // Any non-renamed entry: an absent previous_filename is the only safe
+    // shape, even an empty or explicit undefined one is rejected.
+    if (Object.hasOwn(entry, 'previous_filename')) return null;
     result.push({ path: filename, kind });
   }
   const paths = new Set<string>();
