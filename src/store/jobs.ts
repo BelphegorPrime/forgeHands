@@ -30,6 +30,7 @@ import type {
   OperatorRecord,
   ReviewRoundRecord,
   RerunRecord,
+  ScopeRequestRecord,
   RevertRecord,
   StalledRecord,
   StuckRecord,
@@ -93,6 +94,8 @@ export class JobStore {
   /** Two-key merges on hold (TWO_KEYS_HOLD_MINUTES), per pull request ("repo#pr<n>"). Held until merged, cleared or the pull request changes; never pruned by age. */
   holds = new Map<string, Hold>();
   reviewRounds = new Map<string, ReviewRoundRecord>();
+  /** Validated scope hand-backs (lowercase repo#issue), retained independently of the job history. */
+  scopeRequests = new Map<string, ScopeRequestRecord>();
   reviewKey(repository: string, number: number): string {
     return repository.toLowerCase() + '#pr' + number;
   }
@@ -588,6 +591,71 @@ const ATTEMPTS: Collection = {
   },
   save: (store) => store.attempts.map(sanitizeAttempt).filter(Boolean),
 };
+// The same literal path contract as the scope hand-back parser. Ledger input is canonical or rejected, never repaired.
+function scopeRequestPath(path: unknown): path is string {
+  return (
+    string(path) &&
+    path === path.trim() &&
+    !/^[a-z]:/i.test(path) &&
+    !/[\\,`*?\[\]{}\p{Cc}]/u.test(path) &&
+    path.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git')
+  );
+}
+
+function scopeRequestRecord(key: string, value: unknown): ScopeRequestRecord | null {
+  if (
+    !string(key) ||
+    key !== key.toLowerCase() ||
+    /\s/.test(key) ||
+    !/^[^\/#\\!:]+\/[^\/#\\!:]+#[1-9]\d*$/.test(key) ||
+    !isObject(value) ||
+    Array.isArray(value)
+  )
+    return null;
+  const { jobId, paths, phase, plannerJobId, restartJobId } = value;
+  const nonblank = (id: unknown): id is string => string(id) && Boolean(id.trim());
+  if (
+    !nonblank(jobId) ||
+    !['pending', 'planning', 'extended', 'blocked'].includes(phase) ||
+    (Object.hasOwn(value, 'plannerJobId') && !nonblank(plannerJobId)) ||
+    (Object.hasOwn(value, 'restartJobId') && !nonblank(restartJobId)) ||
+    !Array.isArray(paths) ||
+    paths.length < 1 ||
+    paths.length > 20 ||
+    new Set(paths).size !== paths.length ||
+    !Array.from(paths).every(scopeRequestPath)
+  )
+    return null;
+  return {
+    jobId,
+    paths: [...paths],
+    phase,
+    ...(nonblank(plannerJobId) ? { plannerJobId } : {}),
+    ...(nonblank(restartJobId) ? { restartJobId } : {}),
+  };
+}
+
+// A scope hold outlives its jobs. Omit an empty optional collection to keep existing ledger files unchanged.
+const SCOPE_REQUESTS: Collection = {
+  file: 'scope_requests',
+  load(store, raw, drop) {
+    if (!isObject(raw) || Array.isArray(raw)) return;
+    for (const [key, value] of Object.entries(raw)) {
+      const record = scopeRequestRecord(key, value);
+      if (record) store.scopeRequests.set(key, record);
+      else drop('scope_requests', key);
+    }
+  },
+  prune() {},
+  save(store) {
+    const entries = [...store.scopeRequests].flatMap(([key, value]) => {
+      const record = scopeRequestRecord(key, value);
+      return record ? [[key, record] as const] : [];
+    });
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  },
+};
+
 // Every collection of the ledger file, in the order the file lists them. A new collection is one line here (and its field on JobStore).
 const COLLECTIONS: Collection[] = [
   mapOf<OperatorRecord>(
@@ -746,4 +814,5 @@ const COLLECTIONS: Collection[] = [
     { age: (v) => v.at },
   ),
   ATTEMPTS,
+  SCOPE_REQUESTS,
 ];

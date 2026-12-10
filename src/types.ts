@@ -665,7 +665,17 @@ export interface StalledRecord {
   at: number;
 }
 
+/** Validated issue-scoped hand-back guard; this record is independent of job retention. */
+export interface ScopeRequestRecord {
+  jobId: string;
+  paths: string[];
+  phase: 'pending' | 'planning' | 'extended' | 'blocked';
+  plannerJobId?: string;
+  restartJobId?: string;
+}
+
 export interface Job {
+  scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */
   key: string;
