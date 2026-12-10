@@ -44,7 +44,8 @@ export type RouteKind =
   | 'epic_done'
   | 'conflict'
   | 'sensitive_review'
-  | 'main_red';
+  | 'main_red'
+  | 'release';
 
 export interface Route {
   profile: string;
@@ -158,6 +159,8 @@ interface BaseConfig {
   dryRunRepos: Set<string>;
   /** RELEASE_REPOS: opt-in release settings per repository. Empty when unset; release routes stay disabled. */
   releaseRepos: Map<string, ReleaseRepoSettings>;
+  /** RELEASE_ALLOWED_SENDERS plus HUMAN_LOGIN: the only logins that may authorize a release route. */
+  releaseAllowedSenders: Set<string>;
 }
 
 export interface WebhookConfig extends BaseConfig {
