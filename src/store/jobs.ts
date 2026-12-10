@@ -170,6 +170,12 @@ export class JobStore {
     return true;
   }
 
+  recordExhaustionSplit(repository: string, number: number): void {
+    const key = exhaustionSplitKey(repository, number);
+    if (key === undefined || this.exhaustionSplits.has(key)) return;
+    this.exhaustionSplits.set(key, true);
+  }
+
   hasExhaustionSplit(repository: string, number: number): boolean {
     const key = exhaustionSplitKey(repository, number);
     return key === undefined ? false : this.exhaustionSplits.has(key);
