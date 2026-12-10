@@ -33,7 +33,8 @@ export class InheritDeps {
       !this.hooks.isPlanner(job.label) ||
       job.event.pull_request ||
       !this.config.forgejo ||
-      !job.parent_deps?.length ||
+      !Array.isArray(job.parent_deps) ||
+      !job.parent_deps.length ||
       isDry(this.config, repository)
     ) {
       return 0;
