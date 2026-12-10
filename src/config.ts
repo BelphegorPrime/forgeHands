@@ -507,7 +507,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       )
     : null;
   // Release admission has its own sender list: HUMAN_LOGIN plus RELEASE_ALLOWED_SENDERS, never ALLOWED_SENDERS.
-  const humanLogin = parseHumanLogin(env.HUMAN_LOGIN);
+  // Relay mode ignores HUMAN_LOGIN as before; direct mode parses it strictly.
+  const humanLogin = direct ? parseHumanLogin(env.HUMAN_LOGIN) : null;
   const releaseAllowedSenders = new Set<string>(parseLoginList(env.RELEASE_ALLOWED_SENDERS, 'RELEASE_ALLOWED_SENDERS'));
   if (humanLogin) releaseAllowedSenders.add(humanLogin.toLowerCase());
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
