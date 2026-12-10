@@ -229,6 +229,7 @@ const fileOf = (diff: Json): ChangedFile => ({
   ...(diff.renamed_file && diff.old_path !== diff.new_path ? { previous_filename: diff.old_path } : {}),
 });
 const commentOf = (note: Json): Comment => ({
+  id: note.id,
   created_at: note.created_at,
   body: note.body,
   user: { login: note.author?.username },
@@ -550,6 +551,21 @@ export class GitlabForge implements Forge {
       this.base(number, on) + '/notes?sort=asc&order_by=created_at&per_page=' + Math.min(limit, 100),
     );
     return (Array.isArray(notes) ? notes : []).filter((note: Json) => !note.system).map(commentOf);
+  }
+  async listIssueCommentPage(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0)
+      throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
+    const size = Math.min(limit, 50);
+    const path = '/issues/' + number + '/notes?sort=asc&order_by=created_at&per_page=' + size + '&page=' + page;
+    const notes = await this.call(repository, 'GET', path);
+    if (!Array.isArray(notes)) throw new Error('GET ' + path + ' did not answer with a list');
+    // Count the raw page before filtering: even a page of only system notes may have later comments.
+    return { comments: notes.filter((note: Json) => !note.system).map(commentOf), hasMore: notes.length >= size };
   }
   async addComment(repository: string, number: number, body: string, on: Subject = 'pull'): Promise<void> {
     await this.call(repository, 'POST', this.base(number, on) + '/notes', { body });
