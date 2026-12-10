@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+caller=$PWD
+coverage_dir=${E2E_COVERAGE_RAW_DIR:-}
+if [[ -n "$coverage_dir" && "$coverage_dir" != /* ]]; then coverage_dir="$caller/$coverage_dir"; fi
+export FIXTURE_V8_COVERAGE=
+if [[ -n "$coverage_dir" ]]; then
+  mkdir -- "$coverage_dir"
+  FIXTURE_V8_COVERAGE=/app/data/e2e-v8
+fi
+
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$here/../.."
 project="fh-e2e-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
@@ -49,3 +58,9 @@ fixture start
 fixture checkpoint
 "${compose[@]}" start forgehands
 fixture finish
+
+if [[ -n "$coverage_dir" ]]; then
+  # The Node process writes its final snapshot on graceful exit. The first snapshot survived the restart in the data volume.
+  "${compose[@]}" stop forgehands
+  "${compose[@]}" cp forgehands:/app/data/e2e-v8/. "$coverage_dir"
+fi

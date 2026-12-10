@@ -40,6 +40,7 @@ services:
       TICKET_PREFLIGHT: "0"
       DATA_FILE: /app/data/deliveries.json
       JOBS_FILE: /app/data/jobs.json
+      NODE_V8_COVERAGE: "${FIXTURE_V8_COVERAGE:-}"
     volumes:
       - forge-work:/app/data
 networks:
