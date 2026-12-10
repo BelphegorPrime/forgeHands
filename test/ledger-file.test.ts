@@ -375,6 +375,64 @@ test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   }
 });
 
+test('a version 3 ledger loads and is written as version 4', async () => {
+  const { saved } = await roundTrip({ ...fullLedger(), version: 3 });
+  assert.equal(saved.version, 4);
+  assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
+});
+
+test('checkpoint-only E2E running and interrupted records persist without inventing a completed version', async () => {
+  const running = {
+    version: '0.9.0',
+    repository: repo,
+    trigger: 'start',
+    started: NOW - DAY,
+    firstTicket: 1,
+    defaultBranch: 'master',
+    startTree: 'a'.repeat(40),
+    scenario: null,
+  };
+  const interrupted = { ...running, interrupted: NOW };
+  const ledger = fullLedger();
+  ledger.meta.e2e = { running, interrupted };
+  const { store, saved } = await roundTrip(ledger);
+  assert.equal(saved.version, 4);
+  assert.deepEqual(store.meta.e2e, { running, interrupted });
+  assert.deepEqual(saved.meta.e2e, { running, interrupted });
+  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
+});
+
+test('malformed E2E running and interrupted checkpoints refuse to load from the ledger file', async () => {
+  const cases = [
+    {
+      key: 'running',
+      value: { version: '0.9.0' },
+      message: 'Invalid job store: meta.e2e.running is malformed',
+    },
+    {
+      key: 'interrupted',
+      value: {
+        version: '0.9.0',
+        repository: repo,
+        trigger: 'manual',
+        started: NOW - DAY,
+        firstTicket: 1,
+        defaultBranch: 'master',
+        startTree: 'a'.repeat(40),
+        scenario: 'smoke',
+      },
+      message: 'Invalid job store: meta.e2e.interrupted is malformed',
+    },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const file = join(dir, 'jobs' + index + '.json');
+    const ledger = fullLedger();
+    ledger.meta.e2e = { [item.key]: item.value };
+    await writeFile(file, JSON.stringify(ledger));
+    await assert.rejects(new JobStore(file, { error() {} }).load(), new RegExp(item.message));
+  }
+});
+
 test('two attempts for one job key with different conversations reload unchanged', async () => {
   const first = attempt();
   const second = attempt({ conversationId: 'c2', startedAt: NOW - 2 * DAY, finishedAt: null });
