@@ -462,6 +462,8 @@ export interface ForgeEvent extends BaseEvent {
   action?: string;
   label?: string;
   label_event?: boolean;
+  /** Set only by webhook normalizers when the payload names the added label itself; the dispatcher strips it on ordinary paths, and it is never proof by itself. */
+  native_label_added?: string;
   issue: IssueInfo;
   pull_request?: PullRequestRef;
   ci?: CiInfo;

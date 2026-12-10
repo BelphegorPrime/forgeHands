@@ -83,11 +83,14 @@ function normalizeIssue(
     ? triggers.find((name) => change.current.includes(name))
     : triggers.find((name) => change.current.includes(name) && !change.previous.includes(name));
   if (!matched) return null;
+  // Positive addition evidence is computed separately from labelEvents matching: the matched label must be newly current.
+  const nativeLabelAdded = change.current.includes(matched) && !change.previous.includes(matched);
   return {
     ...base,
     type: 'issues.labeled',
     action: 'labeled',
     ...(labelEvents ? { label_event: true } : {}),
+    ...(nativeLabelAdded ? { native_label_added: matched } : {}),
     label: matched,
     issue: info(present),
   };
