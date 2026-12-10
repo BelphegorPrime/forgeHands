@@ -735,3 +735,113 @@ test('exhaustion split lookup rejects malformed inputs even when seeded', () => 
     assert.equal(store.hasExhaustionSplit('owner/repo', number), false, 'malformed number: ' + number);
   }
 });
+
+const scopeRequest = (over = {}) => ({
+  jobId: 'worker',
+  paths: ['src/Foo.ts', 'src/foo.ts'],
+  phase: 'pending',
+  ...over,
+});
+
+test('legacy ledgers still omit an empty scope-request collection', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [] }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.equal(store.scopeRequests.size, 0);
+  await store.persist(NOW);
+  assert.equal(Object.hasOwn(JSON.parse(await readFile(file, 'utf8')), 'scope_requests'), false);
+});
+
+test('scope-request phases round-trip without unrecognized or malformed records', async () => {
+  const file = join(dir, 'jobs.json');
+  const valid = Object.fromEntries(
+    ['pending', 'planning', 'extended', 'blocked'].flatMap((phase, i) => [
+      [repo + '#' + (i * 2 + 1), scopeRequest({ phase })],
+      [repo + '#' + (i * 2 + 2), scopeRequest({ phase, plannerJobId: 'planner', restartJobId: 'restart' })],
+    ]),
+  );
+  const invalidRecords = [
+    { jobId: ' ' },
+    { plannerJobId: '' },
+    { restartJobId: 42 },
+    { phase: 'unknown' },
+    { paths: ['src/../file.ts'] },
+    { paths: ['src/.git/config'] },
+    { paths: ['/file.ts'] },
+    { paths: ['src\\file.ts'] },
+    { paths: ['src/file.ts', 'src/file.ts'] },
+    { paths: Array.from({ length: 21 }, (_, i) => 'src/file' + i + '.ts') },
+  ];
+  const scope_requests = {
+    ...Object.fromEntries(
+      Object.entries(valid).map(([key, value]) => [key, { ...value, reason: 'omit', comment: 'omit' }]),
+    ),
+    ...Object.fromEntries(invalidRecords.map((over, i) => [repo + '#' + (i + 30), scopeRequest(over)])),
+    [repo + '#03']: scopeRequest(),
+    [repo + '#pr4']: scopeRequest(),
+    ['OWNER/HELLO#50']: scopeRequest(),
+  };
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [], scope_requests }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.deepEqual(Object.fromEntries(store.scopeRequests), valid);
+  Object.assign(store.scopeRequests.get(repo + '#1'), { extra: 'omit on save' });
+  await store.persist(NOW);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).scope_requests, valid);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(Object.fromEntries(reloaded.scopeRequests), valid);
+});
+
+test('retention pins only pending or planning origins and releases them on confirmed closure or deletion', async () => {
+  const file = join(dir, 'jobs.json');
+  const expiredJob = (id, number) => job(id, number, { created: OLD, finished: OLD });
+  const requests = {
+    [repo + '#1']: scopeRequest({ jobId: 'pending-worker', plannerJobId: 'planner', restartJobId: 'restart' }),
+    [repo + '#2']: scopeRequest({ jobId: 'planning-worker', phase: 'planning' }),
+    [repo + '#3']: scopeRequest({ jobId: 'extended-worker', phase: 'extended' }),
+    [repo + '#4']: scopeRequest({ jobId: 'blocked-worker', phase: 'blocked' }),
+    [repo + '#5']: scopeRequest({ jobId: 'missing-worker' }),
+  };
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 3,
+      jobs: [
+        expiredJob('pending-worker', 1),
+        expiredJob('planner', 1),
+        expiredJob('restart', 1),
+        expiredJob('planning-worker', 2),
+        expiredJob('extended-worker', 3),
+        expiredJob('blocked-worker', 4),
+        expiredJob('unrelated', 6),
+      ],
+      scope_requests: requests,
+    }),
+  );
+  const store = new JobStore(file);
+  await store.load();
+  await store.persist(NOW);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(
+    reloaded.list().map(({ id }) => id),
+    ['pending-worker', 'planning-worker'],
+  );
+  assert.deepEqual(Object.fromEntries(reloaded.scopeRequests), requests);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#pr1'), false);
+  assert.equal(reloaded.scopeRequests.has(repo + '#1'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#1'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#5'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#5'), false);
+  assert.equal(reloaded.markDeletedInForge('OWNER/HELLO#2', NOW), 0);
+  await reloaded.persist(NOW);
+  const after = new JobStore(file);
+  await after.load();
+  assert.deepEqual(after.list(), []);
+  assert.deepEqual(Object.fromEntries(after.scopeRequests), {
+    [repo + '#3']: requests[repo + '#3'],
+    [repo + '#4']: requests[repo + '#4'],
+  });
+});
