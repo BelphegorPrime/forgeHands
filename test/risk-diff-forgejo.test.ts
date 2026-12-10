@@ -240,3 +240,36 @@ test('sameChanges does not mutate its arguments', () => {
   assert.deepEqual(a, aBefore);
   assert.deepEqual(b, bBefore);
 });
+
+test('both normalize functions reject class instance entries', () => {
+  class PlainEntry {
+    filename = 'a.ts';
+    status = 'added';
+  }
+  assert.equal(normalizeCompareFiles([new PlainEntry()]), null);
+  assert.equal(normalizeListedFiles([new PlainEntry()]), null);
+});
+
+test('both normalize functions accept null-prototype records and ordinary records without previous_filename', () => {
+  const nullProto = Object.assign(Object.create(null), { filename: 'a.ts', status: 'added' });
+  assert.deepEqual(normalizeCompareFiles([nullProto]), [{ path: 'a.ts', kind: 'added' }]);
+  assert.deepEqual(normalizeListedFiles([nullProto]), [{ path: 'a.ts', kind: 'added' }]);
+  assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [
+    { path: 'a.ts', kind: 'added' },
+  ]);
+  assert.deepEqual(normalizeListedFiles([{ filename: 'a.ts', status: 'added' }]), [
+    { path: 'a.ts', kind: 'added' },
+  ]);
+});
+
+test('both normalize functions reject added entry with empty previous_filename', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status: 'added', previous_filename: '' }]), null);
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'added', previous_filename: '' }]), null);
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'changed', previous_filename: '' }]), null);
+});
+
+test('both normalize functions reject added entry with explicit undefined previous_filename', () => {
+  assert.equal(normalizeCompareFiles([{ filename: 'a.ts', status: 'added', previous_filename: undefined }]), null);
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'added', previous_filename: undefined }]), null);
+  assert.equal(normalizeListedFiles([{ filename: 'a.ts', status: 'changed', previous_filename: undefined }]), null);
+});
