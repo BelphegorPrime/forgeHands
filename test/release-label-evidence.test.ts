@@ -161,4 +161,27 @@ for (const labelEvents of [false, true]) {
     const event = normalizeGitlabEvent('Issue Hook', payload, allowed, [label], options);
     assert.equal(event?.native_label_added, undefined);
   });
+  for (const [description, invalidPrevious] of [
+    ['null', null],
+    ['non-array', {}],
+    ['invalid entry', [null]],
+  ] as const) {
+    test(`GitLab update with ${description} in previous does not set native label evidence ${mode} labelEvents`, () => {
+      const payload = gitlabPayload('update', [label], []);
+      const malformed = { ...payload, changes: { labels: { ...payload.changes.labels, previous: invalidPrevious } } };
+      const event = normalizeGitlabEvent('Issue Hook', malformed, allowed, [label], options);
+      assert.equal(event?.label, label);
+      assert.equal(event?.native_label_added, undefined);
+    });
+  }
+  test(`GitLab update with invalid current entry does not set native label evidence ${mode} labelEvents`, () => {
+    const payload = gitlabPayload('update', [label], []);
+    const malformed = {
+      ...payload,
+      changes: { labels: { ...payload.changes.labels, current: [...payload.changes.labels.current, null] } },
+    };
+    const event = normalizeGitlabEvent('Issue Hook', malformed, allowed, [label], options);
+    assert.equal(event?.label, label);
+    assert.equal(event?.native_label_added, undefined);
+  });
 }
