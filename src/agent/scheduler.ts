@@ -297,6 +297,29 @@ export class Scheduler {
     return null;
   }
 
+  private async deferOnOpenDependencies(job: Job): Promise<'deleted' | 'waiting' | 'clear'> {
+    if (
+      this.host.config.routes.get(job.label)?.kind !== 'issue' ||
+      job.event.pull_request ||
+      !this.host.config.forgejo
+    ) {
+      return 'clear';
+    }
+    const open = await this.host.openDependencies(job.event, job.event.issue.number);
+    if (job.status === 'deleted') return 'deleted';
+    if (open.length) {
+      Object.assign(job, { status: 'waiting', waiting_for: [...open], waiting_for_local: open.local ?? [] });
+      this.host.logger.error(
+        job.key +
+          ' waits for ' +
+          open.map((number) => '#' + number).join(', ') +
+          ' (dependencies added after it was queued)',
+      );
+      return 'waiting';
+    }
+    return 'clear';
+  }
+
   async startJob(job: Job, now: number): Promise<boolean> {
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) return false;
@@ -307,27 +330,9 @@ export class Scheduler {
       Object.assign(job, { status: 'done', finished: now, result: 'ineligible' });
       return true;
     }
-    // Dependencies are looked at when the job is queued, but an edge may be added afterwards (a ticket labelled before its dependencies were
-    // set): look again before a worker starts, so that the order the edges give is kept.
-    if (
-      this.host.config.routes.get(job.label)?.kind === 'issue' &&
-      !job.event.pull_request &&
-      this.host.config.forgejo
-    ) {
-      const open = await this.host.openDependencies(job.event, job.event.issue.number);
-      // The ticket was found deleted (and its jobs dropped): nothing starts for it.
-      if (job.status === 'deleted') return true;
-      if (open.length) {
-        Object.assign(job, { status: 'waiting', waiting_for: [...open], waiting_for_local: open.local ?? [] });
-        this.host.logger.error(
-          job.key +
-            ' waits for ' +
-            open.map((number) => '#' + number).join(', ') +
-            ' (dependencies added after it was queued)',
-        );
-        return true;
-      }
-    }
+    // Dependencies can be added after a job is queued, so preserve dependency order before starting a worker.
+    const dependencyState = await this.deferOnOpenDependencies(job);
+    if (dependencyState !== 'clear') return true;
     // WAIT_FOR_SAME_FILES: an older ticket or pull request that changes the same files goes first.
     if (
       this.host.config.waitForSameFiles &&
