@@ -4,7 +4,12 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$here/../.."
 project="fh-e2e-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$"
-export FIXTURE_IMAGE="forgehands-ci:$project"
+case "$#" in
+  0) export FIXTURE_IMAGE="forgehands-ci:$project"; build_image=1 ;;
+  2) [[ "$1" == --image && -n "$2" ]] || { echo 'Usage: run.sh [--image LOCAL_IMAGE]' >&2; exit 2; }
+     export FIXTURE_IMAGE="$2"; build_image=0 ;;
+  *) echo 'Usage: run.sh [--image LOCAL_IMAGE]' >&2; exit 2 ;;
+esac
 compose=(docker compose --env-file /dev/null --project-name "$project" --file "$here/compose.yaml")
 cleanup() {
   result=$?
@@ -13,14 +18,15 @@ cleanup() {
     "${compose[@]}" logs --no-color --tail=100 || true
   fi
   "${compose[@]}" down --volumes --remove-orphans || result=1
-  docker image rm "$FIXTURE_IMAGE" >/dev/null 2>&1 || true
+  if ((build_image)); then docker image rm "$FIXTURE_IMAGE" >/dev/null 2>&1 || true; fi
   exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# The candidate is the checkout, never a floating published ForgeHands image.
-docker build --tag "$FIXTURE_IMAGE" .
+# CI supplies the image loaded from the checked artifact; never rebuild or pull it.
+if ((build_image)); then docker build --tag "$FIXTURE_IMAGE" .; fi
+docker image inspect "$FIXTURE_IMAGE" >/dev/null
 "${compose[@]}" up -d forgejo
 for i in {1..60}; do
   if "${compose[@]}" exec -T forgejo wget -q -O /dev/null http://127.0.0.1:3000/api/v1/version; then break; fi

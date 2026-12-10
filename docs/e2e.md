@@ -8,15 +8,15 @@ It is **off by default**. Nothing runs until `E2E_REPO` names a repository, and 
 
 ## Deterministic GitHub CI check
 
-The GHCR workflow runs a separate, blocking image check before publishing. To run it locally with Docker and Compose:
+The GHCR workflow runs **Test → Build → E2E → Publish**. Build makes one multi-platform OCI archive. The AMD64 and ARM64 E2E jobs each load their platform from that archive and verify its checksum and source revision. Only after both jobs pass does Publish copy the same archive to GHCR, preserving its digests and without rebuilding. Pull requests never publish. To run the fixture locally with Docker and Compose:
 
 ```sh
 bash test/ci-e2e/run.sh
 ```
 
-It builds the checkout, starts a fresh SQLite Forgejo, the built ForgeHands image and a scripted OpenHands service on a private Compose network, then removes the network, containers and volumes. No ports, production tokens or model providers are needed. Forgejo creates and delivers real ticket, label and push events and stores real commits, statuses, pull requests and merges. Only OpenHands behavior and Actions completion events are scripted; this does not exercise a live Actions runner or a real model provider.
+By default it builds the checkout. To test an already loaded local image without a rebuild, pass `--image IMAGE`. In either case it starts a fresh SQLite Forgejo, the built ForgeHands image and a scripted OpenHands service on a private Compose network, then removes the network, containers and volumes. No ports, production tokens or model providers are needed. Forgejo creates and delivers real ticket, label and push events and stores real commits, statuses, pull requests and merges. Only OpenHands behavior and Actions completion events are scripted; this does not exercise a live Actions runner or a real model provider.
 
-The check starts a worker from a ticket, restarts ForgeHands with that worker still running and verifies that the same attempt completes with one draft PR. It then verifies CI-to-review, merge and ticket closure, followed by a red default-branch result, revert PR, restored file tree for the marker, and exactly one worker restart. It runs on the GitHub runner's native architecture; the existing multi-platform publishing job is unchanged. The live-agent suite below remains separate.
+The check starts a worker from a ticket, restarts ForgeHands with that worker still running and verifies that the same attempt completes with one draft PR. It then verifies CI-to-review, merge and ticket closure, followed by a red default-branch result, revert PR, restored file tree for the marker, and exactly one worker restart. Each GitHub E2E job runs on its native architecture. The live-agent suite below remains separate.
 
 ## Set up the test repository
 

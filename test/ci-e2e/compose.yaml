@@ -23,6 +23,7 @@ services:
       - forge-work:/work:ro
   forgehands:
     image: "${FIXTURE_IMAGE:?set by run.sh}"
+    pull_policy: never
     environment:
       FORGE_URL: http://forgejo:3000
       FORGE_TOKEN: "${FIXTURE_TOKEN:-}"
