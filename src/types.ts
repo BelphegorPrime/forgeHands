@@ -163,6 +163,9 @@ interface BaseConfig {
   releaseAllowedSenders: Set<string>;
 }
 
+// Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
+export interface ReleaseAuthorization { repository: string; issue: number; label: string; login: string; deliveryId: string }
+
 export interface WebhookConfig extends BaseConfig {
   mode: 'webhook';
   openhandsSecret: string;
