@@ -270,9 +270,8 @@ for (const kind of ['forgejo', 'gitea'] as const) {
         res.write(Buffer.alloc(4096));
         return;
       }
-      if (req.url?.includes('/symlink-file')) {
-        const requestedPath = decodeURIComponent((req.url?.split('?')[0] ?? '').replace(/^.*\/contents\//, ''));
-        res.end(JSON.stringify({ type: 'symlink', path: requestedPath }));
+        if (req.url?.split('?')[0].endsWith('/contents/link.md')) {
+        res.end(JSON.stringify({ type: 'symlink', path: 'link.md' }));
         return;
       }
       const marker = req.url?.split('?')[0];
@@ -319,10 +318,11 @@ for (const kind of ['forgejo', 'gitea'] as const) {
     assert.equal(await forge.readKnowledgeFile!('o/r', 'redirect.md', commit, 100), null);
     assert.equal(destinationHits, 0);
     assert.equal(await forge.readKnowledgeFile!('o/r', 'chunked.md', commit, 100), null);
+    assert.ok(chunkedClosed, 'chunked request was not made');
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        chunkedClosed!,
+        chunkedClosed,
         new Promise<never>((_, reject) => {
           deadline = setTimeout(() => reject(new Error('chunked response did not close within 2 seconds')), 2000);
         }),
@@ -330,7 +330,7 @@ for (const kind of ['forgejo', 'gitea'] as const) {
     } finally {
       clearTimeout(deadline);
     }
-    await assert.rejects(forge.readFile!('o/r', 'symlink-file/link.md', commit), /not a regular file/);
+    await assert.rejects(forge.readFile!('o/r', 'link.md', commit), /not a regular file/);
     for (let i = 0; i < invalids.length; i++)
       assert.equal(await forge.readKnowledgeFile!('o/r', `case-${i}.md`, commit, caps.get(i) ?? 100), null);
     for (const status of [403, 404, 500])
