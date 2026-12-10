@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Official OpenTelemetry packages only (2026-12-09, #780)
+
+The [operator decision on #780](https://git.szb.marcel.codes/marcel/forgeHands/issues/780#issuecomment-34031) makes an exception to the zero-runtime-dependency rule for the official OpenTelemetry API, trace SDK, resources and OTLP trace exporter. Load the SDK only when tracing is enabled. With tracing off, ForgeHands sends no telemetry. Changes to `package.json` and `package-lock.json` require the existing `two_keys` security review and a human merge.
+
 ## Run history: digests in the workspace, not transcripts (2026-12-07, #502)
 
 Agents read compact, redacted digests of earlier runs from files that ForgeHands writes under `WORKSPACE_DIR/.forgehands/history/` (variant a). No full transcripts, no new token or endpoint; agents keep having no OpenHands API key.

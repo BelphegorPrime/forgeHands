@@ -1,4 +1,4 @@
-# Builder: installs the dev dependencies and fails the build on a type error. Nothing from this stage but the sources ends up in the image.
+# Builder: installs the dev dependencies and fails the build on a type error. The runtime gets the sources and the built dashboard.
 FROM node:26-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
@@ -9,11 +9,12 @@ COPY ui ./ui
 COPY openapi.yaml ./openapi.yaml
 RUN npm run typecheck && npm run ui:build
 
-# Runtime: Node runs the TypeScript sources directly (type stripping), so there is no compile output and no node_modules.
+# Runtime: Node runs the TypeScript sources directly, with only the locked production dependencies.
 FROM node:26-alpine
 WORKDIR /app
 RUN mkdir -p /app/data && chown -R node:node /app/data
-COPY --chown=node:node package.json ./
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci --omit=dev
 COPY --from=builder --chown=node:node /app/src ./src
 COPY --from=builder --chown=node:node /app/dist/dashboard ./dist/dashboard
 COPY --from=builder --chown=node:node /app/openapi.yaml ./openapi.yaml
