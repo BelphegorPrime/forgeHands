@@ -187,7 +187,7 @@ test('control keeps valid records and drops invalid siblings', async () => {
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
   assert.deepEqual(
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
@@ -277,7 +277,7 @@ test('a ledger file without a version is read as version 2, as before versions w
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
   );
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
 });
 
 test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
@@ -323,11 +323,11 @@ test('orphan_heads drops malformed stored values without dropping valid siblings
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 4 });
+  const text = JSON.stringify({ ...fullLedger(), version: 5 });
   await writeFile(file, text);
   await assert.rejects(
     new JobStore(file).load(),
-    /written by a newer ForgeHands \(version 4, this one reads up to 3\)/,
+    /written by a newer ForgeHands \(version 5, this one reads up to 4\)/,
   );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
@@ -359,10 +359,10 @@ test('every invalid entry dropped on load is logged with its collection and key'
   ]);
 });
 
-test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
+test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
     const { saved } = await roundTrip(content);
-    assert.equal(saved.version, 3);
+    assert.equal(saved.version, 4);
     assert.deepEqual(saved.attempts, []);
     assert.deepEqual(
       saved.jobs.map((entry) => entry.id),
@@ -372,6 +372,64 @@ test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
       saved.merges.map((entry) => entry.number),
       [4],
     );
+  }
+});
+
+test('a version 3 ledger loads and is written as version 4', async () => {
+  const { saved } = await roundTrip({ ...fullLedger(), version: 3 });
+  assert.equal(saved.version, 4);
+  assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
+});
+
+test('checkpoint-only E2E running and interrupted records persist without inventing a completed version', async () => {
+  const running = {
+    version: '0.9.0',
+    repository: repo,
+    trigger: 'start',
+    started: NOW - DAY,
+    firstTicket: 1,
+    defaultBranch: 'master',
+    startTree: 'a'.repeat(40),
+    scenario: null,
+  };
+  const interrupted = { ...running, interrupted: NOW };
+  const ledger = fullLedger();
+  ledger.meta.e2e = { running, interrupted };
+  const { store, saved } = await roundTrip(ledger);
+  assert.equal(saved.version, 4);
+  assert.deepEqual(store.meta.e2e, { running, interrupted });
+  assert.deepEqual(saved.meta.e2e, { running, interrupted });
+  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
+});
+
+test('malformed E2E running and interrupted checkpoints refuse to load from the ledger file', async () => {
+  const cases = [
+    {
+      key: 'running',
+      value: { version: '0.9.0' },
+      message: 'Invalid job store: meta.e2e.running is malformed',
+    },
+    {
+      key: 'interrupted',
+      value: {
+        version: '0.9.0',
+        repository: repo,
+        trigger: 'manual',
+        started: NOW - DAY,
+        firstTicket: 1,
+        defaultBranch: 'master',
+        startTree: 'a'.repeat(40),
+        scenario: 'smoke',
+      },
+      message: 'Invalid job store: meta.e2e.interrupted is malformed',
+    },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const file = join(dir, 'jobs' + index + '.json');
+    const ledger = fullLedger();
+    ledger.meta.e2e = { [item.key]: item.value };
+    await writeFile(file, JSON.stringify(ledger));
+    await assert.rejects(new JobStore(file, { error() {} }).load(), new RegExp(item.message));
   }
 });
 

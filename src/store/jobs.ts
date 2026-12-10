@@ -16,6 +16,8 @@ import type {
   CloneBreakerState,
   E2eLedger,
   E2eRecord,
+  E2eRunningRecord,
+  E2eInterruptedRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -411,11 +413,11 @@ export class JobStore {
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 3;
+export const LEDGER_VERSION = 4;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
-const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => content };
+const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => content, 3: (content) => content };
 
 // Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
 // was read before versions were checked, and then migrated. A file of a newer ForgeHands stops the start: reading it would drop what this version does not know,
@@ -515,6 +517,12 @@ const string = (value: unknown): value is string => typeof value === 'string';
 const CLONE_BREAKER_STATES: CloneBreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
+function isE2eRunning(value: unknown): value is E2eRunningRecord {
+  return isObject(value) && string(value.version) && string(value.repository) && ['start', 'manual'].includes(value.trigger as string) && notNegative(value.started) && Number.isSafeInteger(value.firstTicket) && (value.firstTicket as number) >= 1 && string(value.defaultBranch) && string(value.startTree) && nullable(value.scenario, string);
+}
+function isE2eInterrupted(value: unknown): value is E2eInterruptedRecord {
+  return isE2eRunning(value) && notNegative((value as E2eInterruptedRecord).interrupted);
+}
 // A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
 function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
   if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state) || !notNegative(value.incident)) return false;
@@ -555,7 +563,19 @@ const META: Collection = {
   load(store, raw) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
-    if (isObject(raw.e2e) && string(raw.e2e.version)) store.meta.e2e = raw.e2e as E2eLedger;
+    if (isObject(raw.e2e)) {
+      const e2e: E2eLedger = {};
+      if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
+      if (raw.e2e.running !== undefined) {
+        if (!isE2eRunning(raw.e2e.running)) throw Error('Invalid job store: meta.e2e.running is malformed');
+        e2e.running = raw.e2e.running;
+      }
+      if (raw.e2e.interrupted !== undefined) {
+        if (!isE2eInterrupted(raw.e2e.interrupted)) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
+        e2e.interrupted = raw.e2e.interrupted;
+      }
+      if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.meta.e2e = e2e;
+    }
     if (isCloneBreaker(raw.clone_breaker)) store.meta.clone_breaker = raw.clone_breaker;
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
