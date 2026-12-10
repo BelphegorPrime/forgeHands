@@ -94,11 +94,19 @@ export class RevertKeeper {
     return told;
   }
 
+  // The review record of the revert of pull request n, if any (also for a bot or ticketless merge, and with REVERT_RETRIES=0).
+  reviewSource(repository: string, number: number): RevertRecord | undefined {
+    return this.host.jobs.reverts.find(
+      (entry) => entry.repository.toLowerCase() === repository.toLowerCase() && entry.number === number,
+    );
+  }
+
   // The record of the revert of pull request n (REVERT_RETRIES), if any.
   revertOf(repository: string, number: number): RevertRecord | undefined {
     if (!this.host.config.revertRetries) return undefined;
     return this.host.jobs.reverts.find(
-      (entry) => entry.repository === repository.toLowerCase() && entry.number === number,
+      (entry) =>
+        entry.issue > 0 && entry.repository.toLowerCase() === repository.toLowerCase() && entry.number === number,
     );
   }
 
@@ -123,6 +131,11 @@ export class RevertKeeper {
     // The await above lets another event make the record meanwhile: that one is used, not a second record for the same merge.
     const existing = this.revertOf(repository, number);
     if (existing) return existing;
+    const metadata = this.reviewSource(repository, number);
+    if (metadata) {
+      metadata.issue = Number(ticket[1]);
+      return metadata;
+    }
     const record: RevertRecord = {
       repository: name,
       number,
@@ -463,20 +476,22 @@ export class RevertKeeper {
       await this.markNeededHuman(repository, number);
       return { status: 'handed_to_human' };
     }
-    // REVERT_RETRIES: the revert of an agent's merge is recorded, so that its merged revert can reopen and restart the ticket (see revertMerged).
+    // REVERT_RETRIES: the revert of an agent's merge is recorded, so that its merged revert can reopen and restart the ticket (see revertMerged). Every newly queued revert is recorded; a record with issue 0 is review metadata only.
     const ticket = /^ai\/issue-(\d+)$/.exec(head);
-    const record =
-      this.host.config.revertRetries && ticket
-        ? {
-            repository: repository.toLowerCase(),
-            number,
-            issue: Number(ticket[1]),
-            sha,
-            state: 'started' as const,
-            at: this.host.now(),
-          }
-        : null;
-    if (record) this.host.jobs.reverts.push(record);
+    let record = this.reviewSource(repository, number);
+    let insertedRecord: RevertRecord | undefined;
+    if (!record) {
+      record = {
+        repository: repository.toLowerCase(),
+        number,
+        issue: ticket && this.host.config.revertRetries ? Number(ticket[1]) : 0,
+        sha,
+        state: 'started' as const,
+        at: this.host.now(),
+      };
+      insertedRecord = record;
+      this.host.jobs.reverts.push(record);
+    }
     const job = this.host.jobs.add({
       key: repository.toLowerCase() + '!pr' + number + ':' + route + ':' + short,
       label: route,
@@ -498,7 +513,10 @@ export class RevertKeeper {
     } catch (error) {
       this.host.jobs.remove(job.id); // not durable: the retried delivery must be able to start it again
       this.host.jobs.dedupe.delete(key);
-      if (record) this.host.jobs.reverts.splice(this.host.jobs.reverts.indexOf(record), 1);
+      if (insertedRecord) {
+        const index = this.host.jobs.reverts.indexOf(insertedRecord);
+        if (index !== -1) this.host.jobs.reverts.splice(index, 1);
+      }
       throw error;
     }
     this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
