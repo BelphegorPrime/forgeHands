@@ -49,6 +49,22 @@ test('a run that ends with a rate limit is queued again after the reset, the tie
   assert.equal(starts().length, 3); // both start once the reset has passed
 });
 
+test('quota replay keeps first attempt and records second conversation', async () => {
+  const { dispatcher, jobs } = await buildQuota([rateLimitError(7200)]);
+  const job = jobs.add({ ...reviewJob(), status: 'queued', conversation_id: undefined, started: undefined });
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].finishedAt, null);
+  ctx.states[job.conversation_id] = 'error';
+  await dispatcher.tick();
+  ctx.clock += 7200 * 1000 + 1;
+  await dispatcher.tick();
+  assert.equal(starts().length, 2);
+  assert.equal(jobs.attempts.length, 2);
+  assert.notEqual(jobs.attempts[0].conversationId, jobs.attempts[1].conversationId);
+  assert.equal(jobs.attempts[0].jobKey, jobs.attempts[1].jobKey);
+  assert.equal(jobs.attempts[0].finishedAt, null);
+});
 test('another failure, an unreadable error and too many retries end the run as before', async () => {
   for (const events of [
     [{ kind: 'ConversationErrorEvent', code: 'SomethingElse', classification: { kind: 'other' }, detail: 'boom' }],
