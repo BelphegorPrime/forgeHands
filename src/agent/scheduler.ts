@@ -2,6 +2,7 @@
 // and the start of a conversation.
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { REVERT_BRANCH } from './bot.ts';
 import { buildPrompt } from './prompt.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
@@ -46,6 +47,7 @@ export type SchedulerHost = Pick<
   | 'usedFor'
   | 'roundsUsedUp'
   | 'route'
+  | 'revertKeeper'
   | 'sameHeadReviewEligible'
   | 'securityReview'
   | 'tierOf'
@@ -57,6 +59,21 @@ export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
+
+  private revertContext(event: Job['event']) {
+    const ref = event.pull_request?.head_ref;
+    if (!ref || !REVERT_BRANCH.test(ref)) return null;
+    const number = Number(ref.slice('ai/revert-'.length));
+    const record =
+      Number.isSafeInteger(number) && number > 0
+        ? this.host.revertKeeper.reviewSource(event.repository.full_name, number)
+        : undefined;
+    const sha = record?.sha;
+    return {
+      number,
+      sha: typeof sha === 'string' && (sha.length === 40 || sha.length === 64) && !/[^0-9a-f]/i.test(sha) ? sha : null,
+    };
+  }
 
   constructor(host: SchedulerHost) {
     this.host = host;
@@ -448,7 +465,10 @@ export class Scheduler {
         content: [
           {
             type: 'text',
-            text: buildPrompt(job.event, this.host.config, checks, notes) + handbackLine(job) + stallLine(job.event),
+            text:
+              buildPrompt(job.event, this.host.config, checks, notes, this.revertContext(job.event)) +
+              handbackLine(job) +
+              stallLine(job.event),
           },
         ],
       },
