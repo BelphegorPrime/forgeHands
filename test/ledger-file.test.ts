@@ -645,3 +645,30 @@ test('exhaustion split lookup matches canonical in-memory markers', () => {
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', Number.MAX_SAFE_INTEGER), true);
   assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
 });
+
+test('exhaustion split lookup rejects malformed inputs even when seeded', () => {
+  const store = new JobStore(join(dir, 'jobs.json'));
+  const malformedRepos = [
+    '/repo',
+    'owner/',
+    'owner//repo',
+    'ow#ner/repo',
+    'own er/repo',
+    'owner/repo\n',
+    './repo',
+    '../repo',
+    'owner/.',
+    'owner/..',
+  ];
+  for (const repository of malformedRepos) {
+    store.exhaustionSplits.set(`${repository}#7`, true);
+    assert.equal(store.hasExhaustionSplit(repository, 7), false, 'malformed repo: ' + repository);
+  }
+  store.exhaustionSplits.set('owner/repo#7', true);
+  assert.equal(store.hasExhaustionSplit('owner/repo', 7), true, 'control owner/repo#7');
+  const malformedNumbers = [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
+  for (const number of malformedNumbers) {
+    store.exhaustionSplits.set(`owner/repo#${number}`, true);
+    assert.equal(store.hasExhaustionSplit('owner/repo', number), false, 'malformed number: ' + number);
+  }
+});
