@@ -298,6 +298,8 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    // Release starts stay held until the follow-up ticket validates and serializes them.
+    if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) return false;
     if (
