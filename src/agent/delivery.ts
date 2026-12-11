@@ -5,6 +5,7 @@ import { classifyCloneHandback } from './clone-handback.ts';
 import { retryInfra } from './infra-failure.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
+import { detectScopeHandback } from './scope-handback.ts';
 import { metrics } from '../metrics.ts';
 import type { AttemptRecord, ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
@@ -189,6 +190,14 @@ export class DeliveryCheck {
     } catch {
       return null;
     }
+  }
+
+  async findScopeHandback(job: Job): Promise<string[] | null> {
+    // Other forges do not yet provide the same completeness guarantees.
+    if (this.host.config.forge !== 'forgejo') return null;
+    return detectScopeHandback(job, this.host.now(), this.host.jobs, this.host.forge, (current) =>
+      this.scopeDiscussion(current),
+    );
   }
 
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {

@@ -291,3 +291,109 @@ test('a follow-up uses its launch head and only the linked open PR from the same
   state.issue.state = 'closed';
   assert.equal(await discussion(job), null);
 });
+
+const SCOPE_BODY = '## Files\n\n- `src/allowed.ts`\n';
+const SCOPE_REPORT = 'Needs files: src/new.ts, src/new.ts — a test-only marker';
+
+async function reportSetup({ followup = false } = {}) {
+  const subject = evidenceSetup();
+  const { dispatcher, add, state } = subject;
+  const job = add(followup ? prEvent() : event('ai:ready'));
+  state.issue.number = job.event.issue.number;
+  state.issue.body = SCOPE_BODY;
+  state.pulls[0].head.ref = 'ai/issue-' + job.event.issue.number;
+  await dispatcher.startJob(job, ctx.clock);
+  job.finished = ctx.clock += 120_000;
+  job.status = 'done';
+  const comment = (over = {}) => ({
+    id: 8,
+    body: SCOPE_REPORT,
+    user: { login: 'Worker' },
+    created_at: new Date(job.started + 60_000).toISOString(),
+    ...over,
+  });
+  const targets = [];
+  const issuePage = { comments: [comment()], hasMore: false };
+  const pullPage = { comments: [], hasMore: false };
+  dispatcher.forge.listIssueCommentPage = async (repository, number, limit, page) => {
+    targets.push([repository, number, limit, page]);
+    return number === state.issue.number ? issuePage : pullPage;
+  };
+  return {
+    ...subject,
+    job,
+    comment,
+    targets,
+    issuePage,
+    pullPage,
+    detect: () => dispatcher.deliveryCheck.findScopeHandback(job),
+  };
+}
+
+test('reads only verified discussions, returns normalized paths and does not change delivery', async () => {
+  const { job, detect, targets, issuePage, pullPage } = await reportSetup();
+  const prior = structuredClone(job);
+  pullPage.comments = issuePage.comments;
+  assert.deepEqual(await detect(), ['src/new.ts']);
+  assert.deepEqual(targets, [
+    ['owner/hello', 1, 50, 1],
+    ['owner/hello', 34, 50, 1],
+  ]);
+  assert.deepEqual(job, prior);
+});
+
+test('accepts a follow-up report on the verified PR, not an already declared path', async () => {
+  const { state, detect, comment, issuePage, pullPage } = await reportSetup({ followup: true });
+  issuePage.comments = [];
+  pullPage.comments = [comment()];
+  assert.deepEqual(await detect(), ['src/new.ts']);
+  state.issue.body = SCOPE_BODY + '\n- `src/new.ts`\n';
+  assert.equal(await detect(), null);
+  state.issue.body = 'No Files section';
+  assert.equal(await detect(), null);
+});
+
+test('rejects uncertain authorship, timestamps, duplicates and incomplete reads', async () => {
+  const { job, detect, comment, issuePage, pullPage, dispatcher } = await reportSetup();
+  for (const over of [
+    { user: undefined },
+    { user: { login: 'unrelated-worker' } },
+    { created_at: 'not-a-date' },
+    { created_at: new Date(job.started - 1).toISOString() },
+    { created_at: new Date(job.finished + 1).toISOString() },
+    { id: undefined },
+  ]) {
+    issuePage.comments = [comment(over)];
+    assert.equal(await detect(), null);
+  }
+  issuePage.comments = [comment(), comment({ id: 9 })];
+  assert.equal(await detect(), null);
+  issuePage.comments = [comment()];
+  pullPage.comments = [comment({ body: 'Needs files: src/other.ts — a conflict' })];
+  assert.equal(await detect(), null);
+  pullPage.comments = [];
+  pullPage.hasMore = true;
+  assert.equal(await detect(), null);
+  dispatcher.forge.listIssueCommentPage = async () => {
+    throw new Error('incomplete read');
+  };
+  assert.equal(await detect(), null);
+});
+
+test('distinguishes overlapping attributed workers and rejects unknown historical attempts', async () => {
+  const { job, jobs, add, detect } = await reportSetup();
+  const other = add();
+  other.started = job.started;
+  other.conversation_id = 'overlap';
+  other.scope_launch = { login: 'other-worker' };
+  assert.deepEqual(await detect(), ['src/new.ts']);
+  other.scope_launch.login = 'worker';
+  assert.equal(await detect(), null);
+  delete other.scope_launch;
+  assert.equal(await detect(), null);
+  jobs.remove(other.id);
+  const own = jobs.listAttempts(ctx.clock).find(({ conversationId }) => conversationId === job.conversation_id);
+  assert.ok(own);
+  jobs.recordAttempt({ ...own, conversationId: 'old-overlap', finishedAt: job.finished });
+  assert.equal(await detect(), null);
+});
