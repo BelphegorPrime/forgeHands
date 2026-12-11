@@ -141,7 +141,8 @@ export interface E2eStatus {
   repository: string;
   scenarios: string[];
   version: string;
-  running: { trigger: 'manual'; since: string } | null;
+  running: { trigger: 'start' | 'manual'; since: string } | null;
+  interrupted: { version: string; trigger: 'start' | 'manual'; scenario: string | null; at: string } | null;
   last: {
     version: string;
     trigger: 'start' | 'manual';

@@ -1009,7 +1009,7 @@ components:
             alert_percent: { type: [number, "null"] }
     E2eStatus:
       type: object
-      required: [repository, scenarios, version, running, last]
+      required: [repository, scenarios, version, running, interrupted, last]
       properties:
         repository: { type: string }
         scenarios: { type: array, items: { type: string } }
@@ -1018,8 +1018,16 @@ components:
           type: [object, "null"]
           required: [trigger, since]
           properties:
-            trigger: { type: string, enum: [manual] }
+            trigger: { type: string, enum: [start, manual] }
             since: { type: string }
+        interrupted:
+          type: [object, "null"]
+          required: [version, trigger, scenario, at]
+          properties:
+            version: { type: string }
+            trigger: { type: string, enum: [start, manual] }
+            scenario: { type: [string, "null"] }
+            at: { type: string, format: date-time }
         last:
           type: [object, "null"]
           required: [version, trigger, at, error, results]
