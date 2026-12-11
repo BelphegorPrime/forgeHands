@@ -772,6 +772,8 @@ export interface Job {
   /** Stage B (FAILURE_ESCALATE): a fresh run of a round on the profile of its escalate_to route, started after `escalated_after` (the state the run stopped in,
    * `no_delivery` for an issue run that finished twice without a delivery, or `handback` for a worker that handed its ticket back by a comment). It is not a follow-up round: it does not count against MAX_ROUNDS. */
   failure_escalation?: boolean;
+  /** Forge login verified from the launched worker's token; absent when unknown or no conversation started. */
+  scope_launch?: { login: string };
   round_start_head?: string;
   round_finding?: { file: string; title: string; route?: string; reviewer?: string };
   same_head_reviewer?: string;

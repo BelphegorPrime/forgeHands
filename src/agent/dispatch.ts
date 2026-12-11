@@ -73,6 +73,7 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
+const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
 /** Open dependency numbers; `local` records the ones verified to belong to this repository. */
@@ -1042,12 +1043,15 @@ export class Dispatcher {
     );
   }
 
-  async forgeLoginForToken(token: string | undefined): Promise<string | undefined> {
+  async forgeLoginForToken(
+    token: string | undefined,
+    { fresh = false, logFailure = true }: { fresh?: boolean; logFailure?: boolean } = {},
+  ): Promise<string | undefined> {
     const access = this.config.forgejo;
     if (!access || !token) return;
     try {
       const authenticated =
-        token === access.token
+        !fresh && token === access.token
           ? this.forge
           : createForge(
               this.config,
@@ -1055,7 +1059,7 @@ export class Dispatcher {
             );
       return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
     } catch (error) {
-      this.logger.error('could not resolve configured forge identity:', error.message);
+      if (logFailure) this.logger.error('could not resolve configured forge identity:', error.message);
     }
   }
 
@@ -2286,7 +2290,7 @@ export class Dispatcher {
       const job = this.scheduler.pickNext(now, tried);
       if (!job) break;
       tried.add(job.id);
-      if (await this.scheduler.startJob(job, now)) changed = true;
+      if (await this.startJob(job, now, DISPATCH_LOCK_HELD)) changed = true;
       if (job.started === now) started += 1;
     }
     if (started) this.lastStart = now;
@@ -2490,8 +2494,10 @@ export class Dispatcher {
   earliestStart(...args: Parameters<Scheduler['earliestStart']>): ReturnType<Scheduler['earliestStart']> {
     return this.scheduler.earliestStart(...args);
   }
-  startJob(...args: Parameters<Scheduler['startJob']>): ReturnType<Scheduler['startJob']> {
-    return this.exclusive(() => this.scheduler.startJob(...args));
+  startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
+    const start = () => this.scheduler.startJob(job, now);
+    // Tick is already exclusive; outside callers still enter the same lock.
+    return lock === DISPATCH_LOCK_HELD ? start() : this.exclusive(start);
   }
   clearQuotaHolds(...args: Parameters<Scheduler['clearQuotaHolds']>): ReturnType<Scheduler['clearQuotaHolds']> {
     return this.scheduler.clearQuotaHolds(...args);

@@ -523,6 +523,8 @@ export class Scheduler {
     body.secrets = Object.fromEntries(
       secrets.map(([name, value]) => [name, { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' }]),
     );
+    // Evidence belongs only to a successful conversation from this attempt.
+    delete job.scope_launch;
     // A dry run judges and schedules as usual, but starts nothing: the job ends as `dry` with the message the agent would have got.
     // `started` stays set so that the hourly limit and the round count behave as live.
     if (dry) {
@@ -562,6 +564,20 @@ export class Scheduler {
         round_finding: roundFinding,
         same_head_reviewer: reviewer,
       });
+      if (
+        !job.event.bot &&
+        !job.event.same_head_review &&
+        !this.host.isPlannerLabel(job.label) &&
+        ((!job.event.pull_request && route.kind === 'issue') ||
+          (job.event.pull_request && route.kind === 'pull_request'))
+      ) {
+        // Use the secret in the actual payload, not a reconstruction from the tier or the forge account.
+        const login = await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value, {
+          fresh: true,
+          logFailure: false,
+        });
+        if (login && /^[a-z0-9][a-z0-9_.-]{0,254}$/.test(login)) job.scope_launch = { login };
+      }
       // Sticky attribution: only a successful provider-attributed fallback start sets it, and a later start never clears it.
       if (providerFallback) job.provider_fell_back = true;
       // The provider actually started the run, so its recorded retry wait ends now instead of at the scheduled retry time.
