@@ -397,3 +397,134 @@ test('distinguishes overlapping attributed workers and rejects unknown historica
   jobs.recordAttempt({ ...own, conversationId: 'old-overlap', finishedAt: job.finished });
   assert.equal(await detect(), null);
 });
+
+async function completeReport(subject) {
+  const { dispatcher, job } = subject;
+  job.status = 'running';
+  delete job.finished;
+  ctx.states[job.conversation_id] = 'finished';
+  await dispatcher.tick();
+}
+
+test('an authenticated issue report on an unchanged, recently discussed PR becomes pending', async () => {
+  const subject = await reportSetup();
+  const { dispatcher, job, jobs, state, issuePage, pullPage } = subject;
+  dispatcher.config.splitLabel = 'ai:plan';
+  state.pulls[0].updated_at = new Date(ctx.clock).toISOString();
+  pullPage.comments = issuePage.comments;
+  issuePage.comments = [];
+  await completeReport(subject);
+  assert.equal(job.scopeHandback, true);
+  assert.equal(job.status, 'done');
+  assert.equal(job.delivery_retry, undefined);
+  const loaded = new JobStore(jobs.file);
+  await loaded.load();
+  assert.deepEqual(loaded.scopeRequests.get('owner/hello#1'), {
+    jobId: job.id,
+    paths: ['src/new.ts'],
+    phase: 'pending',
+  });
+});
+
+test('a follow-up scope report does not spend the last round and invalid planner routes notify once', async () => {
+  const subject = await reportSetup({ followup: true });
+  const { dispatcher, jobs, job, issuePage, pullPage, comment } = subject;
+  dispatcher.config.splitLabel = 'ai:changes';
+  issuePage.comments = [];
+  pullPage.comments = [comment()];
+  const notices = [];
+  dispatcher.markForHuman = async (...args) => {
+    const loaded = new JobStore(jobs.file);
+    await loaded.load();
+    assert.equal(loaded.scopeRequests.get('owner/hello#' + job.event.issue.number)?.phase, 'blocked');
+    notices.push(args);
+  };
+  dispatcher.checkRoundsAfterRun = () => assert.fail('ordinary round accounting must not run');
+  assert.equal(dispatcher.countsAsRound(job), true);
+  await completeReport(subject);
+  assert.equal(job.scopeHandback, true);
+  assert.equal(dispatcher.countsAsRound(job), false);
+  assert.equal(job.round_without_commit, undefined);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][2], 'scope_handback');
+  assert.doesNotMatch(notices[0][1], /test-only marker/);
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
+  assert.equal(notices.length, 1);
+});
+
+test('after ledger reload reordered paths are a replay and a distinct report blocks only once', async () => {
+  const subject = await reportSetup();
+  const { dispatcher, job, jobs, issuePage, comment } = subject;
+  dispatcher.config.splitLabel = 'ai:plan';
+  issuePage.comments = [comment({ body: 'Needs files: src/new.ts, src/other.ts — first report' })];
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
+  const loaded = new JobStore(jobs.file);
+  await loaded.load();
+  jobs.scopeRequests = loaded.scopeRequests;
+  const first = jobs.scopeRequests.get('owner/hello#1');
+  const notices = [];
+  dispatcher.markForHuman = async (...args) => {
+    notices.push(args);
+  };
+  // Exercise replay/second-report accounting independently of the already tested attribution.
+  for (const [index, paths, expected] of [
+    [1, ['src/other.ts', 'src/new.ts'], 'pending'],
+    [2, ['src/third.ts'], 'blocked'],
+    [3, ['src/fourth.ts'], 'blocked'],
+  ]) {
+    const next = { ...job, id: 'later-' + index, scopeHandback: undefined };
+    dispatcher.deliveryCheck.findScopeHandback = async () => paths;
+    assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(next), true);
+    assert.equal(next.scopeHandback, true);
+    assert.deepEqual(jobs.scopeRequests.get('owner/hello#1'), { ...first, phase: expected });
+  }
+  assert.equal(notices.length, 1);
+});
+
+test('an advanced PR head wins over a scope report at issue and follow-up completion', async () => {
+  for (const followup of [false, true]) {
+    const subject = await reportSetup({ followup });
+    const { dispatcher, jobs, job, state } = subject;
+    dispatcher.config.splitLabel = 'ai:plan';
+    state.pulls[0].updated_at = new Date(ctx.clock).toISOString();
+    state.pulls[0].head.sha = PUSHED;
+    state.tip = PUSHED;
+    await completeReport(subject);
+    assert.equal(job.scopeHandback, undefined);
+    assert.equal(jobs.scopeRequests.size, 0);
+  }
+});
+
+test('without a planner a verified issue report goes to the operator rather than retrying', async () => {
+  const subject = await reportSetup();
+  const { dispatcher, job, jobs } = subject;
+  dispatcher.config.splitLabel = null;
+  let notified = 0;
+  dispatcher.markForHuman = async (_, __, reason) => {
+    assert.equal(reason, 'scope_handback');
+    notified++;
+  };
+  await completeReport(subject);
+  assert.equal(job.scopeHandback, true);
+  assert.equal(job.delivery_retry, undefined);
+  assert.equal(jobs.scopeRequests.get('owner/hello#1')?.phase, 'blocked');
+  assert.equal(notified, 1);
+});
+
+test('a confirmed clone report wins over scope recording at worker completion', async () => {
+  const subject = await reportSetup();
+  const { dispatcher, job, jobs, issuePage, comment } = subject;
+  dispatcher.config.splitLabel = 'ai:plan';
+  dispatcher.forge.agentLogin = async () => 'worker';
+  const failure = comment({
+    id: 9,
+    body: 'git clone https://forge.example/owner/hello.git failed: fatal: transport error',
+  });
+  dispatcher.forge.listComments = async (_, number) =>
+    number === job.event.issue.number ? [...issuePage.comments, failure] : [];
+  await completeReport(subject);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.scopeHandback, undefined);
+  assert.equal(jobs.scopeRequests.size, 0);
+  assert.equal(job.delivery_retry, undefined);
+});

@@ -6,6 +6,7 @@ import { retryInfra } from './infra-failure.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
 import { detectScopeHandback } from './scope-handback.ts';
+import { extendScopeFiles } from './scope-request.ts';
 import { metrics } from '../metrics.ts';
 import type { AttemptRecord, ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
@@ -19,6 +20,7 @@ export type DeliveryCheckHost = Pick<
   | 'forge'
   | 'forgeLoginForToken'
   | 'handback'
+  | 'isPlannerLabel'
   | 'jobs'
   | 'logger'
   | 'markForHuman'
@@ -198,6 +200,44 @@ export class DeliveryCheck {
     return detectScopeHandback(job, this.host.now(), this.host.jobs, this.host.forge, (current) =>
       this.scopeDiscussion(current),
     );
+  }
+
+  // A verified no-delivery report can ask for more scope, never grant it.
+  async handleScopeHandback(job: Job): Promise<boolean> {
+    const { config, jobs } = this.host;
+    const { repository, issue, bot } = job.event;
+    if (bot || this.host.isPlannerLabel(job.label)) return false;
+    if (job.scopeHandback) return true;
+    const paths = await this.findScopeHandback(job);
+    if (!paths) return false;
+    if (this.superseded(job)) return true;
+
+    const key = repository.full_name.toLowerCase() + '#' + issue.number;
+    const prior = jobs.scopeRequests.get(key);
+    const replay =
+      prior &&
+      (prior.jobId === job.id ||
+        (prior.paths.length === paths.length && prior.paths.every((path) => paths.includes(path))));
+    const needsHuman = prior
+      ? prior.phase !== 'blocked' && !replay
+      : !config.splitLabel || !this.host.isPlannerLabel(config.splitLabel);
+    job.scopeHandback = true;
+    if (!prior) jobs.scopeRequests.set(key, { jobId: job.id, paths, phase: needsHuman ? 'blocked' : 'pending' });
+    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, phase: 'blocked' });
+
+    try {
+      await jobs.persist(this.host.now());
+    } catch (error) {
+      this.host.logger.error('could not persist scope hand-back:', error.message);
+      return true;
+    }
+    if (needsHuman)
+      await this.host.markForHuman(
+        job.event,
+        'ForgeHands: a worker requested a change to the ticket file scope. Please review the request.',
+        'scope_handback',
+      );
+    return true;
   }
 
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {
@@ -435,9 +475,19 @@ export class DeliveryCheck {
       if (!issue || issue.state !== 'open') return;
       const branch = 'ai/issue-' + event.issue.number;
       const pulls = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
+      const recentPulls = pulls.filter(
+        (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
+      );
+      const baselinePull = job.scope_launch?.issue_baseline?.pull;
+      // Preserve ordinary takeovers and deliveries; only a verified old head might have moved its timestamp
+      // because the worker commented rather than pushed. The detector rechecks the full baseline before accepting.
       if (
-        pulls.some(
-          (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
+        recentPulls.some(
+          (pr) =>
+            !baselinePull ||
+            pr.number !== baselinePull.pullNumber ||
+            pr.head?.sha !== baselinePull.head ||
+            !verifiedSameRepository(pr, repository),
         )
       )
         return;
@@ -451,6 +501,14 @@ export class DeliveryCheck {
         await this.host.waitForOperator(job, prerequisites);
         return;
       }
+      // With no single Files section, the report cannot be applied; keep the existing delivery reads.
+      if (
+        typeof issue.body === 'string' &&
+        extendScopeFiles(issue.body, []) !== null &&
+        (await this.handleScopeHandback(job))
+      )
+        return;
+      if (recentPulls.length) return;
       const comments = await reads.comments(event.issue.number);
       // A comment since the run began is a delivery, unless it hands the ticket back: "done, but nothing pushed" or a blocker (see handback.ts).
       const written = comments.filter((comment) => Date.parse(comment.created_at) >= since);
@@ -757,7 +815,13 @@ export class DeliveryCheck {
       const names = (pr.labels || []).map((label: Json) => label.name);
       if (!event.same_head_review && this.host.config.verdictSource !== 'review') {
         const { approvedLabel, changesLabel, blockedLabel } = this.host.config;
-        const found = ([[approvedLabel, 'approved'], [changesLabel, 'changes_requested'], [blockedLabel, 'blocked']] as const).filter(([label]) => names.includes(label));
+        const found = (
+          [
+            [approvedLabel, 'approved'],
+            [changesLabel, 'changes_requested'],
+            [blockedLabel, 'blocked'],
+          ] as const
+        ).filter(([label]) => names.includes(label));
         if (found.length === 1) await this.recordVerdict(attemptKey, attemptConversation, found[0][1]);
       }
       // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a review that asks for changes hands it to a human, as the reviewer should have.
@@ -832,7 +896,11 @@ export class DeliveryCheck {
     }
   }
 
-  private async recordVerdict(key: string, conversationId: string | undefined, reviewVerdict: NonNullable<AttemptRecord['reviewVerdict']>): Promise<void> {
+  private async recordVerdict(
+    key: string,
+    conversationId: string | undefined,
+    reviewVerdict: NonNullable<AttemptRecord['reviewVerdict']>,
+  ): Promise<void> {
     if (!conversationId) return;
     try {
       this.host.jobs.updateAttempt(key, conversationId, { reviewVerdict });

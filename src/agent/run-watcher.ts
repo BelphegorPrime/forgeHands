@@ -404,6 +404,8 @@ export class RunWatcher {
         else if (done === 'sensitive_review') {
           if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
           else await this.host.securityReview.handOverAfterSecurity(job);
+        } else if (done === 'pull_request' && (await this.host.deliveryCheck.handleScopeHandback(job))) {
+          return true;
         } else if (state !== 'finished') {
           if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
         } else if (done === 'issue') {
