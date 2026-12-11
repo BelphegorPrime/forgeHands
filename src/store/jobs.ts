@@ -2,22 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
-  CLONE_FAILURE_CLASSES,
-  REVIEW_HISTORY_LIMIT,
-  REVIEW_FINDING_LIMIT,
-  REVIEW_FINDING_KEY_LIMIT,
-  REVIEW_ESCALATION_TEXT_LIMIT,
-} from '../types.ts';
+  type DecisionContinuation,
+  type DecisionRecord,
+  type DecisionRequest,
+  type DecisionResolution,
+  type DecisionStatus,
+  decisionContinuationKey,
+  decodeDecisionRecord,
+  decodeDecisionRequest,
+} from '../types/decision.ts';
 import type {
   AttemptRecord,
   CloneBreakerRecord,
+  CloneBreakerState,
   ControlAction,
   ControlRecord,
-  CloneBreakerState,
+  E2eInterruptedRecord,
   E2eLedger,
   E2eRecord,
   E2eRunningRecord,
-  E2eInterruptedRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -32,25 +35,24 @@ import type {
   NewJob,
   OperatorRecord,
   ProviderBreakerRecord,
-  ReviewRoundRecord,
+  ReleaseAuthorization,
   RerunRecord,
-  ScopeRequestRecord,
   RevertRecord,
+  ReviewRoundRecord,
+  ScopeRequestRecord,
   StalledRecord,
   StuckRecord,
 } from '../types.ts';
 import {
-  type DecisionContinuation,
-  type DecisionRecord,
-  type DecisionRequest,
-  type DecisionResolution,
-  type DecisionStatus,
-  decisionContinuationKey,
-  parseDecisionRecord,
-  parseDecisionRequest,
-} from '../types/decision.ts';
-import { sanitizeAttempt } from './attempts.ts';
-import { sanitizeRiskRecord } from './risk-records.ts';
+  CLONE_FAILURE_CLASSES,
+  REVIEW_ESCALATION_TEXT_LIMIT,
+  REVIEW_FINDING_KEY_LIMIT,
+  REVIEW_FINDING_LIMIT,
+  REVIEW_HISTORY_LIMIT,
+} from '../types.ts';
+import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
+import { decodeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ATTEMPTS_MAX = 10_000;
@@ -124,8 +126,8 @@ export class JobStore {
     load(store, raw, drop) {
       if (!isObject(raw) || Array.isArray(raw)) return;
       for (const [key, value] of Object.entries(raw)) {
-        const record = parseDecisionRecord(value);
-        if (record?.id === key) store.decisions.set(key, record);
+        const decoded = decodeDecisionRecord(value);
+        if (decoded.ok && decoded.value.id === key) store.decisions.set(key, decoded.value);
         else drop('decisions', key);
       }
     },
@@ -204,7 +206,8 @@ export class JobStore {
     let sanitized: RiskRecord | null = null;
     try {
       if (record && !Array.isArray(record) && typeof record.repository === 'string') {
-        sanitized = sanitizeRiskRecord({ ...record, repository: record.repository.toLowerCase() });
+        const decoded = decodeRiskRecord({ ...record, repository: record.repository.toLowerCase() });
+        if (decoded.ok) sanitized = decoded.value;
       }
     } catch {
       // Ignore malformed inputs even when reading or copying them throws.
@@ -257,31 +260,25 @@ export class JobStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
-    const content = migrate(JSON.parse(text), this.file);
-    if (!Array.isArray(content?.jobs)) throw Error('Invalid job store');
+    const ledger = decodeLedger(migrate(JSON.parse(text), this.file));
+    if (!ledger.ok) throw Error('Invalid job store');
+    const content = ledger.value;
     const drop = (collection: string, key: string) =>
       this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
-    content.jobs.forEach((job: Json, index: number) => {
-      if (!job || typeof job.id !== 'string' || !job.id) return drop('jobs', String(index));
+    content.jobs.forEach((value, index) => {
+      const row = decodePersistedJob(value);
+      if (!row.ok) return drop('jobs', String(index));
+      const job = row.value;
       const authorization = job.releaseAuthorization;
       if (authorization !== undefined) {
-        if (
-          isObject(authorization) &&
-          !Array.isArray(authorization) &&
-          [authorization.repository, authorization.label, authorization.login, authorization.deliveryId].every(
-            (value) => typeof value === 'string' && value.trim().length > 0,
-          ) &&
-          Number.isSafeInteger(authorization.issue) &&
-          authorization.issue > 0
-        ) {
-          const { repository, issue, label, login, deliveryId } = authorization;
-          job.releaseAuthorization = { repository, issue, label, login, deliveryId };
-        } else {
+        const decoded = decodeReleaseAuthorization(authorization);
+        if (decoded.ok) job.releaseAuthorization = decoded.value;
+        else {
           drop('release_authorization', String(index));
           delete job.releaseAuthorization;
         }
       }
-      this.jobs.set(job.id, job as Job);
+      this.jobs.set(job.id, job as unknown as Job);
     });
     for (const collection of [...COLLECTIONS, JobStore.DECISIONS])
       collection.load(this, content?.[collection.file], drop);
@@ -420,11 +417,12 @@ export class JobStore {
     this.jobs.delete(id);
   }
   recordAttempt(attempt: AttemptRecord): void {
-    const record = sanitizeAttempt(attempt);
-    if (record === null) {
+    const decoded = decodeAttempt(attempt);
+    if (!decoded.ok) {
       this.logger.error('ledger: refused an invalid attempt');
       return;
     }
+    const record = decoded.value;
     if (this.attempts.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId))
       return;
     this.attempts.push(record);
@@ -435,7 +433,7 @@ export class JobStore {
     );
     if (index < 0) return;
     const record = this.attempts[index];
-    const candidate = sanitizeAttempt({
+    const candidate = decodeAttempt({
       ...record,
       ...(record.finishedAt === null
         ? {
@@ -452,7 +450,7 @@ export class JobStore {
       actualProvider: record.actualProvider ?? patch.actualProvider ?? null,
       reviewVerdict: record.reviewVerdict ?? patch.reviewVerdict ?? null,
     });
-    if (candidate !== null) this.attempts[index] = candidate;
+    if (candidate.ok) this.attempts[index] = candidate.value;
   }
   listAttempts(now = Date.now()): AttemptRecord[] {
     return retainedAttempts(this.attempts, now).map((record) => ({
@@ -473,8 +471,9 @@ export class JobStore {
 
   createDecision(request: DecisionRequest, now = Date.now()): Promise<DecisionResult> {
     return this.transact(async () => {
-      const parsed = parseDecisionRequest(request);
-      if (!parsed) return { ok: false, reason: 'invalid' };
+      const decoded = decodeDecisionRequest(request);
+      if (!decoded.ok) return { ok: false, reason: 'invalid' };
+      const parsed = decoded.value;
       const current = this.getDecision(parsed.id);
       if (current) return { ok: false, reason: 'exists', current };
       return this.commitDecision(
@@ -503,14 +502,14 @@ export class JobStore {
       const status = update.status === undefined ? current.status : update.status;
       if (current.status !== 'pending' && current.status !== 'deferred' && status !== current.status)
         return { ok: false, reason: 'invalid' };
-      const record = parseDecisionRecord({
+      const record = decodeDecisionRecord({
         ...current,
         version: current.version + 1,
         status,
         resolution: update.resolution === undefined ? current.resolution : update.resolution,
         continuation: { ...current.continuation, ...update.continuation, key: decisionContinuationKey(id) },
       });
-      return record ? this.commitDecision(record, now) : { ok: false, reason: 'invalid' };
+      return record.ok ? this.commitDecision(record.value, now) : { ok: false, reason: 'invalid' };
     });
   }
 
@@ -620,6 +619,32 @@ type Keep<T> = { age: (value: T) => number } | 'held' | 'kept';
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
+// Validate only the envelope and the legacy row identity. Compatibility intentionally does not require
+// every field of a Job to be present in older ledgers; collections still make their own drop decisions.
+const decodeLedger: Decoder<{ jobs: unknown[] } & Record<string, unknown>> = (value) => {
+  if (!isObject(value)) return decodeIssue('invalid_type');
+  if (!Array.isArray(value.jobs)) return decodeIssue('invalid_type', ['jobs']);
+  return { ok: true, value };
+};
+
+type PersistedJobRow = Record<string, unknown> & { id: string };
+const decodePersistedJob: Decoder<PersistedJobRow> = (value) => {
+  if (!isObject(value)) return decodeIssue('invalid_type');
+  if (typeof value.id !== 'string' || !value.id) return decodeIssue('invalid_format', ['id']);
+  return { ok: true, value };
+};
+
+// This validates persisted evidence shape only; it cannot establish release authorization.
+const decodeReleaseAuthorization: Decoder<ReleaseAuthorization> = (value) => {
+  if (!isObject(value) || Array.isArray(value)) return decodeIssue('invalid_type');
+  for (const key of ['repository', 'label', 'login', 'deliveryId'] as const) {
+    if (typeof value[key] !== 'string' || !value[key].trim()) return decodeIssue('invalid_format', [key]);
+  }
+  if (!Number.isSafeInteger(value.issue) || value.issue <= 0) return decodeIssue('invalid_format', ['issue']);
+  const { repository, issue, label, login, deliveryId } = value;
+  return { ok: true, value: { repository, issue, label, login, deliveryId } };
+};
+
 // A collection kept as a map in the store and as an object in the file.
 function mapOf<T>(
   file: string,
@@ -677,32 +702,34 @@ const string = (value: unknown): value is string => typeof value === 'string';
 const CLONE_BREAKER_STATES: CloneBreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
-function isE2eRunning(value: unknown): value is E2eRunningRecord {
-  return (
-    isObject(value) &&
-    string(value.version) &&
-    string(value.repository) &&
-    ['start', 'manual'].includes(value.trigger as string) &&
-    notNegative(value.started) &&
-    Number.isSafeInteger(value.firstTicket) &&
-    (value.firstTicket as number) >= 1 &&
-    string(value.defaultBranch) &&
-    string(value.startTree) &&
-    nullable(value.scenario, string)
-  );
-}
-function isE2eInterrupted(value: unknown): value is E2eInterruptedRecord {
-  return isE2eRunning(value) && notNegative((value as E2eInterruptedRecord).interrupted);
-}
+const decodeE2eRunning: Decoder<E2eRunningRecord> = (value) => {
+  if (!isObject(value)) return decodeIssue('invalid_type');
+  if (!string(value.version)) return decodeIssue('invalid_type', ['version']);
+  if (!string(value.repository)) return decodeIssue('invalid_type', ['repository']);
+  if (!['start', 'manual'].includes(value.trigger as string)) return decodeIssue('unexpected_value', ['trigger']);
+  if (!notNegative(value.started)) return decodeIssue('invalid_format', ['started']);
+  if (!Number.isSafeInteger(value.firstTicket) || (value.firstTicket as number) < 1)
+    return decodeIssue('invalid_format', ['firstTicket']);
+  if (!string(value.defaultBranch)) return decodeIssue('invalid_type', ['defaultBranch']);
+  if (!string(value.startTree)) return decodeIssue('invalid_type', ['startTree']);
+  if (!nullable(value.scenario, string)) return decodeIssue('invalid_type', ['scenario']);
+  return { ok: true, value: value as E2eRunningRecord };
+};
+const decodeE2eInterrupted: Decoder<E2eInterruptedRecord> = (value) => {
+  const running = decodeE2eRunning(value);
+  if (!running.ok) return running;
+  const interrupted = running.value as E2eInterruptedRecord;
+  if (!notNegative(interrupted.interrupted)) return decodeIssue('invalid_format', ['interrupted']);
+  return { ok: true, value: interrupted };
+};
 // A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
-function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
-  if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state) || !notNegative(value.incident)) return false;
-  if (
-    !nullable(value.opened_at, notNegative) ||
-    !nullable(value.retry_at, notNegative) ||
-    typeof value.notified !== 'boolean'
-  )
-    return false;
+const decodeCloneBreaker: Decoder<CloneBreakerRecord> = (value) => {
+  if (!isObject(value)) return decodeIssue('invalid_type');
+  if (!CLONE_BREAKER_STATES.includes(value.state)) return decodeIssue('unexpected_value', ['state']);
+  if (!notNegative(value.incident)) return decodeIssue('invalid_format', ['incident']);
+  if (!nullable(value.opened_at, notNegative)) return decodeIssue('invalid_format', ['opened_at']);
+  if (!nullable(value.retry_at, notNegative)) return decodeIssue('invalid_format', ['retry_at']);
+  if (typeof value.notified !== 'boolean') return decodeIssue('invalid_type', ['notified']);
   if (
     !nullable(
       value.trial,
@@ -714,20 +741,36 @@ function isCloneBreaker(value: unknown): value is CloneBreakerRecord {
         notNegative(trial.deadline),
     )
   )
-    return false;
-  return (
-    Array.isArray(value.failures) &&
-    value.failures.every(
-      (failure: Json) =>
+    return decodeIssue('invalid_format', ['trial']);
+  if (!Array.isArray(value.failures)) return decodeIssue('invalid_type', ['failures']);
+  const invalid = value.failures.findIndex(
+    (failure: Json) =>
+      !(
         isObject(failure) &&
         CLONE_FAILURE_CLASSES.includes(failure.class) &&
         string(failure.repository) &&
         notNegative(failure.at) &&
-        string(failure.conversation),
-    )
+        string(failure.conversation)
+      ),
   );
-}
+  if (invalid !== -1) return decodeIssue('invalid_format', ['failures', invalid]);
+  return { ok: true, value: value as CloneBreakerRecord };
+};
 
+const decodeControlRecord: Decoder<ControlRecord> = (value) => {
+  if (!isObject(value)) return decodeIssue('invalid_type');
+  if (!string(value.scope)) return decodeIssue('invalid_type', ['scope']);
+  if (!['drain', 'pause', 'resume'].includes(value.action)) return decodeIssue('unexpected_value', ['action']);
+  if (
+    !string(value.since) ||
+    !Number.isFinite(Date.parse(value.since)) ||
+    new Date(Date.parse(value.since)).toISOString() !== value.since
+  )
+    return decodeIssue('invalid_format', ['since']);
+  if (!string(value.actor)) return decodeIssue('invalid_type', ['actor']);
+  if (!string(value.reason)) return decodeIssue('invalid_type', ['reason']);
+  return { ok: true, value: value as ControlRecord };
+};
 // `control` is additive ledger metadata; keep the version and migrations unchanged.
 const META: Collection = {
   file: 'meta',
@@ -738,16 +781,19 @@ const META: Collection = {
       const e2e: E2eLedger = {};
       if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
       if (raw.e2e.running !== undefined) {
-        if (!isE2eRunning(raw.e2e.running)) throw Error('Invalid job store: meta.e2e.running is malformed');
-        e2e.running = raw.e2e.running;
+        const running = decodeE2eRunning(raw.e2e.running);
+        if (!running.ok) throw Error('Invalid job store: meta.e2e.running is malformed');
+        e2e.running = running.value;
       }
       if (raw.e2e.interrupted !== undefined) {
-        if (!isE2eInterrupted(raw.e2e.interrupted)) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
-        e2e.interrupted = raw.e2e.interrupted;
+        const interrupted = decodeE2eInterrupted(raw.e2e.interrupted);
+        if (!interrupted.ok) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
+        e2e.interrupted = interrupted.value;
       }
       if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.meta.e2e = e2e;
     }
-    if (isCloneBreaker(raw.clone_breaker)) store.meta.clone_breaker = raw.clone_breaker;
+    const breaker = decodeCloneBreaker(raw.clone_breaker);
+    if (breaker.ok) store.meta.clone_breaker = breaker.value;
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
       for (const [key, value] of Object.entries(raw.control)) {
@@ -757,21 +803,9 @@ const META: Collection = {
             /^[^/]+\/[^/]+$/.test(key.slice(11)) &&
             key.slice(11) === key.slice(11).toLowerCase()) ||
           (key.startsWith('route:') && key.length > 6);
-        const validSince =
-          isObject(value) &&
-          string(value.since) &&
-          Number.isFinite(Date.parse(value.since)) &&
-          new Date(Date.parse(value.since)).toISOString() === value.since;
-        if (
-          validKey &&
-          isObject(value) &&
-          value.scope === key &&
-          ['drain', 'pause', 'resume'].includes(value.action) &&
-          validSince &&
-          string(value.actor) &&
-          string(value.reason)
-        )
-          control[key] = value as unknown as ControlRecord;
+        if (!validKey) continue;
+        const decoded = decodeControlRecord(value);
+        if (decoded.ok && decoded.value.scope === key) control[key] = decoded.value;
       }
       if (Object.keys(control).length) store.meta.control = control;
     }
@@ -801,8 +835,9 @@ const ATTEMPTS: Collection = {
     if (!Array.isArray(raw)) return;
     const kept: AttemptRecord[] = [];
     raw.forEach((entry, index) => {
-      const record = sanitizeAttempt(entry);
-      if (!record) return drop('attempts', String(index));
+      const decoded = decodeAttempt(entry);
+      if (!decoded.ok) return drop('attempts', String(index));
+      const record = decoded.value;
       if (kept.some((other) => other.jobKey === record.jobKey && other.conversationId === record.conversationId))
         return;
       kept.push(record);
@@ -825,36 +860,33 @@ function scopeRequestPath(path: unknown): path is string {
   );
 }
 
-function scopeRequestRecord(key: string, value: unknown): ScopeRequestRecord | null {
-  if (
-    !string(key) ||
-    key !== key.toLowerCase() ||
-    /\s/.test(key) ||
-    !/^[^\/#\\!:]+\/[^\/#\\!:]+#[1-9]\d*$/.test(key) ||
-    !isObject(value) ||
-    Array.isArray(value)
-  )
-    return null;
+function decodeScopeRequestRecord(key: string, value: unknown): DecodeResult<ScopeRequestRecord> {
+  if (!string(key) || key !== key.toLowerCase() || /\s/.test(key) || !/^[^\/#\\!:]+\/[^\/#\\!:]+#[1-9]\d*$/.test(key))
+    return decodeIssue('invalid_format');
+  if (!isObject(value) || Array.isArray(value)) return decodeIssue('invalid_type');
   const { jobId, paths, phase, plannerJobId, restartJobId } = value;
   const nonblank = (id: unknown): id is string => string(id) && Boolean(id.trim());
-  if (
-    !nonblank(jobId) ||
-    !['pending', 'planning', 'extended', 'blocked'].includes(phase) ||
-    (Object.hasOwn(value, 'plannerJobId') && !nonblank(plannerJobId)) ||
-    (Object.hasOwn(value, 'restartJobId') && !nonblank(restartJobId)) ||
-    !Array.isArray(paths) ||
-    paths.length < 1 ||
-    paths.length > 20 ||
-    new Set(paths).size !== paths.length ||
-    !Array.from(paths).every(scopeRequestPath)
-  )
-    return null;
+  if (!nonblank(jobId)) return decodeIssue('invalid_format', ['jobId']);
+  if (!['pending', 'planning', 'extended', 'blocked'].includes(phase))
+    return decodeIssue('unexpected_value', ['phase']);
+  if (Object.hasOwn(value, 'plannerJobId') && !nonblank(plannerJobId))
+    return decodeIssue('invalid_format', ['plannerJobId']);
+  if (Object.hasOwn(value, 'restartJobId') && !nonblank(restartJobId))
+    return decodeIssue('invalid_format', ['restartJobId']);
+  if (!Array.isArray(paths)) return decodeIssue('invalid_type', ['paths']);
+  if (paths.length < 1 || paths.length > 20 || new Set(paths).size !== paths.length)
+    return decodeIssue('invalid_format', ['paths']);
+  const invalidPath = Array.from(paths).findIndex((path) => !scopeRequestPath(path));
+  if (invalidPath !== -1) return decodeIssue('invalid_format', ['paths', invalidPath]);
   return {
-    jobId,
-    paths: [...paths],
-    phase,
-    ...(nonblank(plannerJobId) ? { plannerJobId } : {}),
-    ...(nonblank(restartJobId) ? { restartJobId } : {}),
+    ok: true,
+    value: {
+      jobId,
+      paths: [...paths],
+      phase,
+      ...(nonblank(plannerJobId) ? { plannerJobId } : {}),
+      ...(nonblank(restartJobId) ? { restartJobId } : {}),
+    },
   };
 }
 
@@ -864,24 +896,26 @@ const SCOPE_REQUESTS: Collection = {
   load(store, raw, drop) {
     if (!isObject(raw) || Array.isArray(raw)) return;
     for (const [key, value] of Object.entries(raw)) {
-      const record = scopeRequestRecord(key, value);
-      if (record) store.scopeRequests.set(key, record);
+      const decoded = decodeScopeRequestRecord(key, value);
+      if (decoded.ok) store.scopeRequests.set(key, decoded.value);
       else drop('scope_requests', key);
     }
   },
   prune() {},
   save(store) {
     const entries = [...store.scopeRequests].flatMap(([key, value]) => {
-      const record = scopeRequestRecord(key, value);
-      return record ? [[key, record] as const] : [];
+      const decoded = decodeScopeRequestRecord(key, value);
+      return decoded.ok ? [[key, decoded.value] as const] : [];
     });
     return entries.length ? Object.fromEntries(entries) : undefined;
   },
 };
 
 function riskRecordAtKey(store: JobStore, key: string, value: unknown): RiskRecord | null {
-  const record = sanitizeRiskRecord(value);
-  return record && key === store.reviewKey(record.repository, record.pullRequest) ? record : null;
+  const decoded = decodeRiskRecord(value);
+  if (!decoded.ok) return null;
+  const record = decoded.value;
+  return key === store.reviewKey(record.repository, record.pullRequest) ? record : null;
 }
 
 function cappedRiskRecords(records: [string, RiskRecord][]): Map<string, RiskRecord> {

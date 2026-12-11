@@ -1,3 +1,4 @@
+import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
 import type { RiskRecord } from './jobs.ts';
 
 const REPOSITORY = /^[a-z0-9._-]+\/[a-z0-9._-]+$/;
@@ -12,32 +13,25 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/**
- * Parses a bounded string list: at most 50 strings, each 1 to 100 chars of the
- * allowlisted shape. Duplicates are dropped keeping the first occurrence; one
- * invalid element makes the whole list (and record) invalid.
- */
-function parseEntries(value: unknown): string[] | null {
-  if (!Array.isArray(value) || value.length > MAX_ENTRIES) return null;
+// Duplicate entries are dropped in first-seen order; an invalid item rejects the entire list.
+function decodeEntries(value: unknown, path: readonly string[]): DecodeResult<string[]> {
+  if (!Array.isArray(value)) return decodeIssue('invalid_type', path);
+  if (value.length > MAX_ENTRIES) return decodeIssue('invalid_format', path);
   const seen = new Set<string>();
-  const result: string[] = [];
+  let index = 0;
   for (const entry of value) {
-    if (typeof entry !== 'string' || entry.length < 1 || entry.length > 100 || !ENTRY.test(entry)) return null;
-    if (seen.has(entry)) continue;
+    if (typeof entry !== 'string' || entry.length < 1 || entry.length > 100 || !ENTRY.test(entry))
+      return decodeIssue('invalid_format', [...path, index]);
     seen.add(entry);
-    result.push(entry);
+    index++;
   }
-  return result;
+  return { ok: true, value: [...seen] };
 }
 
-/**
- * Builds a RiskRecord from allowlisted keys only; unknown keys (including
- * inside `gates`) are dropped. Returns null for any invalid input and never throws:
- * a record is explanatory only and must not be trusted to authorize anything.
- */
-export function sanitizeRiskRecord(value: unknown): RiskRecord | null {
+// Risk records contain explanatory data, not evidence that authorizes anything.
+export const decodeRiskRecord: Decoder<RiskRecord> = (value) => {
   try {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return decodeIssue('invalid_type');
     const input = value as Record<string, unknown>;
 
     const repository = input.repository;
@@ -47,61 +41,76 @@ export function sanitizeRiskRecord(value: unknown): RiskRecord | null {
       repository.length > 200 ||
       !REPOSITORY.test(repository)
     )
-      return null;
+      return decodeIssue('invalid_format', ['repository']);
 
     const pullRequest = input.pullRequest;
-    if (typeof pullRequest !== 'number' || !Number.isSafeInteger(pullRequest) || pullRequest <= 0) return null;
+    if (typeof pullRequest !== 'number' || !Number.isSafeInteger(pullRequest) || pullRequest <= 0)
+      return decodeIssue('invalid_format', ['pullRequest']);
 
     const assessedAt = input.assessedAt;
-    if (typeof assessedAt !== 'number' || !Number.isSafeInteger(assessedAt) || assessedAt < 0) return null;
+    if (typeof assessedAt !== 'number' || !Number.isSafeInteger(assessedAt) || assessedAt < 0)
+      return decodeIssue('invalid_format', ['assessedAt']);
 
     const head = input.head;
-    if (typeof head !== 'string' || !SHA.test(head)) return null;
+    if (typeof head !== 'string' || !SHA.test(head)) return decodeIssue('invalid_format', ['head']);
 
     const mergeBase = input.mergeBase;
-    if (mergeBase !== null && (typeof mergeBase !== 'string' || !SHA.test(mergeBase))) return null;
+    if (mergeBase !== null && (typeof mergeBase !== 'string' || !SHA.test(mergeBase)))
+      return decodeIssue('invalid_format', ['mergeBase']);
 
     const policyRevision = input.policyRevision;
-    if (typeof policyRevision !== 'string' || !POLICY_REVISION.test(policyRevision)) return null;
+    if (typeof policyRevision !== 'string' || !POLICY_REVISION.test(policyRevision))
+      return decodeIssue('invalid_format', ['policyRevision']);
 
     const mode = input.mode;
-    if (mode !== 'advisory' && mode !== 'enforced') return null;
+    if (mode !== 'advisory' && mode !== 'enforced') return decodeIssue('unexpected_value', ['mode']);
 
     const severity = input.severity;
-    if (severity !== 'low' && severity !== 'elevated' && severity !== 'high' && severity !== 'unknown') return null;
+    if (severity !== 'low' && severity !== 'elevated' && severity !== 'high' && severity !== 'unknown')
+      return decodeIssue('unexpected_value', ['severity']);
 
     const gates = input.gates;
-    if (!isPlainObject(gates)) return null;
-    const requiredChecks = parseEntries(gates.requiredChecks);
-    if (requiredChecks === null) return null;
-    const migrationProofChecks = parseEntries(gates.migrationProofChecks);
-    if (migrationProofChecks === null) return null;
-    if (typeof gates.securityReview !== 'boolean' || typeof gates.human !== 'boolean') return null;
+    if (!isPlainObject(gates)) return decodeIssue('invalid_type', ['gates']);
+    const requiredChecks = decodeEntries(gates.requiredChecks, ['gates', 'requiredChecks']);
+    if (!requiredChecks.ok) return requiredChecks;
+    const migrationProofChecks = decodeEntries(gates.migrationProofChecks, ['gates', 'migrationProofChecks']);
+    if (!migrationProofChecks.ok) return migrationProofChecks;
+    if (typeof gates.securityReview !== 'boolean') return decodeIssue('invalid_type', ['gates', 'securityReview']);
+    if (typeof gates.human !== 'boolean') return decodeIssue('invalid_type', ['gates', 'human']);
 
-    const matchedRuleIds = parseEntries(input.matchedRuleIds);
-    if (matchedRuleIds === null) return null;
-    const missingEvidence = parseEntries(input.missingEvidence);
-    if (missingEvidence === null) return null;
+    const matchedRuleIds = decodeEntries(input.matchedRuleIds, ['matchedRuleIds']);
+    if (!matchedRuleIds.ok) return matchedRuleIds;
+    const missingEvidence = decodeEntries(input.missingEvidence, ['missingEvidence']);
+    if (!missingEvidence.ok) return missingEvidence;
 
     return {
-      repository,
-      pullRequest,
-      head,
-      mergeBase: mergeBase as string | null,
-      assessedAt,
-      policyRevision,
-      mode,
-      severity,
-      matchedRuleIds,
-      gates: {
-        requiredChecks,
-        migrationProofChecks,
-        securityReview: gates.securityReview,
-        human: gates.human,
+      ok: true,
+      value: {
+        repository,
+        pullRequest,
+        head,
+        mergeBase,
+        assessedAt,
+        policyRevision,
+        mode,
+        severity,
+        matchedRuleIds: matchedRuleIds.value,
+        gates: {
+          requiredChecks: requiredChecks.value,
+          migrationProofChecks: migrationProofChecks.value,
+          securityReview: gates.securityReview,
+          human: gates.human,
+        },
+        missingEvidence: missingEvidence.value,
       },
-      missingEvidence,
     };
   } catch {
-    return null;
+    return decodeIssue('invalid_type');
   }
+};
+
+// Keep the original API for callers that only need success or rejection.
+export function sanitizeRiskRecord(value: unknown): RiskRecord | null {
+  const decoded = decodeRiskRecord(value);
+  return decoded.ok ? decoded.value : null;
 }
