@@ -73,6 +73,26 @@ const main = async () => (await repo('/branches/main')).commit.id;
 async function mark(sha, state) {
   await repo('/statuses/' + sha, 'POST', { state, context: 'fixture-ci', description: 'Deterministic fixture' });
 }
+function sendDelivery(event, raw, deliveryId = randomUUID()) {
+  return request(app + '/webhooks/forgejo', 'POST', raw, {
+    'x-forgejo-event': event,
+    'x-forgejo-signature': createHmac('sha256', secret).update(JSON.stringify(raw)).digest('hex'),
+    'x-gitea-delivery': deliveryId,
+  });
+}
+const replayDeliveryId = 'fixture-original-worker-label';
+function repeatWorkerLabel(number) {
+  return sendDelivery(
+    'issue_label',
+    {
+      action: 'label_updated',
+      repository: { full_name: 'fixture/e2e', default_branch: 'main' },
+      issue: { number, labels: [{ name: 'ai:ready' }] },
+      sender: { login: 'fixture' },
+    },
+    replayDeliveryId,
+  );
+}
 async function ci(runEvent, state, sha, payload) {
   const raw = {
     run: {
@@ -86,11 +106,7 @@ async function ci(runEvent, state, sha, payload) {
       trigger_user: { login: 'fixture' },
     },
   };
-  return request(app + '/webhooks/forgejo', 'POST', raw, {
-    'x-forgejo-event': 'action_run_' + state,
-    'x-forgejo-signature': createHmac('sha256', secret).update(JSON.stringify(raw)).digest('hex'),
-    'x-gitea-delivery': randomUUID(),
-  });
+  return sendDelivery('action_run_' + state, raw);
 }
 async function makePull(branch, title, body, file, value = null) {
   await repo('/branches', 'POST', { new_branch_name: branch, old_branch_name: 'main' });
@@ -256,6 +272,8 @@ if (mode === 'serve') {
       assert.equal(state.attempts[0]?.conversationId, first.id);
       assert.equal(state.attempts[0]?.finishedAt, null);
     });
+    // Give the already-running issue a known delivery ID, then replay that delivery after the process restarts.
+    assert.deepEqual(await repeatWorkerLabel(first.issue), { status: 'duplicate_job', delivery_id: replayDeliveryId });
     console.log('PASS Forgejo label webhook started and persisted exactly one conversation');
   } else {
     const first = await started(1);
@@ -266,6 +284,9 @@ if (mode === 'serve') {
       assert.ok(current.reads > current.readsAtRestart);
       assert.equal((await readLedger()).attempts[0]?.conversationId, first.id);
     });
+    assert.deepEqual(await repeatWorkerLabel(first.issue), { status: 'duplicate', delivery_id: replayDeliveryId });
+    assert.equal((await started(1)).id, first.id);
+    console.log('PASS webhook redelivery after restart was deduplicated without a second conversation');
     const merged = await reviewAndMerge(first, 2);
     assert.deepEqual(
       (await listPulls()).map(({ number }) => number),
