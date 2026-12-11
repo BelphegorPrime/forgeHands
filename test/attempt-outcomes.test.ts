@@ -282,3 +282,69 @@ test('(q) null-issue attempt with linked pullRequest joins issue and sets review
   assert.equal(outcomes[0].reviewVerdict, 'blocked');
   assert.ok(outcomes[0].attemptIds.includes(repo + '#5:ai:ready|c9'));
 });
+
+test('identical PR numbers in different repositories keep separate outcomes after a restart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const otherRepo = 'owner/other';
+  store.merges.push(merge(), merge({ repository: otherRepo }));
+  const homeKey = repo + '#pr50:review';
+  const otherKey = otherRepo + '#pr50:review';
+  store.recordAttempt(
+    attempt({ issue: null, pullRequest: 50, reviewVerdict: 'approved', jobKey: homeKey, conversationId: 'home' }),
+  );
+  store.recordAttempt(
+    attempt({
+      repository: otherRepo,
+      issue: null,
+      pullRequest: 50,
+      reviewVerdict: 'blocked',
+      jobKey: otherKey,
+      conversationId: 'other',
+    }),
+  );
+  store.reverts.push({ repository: otherRepo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW });
+
+  await store.persist(NOW);
+  const loaded = new JobStore(join(dir, 'jobs.json'), { error() {} });
+  await loaded.load();
+  const outcomes = attemptOutcomes(loaded, NOW);
+  assert.deepEqual(outcomes, attemptOutcomes(store, NOW));
+  assert.deepEqual(
+    outcomes.map(({ key, attemptIds, reviewVerdict, reverted, verifiedCompletions }) => ({
+      key,
+      attemptIds,
+      reviewVerdict,
+      reverted,
+      verifiedCompletions,
+    })),
+    [
+      {
+        key: repo + '#5',
+        attemptIds: [homeKey + '|home'],
+        reviewVerdict: 'approved',
+        reverted: null,
+        verifiedCompletions: 1,
+      },
+      {
+        key: otherRepo + '#5',
+        attemptIds: [otherKey + '|other'],
+        reviewVerdict: 'blocked',
+        reverted: true,
+        verifiedCompletions: 0,
+      },
+    ],
+  );
+});
+
+test('same-timestamp merges use the higher PR number regardless of replay order', () => {
+  const lower = merge({ number: 50, reverted_by: 52 });
+  const higher = merge({ number: 51 });
+  store.merges.push(lower, higher);
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.deepEqual(outcomes[0].pullRequests, [50, 51]);
+  assert.equal(outcomes[0].reverted, null);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+  store.merges.reverse();
+  assert.deepEqual(attemptOutcomes(store, NOW), outcomes);
+});
