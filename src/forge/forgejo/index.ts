@@ -1,17 +1,6 @@
 import type { RiskDiff } from '../../agent/risk-rules.ts';
-import { readForgejoRiskDiff } from './risk-diff.ts';
-import { metrics } from '../../metrics.ts';
-import {
-  decodeBase64,
-  decodeKnowledgeText,
-  isKnowledgeRequest,
-  knowledgeResponseCap,
-  readCappedBody,
-} from '../knowledge.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
-import { normalizeEvent } from '../../webhook/events.ts';
-import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
   BranchRef,
@@ -35,6 +24,36 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
+import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { type Decoder, decodeIssue } from '../../utils/decoder.ts';
+import { normalizeEvent } from '../../webhook/events.ts';
+import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
+import {
+  decodeBase64,
+  decodeKnowledgeText,
+  isKnowledgeRequest,
+  knowledgeResponseCap,
+  readCappedBody,
+} from '../knowledge.ts';
+import { readForgejoRiskDiff } from './risk-diff.ts';
+
+const decodeCountHeader: Decoder<number> = (header) => {
+  if (typeof header !== 'string') return decodeIssue('invalid_type');
+  if (!/^[0-9]+$/.test(header)) return decodeIssue('invalid_format');
+  const value = Number(header);
+  return Number.isSafeInteger(value) ? { ok: true, value } : decodeIssue('invalid_format');
+};
+
+type KnowledgeEntry = { path: unknown; content: string; size: unknown };
+
+const decodeKnowledgeEntry: Decoder<KnowledgeEntry> = (entry) => {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return decodeIssue('invalid_type');
+  const { path, type, encoding, content, size } = entry as Record<string, unknown>;
+  if (type !== 'file') return decodeIssue('unexpected_value', ['type']);
+  if (encoding !== 'base64') return decodeIssue('unexpected_value', ['encoding']);
+  if (typeof content !== 'string') return decodeIssue('invalid_type', ['content']);
+  return { ok: true, value: { path, content, size } };
+};
 
 function dependencyRepositoryOf(raw: Json): string | undefined {
   if (raw === null || typeof raw !== 'object') return '';
@@ -259,10 +278,8 @@ export class ForgejoForge implements Forge {
       undefined,
       5 * 1024 * 1024,
       (header) => {
-        if (header !== null && /^[0-9]+$/.test(header)) {
-          const value = Number(header);
-          if (Number.isSafeInteger(value)) count = value;
-        }
+        const decoded = decodeCountHeader(header);
+        if (decoded.ok) count = decoded.value;
       },
     );
     // Forgejo's JSON total_count counts this page; only the header counts all contexts.
@@ -492,18 +509,11 @@ export class ForgejoForge implements Forge {
         undefined,
         knowledgeResponseCap(maxBytes),
       );
-      if (
-        !entry ||
-        typeof entry !== 'object' ||
-        Array.isArray(entry) ||
-        entry.path !== path ||
-        entry.type !== 'file' ||
-        entry.encoding !== 'base64' ||
-        typeof entry.content !== 'string' ||
-        (typeof entry.size === 'number' && entry.size > maxBytes)
-      )
-        return null;
-      const bytes = decodeBase64(entry.content);
+      const decoded = decodeKnowledgeEntry(entry);
+      if (!decoded.ok) return null;
+      const { path: responsePath, size, content } = decoded.value;
+      if (responsePath !== path || (typeof size === 'number' && size > maxBytes)) return null;
+      const bytes = decodeBase64(content);
       return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
     } catch {
       return null;
