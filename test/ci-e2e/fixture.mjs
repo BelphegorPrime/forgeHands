@@ -234,13 +234,17 @@ if (mode === 'serve') {
     });
   }
   const finish = (step) => control('finish/' + step.id, 'POST', {});
-  async function queueDelivery(title, file, value) {
+  async function queueDelivery(title, file, value, dependencies = []) {
     const ticket = await repo('/issues', 'POST', { title, body: 'Disposable test change.' });
+    for (const index of dependencies) {
+      await repo('/issues/' + ticket.number + '/dependencies', 'POST', { index, owner: 'fixture', repo: 'e2e' });
+    }
     await control('plan', 'POST', [{ profile: worker, kind: 'worker', issue: ticket.number, file, value }]);
     const labels = await repo('/labels');
     await repo('/issues/' + ticket.number + '/labels', 'POST', {
       labels: [labels.find((label) => label.name === 'ai:ready').id],
     });
+    return ticket.number;
   }
   async function reviewAndMerge(workerStep, count) {
     const delivered = await finish(workerStep);
@@ -264,8 +268,42 @@ if (mode === 'serve') {
     });
   }
   if (mode === 'start') {
-    await queueDelivery('Normal delivery', deliveryFile, 'delivered');
+    const blockers = [];
+    for (const title of ['First prerequisite', 'Last prerequisite']) {
+      const blocker = await repo('/issues', 'POST', { title, body: 'Disposable prerequisite.' });
+      blockers.push(blocker.number);
+    }
+    const delivery = await queueDelivery('Normal delivery', deliveryFile, 'delivered', blockers);
+    async function assertWaiting() {
+      const { jobs, attempts } = await readLedger();
+      const job = jobs.find((entry) => entry.event.issue.number === delivery);
+      assert.equal(job?.status, 'waiting');
+      assert.deepEqual(
+        [...job.waiting_for].sort((a, b) => a - b),
+        blockers,
+      );
+      assert.deepEqual(attempts, []);
+      assert.deepEqual(await control('state'), { calls: [], failures: [], pending: 1 });
+    }
+    await eventually('delivery did not wait for both prerequisites', assertWaiting);
+    const closed = await repo('/issues/' + blockers[0], 'PATCH', { state: 'closed' });
+    // Replay the first close with an explicit receipt so a slow webhook cannot make the negative check pass.
+    assert.equal(
+      (
+        await sendDelivery('issues', {
+          action: 'closed',
+          repository: await repo(''),
+          issue: closed,
+          sender: { login: 'fixture' },
+        })
+      ).status,
+      'nothing_ready',
+    );
+    await assertWaiting();
+    await repo('/issues/' + blockers[1], 'PATCH', { state: 'closed' });
     const first = await started(1);
+    assert.equal(first.issue, delivery);
+    console.log('PASS delivery waited for both Forgejo prerequisites, then started exactly once');
     await eventually('first conversation was not persisted', async () => {
       const state = await readLedger();
       assert.equal(state.jobs[0]?.status, 'running');
