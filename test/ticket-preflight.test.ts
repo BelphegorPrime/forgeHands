@@ -807,6 +807,10 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   assert.deepEqual(rulesOf(sameLineDuplicate), [6]);
   const fencedRelative = await ticketViolations(withInterfaces(['```ts', './example.ts', '```'], ['- `src/a.ts`']));
   assert.deepEqual(rulesOf(fencedRelative), [6]);
+  assert.deepEqual(await ticketViolations(withInterfaces(['```ts', './example', '```'], ['- `src/a.ts`'])), []);
+  const suffixedImport = ["- import x from './foo.test';"];
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(suffixedImport, ['- `src/a.ts`']))), [6]);
+  assert.deepEqual(await ticketViolations(withInterfaces(suffixedImport, ['- `foo.test`'])), []);
   const falsePositives = withInterfaces(
     ['- import pkg from \"@scope/pkg.js\";', '- <src/example.ts>', '- Move from \"./example\" to production.'],
     ['- `src/a.ts`'],
