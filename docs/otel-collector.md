@@ -2,7 +2,7 @@
 
 ## Scope
 
-This collects **metrics only, not traces or logs**. The OpenTelemetry Collector scrapes the existing Prometheus `GET /metrics` endpoint in ForgeHands Direct Mode and forwards the samples as OTLP metrics. Webhook Mode does not serve this endpoint. This setup does not require ForgeHands to export OTLP itself or change its runtime configuration beyond keeping the metrics endpoint authenticated.
+This collects **metrics only, not traces or logs**. The OpenTelemetry Collector scrapes the existing Prometheus `GET /metrics` endpoint in ForgeHands Direct Mode and forwards the samples as OTLP metrics. Webhook Mode does not serve this endpoint. ForgeHands has no OpenTelemetry runtime support, and nothing in ForgeHands changes for this setup.
 
 ## Network reachability
 
