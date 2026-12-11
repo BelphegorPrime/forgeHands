@@ -39,6 +39,7 @@ services:
       RERUN_TIMEOUT_MINUTES: "0"
       TICKET_PREFLIGHT: "0"
       RUN_HISTORY: "1"
+      RUN_HISTORY_PARENT_CONTEXT: "1"
       DATA_FILE: /app/data/deliveries.json
       JOBS_FILE: /app/data/jobs.json
       NODE_V8_COVERAGE: "${FIXTURE_V8_COVERAGE:-}"
