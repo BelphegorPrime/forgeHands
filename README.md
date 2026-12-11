@@ -8,7 +8,7 @@ ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **Open
 
 The backend runs TypeScript directly on Node.js 26 using type stripping, without runtime npm dependencies. The optional web dashboard is built as static assets with Vite.
 
-> Status: in daily use, latest tagged prerelease: [`v1.0.0-rc.6`](https://github.com/BelphegorPrime/ForgeHands/tree/v1.0.0-rc.6). This README follows `master`, which can include changes not yet in the tagged release. Upgrading from an older release? Read [docs/UPGRADING.md](docs/UPGRADING.md) first; [CHANGELOG.md](CHANGELOG.md) lists every release. Do not expose ForgeHands to the public Internet without TLS, network controls and monitoring.
+> Status: in daily use. See the [tagged versions](https://github.com/BelphegorPrime/forgeHands/tags) and [published image tags](https://github.com/BelphegorPrime/forgeHands/pkgs/container/forgehands/versions?filters%5Bversion_type%5D=tagged) before choosing a version. This README follows `master`, which can include changes not yet in the tagged release. Upgrading from an older release? Read [docs/UPGRADING.md](docs/UPGRADING.md) first; [CHANGELOG.md](CHANGELOG.md) lists every release. Do not expose ForgeHands to the public Internet without TLS, network controls and monitoring.
 
 In this document "pull request" also means a GitLab **merge request**, and "Forgejo" in a name the agent sees (its secrets `FORGEJO_URL` and `FORGEJO_TOKEN`) or in the route field `forgejo_token_secret` is kept for compatibility and stands for the configured forge.
 
