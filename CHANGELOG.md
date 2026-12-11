@@ -9,6 +9,19 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Ledger v4.** Adds bounded risk explanations without backfill. Releases that read only through v3 refuse a v4 file; back up the ledger before upgrading.
 - **Optional epic replan labels.** `EPIC_GAP_LABELS` lets operators limit automatic replans to epics with any matching label. An empty list leaves behavior unchanged. An otherwise eligible epic without a matching label goes to the human with its review gaps, without spending a replan.
 
+- **Optional run history.** `RUN_HISTORY=1` saves compact, redacted summaries alongside the ledger. Capture is off by default. When enabled, summaries are retained for 90 days by default; `RUN_HISTORY_DAYS=0` keeps them indefinitely.
+- **Scope hand-backs on Forgejo.** A verified request for missing files is recorded without consuming a follow-up round; an unchanged PR discussion is not a push. ForgeHands does not yet extend the scope or restart the worker automatically.
+
+### Fixed
+
+- **Fallback after a silent model.** When a configured fallback is available, ForgeHands first confirms that the silent conversation has paused. A still-running conversation is not retried on another provider.
+- **Planner dependency inheritance.** New sub-issues inherit only verified open dependencies in their own repository. An issue number from another repository is never treated as a local blocker.
+
+### Release verification
+
+- The image pipeline builds once, tests the exact image on AMD64 and ARM64 in [isolated end-to-end scenarios](docs/e2e.md#deterministic-github-ci-check), then publishes the same image if both pass. Startup no longer runs the old live E2E suite; remove `E2E_ON_START` from deployments.
+- Before upgrading or tagging a candidate, review the [ledger backup and rollback notes](docs/UPGRADING.md#upgrading-to-ledger-version-4).
+
 ## 1.0.0-rc.7 (2026-12-07)
 
 ### Added
