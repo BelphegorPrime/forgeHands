@@ -265,6 +265,14 @@ function remindDays(value: string | undefined): number {
   return days;
 }
 
+function parseEpicCloseHoldRepos(value: string | undefined, allowed: Set<string>): Set<string> {
+  const repos = new Set((value || '').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  for (const repo of repos) {
+    if (!allowed.has(repo)) throw new Error('EPIC_CLOSE_HOLD_REPOS entry ' + repo + ' is not in ALLOWED_REPOS');
+  }
+  return repos;
+}
+
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
   const repos = new Set(
     (value || '')
@@ -904,6 +912,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       env.BOT_FIX_ROUNDS === undefined || env.BOT_FIX_ROUNDS === '' || env.BOT_FIX_ROUNDS === '0'
         ? 0
         : (positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number),
+    epicCloseHoldRepos: parseEpicCloseHoldRepos(env.EPIC_CLOSE_HOLD_REPOS, allowedRepos),
     epicLabels: new Set(
       (env.EPIC_LABEL || 'ai:plan,ai:close')
         .split(',')

@@ -421,3 +421,66 @@ test('the webhook turns a push to the default branch into a scheduled look at th
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('the signed default-branch push holds managed, remembered and unclassified issues, then closes the ordinary child', {
+  timeout: 5000,
+}, async () => {
+  let ordinaryClosed;
+  const observed = new Promise((resolve) => {
+    ordinaryClosed = resolve;
+  });
+  const { config, dispatcher, forgejo, jobs } = await buildBranches(
+    [],
+    {
+      ['GET ' + API + '/pulls']: (url) =>
+        url.searchParams.get('state') === 'closed'
+          ? [53, 54, 55, 56, 57].map((n) => ({
+              number: n + 100,
+              merged: true,
+              head: { ref: 'ai/issue-' + n },
+              base: { ref: 'main' },
+            }))
+          : [],
+      ['GET ' + API + '/issues/53']: { number: 53, state: 'open', labels: [{ name: 'ai:plan' }] },
+      ['GET ' + API + '/issues/54']: { number: 54, state: 'open', labels: [] },
+      ['GET ' + API + '/issues/55']: { __status: 503 },
+      ['GET ' + API + '/issues/56']: { number: 56, state: 'open' },
+      ['GET ' + API + '/issues/57']: { number: 57, state: 'open', labels: [] },
+      ['PATCH ' + API + '/issues/57']: {},
+      ['POST ' + API + '/issues/57/comments']: () => {
+        ordinaryClosed();
+        return {};
+      },
+    },
+    { EPIC_CLOSE_HOLD_REPOS: repo },
+  );
+  jobs.add({ key: repo + '#54:ai:plan', label: 'ai:plan', event: event('ai:plan', 54), status: 'done' });
+  const store = new DeliveryStore(config.dataFile);
+  await store.load();
+  const server = createApp(config, store, undefined, quiet, dispatcher);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const raw = Buffer.from(JSON.stringify(pushPayload()));
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'push',
+        'x-forgejo-delivery': 'push-close-hold',
+        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
+      },
+      body: raw,
+    });
+    assert.equal(response.status, 202);
+    await Promise.race([
+      observed,
+      new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('ordinary issue was not closed')), 1000);
+        timer.unref();
+      }),
+    ]);
+    assert.deepEqual(forgejo.wrote(), ['PATCH /issues/57', 'POST /issues/57/comments']);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

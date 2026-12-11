@@ -422,3 +422,45 @@ test('taking HOLD_LABEL off an approved pull request is an approval event, so th
   });
   assert.equal(removed.type, 'pull_request.approved');
 });
+
+test('the signed approval still merges but holds managed Epic or unknown issue closure', async () => {
+  for (const [extra, issueData, closes] of [
+    [{ EPIC_CLOSE_HOLD_REPOS: repo }, { number: 26, state: 'open', labels: [{ name: 'ai:plan' }] }, false],
+    [{ EPIC_CLOSE_HOLD_REPOS: repo }, { __status: 503 }, false],
+    [{ EPIC_CLOSE_HOLD_REPOS: repo }, { number: 26, state: 'open', labels: [null] }, false],
+    [{ EPIC_CLOSE_HOLD_REPOS: repo }, { number: 26, state: 'open', labels: [] }, true],
+    [{}, { __status: 503 }, true],
+  ]) {
+    const forgejo = fakeForgejo(goodRoutes({ ['GET ' + API + '/issues/26']: issueData }));
+    const config = loadConfig(env(withMerge(extra)));
+    const store = new DeliveryStore(join(ctx.dir, 'deliveries-' + ctx.appCount++ + '.json'));
+    await store.load();
+    const jobs = new JobStore(join(ctx.dir, 'jobs-' + ctx.appCount++ + '.json'));
+    await jobs.load();
+    const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+    const server = createApp(config, store, undefined, quiet, dispatcher);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const raw = Buffer.from(JSON.stringify(prPayload(['ai:approved'])));
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forgejo-event': 'pull_request',
+          'x-forgejo-delivery': 'merge-close-hold',
+          'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
+        },
+        body: raw,
+      });
+      assert.equal((await response.json()).status, 'merged');
+      assert.ok(forgejo.wrote().includes('POST /pulls/34/merge'));
+      assert.equal(forgejo.wrote().includes('PATCH /issues/26'), closes);
+      assert.equal(
+        forgejo.calls.some(({ method, path }) => method === 'GET' && path === API + '/issues/26'),
+        Boolean(extra.EPIC_CLOSE_HOLD_REPOS),
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
