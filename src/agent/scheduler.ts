@@ -297,18 +297,22 @@ export class Scheduler {
   holdOf(
     job: Job,
     now: number,
-  ): { reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly'; tier?: string } | null {
+  ): {
+    reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly';
+    tier?: string;
+    scope?: 'global' | 'tier';
+  } | null {
     if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
     if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency' };
+    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
     const tierLimit = effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier;
     if (running.filter((other) => this.host.tierOf(other) === tier).length >= tierLimit)
-      return { reason: 'concurrency' };
+      return { reason: 'concurrency', tier, scope: 'tier' };
     const startedLastHour = this.host.jobs
       .list()
       .filter((other) => other.started && other.started > now - 3600000).length;
