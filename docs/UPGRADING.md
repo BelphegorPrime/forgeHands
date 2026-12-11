@@ -30,6 +30,12 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to ledger version 4
+
+- Before starting the new version, stop ForgeHands and back up the configured ledger (`JOBS_FILE`, normally `jobs.json`).
+- Version 2, versionless, and version 3 ledgers load without inventing risk records. Existing valid attempts remain. The next save writes version 4, with `risk_records` omitted until a valid explanation is recorded.
+- For rollback to a version that reads only through v3, stop ForgeHands and restore the pre-upgrade backup before starting the older version. The older version refuses a v4 file. Do not edit the file's version to bypass the check. Changes made after the backup will not appear in the restored ledger.
+
 ## Upgrading to 1.0.0-rc.7: attempt records and ledger version 3
 
 - **The ledger is version 3.** The ledger (`jobs.json`) gains an `attempts` collection. Version 2 and versionless files migrate on the first start without backfill: no historical attempts are invented. The next save writes version 3.
