@@ -392,6 +392,12 @@ Route kinds, set by `"on"` (a route without it fires for a label on an issue):
 
 A label route may use `"on": "release"` (for example `ai:release`; label name itself is unrestricted). Exactly `HUMAN_LOGIN` and logins in `RELEASE_ALLOWED_SENDERS` are authorized. `ALLOWED_SENDERS` remains an independent extra restriction. Startup rejects release routes without direct mode (`OPENHANDS_API_URL`), an authorized sender, configured `RELEASE_REPOS`, or a usable `FORGE_URL` + `FORGE_TOKEN` pair. Release starts are temporarily held: a release label is admitted to the ledger for authorized senders, but no conversation starts until the scheduler follow-up.
 
+#### Offline release-candidate rehearsal
+
+`node tools/rc-dry-run.ts < snapshot.json` prints a proposed RC or a blocking reason. This standalone tool is not used by the webhook or scheduler. It reads no credentials, starts no worker, writes no files and does not create tags or publish anything.
+
+Supply three JSON objects: `policy` (operator-selected `repository`, `defaultBranch`, `revision`, `tagPattern`, `prereleaseIdentifier`, and `requiredChecks` as publisher/name pairs); `candidate` (repository, policyRevision, sourceSha, previousTag or null); and `observed` (repository, defaultBranch, headSha, checksComplete, checks with publisher/name/headSha/conclusion, artifact with headSha/digest, tagsComplete, tags, recordedPlanKeys, activeReleaseRepos). Use separate trusted snapshots for the candidate and the observed state; the tool validates consistency, not authenticity. Empty lists for history are valid only when there truly is no previous plan or active release. A successful result ties the next RC tag to one exact commit and tested manifest. Repeated inputs return the same plan key; this is not a reservation or a replacement for the scheduler's release hold.
+
 A complete entry, with the optional parts:
 
 ```json
