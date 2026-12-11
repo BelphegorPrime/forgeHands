@@ -185,7 +185,7 @@ export class TicketCleanup {
       const checked = this.closedChecked.get(ticket);
       if (checked !== undefined && now - checked < 86400000) return false;
       const countedKinds = list
-        .filter((job) => job.started || job.status !== 'failed')
+        .filter((job) => !job.round_reset && (job.started || job.status !== 'failed'))
         .map((job) => this.host.config.routes.get(job.label)?.kind);
       const rounds = countedKinds.filter((kind) => kind === 'pull_request' || kind === 'ci_failure').length;
       const conflictRounds = countedKinds.filter((kind) => kind === 'conflict').length;
