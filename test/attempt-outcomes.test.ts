@@ -348,3 +348,38 @@ test('same-timestamp merges use the higher PR number regardless of replay order'
   store.merges.reverse();
   assert.deepEqual(attemptOutcomes(store, NOW), outcomes);
 });
+
+test('main-red attempts join by repository and original PR without creating a synthetic issue', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const started = (repository, pull) =>
+    attempt({
+      repository,
+      jobKey: repository + '!pr' + pull + ':main:red:abcdef01',
+      issue: pull,
+      pullRequest: null,
+      route: 'main:red',
+      workflowKind: 'main_red',
+      conversationId: 'revert-run',
+    });
+  const retained = [started(repo, 50), started('owner/other', 50), started(repo, 80)];
+  for (const row of retained) store.recordAttempt(row);
+  store.merges.push(merge());
+  const before = attemptOutcomes(store, NOW);
+  assert.deepEqual(
+    before.map(({ key, attemptIds, verifiedCompletions }) => [key, attemptIds, verifiedCompletions]),
+    [[repo + '#5', [repo + '!pr50:main:red:abcdef01|revert-run'], 1]],
+  );
+  assert.equal(store.listAttempts(NOW).length, 3);
+
+  // The disabled-retries metadata remains evidence about the exact PR but its
+  // issue: 0 sentinel must not add another issue to the cohort.
+  const revert = { repository: repo, number: 50, issue: 0, sha: 'abc', state: 'merged', revert: 51, at: NOW };
+  store.reverts.push(revert, { ...revert });
+  const confirmed = attemptOutcomes(store, NOW);
+  assert.deepEqual(confirmed, [{ ...before[0], reverted: true, verifiedCompletions: 0 }]);
+  await store.persist(NOW);
+  const loaded = new JobStore(store.file);
+  await loaded.load();
+  assert.deepEqual(attemptOutcomes(loaded, NOW), confirmed);
+  assert.equal(loaded.listAttempts(NOW).length, 3);
+});
