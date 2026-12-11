@@ -1119,3 +1119,35 @@ test('an epic handed to the human loses its gap record when the human closes it'
     'no review or sweep looks at a handed epic again, so the close drops it',
   );
 });
+
+test('workerLabel selects one configured epic worker label and rejects ambiguity', async () => {
+  const t = await build({ LABEL_ROUTES: JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80 },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+    'ai:fast': { profile: WORKER, tier: 'free' },
+    'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' },
+  }) });
+  world.labels = [{ name: 'ai:fast' }];
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), 'ai:fast');
+  world.labels = [{ name: 'ai:ready' }, { name: 'ai:fast' }];
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), null);
+});
+
+test('workerLabel uses ready default, then only unique non-planner fallback route', async () => {
+  const routesFor = (...names) => Object.fromEntries([['ai:plan', { profile: PLANNER, tier: 'strong', max_iterations: 80 }], ...names.map((name) => [name, { profile: WORKER, tier: 'free' }])]);
+  let t = await build({ LABEL_ROUTES: JSON.stringify(routesFor('ai:ready', 'ai:fast', 'ai:slow')) });
+  world.labels = [];
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), 'ai:ready');
+  t = await build({ LABEL_ROUTES: JSON.stringify(routesFor('ai:fast')) });
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), 'ai:fast');
+  t = await build({ LABEL_ROUTES: JSON.stringify(routesFor('ai:fast', 'ai:slow')) });
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), null);
+  t = await build({ LABEL_ROUTES: JSON.stringify(routesFor()) });
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), null);
+});
+
+test('workerLabel ignores unconfigured epic labels', async () => {
+  const t = await build();
+  world.labels = [{ name: 'not-configured' }];
+  assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), 'ai:ready');
+});

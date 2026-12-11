@@ -572,6 +572,22 @@ export class EpicGaps {
     return split && planner(split) ? split : null;
   }
 
+  async workerLabel(repository: string, epic: number): Promise<string | null> {
+    const names = ((await this.forge.labelsOf(repository, epic, 'issue')) || []).map((label) => label.name);
+    const workerRoute = (name: string) =>
+      this.config.routes.get(name)?.kind === 'issue' &&
+      !this.hooks.isPlanner(name) &&
+      !this.config.epicLabels.has(name);
+    const assigned = [...new Set(names.filter(workerRoute))];
+    if (assigned.length === 1) return assigned[0];
+    if (assigned.length > 1) return null;
+
+    if (this.config.routes.get('ai:ready')?.kind === 'issue') return 'ai:ready';
+
+    const configured = [...this.config.routes.keys()].filter(workerRoute);
+    return configured.length === 1 ? configured[0] : null;
+  }
+
   // The epic goes back to the planner: one comment with the quoted gaps, then the planner label off and on again, which is what starts the
   // planner run (the same routing as the ticket pre-flight, src/agent/preflight.ts). Throws when a write fails.
   async replan(
