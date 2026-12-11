@@ -1036,6 +1036,8 @@ scrape_configs:
       - targets: ["forgehands:8080"]
 ```
 
+To collect these metrics with an OpenTelemetry Collector (metrics only, not traces or logs), see [docs/otel-collector.md](docs/otel-collector.md).
+
 ## End-to-end suite
 
 **Interrupted-run recovery contract.** The dispatcher exposes `quiesceE2eJobs` for startup recovery before intake or branch changes. Given the owned ticket and pull-request numbers, it drains only their unstarted jobs and confirms retained conversations are inactive or absent before persisting a terminal ledger state. A reported `idle` state counts as inactive for startup recovery only. A pause response alone does not count as confirmation. Ambiguous ownership, missing or unconfirmed status, dry-run, and read, pause or persistence failures do not authorize startup to continue. The operation is safe to retry after a failed ledger write. Startup wiring is tracked separately in #212; ordinary in-process scenario cleanup is unchanged.
