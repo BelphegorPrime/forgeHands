@@ -1,7 +1,8 @@
 // Normalize Forgejo compare-file lists into strict `RiskChange[]` values.
 // Text from the forge is untrusted: every path and status is validated before
 // it reaches risk rules, and nothing but `path`/`previousPath`/`kind` survives.
-import type { RiskChange, RiskChangeKind } from '../../agent/risk-rules.ts';
+import type { RiskChange, RiskChangeKind, RiskDiff } from '../../agent/risk-rules.ts';
+import type { Transport } from '../../types/forge.ts';
 
 const COMPARE_STATUSES: Record<string, RiskChangeKind> = {
   added: 'added',
@@ -97,4 +98,72 @@ export function normalizeCompareFiles(files: unknown): RiskChange[] | null {
 
 export function normalizeListedFiles(files: unknown): RiskChange[] | null {
   return normalize(files, LISTED_STATUSES);
+}
+
+const PAGE_SIZE = 50;
+const PAGE_CAP = 20;
+const UNVERIFIED = 'unverified Forgejo diff';
+
+function isSha(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 40 && /^[a-f0-9]+$/i.test(value);
+}
+
+function pullSnapshot(value: unknown, head: string): { mergeBase: string; count: number } | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { head: ref, merge_base, changed_files } = value as Record<string, unknown>;
+  if (typeof ref !== 'object' || ref === null || Array.isArray(ref)) return null;
+  const sha = (ref as Record<string, unknown>).sha;
+  if (!isSha(sha) || sha !== head || !isSha(merge_base)) return null;
+  if (
+    typeof changed_files !== 'number' ||
+    !Number.isInteger(changed_files) ||
+    changed_files < 0 ||
+    changed_files > PAGE_SIZE * PAGE_CAP
+  )
+    return null;
+  return { mergeBase: merge_base, count: changed_files };
+}
+
+// Only the pinned compare can supply risk evidence. The mutable PR file list
+// independently checks completeness; a changed snapshot or ambiguous page fails closed.
+export async function readForgejoRiskDiff(
+  call: Transport,
+  repository: string,
+  number: number,
+  head: string,
+): Promise<RiskDiff> {
+  const unknown: RiskDiff = { status: 'unknown', reason: UNVERIFIED };
+  if (!isSha(head) || !Number.isSafeInteger(number) || number <= 0) return unknown;
+  const pull = '/pulls/' + number;
+  try {
+    const start = pullSnapshot(await call(repository, 'GET', pull), head);
+    if (!start) return unknown;
+    const { mergeBase, count } = start;
+    const compare = await call(repository, 'GET', '/compare/' + mergeBase + '...' + head + '?files=true');
+    const comparedFiles: unknown = compare?.files;
+    if (!Array.isArray(comparedFiles) || comparedFiles.length !== count) return unknown;
+    const changes = normalizeCompareFiles(comparedFiles);
+    if (changes === null) return unknown;
+
+    const files: unknown[] = [];
+    for (let page = 1; page <= PAGE_CAP && files.length < count; page++) {
+      const entries: unknown = await call(repository, 'GET', pull + '/files?limit=' + PAGE_SIZE + '&page=' + page);
+      if (
+        !Array.isArray(entries) ||
+        entries.length === 0 ||
+        entries.length > PAGE_SIZE ||
+        files.length + entries.length > count
+      )
+        return unknown;
+      files.push(...entries);
+    }
+    const listed = normalizeListedFiles(files);
+    if (listed === null || !sameChanges(changes, listed)) return unknown;
+    const end = pullSnapshot(await call(repository, 'GET', pull), head);
+    if (!end || end.mergeBase !== mergeBase || end.count !== count) return unknown;
+    return { status: 'complete', head, mergeBase, changes };
+  } catch {
+    // Transport errors may contain private repository details. Keep diagnostics generic.
+    return unknown;
+  }
 }
