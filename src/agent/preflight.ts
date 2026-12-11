@@ -26,7 +26,10 @@ import { pullBranch } from './bot.ts';
 // pre-flight never closes a pull request.
 
 export interface Violation {
-  rule: 1 | 2 | 3 | 4;
+  rule: 1 | 2 | 3 | 4 | 5 | 6;
+  scope?: true;
+  line?: number;
+  source?: string;
   /** The line of the rejection comment. */
   text: string;
   /** The fact the worker's prompt carries when the finding does not reject the ticket. */
@@ -312,7 +315,8 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
   const lines = String(body || '').split(/\r?\n/);
   const headings = headingsOf(lines);
   const steps = section(lines, headings, /^steps?$/);
-  const files = filesOf(section(lines, headings, /^(files|exact files|file list)$/).lines);
+  const filesHeading = /^(files|exact files|file list)$/;
+  const files = filesOf(section(lines, headings, filesHeading).lines);
   const acceptance = section(lines, headings, /^acceptance\b/);
   const violations: Violation[] = [];
 
@@ -394,6 +398,26 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
           note: '`' + path + '` is listed in Files but does not exist on the default branch and is not marked new',
         });
       }
+    }
+  }
+  if (!files.size) {
+    const heading = headings.find(({ title }) => filesHeading.test(title));
+    const note = 'the ticket does not list any files; add the paths to a Files section';
+    if (!heading) {
+      violations.push({ rule: 5, scope: true, blockable: true, text: 'Files heading missing', note });
+    } else {
+      const line = heading.index + 1;
+      const source = lines[heading.index];
+      const title = HEADING.exec(source)![2].replace(/:$/, '').trim();
+      violations.push({
+        rule: 5,
+        scope: true,
+        blockable: true,
+        line,
+        source,
+        text: `line ${line}: ${title} lists no file`,
+        note,
+      });
     }
   }
   return violations;
