@@ -9,7 +9,7 @@ import { checkFacts } from './checks.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { Notify } from '../notify/index.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
-import type { Forge } from '../types/forge.ts';
+import type { Forge, Transport } from '../types/forge.ts';
 import type { JobStore } from '../store/jobs.ts';
 import { isDry } from '../dry.ts';
 
@@ -85,11 +85,11 @@ export class Merger {
     this.later = later;
     this.dry = dry;
     this.transport = createTransport(config, send, dry);
-    this.forge = createForge(config, (repository, method, path, body) => this.call(repository, method, path, body));
+    this.forge = createForge(config, (...args) => this.call(...args));
   }
 
-  call(repository: string, method: string, path: string, body?: unknown): Promise<Json> {
-    return this.transport(repository, method, path, body);
+  call(...args: Parameters<Transport>): Promise<Json> {
+    return this.transport(...args);
   }
 
   // Is the commit green? 'green': every check reports and succeeds. 'no_ci': nothing reports and the repository has no workflow file at that
