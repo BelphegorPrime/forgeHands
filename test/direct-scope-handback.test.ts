@@ -185,3 +185,109 @@ for (const [label, makeEvent, extra, status] of [
     assert.equal(job.scope_launch, undefined);
   });
 }
+
+const BASE = 'c'.repeat(40);
+const PUSHED = 'd'.repeat(40);
+const sameRepoPull = (number = 34, head = BASE, repo = 'owner/hello') => ({
+  number,
+  state: 'open',
+  merged: false,
+  updated_at: '2026-01-01T00:00:00Z',
+  head: { ref: 'ai/issue-1', sha: head, repo: { full_name: repo } },
+});
+
+function evidenceSetup() {
+  const subject = setup({ identity: () => 'worker' });
+  const state = {
+    tip: BASE,
+    pulls: [sameRepoPull()],
+    issue: { number: 1, state: 'open' },
+    pages: [],
+    seenStarts: [],
+  };
+  const forge = subject.dispatcher.forge;
+  forge.branchTip = async () => {
+    state.seenStarts.push(starts().length);
+    if (state.tip instanceof Error) throw state.tip;
+    return state.tip;
+  };
+  forge.listPulls = async (_, { state: status, page }) => {
+    assert.equal(status, 'all');
+    state.pages.push(page);
+    return page === undefined || page === 1 ? state.pulls : [];
+  };
+  forge.getIssue = async () => state.issue;
+  forge.getPull = async (_, number) => state.pulls.find((pull) => pull.number === number);
+  const discussion = (job) => subject.dispatcher.deliveryCheck.scopeDiscussion(job);
+  return { ...subject, state, discussion };
+}
+
+test('captures issue branch and PR heads before starting OpenHands; discussion timestamps do not count as a push', async () => {
+  const { dispatcher, add, state, discussion } = evidenceSetup();
+  const job = add();
+  await dispatcher.startJob(job, ctx.clock);
+  assert.deepEqual(state.seenStarts, [0]);
+  assert.deepEqual(state.pages, [1, 2]);
+  assert.deepEqual(job.scope_launch, {
+    login: 'worker',
+    issue_baseline: { branchTip: BASE, pull: { number: 34, head: BASE } },
+  });
+  state.pulls[0].updated_at = '2026-12-01T00:00:00Z';
+  assert.equal((await discussion(job))?.pull?.number, 34);
+  state.pulls[0].head.sha = PUSHED;
+  assert.equal(await discussion(job), null);
+  assert.equal(job.status, 'running');
+});
+
+test('excludes a proven fork and rejects new PR or branch-only delivery', async () => {
+  const { dispatcher, add, state, discussion } = evidenceSetup();
+  state.pulls = [sameRepoPull(12, BASE, 'someone/fork')];
+  state.tip = new Error('GET /branches/ai%2Fissue-1 -> HTTP 404');
+  const job = add();
+  await dispatcher.startJob(job, ctx.clock);
+  assert.deepEqual(job.scope_launch.issue_baseline, { branchTip: null, pull: null });
+  assert.deepEqual(await discussion(job), { issue: state.issue, pull: null });
+  state.pulls.push(sameRepoPull());
+  assert.equal(await discussion(job), null);
+  state.pulls.pop();
+  state.tip = PUSHED;
+  assert.equal(await discussion(job), null);
+});
+
+test('incomplete reads and ambiguous PRs do not keep an older launch baseline', async () => {
+  const { dispatcher, add, state, discussion } = evidenceSetup();
+  const job = add();
+  await dispatcher.startJob(job, ctx.clock);
+  assert.ok(job.scope_launch.issue_baseline);
+  state.pulls.push(sameRepoPull(35));
+  job.status = 'queued';
+  await dispatcher.startJob(job, ++ctx.clock);
+  assert.deepEqual(job.scope_launch, { login: 'worker' });
+  assert.equal(await discussion(job), null);
+
+  state.pulls.pop();
+  state.tip = new Error('network read failed');
+  job.status = 'queued';
+  await dispatcher.startJob(job, ++ctx.clock);
+  assert.equal(await discussion(job), null);
+  assert.equal(job.status, 'running');
+});
+
+test('a follow-up uses its launch head and only the linked open PR from the same repo', async () => {
+  const { dispatcher, add, state, discussion } = evidenceSetup();
+  const job = add(prEvent());
+  state.issue.number = job.event.issue.number;
+  state.pulls[0].head.ref = 'ai/issue-' + job.event.issue.number;
+  await dispatcher.startJob(job, ctx.clock);
+  assert.equal(job.round_start_head, BASE);
+  assert.deepEqual(state.seenStarts, []);
+  assert.equal((await discussion(job))?.pull?.number, 34);
+  state.pulls[0].head.repo.full_name = 'someone/fork';
+  assert.equal(await discussion(job), null);
+  state.pulls[0].head.repo.full_name = 'owner/hello';
+  state.pulls[0].head.sha = PUSHED;
+  assert.equal(await discussion(job), null);
+  state.pulls[0].head.sha = BASE;
+  state.issue.state = 'closed';
+  assert.equal(await discussion(job), null);
+});

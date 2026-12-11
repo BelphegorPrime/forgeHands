@@ -43,6 +43,14 @@ const verifiedSameRepository = (pr: PullRequest, repository: string): boolean =>
   return typeof head === 'string' && head.toLowerCase() === repository.toLowerCase();
 };
 
+type ScopeBaseline = NonNullable<NonNullable<Job['scope_launch']>['issue_baseline']>;
+const scopeSha = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+const scopeNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const scopeRepo = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(value);
+
 type CommentReads = {
   login: () => Promise<string | null>;
   parents: () => Promise<Issue[]>;
@@ -71,6 +79,116 @@ export class DeliveryCheck {
     if (!job.round_start_head) return 'unknown';
     const head = await this.readRoundHead(job);
     return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
+  }
+
+  // Keep the result attempt-local until the start has succeeded and its worker identity has been confirmed.
+  async captureScopeEvidence(job: Job): Promise<(started: Job) => void> {
+    const baseline = job.event.pull_request ? undefined : await this.issueScopeBaseline(job);
+    return (started) => {
+      if (!started.scope_launch) return;
+      if (baseline) started.scope_launch.issue_baseline = baseline;
+      else delete started.scope_launch.issue_baseline;
+    };
+  }
+
+  private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
+    const { forge, config } = this.host;
+    const repository = job.event.repository.full_name;
+    if (!config.forgejo || config.forge === 'gitlab' || !scopeRepo(repository) || !scopeNumber(job.event.issue.number))
+      return;
+    const branch = 'ai/issue-' + job.event.issue.number;
+    try {
+      let branchTip: string | null;
+      try {
+        branchTip = await forge.branchTip(repository, branch);
+        // In the Forgejo adapter a successful but malformed branch response also produces null.
+        if (!scopeSha(branchTip)) return;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          error.message !== 'GET /branches/' + encodeURIComponent(branch) + ' -> HTTP 404'
+        )
+          return;
+        branchTip = null;
+      }
+      const seen = new Set<number>();
+      let pull: ScopeBaseline['pull'] = null;
+      // Stop only on an empty page: a forge may cap page sizes below our requested limit.
+      for (let page = 1; page <= 20; page++) {
+        const entries = await forge.listPulls(repository, { state: 'all', limit: 50, page });
+        if (!Array.isArray(entries) || entries.length > 50) return;
+        if (!entries.length) return { branchTip, pull };
+        for (const entry of entries) {
+          if (!scopeNumber(entry?.number) || seen.has(entry.number)) return;
+          seen.add(entry.number);
+          const headRepo = entry?.head?.repo?.full_name;
+          if (scopeRepo(headRepo) && !verifiedSameRepository(entry, repository)) continue;
+          const ref = pullBranch(entry);
+          if (!ref) return;
+          if (ref !== branch) continue;
+          if (!scopeRepo(headRepo) || !scopeSha(entry.head?.sha) || pull) return;
+          pull = { number: entry.number, head: entry.head.sha };
+        }
+      }
+    } catch {
+      // If the forge cannot prove absence, there is no verified basis for a handback.
+    }
+  }
+
+  async scopeDiscussion(job: Job): Promise<{ issue: Issue; pull: PullRequest | null } | null> {
+    const launch = job.scope_launch;
+    const { forge, config } = this.host;
+    const { repository, issue: ref, pull_request: eventPull } = job.event;
+    if (
+      !launch ||
+      !config.forgejo ||
+      config.forge === 'gitlab' ||
+      !scopeRepo(repository.full_name) ||
+      !scopeNumber(ref.number) ||
+      !job.conversation_id ||
+      !job.started
+    )
+      return null;
+    const key = repository.full_name;
+    const branch = 'ai/issue-' + ref.number;
+    try {
+      const issue = await forge.getIssue(key, ref.number);
+      if (issue?.number !== ref.number || issue.state !== 'open' || issue.pull_request) return null;
+      if (eventPull) {
+        if (!scopeNumber(eventPull.number) || !scopeSha(job.round_start_head)) return null;
+        const pull = await forge.getPull(key, eventPull.number);
+        return pull?.number === eventPull.number &&
+          pull.state === 'open' &&
+          pull.merged === false &&
+          verifiedSameRepository(pull, key) &&
+          pullBranch(pull) === branch &&
+          pull.head?.sha === job.round_start_head
+          ? { issue, pull }
+          : null;
+      }
+      const baseline = launch.issue_baseline;
+      if (!baseline) return null;
+      const current = await this.issueScopeBaseline(job);
+      if (
+        !current ||
+        baseline.branchTip !== current.branchTip ||
+        baseline.pull?.number !== current.pull?.number ||
+        baseline.pull?.head !== current.pull?.head
+      )
+        return null;
+      if (!current.pull) return { issue, pull: null };
+      const pull = await forge.getPull(key, current.pull.number);
+      return pull?.number === current.pull.number &&
+        verifiedSameRepository(pull, key) &&
+        pullBranch(pull) === branch &&
+        pull.head?.sha === current.pull.head &&
+        pull.state === 'open' &&
+        pull.merged === false
+        ? { issue, pull }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {

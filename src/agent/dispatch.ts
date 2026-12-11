@@ -39,7 +39,7 @@ import { isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import { applyControl } from './control.ts';
+import { applyControl, controlBlocks } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
@@ -2495,7 +2495,30 @@ export class Dispatcher {
     return this.scheduler.earliestStart(...args);
   }
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
-    const start = () => this.scheduler.startJob(job, now);
+    const start = async () => {
+      const route = this.config.routes.get(job.label);
+      const secrets = this.config.agentSecrets;
+      const hasWorkerToken = Boolean(
+        secrets.FORGEJO_TOKEN || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+      );
+      const capture =
+        job.status === 'queued' &&
+        !controlBlocks(this.jobs, job) &&
+        job.event.type !== 'epic.done' &&
+        !this.config.epicLabels.has(job.label) &&
+        !job.event.bot &&
+        !job.event.same_head_review &&
+        !job.event.pull_request &&
+        route?.kind === 'issue' &&
+        hasWorkerToken &&
+        !this.isPlannerLabel(job.label) &&
+        !isDry(this.config, job.event.repository.full_name);
+      const attach = capture ? await this.deliveryCheck.captureScopeEvidence(job) : undefined;
+      const previous = job.scope_launch;
+      const started = await this.scheduler.startJob(job, now);
+      if (started && job.scope_launch !== previous) attach?.(job);
+      return started;
+    };
     // Tick is already exclusive; outside callers still enter the same lock.
     return lock === DISPATCH_LOCK_HELD ? start() : this.exclusive(start);
   }
