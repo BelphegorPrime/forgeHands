@@ -352,8 +352,13 @@ export class ForgejoForge implements Forge {
       return dependencyRepository === undefined ? { ...raw } : { ...raw, dependencyRepository };
     });
   }
-  blocks(repository: string, number: number): Promise<Issue[]> {
-    return this.call(repository, 'GET', '/issues/' + number + '/blocks');
+  async blocks(repository: string, number: number): Promise<Issue[]> {
+    const list = await this.call(repository, 'GET', '/issues/' + number + '/blocks');
+    if (!Array.isArray(list)) return list;
+    return list.map((raw: Json) => {
+      const dependencyRepository = dependencyRepositoryOf(raw);
+      return dependencyRepository === undefined ? raw : { ...raw, dependencyRepository };
+    });
   }
   async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
     const cut = repository.indexOf('/');
