@@ -383,3 +383,203 @@ test('main-red attempts join by repository and original PR without creating a sy
   assert.deepEqual(attemptOutcomes(loaded, NOW), confirmed);
   assert.equal(loaded.listAttempts(NOW).length, 3);
 });
+
+test('(r) several attempts and review rounds for one issue make one outcome with the latest verdict and every attempt id', () => {
+  store.recordAttempt(
+    attempt({ conversationId: 'c1', pullRequest: 50, round: 0, startedAt: NOW - 3 * DAY, reviewVerdict: 'changes_requested' }),
+  );
+  store.recordAttempt(
+    attempt({ conversationId: 'c2', pullRequest: 50, round: 1, startedAt: NOW - 2 * DAY, reviewVerdict: null }),
+  );
+  store.recordAttempt(
+    attempt({ conversationId: 'c3', pullRequest: 50, round: 2, startedAt: NOW - DAY, reviewVerdict: 'approved' }),
+  );
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, 'approved');
+  assert.deepEqual(outcomes[0].attemptIds, [
+    repo + '#5:ai:ready|c1',
+    repo + '#5:ai:ready|c2',
+    repo + '#5:ai:ready|c3',
+  ]);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+});
+test('(r2) the latest null verdict does not erase an earlier verdict', () => {
+  store.recordAttempt(
+    attempt({ conversationId: 'c1', pullRequest: 50, startedAt: NOW - 3 * DAY, reviewVerdict: 'changes_requested' }),
+  );
+  store.recordAttempt(attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: null }));
+  store.recordAttempt(attempt({ conversationId: 'c3', pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: null }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reviewVerdict, 'changes_requested');
+  assert.equal(outcomes[0].attemptIds.length, 3);
+});
+test('(s) the same merge and revert records pushed twice still make one outcome and do not change verifiedCompletions', () => {
+  store.recordAttempt(attempt());
+  const mergeRecord = merge();
+  const revertRecord = { repository: repo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW };
+  store.merges.push(mergeRecord);
+  store.reverts.push(revertRecord);
+  const single = attemptOutcomes(store, NOW);
+  store.merges.push(mergeRecord);
+  store.reverts.push(revertRecord);
+  const duplicated = attemptOutcomes(store, NOW);
+  assert.deepEqual(duplicated, single);
+  assert.equal(duplicated.length, 1);
+  assert.deepEqual(duplicated[0].pullRequests, [50]);
+  assert.equal(duplicated[0].reverted, true);
+  assert.equal(duplicated[0].verifiedCompletions, 0);
+});
+test('(t) a merged revert with reopened, a later re-delivery, and a second revert move verifiedCompletions 1 to 0', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  store.reverts.push({
+    repository: repo,
+    number: 50,
+    issue: 5,
+    sha: 'abc',
+    state: 'merged',
+    revert: 51,
+    reopened: true,
+    at: NOW,
+  });
+  let outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes[0].reverted, true);
+  assert.equal(outcomes[0].reopened, true);
+  assert.equal(outcomes[0].verifiedCompletions, 0);
+  store.merges.push(merge({ number: 60, sha: 'def', merged_at: NOW + 1000 }));
+  outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.deepEqual(outcomes[0].pullRequests, [50, 60]);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+  assert.equal(outcomes[0].reopened, true);
+  assert.equal(outcomes[0].reverted, null);
+  store.reverts.push({
+    repository: repo,
+    number: 60,
+    issue: 5,
+    sha: 'def',
+    state: 'merged',
+    revert: 61,
+    at: NOW + 2000,
+  });
+  outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reverted, true);
+  assert.equal(outcomes[0].reopened, true);
+  assert.equal(outcomes[0].verifiedCompletions, 0);
+});
+test('(u) a revert with state started is not confirmed and an absent reopened stays null', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'started', at: NOW });
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].reverted, null);
+  assert.equal(outcomes[0].reopened, null);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+});
+test('(u2) a merged revert without a reopened flag does not credit a reopen', () => {
+  store.recordAttempt(attempt());
+  store.merges.push(merge());
+  store.reverts.push({ repository: repo, number: 50, issue: 5, sha: 'abc', state: 'merged', revert: 51, at: NOW });
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes[0].reverted, true);
+  assert.equal(outcomes[0].reopened, null);
+  assert.equal(outcomes[0].verifiedCompletions, 0);
+});
+test('(v) an attempt linked only to an unrelated pull request makes no outcome', () => {
+  store.recordAttempt(attempt({ issue: null, pullRequest: 99, reviewVerdict: 'approved', conversationId: 'c99' }));
+  assert.deepEqual(attemptOutcomes(store, NOW), []);
+});
+test('(v2) an unrelated pull request does not join or credit an outcome made by a merge', () => {
+  store.recordAttempt(attempt({ issue: null, pullRequest: 99, reviewVerdict: 'approved', conversationId: 'c99' }));
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.deepEqual(outcomes[0].pullRequests, [50]);
+  assert.deepEqual(outcomes[0].attemptIds, []);
+  assert.equal(outcomes[0].reviewVerdict, null);
+});
+test('(w) attempt terminalReason and finishedAt never change merged or verifiedCompletions', () => {
+  for (const terminalReason of ['failed', 'done', null]) {
+    store.recordAttempt(
+      attempt({
+        conversationId: 'c-' + String(terminalReason),
+        terminalReason,
+        startedAt: NOW - DAY,
+        finishedAt: NOW - DAY + 1000,
+      }),
+    );
+  }
+  store.recordAttempt(
+    attempt({
+      conversationId: 'late-failed',
+      terminalReason: 'failed',
+      startedAt: NOW + 5000,
+      finishedAt: NOW + 6000,
+    }),
+  );
+  store.merges.push(merge());
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].merged, true);
+  assert.equal(outcomes[0].mergedAt, NOW);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+  assert.equal(outcomes[0].attemptIds.length, 4);
+});
+test('(x) two repositories with the same issue number make two outcomes with different keys', () => {
+  const other = 'other/world';
+  store.recordAttempt(attempt({ conversationId: 'c1' }));
+  store.recordAttempt(attempt({ conversationId: 'c1', repository: other, jobKey: other + '#5:ai:ready' }));
+  store.merges.push(merge());
+  store.merges.push(merge({ repository: other, number: 70 }));
+  const outcomes = attemptOutcomes(store, NOW);
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(
+    outcomes.map((outcome) => outcome.key),
+    ['other/world#5', 'owner/hello#5'],
+  );
+  assert.notEqual(outcomes[0].key, outcomes[1].key);
+  assert.deepEqual(outcomes[0].pullRequests, [70]);
+  assert.deepEqual(outcomes[1].pullRequests, [50]);
+  assert.equal(outcomes[0].verifiedCompletions, 1);
+  assert.equal(outcomes[1].verifiedCompletions, 1);
+});
+test('(y) a restart round trip through the ledger file reproduces attemptOutcomes and calling it twice leaves the store facts unchanged', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const file = join(dir, 'jobs.json');
+  store.recordAttempt(
+    attempt({ conversationId: 'c1', pullRequest: 50, startedAt: NOW - 2 * DAY, finishedAt: NOW - 2 * DAY + 1000, reviewVerdict: 'approved' }),
+  );
+  store.recordAttempt(attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000 }));
+  store.recordAttempt(attempt({ conversationId: 'c3', issue: 6, jobKey: repo + '#6:ai:ready' }));
+  store.merges.push(merge({ number: 60, sha: 'def', merged_at: NOW + 1000 }));
+  store.reverts.push({
+    repository: repo,
+    number: 50,
+    issue: 5,
+    sha: 'abc',
+    state: 'merged',
+    revert: 51,
+    reopened: true,
+    at: NOW,
+  });
+  const attemptsBefore = structuredClone(store.attempts);
+  const mergesBefore = structuredClone(store.merges);
+  const revertsBefore = structuredClone(store.reverts);
+  const before = attemptOutcomes(store, NOW);
+  const beforeAgain = attemptOutcomes(store, NOW);
+  assert.deepEqual(beforeAgain, before);
+  assert.deepEqual(store.attempts, attemptsBefore);
+  assert.deepEqual(store.merges, mergesBefore);
+  assert.deepEqual(store.reverts, revertsBefore);
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual(attemptOutcomes(reloaded, NOW), before);
+  assert.deepEqual(attemptOutcomes(reloaded, NOW), before);
+});
