@@ -1,5 +1,9 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { JobStore } from '../src/store/jobs.ts';
 import {
   WRITABLE_DECISION_KINDS,
   DECISION_STATUSES,
@@ -283,4 +287,204 @@ test('parseDecisionRecord does not mutate the input or share nested references',
   assert.notStrictEqual(parsed.continuation, input.continuation);
   assert.notStrictEqual(parsed.options, input.options);
   assert.notStrictEqual(parsed.evidence, input.evidence);
+});
+
+async function decisionLedger(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'forgehands-decisions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'jobs.json');
+  const log: string[] = [];
+  const open = () =>
+    new JobStore(file, {
+      error: (message) => {
+        log.push(String(message));
+      },
+    });
+  const reload = async () => {
+    const store = open();
+    await store.load();
+    return store;
+  };
+  return { file, log, store: open(), reload };
+}
+
+const tryDecision = () => parseDecisionRequest(validRequest())!;
+
+const resolution = {
+  option: 'retry',
+  reason: 'checked the evidence',
+  actor: { type: 'forge_human' as const, login: 'operator' },
+  resolvedAt: '2026-01-01T01:00:00.000Z',
+};
+
+test('a pending decision survives a reload unchanged', async (t) => {
+  const { store, reload } = await decisionLedger(t);
+  const created = await store.createDecision(tryDecision());
+  assert.equal(created.ok, true);
+  assert.equal(created.record.status, 'pending');
+  assert.equal(created.record.version, 1);
+  assert.deepEqual((await reload()).listDecisions(), [created.record]);
+});
+
+test('a resolved decision keeps its resolution, actor and version after reload', async (t) => {
+  const { store, reload } = await decisionLedger(t);
+  await store.createDecision(tryDecision());
+  const updated = await store.updateDecision('d1', 1, { status: 'resolved', resolution });
+  assert.equal(updated.ok, true);
+  const record = (await reload()).getDecision('d1');
+  assert.equal(record?.version, 2);
+  assert.equal(record?.status, 'resolved');
+  assert.deepEqual(record?.resolution, resolution);
+});
+
+test('a claimed continuation reloads as claimed and is not pruned by persist', async (t) => {
+  const { store, reload } = await decisionLedger(t);
+  await store.createDecision(tryDecision());
+  const saved = await store.updateDecision('d1', 1, {
+    continuation: { state: 'claimed', jobId: 'original-assignment' },
+  });
+  assert.equal(saved.ok, true);
+  const firstReload = await reload();
+  assert.deepEqual(firstReload.getDecision('d1')?.continuation, {
+    key: 'decision:d1',
+    state: 'claimed',
+    jobId: 'original-assignment',
+  });
+  await firstReload.persist(Date.parse('2050-01-01T00:00:00.000Z'));
+  assert.deepEqual((await reload()).getDecision('d1'), saved.record);
+});
+
+test('an expired decision id cannot be created again, even after reload', async (t) => {
+  const { store, reload } = await decisionLedger(t);
+  const request = tryDecision();
+  await store.createDecision(request);
+  const expired = await store.updateDecision('d1', 1, { status: 'expired' });
+  assert.equal(expired.ok, true);
+  const exists = { ok: false, reason: 'exists', current: expired.record };
+  assert.deepEqual(await store.createDecision(request), exists);
+  assert.deepEqual(await (await reload()).createDecision(request), exists);
+});
+
+test('malformed decision rows are dropped on load with one diagnostic per entry', async (t) => {
+  const { file, log, reload } = await decisionLedger(t);
+  const row = (id: string) => ({
+    ...tryDecision(),
+    id,
+    version: 1,
+    status: 'pending',
+    continuation: { key: 'decision:' + id, state: 'none' },
+  });
+  const good = row('good');
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 4,
+      jobs: [],
+      decisions: {
+        good,
+        version: { ...row('version'), version: '1' },
+        status: { ...row('status'), status: 'unknown' },
+        continuation: { ...row('continuation'), continuation: { key: 'wrong', state: 'none' } },
+        recommendation: { ...row('recommendation'), recommended: 'absent' },
+        mismatch: row('different'),
+      },
+    }),
+  );
+  assert.deepEqual((await reload()).listDecisions(), [good]);
+  assert.deepEqual(
+    log,
+    ['version', 'status', 'continuation', 'recommendation', 'mismatch'].map(
+      (key) => 'ledger: dropped an invalid entry of decisions (' + key + ')',
+    ),
+  );
+});
+
+test('a stale expectedVersion returns stale_version without changing memory or disk', async (t) => {
+  const { file, store } = await decisionLedger(t);
+  const created = await store.createDecision(tryDecision());
+  assert.equal(created.ok, true);
+  const before = await readFile(file, 'utf8');
+  assert.deepEqual(await store.updateDecision('d1', 2, { status: 'deferred' }), {
+    ok: false,
+    reason: 'stale_version',
+    current: created.record,
+  });
+  assert.deepEqual(store.getDecision('d1'), created.record);
+  assert.equal(await readFile(file, 'utf8'), before);
+});
+
+test('two concurrent updates with the same expectedVersion: exactly one wins and is durable', async (t) => {
+  const { file, store, reload } = await decisionLedger(t);
+  await store.createDecision(tryDecision());
+  const results = await Promise.all([
+    store.updateDecision('d1', 1, { status: 'resolved', resolution }),
+    store.updateDecision('d1', 1, { status: 'deferred' }),
+  ]);
+  const winner = results.find((result) => result.ok);
+  assert.ok(winner?.ok);
+  assert.equal(winner.record.version, 2);
+  assert.equal(results.filter((result) => result.ok).length, 1);
+  assert.deepEqual(
+    results.find((result) => !result.ok),
+    { ok: false, reason: 'stale_version', current: winner.record },
+  );
+  assert.deepEqual((await reload()).getDecision('d1'), winner.record);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).decisions, { d1: winner.record });
+});
+
+test('failed decision writes leave committed views and the previous file intact and allow retries', async (t) => {
+  const { file, store, reload } = await decisionLedger(t);
+  await store.persist();
+  const saved = file + '.previous';
+  const obstruct = async () => {
+    await rename(file, saved);
+    await mkdir(file);
+  };
+  const recover = async () => {
+    await rm(file, { recursive: true });
+    await rename(saved, file);
+  };
+
+  await obstruct();
+  await assert.rejects(store.createDecision(tryDecision()));
+  assert.equal(store.getDecision('d1'), null);
+  assert.deepEqual(store.listDecisions(), []);
+  assert.equal(Object.hasOwn(JSON.parse(await readFile(saved, 'utf8')), 'decisions'), false);
+  await recover();
+  assert.deepEqual((await reload()).listDecisions(), []);
+  const created = await store.createDecision(tryDecision());
+  assert.equal(created.ok, true);
+
+  const update = { status: 'resolved' as const, resolution };
+  await obstruct();
+  await assert.rejects(store.updateDecision('d1', 1, update));
+  assert.deepEqual(store.getDecision('d1'), created.record);
+  assert.deepEqual(JSON.parse(await readFile(saved, 'utf8')).decisions.d1, created.record);
+  await recover();
+  const retried = await store.updateDecision('d1', 1, update);
+  assert.equal(retried.ok, true);
+  assert.deepEqual((await reload()).getDecision('d1'), retried.record);
+});
+
+test('decision reads return copies of their options and continuation', async (t) => {
+  const { store } = await decisionLedger(t);
+  const created = await store.createDecision(tryDecision());
+  assert.equal(created.ok, true);
+  const lookup = store.getDecision('d1')!;
+  lookup.scope = 'unrelated';
+  lookup.options[0].label = 'corrupted';
+  const [listed] = store.listDecisions();
+  listed.options.length = 0;
+  listed.continuation.key = 'other';
+  assert.deepEqual(store.getDecision('d1'), created.record);
+  assert.deepEqual(store.listDecisions(), [created.record]);
+});
+
+test('a resolved record cannot be moved back to pending', async (t) => {
+  const { store, reload } = await decisionLedger(t);
+  await store.createDecision(tryDecision());
+  const resolved = await store.updateDecision('d1', 1, { status: 'resolved', resolution });
+  assert.equal(resolved.ok, true);
+  assert.deepEqual(await store.updateDecision('d1', 2, { status: 'pending' }), { ok: false, reason: 'invalid' });
+  assert.deepEqual((await reload()).getDecision('d1'), resolved.record);
 });
