@@ -1106,6 +1106,16 @@ function completedE2eFixture(record) {
   };
 }
 
+test('a v4 ledger preserves a results-less legacy E2E record without calling it completed', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = structuredClone(ledger.meta.e2e);
+  assert.equal(Object.hasOwn(legacy, 'results'), false);
+
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, legacy);
+  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
+});
+
 test('a legacy completed E2E record in a v4 ledger survives without checkpoints', async () => {
   const ledger = { ...fullLedger(), version: 4 };
   const legacy = completedE2eFixture(ledger.meta.e2e);
