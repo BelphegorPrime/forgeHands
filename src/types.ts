@@ -648,6 +648,12 @@ export interface OperatorRecord {
   at: number;
 }
 
+export interface EpicGapDrafts {
+  sha: string;
+  tickets: { title: string; body: string }[];
+  unresolved: number;
+}
+
 export interface EpicGapRecord {
   repository: string;
   issue: number;
@@ -664,6 +670,8 @@ export interface EpicGapRecord {
   not_met?: string[];
   /** Links to the reviewer comments, oldest first, at most 5. */
   reviews?: string[];
+  /** Drafts from the accepted reviewer comment for this exact head, never from a previous review. */
+  drafts?: EpicGapDrafts;
 }
 
 /** An epic the epic sweep (REVIEW_SWEEP_MINUTES, see src/agent/epic-sweep.ts) looked at, kept per epic ("repo#n", lower case) while it is open.
