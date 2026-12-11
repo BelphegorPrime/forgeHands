@@ -98,7 +98,7 @@ jobs:
           outputs: type=oci,dest=forgehands.oci.tar
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=forgehands
-          cache-to: type=gha,scope=forgehands,mode=max
+          cache-to: type=gha,scope=forgehands,mode=max,ignore-error=true
 
       - name: Record archive checksum
         run: sha256sum forgehands.oci.tar > forgehands.oci.tar.sha256
