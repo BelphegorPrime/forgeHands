@@ -66,4 +66,7 @@ No published Collector port is needed: the Prometheus receiver scrapes ForgeHand
 
 ## Verified behaviour
 
-TODO: filled in by the verification ticket.
+Verified with `otel/opentelemetry-collector-contrib:0.116.1` against ForgeHands Direct Mode on a private Docker network.
+Direct `GET /metrics` requests with no token and a wrong bearer token each returned `401`; the test bearer token `test-token-0123456789` returned `200` and `forgehands_*` metrics.
+The Collector using this guide's Prometheus receiver config and `debug` exporter logged a `forgehands_infra_failures_total` metric with the test token.
+With a wrong or unset `STATUS_TOKEN`, Collector logged failed Prometheus scrapes; the endpoint rejects both credentials with `401`.
