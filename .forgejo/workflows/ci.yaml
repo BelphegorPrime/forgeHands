@@ -36,6 +36,42 @@ jobs:
         run: npm ci
       - name: lint
         run: npm run lint
+      - name: fetch exact pull request base for advisory Knip comparison
+        if: github.event_name == 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+             ! git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags "${SERVER}/${REPO}.git" "$BASE_SHA"; then
+            echo '::warning::Knip comparison unavailable: could not fetch the exact PR base.'
+            exit 0
+          fi
+          git update-ref refs/forgehands-ci/knip-base "$BASE_SHA" ||
+            echo '::warning::Knip comparison unavailable: could not record the exact PR base.'
+      - name: report new production-only Knip findings (advisory)
+        if: github.event_name == 'pull_request'
+        run: |
+          if ! git show-ref --verify --quiet refs/forgehands-ci/knip-base; then
+            echo '::warning::Knip comparison skipped: exact PR base missing.'
+            exit 0
+          fi
+          if ! temp="$(mktemp -d)"; then
+            echo '::warning::Knip comparison unavailable: could not create a temporary directory.'
+            exit 0
+          fi
+          trap 'git worktree remove --force "$temp/base" 2>/dev/null || true; rm -rf "$temp"' EXIT
+          if git worktree add -q --detach "$temp/base" refs/forgehands-ci/knip-base &&
+             (cd "$temp/base" && npm ci --ignore-scripts &&
+               npm run --silent check:unused -- --production --reporter json > "$temp/base.json") &&
+             npm run --silent check:unused -- --production --reporter json > "$temp/head.json" &&
+             node tools/compare-knip.mjs "$temp/base.json" "$temp/head.json"; then
+            :
+          else
+            echo '::warning::Knip comparison unavailable; existing lint and test results are unaffected.'
+          fi
   test:
     runs-on: docker
     timeout-minutes: 20
