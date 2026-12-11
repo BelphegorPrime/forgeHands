@@ -79,7 +79,16 @@ export interface ProviderWait {
   from: number;
   until: number;
 }
-export const NOTIFY_KINDS = ['handover', 'blocked', 'conflict', 'failed', 'reminder', 'stalled', 'checks', 'idle'] as const;
+export const NOTIFY_KINDS = [
+  'handover',
+  'blocked',
+  'conflict',
+  'failed',
+  'reminder',
+  'stalled',
+  'checks',
+  'idle',
+] as const;
 
 /** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
 export interface IdleCounts {
@@ -164,7 +173,13 @@ interface BaseConfig {
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
-export interface ReleaseAuthorization { repository: string; issue: number; label: string; login: string; deliveryId: string }
+export interface ReleaseAuthorization {
+  repository: string;
+  issue: number;
+  label: string;
+  login: string;
+  deliveryId: string;
+}
 
 export interface WebhookConfig extends BaseConfig {
   mode: 'webhook';
@@ -397,10 +412,19 @@ export interface CloneBreakerSnapshot {
 }
 
 /** One provider failure attributed to a conversation and time. */
-export interface ProviderFailureRecord { conversation: string; at: number }
+export interface ProviderFailureRecord {
+  conversation: string;
+  at: number;
+}
 
 /** Durable provider breaker state and its failure evidence. */
-export interface ProviderBreakerRecord { state: CloneBreakerState; opened_at: number | null; retry_at: number | null; trial: CloneBreakerTrial | null; failures: ProviderFailureRecord[] }
+export interface ProviderBreakerRecord {
+  state: CloneBreakerState;
+  opened_at: number | null;
+  retry_at: number | null;
+  trial: CloneBreakerTrial | null;
+  failures: ProviderFailureRecord[];
+}
 
 /** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
 export type ProviderBreakerSnapshot = CloneBreakerSnapshot;
@@ -736,6 +760,8 @@ export interface ScopeRequestRecord {
 }
 
 export interface Job {
+  /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
+  releaseAuthorization?: ReleaseAuthorization;
   scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */
