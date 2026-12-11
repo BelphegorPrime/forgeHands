@@ -756,6 +756,58 @@ test('a path inside a fenced block of Steps counts only with a slash', async () 
   assert.match(found[0].text, /`src\/x\.ts`/);
 });
 
+test('rule 6 checks paths and explicit relative module references named in Interfaces against Files', async () => {
+  const withInterfaces = (interfaceLines, files) =>
+    [
+      '## Steps',
+      '1. Change the interfaces.',
+      '## Interfaces',
+      ...interfaceLines,
+      '## Files',
+      ...files,
+      '## Acceptance',
+      '```sh',
+      'npm test',
+      '```',
+    ].join('\n');
+  const unlisted = withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']);
+  const found = await ticketViolations(unlisted);
+  assert.deepEqual(rulesOf(found), [6]);
+  assert.equal(found[0].scope, true);
+  assert.equal(found[0].blockable, true);
+  assert.equal(found[0].line, 4);
+  assert.equal(found[0].source, '- `src/interfaces.ts`');
+  assert.match(found[0].text, /^line 4: `src\/interfaces\.ts` is named in Interfaces but not listed in Files: - \\`src\/interfaces\.ts\\`$/);
+  assert.deepEqual(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/interfaces.ts`'])), []);
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']), async () => true)), [6]);
+
+  const extensionless = withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/a.ts`']);
+  const moduleFound = await ticketViolations(extensionless);
+  assert.deepEqual(rulesOf(moduleFound), [6]);
+  assert.match(moduleFound[0].text, /`\.\/knowledge\/rules` is named in Interfaces but not listed in Files/);
+  assert.deepEqual(await ticketViolations(withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`'])), []);
+  assert.deepEqual(await ticketViolations(withInterfaces(['- `./knowledge/rules`'], ['- `src/knowledge/rules.ts`'])), []);
+
+  const nonPaths = withInterfaces(
+    [
+      "- import fs from 'node:fs';",
+      "- import pkg from '@scope/pkg';",
+      '- export function foo() {}',
+      '- https://example.com/a/b.ts',
+      '- <path>',
+      '- $FILE',
+      '- `./src/a.ts`',
+    ],
+    ['- `src/a.ts`'],
+  );
+  assert.deepEqual(await ticketViolations(nonPaths), []);
+
+  const duplicates = withInterfaces(['- `src/dup.ts`', '- `src/dup.ts`'], ['- `src/a.ts`']);
+  const duplicateFound = await ticketViolations(duplicates);
+  assert.deepEqual(rulesOf(duplicateFound), [6, 6]);
+  assert.deepEqual(duplicateFound.map((violation) => violation.line), [4, 5]);
+});
+
 test('the levelUp#75 ticket, whose files are all created, has advisory rule 4 findings only, because Steps say that it creates them', async () => {
   const found = await ticketViolations(LEVEL_UP_75, nothingExists);
   assert.deepEqual(rulesOf(found), [4, 4]);
