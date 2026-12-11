@@ -313,6 +313,22 @@ test('a failed write does not break the dispatcher or log remote event content',
   assert.doesNotMatch(logs.join('\n'), /do not log this fixture/);
 });
 
+test('zero retention keeps old digests while the dispatcher still captures finished runs', async (t) => {
+  const { dispatcher, add, captured, pruned, root } = await dispatcherFixture(t, { RUN_HISTORY_DAYS: '0' });
+  const dir = join(root, 'owner__hello', '26');
+  const old = join(dir, '2020-01-01T00:00:00.000Z-ai:ready.md');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeFile(old, 'old digest', { mode: 0o600 });
+  const conversationId = 'new-worker-run';
+  add(conversationId, 'finished');
+
+  await dispatcher.tick();
+  await Promise.all([...captured, ...pruned]);
+
+  assert.equal(await readFile(old, 'utf8'), 'old digest');
+  assert.match(await readFile(target(root, { ...snapshot, conversationId }), 'utf8'), /Conversation: new-worker-run/);
+});
+
 test('a dispatcher pass without runs prunes only expired digests at most hourly', async (t) => {
   const { dispatcher, root, dir, pruned, time } = await dispatcherFixture(t, { RUN_HISTORY_DAYS: '1' });
   const issueDir = join(root, 'owner__hello', '26');
@@ -342,18 +358,4 @@ test('zero retention leaves old digests in place', async (t) => {
   await history.capture(snapshot);
   await history.prune(now + 100 * 24 * 60 * 60_000, 0);
   assert.match(await readFile(target(root), 'utf8'), /Run history/);
-});
-
-test('zero retention keeps old digests while the dispatcher still captures finished runs', async (t) => {
-  const { dispatcher, add, captured, pruned, root } = await dispatcherFixture(t, { RUN_HISTORY_DAYS: '0' });
-  const old = target(root, { ...snapshot, finished: Date.parse('2020-01-01T00:00:00.000Z') });
-  await mkdir(join(root, 'owner__hello', '26'), { recursive: true, mode: 0o700 });
-  await writeFile(old, 'old digest');
-  add('new-worker-run', 'finished');
-
-  await dispatcher.tick();
-  await Promise.all([...captured, ...pruned]);
-
-  assert.equal(await readFile(old, 'utf8'), 'old digest');
-  assert.match(await readFile(target(root), 'utf8'), /Conversation: new-worker-run/);
 });
