@@ -81,7 +81,7 @@ function fakeForgejo() {
     forgeCalls.push({ method: request.method, path: u.pathname, body });
     const route = routes[request.method + ' ' + u.pathname];
     if (route === undefined) return { ok: false, status: 404 };
-    const value = typeof route === 'function' ? route(u, body) : route;
+    const value = typeof route === 'function' ? await route(u, body) : route;
     if (value && value.__status) return { ok: false, status: value.__status };
     return { ok: true, status: 200, json: async () => value };
   };
@@ -1150,4 +1150,204 @@ test('workerLabel ignores unconfigured epic labels', async () => {
   const t = await build();
   world.labels = [{ name: 'not-configured' }];
   assert.equal(await t.dispatcher.epicGaps.workerLabel(repo, 10), 'ai:ready');
+});
+
+// fileGaps tests: real Dispatcher + transport fake. Routes are added for create/link/label writes.
+const fiveDraftReview = [
+  '## Not met:',
+  ...[1, 2, 3, 4, 5].map((n) => [
+    `- Missing assertion ${n} in \`src/example${n}.ts\``,
+    `  Fix: Assert value ${n} in \`test/example${n}.test.ts\`.`,
+    `  Verify: \`node --test test/example${n}.test.ts\``,
+  ].join('\n')),
+].join('\n');
+const fileRoutes = (t, created = [21, 22, 23, 24, 25]) => {
+  let next = 0;
+  routes['POST ' + API + '/issues'] = () => ({ number: created[next++] });
+  routes['POST ' + API + '/issues/10/dependencies'] = {};
+  for (const number of created) routes['POST ' + API + '/issues/' + number + '/labels'] = {};
+  routes['GET ' + API + '/labels'] = () => [
+    { id: 1, name: 'ai:plan' },
+    { id: 2, name: 'ai:blocked' },
+    { id: 3, name: 'ai:ready' },
+    { id: 5, name: 'ai:fast' },
+  ];
+  routes['POST ' + API + '/labels'] = () => ({ id: 9, name: 'ai:ready' });
+};
+const plannerJobFor = (t) => t.jobs.list().filter((entry) => entry.key === reviewKey).at(-1);
+
+test('fileGaps creates without labels, then links epic to child, then applies non-default worker label', async () => {
+  const t = await build({
+    LABEL_ROUTES: JSON.stringify({
+      'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80 },
+      'ai:ready': { profile: WORKER, tier: 'free' },
+      'ai:fast': { profile: WORKER, tier: 'free' },
+      'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' },
+    }),
+  });
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  t.forgejo.forgeCalls.length = 0;
+  world.labels = [{ id: 1, name: 'ai:plan' }, { id: 5, name: 'ai:fast' }];
+  fileRoutes(t, [21]);
+  const record = t.jobs.epicGaps.get('owner/hello#10');
+  const result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), record);
+  assert.deepEqual(result, { status: 'filed', created: [21], remaining: 0, failed: false, linked: true });
+  const writes = t.forgejo.writes();
+  assert.deepEqual(writes.map((call) => call.method + ' ' + call.path), [
+    'POST ' + API + '/issues',
+    'POST ' + API + '/issues/10/dependencies',
+    'POST ' + API + '/issues/21/labels',
+  ]);
+  assert.equal('labels' in writes[0].body, false, 'created without labels');
+  assert.deepEqual(writes[1].body, { index: 21, owner: 'owner', repo: 'hello' });
+  assert.deepEqual(writes[2].body, { labels: [5] });
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').claims[EPIC_DRAFT.sha].labeled, true);
+});
+
+test('fileGaps cap is total for attempt: 5 drafts with max 2 creates 2 and remaining 3', async () => {
+  const t = await build({ EPIC_GAP_MAX_TICKETS: '2' });
+  await reviewRun(t, { text: fiveDraftReview, id: 11 });
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').drafts.tickets.length, 5);
+  t.forgejo.forgeCalls.length = 0;
+  fileRoutes(t, [21, 22]);
+  const result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.deepEqual(result.created, [21, 22]);
+  assert.equal(result.remaining, 3);
+  assert.equal(result.status, 'partial');
+  assert.equal(t.forgejo.writes().filter((call) => call.path === API + '/issues').length, 2);
+});
+
+test('fileGaps failed link applies no label and returns partial', async () => {
+  const t = await build();
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  t.forgejo.forgeCalls.length = 0;
+  fileRoutes(t, [21]);
+  routes['POST ' + API + '/issues/10/dependencies'] = { __status: 503 };
+  const result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'partial');
+  assert.equal(result.linked, false);
+  assert.deepEqual(result.created, [21]);
+  assert.equal(t.forgejo.writes().some((call) => call.path === API + '/issues/21/labels'), false);
+});
+
+test('fileGaps rejecting persist writes nothing to forge', async () => {
+  const t = await build();
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  t.forgejo.forgeCalls.length = 0;
+  fileRoutes(t, [21]);
+  // Only allowed stub: prove claim-first ordering prevents forge writes when durability fails.
+  t.jobs.persist = async () => { throw new Error('disk gone'); };
+  const result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none');
+  assert.deepEqual(t.forgejo.writes(), []);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').claims, undefined, 'in-memory claim rolled back');
+});
+
+test('fileGaps second call after ledger reload creates nothing; distinct head claimed separately', async () => {
+  const t = await build();
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  fileRoutes(t, [21, 22]);
+  const first = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(first.status, 'filed');
+  await t.jobs.persist(clock);
+  const reloaded = new JobStore(join(dir, 'jobs.json'));
+  await reloaded.load();
+  const t2 = { ...t, jobs: reloaded, dispatcher: new Dispatcher(t.config, reloaded, (u, r) => String(u).startsWith('https://forge.example/') ? t.forgejo.send(u, r) : fakeApi()(u, r), quiet, () => clock) };
+  t.forgejo.forgeCalls.length = 0;
+  const second = await t2.dispatcher.epicGaps.fileGaps(plannerJobFor(t), reloaded.epicGaps.get('owner/hello#10'));
+  assert.equal(second.status, 'none');
+  assert.deepEqual(t.forgejo.writes(), []);
+  const oldClaim = reloaded.epicGaps.get('owner/hello#10').claims[EPIC_DRAFT.sha];
+  world.sha = 'cccc3333dddd4444';
+  const distinct = { ...reloaded.epicGaps.get('owner/hello#10'), drafts: { ...EPIC_DRAFT, sha: world.sha } };
+  const third = await t2.dispatcher.epicGaps.fileGaps(plannerJobFor(t), distinct);
+  assert.equal(third.status, 'filed');
+  assert.deepEqual(reloaded.epicGaps.get('owner/hello#10').claims[EPIC_DRAFT.sha], oldClaim);
+  assert.ok(reloaded.epicGaps.get('owner/hello#10').claims[world.sha]);
+});
+
+test('fileGaps overlapping heads keep both claims on disk and block refiling the newer head', async () => {
+  const t = await build();
+  const key = 'owner/hello#10';
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  fileRoutes(t, [21, 22]);
+  const older = t.jobs.epicGaps.get(key);
+  const labelRead = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const labelsRoute = 'GET ' + API + '/issues/10/labels';
+  const labels = routes[labelsRoute];
+  routes[labelsRoute] = async (...args) => {
+    routes[labelsRoute] = labels;
+    labelRead.resolve();
+    await release.promise;
+    return labels(...args);
+  };
+  const olderFiling = t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), older);
+  await labelRead.promise;
+  try {
+    world.sha = 'cccc3333dddd4444';
+    await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 12 });
+    const newer = t.jobs.epicGaps.get(key);
+    assert.equal(newer.drafts.sha, world.sha);
+    const result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), newer);
+    assert.equal(result.status, 'filed');
+    assert.deepEqual(result.created, [21]);
+  } finally {
+    release.resolve();
+    await olderFiling;
+  }
+  assert.deepEqual((await olderFiling).created, [22]);
+  const reloaded = await build();
+  const saved = reloaded.jobs.epicGaps.get(key);
+  assert.deepEqual(saved.claims[older.drafts.sha]?.created, [22]);
+  assert.deepEqual(saved.claims[world.sha]?.created, [21]);
+  assert.equal(saved.drafts.sha, world.sha);
+  const result = await reloaded.dispatcher.epicGaps.fileGaps(plannerJobFor(reloaded), saved);
+  assert.equal(result.status, 'none');
+  assert.deepEqual(reloaded.forgejo.writes(), []);
+});
+
+test('fileGaps changed head, closed epic, missing createIssue, ambiguous worker and DRY_RUN give none with zero writes', async () => {
+  const setup = async (extra = {}) => {
+    const t = await build(extra);
+    await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+    t.forgejo.forgeCalls.length = 0;
+    fileRoutes(t, [21]);
+    return t;
+  };
+  let t = await setup();
+  world.sha = 'cccc3333dddd4444';
+  let result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none'); assert.deepEqual(t.forgejo.writes(), []);
+
+  t = await setup();
+  world.issue = { ...world.issue, state: 'closed' };
+  result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none'); assert.deepEqual(t.forgejo.writes(), []);
+
+  t = await setup();
+  const gitlab = await build({ FORGE: 'gitlab' });
+  result = await gitlab.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none'); assert.equal(gitlab.forgejo.forgeCalls.length, 0);
+
+  t = await build({ LABEL_ROUTES: JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong', max_iterations: 80 },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+    'ai:fast': { profile: WORKER, tier: 'free' },
+    'ai:slow': { profile: WORKER, tier: 'free' },
+    'epic:done': { profile: REVIEWER, tier: 'strong', max_iterations: 40, on: 'epic_done' },
+  }) });
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  t.forgejo.forgeCalls.length = 0;
+  fileRoutes(t, [21]);
+  world.labels = [{ id: 1, name: 'ai:plan' }, { id: 5, name: 'ai:fast' }, { id: 6, name: 'ai:slow' }];
+  result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none'); assert.deepEqual(t.forgejo.writes(), []);
+
+  t = await build({ DRY_RUN: '1' });
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  t.forgejo.forgeCalls.length = 0;
+  fileRoutes(t, [21]);
+  result = await t.dispatcher.epicGaps.fileGaps(plannerJobFor(t), t.jobs.epicGaps.get('owner/hello#10'));
+  assert.equal(result.status, 'none'); assert.deepEqual(t.forgejo.writes(), []);
 });
