@@ -266,3 +266,38 @@ test('the closed-ticket sweep ignores conflict rounds reset by a human', async (
   assert.ok(resetJobs.every((job) => job.archived_view === undefined));
   assert.ok(controlJobs.every((job) => job.archived_view === true));
 });
+
+test('the closed-ticket sweep ignores reset fix rounds but still checks failed or waiting tickets', async () => {
+  const cases = [
+    { number: 31, status: 'done', reset: true, checked: false },
+    { number: 32, status: 'done', reset: false, checked: true },
+    { number: 33, status: 'failed', reset: true, checked: true },
+    { number: 34, status: 'waiting', reset: true, checked: true },
+  ];
+  const issuePath = (number) => API + '/issues/' + number;
+  const routes = Object.fromEntries(cases.map(({ number }) => ['GET ' + issuePath(number), issue(number, 'closed')]));
+  const { config, dispatcher, forgejo, jobs } = await buildBranches([], routes, { MAX_ROUNDS: '1' });
+  assert.equal(config.routes.get('ai:changes')?.kind, 'pull_request');
+
+  const seeded = cases.map(({ number, status, reset }) => {
+    const seed = prEvent([], { issue: event('ai:changes', number).issue });
+    return jobs.add({
+      key: dispatcher.issueKey(seed) + ':ai:changes:1',
+      label: 'ai:changes',
+      status,
+      created: ctx.clock - 3,
+      started: ctx.clock - 2,
+      event: seed,
+      ...(reset ? { round_reset: true } : {}),
+    });
+  });
+
+  const before = forgejo.calls.length;
+  assert.equal(await dispatcher.sweepClosed(ctx.clock), true);
+  const calls = forgejo.calls.slice(before);
+  for (const [index, { number, status, checked }] of cases.entries()) {
+    const reads = calls.filter(({ method, path }) => method === 'GET' && path === issuePath(number));
+    assert.equal(reads.length, checked ? 1 : 0, 'issue GET for #' + number + ' (' + status + ')');
+    assert.equal(seeded[index].archived_view, checked ? true : undefined, 'closed flag for #' + number);
+  }
+});
