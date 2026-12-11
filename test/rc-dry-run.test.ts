@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -196,4 +196,79 @@ test('missing, corrupt, unsupported and ambiguous job ledgers block without leak
     assert.deepEqual(run(fixture(), '--job-ledger', file), blocked('invalid_job_ledger'));
   }
   assert.deepEqual(run(fixture(), '--job-ledger'), blocked('invalid_arguments'));
+});
+
+const journalCli = fileURLToPath(new URL('../tools/rc-plan-journal.ts', import.meta.url));
+
+async function setupJointHistory(t: TestContext, active = false) {
+  const ledger = await setupLedger(t);
+  const journal = join(dirname(ledger), 'rc-plans');
+  await mkdir(journal);
+  const store = new JobStore(ledger);
+  if (active) store.add(releaseJob(repository, 10, 'running'));
+  await store.persist(1000);
+  return { ledger, journal };
+}
+
+function recordProposal(journal: string, plan: unknown) {
+  const saved = spawnSync(processPath, [journalCli, 'record', journal], {
+    input: JSON.stringify(plan),
+    encoding: 'utf8',
+  });
+  assert.equal(saved.stderr, '');
+  assert.equal(saved.status, 0, saved.stdout);
+  assert.deepEqual(JSON.parse(saved.stdout), { status: 'recorded' });
+}
+
+test('joint lookup is read-only and an existing journal entry proves the same plan after restart', async (t) => {
+  const { ledger, journal } = await setupJointHistory(t);
+  const input = fixture();
+  const proposal = run(input).result;
+  input.observed.recordedPlanKeys.push(proposal.key);
+  assert.deepEqual(run(input, '--job-ledger', ledger, '--plan-journal', journal), blocked('incomplete_history'));
+  assert.deepEqual(await readdir(journal), []);
+  recordProposal(journal, proposal);
+  const [file] = await readdir(journal);
+  const entry = join(journal, file);
+  const before = await Promise.all([readFile(ledger, 'utf8'), readFile(entry, 'utf8')]);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(run(fixture(), '--plan-journal', journal, '--job-ledger', ledger), {
+      code: 0,
+      result: { status: 'already_planned', key: proposal.key },
+    });
+  }
+  assert.deepEqual(await Promise.all([readFile(ledger, 'utf8'), readFile(entry, 'utf8')]), before);
+  assert.deepEqual(await readdir(journal), [file]);
+});
+
+test('joint lookup rejects a different image, and a live job takes precedence over a recorded match', async (t) => {
+  const idle = await setupJointHistory(t);
+  const busy = await setupJointHistory(t, true);
+  const input = fixture();
+  const proposal = run(input).result;
+  recordProposal(idle.journal, { ...proposal, artifactDigest: 'sha256:' + 'e'.repeat(64) });
+  assert.deepEqual(run(input, '--job-ledger', idle.ledger, '--plan-journal', idle.journal), blocked('tag_conflict'));
+  recordProposal(busy.journal, proposal);
+  assert.deepEqual(run(input, '--job-ledger', busy.ledger, '--plan-journal', busy.journal), blocked('release_active'));
+});
+
+test('bad or missing local evidence and incomplete arguments still fail closed in joint mode', async (t) => {
+  const { ledger, journal } = await setupJointHistory(t);
+  const input = fixture();
+  assert.deepEqual(run(input, '--plan-journal', journal), blocked('invalid_arguments'));
+  assert.deepEqual(
+    run(input, '--job-ledger', ledger, '--plan-journal', journal, '--job-ledger', ledger),
+    blocked('invalid_arguments'),
+  );
+  assert.deepEqual(
+    run(input, '--job-ledger', ledger, '--plan-journal', join(journal, 'absent')),
+    blocked('journal_unavailable'),
+  );
+  const proposal = run(input).result;
+  recordProposal(journal, proposal);
+  const [file] = await readdir(journal);
+  await writeFile(join(journal, file), '{"version":2}');
+  assert.deepEqual(run(input, '--job-ledger', ledger, '--plan-journal', journal), blocked('invalid_journal_entry'));
+  await writeFile(ledger, '{corrupt');
+  assert.deepEqual(run(input, '--job-ledger', ledger, '--plan-journal', journal), blocked('unreadable_job_ledger'));
 });
