@@ -170,6 +170,8 @@ interface BaseConfig {
   releaseRepos: Map<string, ReleaseRepoSettings>;
   /** RELEASE_ALLOWED_SENDERS plus HUMAN_LOGIN: the only logins that may authorize a release route. */
   releaseAllowedSenders: Set<string>;
+  /** Forgejo command observation only; it confers no release authorization and starts no work. */
+  releaseCommandRecord: boolean;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.

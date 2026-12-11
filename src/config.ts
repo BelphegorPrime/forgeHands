@@ -500,6 +500,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const humanLogin = direct ? parseHumanLogin(env.HUMAN_LOGIN) : null;
   const releaseAllowedSenders = new Set<string>(parseLoginList(env.RELEASE_ALLOWED_SENDERS, 'RELEASE_ALLOWED_SENDERS'));
   if (humanLogin) releaseAllowedSenders.add(humanLogin.toLowerCase());
+  const releaseCommandRecordValue = env.FORGEJO_RELEASE_COMMAND_RECORD || '0';
+  if (releaseCommandRecordValue !== '0' && releaseCommandRecordValue !== '1')
+    throw new Error('FORGEJO_RELEASE_COMMAND_RECORD must be 1 or 0');
+  const releaseCommandRecord = releaseCommandRecordValue === '1';
+  const releaseRepos = parseReleaseRepos(env.RELEASE_REPOS);
+  if (releaseCommandRecord) {
+    if (!direct || forge !== 'forgejo') throw new Error('FORGEJO_RELEASE_COMMAND_RECORD needs Forgejo direct mode');
+    if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+      throw new Error(
+        'FORGEJO_RELEASE_COMMAND_RECORD needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS',
+      );
+  }
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -538,8 +550,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     maxBodyBytes: 1024 * 1024,
     dryRun,
     dryRunRepos,
-    releaseRepos: parseReleaseRepos(env.RELEASE_REPOS),
+    releaseRepos,
     releaseAllowedSenders,
+    releaseCommandRecord,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
