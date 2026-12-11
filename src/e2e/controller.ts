@@ -1,6 +1,7 @@
 // The end-to-end suite as ForgeHands runs it: only on demand through POST /e2e/run, one run at a
 // time, with the result kept in the ledger, the gauge, the status section and a
 // notification of kind `failed` for every scenario that fails. The suite is off unless E2E_REPO names a test repository.
+import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
 import { completedE2eRecord, type JobStore } from '../store/jobs.ts';
@@ -248,12 +249,13 @@ export class E2eController {
     if (!startTree) throw new Error('E2E suite default branch does not exist');
     const issues = await suiteIssues(forge, repository);
     const firstTicket = issues.reduce((next, issue) => Math.max(next, issue.number + 1), 1);
-    const running = { repository, version, trigger, started, firstTicket, defaultBranch, startTree, scenario: null };
+    const running = { runId: randomUUID(), repository, version, trigger, started, firstTicket, defaultBranch, startTree, scenario: null };
     await this.save({ ...jobs.meta.e2e, running });
     let results: ScenarioResult[] = [];
     let error: string | null = null;
     try {
       results = await runSuite(scenarios, {
+        runId: running.runId,
         repository,
         forge,
         ledger,

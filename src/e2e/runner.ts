@@ -10,7 +10,10 @@ import type { Predicate, Scenario, Step } from './format.ts';
 import type { E2eForge, LedgerPort, TicketRun } from './port.ts';
 import { branchOf, numberOf, type Probe, probe, runTicketOf, type Verdict } from './predicates.ts';
 
+const suiteMarker = (runId: string): string => `<!-- forgehands-e2e:${runId} -->`;
+
 export interface RunOptions {
+  runId?: string;
   repository: string;
   forge: E2eForge;
   ledger: LedgerPort;
@@ -495,7 +498,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
     }
     if (step.do === 'ticket') {
       // The ticket is remembered before its label is set, so that the cleanup closes it even when the label call fails.
-      const issue = await forge.createIssue(repository, step.title, step.body);
+      const issue = await forge.createIssue(repository, step.title, options.runId ? `${step.body}\n\n${suiteMarker(options.runId)}` : step.body);
       tickets.push(issue.number);
       createdAt.set(issue.number, now());
       options.onTicket?.(issue.number);
@@ -837,8 +840,14 @@ export async function recoverSuite(
   if ((await forge.getRepository(repository)).default_branch !== defaultBranch)
     throw new Error('E2E recovery default branch changed');
 
+  const runId = 'runId' in running ? running.runId : undefined;
+  if (typeof runId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(runId)) {
+    throw new Error('E2E recovery checkpoint has no valid suite identity');
+  }
+  const marker = suiteMarker(runId);
   const discover = async () => {
-    const issues = (await suiteIssues(forge, repository)).filter((issue) => issue.number >= firstTicket);
+    const issues = (await suiteIssues(forge, repository)).filter((issue) =>
+      issue.number >= firstTicket && issue.body?.split(/\r?\n/).includes(marker));
     const tickets = new Set(issues.map((issue) => issue.number));
     const pulls = (await inventory((page) => forge.listPulls(repository, {
       state: 'all', limit: INVENTORY_PAGE_SIZE, page,
