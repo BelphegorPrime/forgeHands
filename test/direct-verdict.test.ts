@@ -112,8 +112,11 @@ test('a review that ends without a verdict records no_verdict on its attempt alt
     costCurrency: null,
     reviewVerdict: null,
   });
+  // Let the watcher queue the retry without starting its next conversation in the same tick.
+  await dispatcher.changeControl('drain', {}, 'Inspect the queued retry');
   ctx.states['conv-r'] = 'finished';
-  await dispatcher.checkVerdict(job);
+  await dispatcher.tick();
+  assert.equal(job.status, 'queued');
   assert.equal(job.conversation_id, undefined);
   assert.equal(job.verdict_retry, 1);
   assert.equal(jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === 'owner/hello#26:ci:success:abcdef01' && attempt.conversationId === 'conv-r')?.reviewVerdict, 'no_verdict');
