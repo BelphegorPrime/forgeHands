@@ -214,6 +214,14 @@ if (mode === 'serve') {
   assert.equal((await request(app + '/api/dashboard', 'GET', undefined, {}, [401])).error, 'unauthorized');
   await request(app + '/api/dashboard', 'GET', undefined, auth);
   await api('/user/repos', 'POST', { name: 'e2e', private: true, auto_init: true, default_branch: 'main' });
+  // The fixture posts status results itself. This manual-only workflow declares CI without starting a runner.
+  await repo('/contents/.forgejo/workflows/fixture-ci.yaml', 'POST', {
+    branch: 'main',
+    content: content(
+      'on: workflow_dispatch\njobs:\n  fixture:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo fixture\n',
+    ),
+    message: 'Declare fixture CI',
+  });
   for (const name of ['ai:ready', 'ai:approved', 'ai:blocked'])
     await repo('/labels', 'POST', { name, color: '336699' });
   await mark(await main(), 'success');
@@ -246,6 +254,26 @@ if (mode === 'serve') {
     const delivered = await finish(workerStep);
     const pr = await pull(delivered.pr);
     assert.match(pr.title, /^WIP: /);
+    if (count === 2) {
+      // Let the worker finish before testing the CI gate, rather than exercising deferred outcomes.
+      await eventually('worker had not settled before the CI gate check', async () => {
+        const { attempts } = await readLedger();
+        assert.ok(attempts.find(({ conversationId }) => conversationId === workerStep.id)?.finishedAt);
+      });
+      // A late success notification cannot override the forge's current status for the same commit.
+      for (const state of ['failure', 'pending']) {
+        await mark(pr.head.sha, state);
+        assert.equal((await repo('/commits/' + pr.head.sha + '/status')).state, state);
+        const outcome = await ci('pull_request', 'success', pr.head.sha, { pull_request: pr });
+        assert.equal(outcome.status, 'ci_not_green');
+        const { calls, failures, pending } = await control('state');
+        assert.equal(calls.length, 1, 'no reviewer conversation while CI is ' + state);
+        assert.equal(pending, 0);
+        assert.deepEqual(failures, []);
+        assert.equal((await pull(pr.number)).merged, false);
+      }
+      console.log('PASS ForgeHands ignored success notifications while the current CI was red or pending');
+    }
     await control('plan', 'POST', [{ profile: reviewer, kind: 'review', pr: pr.number }]);
     await mark(pr.head.sha, 'success');
     await ci('pull_request', 'success', pr.head.sha, { pull_request: pr });
