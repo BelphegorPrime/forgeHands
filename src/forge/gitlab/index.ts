@@ -1,8 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { metrics } from '../../metrics.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
-import { normalizeGitlabEvent } from './webhook.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
   ChangedFile,
@@ -21,6 +19,9 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
+import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
+import { normalizeGitlabEvent } from './webhook.ts';
 
 export interface GitlabConfig {
   forgejo?: ForgejoAccess | null;
@@ -170,11 +171,10 @@ const NOT_FINISHED = new Set([
 ]);
 const IGNORED = new Set(['canceled', 'canceling', 'skipped']);
 
-const labelsOfJson = (labels: unknown): Label[] =>
-  (Array.isArray(labels) ? labels : [])
-    .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name || entry?.title))
-    .filter((name: unknown): name is string => typeof name === 'string')
-    .map((name: string) => ({ id: name, name }));
+function labelsOfJson(labels: unknown): Label[] {
+  const snapshot = decodeGitlabApiLabelSnapshot(labels);
+  return snapshot.ok ? snapshot.value.names.map((name) => ({ id: name, name })) : [];
+}
 
 // A merge request in the shape the core reads. `iid` is the number; `opened` is open, `merged` is closed and merged.
 export function toPull(mr: Json, repository: string): PullRequest {
