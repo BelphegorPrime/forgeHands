@@ -698,6 +698,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const runHistoryDays = Number(historyDays);
   if (!historyDays || /[^0-9]/.test(historyDays) || runHistoryDays < 0 || runHistoryDays > 3650)
     throw new Error('RUN_HISTORY_DAYS must be a whole number from 0 to 3650');
+  const runHistoryTicketSnapshot = env.RUN_HISTORY_TICKET_SNAPSHOT;
+  if (runHistoryTicketSnapshot !== undefined && runHistoryTicketSnapshot !== '0' && runHistoryTicketSnapshot !== '1')
+    throw new Error('RUN_HISTORY_TICKET_SNAPSHOT must be 1 or 0');
   const deleteAfterDays = deleteDays(env.DELETE_AFTER_DAYS, 'DELETE_AFTER_DAYS');
   const deleteFailedDays = deleteDays(env.DELETE_FAILED_AFTER_DAYS, 'DELETE_FAILED_AFTER_DAYS');
   if (deleteAfterDays && deleteFailedDays && deleteFailedDays < deleteAfterDays)
@@ -845,6 +848,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     runHistory: runHistory === '1',
     runHistoryParentContext: runHistoryParentContext === '1',
     runHistoryDays,
+    runHistoryTicketSnapshot: runHistoryTicketSnapshot === '1',
     // The ledger sync (src/agent/ledger-sync.ts) asks the forge about the open tickets of the ledger this often; 0 switches it off.
     ledgerSyncHours: wholeOf(env.LEDGER_SYNC_HOURS, 6, 'LEDGER_SYNC_HOURS', 720),
     // The status page and /status.json leave out closed tickets whose last activity is older than this many days (?all=1 shows them).

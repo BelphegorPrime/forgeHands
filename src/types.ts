@@ -267,6 +267,7 @@ export interface DirectConfig extends BaseConfig {
   runHistoryParentContext: boolean;
   /** RUN_HISTORY_DAYS (default 90, 0 = unlimited): retention for planned ledger-side history, independent of conversation deletion. */
   runHistoryDays: number;
+  runHistoryTicketSnapshot: boolean;
   /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
   ledgerSyncHours: number;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
