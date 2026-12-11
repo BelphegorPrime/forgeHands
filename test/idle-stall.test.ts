@@ -215,6 +215,37 @@ test('idleLine names control holds and reports none without them', async () => {
   assert.equal(idleLine(zeroCounts, []).includes('held (control)'), false);
 });
 
+test('idle reporting lists only quota-held tiers, not tiers held by concurrency', async (ctx) => {
+  const t = await setup({ MAX_CONCURRENT_PER_TIER: '1' });
+  addJob(t, 'ai:ready', 90, {
+    status: 'running',
+    started: clock,
+    conversation_id: 'conv-running',
+  });
+  addJob(t, 'ai:ready', 57);
+
+  const actualHoldOf = t.dispatcher.holdOf.bind(t.dispatcher);
+  // Model a scheduler that reports the effective tier for a concurrency hold as well as a quota hold.
+  ctx.mock.method(t.dispatcher, 'holdOf', (job, now) => {
+    const hold = actualHoldOf(job, now);
+    return hold?.reason === 'concurrency' ? { ...hold, tier: 'free' } : hold;
+  });
+
+  await t.dispatcher.tick();
+  let idle = t.dispatcher.idleState();
+  assert.equal(idle.reasons.concurrency, 1);
+  assert.equal(idle.reasons.quota, 0);
+  assert.deepEqual(idle.tiers, []);
+
+  t.dispatcher.cooldowns.set('cheap', clock + HOUR);
+  addJob(t, 'ai:cheap', 58);
+  await t.dispatcher.tick();
+  idle = t.dispatcher.idleState();
+  assert.equal(idle.reasons.concurrency, 1);
+  assert.equal(idle.reasons.quota, 1);
+  assert.deepEqual(idle.tiers, ['cheap']);
+});
+
 test('disk, global and per-tier concurrency holds are counted as their own reasons', async () => {
   const disk = await setup();
   addJob(disk, 'ai:ready', 57);
