@@ -771,10 +771,34 @@ const decodeControlRecord: Decoder<ControlRecord> = (value) => {
   if (!string(value.reason)) return decodeIssue('invalid_type', ['reason']);
   return { ok: true, value: value as ControlRecord };
 };
+// A provider breaker missing from the ledger starts closed; a malformed tier is dropped so one bad entry cannot poison the rest.
+function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
+  if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state)) return false;
+  if (!nullable(value.opened_at, notNegative) || !nullable(value.retry_at, notNegative)) return false;
+  if (
+    !nullable(
+      value.trial,
+      (trial) =>
+        isObject(trial) &&
+        string(trial.owner) &&
+        nullable(trial.conversation, string) &&
+        notNegative(trial.started) &&
+        notNegative(trial.deadline),
+    )
+  )
+    return false;
+  return (
+    Array.isArray(value.failures) &&
+    value.failures.every(
+      (failure: Json) => isObject(failure) && string(failure.conversation) && notNegative(failure.at),
+    )
+  );
+}
+
 // `control` is additive ledger metadata; keep the version and migrations unchanged.
 const META: Collection = {
   file: 'meta',
-  load(store, raw) {
+  load(store, raw, drop) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
     if (isObject(raw.e2e)) {
@@ -794,6 +818,15 @@ const META: Collection = {
     }
     const breaker = decodeCloneBreaker(raw.clone_breaker);
     if (breaker.ok) store.meta.clone_breaker = breaker.value;
+    if (isObject(raw.provider_breakers)) {
+      const breakers: Record<string, ProviderBreakerRecord> = Object.create(null);
+      for (const [tier, value] of Object.entries(raw.provider_breakers)) {
+        if (isProviderBreaker(value))
+          Object.defineProperty(breakers, tier, { value, enumerable: true, writable: true, configurable: true });
+        else drop('meta.provider_breakers', tier);
+      }
+      if (Object.keys(breakers).length) store.meta.provider_breakers = breakers;
+    }
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
       for (const [key, value] of Object.entries(raw.control)) {
@@ -812,8 +845,11 @@ const META: Collection = {
   },
   prune() {},
   save: (store) => {
-    const { control, ...meta } = store.meta;
-    return control && Object.keys(control).length ? { ...meta, control } : meta;
+    const { control, provider_breakers, ...meta } = store.meta;
+    const saved: typeof store.meta = { ...meta };
+    if (control && Object.keys(control).length) saved.control = control;
+    if (provider_breakers && Object.keys(provider_breakers).length) saved.provider_breakers = provider_breakers;
+    return saved;
   },
 };
 
