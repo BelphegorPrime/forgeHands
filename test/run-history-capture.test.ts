@@ -1,6 +1,7 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -35,8 +36,8 @@ const message = (text) => ({
   source: 'agent',
   llm_message: { role: 'assistant', content: [{ type: 'text', text }] },
 });
-const target = (root, run = snapshot) =>
-  join(root, 'owner__hello', String(run.issue), new Date(run.finished).toISOString() + '-' + run.label + '.md');
+const filename = (id) => 'conversation-' + createHash('sha256').update(id).digest('hex') + '.md';
+const target = (root, run = snapshot) => join(root, 'owner__hello', String(run.issue), filename(run.conversationId));
 
 async function fakeStore(t, api = async () => json({ items: [] })) {
   const dir = await temporary(t);
@@ -60,7 +61,7 @@ test('capture bounds paging, encodes the cursor and conversation, redacts, and a
       next_page_id: calls.length + 1 + '/+',
     });
   });
-  await history.capture(snapshot);
+  await history.capture(snapshot).complete;
   const file = target(root);
   const digest = await readFile(file, 'utf8');
   assert.match(digest, /Page 5/);
@@ -68,7 +69,7 @@ test('capture bounds paging, encodes the cursor and conversation, redacts, and a
   assert.equal((await lstat(file)).mode & 0o777, 0o600);
   for (const dir of [root, join(root, 'owner__hello'), join(root, 'owner__hello', '26')])
     assert.equal((await lstat(dir)).mode & 0o777, 0o700);
-  assert.deepEqual(await readdir(join(root, 'owner__hello', '26')), [new Date(now).toISOString() + '-ai:ready.md']);
+  assert.deepEqual(await readdir(join(root, 'owner__hello', '26')), [filename(snapshot.conversationId)]);
   assert.deepEqual(
     calls,
     Array.from({ length: 5 }, (_, i) => ({
@@ -92,24 +93,25 @@ test('repeated cursors stop and a bad later page discards all accumulated event 
         : json({ items: 'malformed payload' });
     return json({ items: [message('partial event text')], next_page_id: 'repeat' });
   });
-  await history.capture(snapshot);
+  await history.capture(snapshot).complete;
   assert.equal(count, 2);
   assert.match(await readFile(target(root), 'utf8'), /partial event text/);
 
   for (const kind of ['status', 'shape'] as const) {
     count = 0;
     failure = kind;
-    await history.capture(snapshot);
-    const digest = await readFile(target(root), 'utf8');
+    const run = { ...snapshot, conversationId: kind };
+    await history.capture(run).complete;
+    const digest = await readFile(target(root, run), 'utf8');
     assert.match(digest, /Result: finished/);
     assert.doesNotMatch(digest, /partial event text|forbidden raw body|malformed payload/);
   }
   assert.deepEqual(logs, ['could not read run history events', 'could not read run history events']);
 
   count = 0;
-  await history.capture({ ...snapshot, conversationId: undefined });
+  await history.capture({ ...snapshot, conversationId: undefined, issue: 99 }).complete;
   assert.equal(count, 0);
-  assert.doesNotMatch(await readFile(target(root), 'utf8'), /Conversation:|partial event text/);
+  await assert.rejects(lstat(join(root, 'owner__hello', '99')), { code: 'ENOENT' });
 });
 
 test('capture rejects path escapes and an unsafe directory; pruning ignores symlinks', async (t) => {
@@ -120,8 +122,8 @@ test('capture rejects path escapes and an unsafe directory; pruning ignores syml
   await writeFile(join(outside, retained), 'outside');
   await mkdir(root, { mode: 0o700 });
   await symlink(outside, join(root, 'owner__hello'));
-  await history.capture(snapshot);
-  await history.capture({ ...snapshot, label: '../escape' });
+  await history.capture(snapshot).complete;
+  await history.capture({ ...snapshot, repository: '../escape' }).complete;
   await history.prune(now, 1);
   assert.deepEqual(await readdir(outside), [retained]);
   assert.deepEqual(logs, ['could not write run history digest', 'could not write run history digest']);
@@ -164,14 +166,21 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
       return events();
     }
     if (pathname.endsWith('/events/search')) return json({ items: [] });
-    if (match && request.method === 'GET') return json({ execution_status: states.get(match[1]) ?? 'running' });
+    if (match && request.method === 'POST' && pathname.endsWith('/pause')) {
+      states.set(match[1], 'paused');
+      return new Response(null, { status: 202 });
+    }
+    if (match && request.method === 'GET') {
+      if (states.get(match[1]) === '404') return new Response(null, { status: 404 });
+      return json({ execution_status: states.get(match[1]) ?? 'running' });
+    }
     return json({});
   };
   const dispatcher = new Dispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
   const capture = dispatcher.runHistory.capture.bind(dispatcher.runHistory);
-  dispatcher.runHistory.capture = (run) => {
-    const write = capture(run);
-    captured.push(write);
+  dispatcher.runHistory.capture = (...args) => {
+    const write = capture(...args);
+    captured.push(write.complete);
     return write;
   };
   const prune = dispatcher.runHistory.prune.bind(dispatcher.runHistory);
@@ -180,7 +189,7 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
     pruned.push(scan);
     return scan;
   };
-  function add(id, state, label = 'ai:ready', pr?: number) {
+  function add(id, state, label = 'ai:ready', pr?: number, status = 'running') {
     const input = {
       key: 'owner/hello#26:' + label,
       label,
@@ -189,9 +198,9 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
         26,
         pr === undefined ? {} : { pull_request: { number: pr }, ci: { commit_sha: 'a'.repeat(40) } },
       ),
-      status: 'running',
+      status,
       created: clock - 1_000,
-      started: clock - 1_000,
+      started: status === 'running' ? clock - 1_000 : undefined,
       conversation_id: id,
     };
     states.set(id, state);
@@ -231,11 +240,13 @@ test('the real dispatcher captures worker and review attempts without blocking t
     ),
   ]);
   assert.equal(captured.length, 2);
+  await Promise.resolve();
   assert.equal(eventsRead.length, 2);
+  assert.match(await readFile(target(root, { ...snapshot, conversationId: 'worker-1' }), 'utf8'), /Result: finished/);
   resolveEvents(json({ items: [] }));
   await Promise.all(captured);
-  const worker = await readFile(target(root), 'utf8');
-  const review = await readFile(target(root, { ...snapshot, label: 'review:ok' }), 'utf8');
+  const worker = await readFile(target(root, { ...snapshot, conversationId: 'worker-1' }), 'utf8');
+  const review = await readFile(target(root, { ...snapshot, conversationId: 'review-1' }), 'utf8');
   assert.match(worker, /Kind: issue[\s\S]*Tier: free[\s\S]*Conversation: worker-1/);
   assert.match(review, /Issue: #26[\s\S]*PR: #40[\s\S]*Kind: ci_success[\s\S]*Conversation: review-1/);
 });
@@ -260,7 +271,7 @@ test('a main-red digest associates the synthetic PR number with the ticket of th
   );
   await dispatcher.tick();
   await Promise.all(captured);
-  const digest = await readFile(target(root, { ...snapshot, issue: 94, label: 'main:red' }), 'utf8');
+  const digest = await readFile(target(root, { ...snapshot, issue: 94, conversationId: 'revert-1' }), 'utf8');
   assert.match(digest, /Issue: #94[\s\S]*PR: #26[\s\S]*Kind: main_red/);
 });
 
@@ -274,7 +285,10 @@ test('an error retry captures the old conversation, but a paused continuation is
   assert.equal(retried.conversation_id, undefined);
   assert.equal(captured.length, 1);
   await Promise.all(captured);
-  assert.match(await readFile(target(root), 'utf8'), /Result: error[\s\S]*Conversation: retry-1/);
+  assert.match(
+    await readFile(target(root, { ...snapshot, conversationId: 'retry-1' }), 'utf8'),
+    /Result: error[\s\S]*Conversation: retry-1/,
+  );
   const continued = add('same-1', 'paused');
   await dispatcher.tick();
   assert.equal(continued.status, 'running');
@@ -287,7 +301,7 @@ test('an error retry captures the old conversation, but a paused continuation is
   assert.equal(captured.length, 2);
   await Promise.all(captured);
   assert.match(
-    await readFile(target(root, { ...snapshot, finished: now + 60_000 }), 'utf8'),
+    await readFile(target(root, { ...snapshot, conversationId: 'same-1' }), 'utf8'),
     /Result: finished[\s\S]*Conversation: same-1/,
   );
 });
@@ -339,7 +353,106 @@ test('a dispatcher pass without runs prunes only expired digests at most hourly'
 
 test('zero retention leaves old digests in place', async (t) => {
   const { root, history } = await fakeStore(t);
-  await history.capture(snapshot);
+  await history.capture(snapshot).complete;
   await history.prune(now + 100 * 24 * 60 * 60_000, 0);
   assert.match(await readFile(target(root), 'utf8'), /Run history/);
+});
+
+test('the first durable digest wins across restarts without losing another conversation in the same tick', async (t) => {
+  const { dir, root, history } = await fakeStore(t, async () => json({ items: [message('original evidence')] }));
+  const later = { ...snapshot, label: 'ai:other', finished: now + 30_000, result: 'deleted' };
+  const restarted = new RunHistory({
+    jobsFile: join(dir, 'jobs.json'),
+    api: async () => {
+      throw new Error('an installed digest must not fetch again');
+    },
+    logger: { error: assert.fail },
+    secrets: () => [],
+  });
+  const a = history.capture(snapshot);
+  const b = history.capture({ ...snapshot, conversationId: 'different' });
+  await Promise.all([a.complete, b.complete]);
+  await restarted.capture(later).complete;
+  assert.deepEqual(
+    (await readdir(join(root, 'owner__hello', '26'))).sort(),
+    [filename(snapshot.conversationId), filename('different')].sort(),
+  );
+  assert.match(await readFile(target(root), 'utf8'), /Result: finished[\s\S]*original evidence/);
+});
+
+test('a provider-deleted conversation gets only its metadata, not an event request', async (t) => {
+  const { dispatcher, add, captured, eventsRead, root } = await dispatcherFixture(t);
+  add('already-deleted', '404');
+  await dispatcher.tick();
+  await Promise.all(captured);
+  assert.equal(captured.length, 1);
+  assert.deepEqual(eventsRead, []);
+  const contents = await readFile(target(root, { ...snapshot, conversationId: 'already-deleted' }), 'utf8');
+  assert.match(contents, /Result: deleted[\s\S]*Conversation: already-deleted/);
+});
+
+test('retention uses the finished time for stable digests and keeps compatible subgroup paths', async (t) => {
+  const { root, history } = await fakeStore(t);
+  const groups = { ...snapshot, repository: 'Some/GitLab/repo', finished: now - 60 * 60 * 1_000 };
+  await history.capture(groups).complete;
+  const path = join(root, 'Some__GitLab__repo', '26', filename(snapshot.conversationId));
+  await history.prune(now, 1);
+  assert.match(await readFile(path, 'utf8'), /Repository: Some\/GitLab\/repo/);
+  await history.prune(now + 2 * 24 * 60 * 60_000, 1);
+  await assert.rejects(lstat(path), { code: 'ENOENT' });
+});
+
+test('interrupted E2E cleanup records confirmed inactive conversations before clearing their jobs', async (t) => {
+  const { dispatcher, add, captured, eventsRead, root, jobs } = await dispatcherFixture(t);
+  add('paused-by-cleanup', 'running');
+  add('already-completed', 'finished');
+  add('gone-before-cleanup', '404');
+  add(undefined, 'idle', 'ai:ready', undefined, 'queued');
+  await dispatcher.quiesceE2eJobs('owner/hello', [26], []);
+  await Promise.all(captured);
+  assert.equal(jobs.list().filter((job) => job.status === 'deleted').length, 4);
+  assert.equal(captured.length, 3);
+  assert.equal(eventsRead.length, 2);
+  assert.doesNotMatch(eventsRead.join(' '), /gone-before-cleanup/);
+  const names = ['paused-by-cleanup', 'already-completed', 'gone-before-cleanup'];
+  const outcomes = ['interrupted', 'finished', 'deleted'];
+  for (const [i, id] of names.entries()) {
+    const file = target(root, { ...snapshot, conversationId: id });
+    assert.match(await readFile(file, 'utf8'), new RegExp('Result: ' + outcomes[i]));
+  }
+});
+
+test('failed create requests without a conversation ID never write a run digest', async (t) => {
+  const { dispatcher, add, captured, root } = await dispatcherFixture(t);
+  const queued = add(undefined, 'idle', 'ai:ready', undefined, 'queued');
+  await dispatcher.tick(); // mock answers POST /api/conversations with 200 but no ID
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.attempts, 1);
+  assert.equal(queued.conversation_id, undefined);
+  assert.deepEqual(captured, []);
+  await assert.rejects(lstat(root), { code: 'ENOENT' });
+});
+
+test('a provider-finished conversation can be classified as no delivery even without events', async (t) => {
+  const { dispatcher, add, captured, root } = await dispatcherFixture(
+    t,
+    {},
+    async () => new Response(null, { status: 404 }),
+  );
+  dispatcher.deliveryCheck.checkDelivery = async (job) => {
+    job.result = 'no_delivery';
+  };
+  add('ended-empty', 'finished');
+  await dispatcher.tick();
+  await Promise.all(captured);
+  const digest = await readFile(target(root, { ...snapshot, conversationId: 'ended-empty' }), 'utf8');
+  assert.match(digest, /Result: finished[\s\S]*Outcome: no_delivery/);
+  assert.doesNotMatch(digest, /## Final message/);
+});
+
+test('supported route label names never become path components', async (t) => {
+  const { root, history } = await fakeStore(t);
+  const run = { ...snapshot, label: 'review/next step' };
+  await history.capture(run).complete;
+  assert.match(await readFile(target(root, run), 'utf8'), /Label: review\/next step/);
 });
