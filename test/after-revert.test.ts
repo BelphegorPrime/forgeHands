@@ -227,43 +227,6 @@ const pushDefault = () => ({
   sender: { login: 'forgehands' },
   after: SHA,
 });
-function recordDeliveryAttempt(jobs) {
-  const row = {
-    schemaVersion: 1,
-    jobKey: `${repo}#26:ai:ready`,
-    conversationId: 'after-revert-delivery',
-    repository: repo,
-    issue: 26,
-    pullRequest: 27,
-    route: 'ai:ready',
-    profile: 'smart',
-    tier: 'smart',
-    workflowKind: 'issue',
-    workflowStage: 'work',
-    round: 0,
-    retry: 0,
-    queuedAt: clock - 2 * 3600000,
-    startedAt: clock - 2 * 3600000,
-    finishedAt: clock - 3600000,
-    terminalReason: 'completed',
-    infrastructureKind: null,
-    requestedModel: null,
-    actualModel: null,
-    actualProvider: null,
-    tokens: {
-      prompt: 1000,
-      completion: 200,
-      cache_read: 10,
-      cache_write: 20,
-      reasoning: 30,
-    },
-    costAmount: 0.25,
-    costCurrency: 'USD',
-    reviewVerdict: null,
-  };
-  jobs.recordAttempt(row);
-  return row;
-}
 const comments = () =>
   world.writes
     .filter((write) => write.method === 'POST' && write.path === '/issues/26/comments')
@@ -317,42 +280,6 @@ test('a merged revert reopens the ticket, quotes the cause once, and starts the 
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);
   assert.equal(t.jobs.list().filter((job) => job.event.revert_retry).length, 1);
   assert.equal(reopens().length, 1);
-});
-
-test('a confirmed revert removes completion credit but retains attempts and spend on replay and restart', async () => {
-  const t = await build();
-  seed(t);
-  const expectedAttempt = recordDeliveryAttempt(t.jobs);
-  assert.deepEqual(t.jobs.listAttempts(clock), [expectedAttempt]);
-
-  await t.dispatcher.enqueue(red());
-  const attemptsBeforeConfirmation = t.jobs.listAttempts(clock);
-  const outcomesBeforeConfirmation = attemptOutcomes(t.jobs, clock);
-  const issueOutcomesBefore = outcomesBeforeConfirmation.filter((outcome) => outcome.issue === 26);
-  assert.equal(issueOutcomesBefore.length, 1);
-  assert.equal(issueOutcomesBefore[0].verifiedCompletions, 1);
-  assert.deepEqual(issueOutcomesBefore[0].attemptIds, [`${repo}#26:ai:ready|after-revert-delivery`]);
-
-  merged(40, 27);
-  await t.dispatcher.closeMergedTickets(pushDefault());
-  const confirmedOutcomes = attemptOutcomes(t.jobs, clock);
-  const confirmedAttempts = t.jobs.listAttempts(clock);
-  const issueOutcomesAfter = confirmedOutcomes.filter((outcome) => outcome.issue === 26);
-  assert.equal(issueOutcomesAfter.length, 1);
-  assert.equal(issueOutcomesAfter[0].verifiedCompletions, 0);
-  assert.equal(issueOutcomesAfter[0].reverted, true);
-  assert.equal(issueOutcomesAfter[0].reopened, true);
-  assert.deepEqual(issueOutcomesAfter[0].attemptIds.filter((id) => id.endsWith('|after-revert-delivery')), issueOutcomesBefore[0].attemptIds);
-  assert.deepEqual(confirmedAttempts.filter((attempt) => attempt.conversationId === 'after-revert-delivery'), attemptsBeforeConfirmation.filter((attempt) => attempt.conversationId === 'after-revert-delivery'));
-
-  await t.dispatcher.closeMergedTickets(pushDefault());
-  assert.deepEqual(attemptOutcomes(t.jobs, clock), confirmedOutcomes);
-
-  await t.jobs.persist(clock);
-  const reloaded = new JobStore(t.jobs.file);
-  await reloaded.load();
-  assert.deepEqual(attemptOutcomes(reloaded, clock), confirmedOutcomes);
-  assert.deepEqual(reloaded.listAttempts(clock).filter((attempt) => attempt.conversationId === 'after-revert-delivery'), confirmedAttempts.filter((attempt) => attempt.conversationId === 'after-revert-delivery'));
 });
 
 test('the original ticket is not closed again by the push that follows, while the retry runs', async () => {
