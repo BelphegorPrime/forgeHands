@@ -2,6 +2,7 @@
 // and the start of a conversation.
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { REVERT_BRANCH } from './bot.ts';
 import { buildPrompt } from './prompt.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
@@ -46,6 +47,7 @@ export type SchedulerHost = Pick<
   | 'usedFor'
   | 'roundsUsedUp'
   | 'route'
+  | 'revertKeeper'
   | 'sameHeadReviewEligible'
   | 'securityReview'
   | 'tierOf'
@@ -57,6 +59,21 @@ export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
+
+  private revertContext(event: Job['event']) {
+    const ref = event.pull_request?.head_ref;
+    if (!ref || !REVERT_BRANCH.test(ref)) return null;
+    const number = Number(ref.slice('ai/revert-'.length));
+    const record =
+      Number.isSafeInteger(number) && number > 0
+        ? this.host.revertKeeper.reviewSource(event.repository.full_name, number)
+        : undefined;
+    const sha = record?.sha;
+    return {
+      number,
+      sha: typeof sha === 'string' && (sha.length === 40 || sha.length === 64) && !/[^0-9a-f]/i.test(sha) ? sha : null,
+    };
+  }
 
   constructor(host: SchedulerHost) {
     this.host = host;
@@ -259,7 +276,11 @@ export class Scheduler {
 
   // The queue view sorts by the same comparison that pickNext uses to pick a single head.
   orderQueued(jobs: Job[], now: number): Job[] {
-    const inherited = inheritedPriorities(this.host, now);
+    return this.sortQueued(jobs, now, inheritedPriorities(this.host, now));
+  }
+
+  // Copy `jobs` sorted with `before` against the given inheritance snapshot, so every caller sorts by the same comparison.
+  private sortQueued(jobs: Job[], now: number, inherited: Map<string, number>): Job[] {
     return [...jobs].sort((a, b) =>
       this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0,
     );
@@ -296,18 +317,22 @@ export class Scheduler {
   holdOf(
     job: Job,
     now: number,
-  ): { reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly'; tier?: string } | null {
+  ): {
+    reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly';
+    tier?: string;
+    scope?: 'global' | 'tier';
+  } | null {
     if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
     if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency' };
+    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
     const tierLimit = effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier;
     if (running.filter((other) => this.host.tierOf(other) === tier).length >= tierLimit)
-      return { reason: 'concurrency' };
+      return { reason: 'concurrency', tier, scope: 'tier' };
     const startedLastHour = this.host.jobs
       .list()
       .filter((other) => other.started && other.started > now - 3600000).length;
@@ -466,7 +491,10 @@ export class Scheduler {
         content: [
           {
             type: 'text',
-            text: buildPrompt(job.event, this.host.config, checks, notes) + handbackLine(job) + stallLine(job.event),
+            text:
+              buildPrompt(job.event, this.host.config, checks, notes, undefined, this.revertContext(job.event)) +
+              handbackLine(job) +
+              stallLine(job.event),
           },
         ],
       },

@@ -390,6 +390,15 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
+/** One provider failure attributed to a conversation and time. */
+export interface ProviderFailureRecord { conversation: string; at: number }
+
+/** Durable provider breaker state and its failure evidence. */
+export interface ProviderBreakerRecord { state: CloneBreakerState; opened_at: number | null; retry_at: number | null; trial: CloneBreakerTrial | null; failures: ProviderFailureRecord[] }
+
+/** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
+export type ProviderBreakerSnapshot = CloneBreakerSnapshot;
+
 /** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;
@@ -477,7 +486,7 @@ export interface ForgeEvent extends BaseEvent {
   /** The changed files that match the deny list of the merge policy (security review runs only). */
   protected_files?: string[];
   /** A comment of HUMAN_LOGIN that started this run again (COMMENT_RESTARTS): the comment's id and its author. */
-  comment?: { id: string; login: string | null };
+  comment?: { id: string; login: string | null; review_epic?: true };
   /** A body edit asks for a second review of a head that already has one: the review gets its own job key and clone directory. */
   rereview?: boolean;
   /** PR comment that earned the single same-head review attempt. */

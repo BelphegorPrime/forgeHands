@@ -31,6 +31,7 @@ import type {
   MergeRecord,
   NewJob,
   OperatorRecord,
+  ProviderBreakerRecord,
   ReviewRoundRecord,
   RerunRecord,
   ScopeRequestRecord,
@@ -109,6 +110,7 @@ export class JobStore {
     digest_sent?: string;
     e2e?: E2eLedger;
     clone_breaker?: CloneBreakerRecord;
+    provider_breakers?: Record<string, ProviderBreakerRecord>;
     control?: Record<string, ControlRecord>;
   } = {};
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
@@ -168,6 +170,12 @@ export class JobStore {
     Object.defineProperty(setters, label, { value: by, enumerable: true, writable: true, configurable: true });
     this.prioritySetters.set(issueKey, setters);
     return true;
+  }
+
+  recordExhaustionSplit(repository: string, number: number): void {
+    const key = exhaustionSplitKey(repository, number);
+    if (key === undefined || this.exhaustionSplits.has(key)) return;
+    this.exhaustionSplits.set(key, true);
   }
 
   hasExhaustionSplit(repository: string, number: number): boolean {

@@ -217,21 +217,60 @@ test('a ticket without a Steps section has nothing for rule 1 to check', async (
   assert.deepEqual(await ticketViolations(body), []);
 });
 
+test('rule 5 advises when Files is absent (including a heading only inside a fence)', async () => {
+  const body = ['```md', '## Files', '```', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const found = await ticketViolations(body);
+  assert.deepEqual(found, [
+    {
+      rule: 5,
+      scope: true,
+      blockable: true,
+      text: 'Files heading missing',
+      note: 'the ticket does not list any files; add the paths to a Files section',
+    },
+  ]);
+  assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+});
+
+test('rule 5 identifies the first empty Files section and retains its exact source line', async () => {
+  const acceptance = ['## Acceptance', '```sh', 'npm test', '```'];
+  for (const [prefix, source, text] of [
+    [[], '## Files', 'line 1: Files lists no file'],
+    [['Context', ''], '## Exact files:', 'line 3: Exact files lists no file'],
+  ]) {
+    const body = [...prefix, source, 'None yet.', '## File list', '', ...acceptance].join('\r\n');
+    const found = await ticketViolations(body);
+    assert.deepEqual(found, [
+      {
+        rule: 5,
+        scope: true,
+        blockable: true,
+        line: prefix.length + 1,
+        source,
+        text,
+        note: 'the ticket does not list any files; add the paths to a Files section',
+      },
+    ]);
+    assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+    assert.deepEqual(await ticketViolations(body.replace('## File list', '## File list\r\n- src/example.ts')), []);
+  }
+});
+
 test('rule 2 breaks on a missing Acceptance section, one without a fence, and one with an empty fence', async () => {
   const missing = ['## Steps', '1. Do it.'].join('\n');
   const nofence = ['## Acceptance', 'Run npm test and read the output.'].join('\n');
   const empty = ['## Acceptance', '```sh', '   ', '```'].join('\n');
   const [a, b, c] = await Promise.all([missing, nofence, empty].map((body) => ticketViolations(body)));
-  assert.deepEqual(rulesOf(a), [2]);
+  assert.deepEqual(rulesOf(a), [2, 5]);
   assert.match(a[0].text, /no Acceptance section/);
-  assert.deepEqual(rulesOf(b), [2]);
+  assert.deepEqual(rulesOf(b), [2, 5]);
   assert.match(b[0].text, /no fenced command block/);
-  assert.deepEqual(rulesOf(c), [2]);
+  assert.deepEqual(rulesOf(c), [2, 5]);
 });
 
 test('rule 2 is not fooled by a heading inside a code block', async () => {
   const body = ['## Steps', '```md', '## Acceptance', '```', '1. Do it.'].join('\n');
-  assert.deepEqual(rulesOf(await ticketViolations(body)), [2]);
+  assert.deepEqual(rulesOf(await ticketViolations(body)), [2, 5]);
 });
 
 test('rule 3 breaks on a placeholder command and on a quote that is never closed', async () => {
@@ -240,15 +279,15 @@ test('rule 3 breaks on a placeholder command and on a quote that is never closed
   const open = ['## Acceptance', '```sh', 'echo "hello', '```'].join('\n');
   assert.match((await ticketViolations(placeholder))[0].text, /placeholder/);
   assert.match((await ticketViolations(dots))[0].text, /placeholder/);
-  assert.deepEqual(rulesOf(await ticketViolations(open)), [3]);
+  assert.deepEqual(rulesOf(await ticketViolations(open)), [3, 5]);
   assert.match((await ticketViolations(open))[0].text, /quote that is never closed/);
 });
 
 test('rule 3 is not fooled by an apostrophe in a comment, and reads a quote that closes on a later line', async () => {
   const comment = ['## Acceptance', '```sh', "# don't panic", 'npm test', '```'].join('\n');
   const multiline = ['## Acceptance', '```sh', 'grep -q "a', 'b" file.txt', '```'].join('\n');
-  assert.deepEqual(await ticketViolations(comment), []);
-  assert.deepEqual(await ticketViolations(multiline), []);
+  assert.deepEqual(rulesOf(await ticketViolations(comment)), [5]);
+  assert.deepEqual(rulesOf(await ticketViolations(multiline)), [5]);
 });
 
 test('rule 4 breaks when no listed file exists and nothing in the ticket says that it creates one', async () => {
