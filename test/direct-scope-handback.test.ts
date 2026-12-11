@@ -230,7 +230,7 @@ test('captures issue branch and PR heads before starting OpenHands; discussion t
   assert.deepEqual(state.pages, [1, 2]);
   assert.deepEqual(job.scope_launch, {
     login: 'worker',
-    issue_baseline: { branchTip: BASE, pull: { number: 34, head: BASE } },
+    issue_baseline: { branchTip: BASE, pull: { pullNumber: 34, head: BASE } },
   });
   state.pulls[0].updated_at = '2026-12-01T00:00:00Z';
   assert.equal((await discussion(job))?.pull?.number, 34);

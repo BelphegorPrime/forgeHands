@@ -127,7 +127,7 @@ export class DeliveryCheck {
           if (!ref) return;
           if (ref !== branch) continue;
           if (!scopeRepo(headRepo) || !scopeSha(entry.head?.sha) || pull) return;
-          pull = { number: entry.number, head: entry.head.sha };
+          pull = { pullNumber: entry.number, head: entry.head.sha };
         }
       }
     } catch {
@@ -172,13 +172,13 @@ export class DeliveryCheck {
       if (
         !current ||
         baseline.branchTip !== current.branchTip ||
-        baseline.pull?.number !== current.pull?.number ||
+        baseline.pull?.pullNumber !== current.pull?.pullNumber ||
         baseline.pull?.head !== current.pull?.head
       )
         return null;
       if (!current.pull) return { issue, pull: null };
-      const pull = await forge.getPull(key, current.pull.number);
-      return pull?.number === current.pull.number &&
+      const pull = await forge.getPull(key, current.pull.pullNumber);
+      return pull?.number === current.pull.pullNumber &&
         verifiedSameRepository(pull, key) &&
         pullBranch(pull) === branch &&
         pull.head?.sha === current.pull.head &&
