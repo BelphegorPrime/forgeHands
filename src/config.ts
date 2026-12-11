@@ -1,12 +1,18 @@
-import { URL } from 'node:url';
 import { dirname, isAbsolute, normalize } from 'node:path';
-import { globToRegExp } from './utils/glob.ts';
-import { FORGES } from './forge/index.ts';
-import type { ForgeKind } from './types/forge.ts';
-import { parseNotify } from './notify/config.ts';
-import { SCENARIO_NAMES } from './e2e/scenarios.ts';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import { assertRiskStartup, parseRiskPolicy } from './agent/risk-config.ts';
+import {
+  configNumber,
+  decodeBinaryFlag,
+  decodeConfigHttpUrl,
+  decodeConfigLogin,
+  decodeJsonConfigObject,
+  decodeStringList,
+} from './config-decoders.ts';
+import { SCENARIO_NAMES } from './e2e/scenarios.ts';
+import { FORGES } from './forge/index.ts';
+import { parseNotify } from './notify/config.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
+import type { ForgeKind } from './types/forge.ts';
 import type {
   Config,
   DirectConfig,
@@ -19,45 +25,37 @@ import type {
   Route,
   RouteKind,
 } from './types.ts';
+import { decodeRecord } from './utils/decoder.ts';
+import { globToRegExp } from './utils/glob.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // owner/name; GitLab projects may sit in subgroups (group/sub/name).
 const REPO = /^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)+$/;
 
 function httpUrl(value: string, name: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(name + ' must be a valid URL');
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+  const decoded = decodeConfigHttpUrl(value);
+  if (!decoded.ok) {
+    if (decoded.issues[0]?.code === 'invalid_format') throw new Error(name + ' must be a valid URL');
     throw new Error(name + ' requires http(s) and no embedded credentials');
   }
-  return url;
+  return decoded.value;
 }
 
 function positiveInt<F extends number | null>(value: unknown, fallback: F, name: string, max = 100000): number | F {
   if (value === undefined || value === '') return fallback;
-  const number = Number(value);
-  if (!Number.isInteger(number) || number < 1 || number > max)
-    throw new Error(name + ' must be an integer between 1 and ' + max);
-  return number;
+  const decoded = configNumber(1, max)(value);
+  if (!decoded.ok) throw new Error(name + ' must be an integer between 1 and ' + max);
+  return decoded.value;
 }
 
 // LABEL_ROUTES ("on": "pull_request" for a label on a pull request, a follow-up round): {"ai:plan": {"profile": "<agent profile uuid>", "tier": "strong", "max_iterations": 80, "max_budget": 1.5}, ...}
 function parseRoutes(text: string): Map<string, Route> {
-  let parsed: Json;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('LABEL_ROUTES must be valid JSON');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).length === 0) {
+  const decoded = decodeJsonConfigObject(text);
+  if (!decoded.ok && decoded.issues[0]?.code === 'invalid_format') throw new Error('LABEL_ROUTES must be valid JSON');
+  if (!decoded.ok || Object.keys(decoded.value).length === 0)
     throw new Error('LABEL_ROUTES must be a non-empty JSON object');
-  }
   const routes = new Map<string, Route>();
-  for (const [label, route] of Object.entries(parsed as Record<string, Json>)) {
+  for (const [label, route] of Object.entries(decoded.value as Record<string, Json>)) {
     if (!route || typeof route !== 'object' || !UUID.test(String(route.profile || ''))) {
       throw new Error('LABEL_ROUTES entry ' + label + ' needs a "profile" agent profile UUID');
     }
@@ -124,34 +122,33 @@ function parseRoutes(text: string): Map<string, Route> {
 // Each one, taken as a literal path (wildcards become `x`), must match a deny pattern, otherwise it could never apply.
 function parseTwoKeys(name: string, value: unknown, deny: string[]): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.some((glob: unknown) => typeof glob !== 'string' || !glob.trim()))
+  const decoded = decodeStringList(value);
+  if (!decoded.ok || decoded.value.some((glob) => !glob.trim()))
     throw new Error('MERGE_POLICY: two_keys of ' + name + ' must be a list of patterns');
-  if (!deny.length && value.length) throw new Error('MERGE_POLICY: two_keys of ' + name + ' needs a deny list');
+  if (!deny.length && decoded.value.length) throw new Error('MERGE_POLICY: two_keys of ' + name + ' needs a deny list');
   const denyRules = deny.map(globToRegExp);
-  for (const glob of value as string[]) {
+  for (const glob of decoded.value) {
     const literal = glob.replace(/\*+/g, 'x').replace(/\?/g, 'x');
     if (!denyRules.some((rule) => rule.test(literal)))
       throw new Error('MERGE_POLICY: two_keys pattern ' + glob + ' of ' + name + ' is not covered by a deny pattern');
   }
-  return [...(value as string[])];
+  return [...decoded.value];
 }
 
 function parseMergePolicy(text: string | undefined): Map<string, MergeRule> {
   const policy = new Map<string, MergeRule>();
   if (!text) return policy;
-  let parsed: Json;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error('MERGE_POLICY must be valid JSON');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+  const decoded = decodeJsonConfigObject(text);
+  if (!decoded.ok) {
+    if (decoded.issues[0]?.code === 'invalid_format') throw new Error('MERGE_POLICY must be valid JSON');
     throw new Error('MERGE_POLICY must be a JSON object');
-  for (const [name, rule] of Object.entries(parsed as Record<string, Json>)) {
+  }
+  for (const [name, rule] of Object.entries(decoded.value as Record<string, Json>)) {
     if (!REPO.test(name.toLowerCase())) throw new Error('MERGE_POLICY: ' + name + ' is not owner/repository');
-    const deny = rule?.deny ?? [];
-    if (!Array.isArray(deny) || deny.some((glob: unknown) => typeof glob !== 'string' || !glob))
+    const decodedDeny = decodeStringList(rule?.deny ?? []);
+    if (!decodedDeny.ok || decodedDeny.value.some((glob) => !glob))
       throw new Error('MERGE_POLICY: deny of ' + name + ' must be a list of patterns');
+    const deny = decodedDeny.value;
     // Optional: why a pattern needs a human, said in the comment that hands such a pull request over.
     const reasons = rule?.reasons ?? {};
     if (
@@ -182,18 +179,16 @@ function parseMergePolicy(text: string | undefined): Map<string, MergeRule> {
 // DELETE_AFTER_DAYS and DELETE_FAILED_AFTER_DAYS: whole days, 0 = off (DELETE_FAILED_AFTER_DAYS: 0 means the DELETE_AFTER_DAYS value).
 function deleteDays(value: string | undefined, name: string): number {
   if (value === undefined || value === '') return 0;
-  const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 3650)
-    throw new Error(name + ' must be an integer between 0 and 3650');
-  return days;
+  const decoded = configNumber(0, 3650)(value);
+  if (!decoded.ok) throw new Error(name + ' must be an integer between 0 and 3650');
+  return decoded.value;
 }
 
 function archiveDays(value: string | undefined): number {
   if (value === undefined || value === '') return 7;
-  const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 3650)
-    throw new Error('ARCHIVE_AFTER_DAYS must be an integer between 0 and 3650');
-  return days;
+  const decoded = configNumber(0, 3650)(value);
+  if (!decoded.ok) throw new Error('ARCHIVE_AFTER_DAYS must be an integer between 0 and 3650');
+  return decoded.value;
 }
 
 // WORKSPACE_CLEANUP_DIR: the host directory the OpenHands workspace is mounted from, as this container sees it. Empty switches the cleanup
@@ -213,10 +208,9 @@ export function cleanupDirOf(value: string | undefined): string | null {
 // Hours of the cleanup settings: a number of hours, 0 included, at most a year.
 function hoursOf(value: string | undefined, fallback: number, name: string): number {
   if (value === undefined || value === '') return fallback;
-  const hours = Number(value);
-  if (!Number.isFinite(hours) || hours < 0 || hours > 8760)
-    throw new Error(name + ' must be a number of hours between 0 and 8760');
-  return hours;
+  const decoded = configNumber(0, 8760, false)(value);
+  if (!decoded.ok) throw new Error(name + ' must be a number of hours between 0 and 8760');
+  return decoded.value;
 }
 
 // DISK_WARN_PERCENT (an integer from 0 to 100, 0 = off) and DISK_MIN_FREE_GB (a number of gigabytes, 0 = off).
@@ -228,10 +222,9 @@ function diskPercentOf(value: string | undefined): number {
 }
 function diskFreeGbOf(value: string | undefined): number {
   if (value === undefined || value === '') return 3;
-  const gb = Number(value);
-  if (!Number.isFinite(gb) || gb < 0 || gb > 100000)
-    throw new Error('DISK_MIN_FREE_GB must be a number of gigabytes between 0 and 100000');
-  return gb;
+  const decoded = configNumber(0, 100000, false)(value);
+  if (!decoded.ok) throw new Error('DISK_MIN_FREE_GB must be a number of gigabytes between 0 and 100000');
+  return decoded.value;
 }
 
 // OPERATOR_LABEL: a label name of at most 50 characters (Forgejo's limit) without a comma (the label lists of the prompts are comma separated).
@@ -251,22 +244,25 @@ export function operatorLabelOf(value: string | undefined): string {
 // LEDGER_SYNC_HOURS (0 = off) and STATUS_HIDE_DAYS (0 = hide nothing): whole numbers with a default.
 function wholeOf(value: string | undefined, fallback: number, name: string, max: number): number {
   if (value === undefined || value === '') return fallback;
-  const number = Number(value);
-  if (!Number.isInteger(number) || number < 0 || number > max)
-    throw new Error(name + ' must be an integer between 0 and ' + max);
-  return number;
+  const decoded = configNumber(0, max)(value);
+  if (!decoded.ok) throw new Error(name + ' must be an integer between 0 and ' + max);
+  return decoded.value;
 }
 
 function remindDays(value: string | undefined): number {
   if (value === undefined || value === '') return 0;
-  const days = Number(value);
-  if (!Number.isInteger(days) || days < 0 || days > 365)
-    throw new Error('REMIND_AFTER_DAYS must be an integer between 0 and 365');
-  return days;
+  const decoded = configNumber(0, 365)(value);
+  if (!decoded.ok) throw new Error('REMIND_AFTER_DAYS must be an integer between 0 and 365');
+  return decoded.value;
 }
 
 function parseEpicCloseHoldRepos(value: string | undefined, allowed: Set<string>, forge: string): Set<string> {
-  const repos = new Set((value || '').split(',').map((entry) => entry.trim().toLowerCase()).filter(Boolean));
+  const repos = new Set(
+    (value || '')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
   if (repos.size && forge === 'gitlab')
     throw new Error('EPIC_CLOSE_HOLD_REPOS is supported only with FORGE=forgejo or FORGE=gitea');
   for (const repo of repos) {
@@ -299,8 +295,9 @@ function parseHumanLogin(value: string | undefined): string | null {
     .trim()
     .replace(/^@/, '');
   if (!login) return null;
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login)) throw new Error('HUMAN_LOGIN must be a Forgejo login');
-  return login;
+  const decoded = decodeConfigLogin(login);
+  if (!decoded.ok) throw new Error('HUMAN_LOGIN must be a Forgejo login');
+  return decoded.value;
 }
 
 // RELEASE_ALLOWED_SENDERS: only these logins, plus HUMAN_LOGIN, may authorize a release route; never echo a rejected value.
@@ -311,10 +308,9 @@ function parseLoginList(value: string | undefined, name: string): string[] {
     const trimmed = entry.trim();
     if (!trimmed) continue;
     const login = trimmed.replace(/^@/, '');
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(login)) {
-      throw new Error(name + ' has an invalid login');
-    }
-    logins.push(login.toLowerCase());
+    const decoded = decodeConfigLogin(login);
+    if (!decoded.ok) throw new Error(name + ' has an invalid login');
+    logins.push(decoded.value.toLowerCase());
   }
   return logins;
 }
@@ -323,15 +319,9 @@ function parseLoginList(value: string | undefined, name: string): string[] {
 function parseRepoWeights(raw: string | undefined): Map<string, number> {
   const weights = new Map<string, number>();
   if (!raw || !raw.trim()) return weights;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
-  for (const [repo, weight] of Object.entries(parsed as Record<string, unknown>)) {
+  const decoded = decodeJsonConfigObject(raw);
+  if (!decoded.ok) throw new Error('REPO_WEIGHTS must be a JSON object such as {"owner/repo": 2}');
+  for (const [repo, weight] of Object.entries(decoded.value)) {
     if (!REPO.test(repo.toLowerCase())) throw new Error('Invalid REPO_WEIGHTS entry: ' + repo);
     if (typeof weight !== 'number' || !(weight > 0) || weight > 1000)
       throw new Error('REPO_WEIGHTS: the weight of ' + repo + ' must be a number above 0 and at most 1000');
@@ -343,15 +333,9 @@ function parseRepoWeights(raw: string | undefined): Map<string, number> {
 function parsePriorityLabels(raw: string | undefined): Map<string, number> {
   const result = new Map<string, number>();
   if (raw === undefined || raw === '') return result;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
-  const entries = Object.entries(parsed as Record<string, unknown>);
+  const decoded = decodeJsonConfigObject(raw);
+  if (!decoded.ok) throw new Error('PRIORITY_LABELS must be a JSON object such as {"prio:urgent": 100}');
+  const entries = Object.entries(decoded.value);
   if (entries.length > 50) throw new Error('PRIORITY_LABELS must have at most 50 entries');
   for (const [label, value] of entries) {
     if (!label.trim() || label.length > 100)
@@ -389,25 +373,18 @@ function releaseField(repository: string, field: string): ReleaseFieldContext {
 function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
   const repos = new Map<string, ReleaseRepoSettings>();
   if (!raw || !raw.trim()) return repos;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+  const decoded = decodeJsonConfigObject(raw);
+  if (!decoded.ok)
     throw new Error('RELEASE_REPOS must be a JSON object keyed by repository such as {"owner/repo": {}}');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('RELEASE_REPOS must be a JSON object keyed by repository such as {"owner/repo": {}}');
-  }
-  for (const [rawKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [rawKey, value] of Object.entries(decoded.value)) {
     const key = rawKey.trim().toLowerCase();
     if (!REPO.test(key))
       throw new Error(
         'RELEASE_REPOS: invalid repository key; use a full name such as owner/name (GitLab: group/sub/name)',
       );
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      releaseError(key, null, 'must be an object');
-    }
-    const entry = value as Record<string, unknown>;
+    const decodedEntry = decodeRecord(value);
+    if (!decodedEntry.ok) releaseError(key, null, 'must be an object');
+    const entry = decodedEntry.value;
 
     const rawTag = entry.tag_pattern === undefined ? 'v{version}' : entry.tag_pattern;
     if (typeof rawTag !== 'string' || (rawTag.match(/\{version\}/g) || []).length !== 1) {
@@ -962,30 +939,25 @@ function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: bool
 
 // STATUS_PUBLIC: a 0/1 switch that is off unless set to 1; any other value is a mistake worth a clear message.
 function statusPublicOf(value: string | undefined): boolean {
-  if (value === undefined || value === '' || value === '0') return false;
-  if (value === '1') return true;
-  throw new Error('STATUS_PUBLIC must be 0 or 1');
+  return switchDefault(value, false, 'STATUS_PUBLIC');
 }
 
 // A 0/1 switch that is on unless set to 0; any other value is a mistake worth a clear message.
 function reviewSwitch(value: string | undefined): boolean {
-  if (value === undefined || value === '' || value === '1') return true;
-  if (value === '0') return false;
-  throw new Error('REVIEW_WITHOUT_CI must be 0 or 1');
+  return switchDefault(value, true, 'REVIEW_WITHOUT_CI');
 }
 
 // CHECKS_FROM_CI: a 0/1 switch that is on unless set to 0; any other value is a mistake worth a clear message.
 function checksFromCiOf(value: string | undefined): boolean {
-  if (value === undefined || value === '' || value === '1') return true;
-  if (value === '0') return false;
-  throw new Error('CHECKS_FROM_CI must be 0 or 1');
+  return switchDefault(value, true, 'CHECKS_FROM_CI');
 }
 
 // TICKET_PREFLIGHT: 1 (default) or 0; any other value is a mistake worth a clear message.
 function ticketPreflightOf(value: string | undefined): boolean {
-  if (value === undefined || value === '' || value === '1') return true;
-  if (value === '0') return false;
-  throw new Error('TICKET_PREFLIGHT must be 1 or 0');
+  if (value === undefined || value === '') return true;
+  const decoded = decodeBinaryFlag(value);
+  if (!decoded.ok) throw new Error('TICKET_PREFLIGHT must be 1 or 0');
+  return decoded.value;
 }
 
 // TICKET_PREFLIGHT_BLOCK: a comma list of the rule numbers 1 to 4 whose findings reject a ticket, sorted; `none` for no rule. Unset or blank is
@@ -1005,18 +977,15 @@ function ticketPreflightBlockOf(value: string | undefined): number[] {
 
 // FAILURE_ESCALATE: a 0/1 switch that is on unless set to 0; any other value is a mistake worth a clear message.
 function failureEscalateOf(value: string | undefined): boolean {
-  if (value === undefined || value === '' || value === '1') return true;
-  if (value === '0') return false;
-  throw new Error('FAILURE_ESCALATE must be 0 or 1');
+  return switchDefault(value, true, 'FAILURE_ESCALATE');
 }
 
 // REVERT_RATE_ALERT: a percentage from 0 (off) to 100, default off; a decimal share is allowed (0.5).
 function revertRateAlertOf(value: string | undefined): number {
   if (value === undefined || value === '') return 0;
-  const percent = Number(value);
-  if (!Number.isFinite(percent) || percent < 0 || percent > 100)
-    throw new Error('REVERT_RATE_ALERT must be a percentage from 0 (off) to 100');
-  return percent;
+  const decoded = configNumber(0, 100, false)(value);
+  if (!decoded.ok) throw new Error('REVERT_RATE_ALERT must be a percentage from 0 (off) to 100');
+  return decoded.value;
 }
 
 // NUDGE_AT_PERCENT: an integer from 0 (off) to 95, default 65.
@@ -1054,14 +1023,12 @@ function commentRestartsOf(value: string | undefined): number {
 // A 0/1 switch with a default; any other value is a mistake worth a clear message.
 function switchDefault(value: string | undefined, fallback: boolean, name: string): boolean {
   if (value === undefined || value === '') return fallback;
-  if (value === '1') return true;
-  if (value === '0') return false;
-  throw new Error(name + ' must be 0 or 1');
+  const decoded = decodeBinaryFlag(value);
+  if (!decoded.ok) throw new Error(name + ' must be 0 or 1');
+  return decoded.value;
 }
 
 // A 0/1 switch that is off unless set to 1; any other value is a mistake worth a clear message.
 function switchOff(value: string | undefined, name: string): boolean {
-  if (value === undefined || value === '' || value === '0') return false;
-  if (value === '1') return true;
-  throw new Error(name + ' must be 0 or 1');
+  return switchDefault(value, false, name);
 }
