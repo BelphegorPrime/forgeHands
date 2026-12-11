@@ -5,6 +5,7 @@ import {
   DECISION_STATUSES,
   decisionContinuationKey,
   parseDecisionRequest,
+  parseDecisionRecord,
 } from '../src/types/decision.ts';
 
 function validRequest() {
@@ -95,7 +96,10 @@ test('parseDecisionRequest rejects 11 options', () => {
 
 test('parseDecisionRequest rejects duplicate option ids', () => {
   const r: any = validRequest();
-  r.options = [{ id: 'retry', label: 'A', consequence: 'x' }, { id: 'retry', label: 'B', consequence: 'y' }];
+  r.options = [
+    { id: 'retry', label: 'A', consequence: 'x' },
+    { id: 'retry', label: 'B', consequence: 'y' },
+  ];
   assert.strictEqual(parseDecisionRequest(r), null);
 });
 
@@ -155,4 +159,128 @@ test('parseDecisionRequest output shares no nested references with the input', (
   assert.notStrictEqual(out.options[0], input.options[0]);
   assert.notStrictEqual(out.evidence, input.evidence);
   assert.notStrictEqual(out.evidence[0], input.evidence[0]);
+});
+
+function validRecord() {
+  const request = validRequest();
+  return { ...request, version: 1, status: 'pending', continuation: { key: 'decision:' + request.id, state: 'none' } };
+}
+
+function resolvedRecord() {
+  return {
+    ...validRecord(),
+    status: 'resolved',
+    resolution: {
+      option: 'retry',
+      reason: 'Reviewed the fixture.',
+      actor: { type: 'forge_human', login: 'operator' },
+      resolvedAt: '2026-01-01T04:00:00.000Z',
+      audit: '',
+    },
+  };
+}
+
+test('parseDecisionRecord round-trips a valid pending record', () => {
+  assert.deepEqual(parseDecisionRecord(validRecord()), validRecord());
+});
+
+test('parseDecisionRecord round-trips a forge_human resolution without requiring a continuation to start', () => {
+  assert.deepEqual(parseDecisionRecord(resolvedRecord()), resolvedRecord());
+});
+
+test('parseDecisionRecord still accepts a legacy resolved row without resolution metadata', () => {
+  const record = { ...validRecord(), status: 'resolved' };
+  assert.deepEqual(parseDecisionRecord(record), record);
+});
+
+test('parseDecisionRecord retains a continuation job ID and exact UTC timestamp', () => {
+  const record = validRecord();
+  const continuation = {
+    ...record.continuation,
+    state: 'claimed',
+    jobId: 'job-42',
+    updatedAt: '2026-01-01T04:00:00.000Z',
+  };
+  assert.deepEqual(parseDecisionRecord({ ...record, continuation }), { ...record, continuation });
+});
+
+for (const [description, invalid] of [
+  ['version zero', () => ({ ...validRecord(), version: 0 })],
+  ['a fractional version', () => ({ ...validRecord(), version: 1.5 })],
+  ['a string version', () => ({ ...validRecord(), version: '1' })],
+  ['an unsafe version', () => ({ ...validRecord(), version: Number.MAX_SAFE_INTEGER + 1 })],
+  ['an unknown status', () => ({ ...validRecord(), status: 'done' })],
+  ['a foreign continuation key', () => ({ ...validRecord(), continuation: { key: 'decision:other', state: 'none' } })],
+  ['a missing continuation', () => ({ ...validRecord(), continuation: undefined })],
+  [
+    'an unknown continuation state',
+    () => ({ ...validRecord(), continuation: { ...validRecord().continuation, state: 'running' } }),
+  ],
+  [
+    'an empty continuation job ID',
+    () => ({ ...validRecord(), continuation: { ...validRecord().continuation, jobId: '' } }),
+  ],
+  [
+    'a noncanonical continuation timestamp',
+    () => ({ ...validRecord(), continuation: { ...validRecord().continuation, updatedAt: '2026-01-01' } }),
+  ],
+  [
+    'an unknown resolution option',
+    () => ({ ...resolvedRecord(), resolution: { ...resolvedRecord().resolution, option: 'not-an-option' } }),
+  ],
+  [
+    'a malformed resolution timestamp',
+    () => ({ ...resolvedRecord(), resolution: { ...resolvedRecord().resolution, resolvedAt: 'yesterday' } }),
+  ],
+  [
+    'a forge_human without a login',
+    () => ({ ...resolvedRecord(), resolution: { ...resolvedRecord().resolution, actor: { type: 'forge_human' } } }),
+  ],
+  [
+    'a forge_human with an empty login',
+    () => ({
+      ...resolvedRecord(),
+      resolution: { ...resolvedRecord().resolution, actor: { type: 'forge_human', login: '' } },
+    }),
+  ],
+  ['a pending record with a resolution', () => ({ ...resolvedRecord(), status: 'pending' })],
+  ['a non-writable kind', () => ({ ...validRecord(), kind: 'merge' })],
+  ['non-object input', () => null],
+] as const) {
+  test('parseDecisionRecord rejects ' + description, () => {
+    assert.equal(parseDecisionRecord(invalid()), null);
+  });
+}
+
+test('parseDecisionRecord drops unknown keys from the record, resolution, actor and continuation', () => {
+  const record = resolvedRecord();
+  assert.deepEqual(
+    parseDecisionRecord({
+      ...record,
+      extra: true,
+      resolution: { ...record.resolution, extra: true, actor: { ...record.resolution.actor, extra: true } },
+      continuation: { ...record.continuation, extra: true },
+    }),
+    record,
+  );
+  assert.deepEqual(
+    parseDecisionRecord({
+      ...record,
+      resolution: { ...record.resolution, actor: { type: 'control_token', login: 'ignored' } },
+    }),
+    { ...record, resolution: { ...record.resolution, actor: { type: 'control_token' } } },
+  );
+});
+
+test('parseDecisionRecord does not mutate the input or share nested references', () => {
+  const input = resolvedRecord();
+  const before = structuredClone(input);
+  const parsed = parseDecisionRecord(input);
+  assert.ok(parsed?.resolution);
+  assert.deepEqual(input, before);
+  assert.notStrictEqual(parsed.resolution, input.resolution);
+  assert.notStrictEqual(parsed.resolution.actor, input.resolution.actor);
+  assert.notStrictEqual(parsed.continuation, input.continuation);
+  assert.notStrictEqual(parsed.options, input.options);
+  assert.notStrictEqual(parsed.evidence, input.evidence);
 });

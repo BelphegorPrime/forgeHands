@@ -1,4 +1,4 @@
-/** Constants and interfaces of the decision contract (slice 1/3 of #607). No validator yet. */
+/** Values and validation for the shared decision contract. */
 
 export const WRITABLE_DECISION_KINDS = ['retry_handback'] as const;
 export type DecisionKind = (typeof WRITABLE_DECISION_KINDS)[number];
@@ -92,7 +92,7 @@ const HEAD = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const MIN_OPTIONS = 1;
 const MAX_OPTIONS = 10;
 
-// Module-private validators. Not exported: tests exercise parseDecisionRequest only.
+// Validators are exercised through the exported request and record parsers.
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -250,6 +250,55 @@ export function parseDecisionRequest(value: unknown): DecisionRequest | null {
     if (rationaleOut !== undefined) result.rationale = rationaleOut;
     if (pull !== undefined) result.pull = pull;
     return result;
+  } catch {
+    return null;
+  }
+}
+
+function parseContinuation(value: unknown, id: string): DecisionContinuation | null {
+  if (!isRecord(value)) return null;
+  const { key, state, jobId, updatedAt } = value;
+  if (key !== decisionContinuationKey(id)) return null;
+  if (state !== 'none' && state !== 'claimed' && state !== 'resumed' && state !== 'failed') return null;
+  if (jobId !== undefined && str(jobId) === undefined) return null;
+  if (updatedAt !== undefined && !isIso(updatedAt)) return null;
+  return { key, state, ...(typeof jobId === 'string' && { jobId }), ...(updatedAt !== undefined && { updatedAt }) };
+}
+
+function parseActor(value: unknown): DecisionActor | null {
+  if (!isRecord(value)) return null;
+  if (value.type === 'control_token') return { type: 'control_token' };
+  const login = str(value.login);
+  return value.type === 'forge_human' && login !== undefined ? { type: 'forge_human', login } : null;
+}
+
+function parseResolution(value: unknown, options: DecisionOption[]): DecisionResolution | null {
+  if (!isRecord(value)) return null;
+  const { option, resolvedAt, audit } = value;
+  const reason = str(value.reason);
+  const actor = parseActor(value.actor);
+  if (typeof option !== 'string' || !options.some(({ id }) => id === option)) return null;
+  if (reason === undefined || !actor || !isIso(resolvedAt)) return null;
+  if (audit !== undefined && typeof audit !== 'string') return null;
+  return { option, reason, actor, resolvedAt, ...(audit !== undefined && { audit }) };
+}
+
+// Parsing carries no authority to act on a decision; older resolved rows can lack resolution metadata.
+export function parseDecisionRecord(value: unknown): DecisionRecord | null {
+  try {
+    const request = parseDecisionRequest(value);
+    if (!request || !isRecord(value)) return null;
+    const { version, status } = value;
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) return null;
+    if (!DECISION_STATUSES.includes(status as DecisionStatus)) return null;
+    const continuation = parseContinuation(value.continuation, request.id);
+    if (!continuation) return null;
+    const rawResolution = value.resolution;
+    if (rawResolution === undefined) return { ...request, version, status: status as DecisionStatus, continuation };
+    if (status === 'pending') return null;
+    const resolution = parseResolution(rawResolution, request.options);
+    if (!resolution) return null;
+    return { ...request, version, status: status as DecisionStatus, resolution, continuation };
   } catch {
     return null;
   }
