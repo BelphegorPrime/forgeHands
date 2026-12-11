@@ -577,9 +577,7 @@ export class EpicGaps {
       return none;
     }
     if (tip !== sha) return none;
-    const hadRecord = this.jobs.epicGaps.has(key);
-    const current = this.jobs.epicGaps.get(key) ?? record;
-    if (current.claims?.[sha]) return none;
+    if ((this.jobs.epicGaps.get(key) ?? record).claims?.[sha]) return none;
     const filingKey = key + '@' + sha;
     if (this.filing.has(filingKey)) return none;
     this.filing.add(filingKey);
@@ -594,15 +592,24 @@ export class EpicGaps {
       if (!worker) return none;
       const n = Math.min(drafts.tickets.length, this.config.epicGapMaxTickets);
       const remaining = drafts.tickets.length - n + drafts.unresolved;
+      const current = this.jobs.epicGaps.get(key);
+      const base = current ?? record;
       const claim = { at: this.now(), created: [] as number[], labeled: false };
-      const claimed: EpicGapRecord = { ...current, claims: { ...(current.claims ?? {}), [sha]: claim } };
+      const claimed: EpicGapRecord = { ...base, claims: { ...base.claims, [sha]: claim } };
       this.jobs.epicGaps.set(key, claimed);
       try {
         await this.jobs.persist(this.now());
       } catch (error) {
         this.logger.error('could not persist epic gap claim for #' + epic + ':', (error as Error).message);
-        if (hadRecord) this.jobs.epicGaps.set(key, current);
-        else this.jobs.epicGaps.delete(key);
+        const latest = this.jobs.epicGaps.get(key);
+        if (latest === claimed) {
+          if (current) this.jobs.epicGaps.set(key, current);
+          else this.jobs.epicGaps.delete(key);
+        } else if (latest?.claims?.[sha] === claim) {
+          const claims = { ...latest.claims };
+          delete claims[sha];
+          this.jobs.epicGaps.set(key, { ...latest, claims });
+        }
         return { ...none, remaining };
       }
       const persistClaim = async (): Promise<void> => {
