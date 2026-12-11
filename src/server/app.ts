@@ -1,21 +1,23 @@
-import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { signPayload } from '../webhook/security.ts';
-import { createForge, createTransport } from '../forge/index.ts';
-import { buildStatus, renderStatus } from './status.ts';
-import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
-import { attachWebSocket } from './websocket.ts';
-import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
-import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
-import { DryLog, isDry } from '../dry.ts';
-import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
-import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
+import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
+import { createForge, createTransport } from '../forge/index.ts';
+import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
+import type { DeliveryStore } from '../store/deliveries.ts';
+import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
+import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { decodeJsonText } from '../utils/json-decoder.ts';
+import { signPayload } from '../webhook/security.ts';
+import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
+import { buildStatus, renderStatus } from './status.ts';
+import { attachWebSocket } from './websocket.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, {
@@ -32,6 +34,20 @@ const assetTypes: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
   '.png': 'image/png',
+};
+
+// Keep the existing accepted media prefix and the exact dashboard asset path syntax.
+const decodeJsonContentType: Decoder<string> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  return input.toLowerCase().startsWith('application/json')
+    ? { ok: true, value: input }
+    : decodeIssue('unexpected_value');
+};
+
+const decodeDashboardAssetPath: Decoder<string> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  const asset = input === '/' ? 'index.html' : /^\/assets\/([\w.-]+)$/.exec(input)?.[1];
+  return asset ? { ok: true, value: asset } : decodeIssue('invalid_format');
 };
 
 const openapiPath = fileURLToPath(new URL('../../openapi.yaml', import.meta.url));
@@ -143,8 +159,9 @@ export function createApp(
     ) {
       if (!authenticateStatus(req, res)) return;
       if (pathname === '/api/dashboard') return json(res, 200, status());
-      const asset = pathname === '/' ? 'index.html' : /^\/assets\/([\w.-]+)$/.exec(pathname)?.[1];
-      if (!asset) return json(res, 404, { error: 'not_found' });
+      const decodedAsset = decodeDashboardAssetPath(pathname);
+      if (!decodedAsset.ok) return json(res, 404, { error: 'not_found' });
+      const asset = decodedAsset.value;
       try {
         const body = await readFile(
           asset === 'index.html' ? join(dashboardDirectory, asset) : join(dashboardDirectory, 'assets', asset),
@@ -211,11 +228,7 @@ export function createApp(
     if (req.method !== 'POST' || req.url !== forge.webhookPath) {
       return json(res, 404, { error: 'not_found' });
     }
-    if (
-      !String(req.headers['content-type'] || '')
-        .toLowerCase()
-        .startsWith('application/json')
-    ) {
+    if (!decodeJsonContentType(String(req.headers['content-type'] || '')).ok) {
       return json(res, 415, { error: 'expected_json' });
     }
     const delivered = (result: string) =>
@@ -233,12 +246,9 @@ export function createApp(
       delivered('rejected_signature');
       return json(res, 401, { error: 'invalid_signature' });
     }
-    let body;
-    try {
-      body = JSON.parse(raw.toString('utf8'));
-    } catch {
-      return json(res, 400, { error: 'invalid_json' });
-    }
+    const decodedBody = decodeJsonText(raw.toString('utf8'));
+    if (!decodedBody.ok) return json(res, 400, { error: 'invalid_json' });
+    const body = decodedBody.value;
     const event = forge.eventName(req.headers);
     const direct = config.mode === 'direct';
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).
