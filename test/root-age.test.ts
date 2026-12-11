@@ -191,3 +191,9 @@ test('a ticket that is part of another is queued with the root of its chain', as
     'no parent: no root stored',
   );
 });
+
+test('splitDepth accepts planner labels containing parentheses', async () => {
+  const comment = 'ForgeHands: the run for ai:ready ended with "timeout", so the ticket is probably too big for one run. It goes to the planner (Planner (AI)) to be split into slices.';
+  const forge = { ...forgeOf({ 8: 'root' }), agentLogin: async () => 'bot', listComments: async () => [{ body: comment, user: { login: 'bot' } }] };
+  assert.equal(await splitDepth(forge, { hasExhaustionSplit: () => false }, 'o/a', 10, 'Part of #8', 1, quiet), 1);
+});

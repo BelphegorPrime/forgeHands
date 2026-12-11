@@ -36,7 +36,7 @@ export async function rootNumber(
   return root;
 }
 
-const SPLIT_COMMENT = /^ForgeHands: the run for (\S(?:.*\S)?) ended with "(max_iterations|stuck|timeout)", so the ticket is probably too big for one run\. It goes to the planner \((\S(?:[^()]*\S)?)\) to be split into slices\.$/;
+const SPLIT_COMMENT = /^ForgeHands: the run for (\S(?:.*\S)?) ended with "(max_iterations|stuck|timeout)", so the ticket is probably too big for one run\. It goes to the planner \((\S(?:.*\S)?)\) to be split into slices\.$/;
 
 export async function splitDepth(
   forge: Pick<Forge, 'getIssue' | 'agentLogin' | 'listComments'>,
