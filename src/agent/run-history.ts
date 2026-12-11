@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { redact } from '../utils/redact.ts';
+import { collectTicketSnapshot, type TicketSnapshotSource } from './ticket-snapshot.ts';
 
 export interface RunHistorySnapshot {
   repository: string;
@@ -247,6 +248,7 @@ interface HistoryOptions {
   api: (method: string, path: string, body: undefined, repository: string) => Promise<Response>;
   logger: { error: (message: string) => void };
   secrets: () => string[];
+  ticketSource?: () => TicketSnapshotSource;
 }
 
 function component(value: string, pattern: RegExp): string {
@@ -286,16 +288,20 @@ export function historyRepositoryDir(repository: string): string {
   return ownerRepo;
 }
 
-async function digestFinished(path: string): Promise<number> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT' || error.code === 'ELOOP') return undefined;
-    throw error;
-  });
+async function digestFinished(path: string, ticket = false): Promise<number> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ELOOP') return undefined;
+      throw error;
+    },
+  );
   if (!file) return NaN;
   try {
     const bytes = Buffer.alloc(2048);
     const { bytesRead } = await file.read(bytes);
-    return Date.parse(/^    Finished: (\S+)$/m.exec(bytes.subarray(0, bytesRead).toString('utf8'))?.[1] ?? '');
+    const head = bytes.subarray(0, bytesRead).toString('utf8');
+    const date = ticket ? /^\{"version":1,"captured_at":"([^"]+)"/.exec(head) : /^    Finished: (\S+)$/m.exec(head);
+    return Date.parse(date?.[1] ?? '');
   } finally {
     await file.close();
   }
@@ -315,6 +321,7 @@ export class RunHistory {
   private readonly options: HistoryOptions;
   private lastPrune?: number;
   private pruning = false;
+  private readonly snapshots = new Set<string>();
 
   constructor(options: HistoryOptions) {
     this.options = options;
@@ -384,7 +391,32 @@ export class RunHistory {
         }
       })
       .catch(() => this.options.logger.error('could not enrich run history digest'));
-    return { stored: install.then(() => undefined), complete };
+    const snapshot = install
+      .then(async (path) => {
+        if (!path || !this.options.ticketSource) return;
+        const dir = dirname(path);
+        if (this.snapshots.has(dir) || this.snapshots.size >= 4) return;
+        this.snapshots.add(dir);
+        const temp = join(dir, '.ticket-' + randomUUID());
+        try {
+          const record = await collectTicketSnapshot(
+            this.options.ticketSource(),
+            run.repository,
+            run.issue,
+            run.finished,
+            this.options.secrets(),
+          );
+          if (!record) return;
+          await writeFile(temp, JSON.stringify(record) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+          await rename(temp, join(dir, 'ticket.json'));
+          await syncDirectory(dir);
+        } finally {
+          this.snapshots.delete(dir);
+          await rm(temp, { force: true });
+        }
+      })
+      .catch(() => this.options.logger.error('could not write ticket history snapshot'));
+    return { stored: install.then(() => undefined), complete: Promise.all([complete, snapshot]).then(() => undefined) };
   }
 
   private async installMetadata(run: RunHistorySnapshot): Promise<string | undefined> {
@@ -440,8 +472,8 @@ export class RunHistory {
             const legacy = LEGACY_DIGEST.exec(file.name)?.[1];
             const finished = legacy
               ? Date.parse(legacy)
-              : STABLE_DIGEST.test(file.name)
-                ? await digestFinished(path)
+              : STABLE_DIGEST.test(file.name) || file.name === 'ticket.json'
+                ? await digestFinished(path, file.name === 'ticket.json')
                 : NaN;
             if (finished < cutoff) await rm(path, { force: true });
           }

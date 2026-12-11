@@ -156,6 +156,7 @@ export class Dispatcher {
       api: (method, path, body, repository) => this.api(method, path, body, repository),
       logger,
       secrets: () => this.secretValues(),
+      ...(config.runHistoryTicketSnapshot ? { ticketSource: () => this.forge } : {}),
     });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
     this.lastStart = now();
