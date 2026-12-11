@@ -14,9 +14,15 @@ python3 -m http.server 8000 --directory /tmp/forgehands-docs
 Open <http://localhost:8000/>. Choose a new output directory for each build.
 The GitHub workflow uploads a `docs-preview` artifact for review; it does not deploy.
 
-For a later, deliberate deployment, configure **Settings → Pages → Source →
-GitHub Actions** on the public mirror. Use a separate deployment workflow
-restricted to the default branch and the `github-pages` environment, with
-`pages: write` and `id-token: write` scoped to its deploy job only. It must
-rebuild and validate the approved revision before uploading a Pages artifact
-and deploying it. See the [GitHub Pages guide](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+## Public deployment
+
+In the public mirror, select **Settings → Pages → Source → GitHub Actions**.
+The dedicated **Deploy ForgeHands documentation** workflow builds and validates
+the site from `master` and deploys the resulting Pages artifact. It runs on
+documentation changes on `master`; you can also run it manually from that
+branch. Pull requests and tags do not deploy.
+
+The deployment is separate from preview and GHCR. Only the deploy job has
+`pages: write` and `id-token: write`. Restrict the `github-pages` environment
+to `master` if configuring deployment branch rules. Use the site URL reported
+by the workflow's deployment job to verify the first publication.
