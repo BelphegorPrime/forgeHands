@@ -39,6 +39,16 @@ import type {
   StalledRecord,
   StuckRecord,
 } from '../types.ts';
+import {
+  type DecisionContinuation,
+  type DecisionRecord,
+  type DecisionRequest,
+  type DecisionResolution,
+  type DecisionStatus,
+  decisionContinuationKey,
+  parseDecisionRecord,
+  parseDecisionRequest,
+} from '../types/decision.ts';
 import { sanitizeAttempt } from './attempts.ts';
 import { sanitizeRiskRecord } from './risk-records.ts';
 
@@ -101,7 +111,32 @@ export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | und
 }
 
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
+export type DecisionResult =
+  | { ok: true; record: DecisionRecord }
+  | { ok: false; reason: 'invalid' | 'exists' | 'not_found' | 'stale_version'; current?: DecisionRecord };
+
 export class JobStore {
+  private decisions = new Map<string, DecisionRecord>();
+  private staged: Map<string, DecisionRecord> | null = null;
+
+  private static readonly DECISIONS: Collection = {
+    file: 'decisions',
+    load(store, raw, drop) {
+      if (!isObject(raw) || Array.isArray(raw)) return;
+      for (const [key, value] of Object.entries(raw)) {
+        const record = parseDecisionRecord(value);
+        if (record?.id === key) store.decisions.set(key, record);
+        else drop('decisions', key);
+      }
+    },
+    // Never forget a decision ID, even after expiry; it cannot reappear as pending.
+    prune() {},
+    save(store) {
+      const decisions = store.staged ?? store.decisions;
+      return decisions.size ? Object.fromEntries(decisions) : undefined;
+    },
+  };
+
   file: string;
   jobs = new Map<string, Job>();
   labels = new Map<string, SeenLabels>(); // repo#issue -> { labels, seen }: the labels seen on the last event of an issue
@@ -230,7 +265,8 @@ export class JobStore {
       if (job && typeof job.id === 'string' && job.id) this.jobs.set(job.id, job as Job);
       else drop('jobs', String(index));
     });
-    for (const collection of COLLECTIONS) collection.load(this, content?.[collection.file], drop);
+    for (const collection of [...COLLECTIONS, JobStore.DECISIONS])
+      collection.load(this, content?.[collection.file], drop);
     // Setters recorded before #357 (`priority_setters`) may name a human who only edited an issue that already had the label, so they carry
     // no proof: only `@control` entries are taken over. A human label counts again once it is removed and added.
     const legacy = content?.priority_setters;
@@ -406,38 +442,115 @@ export class JobStore {
       tokens: record.tokens === null ? null : { ...record.tokens },
     }));
   }
-  persist(now = Date.now()): Promise<void> {
-    this.writes = this.writes
-      .catch(() => {})
-      .then(async () => {
-        const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
-        // A pending scope request still needs the originating worker's context.
-        const pinnedWorkers = new Set<string>();
-        for (const request of this.scopeRequests.values()) {
-          if (request.phase === 'pending' || request.phase === 'planning') pinnedWorkers.add(request.jobId);
-        }
-        for (const [id, job] of this.jobs) {
-          if (!expired(job) || pinnedWorkers.has(id)) continue;
-          // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
-          if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key))
-            continue;
-          this.jobs.delete(id);
-        }
-        // A claim kept past normal retention must not extend the lifetime of unrelated ticket-scoped records.
-        const held = new Set(
-          [...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]),
-        );
-        const content: Record<string, unknown> = { version: LEDGER_VERSION, jobs: [...this.jobs.values()] };
-        for (const collection of COLLECTIONS) {
-          collection.prune(this, now, held);
-          content[collection.file] = collection.save(this);
-        }
-        await mkdir(dirname(this.file), { recursive: true });
-        const temp = this.file + '.' + process.pid + '.tmp';
-        await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
-        await rename(temp, this.file);
+  getDecision(id: string): DecisionRecord | null {
+    const record = this.decisions.get(id);
+    return record ? structuredClone(record) : null;
+  }
+
+  listDecisions(): DecisionRecord[] {
+    return [...this.decisions.values()]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map((record) => structuredClone(record));
+  }
+
+  createDecision(request: DecisionRequest, now = Date.now()): Promise<DecisionResult> {
+    return this.transact(async () => {
+      const parsed = parseDecisionRequest(request);
+      if (!parsed) return { ok: false, reason: 'invalid' };
+      const current = this.getDecision(parsed.id);
+      if (current) return { ok: false, reason: 'exists', current };
+      return this.commitDecision(
+        {
+          ...parsed,
+          version: 1,
+          status: 'pending',
+          continuation: { key: decisionContinuationKey(parsed.id), state: 'none' },
+        },
+        now,
+      );
+    });
+  }
+
+  updateDecision(
+    id: string,
+    expectedVersion: number,
+    update: { status?: DecisionStatus; resolution?: DecisionResolution; continuation?: Partial<DecisionContinuation> },
+    now = Date.now(),
+  ): Promise<DecisionResult> {
+    return this.transact(async () => {
+      const current = this.decisions.get(id);
+      if (!current) return { ok: false, reason: 'not_found' };
+      if (current.version !== expectedVersion)
+        return { ok: false, reason: 'stale_version', current: structuredClone(current) };
+      const status = update.status === undefined ? current.status : update.status;
+      if (current.status !== 'pending' && current.status !== 'deferred' && status !== current.status)
+        return { ok: false, reason: 'invalid' };
+      const record = parseDecisionRecord({
+        ...current,
+        version: current.version + 1,
+        status,
+        resolution: update.resolution === undefined ? current.resolution : update.resolution,
+        continuation: { ...current.continuation, ...update.continuation, key: decisionContinuationKey(id) },
       });
+      return record ? this.commitDecision(record, now) : { ok: false, reason: 'invalid' };
+    });
+  }
+
+  // Readers observe the previous map until the atomic rename succeeds.
+  private async commitDecision(record: DecisionRecord, now: number): Promise<DecisionResult> {
+    const next = new Map(this.decisions);
+    next.set(record.id, record);
+    this.staged = next;
+    try {
+      await this.write(now);
+    } finally {
+      this.staged = null;
+    }
+    this.decisions = next;
+    return { ok: true, record: structuredClone(record) };
+  }
+
+  private transact<T>(run: () => T | Promise<T>): Promise<T> {
+    const result = this.writes.catch(() => {}).then(run);
+    this.writes = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  persist(now = Date.now()): Promise<void> {
+    this.writes = this.writes.catch(() => {}).then(() => this.write(now));
     return this.writes;
+  }
+
+  private async write(now: number): Promise<void> {
+    const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
+    // A pending scope request still needs the originating worker's context.
+    const pinnedWorkers = new Set<string>();
+    for (const request of this.scopeRequests.values()) {
+      if (request.phase === 'pending' || request.phase === 'planning') pinnedWorkers.add(request.jobId);
+    }
+    for (const [id, job] of this.jobs) {
+      if (!expired(job) || pinnedWorkers.has(id)) continue;
+      // This dedicated, persisted job identity is the once-per-PR/head claim, not an ordinary run-history entry.
+      if (job.event?.same_head_review && /:same-head-review:[1-9]\d*:(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(job.key))
+        continue;
+      this.jobs.delete(id);
+    }
+    // A claim kept past normal retention must not extend the lifetime of unrelated ticket-scoped records.
+    const held = new Set(
+      [...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]),
+    );
+    const content: Record<string, unknown> = { version: LEDGER_VERSION, jobs: [...this.jobs.values()] };
+    for (const collection of [...COLLECTIONS, JobStore.DECISIONS]) {
+      collection.prune(this, now, held);
+      content[collection.file] = collection.save(this);
+    }
+    await mkdir(dirname(this.file), { recursive: true });
+    const temp = this.file + '.' + process.pid + '.tmp';
+    await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
+    await rename(temp, this.file);
   }
 }
 
