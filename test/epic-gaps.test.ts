@@ -342,6 +342,29 @@ test('does not capture otherwise actionable drafts when the reviewed head is una
   assert.equal(record.drafts, undefined);
 });
 
+test('a fresh epic review replaces the previous draft snapshot and a gap-free review clears it', async () => {
+  const t = await build();
+  const draft = () => t.jobs.epicGaps.get('owner/hello#10').drafts;
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 11 });
+  assert.deepEqual(draft(), EPIC_DRAFT);
+
+  world.sha = 'cccc3333dddd4444';
+  await reviewRun(t, { text: ACTIONABLE_REVIEW.replaceAll('example', 'replacement'), id: 12 });
+  assert.deepEqual(draft(), {
+    sha: 'cccc3333dddd4444',
+    tickets: EPIC_DRAFT.tickets.map(({ title, body }) => ({
+      title: title.replaceAll('example', 'replacement'),
+      body: body.replaceAll('example', 'replacement'),
+    })),
+    unresolved: 0,
+  });
+
+  world.sha = 'eeee5555ffff6666';
+  await reviewRun(t, { text: '## Met\n- The assertion is already present.', id: 13 });
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').sha, 'eeee5555ffff6666');
+  assert.equal(draft(), undefined);
+});
+
 test('the epic still open after the planner had its try calls the human once, and once per head of the default branch', async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
   await reviewRun(t);
@@ -815,15 +838,23 @@ test('EPIC_GAP_MAX_TICKETS defaults to 3, takes 1 to 20 and rejects anything els
   }
 });
 
-test('the decision survives a restart: the ledger keeps the epic gap records', async () => {
+test('the decision survives a restart and an older ledger record replans without drafts', async () => {
   const t = await build();
   await reviewRun(t);
   await t.jobs.persist(clock);
-  const again = new JobStore(join(dir, 'jobs.json'));
-  await again.load();
-  assert.equal(again.epicGaps.get('owner/hello#10').replans, 1);
-  assert.equal(again.epicGaps.get('owner/hello#10').sha, 'aaaa1111bbbb2222');
-  assert.equal(again.epicGaps.get('owner/hello#10').human, false);
+  const reopened = await build();
+  const record = reopened.jobs.epicGaps.get('owner/hello#10');
+  assert.equal(record.replans, 1);
+  assert.equal(record.sha, 'aaaa1111bbbb2222');
+  assert.equal(record.human, false);
+  assert.equal(Object.hasOwn(record, 'drafts'), false);
+
+  const planner = await plannerRun(reopened);
+  assert.equal(planner.status, 'done');
+  const decided = reopened.jobs.epicGaps.get('owner/hello#10');
+  assert.equal(decided.rereview, true);
+  assert.equal(decided.human, false);
+  assert.equal(Object.hasOwn(decided, 'drafts'), false);
 });
 
 // The planner run of the epic (its label went on again, see replan): started through the normal path, so its sub-issues are read at its start
@@ -891,6 +922,24 @@ const plannerJob = (created, extra = {}) => ({
 const reviewRuns = (t) => t.jobs.list().filter((entry) => entry.key === reviewKey);
 const replanActions = (action) =>
   metrics.read('forgehands_epic_gaps_total').find((entry) => entry.labels.action === action)?.value ?? 0;
+
+test('a replan decision retains the previous draft snapshot and it survives ledger reload', async () => {
+  const t = await build();
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 21 });
+  assert.deepEqual(t.jobs.epicGaps.get('owner/hello#10').drafts, EPIC_DRAFT);
+
+  const planner = await plannerRun(t);
+  assert.equal(planner.status, 'done');
+  const record = t.jobs.epicGaps.get('owner/hello#10');
+  assert.equal(record.rereview, true, 'the completed planner run updates the record and starts another review');
+  assert.equal(record.human, false);
+  assert.deepEqual(record.drafts, EPIC_DRAFT);
+
+  await t.jobs.persist(clock);
+  const reloaded = new JobStore(join(dir, 'jobs.json'));
+  await reloaded.load();
+  assert.deepEqual(reloaded.epicGaps.get('owner/hello#10').drafts, EPIC_DRAFT);
+});
 
 test('a replan run without new sub-issues and all sub-issues closed: the epic review starts once more, and the epic still open after it goes to the human', async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
