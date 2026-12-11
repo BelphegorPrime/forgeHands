@@ -1,6 +1,6 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -130,21 +130,39 @@ test('capture rejects path escapes and an unsafe directory; pruning ignores syml
 test('prune expires only digests completed strictly before the retention cutoff, regardless of modification time', async (t) => {
   const { root, history } = await fakeStore(t);
   const cutoff = now - 24 * 60 * 60_000;
-  const [expired, atCutoff, fresh] = [cutoff - 1, cutoff, cutoff + 1].map((finished) => ({
+  const runs = [cutoff - 1, cutoff, cutoff + 1].map((finished, i) => ({
     ...snapshot,
+    conversationId: 'retention-cutoff-' + i,
     started: finished - 1_000,
     finished,
   }));
-  for (const run of [expired, atCutoff, fresh]) await history.capture(run);
+  for (const run of runs) {
+    const capture = history.capture(run);
+    await (capture.complete ?? capture);
+  }
+  // Inspect the persisted finish times instead of assuming legacy or conversation-keyed filenames.
+  const issueDir = join(root, 'owner__hello', '26');
+  const stored = await Promise.all(
+    (await readdir(issueDir)).map(async (name) => {
+      const file = join(issueDir, name);
+      return { file, digest: await readFile(file, 'utf8') };
+    }),
+  );
+  assert.equal(stored.length, 3);
+  const [expired, atCutoff, fresh] = runs.map(
+    ({ finished }) => stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
+  );
+  assert.ok(expired && atCutoff && fresh);
 
   // Restoring backups or copying a digest can reset its mtime without changing when its run ended.
-  await utimes(target(root, expired), new Date(now), new Date(now));
-  await utimes(target(root, fresh), new Date(cutoff - 60_000), new Date(cutoff - 60_000));
+  const { utimes } = await import('node:fs/promises');
+  await utimes(expired, new Date(now), new Date(now));
+  await utimes(fresh, new Date(cutoff - 60_000), new Date(cutoff - 60_000));
   await history.prune(now, 1);
 
-  await assert.rejects(lstat(target(root, expired)), { code: 'ENOENT' });
-  assert.match(await readFile(target(root, atCutoff), 'utf8'), /Run history/);
-  assert.match(await readFile(target(root, fresh), 'utf8'), /Run history/);
+  await assert.rejects(lstat(expired), { code: 'ENOENT' });
+  assert.match(await readFile(atCutoff, 'utf8'), /Run history/);
+  assert.match(await readFile(fresh, 'utf8'), /Run history/);
 });
 
 async function dispatcherFixture(t, settings = {}, events = async () => json({ items: [] })) {
