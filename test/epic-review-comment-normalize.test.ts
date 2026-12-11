@@ -26,7 +26,7 @@ test('epic review command is opt-in, exact after trimming, and omits body', () =
 });
 
 test('command requires exact string body, IDs and allowed non-PR issue', () => {
-  for (const body of [null, 1, 'quote /forgehands review-epic', '/forgehands review-epic now', '/forgehands review-epic\\n', '/Forgehands review-epic']) {
+  for (const body of [null, 1, 'quote /forgehands review-epic', '/forgehands review-epic now', '/forgehands review-epic\nextra', '/Forgehands review-epic']) {
     assert.equal(normalize(payload({ comment: { ...payload().comment, body } }), { reviewEpicComments: true }), null);
   }
   assert.equal(normalize(payload({ action: 'edited' }), { reviewEpicComments: true }), null);
@@ -45,6 +45,10 @@ test('command author is comment user only; ordinary comments preserve sender fal
   }
   const ordinary = normalize(payload({ comment: { ...payload().comment, body: 'ordinary', user: {} } }), { comments: { human: 'author' } });
   assert.equal(ordinary.comment.login, 'author');
+  const malformedSender = normalize(payload({ comment: { ...payload().comment, body: 'ordinary', user: {} }, sender: { login: 123 } }), { comments: { human: 'human' } });
+  assert.equal(malformedSender, null);
+  const malformedCommentAuthor = normalize(payload({ comment: { ...payload().comment, body: 'ordinary', user: { login: 123 } }, sender: { login: 'author' } }), { comments: { human: 'author' } });
+  assert.equal(malformedCommentAuthor, null);
   assert.equal(normalize(payload({ comment: { ...payload().comment, body: 'ordinary' } }), { reviewEpicComments: true }), null);
 });
 
