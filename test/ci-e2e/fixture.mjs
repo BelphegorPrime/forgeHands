@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -50,7 +51,9 @@ const api = (path, method, data, allowed) =>
 const repo = (path, method, data, allowed) => api(base + path, method, data, allowed);
 const control = (path, method, data) => request(mock + '/fixture/' + path, method, data);
 const health = () => request(app + '/healthz');
-const readLedger = async () => JSON.parse(await readFile(process.env.FIXTURE_LEDGER ?? '/work/jobs.json', 'utf8'));
+const ledgerPath = process.env.FIXTURE_LEDGER ?? '/work/jobs.json';
+const readLedger = async () => JSON.parse(await readFile(ledgerPath, 'utf8'));
+const historyDir = (number) => join(dirname(ledgerPath), 'history', 'fixture__e2e', String(number));
 async function eventually(description, predicate, timeout = 65000) {
   const expires = Date.now() + timeout;
   let last;
@@ -171,6 +174,23 @@ if (mode === 'serve') {
           stats: { usage_to_metrics: { default: { accumulated_cost: 0 } } },
         });
       }
+      const eventUrl = new URL(url, mock);
+      const eventRun = calls.find(({ id }) => eventUrl.pathname === '/api/conversations/' + id + '/events/search');
+      if (method === 'GET' && eventRun && eventUrl.searchParams.get('sort_order') === 'TIMESTAMP_ASC') {
+        eventRun.historyReads = (eventRun.historyReads ?? 0) + 1;
+        return send(200, {
+          items: [
+            {
+              kind: 'MessageEvent',
+              source: 'agent',
+              llm_message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'Fixture completed the run. password=fixture-history-canary' }],
+              },
+            },
+          ],
+        });
+      }
       const step = calls.find(({ id }) => url === '/fixture/finish/' + id);
       if (method === 'POST' && step) {
         assert.equal(step.execution_status, 'running');
@@ -263,6 +283,27 @@ if (mode === 'serve') {
       return record;
     });
   }
+  async function expectHistory(number, label, step, ...fields) {
+    await eventually('finished ' + label + ' history was not captured beside the ledger', async () => {
+      const dir = historyDir(number);
+      const files = (await readdir(dir)).filter((name) => name.endsWith('-' + label + '.md'));
+      assert.equal(files.length, 1);
+      const digest = await readFile(join(dir, files[0]), 'utf8');
+      for (const field of [
+        'Repository: fixture/e2e',
+        'Issue: #' + number + '\n',
+        'Conversation: [redacted]',
+        'Result: finished',
+        'Fixture completed the run. password=[redacted]',
+        ...fields,
+      ]) {
+        assert.ok(digest.includes(field), 'missing run history field: ' + field.trim());
+      }
+      assert.ok(!digest.includes('fixture-history-canary'));
+      assert.ok(!digest.includes(step.id));
+      assert.equal((await control('state')).calls.find(({ id }) => id === step.id)?.historyReads, 1);
+    });
+  }
   if (mode === 'start') {
     await queueDelivery('Normal delivery', deliveryFile, 'delivered');
     const first = await started(1);
@@ -274,6 +315,7 @@ if (mode === 'serve') {
     });
     // Give the already-running issue a known delivery ID, then replay that delivery after the process restarts.
     assert.deepEqual(await repeatWorkerLabel(first.issue), { status: 'duplicate_job', delivery_id: replayDeliveryId });
+    await assert.rejects(readdir(historyDir(first.issue)), { code: 'ENOENT' });
     console.log('PASS Forgejo label webhook started and persisted exactly one conversation');
   } else {
     const first = await started(1);
@@ -294,6 +336,8 @@ if (mode === 'serve') {
     );
     const delivery = await repo('/contents/' + deliveryFile + '?ref=' + merged.merge_commit_sha);
     assert.equal(Buffer.from(delivery.content, 'base64').toString('utf8'), 'delivered\n');
+    await expectHistory(first.issue, 'ai:ready', first, 'Kind: issue');
+    console.log('PASS the resumed worker wrote one redacted history digest to the mounted data directory');
     await mark(merged.merge_commit_sha, 'success');
     console.log('PASS normal-delivery: persisted restart, one reviewed PR, merge and ticket close');
 
@@ -357,6 +401,8 @@ if (mode === 'serve') {
       assert.equal(attempt.terminalReason, 'finished');
     });
     console.log('PASS revert attempt telemetry persisted from start to completion');
+    await expectHistory(redWorker.issue, 'main:red', revertRun, 'Kind: main_red', 'PR: #' + redMerge.number + '\n');
+    console.log('PASS revert history was attributed to the original issue and merged PR');
     const final = await control('state');
     assert.equal(final.calls.length, 6);
     assert.equal(final.pending, 0);

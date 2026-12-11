@@ -38,6 +38,7 @@ services:
       APPROVAL_GRACE_SECONDS: "0"
       RERUN_TIMEOUT_MINUTES: "0"
       TICKET_PREFLIGHT: "0"
+      RUN_HISTORY: "1"
       DATA_FILE: /app/data/deliveries.json
       JOBS_FILE: /app/data/jobs.json
       NODE_V8_COVERAGE: "${FIXTURE_V8_COVERAGE:-}"
