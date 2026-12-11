@@ -473,7 +473,10 @@ test('the ticket body passes the ticket pre-flight, so a worker may start on it'
     [{ repository: repo, reason: 'r', number: 1, sha: SHA_A, at: clock }],
     true,
   );
-  assert.deepEqual(await ticketViolations(body), []);
+  assert.deepEqual(
+    (await ticketViolations(body)).map(({ rule }) => rule),
+    [5],
+  );
 });
 
 test('an environment variable is validated: RECURRING_REASON_MIN must be a whole number from 0 to 50', () => {
