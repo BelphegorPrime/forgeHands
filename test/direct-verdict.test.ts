@@ -170,10 +170,8 @@ test('a pull that moved or closed meanwhile records no verdict on its attempt', 
 });
 
 async function verdictAttempt(labels, { reviewOnly = false, retry = false } = {}) {
-  const { dispatcher, jobs, forgejo } = await buildVerdict(
-    { ...prWith(labels), ...reviewsRoute([]) },
-    reviewOnly ? reviewEnv() : undefined,
-  );
+  const routes = { ...prWith(labels), ...reviewsRoute([]) };
+  const { dispatcher, jobs, forgejo } = await buildVerdict(routes, reviewOnly ? reviewEnv() : undefined);
   const job = jobs.add({ ...reviewJob(), ...(retry ? { verdict_retry: 1 } : {}) });
   const conversation = job.conversation_id;
   jobs.recordAttempt({
@@ -212,7 +210,7 @@ async function verdictAttempt(labels, { reviewOnly = false, retry = false } = {}
   assert.equal(attempts[0].jobKey, job.key);
   assert.equal(attempts[0].conversationId, conversation);
   assert.equal(attempts[0].finishedAt, reviewOnly ? null : ctx.clock);
-  return { attempt: attempts[0], job, forgejo };
+  return { attempt: attempts[0], job, forgejo, jobs, dispatcher, routes };
 }
 
 test('a review that ends with the approved label records approved on its attempt', async () => {
@@ -221,6 +219,41 @@ test('a review that ends with the approved label records approved on its attempt
 
 test('a pull with two verdict labels records no verdict on its attempt', async () => {
   assert.equal((await verdictAttempt(['ai:approved', 'ai:changes'])).attempt.reviewVerdict, null);
+});
+
+test('checking the same review attempt again keeps its first recorded verdict', async () => {
+  const { attempt, job, forgejo, jobs, dispatcher, routes } = await verdictAttempt(['ai:approved']);
+  assert.equal(attempt.reviewVerdict, 'approved');
+  const previousCalls = forgejo.calls.length;
+  Object.assign(routes, prWith(['ai:changes']));
+  await dispatcher.checkVerdict(job);
+  assert.ok(
+    forgejo.calls.slice(previousCalls).some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')),
+  );
+  assert.equal(job.conversation_id, attempt.conversationId);
+  assert.deepEqual(
+    jobs.listAttempts(ctx.clock).map(({ jobKey, conversationId, reviewVerdict }) => ({
+      jobKey,
+      conversationId,
+      reviewVerdict,
+    })),
+    [{ jobKey: attempt.jobKey, conversationId: attempt.conversationId, reviewVerdict: 'approved' }],
+  );
+});
+
+test('a finished review without an attempt record does not create one', async () => {
+  const { dispatcher, jobs, forgejo } = await buildVerdict(prWith(['ai:approved']));
+  const job = jobs.add(reviewJob());
+  const before = jobs.listAttempts(ctx.clock);
+  assert.deepEqual(before, []);
+  ctx.states[job.conversation_id] = 'finished';
+
+  await dispatcher.tick();
+
+  assert.equal(job.status, 'done');
+  assert.ok(forgejo.calls.some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')));
+  assert.deepEqual(forgejo.wrote(), []);
+  assert.deepEqual(jobs.listAttempts(ctx.clock), before);
 });
 
 test('conflicting labels in review-only mode preserve the attempt verdict on the first miss', async () => {
