@@ -398,6 +398,8 @@ A label route may use `"on": "release"` (for example `ai:release`; label name it
 
 Supply three JSON objects: `policy` (operator-selected `repository`, `defaultBranch`, `revision`, `tagPattern`, `prereleaseIdentifier`, and `requiredChecks` as publisher/name pairs); `candidate` (repository, policyRevision, sourceSha, previousTag or null); and `observed` (repository, defaultBranch, headSha, checksComplete, checks with publisher/name/headSha/conclusion, artifact with headSha/digest, tagsComplete, tags, recordedPlanKeys, activeReleaseRepos). Use separate trusted snapshots for the candidate and the observed state; the tool validates consistency, not authenticity. Empty lists for history are valid only when there truly is no previous plan or active release. A successful result ties the next RC tag to one exact commit and tested manifest. Repeated inputs return the same plan key; this is not a reservation or a replacement for the scheduler's release hold.
 
+To cross-check admitted jobs against an operator-supplied local copy of the ForgeHands job ledger, run `node tools/rc-dry-run.ts --job-ledger jobs.json < snapshot.json`. This mode reads the file without loading or migrating the store. A waiting, queued or running release admission for that repository blocks the run. A missing, corrupt or unsupported ledger also blocks. The current ledger records admissions, not durable RC plan keys, so even a valid ledger with no active release reports `incomplete_history`: the CLI does not fall back to the caller's history lists in this mode. This is diagnostic only and never reserves a release slot.
+
 A complete entry, with the optional parts:
 
 ```json
