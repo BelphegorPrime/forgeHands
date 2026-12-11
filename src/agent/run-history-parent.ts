@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Forge } from '../forge/index.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { redact } from '../utils/redact.ts';
 import { historyRoot } from './run-history.ts';
 
@@ -82,16 +83,24 @@ async function smallDigest(path: string): Promise<string | undefined> {
   }
 }
 
-function evidence(content: string, repo: string, issue: number, filenameStamp: string | undefined, secrets: string[]) {
-  // Digest sections contain indented data. Never copy a line of final messages, errors, commands, labels or branch names.
-  const [header, ...sections] = content.split('\n\n## ');
+const decodeDigest: Decoder<{ fields: Map<string, string>; sections: string[] }> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  const [header, ...sections] = input.split('\n\n## ');
+  if (!header?.startsWith('# Run history\n\n')) return decodeIssue('invalid_format', ['header']);
   const fields = new Map<string, string>();
-  if (!header?.startsWith('# Run history\n\n')) return;
-  for (const line of header.slice('# Run history\n\n'.length).split('\n')) {
+  for (const [index, line] of header.slice('# Run history\n\n'.length).split('\n').entries()) {
     const match = /^    ([A-Za-z]+): (.*)$/.exec(line);
-    if (!match || fields.has(match[1]!)) return;
+    if (!match || fields.has(match[1]!)) return decodeIssue('invalid_format', ['header', index]);
     fields.set(match[1]!, match[2]!);
   }
+  return { ok: true, value: { fields, sections } };
+};
+
+function evidence(content: string, repo: string, issue: number, filenameStamp: string | undefined, secrets: string[]) {
+  // Digest sections contain indented data. Never copy a line of final messages, errors, commands, labels or branch names.
+  const decoded = decodeDigest(content);
+  if (!decoded.ok) return;
+  const { fields, sections } = decoded.value;
   if (fields.get('Repository') !== repo || fields.get('Issue') !== '#' + issue || fields.get('Kind') !== 'issue')
     return;
   const finished = fields.get('Finished') ?? '';

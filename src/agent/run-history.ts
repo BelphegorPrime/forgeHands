@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { redact } from '../utils/redact.ts';
 import { collectTicketSnapshot, type TicketSnapshotSource } from './ticket-snapshot.ts';
 
@@ -20,8 +21,10 @@ export interface RunHistorySnapshot {
 }
 
 type Fields = Record<string, unknown>;
-const fields = (value: unknown): Fields | undefined =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : undefined;
+const fields = (value: unknown): Fields | undefined => {
+  const decoded = decodeRecord(value);
+  return decoded.ok ? decoded.value : undefined;
+};
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
 const timestamp = (value: unknown): number => {
   const stamp = text(value);
@@ -46,11 +49,19 @@ function clip(value: string, limit: number, size: (char: string) => number = Buf
   return value.slice(0, index);
 }
 
+const decodeHistoryTextPart: Decoder<string> = (value) => {
+  const part = decodeRecord(value);
+  if (!part.ok) return part;
+  if (part.value.type !== 'text') return decodeIssue('unexpected_value', ['type']);
+  const text = part.value.text;
+  return typeof text === 'string' ? { ok: true, value: text } : decodeIssue('invalid_type', ['text']);
+};
+
 function textParts(content: unknown): string[] {
   return Array.isArray(content)
     ? content.flatMap((value: unknown) => {
-        const part = fields(value);
-        return part?.type === 'text' && typeof part.text === 'string' ? [part.text] : [];
+        const part = decodeHistoryTextPart(value);
+        return part.ok ? [part.value] : [];
       })
     : [];
 }

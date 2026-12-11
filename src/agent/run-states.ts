@@ -1,5 +1,6 @@
 // The states of a run and the limits the dispatcher and its collaborators share, with the helpers that read a conversation's usage.
-import type { IdleCounts, TokenTotals, Json, Job } from '../types.ts';
+import type { IdleCounts, Job, Json, TokenTotals } from '../types.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 
 // `paused` counts: the run stopped (an OpenHands restart, or POST /pause). It is an interruption, so it is resumed (see resume), not a verdict on the ticket.
 export const TERMINAL = new Set(['finished', 'error', 'stuck', 'deleted', 'paused', 'max_iterations']);
@@ -49,6 +50,13 @@ export const ROUTE_KINDS = [
 export const TOKEN_TYPES = ['prompt', 'completion', 'cache_read', 'reasoning'] as const;
 
 export const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
+// The transport can omit counters. Never coerce malformed or missing counters to zero.
+const decodeUsageNumber: Decoder<number> = (value) => {
+  if (typeof value !== 'number') return decodeIssue('invalid_type');
+  if (!Number.isFinite(value) || value < 0) return decodeIssue('invalid_format');
+  return { ok: true, value };
+};
+
 // Tokens of a conversation (stats.usage_to_metrics: one entry per usage id, each with its LLM calls in token_usages), summed per observed key:
 // only finite nonnegative numbers count, and a field nobody reported stays absent. Null when no field was observed at all.
 export function tokenUsage(data: Json): TokenTotals | null {
@@ -57,9 +65,8 @@ export function tokenUsage(data: Json): TokenTotals | null {
   const totals: TokenTotals = {};
   const add = (call: Json): void => {
     for (const field of TOKEN_FIELDS) {
-      const value = call?.[field + '_tokens'];
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
-        totals[field] = (totals[field] ?? 0) + value;
+      const counter = decodeUsageNumber(call?.[field + '_tokens']);
+      if (counter.ok) totals[field] = (totals[field] ?? 0) + counter.value;
     }
   };
   for (const entry of Object.values(usage) as Json[]) {
@@ -79,9 +86,9 @@ export function conversationCost(data: Json): number | null {
   let total = 0;
   let found = false;
   for (const entry of Object.values(usage) as Json[]) {
-    const cost = entry?.accumulated_cost;
-    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) continue;
-    total += cost;
+    const cost = decodeUsageNumber(entry?.accumulated_cost);
+    if (!cost.ok) continue;
+    total += cost.value;
     found = true;
   }
   return found ? total : null;
