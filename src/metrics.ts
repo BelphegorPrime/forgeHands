@@ -18,6 +18,8 @@ const COUNTERS: Record<string, string> = {
   forgehands_webhook_deliveries_total:
     'Webhook deliveries by Forgejo event and result (accepted, ignored, duplicate, rejected_signature, failed).',
   forgehands_runs_started_total: 'Agent runs started, by route kind.',
+  forgehands_openhands_start_requests_total:
+    'OpenHands conversation creation requests by route kind and outcome (confirmed, client_error, unconfirmed).',
   forgehands_rounds_without_commit_total:
     'Follow-up attempts that finished with the same pull request head, by repository.',
   forgehands_runs_finished_total:
@@ -276,6 +278,7 @@ const LABELLED: Record<string, true> = Object.fromEntries(
   [
     'forgehands_webhook_deliveries_total',
     'forgehands_runs_started_total',
+    'forgehands_openhands_start_requests_total',
     'forgehands_runs_finished_total',
     'forgehands_rounds_without_commit_total',
     'forgehands_merges_total',

@@ -547,10 +547,20 @@ export class Scheduler {
       const reviewer = job.event.same_head_review
         ? await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value)
         : undefined;
-      const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const created = (await response.json()) as Json;
-      if (!created?.id) throw new Error('response without conversation id');
+      let created: Json;
+      let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
+      try {
+        const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
+        if (!response.ok) {
+          if (response.status >= 400 && response.status < 500 && response.status !== 408) outcome = 'client_error';
+          throw new Error('HTTP ' + response.status);
+        }
+        created = (await response.json()) as Json;
+        if (!created?.id) throw new Error('response without conversation id');
+        outcome = 'confirmed';
+      } finally {
+        metrics.inc('forgehands_openhands_start_requests_total', { kind: route.kind, outcome });
+      }
       if (trial) {
         confirmed = await this.host.confirmCloneTrial(job.id, created.id);
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
