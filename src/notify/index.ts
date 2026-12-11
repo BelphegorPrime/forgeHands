@@ -95,12 +95,15 @@ export class Notifier implements Notify {
     }
   }
 
+  private retryQueueFull(channel: Channel, kind: string): boolean {
+    if (this.pending < MAX_PENDING) return false;
+    metrics.inc('forgehands_notifications_total', { channel: channel.name, kind, result: 'failed' });
+    this.logger.error('notification dropped, too many are waiting for a retry');
+    return true;
+  }
+
   private attempt(channel: Channel, message: Notification, kind: string, retry: number): void {
-    if (retry === 0 && this.pending >= MAX_PENDING) {
-      metrics.inc('forgehands_notifications_total', { channel: channel.name, kind, result: 'failed' });
-      this.logger.error('notification dropped, too many are waiting for a retry');
-      return;
-    }
+    if (retry === 0 && this.retryQueueFull(channel, kind)) return;
     let sending: Promise<void>;
     try {
       sending = Promise.resolve(channel.send(message));
@@ -123,7 +126,11 @@ export class Notifier implements Notify {
           );
           return;
         }
-        if (!retry) this.pending += 1;
+        if (!retry) {
+          // Other first sends can fail after this one starts but before it reserves a retry slot.
+          if (this.retryQueueFull(channel, kind)) return;
+          this.pending += 1;
+        }
         this.logger.error(
           'notification by ' + channel.name + ' failed, trying again in ' + delay / 60000 + ' min:',
           String(error?.message || error).slice(0, 200),
