@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -286,13 +286,15 @@ if (mode === 'serve') {
   async function expectHistory(number, label, step, ...fields) {
     await eventually('finished ' + label + ' history was not captured beside the ledger', async () => {
       const dir = historyDir(number);
-      const files = (await readdir(dir)).filter((name) => name.endsWith('-' + label + '.md'));
+      const stableName = 'conversation-' + createHash('sha256').update(step.id).digest('hex') + '.md';
+      const files = (await readdir(dir)).filter((name) => name === stableName || name.endsWith('-' + label + '.md'));
       assert.equal(files.length, 1);
       const digest = await readFile(join(dir, files[0]), 'utf8');
       for (const field of [
         'Repository: fixture/e2e',
         'Issue: #' + number + '\n',
         'Conversation: [redacted]',
+        'Label: ' + label + '\n',
         'Result: finished',
         'Fixture completed the run. password=[redacted]',
         ...fields,
