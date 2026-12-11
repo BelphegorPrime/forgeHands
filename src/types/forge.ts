@@ -73,7 +73,8 @@ export interface Comment {
 export interface CommitStatus {
   state: string;
   total_count: number;
-  statuses?: { context?: string; status?: string; state?: string; description?: string }[];
+  sha?: string;
+  statuses?: { context?: string; status?: string; state?: string; description?: string; creator?: { login?: string } }[];
 }
 
 export interface ChangedFile {
