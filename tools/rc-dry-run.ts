@@ -5,6 +5,8 @@ import { resolveReleaseVersion } from '../src/release/version.ts';
 import { LEDGER_VERSION } from '../src/store/jobs.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../src/utils/decoder.ts';
 
+import { checkJournal } from './rc-plan-journal-reader.ts';
+
 const record = (value: unknown) => {
   const decoded = decodeRecord(value);
   return decoded.ok ? decoded.value : null;
@@ -144,11 +146,11 @@ function ledgerHistory(file: string, repository: string) {
     active ||= auth.repository.toLowerCase() === repository.toLowerCase();
   }
   // Existing jobs persist release admission, not durable RC plan keys. Absence of an active job does not prove a new plan.
-  return reject(active ? 'release_active' : 'incomplete_history');
+  return active ? reject('release_active') : ({ status: 'idle' } as const);
 }
 
 // This evaluator has no runtime admission capability. The operator supplies snapshots independently of the candidate.
-function evaluate(input: unknown, jobLedger?: string) {
+function evaluate(input: unknown, { jobLedger, planJournal }: { jobLedger?: string; planJournal?: string }) {
   const request = record(input);
   const policy = record(request?.policy);
   const candidate = record(request?.candidate);
@@ -199,12 +201,26 @@ function evaluate(input: unknown, jobLedger?: string) {
   const previousTag = result.previous === null ? null : renderTag(tagPattern, result.previous);
   if (candidate.previousTag !== previousTag) return reject('stale_tags');
 
-  if (jobLedger !== undefined) return ledgerHistory(jobLedger, repository);
-
   // The key describes the candidate, not an attempt or a clock time. Read-only retries can compare it after restarts.
   const key = createHash('sha256')
     .update(JSON.stringify([repository, defaultBranch, revision, source, previousTag, result.tag, artifact.digest]))
     .digest('hex');
+  if (jobLedger !== undefined) {
+    const ledger = ledgerHistory(jobLedger, repository);
+    if (ledger.status === 'blocked') return ledger;
+    if (planJournal === undefined) return reject('incomplete_history');
+    const journal = checkJournal(planJournal, {
+      repository,
+      tag: result.tag,
+      sourceSha: source,
+      artifactDigest: artifact.digest,
+    });
+    if (journal.status === 'blocked') return journal;
+    return journal.status === 'already_recorded'
+      ? ({ status: 'already_planned', key } as const)
+      : reject('incomplete_history');
+  }
+
   const planKeys = decodeStrings(observed.recordedPlanKeys);
   const activeRepos = decodeStrings(observed.activeReleaseRepos);
   if (!planKeys.ok || !activeRepos.ok) return reject('incomplete_history');
@@ -225,13 +241,24 @@ function evaluate(input: unknown, jobLedger?: string) {
   } as const;
 }
 
+function parseArgs(args: string[]): { jobLedger?: string; planJournal?: string } | null {
+  let jobLedger: string | undefined;
+  let planJournal: string | undefined;
+  for (let i = 0; i < args.length; i += 2) {
+    const value = args[i + 1];
+    if (!present(value)) return null;
+    if (args[i] === '--job-ledger' && jobLedger === undefined) jobLedger = value;
+    else if (args[i] === '--plan-journal' && planJournal === undefined) planJournal = value;
+    else return null;
+  }
+  if (planJournal !== undefined && jobLedger === undefined) return null;
+  return { jobLedger, planJournal };
+}
+
 let result: ReturnType<typeof evaluate>;
 try {
-  const args = process.argv.slice(2);
-  result =
-    args.length === 0 || (args.length === 2 && args[0] === '--job-ledger' && present(args[1]))
-      ? evaluate(JSON.parse(readFileSync(0, 'utf8')), args[1])
-      : reject('invalid_arguments');
+  const options = parseArgs(process.argv.slice(2));
+  result = options ? evaluate(JSON.parse(readFileSync(0, 'utf8')), options) : reject('invalid_arguments');
 } catch {
   result = reject('invalid_input');
 }
