@@ -22,8 +22,10 @@ import {
 import {
   classifyPlannerInfraComment,
   classifyProviderError,
+  countInfraFailure,
   detectCloneFailure,
   INFRA_RETRY_LIMIT,
+  type InfraKind,
   retryInfra,
 } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
@@ -243,74 +245,7 @@ export class RunWatcher {
       if (infra) {
         this.countTokens(job, usage);
         await this.settleTrial(job, 'error');
-        // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
-        // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
-        const base =
-          infra === 'provider'
-            ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label))
-            : undefined;
-        const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
-        if (
-          infra === 'provider' &&
-          !job.fell_back &&
-          (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT &&
-          base &&
-          fallback &&
-          fallback.tier !== base.tier &&
-          (this.host.cooldowns.get(fallback.tier) || 0) <= now
-        ) {
-          const until = now + PROVIDER_FALLBACK_HOLD_MS;
-          this.host.recordProviderHold(base.tier, now, until);
-          this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
-          this.host.logger.error(
-            job.key +
-              ': provider of tier ' +
-              base.tier +
-              ' failed, holding it until ' +
-              new Date(until).toISOString() +
-              ' and starting on ' +
-              base.fallbackTo,
-          );
-          metrics.inc('forgehands_provider_fallbacks_total');
-          this.finishAttempt(job, 'error', now, attemptUsage, infra);
-          Object.assign(job, {
-            status: 'queued',
-            started: undefined,
-            fell_back: undefined,
-            conversation_id: undefined,
-            finished: undefined,
-            result: undefined,
-            next_try: now,
-            retry_at: now,
-            provider_fallbacks: (job.provider_fallbacks || 0) + 1,
-          });
-          return true;
-        }
-        // The helper owns the retry decision and clears the conversation on success.
-        const conversationId = job.conversation_id;
-        if (await retryInfra(this.host, job, infra, now)) {
-          this.finishAttempt(job, 'error', now, attemptUsage, infra, conversationId);
-          this.host.logger.error(
-            job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
-          );
-        } else {
-          this.finishAttempt(job, 'error', now, attemptUsage, infra);
-          Object.assign(job, { status: 'failed', result: 'error', finished: now });
-          await this.host.jobs.persist(now);
-          if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
-            const message =
-              kind === 'epic_done'
-                ? 'ForgeHands: the epic could not be checked because of an infrastructure failure and the retries are used up; criteria below are not assessed.'
-                : kind === 'ci_success' || kind === 'sensitive_review'
-                  ? 'ForgeHands: the pull request could not be checked: infrastructure (' +
-                    infra +
-                    ') retries are used up.'
-                  : 'ForgeHands: the run could not finish because of an infrastructure failure (' +
-                    infra +
-                    ') and the retries are used up.';
-            await this.host.markForHuman(job.event, message, 'infrastructure');
-          }
-        }
+        await this.requeueInfra(job, infra, kind, attemptUsage, now);
         return true;
       }
     }
@@ -420,6 +355,86 @@ export class RunWatcher {
       return this.failed(job, 'timeout', now, attemptUsage);
     }
     return costChanged;
+  }
+
+  private async requeueInfra(
+    job: Job,
+    infra: InfraKind,
+    kind: string | undefined,
+    attemptUsage: AttemptUsage | null,
+    now: number,
+    silentMinutes?: number,
+  ): Promise<void> {
+    if (silentMinutes !== undefined) {
+      this.host.logger.error(
+        job.key + ': model silent for ' + silentMinutes + ' minutes, treated as a provider failure',
+      );
+    }
+    // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
+    // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
+    const base =
+      infra === 'provider' ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label)) : undefined;
+    const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
+    if (
+      infra === 'provider' &&
+      !job.fell_back &&
+      (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT &&
+      base &&
+      fallback &&
+      fallback.tier !== base.tier &&
+      (this.host.cooldowns.get(fallback.tier) || 0) <= now
+    ) {
+      const until = now + PROVIDER_FALLBACK_HOLD_MS;
+      this.host.recordProviderHold(base.tier, now, until);
+      this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
+      this.host.logger.error(
+        job.key +
+          ': provider of tier ' +
+          base.tier +
+          ' failed, holding it until ' +
+          new Date(until).toISOString() +
+          ' and starting on ' +
+          base.fallbackTo,
+      );
+      metrics.inc('forgehands_provider_fallbacks_total');
+      if (silentMinutes !== undefined) countInfraFailure('provider');
+      this.finishAttempt(job, 'error', now, attemptUsage, infra);
+      Object.assign(job, {
+        status: 'queued',
+        started: undefined,
+        fell_back: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+        next_try: now,
+        retry_at: now,
+        provider_fallbacks: (job.provider_fallbacks || 0) + 1,
+      });
+      return;
+    }
+    // The helper owns the retry decision and clears the conversation on success.
+    const conversationId = job.conversation_id;
+    if (await retryInfra(this.host, job, infra, now)) {
+      this.finishAttempt(job, 'error', now, attemptUsage, infra, conversationId);
+      this.host.logger.error(
+        job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
+      );
+    } else {
+      this.finishAttempt(job, 'error', now, attemptUsage, infra);
+      Object.assign(job, { status: 'failed', result: 'error', finished: now });
+      await this.host.jobs.persist(now);
+      if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
+        const message =
+          kind === 'epic_done'
+            ? 'ForgeHands: the epic could not be checked because of an infrastructure failure and the retries are used up; criteria below are not assessed.'
+            : kind === 'ci_success' || kind === 'sensitive_review'
+              ? 'ForgeHands: the pull request could not be checked: infrastructure (' + infra + ') retries are used up.'
+              : 'ForgeHands: the run could not finish because of an infrastructure failure (' +
+                infra +
+                ') and the retries are used up.';
+        await this.host.markForHuman(job.event, message, 'infrastructure');
+      }
+    }
   }
 
   // A finished planner can have handed back an infrastructure blocker or left nothing at all. The ordinary planner uses shared infra
