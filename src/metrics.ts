@@ -75,6 +75,7 @@ const COUNTERS: Record<string, string> = {
     'Tickets or pull requests found deleted in the forge (a 404 on their own read); their waiting and queued jobs are dropped.',
   forgehands_nudges_total:
     'Worker runs that used much of their iteration limit without a pushed branch and were told to stop exploring and push (NUDGE_AT_PERCENT), by route kind.',
+  forgehands_split_refused_total: 'Automatic exhaustion splits refused because the configured depth cap was reached.',
   forgehands_failure_escalations_total:
     'Runs that ended stuck, timed out or out of iterations (rounds), or finished twice without a delivery (issues), and started once more on the profile of their escalate_to route (FAILURE_ESCALATE).',
   forgehands_handbacks_total:
