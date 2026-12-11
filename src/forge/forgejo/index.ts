@@ -1,3 +1,5 @@
+import type { RiskDiff } from '../../agent/risk-rules.ts';
+import { readForgejoRiskDiff } from './risk-diff.ts';
 import { metrics } from '../../metrics.ts';
 import {
   decodeBase64,
@@ -190,6 +192,9 @@ export class ForgejoForge implements Forge {
   }
   compare(repository: string, base: string, head: string): Promise<Compare> {
     return this.call(repository, 'GET', '/compare/' + base + '...' + head);
+  }
+  riskDiff(repository: string, number: number, head: string): Promise<RiskDiff> {
+    return readForgejoRiskDiff(this.call, repository, number, head);
   }
   // Forgejo answers 409 when the rebase does not apply.
   async updateBranch(repository: string, number: number): Promise<UpdateBranchResult> {
