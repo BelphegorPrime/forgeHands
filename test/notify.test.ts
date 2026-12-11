@@ -340,6 +340,35 @@ test('Notifier: a failed send is tried again after 1, 5 and 30 minutes, then log
   assert.equal(n.pending, 0);
 });
 
+test('Notifier: simultaneous first failures cannot overfill the retry queue', async () => {
+  const channel = fakeChannel();
+  const timers = [];
+  const n = new Notifier(
+    [channel],
+    ['failed'],
+    () => false,
+    quiet,
+    (run) => timers.push(run),
+  );
+  const message = { kind: 'failed', subject: 'S', text: 'T' };
+  channel.fail = 102;
+  for (let i = 0; i < 102; i++) n.notify(message);
+  await wait();
+
+  assert.equal(n.pending, 100);
+  assert.equal(timers.length, 100);
+  assert.match(metrics.render(), /forgehands_notifications_total\{channel="fake",kind="failed",result="failed"\} 2\n/);
+
+  timers.shift()();
+  await wait();
+  assert.equal(n.pending, 99);
+  channel.fail = 1;
+  n.notify(message);
+  await wait();
+  assert.equal(n.pending, 100);
+  assert.equal(timers.length, 100);
+});
+
 test('Notifier: a dry run only logs one line with the subject; kinds that are not switched on are not sent', async () => {
   const channel = fakeChannel();
   const logs = [];
