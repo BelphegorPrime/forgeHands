@@ -775,7 +775,7 @@ export interface Job {
   /** Forge login verified from the launched worker's token; absent when unknown or no conversation started. */
   scope_launch?: {
     login: string;
-    issue_baseline?: { branchTip: string | null; pull: { number: number; head: string } | null };
+    issue_baseline?: { branchTip: string | null; pull: { pullNumber: number; head: string } | null };
   };
   round_start_head?: string;
   round_finding?: { file: string; title: string; route?: string; reviewer?: string };
