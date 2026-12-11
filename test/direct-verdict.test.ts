@@ -82,6 +82,55 @@ test('a review with a verdict, a moved pull request or another kind of run is le
   assert.deepEqual(forgejo.wrote(), []);
 });
 
+async function verdictAttempt(labels) {
+  const { dispatcher, jobs, forgejo } = await buildVerdict(prWith(labels));
+  const job = jobs.add(reviewJob());
+  jobs.recordAttempt({
+    schemaVersion: 1,
+    jobKey: job.key,
+    conversationId: job.conversation_id,
+    repository: repo,
+    issue: 26,
+    pullRequest: 34,
+    route: 'ci:success',
+    profile: 'smart',
+    tier: 'smart',
+    workflowKind: 'pull_request',
+    workflowStage: 'review',
+    round: 0,
+    retry: 0,
+    queuedAt: null,
+    startedAt: ctx.clock,
+    finishedAt: null,
+    terminalReason: null,
+    infrastructureKind: null,
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens: null,
+    costAmount: null,
+    costCurrency: null,
+    reviewVerdict: null,
+  });
+  ctx.states[job.conversation_id] = 'finished';
+  await dispatcher.tick();
+  assert.ok(forgejo.calls.some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')));
+  const attempts = jobs.listAttempts(ctx.clock);
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].jobKey, job.key);
+  assert.equal(attempts[0].conversationId, job.conversation_id);
+  assert.equal(attempts[0].finishedAt, ctx.clock);
+  return attempts[0];
+}
+
+test('a review that ends with the approved label records approved on its attempt', async () => {
+  assert.equal((await verdictAttempt(['ai:approved'])).reviewVerdict, 'approved');
+});
+
+test('a pull with two verdict labels records no verdict on its attempt', async () => {
+  assert.equal((await verdictAttempt(['ai:approved', 'ai:changes'])).reviewVerdict, null);
+});
+
 test('a failing Forgejo call while checking the verdict is only logged', async () => {
   const { dispatcher, jobs } = await buildVerdict({});
   const job = jobs.add(reviewJob());
