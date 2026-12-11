@@ -8,11 +8,12 @@ import type { Dispatcher } from '../agent/dispatch.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createForge, createTransport } from '../forge/index.ts';
+import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
-import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { signPayload } from '../webhook/security.ts';
 import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
@@ -26,6 +27,13 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
   });
   res.end(JSON.stringify(body));
 };
+
+const releaseCommand = '/forgehands release';
+
+function recordFields(value: unknown): Record<string, unknown> {
+  const decoded = decodeRecord(value);
+  return decoded.ok ? decoded.value : {};
+}
 
 const dashboardDirectory = fileURLToPath(new URL('../../dist/dashboard/', import.meta.url));
 const assetTypes: Record<string, string> = {
@@ -251,6 +259,71 @@ export function createApp(
     const body = decodedBody.value;
     const event = forge.eventName(req.headers);
     const direct = config.mode === 'direct';
+    // Reserve this command before ordinary comment routing so it cannot restart an issue while the feature is off.
+    const releasePayload = config.forge === 'forgejo' && event === 'issue_comment' ? recordFields(body) : {};
+    const commentFields = recordFields(releasePayload.comment);
+    const commandBody = commentFields.body;
+    if (typeof commandBody === 'string' && commandBody.trim() === releaseCommand) {
+      const repositoryName = recordFields(releasePayload.repository).full_name;
+      const repository = typeof repositoryName === 'string' ? repositoryName.toLowerCase() : '';
+      const issueFields = recordFields(releasePayload.issue);
+      const issue = decodePositiveForgeNumber(issueFields.number);
+      const commentId = decodePositiveForgeNumber(commentFields.id);
+      const authorLogin = recordFields(commentFields.user).login;
+      const senderLogin = recordFields(releasePayload.sender).login;
+      const author = typeof authorLogin === 'string' ? authorLogin.toLowerCase() : '';
+      const sender = typeof senderLogin === 'string' ? senderLogin.toLowerCase() : '';
+      if (
+        !direct ||
+        !config.releaseCommandRecord ||
+        releasePayload.action !== 'created' ||
+        commandBody !== releaseCommand ||
+        issueFields.state !== 'open' ||
+        issueFields.pull_request != null ||
+        releasePayload.pull_request != null ||
+        (releasePayload.is_pull !== undefined && releasePayload.is_pull !== false) ||
+        !issue.ok ||
+        !commentId.ok ||
+        !config.allowedRepos.has(repository) ||
+        ![...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository) ||
+        !author ||
+        author !== sender ||
+        !config.releaseAllowedSenders.has(author) ||
+        (config.allowedSenders !== null && !config.allowedSenders.has(author))
+      ) {
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+
+      const id = forge.deliveryId(req.headers, raw, event);
+      if (isDry(config, repository)) {
+        delivered('accepted');
+        return json(res, 202, { status: 'dry_run', delivery_id: id });
+      }
+
+      // The signed comment identity, not a mutable delivery header, is the receipt key. No job consumes this marker.
+      const key = 'forgejo-release-comment:' + repository + ':' + issue.value + ':' + commentId.value;
+      if (store.inflight.has(key)) {
+        delivered('failed');
+        return json(res, 503, { error: 'delivery_in_progress' });
+      }
+      if (store.acquire(key) === 'completed') {
+        delivered('duplicate');
+        return json(res, 200, { status: 'duplicate', delivery_id: id });
+      }
+      try {
+        await store.mark(key);
+        delivered('accepted');
+        return json(res, 202, { status: 'recorded', delivery_id: id });
+      } catch {
+        store.records.delete(key);
+        delivered('failed');
+        logger.error('Forgejo release command receipt could not be saved');
+        return json(res, 500, { error: 'enqueue_failed' });
+      } finally {
+        store.release(key);
+      }
+    }
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).
     const isComment = event === 'issue_comment';
     const previousLabels = direct && !isComment ? dispatcher!.labelsBefore(body, config.allowedRepos) : null;
