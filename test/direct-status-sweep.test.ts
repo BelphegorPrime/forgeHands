@@ -251,3 +251,18 @@ test('human takeover resets only the linked conflict history', async () => {
     assert.equal(job.round_reset, undefined, '#27 job should have round_reset=undefined');
   }
 });
+
+test('the closed-ticket sweep ignores conflict rounds reset by a human', async () => {
+  const { dispatcher, forgejo, resetJobs, controlJobs, resetNumber, controlNumber } = await resetConflictSweepSetup();
+  assert.ok(resetJobs.every((job) => job.round_reset === true));
+  assert.ok(controlJobs.every((job) => job.round_reset === undefined));
+
+  const before = forgejo.calls.length;
+  assert.equal(await dispatcher.sweepClosed(ctx.clock), true);
+  const issueReads = (number) =>
+    forgejo.calls.slice(before).filter(({ method, path }) => method === 'GET' && path === API + '/issues/' + number);
+  assert.equal(issueReads(resetNumber).length, 0, 'reset history alone must not trigger an issue read');
+  assert.equal(issueReads(controlNumber).length, 1, 'unreset exhaustion must still trigger the sweep');
+  assert.ok(resetJobs.every((job) => job.archived_view === undefined));
+  assert.ok(controlJobs.every((job) => job.archived_view === true));
+});
