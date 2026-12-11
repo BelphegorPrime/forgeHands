@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { decodeRcPlan } from '../src/release/plan-decoder.ts';
 import { renderTag } from '../src/release/semver.ts';
 import { resolveReleaseVersion } from '../src/release/version.ts';
 import { LEDGER_VERSION } from '../src/store/jobs.ts';
@@ -205,16 +206,26 @@ function evaluate(input: unknown, { jobLedger, planJournal }: { jobLedger?: stri
   const key = createHash('sha256')
     .update(JSON.stringify([repository, defaultBranch, revision, source, previousTag, result.tag, artifact.digest]))
     .digest('hex');
+  const proposal = {
+    status: 'planned',
+    key,
+    repository,
+    sourceSha: source,
+    policyRevision: revision,
+    previousTag,
+    version: result.version,
+    tag: result.tag,
+    artifactDigest: artifact.digest,
+  } as const;
+  // A proposal must be safe to pass to the existing journal CLI without changing its identity.
+  const journalPlan = decodeRcPlan(proposal);
+  if (!journalPlan.ok) return reject('unrecordable_plan');
+
   if (jobLedger !== undefined) {
     const ledger = ledgerHistory(jobLedger, repository);
     if (ledger.status === 'blocked') return ledger;
     if (planJournal === undefined) return reject('incomplete_history');
-    const journal = checkJournal(planJournal, {
-      repository,
-      tag: result.tag,
-      sourceSha: source,
-      artifactDigest: artifact.digest,
-    });
+    const journal = checkJournal(planJournal, journalPlan.value);
     if (journal.status === 'blocked') return journal;
     return journal.status === 'already_recorded'
       ? ({ status: 'already_planned', key } as const)
@@ -228,17 +239,7 @@ function evaluate(input: unknown, { jobLedger, planJournal }: { jobLedger?: stri
   if (activeRepos.value.some((value) => value.toLowerCase() === repository.toLowerCase()))
     return reject('release_active');
 
-  return {
-    status: 'planned',
-    key,
-    repository,
-    sourceSha: source,
-    policyRevision: revision,
-    previousTag,
-    version: result.version,
-    tag: result.tag,
-    artifactDigest: artifact.digest,
-  } as const;
+  return proposal;
 }
 
 function parseArgs(args: string[]): { jobLedger?: string; planJournal?: string } | null {
