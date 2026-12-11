@@ -87,6 +87,7 @@ const METRICS = [
   'forgehands_rounds_without_commit_total',
   'forgehands_runs_finished_total',
   'forgehands_runs_started_total',
+  'forgehands_split_refused_total',
   'forgehands_stalled_ticket_actions_total',
   'forgehands_stalled_tickets',
   'forgehands_stuck_pr_blocks_total',

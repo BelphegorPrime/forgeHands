@@ -32,6 +32,7 @@ import {
 } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
+import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
@@ -1030,6 +1031,32 @@ export class RunWatcher {
         const names = issue.labels.map((entry) => entry?.name).filter((name) => typeof name === 'string');
         if (!failed || [blockedLabel, holdLabel, operatorLabel, splitLabel].some((name) => names.includes(name)))
           return;
+        const limit = this.host.config.splitDepth;
+        if (
+          limit > 0 &&
+          (await exhaustionSplitDepth(
+            this.host.forge,
+            this.host.jobs,
+            repository,
+            number,
+            issue.body ?? event.issue.body,
+            limit,
+            this.host.logger,
+          )) >= limit
+        ) {
+          metrics.inc('forgehands_split_refused_total');
+          await this.host.markForHuman(
+            event,
+            'ForgeHands: ' +
+              what +
+              ', and this ticket is already a slice of a split ticket (SPLIT_DEPTH=' +
+              limit +
+              '). A human has to decide: make it smaller by hand, raise the limits, or drop it.',
+            'failed_run',
+            { why: state },
+          );
+          return;
+        }
         const split = await this.host.forge.findOrCreateLabel(repository, splitLabel, '#5319e7');
         await this.host.forge.addComment(
           repository,
@@ -1043,6 +1070,7 @@ export class RunWatcher {
         );
         await this.host.forge.removeLabel(repository, number, failed, 'issue');
         await this.host.forge.addLabels(repository, number, [split], 'issue');
+        this.host.jobs.recordExhaustionSplit(repository, number);
         const ticket = this.host.issueKey(event);
         const labels = [...names.filter((name) => name !== job.label), splitLabel];
         this.host.noteTicket(ticket, { split_at: this.host.now() });
