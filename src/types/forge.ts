@@ -326,10 +326,10 @@ export interface Forge {
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
-  // Fixtures of the end-to-end suite (src/e2e). A test repository needs these beyond the core; the core never calls them. A forge without
-  // them cannot run the suite (GitLab), and the suite says so at start. Writes pass the transport like every other write.
   getRepository?(repository: string): Promise<{ default_branch: string }>;
+  /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
+  // Optional branch operations for the end-to-end suite. Writes pass the transport like every other write.
   listBranches?(repository: string): Promise<BranchRef[]>;
   deleteBranch?(repository: string, branch: string): Promise<void>;
   /** The file at a ref, or null when the ref has no such file. */
