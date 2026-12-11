@@ -1016,6 +1016,11 @@ function renderE2e(status: Status): string {
     '.' +
     running +
     '</p>' +
+    (e.interrupted
+      ? '<p>Interrupted suite: version ' + escape(e.interrupted.version) + ', trigger ' +
+        escape(e.interrupted.trigger) + ', scenario ' + escape(e.interrupted.scenario ?? 'not started') +
+        ', recovered at ' + escape(e.interrupted.at) + '.</p>'
+      : '') +
     last
   );
 }

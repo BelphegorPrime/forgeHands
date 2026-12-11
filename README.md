@@ -460,7 +460,7 @@ A complete entry, with the optional parts:
 
 ### End-to-end suite
 
-Off unless `E2E_REPO` names a dedicated test repository. See [End-to-end suite](#end-to-end-suite).
+Off unless `E2E_REPO` names a dedicated test repository. See [End-to-end suite](#end-to-end-suite). Interrupted live suites are recovered before dispatch and webhook intake; recovery must verify the original test tree before a replacement can run.
 
 | Variable              | Default              | Meaning                                                                                                                                                       |
 | --------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -10,7 +10,10 @@ import type { Predicate, Scenario, Step } from './format.ts';
 import type { E2eForge, LedgerPort, TicketRun } from './port.ts';
 import { branchOf, numberOf, type Probe, probe, runTicketOf, type Verdict } from './predicates.ts';
 
+const suiteMarker = (runId: string): string => `<!-- forgehands-e2e:${runId} -->`;
+
 export interface RunOptions {
+  runId?: string;
   repository: string;
   forge: E2eForge;
   ledger: LedgerPort;
@@ -495,7 +498,7 @@ export async function runScenario(scenario: Scenario, options: RunOptions): Prom
     }
     if (step.do === 'ticket') {
       // The ticket is remembered before its label is set, so that the cleanup closes it even when the label call fails.
-      const issue = await forge.createIssue(repository, step.title, step.body);
+      const issue = await forge.createIssue(repository, step.title, options.runId ? `${step.body}\n\n${suiteMarker(options.runId)}` : step.body);
       tickets.push(issue.number);
       createdAt.set(issue.number, now());
       options.onTicket?.(issue.number);
@@ -813,10 +816,72 @@ export async function cleanup(
   return { problem: problems.length ? problems.join('; ') : null, note };
 }
 
+const INVENTORY_PAGE_SIZE = 50;
+
+async function inventory<T>(read: (page: number) => Promise<T[]>): Promise<T[]> {
+  const all: T[] = [];
+  for (let page = 1; ; page++) {
+    const rows = await read(page);
+    all.push(...rows);
+    if (rows.length === 0) return all;
+  }
+}
+
+export function suiteIssues(forge: E2eForge, repository: string) {
+  return inventory((page) => forge.listIssues(repository, { state: 'all', limit: INVENTORY_PAGE_SIZE, page }));
+}
+
+export async function recoverSuite(
+  forge: E2eForge,
+  running: import('../types.ts').E2eRunningRecord,
+  quiesce: (repository: string, tickets: number[], pulls: number[]) => Promise<void>,
+): Promise<void> {
+  const { repository, defaultBranch, firstTicket, startTree } = running;
+  if ((await forge.getRepository(repository)).default_branch !== defaultBranch)
+    throw new Error('E2E recovery default branch changed');
+
+  const runId = 'runId' in running ? running.runId : undefined;
+  if (typeof runId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(runId)) {
+    throw new Error('E2E recovery checkpoint has no valid suite identity');
+  }
+  const marker = suiteMarker(runId);
+  const discover = async () => {
+    const issues = (await suiteIssues(forge, repository)).filter((issue) =>
+      issue.number >= firstTicket && issue.body?.split(/\r?\n/).includes(marker));
+    const tickets = new Set(issues.map((issue) => issue.number));
+    const pulls = (await inventory((page) => forge.listPulls(repository, {
+      state: 'all', limit: INVENTORY_PAGE_SIZE, page,
+    }))).filter((pull) => pull.head.repo?.full_name?.toLowerCase() === repository.toLowerCase());
+    const issueRef = (ref: string) => tickets.has(Number(/^ai\/issue-([1-9]\d*)$/.exec(ref)?.[1]));
+    const originals = new Set(pulls.filter((pull) => issueRef(pull.head.ref)).map((pull) => pull.number));
+    const owned = (ref: string) => issueRef(ref) || originals.has(Number(/^ai\/revert-([1-9]\d*)$/.exec(ref)?.[1]));
+    return { issues, pulls: pulls.filter((pull) => owned(pull.head.ref)), owned };
+  };
+
+  const closeAndStop = async ({ issues, pulls }: Awaited<ReturnType<typeof discover>>) => {
+    for (const pull of pulls) if (pull.state === 'open') await forge.closePull(repository, pull.number);
+    for (const issue of issues) if (issue.state === 'open') await forge.closeIssue(repository, issue.number);
+    await quiesce(repository, issues.map((issue) => issue.number), pulls.map((pull) => pull.number));
+  };
+  await closeAndStop(await discover());
+  const late = await discover();
+  await closeAndStop(late);
+  for (const branch of await forge.listBranches(repository)) {
+    if (branch.name !== defaultBranch && late.owned(branch.name)) await forge.deleteBranch(repository, branch.name);
+  }
+  await restoreBranch(forge, repository, defaultBranch, startTree);
+  const tip = await forge.branchTip(repository, defaultBranch);
+  if (!tip || (tip !== startTree && (await forge.compare(repository, startTree, tip)).files?.length !== 0))
+    throw new Error('E2E recovery could not verify the original tree');
+}
+
 /** Runs the scenarios one after the other; each starts from the state the previous one's cleanup left. */
-export async function runSuite(scenarios: Scenario[], options: RunOptions): Promise<ScenarioResult[]> {
+export async function runSuite(scenarios: Scenario[], options: RunOptions, beforeScenario?: (scenario: Scenario) => Promise<void>): Promise<ScenarioResult[]> {
   const results: ScenarioResult[] = [];
-  for (const scenario of scenarios) results.push(await runScenario(scenario, options));
+  for (const scenario of scenarios) {
+    await beforeScenario?.(scenario);
+    results.push(await runScenario(scenario, options));
+  }
   return results;
 }
 

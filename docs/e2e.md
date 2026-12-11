@@ -8,7 +8,7 @@ It is **off by default**. Nothing runs until `E2E_REPO` names a repository, and 
 
 ## Deterministic GitHub CI check
 
-The former startup scenarios now gate publication in CI; deploying or restarting ForgeHands never launches a fresh live suite.
+The former startup scenarios now gate publication in CI; ordinary deployments and restarts do not launch a live suite. When startup finds an interrupted suite, it first closes its tickets and pull requests, stops its jobs and verifies that the dedicated repository's original default-branch tree is restored. Only then can dispatch and webhook intake begin and a replacement suite run. Recovery matches tickets by the suite identity recorded in the checkpoint and in each ticket body, not by labels or issue numbers alone. If recovery fails, the checkpoint lacks a valid suite identity, or the configured repository or branch changed, startup stops with the original checkpoint intact. Older checkpoints without an identity require operator intervention. `/status` and `/status.json` show the recovered interruption separately from the last completed result.
 
 The GHCR workflow runs **Test → Build → E2E → Publish**. Build makes one multi-platform OCI archive. The AMD64 and ARM64 E2E jobs each load their platform from that archive and verify its checksum and source revision. Only after both jobs pass does Publish copy the same archive to GHCR, preserving its digests and without rebuilding. Pull requests never publish. To run the fixture locally with Docker and Compose:
 
