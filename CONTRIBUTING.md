@@ -113,3 +113,15 @@ rule. TypeScript's typecheck still runs separately.
 Use `npm run format -- <file>` to format an explicitly selected file and
 `npm run format:check -- <file>` to check without writing. Do not mix a tree-wide
 format with a behavior change. Formatting is not a CI gate yet.
+
+## Unused-code report
+
+Run `npm run check:unused` after `npm ci` for the full Knip report, including
+tests and tooling. Use `npm run check:unused -- --production` to audit the
+shipped backend and dashboard without counting test-only imports as usage.
+
+The command reports candidates without changing files or failing on findings.
+Review each candidate before removing anything, especially dynamic entry
+points and published interfaces. Knip does not report unused class or
+interface methods; this report cannot determine whether a method such as
+`Forge.listIssues` has a production caller.
