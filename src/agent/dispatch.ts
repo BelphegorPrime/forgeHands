@@ -24,6 +24,7 @@ import type {
   Logger,
   NormalizedEvent,
   PushEvent,
+  ReleaseAuthorization,
   ReviewRoundRecord,
   Route,
   RouteKind,
@@ -56,6 +57,7 @@ import type { OperatorEntry } from './operator.ts';
 import { isOperatorTicket } from './operator.ts';
 import { TicketPreflight } from './preflight.ts';
 import { RecurringFindings } from './recurring.ts';
+import { denyRelease, releaseDecision } from './release-admission.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
@@ -74,6 +76,7 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
+const admittedReleases = new WeakMap<ForgeEvent, ReleaseAuthorization>();
 const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
@@ -384,9 +387,62 @@ export class Dispatcher {
     }
   }
 
+  // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
+  async enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
+    if (
+      event.type !== 'issues.labeled' ||
+      event.pull_request ||
+      event.ci ||
+      event.bot ||
+      event.native_label_added !== evidence.label ||
+      event.label !== evidence.label ||
+      evidence.repository !== event.repository.full_name ||
+      evidence.issue !== event.issue.number ||
+      !Number.isSafeInteger(evidence.issue) ||
+      evidence.issue < 1 ||
+      !evidence.login ||
+      evidence.login !== event.sender?.login?.toLowerCase() ||
+      !evidence.deliveryId.trim()
+    )
+      return { status: 'release_not_confirmed' };
+
+    // Do not carry extra or subsequently changed fields from the caller into the ledger.
+    const { repository, issue, label, login, deliveryId } = evidence;
+    const authorization = { repository, issue, label, login, deliveryId };
+    const { native_label_added: _proof, ...copy } = event;
+    return this.exclusive(async () => {
+      const decision = releaseDecision(this.config, authorization);
+      if (decision === 'ignore') return { status: 'release_ignored' };
+      if (decision === 'unauthorized') {
+        await denyRelease(this, authorization);
+        return { status: 'release_denied' };
+      }
+
+      // Check and persist under the same lock, including concurrent deliveries claiming different issue keys.
+      if (
+        this.jobs
+          .list()
+          .some(
+            ({ releaseAuthorization: stored }) =>
+              stored?.deliveryId === deliveryId && stored.repository.toLowerCase() === repository.toLowerCase(),
+          )
+      )
+        return { status: 'release_replay' };
+      if (this.jobs.activeByKey(this.issueKey(copy) + ':' + label)) return { status: 'duplicate_job' };
+
+      admittedReleases.set(copy, authorization);
+      try {
+        return await this.enqueueOne(copy, { wake: false });
+      } finally {
+        admittedReleases.delete(copy);
+      }
+    });
+  }
+
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
   // the first one; the others are the same event under their own label.
-  async enqueue(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+  async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    const { native_label_added: _proof, ...event } = input;
     // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
     if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
     if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
@@ -1101,9 +1157,14 @@ export class Dispatcher {
   }
 
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
-    const label = this.pickLabel(event);
+    const authorization = admittedReleases.get(event);
+    if (!authorization && event.label && this.config.routes.get(event.label)?.kind === 'release')
+      return { status: 'release_not_admitted' };
+    const label = authorization?.label ?? this.pickLabel(event);
     if (!label) return { status: 'duplicate_job' };
-    if (!this.config.routes.get(label)) throw new Error('no route for label ' + label);
+    const route = this.config.routes.get(label);
+    if (!route) throw new Error('no route for label ' + label);
+    if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
     await this.humanTookOver(event);
     // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
     const key = event.same_head_review
@@ -1115,8 +1176,9 @@ export class Dispatcher {
         (event.rereview ? ':rereview' : '');
     if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key))
       return { status: 'duplicate_job' };
-    const kind = this.config.routes.get(label)!.kind;
+    const kind = route.kind;
     if (
+      kind !== 'release' &&
       this.config.epicLabels.has(label) &&
       !event.pull_request &&
       !event.ci &&
@@ -1188,6 +1250,7 @@ export class Dispatcher {
       label,
       event: { ...event, label },
       status: open.length ? 'waiting' : 'queued',
+      ...(authorization ? { releaseAuthorization: authorization } : {}),
       ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
       ...(root !== event.issue.number ? { root } : {}),
       created: this.now(),
@@ -1730,7 +1793,9 @@ export class Dispatcher {
         const number = Number(match[1]);
         const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
           if (!this.config.epicCloseHoldRepos.has(repository.toLowerCase())) throw error;
-          this.logger.error(repository + '#' + number + ': holding merge-driven close; Epic classification unavailable');
+          this.logger.error(
+            repository + '#' + number + ': holding merge-driven close; Epic classification unavailable',
+          );
           return null;
         });
         if (issue && issue.state === 'closed' && !issue.pull_request) {
