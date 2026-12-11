@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { REVERT_BRANCH } from './bot.ts';
 import { buildPrompt } from './prompt.ts';
+import { parentHistoryContext } from './run-history-parent.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
 import { stallLine } from './review-sweep.ts';
@@ -48,6 +49,7 @@ export type SchedulerHost = Pick<
   | 'roundsUsedUp'
   | 'route'
   | 'revertKeeper'
+  | 'secretValues'
   | 'sameHeadReviewEligible'
   | 'securityReview'
   | 'tierOf'
@@ -474,6 +476,23 @@ export class Scheduler {
       !this.host.isPlannerLabel(job.label)
         ? await this.host.preflight.notesOf(job.event)
         : [];
+    const parentContext =
+      this.host.config.runHistoryParentContext &&
+      route.kind === 'issue' &&
+      !job.event.bot &&
+      !job.event.epic &&
+      !job.event.pull_request &&
+      !this.host.isPlannerLabel(job.label)
+        ? await parentHistoryContext(
+            this.host.forge,
+            this.host.jobs.file,
+            job.event.repository.full_name,
+            job.event.issue.number,
+            now,
+            this.host.config.runHistoryDays,
+            this.host.secretValues(),
+          )
+        : '';
     // A Git global config file of the run's own, so that two conversations of the same checkout never share what one writes with
     // `git config --global` (a credential helper, an include, a URL rewrite). It lives outside every checkout: created before a
     // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
@@ -500,7 +519,8 @@ export class Scheduler {
             text:
               buildPrompt(job.event, this.host.config, checks, notes, undefined, this.revertContext(job.event)) +
               handbackLine(job) +
-              stallLine(job.event),
+              stallLine(job.event) +
+              parentContext,
           },
         ],
       },
