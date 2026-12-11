@@ -676,6 +676,7 @@ export class DeliveryCheck {
       }
       // The first time, review once more: such a run mostly ends early (a blind command, a spent iteration budget), not for good.
       if (!event.same_head_review && !job.verdict_retry) {
+        await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
         Object.assign(job, {
           status: 'queued',
           verdict_retry: 1,
@@ -687,6 +688,7 @@ export class DeliveryCheck {
         this.host.logger.error('review ' + job.key + ' ended without a verdict, running it once more');
         return;
       }
+      await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
       await this.host.markForHuman(
         event,
         'ForgeHands: the review of commit ' +
