@@ -129,3 +129,25 @@ test('an unknown result without a reason answers unknown as malformed', async ()
     reason: 'malformed diff',
   });
 });
+
+test('a null result answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve(null),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
+
+test('an unrecognized result status answers unknown as malformed', async () => {
+  const provider = {
+    kind: 'forgejo',
+    riskDiff: () => Promise.resolve({ status: 'unrecognized', reason: 'not a supported status' }),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskDiff(provider, 'owner/repo', 1, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'malformed diff',
+  });
+});
