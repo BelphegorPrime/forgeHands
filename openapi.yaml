@@ -496,7 +496,7 @@ components:
         status:
           type: string
           description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
-          examples: [queued, dry_run, forwarded]
+          examples: [queued, dry_run, forwarded, recorded]
         delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     StatusSnapshot:
       type: object
