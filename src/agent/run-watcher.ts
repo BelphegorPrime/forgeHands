@@ -332,7 +332,7 @@ export class RunWatcher {
           else await this.host.checkRoundsAfterRun(job);
         } else if (done === 'epic_done') await this.host.epicGaps.review(job);
         // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
-        await this.host.inheritDeps.afterPlanner(job);
+        if (done === 'issue') await this.host.inheritDeps.afterPlanner(job);
         await this.host.epicGaps.afterReplan(job, now);
       } finally {
         const noDelivery = job.result === 'no_delivery' || job.delivery_retry !== deliveryRetry;
