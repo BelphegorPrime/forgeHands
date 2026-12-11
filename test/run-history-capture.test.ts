@@ -1,6 +1,6 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -125,6 +125,26 @@ test('capture rejects path escapes and an unsafe directory; pruning ignores syml
   await history.prune(now, 1);
   assert.deepEqual(await readdir(outside), [retained]);
   assert.deepEqual(logs, ['could not write run history digest', 'could not write run history digest']);
+});
+
+test('prune expires only digests completed strictly before the retention cutoff, regardless of modification time', async (t) => {
+  const { root, history } = await fakeStore(t);
+  const cutoff = now - 24 * 60 * 60_000;
+  const [expired, atCutoff, fresh] = [cutoff - 1, cutoff, cutoff + 1].map((finished) => ({
+    ...snapshot,
+    started: finished - 1_000,
+    finished,
+  }));
+  for (const run of [expired, atCutoff, fresh]) await history.capture(run);
+
+  // Restoring backups or copying a digest can reset its mtime without changing when its run ended.
+  await utimes(target(root, expired), new Date(now), new Date(now));
+  await utimes(target(root, fresh), new Date(cutoff - 60_000), new Date(cutoff - 60_000));
+  await history.prune(now, 1);
+
+  await assert.rejects(lstat(target(root, expired)), { code: 'ENOENT' });
+  assert.match(await readFile(target(root, atCutoff), 'utf8'), /Run history/);
+  assert.match(await readFile(target(root, fresh), 'utf8'), /Run history/);
 });
 
 async function dispatcherFixture(t, settings = {}, events = async () => json({ items: [] })) {
