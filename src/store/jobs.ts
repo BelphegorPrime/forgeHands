@@ -44,6 +44,8 @@ import { sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ATTEMPTS_MAX = 10_000;
+const RISK_RECORDS_MAX = 500;
+const RISK_RECORDS_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 // `waiting`: the issue depends on issues that are still open; it starts when the last one closes.
 export const ACTIVE = new Set<JobStatus>(['waiting', 'queued', 'running']);
 
@@ -735,6 +737,44 @@ const SCOPE_REQUESTS: Collection = {
   },
 };
 
+function riskRecordAtKey(store: JobStore, key: string, value: unknown): RiskRecord | null {
+  const record = sanitizeRiskRecord(value);
+  return record && key === store.reviewKey(record.repository, record.pullRequest) ? record : null;
+}
+
+function cappedRiskRecords(records: [string, RiskRecord][]): Map<string, RiskRecord> {
+  return new Map(
+    records
+      .sort(([aKey, a], [bKey, b]) => b.assessedAt - a.assessedAt || (aKey < bKey ? -1 : aKey > bKey ? 1 : 0))
+      .slice(0, RISK_RECORDS_MAX),
+  );
+}
+
+// Risk snapshots are optional, explanatory data. Never load a row under any
+// alias, and never write raw in-memory objects or report untrusted ledger keys.
+const RISK_RECORDS: Collection = {
+  file: 'risk_records',
+  load(store, raw, drop) {
+    if (!isObject(raw) || Array.isArray(raw)) return;
+    const records: [string, RiskRecord][] = [];
+    for (const [key, value] of Object.entries(raw)) {
+      const record = riskRecordAtKey(store, key, value);
+      if (record) records.push([key, record]);
+      else drop('risk_records', 'invalid record');
+    }
+    store.riskRecords = cappedRiskRecords(records);
+  },
+  prune(store, now) {
+    const records: [string, RiskRecord][] = [];
+    for (const [key, value] of store.riskRecords) {
+      const record = riskRecordAtKey(store, key, value);
+      if (record && record.assessedAt >= now - RISK_RECORDS_KEEP_MS) records.push([key, record]);
+    }
+    store.riskRecords = cappedRiskRecords(records);
+  },
+  save: (store) => (store.riskRecords.size ? Object.fromEntries(store.riskRecords) : undefined),
+};
+
 // Every collection of the ledger file, in the order the file lists them. A new collection is one line here (and its field on JobStore).
 const COLLECTIONS: Collection[] = [
   mapOf<OperatorRecord>(
@@ -912,4 +952,5 @@ const COLLECTIONS: Collection[] = [
     true,
   ),
   SCOPE_REQUESTS,
+  RISK_RECORDS,
 ];
