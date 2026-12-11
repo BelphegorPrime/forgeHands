@@ -69,6 +69,19 @@ test('dry-run CLI prints a proposed RC tied to the exact commit and tested manif
   });
 });
 
+test('dry-run rejects proposals whose rendered tag the local journal cannot record', () => {
+  for (const prefix of ['release/', 'r'.repeat(129)]) {
+    const input = fixture();
+    input.policy.tagPattern = prefix + '{version}';
+    input.candidate.previousTag = prefix + '1.2.3-rc.8';
+    input.observed.tags = [input.candidate.previousTag];
+    assert.deepEqual(run(input), {
+      code: 1,
+      result: { status: 'blocked', reason: 'unrecordable_plan' },
+    });
+  }
+});
+
 test('dry-run blocks stale head or tags, wrong repositories, and changed policy', () => {
   const blocked = (data: unknown, reason: string) =>
     assert.deepEqual(run(data), { code: 1, result: { status: 'blocked', reason } });
