@@ -388,6 +388,28 @@ test('a confirmed revert removes completion credit but retains attempts and spen
   assert.equal(openhands.length, 2);
 });
 
+test('a red default branch keeps completion credit when revert retries are disabled and no revert is confirmed', async () => {
+  const t = await build({ REVERT_RETRIES: '0' });
+  seed(t);
+  const attempt = recordDeliveryAttempt(t.jobs);
+  assert.deepEqual(t.jobs.listAttempts(clock), [attempt]);
+  const before = attemptOutcomes(t.jobs, clock);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].issue, 26);
+  assert.equal(before[0].verifiedCompletions, 1);
+
+  await t.dispatcher.enqueue(red());
+  assert.equal(t.jobs.reverts.filter((entry) => entry.issue === 26).length, 0);
+  assert.equal(t.dispatcher.revertKeeper.revertOf(repo, 27), undefined);
+  assert.equal(t.jobs.list().some((job) => job.event.revert_retry), false);
+  const after = attemptOutcomes(t.jobs, clock);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].issue, 26);
+  assert.equal(after[0].verifiedCompletions, 1);
+  assert.equal(after[0].reverted, null);
+  assert.equal(after[0].reopened, null);
+});
+
 test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no restart', async () => {
   const t = await build({ REVERT_RETRIES: '0' });
   seed(t);
