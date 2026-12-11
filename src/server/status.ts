@@ -534,14 +534,14 @@ export type HumanWaitInput = {
 };
 
 export function closedTickets(jobs: JobStore): Set<string> {
-  const byIssue = new Map<string, Job[]>();
+  const byIssue = new Map<string, boolean>();
   for (const job of jobs.list()) {
-    const key = job.key.split(':')[0];
-    const group = byIssue.get(key) ?? [];
-    group.push(job);
-    byIssue.set(key, group);
+    const colon = job.key.indexOf(':');
+    const key = colon === -1 ? job.key : job.key.slice(0, colon);
+    // A legacy bare key still creates a ticket, but does not match the key + ':' closure prefix.
+    byIssue.set(key, (byIssue.get(key) ?? true) && (colon === -1 || Boolean(job.archived_view)));
   }
-  return new Set([...byIssue].filter(([, group]) => group.every((job) => job.archived_view)).map(([key]) => key));
+  return new Set([...byIssue].filter(([, closed]) => closed).map(([key]) => key));
 }
 
 export function buildStatus(
