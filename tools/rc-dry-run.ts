@@ -3,54 +3,141 @@ import { readFileSync } from 'node:fs';
 import { renderTag } from '../src/release/semver.ts';
 import { resolveReleaseVersion } from '../src/release/version.ts';
 import { LEDGER_VERSION } from '../src/store/jobs.ts';
+import { type Decoder, decodeIssue, decodeRecord } from '../src/utils/decoder.ts';
 
-const record = (value: unknown): Record<string, unknown> | null =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+const record = (value: unknown) => {
+  const decoded = decodeRecord(value);
+  return decoded.ok ? decoded.value : null;
+};
 const present = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value === value.trim();
 const sha = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value) && /[1-9a-f]/.test(value);
 const digest = (value: unknown): value is string => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(present);
 const reject = (reason: string) => ({ status: 'blocked', reason }) as const;
 const checkKey = (publisher: string, name: string) => JSON.stringify([publisher, name]);
 
+type CheckName = { publisher: string; name: string };
+type Policy = {
+  repository: string;
+  defaultBranch: string;
+  revision: string;
+  tagPattern: string;
+  prereleaseIdentifier: string;
+  requiredChecks: CheckName[];
+};
+type Check = CheckName & { headSha: string; conclusion: unknown };
+type Artifact = { headSha: string; digest: string };
+
+const decodePolicy: Decoder<Policy> = (value) => {
+  const input = decodeRecord(value);
+  if (!input.ok) return input;
+  const { repository, defaultBranch, revision, tagPattern, prereleaseIdentifier, requiredChecks } = input.value;
+  if (!present(repository) || !/^[^/\s]+\/[^/\s]+$/.test(repository))
+    return decodeIssue('invalid_format', ['repository']);
+  if (!present(defaultBranch)) return decodeIssue('invalid_format', ['defaultBranch']);
+  if (!present(revision)) return decodeIssue('invalid_format', ['revision']);
+  if (!present(tagPattern)) return decodeIssue('invalid_format', ['tagPattern']);
+  if (!present(prereleaseIdentifier)) return decodeIssue('invalid_format', ['prereleaseIdentifier']);
+  if (!Array.isArray(requiredChecks) || requiredChecks.length === 0)
+    return decodeIssue('invalid_format', ['requiredChecks']);
+  const checkNames: CheckName[] = [];
+  for (const [index, raw] of requiredChecks.entries()) {
+    const row = record(raw);
+    if (!present(row?.publisher) || !present(row.name)) return decodeIssue('invalid_format', ['requiredChecks', index]);
+    checkNames.push({ publisher: row.publisher, name: row.name });
+  }
+  return {
+    ok: true,
+    value: { repository, defaultBranch, revision, tagPattern, prereleaseIdentifier, requiredChecks: checkNames },
+  };
+};
+
+const decodeCheck: Decoder<Check> = (value) => {
+  const input = decodeRecord(value);
+  if (!input.ok) return input;
+  const { publisher, name, headSha, conclusion } = input.value;
+  if (!present(publisher)) return decodeIssue('invalid_format', ['publisher']);
+  if (!present(name)) return decodeIssue('invalid_format', ['name']);
+  if (!sha(headSha)) return decodeIssue('invalid_format', ['headSha']);
+  return { ok: true, value: { publisher, name, headSha, conclusion } };
+};
+
+const decodeArtifact: Decoder<Artifact> = (value) => {
+  const input = decodeRecord(value);
+  if (!input.ok) return input;
+  const { headSha, digest: hash } = input.value;
+  if (!sha(headSha)) return decodeIssue('invalid_format', ['headSha']);
+  if (!digest(hash)) return decodeIssue('invalid_format', ['digest']);
+  return { ok: true, value: { headSha, digest: hash } };
+};
+
+const decodeStrings: Decoder<string[]> = (value) =>
+  Array.isArray(value) && value.every(present) ? { ok: true, value } : decodeIssue('invalid_format');
+
+const decodeLedgerJobs: Decoder<unknown[]> = (value) => {
+  const snapshot = record(value);
+  if (snapshot?.version !== LEDGER_VERSION) return decodeIssue('unexpected_value', ['version']);
+  if (!Array.isArray(snapshot.jobs)) return decodeIssue('invalid_type', ['jobs']);
+  return { ok: true, value: snapshot.jobs };
+};
+
+type LedgerJob = { id: string; live: boolean; releaseAuthorization: unknown; event: unknown; label: unknown };
+const decodeLedgerJob: Decoder<LedgerJob> = (value) => {
+  const job = record(value);
+  if (!job) return decodeIssue('invalid_type');
+  const { id, status, releaseAuthorization, event, label } = job;
+  if (!present(id)) return decodeIssue('invalid_format', ['id']);
+  // Waiting and queued admissions count as active too; a second intent must not leapfrog them.
+  const live = status === 'waiting' || status === 'queued' || status === 'running';
+  if (!live && status !== 'done' && status !== 'failed' && status !== 'dry' && status !== 'deleted')
+    return decodeIssue('unexpected_value', ['status']);
+  return { ok: true, value: { id, live, releaseAuthorization, event, label } };
+};
+
+type LedgerAdmission = { repository: string; label: string; issue: number };
+const decodeLedgerAdmission: Decoder<LedgerAdmission> = (value) => {
+  const auth = record(value);
+  if (!auth) return decodeIssue('invalid_type');
+  if (!present(auth.repository)) return decodeIssue('invalid_format', ['repository']);
+  if (!present(auth.label)) return decodeIssue('invalid_format', ['label']);
+  if (!present(auth.login)) return decodeIssue('invalid_format', ['login']);
+  if (!present(auth.deliveryId)) return decodeIssue('invalid_format', ['deliveryId']);
+  const issue = auth.issue;
+  if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0)
+    return decodeIssue('invalid_format', ['issue']);
+  return { ok: true, value: { repository: auth.repository, label: auth.label, issue } };
+};
+
 // Read the atomic store copy directly: JobStore.load normalizes away bad rows and a missing file can mean an empty store.
 function ledgerHistory(file: string, repository: string) {
-  let snapshot: Record<string, unknown> | null;
+  let snapshot: unknown;
   try {
-    snapshot = record(JSON.parse(readFileSync(file, 'utf8')));
+    snapshot = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return reject('unreadable_job_ledger');
   }
-  if (snapshot?.version !== LEDGER_VERSION || !Array.isArray(snapshot.jobs)) return reject('invalid_job_ledger');
+  const jobs = decodeLedgerJobs(snapshot);
+  if (!jobs.ok) return reject('invalid_job_ledger');
 
   const ids = new Set<string>();
   let active = false;
-  for (const raw of snapshot.jobs) {
-    const job = record(raw);
-    if (!job || !present(job.id) || ids.has(job.id)) return reject('invalid_job_ledger');
-    ids.add(job.id);
-    // Waiting and queued admissions count as active too; a second intent must not leapfrog them.
-    const live = job.status === 'waiting' || job.status === 'queued' || job.status === 'running';
-    if (!live && job.status !== 'done' && job.status !== 'failed' && job.status !== 'dry' && job.status !== 'deleted')
-      return reject('invalid_job_ledger');
-
-    if (!live || job.releaseAuthorization === undefined) continue;
-    const auth = record(job.releaseAuthorization);
-    const event = record(job.event);
+  for (const raw of jobs.value) {
+    const job = decodeLedgerJob(raw);
+    if (!job.ok || ids.has(job.value.id)) return reject('invalid_job_ledger');
+    const { id, live, releaseAuthorization, event: rawEvent, label } = job.value;
+    ids.add(id);
+    if (!live || releaseAuthorization === undefined) continue;
+    const decoded = decodeLedgerAdmission(releaseAuthorization);
+    if (!decoded.ok) return reject('invalid_job_ledger');
+    const auth = decoded.value;
+    const event = record(rawEvent);
     const eventRepo = record(event?.repository)?.full_name;
     if (
-      !present(auth?.repository) ||
-      !present(auth.label) ||
-      !present(auth.login) ||
-      !present(auth.deliveryId) ||
-      !Number.isSafeInteger(auth.issue) ||
-      Number(auth.issue) <= 0 ||
       !present(eventRepo) ||
       eventRepo.toLowerCase() !== auth.repository.toLowerCase() ||
       record(event?.issue)?.number !== auth.issue ||
-      job.label !== auth.label ||
+      label !== auth.label ||
       event?.label !== auth.label
     )
       return reject('invalid_job_ledger');
@@ -68,26 +155,11 @@ function evaluate(input: unknown, jobLedger?: string) {
   const observed = record(request?.observed);
   if (!policy || !candidate || !observed) return reject('invalid_input');
 
-  const { repository, defaultBranch, revision, tagPattern, prereleaseIdentifier, requiredChecks } = policy;
-  if (
-    !present(repository) ||
-    !/^[^/\s]+\/[^/\s]+$/.test(repository) ||
-    !present(defaultBranch) ||
-    !present(revision) ||
-    !present(tagPattern) ||
-    !present(prereleaseIdentifier) ||
-    !Array.isArray(requiredChecks) ||
-    requiredChecks.length === 0
-  )
-    return reject('invalid_policy');
-  const required = new Set<string>();
-  for (const raw of requiredChecks) {
-    const check = record(raw);
-    if (!present(check?.publisher) || !present(check?.name)) return reject('invalid_policy');
-    const key = checkKey(check.publisher, check.name);
-    if (required.has(key)) return reject('invalid_policy');
-    required.add(key);
-  }
+  const decodedPolicy = decodePolicy(policy);
+  if (!decodedPolicy.ok) return reject('invalid_policy');
+  const { repository, defaultBranch, revision, tagPattern, prereleaseIdentifier, requiredChecks } = decodedPolicy.value;
+  const required = new Set(requiredChecks.map((check) => checkKey(check.publisher, check.name)));
+  if (required.size !== requiredChecks.length) return reject('invalid_policy');
 
   if (candidate.repository !== repository || observed.repository !== repository)
     return reject('repository_not_opted_in');
@@ -100,9 +172,9 @@ function evaluate(input: unknown, jobLedger?: string) {
   if (observed.checksComplete !== true || !Array.isArray(observed.checks)) return reject('incomplete_checks');
   const green = new Set<string>();
   for (const raw of observed.checks) {
-    const check = record(raw);
-    if (!check || !present(check.publisher) || !present(check.name) || !sha(check.headSha))
-      return reject('incomplete_checks');
+    const decoded = decodeCheck(raw);
+    if (!decoded.ok) return reject('incomplete_checks');
+    const check = decoded.value;
     const key = checkKey(check.publisher, check.name);
     if (!required.has(key) || check.headSha !== source) continue;
     if (check.conclusion !== 'success') return reject('checks_not_green');
@@ -110,14 +182,16 @@ function evaluate(input: unknown, jobLedger?: string) {
   }
   if (green.size !== required.size) return reject('checks_not_green');
 
-  const artifact = record(observed.artifact);
-  if (!artifact || artifact.headSha !== source || !digest(artifact.digest)) return reject('unverified_artifact');
+  const decodedArtifact = decodeArtifact(observed.artifact);
+  if (!decodedArtifact.ok || decodedArtifact.value.headSha !== source) return reject('unverified_artifact');
+  const artifact = decodedArtifact.value;
 
-  if (observed.tagsComplete !== true || !strings(observed.tags)) return reject('incomplete_tags');
+  const tags = decodeStrings(observed.tags);
+  if (observed.tagsComplete !== true || !tags.ok) return reject('incomplete_tags');
   const result = resolveReleaseVersion({
     title: 'release rc',
     body: '',
-    tags: observed.tags,
+    tags: tags.value,
     tagPattern,
     prereleaseIdentifier,
   });
@@ -131,9 +205,11 @@ function evaluate(input: unknown, jobLedger?: string) {
   const key = createHash('sha256')
     .update(JSON.stringify([repository, defaultBranch, revision, source, previousTag, result.tag, artifact.digest]))
     .digest('hex');
-  if (!strings(observed.recordedPlanKeys) || !strings(observed.activeReleaseRepos)) return reject('incomplete_history');
-  if (observed.recordedPlanKeys.includes(key)) return { status: 'already_planned', key } as const;
-  if (observed.activeReleaseRepos.some((value) => value.toLowerCase() === repository.toLowerCase()))
+  const planKeys = decodeStrings(observed.recordedPlanKeys);
+  const activeRepos = decodeStrings(observed.activeReleaseRepos);
+  if (!planKeys.ok || !activeRepos.ok) return reject('incomplete_history');
+  if (planKeys.value.includes(key)) return { status: 'already_planned', key } as const;
+  if (activeRepos.value.some((value) => value.toLowerCase() === repository.toLowerCase()))
     return reject('release_active');
 
   return {
