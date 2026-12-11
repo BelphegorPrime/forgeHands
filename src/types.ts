@@ -390,6 +390,15 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
+/** One provider failure attributed to a conversation and time. */
+export interface ProviderFailureRecord { conversation: string; at: number }
+
+/** Durable provider breaker state and its failure evidence. */
+export interface ProviderBreakerRecord { state: CloneBreakerState; opened_at: number | null; retry_at: number | null; trial: CloneBreakerTrial | null; failures: ProviderFailureRecord[] }
+
+/** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
+export type ProviderBreakerSnapshot = CloneBreakerSnapshot;
+
 /** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;
