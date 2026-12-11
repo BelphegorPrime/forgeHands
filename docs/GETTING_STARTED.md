@@ -63,12 +63,7 @@ Change `DRY_RUN=1` to `DRY_RUN=0` in `.env` and run `docker compose up -d --forc
 
 ## If it doesn't start
 
-| Symptom                                                        | First check                                                                                                                                                     |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Forgejo cannot deliver the webhook                             | Test reachability from Forgejo, not from your laptop. Check the URL, TLS trust and the `/webhooks/forgejo` path.                                                |
-| Delivery succeeds but no dry-run line appears                  | Check the exact repository and sender in the allowlists, the **Issues** trigger and the exact label `ai:ready`. Remove and reapply it after changing the setup. |
-| ForgeHands tries to start a conversation but OpenHands refuses | Check the container-reachable API URL, backend key and worker profile UUID.                                                                                     |
-| The worker starts but cannot clone or push                     | Check the worker's network path and the dedicated account's access to the test repository. Do not put credentials in the issue or commit them.                  |
+See [Troubleshooting](TROUBLESHOOTING.md) to distinguish webhook delivery, scheduling and worker failures.
 
 ## Next steps
 

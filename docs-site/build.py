@@ -17,6 +17,7 @@ PAGES = {
     "releases.md": "knowledge/releases.md",
     "getting-started.md": "docs/GETTING_STARTED.md",
     "upgrading.md": "docs/UPGRADING.md",
+    "troubleshooting.md": "docs/TROUBLESHOOTING.md",
 }
 # Markdown preserves these repository links, but the site does not copy their targets.
 REPO_LINKS = {
@@ -52,8 +53,9 @@ def build(output, site_url):
             body = public_file(repo_name).read_text(encoding="utf-8")
             for local, public in REPO_LINKS.items():
                 body = body.replace(f"]({local}", f"]({MIRROR}/blob/master/{public}")
+            body = body.replace("](TROUBLESHOOTING.md", "](troubleshooting.md")
             if output_name == "index.md":
-                body += "\n## Project documentation\n\n- [Getting started](getting-started.md)\n- [Upgrading](upgrading.md)\n- [API reference](api.md)\n"
+                body += "\n## Project documentation\n\n- [Getting started](getting-started.md)\n- [Troubleshooting](troubleshooting.md)\n- [Upgrading](upgrading.md)\n- [API reference](api.md)\n"
             body += f"\n[View source on GitHub]({MIRROR}/blob/master/{repo_name})\n"
             (source / output_name).write_text(body, encoding="utf-8")
 

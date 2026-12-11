@@ -6,6 +6,7 @@ on:
       - "docs-site/**"
       - "knowledge/**"
       - "docs/GETTING_STARTED.md"
+      - "docs/TROUBLESHOOTING.md"
       - "docs/UPGRADING.md"
       - "openapi.yaml"
       - "tools/okf-inventory.mjs"

@@ -39,6 +39,7 @@ class DocumentationBuild(unittest.TestCase):
                         for path, content in (
                             ("", b"ForgeHands knowledge"),
                             ("getting-started/", b"Getting Started"),
+                            ("troubleshooting/", b"No worker starts"),
                             ("labels/", b"LABEL_ROUTES"),
                             ("openapi.yaml", b"openapi:"),
                             ("css/base.css", b"body"),
