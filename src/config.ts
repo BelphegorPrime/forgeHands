@@ -6,7 +6,7 @@ import type { ForgeKind } from './types/forge.ts';
 import { parseNotify } from './notify/config.ts';
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
-import { parseRiskPolicy } from './agent/risk-config.ts';
+import { assertRiskStartup, parseRiskPolicy } from './agent/risk-config.ts';
 import type {
   Config,
   DirectConfig,
@@ -697,6 +697,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     throw new Error(
       'MERGE_POLICY two_keys needs SECURITY_REVIEWERS: the logins whose security review comment counts as the second key (a user the worker does not control)',
     );
+  assertRiskStartup(mergePolicy, { securityReviewers: parseLogins(env.SECURITY_REVIEWERS), routes });
   if (remindDays(env.REMIND_AFTER_DAYS) && !(forgeUrl && forgeToken && parseHumanLogin(env.HUMAN_LOGIN)))
     throw new Error(
       'REMIND_AFTER_DAYS needs FORGEJO_URL, FORGEJO_TOKEN and HUMAN_LOGIN (or FORGE_URL and FORGE_TOKEN)',
