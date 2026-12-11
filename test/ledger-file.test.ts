@@ -3,7 +3,7 @@
 // loaded or saved shows here first.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore, completedE2eRecord } from '../src/store/jobs.ts';
@@ -384,7 +384,105 @@ test('a version 3 ledger keeps its attempts without inventing risk records on up
   assert.deepEqual(saved.attempts, [existingAttempt]);
   assert.equal(store.riskRecords.size, 0);
   assert.equal(Object.hasOwn(saved, 'risk_records'), false);
+  assert.deepEqual(store.listDecisions(), []);
+  assert.equal(Object.hasOwn(saved, 'decisions'), false);
   assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
+});
+
+const decisionRequest = (id = 'd1') => ({
+  id,
+  kind: 'retry_handback',
+  repository: repo,
+  issue: 7,
+  branch: 'ai/issue-7',
+  head: 'a'.repeat(40),
+  evidence: [{ type: 'job', id: 'j1' }],
+  scope: 'handback',
+  options: [{ id: 'retry', label: 'Retry', consequence: 'Run again' }],
+  recommended: 'retry',
+  risk: 'low',
+  policyVersion: 'p1',
+  reason: 'needs a decision',
+  provenance: 'test',
+  createdAt: new Date(NOW - DAY).toISOString(),
+  expiresAt: new Date(NOW + DAY).toISOString(),
+});
+
+test('decision writes share the ledger queue and only one update can use a version', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const create = store.createDecision(decisionRequest(), NOW);
+  const persist = store.persist(NOW);
+  const duplicate = store.createDecision(decisionRequest(), NOW);
+  assert.equal(store.getDecision('d1'), null);
+  const created = await create;
+  assert.equal(created.ok, true);
+  await persist;
+  assert.deepEqual(await duplicate, { ok: false, reason: 'exists', current: created.record });
+  const [winner, loser] = await Promise.all([
+    store.updateDecision('d1', 1, { status: 'expired', continuation: { key: 'wrong', state: 'claimed' } }, NOW),
+    store.updateDecision('d1', 1, { status: 'rejected' }, NOW),
+  ]);
+  assert.equal(winner.ok, true);
+  assert.equal(winner.record.version, 2);
+  assert.equal(winner.record.status, 'expired');
+  assert.deepEqual(winner.record.continuation, { key: 'decision:d1', state: 'claimed' });
+  assert.deepEqual(loser, { ok: false, reason: 'stale_version', current: winner.record });
+  loser.current.options[0].label = 'corrupted';
+  store.listDecisions()[0].evidence[0].id = 'corrupted';
+  assert.deepEqual(store.getDecision('d1'), winner.record);
+  assert.equal((await store.updateDecision('d1', 2, { status: 'pending' }, NOW)).reason, 'invalid');
+});
+
+test('a failed decision create or update leaves committed state unchanged and permits retry', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  // A directory at the destination makes atomic rename fail without relying on process permissions.
+  await mkdir(file);
+  await assert.rejects(store.createDecision(decisionRequest(), NOW));
+  assert.deepEqual(store.listDecisions(), []);
+  await rm(file, { recursive: true });
+  const created = await store.createDecision(decisionRequest(), NOW);
+  assert.equal(created.ok, true);
+
+  const intactLedger = await readFile(file, 'utf8');
+  await rm(file);
+  await mkdir(file);
+  await assert.rejects(store.updateDecision('d1', 1, { status: 'deferred' }, NOW));
+  assert.deepEqual(store.getDecision('d1'), created.record);
+  await rm(file, { recursive: true });
+  await writeFile(file, intactLedger);
+  const retried = await store.updateDecision('d1', 1, { status: 'deferred' }, NOW);
+  assert.equal(retried.ok, true);
+  assert.equal(retried.record.version, 2);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(reloaded.getDecision('d1'), retried.record);
+});
+
+test('a reload drops malformed decision rows and never frees a stored expired identity', async () => {
+  const file = join(dir, 'jobs.json');
+  const errors = [];
+  const writer = new JobStore(file);
+  await writer.createDecision(decisionRequest(), NOW);
+  await writer.updateDecision('d1', 1, { status: 'expired' }, NOW + 2 * DAY);
+  const content = JSON.parse(await readFile(file, 'utf8'));
+  content.decisions.mismatch = content.decisions.d1;
+  content.decisions.bad = { id: 'bad' };
+  await writeFile(file, JSON.stringify(content));
+
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.deepEqual(store.listDecisions(), writer.listDecisions());
+  assert.deepEqual(errors, [
+    'ledger: dropped an invalid entry of decisions (mismatch)',
+    'ledger: dropped an invalid entry of decisions (bad)',
+  ]);
+  await store.persist(NOW + 100 * DAY);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8')).decisions), ['d1']);
+  const recreate = await store.createDecision(decisionRequest(), NOW + 100 * DAY);
+  assert.equal(recreate.reason, 'exists');
+  assert.equal(recreate.current.status, 'expired');
 });
 
 test('checkpoint-only E2E running and interrupted records persist without inventing a completed version', async () => {
