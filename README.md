@@ -1035,6 +1035,7 @@ scrape_configs:
     static_configs:
       - targets: ["forgehands:8080"]
 ```
+To collect these metrics with an OpenTelemetry Collector (metrics only, not traces or logs), see [docs/otel-collector.md](docs/otel-collector.md).
 
 ## End-to-end suite
 
