@@ -40,6 +40,7 @@ import type {
   StuckRecord,
 } from '../types.ts';
 import { sanitizeAttempt } from './attempts.ts';
+import { sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ATTEMPTS_MAX = 10_000;
@@ -120,6 +121,8 @@ export class JobStore {
   reviewRounds = new Map<string, ReviewRoundRecord>();
   /** Validated scope hand-backs (lowercase repo#issue), retained independently of the job history. */
   scopeRequests = new Map<string, ScopeRequestRecord>();
+  /** Latest explanatory snapshot per PR, keyed by reviewKey(repository, number). */
+  riskRecords = new Map<string, RiskRecord>();
   reviewKey(repository: string, number: number): string {
     return repository.toLowerCase() + '#pr' + number;
   }
@@ -160,6 +163,22 @@ export class JobStore {
     this.file = file;
     this.logger = logger;
   }
+  setRiskRecord(record: RiskRecord): void {
+    let sanitized: RiskRecord | null = null;
+    try {
+      if (record && !Array.isArray(record) && typeof record.repository === 'string') {
+        sanitized = sanitizeRiskRecord({ ...record, repository: record.repository.toLowerCase() });
+      }
+    } catch {
+      // Ignore malformed inputs even when reading or copying them throws.
+    }
+    if (!sanitized) {
+      this.logger.error('ledger: refused an invalid risk record');
+      return;
+    }
+    this.riskRecords.set(this.reviewKey(sanitized.repository, sanitized.pullRequest), sanitized);
+  }
+
   setPrioritySetter(issueKey: string, label: string, by: string): boolean {
     issueKey = issueKey.toLowerCase();
     label = label.toLowerCase();
