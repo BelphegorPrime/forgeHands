@@ -343,3 +343,17 @@ test('zero retention leaves old digests in place', async (t) => {
   await history.prune(now + 100 * 24 * 60 * 60_000, 0);
   assert.match(await readFile(target(root), 'utf8'), /Run history/);
 });
+
+test('zero retention keeps old digests while the dispatcher still captures finished runs', async (t) => {
+  const { dispatcher, add, captured, pruned, root } = await dispatcherFixture(t, { RUN_HISTORY_DAYS: '0' });
+  const old = target(root, { ...snapshot, finished: Date.parse('2020-01-01T00:00:00.000Z') });
+  await mkdir(join(root, 'owner__hello', '26'), { recursive: true, mode: 0o700 });
+  await writeFile(old, 'old digest');
+  add('new-worker-run', 'finished');
+
+  await dispatcher.tick();
+  await Promise.all([...captured, ...pruned]);
+
+  assert.equal(await readFile(old, 'utf8'), 'old digest');
+  assert.match(await readFile(target(root), 'utf8'), /Conversation: new-worker-run/);
+});
