@@ -364,6 +364,32 @@ test('orphan sweep actions render a distinct counter series with one-step deltas
   assert.equal(sample(metrics.render(), 'forgehands_review_sweep_starts_total'), oldSweep);
 });
 
+test('labelled counters never emit a bare series while unlabelled waits start at zero', () => {
+  const cases: { name: string; labels: Record<string, string>; keys: string }[] = [
+    {
+      name: 'forgehands_merge_decisions_total',
+      labels: { result: 'merged', reason: 'merged' },
+      keys: 'reason="merged",result="merged"',
+    },
+    { name: 'forgehands_infra_failures_total', labels: { kind: 'clone' }, keys: 'kind="clone"' },
+    { name: 'forgehands_planner_outcomes_total', labels: { outcome: 'split' }, keys: 'outcome="split"' },
+    { name: 'forgehands_handbacks_total', labels: { kind: 'retry' }, keys: 'kind="retry"' },
+  ];
+  const initial = metrics.render();
+  for (const { name, labels, keys } of cases) {
+    assert.ok(initial.includes('# TYPE ' + name + ' counter'));
+    assert.equal(sample(initial, name), undefined, name);
+    metrics.inc(name, labels);
+    const after = metrics.render();
+    assert.equal(sample(after, name), undefined, name);
+    assert.equal(sample(after, name + '{' + keys + '}'), 1);
+  }
+  const waits = 'forgehands_wait_cycles_broken_total';
+  assert.equal(sample(initial, waits), 0);
+  metrics.inc(waits);
+  assert.equal(sample(metrics.render(), waits), 1);
+});
+
 test('Forgejo API errors count by class', async () => {
   const { dispatcher } = await build();
   forgejoStatus = 503;
