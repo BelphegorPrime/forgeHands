@@ -1,9 +1,11 @@
 // Parses and validates the optional `risk` object of a MERGE_POLICY entry. Legacy entries (no `risk`)
 // must behave exactly as before, so an absent value is `undefined`, never an advisory policy with no rules.
 import { createHash } from 'node:crypto';
+import { decodePlainConfigObject, decodeStringList } from '../config-decoders.ts';
 import type { MergeRule, Route } from '../types.ts';
-import { compileRiskRule } from './risk-rules.ts';
-import type { RiskChangeKind, RiskPolicy, RiskRule, RiskSeverity } from './risk-rules.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import type { RiskChangeKind, RiskPolicy, RiskRule } from './risk-rules.ts';
+import { compileRiskRule, decodeRiskKinds, decodeRiskSeverity } from './risk-rules.ts';
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const RULE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
@@ -20,16 +22,9 @@ const RULE_KEYS = [
   'security_review',
   'human',
 ];
-const KINDS: readonly string[] = ['added', 'modified', 'deleted', 'renamed'];
-const SEVERITIES: readonly string[] = ['low', 'elevated', 'high'];
 
 function fail(name: string, field: string, text: string): never {
   throw new Error('MERGE_POLICY: risk' + field + ' of ' + name + ': ' + text);
-}
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 function unknownKey(name: string, field: string, value: Record<string, unknown>, allowed: string[]): void {
   for (const key of Object.keys(value))
@@ -38,18 +33,30 @@ function unknownKey(name: string, field: string, value: Record<string, unknown>,
 function sortedUnique(values: string[]): string[] {
   return [...new Set(values)].sort();
 }
-function nameList(name: string, field: string, value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || !value.length) fail(name, field, label + ' must be a non-empty array of names');
-  for (const item of value) {
-    if (typeof item !== 'string' || !item || CONTROL.test(item) || !item.trim())
-      fail(name, field, label + ' must be non-empty strings without control characters and not whitespace-only');
-  }
-  return [...(value as string[])];
+function decodeRiskNames(accepted: (item: string) => boolean): Decoder<string[]> {
+  return (value) => {
+    if (!Array.isArray(value) || !value.length) return decodeIssue('invalid_type');
+    const decoded = decodeStringList(value);
+    if (!decoded.ok || decoded.value.some((item) => !accepted(item))) return decodeIssue('invalid_format');
+    return { ok: true, value: [...decoded.value] };
+  };
 }
+
+const decodeRiskNameList = decodeRiskNames((item) => !CONTROL.test(item) && Boolean(item.trim()));
+const decodeOptionalBoolean: Decoder<boolean | undefined> = (value) =>
+  value === undefined || value === true || value === false ? { ok: true, value } : decodeIssue('invalid_type');
+
+function nameList(name: string, field: string, value: unknown, label: string): string[] {
+  const decoded = decodeRiskNameList(value);
+  if (decoded.ok) return decoded.value;
+  if (decoded.issues[0]?.code === 'invalid_type') fail(name, field, label + ' must be a non-empty array of names');
+  return fail(name, field, label + ' must be non-empty strings without control characters and not whitespace-only');
+}
+
 function boolField(name: string, field: string, value: unknown, label: string): boolean | undefined {
-  if (value === undefined) return undefined;
-  if (value !== true && value !== false) fail(name, field, label + ' must be a boolean');
-  return value;
+  const decoded = decodeOptionalBoolean(value);
+  if (!decoded.ok) fail(name, field, label + ' must be a boolean');
+  return decoded.value;
 }
 
 export function parseRiskPolicy(
@@ -58,48 +65,48 @@ export function parseRiskPolicy(
   legacy: { deny: string[]; reasons: (string | null)[]; twoKeys: string[] },
 ): RiskPolicy | undefined {
   if (value === undefined) return undefined;
-  if (!isPlainObject(value)) fail(name, '', 'must be an object');
-  unknownKey(name, '', value, RISK_KEYS);
-  const modeValue = value.mode === undefined ? 'advisory' : value.mode;
+  const decoded = decodePlainConfigObject(value);
+  if (!decoded.ok) fail(name, '', 'must be an object');
+  const policy = decoded.value;
+  unknownKey(name, '', policy, RISK_KEYS);
+  const modeValue = policy.mode === undefined ? 'advisory' : policy.mode;
   if (modeValue !== 'advisory' && modeValue !== 'enforced') fail(name, '.mode', 'must be "advisory" or "enforced"');
   const mode = modeValue as RiskPolicy['mode'];
-  if (!Array.isArray(value.rules)) fail(name, '.rules', 'must be an array');
+  if (!Array.isArray(policy.rules)) fail(name, '.rules', 'must be an array');
   let trustedCheckPublishers: string[] = [];
-  if (value.trusted_check_publishers !== undefined) {
-    if (!Array.isArray(value.trusted_check_publishers))
+  if (policy.trusted_check_publishers !== undefined) {
+    if (!Array.isArray(policy.trusted_check_publishers))
       fail(name, '.trusted_check_publishers', 'must be an array of names');
-    for (const item of value.trusted_check_publishers) {
-      if (typeof item !== 'string' || !PUBLISHER.test(item))
-        fail(name, '.trusted_check_publishers', 'each entry must match ' + PUBLISHER);
-    }
-    trustedCheckPublishers = sortedUnique(
-      (value.trusted_check_publishers as string[]).map((item) => item.toLowerCase()),
-    );
+    const publishers = decodeStringList(policy.trusted_check_publishers);
+    if (!publishers.ok || publishers.value.some((item) => !PUBLISHER.test(item)))
+      fail(name, '.trusted_check_publishers', 'each entry must match ' + PUBLISHER);
+    trustedCheckPublishers = sortedUnique(publishers.value.map((item) => item.toLowerCase()));
   }
   const ids = new Set<string>();
   const rules: RiskRule[] = [];
   const canonicalRules: Record<string, unknown>[] = [];
-  for (let i = 0; i < value.rules.length; i++) {
-    const raw: unknown = value.rules[i];
+  for (let i = 0; i < policy.rules.length; i++) {
+    const decodedRule = decodePlainConfigObject(policy.rules[i]);
     const field = '.rules[' + i + ']';
-    if (!isPlainObject(raw)) fail(name, field, 'must be an object');
+    if (!decodedRule.ok) fail(name, field, 'must be an object');
+    const raw = decodedRule.value;
     unknownKey(name, field, raw, RULE_KEYS);
     const id = raw.id;
     if (typeof id !== 'string' || !RULE_ID.test(id)) fail(name, field + '.id', 'must match ' + RULE_ID);
     if (ids.has(id as string)) fail(name, field + '.id', 'duplicate risk rule id ' + JSON.stringify(id));
     ids.add(id as string);
-    if (typeof raw.severity !== 'string' || !SEVERITIES.includes(raw.severity))
-      fail(name, field + '.severity', 'must be low, elevated or high');
-    const severity = raw.severity as RiskSeverity;
+    const decodedSeverity = decodeRiskSeverity(raw.severity);
+    if (!decodedSeverity.ok) fail(name, field + '.severity', 'must be low, elevated or high');
+    const severity = decodedSeverity.value;
     let paths: string[] | undefined;
     if (raw.paths !== undefined) paths = nameList(name, field + '.paths', raw.paths, 'paths');
     let kinds: RiskChangeKind[] | undefined;
     if (raw.kinds !== undefined) {
       if (!Array.isArray(raw.kinds) || !raw.kinds.length) fail(name, field + '.kinds', 'must be a non-empty array');
-      for (const item of raw.kinds)
-        if (typeof item !== 'string' || !KINDS.includes(item))
-          fail(name, field + '.kinds', 'must be added, modified, deleted or renamed');
-      kinds = [...(raw.kinds as RiskChangeKind[])];
+      const kindsList = decodeStringList(raw.kinds);
+      const decodedKinds = kindsList.ok ? decodeRiskKinds(kindsList.value) : kindsList;
+      if (!decodedKinds.ok) fail(name, field + '.kinds', 'must be added, modified, deleted or renamed');
+      kinds = [...decodedKinds.value];
     }
     let minChangedFiles: number | undefined;
     if (raw.min_changed_files !== undefined) {

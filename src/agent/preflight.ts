@@ -6,6 +6,7 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
@@ -325,14 +326,34 @@ function commandProblem(block: string): string | null {
   return null;
 }
 
+const filesHeading = /^(files|exact files|file list)$/;
+const decodeTicketSections: Decoder<{
+  lines: string[];
+  headings: Heading[];
+  steps: ReturnType<typeof section>;
+  files: ReturnType<typeof filesOf>;
+  acceptance: ReturnType<typeof section>;
+}> = (text) => {
+  if (typeof text !== 'string') return decodeIssue('invalid_type');
+  const lines = text.split(/\r?\n/);
+  const headings = headingsOf(lines);
+  return {
+    ok: true,
+    value: {
+      lines,
+      headings,
+      steps: section(lines, headings, /^steps?$/),
+      files: filesOf(section(lines, headings, filesHeading).lines),
+      acceptance: section(lines, headings, /^acceptance\b/),
+    },
+  };
+};
+
 // The violated rules of a ticket body, in rule order; none when the ticket passes. `exists` answers rule 4 (absent: rule 4 is not checked).
 export async function ticketViolations(body: string, exists?: Exists): Promise<Violation[]> {
-  const lines = String(body || '').split(/\r?\n/);
-  const headings = headingsOf(lines);
-  const steps = section(lines, headings, /^steps?$/);
-  const filesHeading = /^(files|exact files|file list)$/;
-  const files = filesOf(section(lines, headings, filesHeading).lines);
-  const acceptance = section(lines, headings, /^acceptance\b/);
+  const decoded = decodeTicketSections(String(body || ''));
+  if (!decoded.ok) throw new TypeError('invalid normalized ticket body');
+  const { lines, headings, steps, files, acceptance } = decoded.value;
   const violations: Violation[] = [];
 
   if (steps.found) {
