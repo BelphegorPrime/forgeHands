@@ -2,6 +2,7 @@
 // Tests for sanitizeRiskRecord: valid record, dropped keys, scalar field rules.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { JobStore } from '../src/store/jobs.ts';
 import { sanitizeRiskRecord } from '../src/store/risk-records.ts';
 
 const valid = {
@@ -299,4 +300,47 @@ test('extra body, comment and token keys are dropped', () => {
   assert.deepEqual(Object.keys(result.gates).sort(), Object.keys(valid.gates).sort());
   assert.equal(JSON.stringify(result).includes('secret-token-value'), false);
   assert.equal(JSON.stringify(result).includes('forge text'), false);
+});
+
+test('JobStore keeps only the last sanitized snapshot for each canonical PR', () => {
+  const store = new JobStore('unused.json');
+  const input = {
+    ...structuredClone(valid),
+    repository: 'Marcel/ForgeHands',
+    comment: 'untrusted forge text',
+    gates: { ...structuredClone(valid.gates), unknown: 'discard' },
+  };
+  const untouched = structuredClone(input);
+  const key = store.reviewKey(valid.repository, valid.pullRequest);
+  store.setRiskRecord(input);
+  assert.deepEqual(input, untouched);
+  assert.deepEqual(store.riskRecords.get(key), valid);
+  input.gates.requiredChecks.push('ci/late');
+  assert.deepEqual(store.riskRecords.get(key), valid);
+
+  const changedHead = { ...valid, head: 'c'.repeat(40) };
+  store.setRiskRecord(changedHead);
+  assert.deepEqual(store.riskRecords.get(key), changedHead);
+  const changedPolicy = { ...changedHead, policyRevision: 'rev-2' };
+  const other = { ...valid, pullRequest: valid.pullRequest + 1 };
+  store.setRiskRecord(other);
+  store.setRiskRecord(changedPolicy);
+  assert.deepEqual(
+    store.riskRecords,
+    new Map([
+      [key, changedPolicy],
+      [store.reviewKey(other.repository, other.pullRequest), other],
+    ]),
+  );
+});
+
+test('JobStore refuses invalid snapshots without replacing its last good record', () => {
+  const lines = [];
+  const store = new JobStore('unused.json', { error: (message) => lines.push(message) });
+  store.setRiskRecord(valid);
+  store.setRiskRecord({ ...valid, head: 'not-a-sha' });
+  store.setRiskRecord({ ...valid, repository: 42 });
+  store.setRiskRecord(null);
+  assert.deepEqual(store.riskRecords, new Map([[store.reviewKey(valid.repository, valid.pullRequest), valid]]));
+  assert.deepEqual(lines, Array(3).fill('ledger: refused an invalid risk record'));
 });
