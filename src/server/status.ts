@@ -544,6 +544,53 @@ export function closedTickets(jobs: JobStore): Set<string> {
   return new Set([...byIssue].filter(([, closed]) => closed).map(([key]) => key));
 }
 
+export function humanWaitRows(
+  config: DirectConfig,
+  jobs: JobStore,
+  waiting: readonly HumanWaitInput[],
+): Status['waiting_for_human'] {
+  const closed = closedTickets(jobs);
+  return [
+    ...waiting
+      .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
+      .map((entry) =>
+        waitingRow(config, {
+          repository: entry.repository,
+          issue: entry.issue,
+          pr: entry.pr,
+          since: new Date(entry.since).toISOString().slice(0, 10),
+          reason: entry.reason,
+          ...(entry.title ? { title: entry.title } : {}),
+        }),
+      ),
+    ...[...jobs.stalled.values()]
+      .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
+      .map((record) =>
+        waitingRow(config, {
+          repository: record.repository,
+          issue: record.issue,
+          pr: null,
+          since: new Date(record.at).toISOString().slice(0, 10),
+          reason: 'stalled_ticket',
+        }),
+      ),
+    ...[...jobs.epicGaps.values()]
+      .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
+      .map((record: EpicGapRecord) => {
+        const remaining = record.not_met?.length;
+        const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
+        const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
+        return waitingRow(config, {
+          repository: record.repository,
+          issue: record.issue,
+          pr: null,
+          since: new Date(record.at).toISOString().slice(0, 10),
+          reason,
+        });
+      }),
+  ];
+}
+
 export function buildStatus(
   config: DirectConfig,
   jobs: JobStore,
@@ -812,43 +859,7 @@ export function buildStatus(
           }),
         ];
       }),
-      ...waiting
-        .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
-        .map((entry) =>
-          waitingRow(config, {
-            repository: entry.repository,
-            issue: entry.issue,
-            pr: entry.pr,
-            since: new Date(entry.since).toISOString().slice(0, 10),
-            reason: entry.reason,
-            ...(entry.title ? { title: entry.title } : {}),
-          }),
-        ),
-      ...[...jobs.stalled.values()]
-        .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
-        .map((record) =>
-          waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason: 'stalled_ticket',
-          }),
-        ),
-      ...[...jobs.epicGaps.values()]
-        .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
-        .map((record: EpicGapRecord) => {
-          const remaining = record.not_met?.length;
-          const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
-          const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
-          return waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason,
-          });
-        }),
+      ...humanWaitRows(config, jobs, waiting),
     ],
     workspace,
     factory: buildFactory(config, jobs, issues, closed, options.preflight ?? null),
