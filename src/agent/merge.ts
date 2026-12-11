@@ -6,6 +6,7 @@ import { NO_NOTIFY, mentionOf, pullUrl } from '../notify/index.ts';
 import { immediateMessage } from '../notify/texts.ts';
 import { checksMessage } from '../notify/checks.ts';
 import { checkFacts } from './checks.ts';
+import { holdEpicMergeClose } from './epic-close-hold.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { Notify } from '../notify/index.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
@@ -331,7 +332,9 @@ export class Merger {
       if (bot) return 'merged';
       const issue = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
       try {
-        await this.forge.closeIssue(repository, issue);
+        if (!(await holdEpicMergeClose(this.config, this.forge, this.ledger, repository, issue, this.logger))) {
+          await this.forge.closeIssue(repository, issue);
+        }
       } catch (error) {
         this.logger.error('could not close issue #' + issue + ':', error.message);
       }

@@ -310,6 +310,8 @@ export interface DirectConfig extends BaseConfig {
   botRepos: Set<string>;
   botFixRounds: number;
   epicLabels: Set<string>;
+  /** EPIC_CLOSE_HOLD_REPOS: allowlisted repositories with guarded ForgeHands merge-driven Epic close paths. */
+  epicCloseHoldRepos: Set<string>;
   pollMs: number;
   jobsFile: string;
   /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */

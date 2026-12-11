@@ -42,6 +42,7 @@ import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
+import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
@@ -1710,12 +1711,18 @@ export class Dispatcher {
         // A merged pull request whose change was reverted: its ticket is reopened by the revert, not closed again here.
         if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
         const number = Number(match[1]);
-        const issue = await this.forge.getIssue(repository, number);
+        const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
+          if (!this.config.epicCloseHoldRepos.has(repository.toLowerCase())) throw error;
+          this.logger.error(repository + '#' + number + ': holding merge-driven close; Epic classification unavailable');
+          return null;
+        });
         if (issue && issue.state === 'closed' && !issue.pull_request) {
           await this.ticketCleanup.markClosed(repository.toLowerCase() + '#' + number);
           this.noteTicket(repository.toLowerCase() + '#' + number, { closed_seen_at: this.now() });
         }
         if (!issue || issue.state !== 'open' || issue.pull_request) continue;
+        if (await holdEpicMergeClose(this.config, this.forge, this.jobs, repository, number, this.logger, issue))
+          continue;
         // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
         if (this.closedSinceMerge(repository.toLowerCase() + '#' + number, Date.parse(pr.merged_at as string)))
           continue;
