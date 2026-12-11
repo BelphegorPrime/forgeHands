@@ -2,16 +2,16 @@
 // Token metrics: the tokens of a run's conversations (OpenHands' stats, every LLM call of every usage id) are counted when the run ends, per
 // repository, the tier it really ran on, the route kind and the type; the ledger keeps the totals and /status.json the 7-day sums per tier.
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher, tokenUsage } from '../src/agent/dispatch.ts';
 import { conversationCost } from '../src/agent/run-states.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { buildStatus, issueUsage } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const CHANGES = '44444444-4444-4444-8444-444444444444';
@@ -577,27 +577,30 @@ test('tokenUsage does not count a call twice when both totals and the per-call l
 test('tokenUsage without any reported usage is null, not zero', () => {
   assert.equal(tokenUsage({ stats: { usage_to_metrics: { default: { token_usages: [] } } } }), null);
 });
-test('tokenUsage keeps only observed keys, sums them across calls and entries, and keeps explicit zero', () => {
+test('tokenUsage keeps only observed keys and sums them across calls and entries', () => {
   const data = {
     stats: {
       usage_to_metrics: {
-        a: { token_usages: [{ prompt_tokens: 5 }, { prompt_tokens: 7, reasoning_tokens: 0 }] },
-        b: { token_usages: [{ completion_tokens: 2 }, { cache_write_tokens: 0 }] },
+        a: { token_usages: [{ prompt_tokens: 5 }, { prompt_tokens: 7, reasoning_tokens: 2 }] },
+        b: { token_usages: [{ completion_tokens: 3 }] },
       },
     },
   };
-  const totals = tokenUsage(data);
-  assert.deepEqual(totals, { prompt: 12, reasoning: 0, completion: 2, cache_write: 0 });
-  assert.equal(Object.hasOwn(totals, 'reasoning'), true);
+  assert.deepEqual(tokenUsage(data), { prompt: 12, reasoning: 2, completion: 3 });
+});
+test('tokenUsage keeps an explicit cache-write zero as an own key', () => {
+  const totals = tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [{ cache_write_tokens: 0 }] } } } });
+  assert.deepEqual(totals, { cache_write: 0 });
+  assert(Object.hasOwn(totals, 'cache_write'));
   assert.equal(Object.hasOwn(totals, 'cache_read'), false);
 });
-test('tokenUsage ignores strings, negatives, NaN and Infinity, and is null when nothing else is observed', () => {
+test('tokenUsage ignores nulls, strings, negatives, NaN and Infinity, and is null without valid values', () => {
   const invalid = {
     prompt_tokens: '5',
     completion_tokens: -1,
     cache_read_tokens: NaN,
     cache_write_tokens: Infinity,
-    reasoning_tokens: -Infinity,
+    reasoning_tokens: null,
   };
   assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid] } } } }), null);
   assert.equal(
@@ -605,8 +608,8 @@ test('tokenUsage ignores strings, negatives, NaN and Infinity, and is null when 
     null,
   );
   assert.deepEqual(
-    tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid, { prompt_tokens: 3 }] } } } }),
-    { prompt: 3 },
+    tokenUsage({ stats: { usage_to_metrics: { a: { token_usages: [invalid, { prompt_tokens: 4 }] } } } }),
+    { prompt: 4 },
   );
 });
 test('tokenUsage is null for empty entries, empty calls and no observation', () => {
@@ -662,10 +665,9 @@ test('countTokens stores nothing for a missing field and keeps explicit zero as 
   assert.deepEqual(job.tokens_seen, { cache_write: 0 });
 });
 test('tokenUsage falls back to metrics.usage_to_metrics, and stats wins when both exist', () => {
-  assert.deepEqual(
-    tokenUsage({ metrics: { usage_to_metrics: { a: { token_usages: [{ prompt_tokens: 4 }] } } } }),
-    { prompt: 4 },
-  );
+  assert.deepEqual(tokenUsage({ metrics: { usage_to_metrics: { a: { token_usages: [{ prompt_tokens: 4 }] } } } }), {
+    prompt: 4,
+  });
   assert.deepEqual(
     tokenUsage({
       metrics: { usage_to_metrics: { a: { token_usages: [{ prompt_tokens: 4 }] } } },
@@ -722,11 +724,11 @@ test('unobserved stored values are preserved', async () => {
 test('invalid-only observations store no token keys', async () => {
   const t = await setup();
   const job = addRunning(t, 'ai:changes', 'conv-p3');
-  t.oh.usage['conv-p3'] = { default: { token_usages: [{ prompt_tokens: -1 }] } };
+  t.oh.usage['conv-p3'] = { default: { token_usages: [{ prompt_tokens: -1, reasoning_tokens: null }] } };
   t.oh.states['conv-p3'] = 'finished';
   clock += 5 * MINUTE;
   await t.dispatcher.tick();
+  assert.equal(job.status, 'done');
   assert.equal(Object.hasOwn(job, 'tokens'), false);
   assert.equal(Object.hasOwn(job, 'tokens_seen'), false);
 });
-
