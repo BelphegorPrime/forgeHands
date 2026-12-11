@@ -1,3 +1,5 @@
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+
 export const KNOWLEDGE_MAX_BYTES_LIMIT = 1048576;
 
 export function isKnowledgeRequest(path: string, commit: string, maxBytes: number): boolean {
@@ -54,10 +56,16 @@ export async function readCappedBody(response: Response, cap: number): Promise<U
   return bytes;
 }
 
-export function decodeBase64(text: string): Uint8Array | null {
+const decodeBase64Bytes: Decoder<Uint8Array> = (text) => {
+  if (typeof text !== 'string') return decodeIssue('invalid_type');
   const compact = text.replace(/[\r\n]/g, '');
-  if (compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) return null;
-  return new Uint8Array(Buffer.from(compact, 'base64'));
+  if (compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(compact)) return decodeIssue('invalid_format');
+  return { ok: true, value: new Uint8Array(Buffer.from(compact, 'base64')) };
+};
+
+export function decodeBase64(text: string): Uint8Array | null {
+  const decoded = decodeBase64Bytes(text);
+  return decoded.ok ? decoded.value : null;
 }
 
 export function decodeKnowledgeText(bytes: Uint8Array, maxBytes: number): string | null {
