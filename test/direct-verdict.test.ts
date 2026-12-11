@@ -82,6 +82,81 @@ test('a review with a verdict, a moved pull request or another kind of run is le
   assert.deepEqual(forgejo.wrote(), []);
 });
 
+test('a review that ends without a verdict records no_verdict on its attempt although the retry clears the conversation', async () => {
+  const { dispatcher, jobs } = await buildVerdict(prWith([]));
+  const job = jobs.add(reviewJob());
+  jobs.recordAttempt({
+    schemaVersion: 1,
+    jobKey: 'owner/hello#26:ci:success:abcdef01',
+    conversationId: 'conv-r',
+    repository: repo,
+    issue: 26,
+    pullRequest: 34,
+    route: 'ci:success',
+    profile: 'smart',
+    tier: 'smart',
+    workflowKind: 'pull_request',
+    workflowStage: 'review',
+    round: 0,
+    retry: 0,
+    queuedAt: null,
+    startedAt: ctx.clock,
+    finishedAt: null,
+    terminalReason: null,
+    infrastructureKind: null,
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens: null,
+    costAmount: null,
+    costCurrency: null,
+    reviewVerdict: null,
+  });
+  // Let the watcher queue the retry without starting its next conversation in the same tick.
+  await dispatcher.changeControl('drain', {}, 'Inspect the queued retry');
+  ctx.states['conv-r'] = 'finished';
+  await dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(job.verdict_retry, 1);
+  assert.equal(jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === 'owner/hello#26:ci:success:abcdef01' && attempt.conversationId === 'conv-r')?.reviewVerdict, 'no_verdict');
+});
+
+test('a pull that moved or closed meanwhile records no verdict on its attempt', async () => {
+  const { dispatcher, jobs } = await buildVerdict(prWith([], { merged: true }));
+  const job = jobs.add(reviewJob());
+  jobs.recordAttempt({
+    schemaVersion: 1,
+    jobKey: job.key,
+    conversationId: 'conv-r',
+    repository: repo,
+    issue: 26,
+    pullRequest: 34,
+    route: 'ci:success',
+    profile: 'smart',
+    tier: 'smart',
+    workflowKind: 'pull_request',
+    workflowStage: 'review',
+    round: 0,
+    retry: 0,
+    queuedAt: null,
+    startedAt: ctx.clock,
+    finishedAt: null,
+    terminalReason: null,
+    infrastructureKind: null,
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens: null,
+    costAmount: null,
+    costCurrency: null,
+    reviewVerdict: null,
+  });
+  ctx.states['conv-r'] = 'finished';
+  await dispatcher.tick();
+  assert.equal(jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === job.key && attempt.conversationId === 'conv-r')?.reviewVerdict, null);
+});
+
 async function verdictAttempt(labels) {
   const { dispatcher, jobs, forgejo } = await buildVerdict(prWith(labels));
   const job = jobs.add(reviewJob());
