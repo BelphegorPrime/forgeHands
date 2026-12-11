@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readRiskDiff } from '../src/agent/risk-diff.ts';
-import type { Forge } from '../src/types/forge.ts';
+import { GiteaForge } from '../src/forge/gitea/index.ts';
+import { GitlabForge } from '../src/forge/gitlab/index.ts';
+import type { Forge, Transport } from '../src/types/forge.ts';
 
 const forge = { kind: 'forgejo' } as unknown as Forge;
 
@@ -128,4 +130,71 @@ test('an unknown result without a reason answers unknown as malformed', async ()
     status: 'unknown',
     reason: 'malformed diff',
   });
+});
+
+test('GitLab without a risk diff capability returns unknown without using transport', async () => {
+  let calls = 0;
+  const adapter = new GitlabForge(async () => {
+    calls++;
+    throw new Error('unexpected GitLab request');
+  });
+  assert.equal((adapter as Forge).riskDiff, undefined);
+  assert.deepEqual(await readRiskDiff(adapter, 'owner/repo', 7, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'provider has no riskDiff',
+  });
+  assert.equal(calls, 0);
+});
+
+test('Gitea returns an exact-head complete diff through the shared read boundary', async () => {
+  const repository = 'owner/repo';
+  const head = 'a'.repeat(40);
+  const mergeBase = 'b'.repeat(40);
+  const pull = '/pulls/7';
+  const compare = `/compare/${mergeBase}...${head}?files=true`;
+  const files = pull + '/files?limit=50&page=1';
+  const calls: string[] = [];
+  const call: Transport = async (repo, method, path) => {
+    assert.equal(repo, repository);
+    assert.equal(method, 'GET');
+    calls.push(path);
+    if (path === pull) return { head: { sha: head }, merge_base: mergeBase, changed_files: 1 };
+    if (path === compare) return { files: [{ filename: 'src/a.ts', status: 'modified' }] };
+    if (path === files) return [{ filename: 'src/a.ts', status: 'changed' }];
+    throw new Error('unexpected Gitea request');
+  };
+
+  assert.deepEqual(await readRiskDiff(new GiteaForge(call), repository, 7, head), {
+    status: 'complete',
+    head,
+    mergeBase,
+    changes: [{ path: 'src/a.ts', kind: 'modified' }],
+  });
+  assert.deepEqual(calls, [pull, compare, files, pull]);
+});
+
+test('Gitea returns unknown when its current head differs from the requested head', async () => {
+  const calls: string[] = [];
+  const adapter = new GiteaForge(async (_repo, _method, path) => {
+    calls.push(path);
+    return { head: { sha: 'c'.repeat(40) }, merge_base: 'b'.repeat(40), changed_files: 1 };
+  });
+
+  assert.deepEqual(await readRiskDiff(adapter, 'owner/repo', 7, 'a'.repeat(40)), {
+    status: 'unknown',
+    reason: 'unverified Forgejo diff',
+  });
+  assert.deepEqual(calls, ['/pulls/7']);
+});
+
+test('a Gitea transport error cannot leak its token text through readRiskDiff', async () => {
+  const calls: string[] = [];
+  const adapter = new GiteaForge(async (_repo, _method, path) => {
+    calls.push(path);
+    throw new Error('token abc');
+  });
+  const result = await readRiskDiff(adapter, 'owner/repo', 7, 'a'.repeat(40));
+  assert.deepEqual(result, { status: 'unknown', reason: 'unverified Forgejo diff' });
+  assert.doesNotMatch(JSON.stringify(result), /token abc/);
+  assert.deepEqual(calls, ['/pulls/7']);
 });
