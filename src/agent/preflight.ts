@@ -245,6 +245,70 @@ function stepPath(token: string, fenced: boolean): string | null {
   return path;
 }
 
+function escapeSourceLine(source: string): string {
+  return source.replace(/[\p{Cc}\u2028\u2029]/gu, '').replaceAll('`', '\\`');
+}
+
+function relativeModuleReference(specifier: string): string | null {
+  if (!/^(?:\.\/|\.\.\/)[\w@+.-]+(?:\/[\w@+.-]+)*$/.test(specifier)) return null;
+  if (specifier.includes('://') || /[\s()=[\]{}<>*"'`$,;|&]/.test(specifier)) return null;
+  const segments = specifier.split('/');
+  const base = segments[segments.length - 1];
+  const dot = base.lastIndexOf('.');
+  if (dot > 0) {
+    const extension = base.slice(dot + 1).toLowerCase();
+    if (!FILE_EXTENSIONS.has(extension) || /\d+\.\d+/.test(base)) return null;
+  }
+  return specifier;
+}
+
+// Interfaces commonly names fenced code, so both fenced and unfenced lines are candidates. In a fence, a file path needs a slash;
+// an explicit relative module reference is accepted there too because its quotes identify it as a specifier.
+function interfaceCandidates(
+  lines: string[],
+  indexes: number[],
+): { path: string; line: number; source: string }[] {
+  const found: { path: string; line: number; source: string }[] = [];
+  let fence: string | null = null;
+  for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
+    const source = lines[index];
+    const open = FENCE.exec(source);
+    const candidates = new Map<string, number>();
+    const add = (candidate: string | null, at: number) => {
+      if (candidate && !candidates.has(candidate)) candidates.set(candidate, at);
+    };
+    const addPathCandidate = (candidate: string | null, at: number) => add(candidate, at);
+
+    for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bexport\s+[^'\"`]*?\bfrom\s*|\bimport\s+)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g)) {
+      add(relativeModuleReference(match[2]), match.index);
+    }
+    for (const match of source.matchAll(/`((?:\.\/|\.\.\/)[^\s`]+)`/g)) {
+      add(relativeModuleReference(match[1]), match.index);
+    }
+
+    if (fence !== null) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) {
+        fence = null;
+        continue;
+      }
+      for (const token of source.matchAll(/[^\s,;()<>"'|`]+/g)) addPathCandidate(stepPath(token[0], true), token.index);
+    } else if (open) {
+      fence = open[1];
+      continue;
+    } else {
+      const spans = [...source.matchAll(/`([^`\n]+)`/g)];
+      const bare = source.replace(/`[^`\n]*`/g, (span) => ' '.repeat(span.length));
+      for (const span of spans) addPathCandidate(stepPath(span[1], false), span.index);
+      for (const word of bare.matchAll(/[^\s,;()<>"'|]+/g)) addPathCandidate(stepPath(word[0], false), word.index);
+    }
+
+    for (const [path, at] of [...candidates.entries()].sort((a, b) => a[1] - b[1])) {
+      found.push({ path, line: index + 1, source });
+    }
+  }
+  return found;
+}
+
 // Keep each body's line once even when nested Steps headings cover the same line.
 function stepPaths(lines: string[], indexes: number[]): { path: string; line: number; source: string }[] {
   const found: { path: string; line: number; source: string }[] = [];
@@ -342,7 +406,7 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
     for (const { path, line, source } of stepPaths(lines, steps.indexes)) {
       if (files.has(path) || (path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)))
         continue;
-      const escaped = source.replace(/[\p{Cc}\u2028\u2029]/gu, '').replaceAll('`', '\\`');
+      const escaped = escapeSourceLine(source);
       violations.push({
         rule: 1,
         scope: true,
@@ -354,6 +418,49 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
       });
     }
   }
+
+  const interfaces = section(lines, headings, /^interfaces?$/);
+  if (interfaces.found) {
+    const listed = [...files.keys()];
+    const names = new Set(listed.map(baseName));
+    const stripLeadingRelative = (path: string) => path.replace(/^(?:\.\/|\.\.\/)+/, '');
+    const withoutExtension = (path: string) => {
+      const slash = path.lastIndexOf('/');
+      const dot = path.lastIndexOf('.');
+      return dot > slash ? path.slice(0, dot) : path;
+    };
+    const isListedInterfaceCandidate = (path: string) => {
+      if (files.has(path)) return true;
+      if (path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)) return true;
+
+      const normalized = stripLeadingRelative(path);
+      const extensionless = withoutExtension(normalized);
+      return listed.some((item) => {
+        const listedWithoutExtension = withoutExtension(item);
+        return (
+          item === normalized ||
+          item.endsWith('/' + normalized) ||
+          listedWithoutExtension === extensionless ||
+          listedWithoutExtension.endsWith('/' + extensionless) ||
+          item === extensionless ||
+          item.endsWith('/' + extensionless)
+        );
+      });
+    };
+    for (const { path, line, source } of interfaceCandidates(lines, interfaces.indexes)) {
+      if (isListedInterfaceCandidate(path)) continue;
+      violations.push({
+        rule: 6,
+        scope: true,
+        blockable: true,
+        line,
+        source,
+        text: 'line ' + line + ': `' + path + '` is named in Interfaces but not listed in Files: ' + escapeSourceLine(source),
+        note: 'the Interfaces name `' + path + '`, which the Files list does not contain',
+      });
+    }
+  }
+
 
   if (!acceptance.found)
     violations.push({
