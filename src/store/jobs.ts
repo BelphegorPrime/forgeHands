@@ -262,8 +262,26 @@ export class JobStore {
     const drop = (collection: string, key: string) =>
       this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
     content.jobs.forEach((job: Json, index: number) => {
-      if (job && typeof job.id === 'string' && job.id) this.jobs.set(job.id, job as Job);
-      else drop('jobs', String(index));
+      if (!job || typeof job.id !== 'string' || !job.id) return drop('jobs', String(index));
+      const authorization = job.releaseAuthorization;
+      if (authorization !== undefined) {
+        if (
+          isObject(authorization) &&
+          !Array.isArray(authorization) &&
+          [authorization.repository, authorization.label, authorization.login, authorization.deliveryId].every(
+            (value) => typeof value === 'string' && value.trim().length > 0,
+          ) &&
+          Number.isSafeInteger(authorization.issue) &&
+          authorization.issue > 0
+        ) {
+          const { repository, issue, label, login, deliveryId } = authorization;
+          job.releaseAuthorization = { repository, issue, label, login, deliveryId };
+        } else {
+          drop('release_authorization', String(index));
+          delete job.releaseAuthorization;
+        }
+      }
+      this.jobs.set(job.id, job as Job);
     });
     for (const collection of [...COLLECTIONS, JobStore.DECISIONS])
       collection.load(this, content?.[collection.file], drop);
@@ -660,7 +678,18 @@ const CLONE_BREAKER_STATES: CloneBreakerState[] = ['closed', 'open', 'half_open'
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
 function isE2eRunning(value: unknown): value is E2eRunningRecord {
-  return isObject(value) && string(value.version) && string(value.repository) && ['start', 'manual'].includes(value.trigger as string) && notNegative(value.started) && Number.isSafeInteger(value.firstTicket) && (value.firstTicket as number) >= 1 && string(value.defaultBranch) && string(value.startTree) && nullable(value.scenario, string);
+  return (
+    isObject(value) &&
+    string(value.version) &&
+    string(value.repository) &&
+    ['start', 'manual'].includes(value.trigger as string) &&
+    notNegative(value.started) &&
+    Number.isSafeInteger(value.firstTicket) &&
+    (value.firstTicket as number) >= 1 &&
+    string(value.defaultBranch) &&
+    string(value.startTree) &&
+    nullable(value.scenario, string)
+  );
 }
 function isE2eInterrupted(value: unknown): value is E2eInterruptedRecord {
   return isE2eRunning(value) && notNegative((value as E2eInterruptedRecord).interrupted);
