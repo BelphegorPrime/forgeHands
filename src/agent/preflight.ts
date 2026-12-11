@@ -274,13 +274,23 @@ function interfaceCandidates(
   for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
     const source = lines[index];
     const open = FENCE.exec(source);
-    const candidates = new Map<string, number>();
+    const candidates = new Map<string, { path: string; at: number }>();
     const add = (candidate: string | null, at: number) => {
-      if (candidate && !candidates.has(candidate)) candidates.set(candidate, at);
+      if (!candidate) return;
+      const key = candidate.replace(/^(?:\.\/|\.\.\/)+/, '');
+      const previous = candidates.get(key);
+      if (!previous || at < previous.at) candidates.set(key, { path: candidate, at });
     };
-    const addPathCandidate = (candidate: string | null, at: number) => add(candidate, at);
+    const addPathCandidate = (candidate: string | null, at: number) => {
+      if (!candidate) return;
+      const moduleSpecifier = /(?:\bimport\s+[^'"`]*?\bfrom\s*|\bexport\s+[^'"`]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])[^'"`]*$/.test(source.slice(0, at));
+      const anglePlaceholder = source.slice(0, at).trimEnd().endsWith('<');
+      const barePackage = candidate.startsWith('@') && !candidate.startsWith('./') && !candidate.startsWith('../');
+      if (moduleSpecifier || anglePlaceholder || barePackage) return;
+      add(candidate, at);
+    };
 
-    for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bexport\s+[^'\"`]*?\bfrom\s*|\bimport\s+)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g)) {
+    for (const match of source.matchAll(/\b(?:import\s+[^'\"`]*?\bfrom\s*|export\s+[^'\"`]*?\bfrom\s*|import\s+(?=['"`])\s*|import\s*\(\s*|require\s*\(\s*)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g)) {
       add(relativeModuleReference(match[2]), match.index);
     }
     for (const match of source.matchAll(/`((?:\.\/|\.\.\/)[^\s`]+)`/g)) {
@@ -292,7 +302,10 @@ function interfaceCandidates(
         fence = null;
         continue;
       }
-      for (const token of source.matchAll(/[^\s,;()<>"'|`]+/g)) addPathCandidate(stepPath(token[0], true), token.index);
+      for (const token of source.matchAll(/[^\s,;()<>\"'|`]+/g)) {
+        const original = token[0].replace(/[.:]+$/, '');
+        addPathCandidate((original.includes('/') && relativeModuleReference(original)) || stepPath(original, true), token.index);
+      }
     } else if (open) {
       fence = open[1];
       continue;
@@ -303,7 +316,7 @@ function interfaceCandidates(
       for (const word of bare.matchAll(/[^\s,;()<>"'|]+/g)) addPathCandidate(stepPath(word[0], false), word.index);
     }
 
-    for (const [path, at] of [...candidates.entries()].sort((a, b) => a[1] - b[1])) {
+    for (const { path, at } of [...candidates.values()].sort((a, b) => a.at - b.at)) {
       found.push({ path, line: index + 1, source });
     }
   }
@@ -450,26 +463,24 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
       const dot = path.lastIndexOf('.');
       return dot > slash ? path.slice(0, dot) : path;
     };
-    const isListedInterfaceCandidate = (path: string) => {
+    const isListedInterfaceCandidate = (path: string, moduleReference: boolean) => {
       if (files.has(path)) return true;
       if (path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)) return true;
 
       const normalized = stripLeadingRelative(path);
+      const hasExtension = withoutExtension(normalized) !== normalized;
       const extensionless = withoutExtension(normalized);
       return listed.some((item) => {
         const listedWithoutExtension = withoutExtension(item);
         return (
           item === normalized ||
           item.endsWith('/' + normalized) ||
-          listedWithoutExtension === extensionless ||
-          listedWithoutExtension.endsWith('/' + extensionless) ||
-          item === extensionless ||
-          item.endsWith('/' + extensionless)
+          (moduleReference && !hasExtension && (listedWithoutExtension === extensionless || listedWithoutExtension.endsWith('/' + extensionless)))
         );
       });
     };
     for (const { path, line, source } of interfaceCandidates(lines, interfaces.indexes)) {
-      if (isListedInterfaceCandidate(path)) continue;
+      if (isListedInterfaceCandidate(path, /^(?:\.\/|\.\.\/)/.test(path))) continue;
       violations.push({
         rule: 6,
         scope: true,

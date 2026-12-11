@@ -802,6 +802,17 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   );
   assert.deepEqual(await ticketViolations(nonPaths), []);
 
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(["- import { x } from './src/example.js';"], ['- `src/example.ts`']))), [6]);
+  const sameLineDuplicate = await ticketViolations(withInterfaces(['- `./src/dup.ts` and `src/dup.ts`'], ['- `src/a.ts`']));
+  assert.deepEqual(rulesOf(sameLineDuplicate), [6]);
+  const fencedRelative = await ticketViolations(withInterfaces(['```ts', './example.ts', '```'], ['- `src/a.ts`']));
+  assert.deepEqual(rulesOf(fencedRelative), [6]);
+  const falsePositives = withInterfaces(
+    ['- import pkg from \"@scope/pkg.js\";', '- <src/example.ts>', '- Move from \"./example\" to production.'],
+    ['- `src/a.ts`'],
+  );
+  assert.deepEqual(await ticketViolations(falsePositives), []);
+
   const duplicates = withInterfaces(['- `src/dup.ts`', '- `src/dup.ts`'], ['- `src/a.ts`']);
   const duplicateFound = await ticketViolations(duplicates);
   assert.deepEqual(rulesOf(duplicateFound), [6, 6]);
