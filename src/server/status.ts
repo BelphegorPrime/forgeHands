@@ -614,6 +614,7 @@ export function buildStatus(
     if (
       FIX_ROUND_KINDS.has(run.kind) &&
       !job.round_reset &&
+      !job.scopeHandback &&
       !job.escalated_after &&
       (run.started || run.status !== 'failed')
     )

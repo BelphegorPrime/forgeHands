@@ -291,3 +291,23 @@ test('status resets the fix budget on human takeover without losing run history'
   assert.deepEqual(after.runs, before.runs);
   for (const run of JSON.parse(JSON.stringify(after.runs))) assert.equal(Object.hasOwn(run, 'round_reset'), false);
 });
+
+test('status retains a scope hand-back in history without charging the fix budget', async () => {
+  const { config, dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1' }));
+  const pr = prEvent();
+  await finishRound(dispatcher, jobs, pr);
+  const find = () => buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === dispatcher.issueKey(pr));
+  const before = find();
+  assert.ok(before);
+  assert.equal(before.rounds, 1);
+  assert.equal(before.state, 'rounds used up (1/1)');
+  const job = jobs.list().find((entry) => entry.event.pull_request?.number === pr.pull_request.number);
+  assert.ok(job);
+  job.scopeHandback = true;
+  assert.equal(dispatcher.countsAsRound(job), false);
+  const after = find();
+  assert.ok(after);
+  assert.equal(after.rounds, 0);
+  assert.equal(after.state, 'follow-up round done, waiting for the next event');
+  assert.deepEqual(after.runs, before.runs);
+});
