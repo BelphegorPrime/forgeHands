@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { parseRiskPolicy } from '../src/agent/risk-config.ts';
-import { env, withMerge } from './helpers/direct.ts';
+import { env, sensitiveRoutes, withMerge } from './helpers/direct.ts';
 
 const legacy = { deny: ['compose.yaml'], reasons: [null], twoKeys: [] };
 const policyWith = (risk, extra = {}) => ({ 'owner/hello': { deny: ['compose.yaml'], ...extra, risk } });
@@ -143,4 +143,82 @@ test('MERGE_POLICY risk: revision is hex, order-insensitive and duplicate-insens
     twoKeys: [],
   });
   assert.notEqual(changedReason.revision, a.revision);
+});
+
+const loadStartupRisk = (risk, variables = {}) =>
+  loadConfig(env(withMerge({ ...variables, MERGE_POLICY: JSON.stringify(policyWith(risk)) })));
+const lowRule = { id: 'docs', severity: 'low', paths: ['docs/**'] };
+const enforced = (rule, extra = {}) => ({ mode: 'enforced', rules: [rule], ...extra });
+const reviewPrerequisite = 'MERGE_POLICY: risk of owner/hello can request a security review and needs ';
+const publishersPrerequisite =
+  'MERGE_POLICY: risk of owner/hello names checks and needs trusted_check_publishers: the dedicated CI account logins whose check statuses count (never the pull request worker)';
+const inactive =
+  'MERGE_POLICY: risk mode "enforced" of owner/hello is not active yet; set "mode": "advisory" or omit it';
+const reviewer = { SECURITY_REVIEWERS: 'security-test-bot' };
+const dedicatedSensitive = () => {
+  const routes = JSON.parse(sensitiveRoutes());
+  routes['sensitive:review'].forgejo_token_secret = 'SECURITY_TOKEN';
+  return routes;
+};
+const fakeToken = { AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,SECURITY_TOKEN', SECURITY_TOKEN: 'test-security-token' };
+
+test('risk startup: advisory high and legacy load without independent reviewers or trusted publishers', () => {
+  const loaded = loadStartupRisk({
+    mode: 'advisory',
+    rules: [{ ...fullRule, severity: 'high', required_checks: [' ci/schema '] }],
+  });
+  const risk = loaded.mergePolicy.get('owner/hello').risk;
+  assert.equal(loaded.securityReviewers, null);
+  assert.deepEqual(risk.trustedCheckPublishers, []);
+  assert.deepEqual(risk.rules[0].gates.requiredChecks, [' ci/schema ']);
+  assert.equal(loadConfig(env(withMerge())).mergePolicy.get('owner/hello').risk, undefined);
+});
+
+test('risk startup: enforced review prerequisites precede publisher and activation checks', () => {
+  const risk = enforced(fullRule);
+  const routes = JSON.parse(sensitiveRoutes());
+  assert.throws(() => loadStartupRisk(risk), { message: reviewPrerequisite + 'SECURITY_REVIEWERS' });
+  assert.throws(() => loadStartupRisk(risk, reviewer), { message: reviewPrerequisite + 'a sensitive_review route' });
+  const credentialError =
+    reviewPrerequisite +
+    '"forgejo_token_secret" on every sensitive_review route, so that the worker cannot sign as the security reviewer';
+  assert.throws(() => loadStartupRisk(risk, { ...reviewer, LABEL_ROUTES: sensitiveRoutes() }), {
+    message: credentialError,
+  });
+  const mixed = { ...dedicatedSensitive(), 'sensitive:other': routes['sensitive:review'] };
+  assert.throws(() => loadStartupRisk(risk, { ...reviewer, ...fakeToken, LABEL_ROUTES: JSON.stringify(mixed) }), {
+    message: credentialError,
+  });
+  assert.throws(
+    () => loadStartupRisk(risk, { ...reviewer, ...fakeToken, LABEL_ROUTES: JSON.stringify(dedicatedSensitive()) }),
+    { message: publishersPrerequisite },
+  );
+});
+
+test('risk startup: explicitly requested security review on enforced low risk still needs reviewers', () => {
+  assert.throws(() => loadStartupRisk(enforced({ ...lowRule, security_review: true })), {
+    message: reviewPrerequisite + 'SECURITY_REVIEWERS',
+  });
+});
+
+for (const field of ['required_checks', 'migration_proof_checks']) {
+  test('risk startup: enforced ' + field + ' needs a nonempty trusted publisher list', () => {
+    assert.throws(
+      () => loadStartupRisk(enforced({ ...lowRule, [field]: ['ci/check'] }, { trusted_check_publishers: [] })),
+      { message: publishersPrerequisite },
+    );
+  });
+}
+
+test('risk startup: enforced is never active, even with no gates or all prerequisites satisfied', () => {
+  assert.throws(() => loadStartupRisk(enforced(lowRule)), { message: inactive });
+  assert.throws(
+    () =>
+      loadStartupRisk(enforced({ ...fullRule, severity: 'high' }, { trusted_check_publishers: ['ci-test-bot'] }), {
+        ...reviewer,
+        ...fakeToken,
+        LABEL_ROUTES: JSON.stringify(dedicatedSensitive()),
+      }),
+    { message: inactive },
+  );
 });
