@@ -789,6 +789,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // When a worker run on an issue ends without finishing (paused at its iteration limit, stuck, timed out) the issue is probably too big:
     // this label (the planner route, e.g. ai:plan) is added so that the planner splits it into slices. Empty: off, a human is called.
     splitLabel: env.SPLIT_LABEL?.trim() || null,
+    splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
     // TICKET_PREFLIGHT (1 by default, 0 = off): a worker's ticket with a broken Steps, Files or Acceptance section starts no run (src/agent/preflight.ts).
     ticketPreflight: ticketPreflightOf(env.TICKET_PREFLIGHT),
     // TICKET_PREFLIGHT_BLOCK: the rules whose findings reject a ticket (default 2,3); the other findings are advisory and go into the prompt.
