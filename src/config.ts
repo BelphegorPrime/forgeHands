@@ -680,6 +680,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const runHistory = env.RUN_HISTORY;
   if (runHistory !== undefined && runHistory !== '0' && runHistory !== '1')
     throw new Error('RUN_HISTORY must be 1 or 0');
+  const runHistoryParentContext = env.RUN_HISTORY_PARENT_CONTEXT;
+  if (runHistoryParentContext !== undefined && runHistoryParentContext !== '0' && runHistoryParentContext !== '1')
+    throw new Error('RUN_HISTORY_PARENT_CONTEXT must be 1 or 0');
   const historyDays = env.RUN_HISTORY_DAYS ?? '90';
   const runHistoryDays = Number(historyDays);
   if (!historyDays || /[^0-9]/.test(historyDays) || runHistoryDays < 0 || runHistoryDays > 3650)
@@ -829,6 +832,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     deleteAfterDays,
     deleteFailedAfterDays: deleteFailedDays || deleteAfterDays,
     runHistory: runHistory === '1',
+    runHistoryParentContext: runHistoryParentContext === '1',
     runHistoryDays,
     // The ledger sync (src/agent/ledger-sync.ts) asks the forge about the open tickets of the ledger this often; 0 switches it off.
     ledgerSyncHours: wholeOf(env.LEDGER_SYNC_HOURS, 6, 'LEDGER_SYNC_HOURS', 720),
