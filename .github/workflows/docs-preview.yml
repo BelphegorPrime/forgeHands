@@ -1,0 +1,40 @@
+name: Documentation preview
+
+on:
+  push:
+    paths: &documentation
+      - "docs-site/**"
+      - "knowledge/**"
+      - "docs/GETTING_STARTED.md"
+      - "docs/UPGRADING.md"
+      - "openapi.yaml"
+      - "tools/okf-inventory.mjs"
+      - ".github/workflows/docs-preview.yml"
+  pull_request:
+    paths: *documentation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - run: node tools/okf-inventory.mjs --check
+      - run: python3 -m pip install -r docs-site/requirements.txt
+      - run: python3 docs-site/test_build.py
+      - run: python3 docs-site/build.py --output site-preview
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-preview
+          path: site-preview/
+          retention-days: 7
+          if-no-files-found: error

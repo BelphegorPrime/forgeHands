@@ -1,0 +1,27 @@
+site_name: ForgeHands documentation
+site_description: Install, operate and upgrade ForgeHands.
+repo_url: https://github.com/BelphegorPrime/forgeHands
+site_url: https://belphegorprime.github.io/forgeHands/
+docs_dir: input
+use_directory_urls: true
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Upgrading: upgrading.md
+  - API reference: api.md
+  - Operations:
+      - Labels and routing: labels.md
+      - CI and image verification: ci.md
+      - Release workflow: releases.md
+markdown_extensions:
+  - fenced_code
+  - tables
+  - toc:
+      permalink: true
+validation:
+  omitted_files: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: relative_to_docs
+    unrecognized_links: warn
