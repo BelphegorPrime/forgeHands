@@ -460,3 +460,19 @@ test('pre-existing ledgers without risk records still omit the optional field', 
   await store.persist(valid.assessedAt);
   assert.equal(Object.hasOwn(JSON.parse(await readFile(file, 'utf8')), 'risk_records'), false);
 });
+
+test('malformed risk collections are ignored without discarding the ledger', async (t) => {
+  const file = await riskFile(t);
+  for (const risk_records of [[valid], 'not a collection', null, { unknown: { body: 'not evidence' } }]) {
+    const labels = { 'owner/repo#1': { labels: ['ai:ready'], seen: valid.assessedAt } };
+    await writeFile(file, JSON.stringify({ version: 4, jobs: [], labels, risk_records }));
+    const store = new JobStore(file);
+    await store.load();
+    assert.equal(store.riskRecords.size, 0);
+    await store.persist(valid.assessedAt);
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(saved.version, 4);
+    assert.deepEqual(saved.labels, labels);
+    assert.equal(Object.hasOwn(saved, 'risk_records'), false);
+  }
+});

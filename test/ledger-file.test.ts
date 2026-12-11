@@ -361,9 +361,11 @@ test('every invalid entry dropped on load is logged with its collection and key'
 
 test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
-    const { saved } = await roundTrip(content);
+    const { store, saved } = await roundTrip(content);
     assert.equal(saved.version, 4);
     assert.deepEqual(saved.attempts, []);
+    assert.equal(store.riskRecords.size, 0);
+    assert.equal(Object.hasOwn(saved, 'risk_records'), false);
     assert.deepEqual(
       saved.jobs.map((entry) => entry.id),
       ['a', 'active-old'],
@@ -375,9 +377,13 @@ test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   }
 });
 
-test('a version 3 ledger loads and is written as version 4', async () => {
-  const { saved } = await roundTrip({ ...fullLedger(), version: 3 });
+test('a version 3 ledger keeps its attempts without inventing risk records on upgrade to version 4', async () => {
+  const existingAttempt = attempt();
+  const { store, saved } = await roundTrip({ ...fullLedger(), version: 3, attempts: [existingAttempt] });
   assert.equal(saved.version, 4);
+  assert.deepEqual(saved.attempts, [existingAttempt]);
+  assert.equal(store.riskRecords.size, 0);
+  assert.equal(Object.hasOwn(saved, 'risk_records'), false);
   assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
 });
 
