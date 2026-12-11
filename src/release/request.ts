@@ -1,3 +1,5 @@
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+
 export type BumpKind = 'patch' | 'minor' | 'major' | 'rc' | 'final';
 
 export type ReleaseRequest = { kind: 'bump'; bump: BumpKind } | { kind: 'version'; version: string };
@@ -145,26 +147,29 @@ function scanBody(body: string): { requests: BodyRequest[] } | { error: string }
   return { requests };
 }
 
+type RequestText = { title: string; body: string };
+
+export const decodeReleaseRequestText: Decoder<RequestText> = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return decodeIssue('invalid_type');
+  const text = value as Record<string, unknown>;
+  if (typeof text.title !== 'string') return decodeIssue('invalid_type', ['title']);
+  if (typeof text.body !== 'string') return decodeIssue('invalid_type', ['body']);
+  return { ok: true, value: { title: text.title, body: text.body } };
+};
+
 export function parseReleaseRequest(title: string, body: string): RequestResult {
-  if (typeof title !== 'string') {
-    return {
-      ok: false,
-      error: 'title must be a string; provide the ticket title as text',
-    };
-  }
-  if (typeof body !== 'string') {
-    return {
-      ok: false,
-      error: 'body must be a string; provide the ticket body as text',
-    };
+  const input = decodeReleaseRequestText({ title, body });
+  if (!input.ok) {
+    const field = input.issues[0]?.path[0] === 'body' ? 'body' : 'title';
+    return { ok: false, error: `${field} must be a string; provide the ticket ${field} as text` };
   }
 
-  const titleRequest = parseClearRequestLine(title);
+  const titleRequest = parseClearRequestLine(input.value.title);
   if (titleRequest !== undefined) {
     return { ok: true, request: titleRequest, source: 'title' };
   }
 
-  const scanned = scanBody(body);
+  const scanned = scanBody(input.value.body);
   if ('error' in scanned) {
     return { ok: false, error: scanned.error };
   }

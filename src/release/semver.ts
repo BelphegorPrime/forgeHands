@@ -1,3 +1,5 @@
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+
 export type SemVer = { major: number; minor: number; patch: number; prerelease: string[] };
 
 const IDENTIFIER_CHARS = /^[0-9A-Za-z-]+$/;
@@ -11,11 +13,11 @@ function parseCoreComponent(part: string): number | null {
   return value;
 }
 
-export function parseSemVer(text: string): SemVer | null {
-  if (typeof text !== 'string') return null;
-  if (text === '' || text.trim() !== text) return null;
-  if (text.startsWith('v')) return null;
-  if (text.includes('+')) return null;
+export const decodeSemVer: Decoder<SemVer> = (text) => {
+  if (typeof text !== 'string') return decodeIssue('invalid_type');
+  if (text === '' || text.trim() !== text) return decodeIssue('invalid_format');
+  if (text.startsWith('v')) return decodeIssue('invalid_format');
+  if (text.includes('+')) return decodeIssue('invalid_format');
 
   let core = text;
   let prereleasePart: string | undefined;
@@ -26,24 +28,30 @@ export function parseSemVer(text: string): SemVer | null {
   }
 
   const coreParts = core.split('.');
-  if (coreParts.length !== 3) return null;
+  if (coreParts.length !== 3) return decodeIssue('invalid_format');
   const major = parseCoreComponent(coreParts[0]);
   const minor = parseCoreComponent(coreParts[1]);
   const patch = parseCoreComponent(coreParts[2]);
-  if (major === null || minor === null || patch === null) return null;
+  if (major === null) return decodeIssue('invalid_format', ['major']);
+  if (minor === null) return decodeIssue('invalid_format', ['minor']);
+  if (patch === null) return decodeIssue('invalid_format', ['patch']);
 
   const prerelease: string[] = [];
   if (prereleasePart !== undefined) {
     const ids = prereleasePart.split('.');
-    for (const id of ids) {
-      if (id === '') return null;
-      if (!IDENTIFIER_CHARS.test(id)) return null;
-      if (ALL_DIGITS.test(id) && id.length > 1 && id.startsWith('0')) return null;
+    for (const [index, id] of ids.entries()) {
+      if (!IDENTIFIER_CHARS.test(id) || (ALL_DIGITS.test(id) && id.length > 1 && id.startsWith('0')))
+        return decodeIssue('invalid_format', ['prerelease', index]);
       prerelease.push(id);
     }
   }
 
-  return { major, minor, patch, prerelease };
+  return { ok: true, value: { major, minor, patch, prerelease } };
+};
+
+export function parseSemVer(text: string): SemVer | null {
+  const result = decodeSemVer(text);
+  return result.ok ? result.value : null;
 }
 
 export function formatSemVer(version: SemVer): string {
@@ -87,12 +95,19 @@ export function compareSemVer(a: SemVer, b: SemVer): number {
   return a.prerelease.length - b.prerelease.length;
 }
 
-export function splitTagPattern(pattern: string): { prefix: string; suffix: string } | null {
+type TagPattern = { prefix: string; suffix: string };
+
+export const decodeTagPattern: Decoder<TagPattern> = (pattern) => {
+  if (typeof pattern !== 'string') return decodeIssue('invalid_type');
   const token = '{version}';
   const first = pattern.indexOf(token);
-  if (first === -1) return null;
-  if (pattern.indexOf(token, first + token.length) !== -1) return null;
-  return { prefix: pattern.slice(0, first), suffix: pattern.slice(first + token.length) };
+  if (first === -1 || pattern.indexOf(token, first + token.length) !== -1) return decodeIssue('invalid_format');
+  return { ok: true, value: { prefix: pattern.slice(0, first), suffix: pattern.slice(first + token.length) } };
+};
+
+export function splitTagPattern(pattern: string): TagPattern | null {
+  const result = decodeTagPattern(pattern);
+  return result.ok ? result.value : null;
 }
 
 export function matchTag(tag: string, pattern: string): SemVer | null {
