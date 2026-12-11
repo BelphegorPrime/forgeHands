@@ -37,8 +37,20 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
+      - name: Test and measure backend coverage
+        run: |
+          ./node_modules/.bin/c8 --all --include 'src/**/*.ts' --extension .ts \
+            --temp-directory "$RUNNER_TEMP/forgehands-suite-v8" \
+            --reporter text-summary --reporter json-summary --reporter lcov \
+            --reports-dir "$RUNNER_TEMP/forgehands-suite-coverage" npm test
+
+      - name: Upload full test-suite coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: forgehands-suite-coverage-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/forgehands-suite-coverage
+          if-no-files-found: error
+          retention-days: 7
 
   build:
     name: Build image once
@@ -122,6 +134,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Node.js for the coverage reporter
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install locked reporting dependencies
+        run: npm ci
+
       - name: Download the built image
         uses: actions/download-artifact@v8
         with:
@@ -138,6 +159,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           EXPECTED_REVISION: ${{ github.sha }}
+          E2E_COVERAGE_RAW_DIR: ${{ runner.temp }}/forgehands-e2e-v8
         run: |
           (cd candidate && sha256sum --check forgehands.oci.tar.sha256)
           image=forgehands-ci:candidate
@@ -146,6 +168,17 @@ jobs:
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$EXPECTED_REVISION"
           bash test/ci-e2e/run.sh --image "$image"
+
+      - name: Generate the image E2E coverage report
+        run: node test/ci-e2e/coverage.mjs "$RUNNER_TEMP/forgehands-e2e-v8" "$RUNNER_TEMP/forgehands-e2e-coverage"
+
+      - name: Upload the E2E coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: forgehands-e2e-coverage-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/forgehands-e2e-coverage
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     name: Publish tested image

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore, completedE2eRecord } from '../src/store/jobs.ts';
 import { sanitizeAttempt } from '../src/store/attempts.ts';
 
 const DAY = 86400000;
@@ -942,4 +942,100 @@ test('retention pins only pending or planning origins and releases them on confi
     [repo + '#3']: requests[repo + '#3'],
     [repo + '#4']: requests[repo + '#4'],
   });
+});
+
+const runningE2e = {
+  version: '1.2.3',
+  repository: 'owner/e2e',
+  trigger: 'start',
+  started: NOW,
+  firstTicket: 7,
+  defaultBranch: 'main',
+  startTree: '0123456789abcdef0123456789abcdef01234567',
+  scenario: null,
+};
+const interruptedE2e = { ...runningE2e, interrupted: NOW + 1000 };
+
+function completedE2eFixture(record) {
+  return {
+    ...record,
+    results: [
+      {
+        scenario: 'smoke',
+        ok: true,
+        started: record.started,
+        finished: record.finished,
+        failed_step: null,
+        reason: null,
+        cleanup: 'ok',
+        cleanup_reason: null,
+        cleanup_note: null,
+        notes: null,
+      },
+    ],
+  };
+}
+
+test('a legacy completed E2E record in a v4 ledger survives without checkpoints', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = legacy;
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, legacy);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('a running E2E checkpoint by itself round-trips without a completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  ledger.meta.e2e = { running: runningE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, { running: runningE2e });
+  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
+  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
+});
+
+test('an interrupted E2E checkpoint is retained beside a completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = { ...legacy, interrupted: interruptedE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('running and interrupted E2E checkpoints survive beside the same completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = { ...legacy, running: runningE2e, interrupted: interruptedE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('malformed running E2E checkpoints fail to load without rewriting the v4 ledger', async () => {
+  const cases = [
+    { ...runningE2e, firstTicket: 0 },
+    { ...runningE2e, trigger: 'cron' },
+    { ...runningE2e, startTree: 5 },
+    'text',
+  ];
+  for (const [index, running] of cases.entries()) {
+    const file = join(dir, 'malformed-running-' + index + '.json');
+    const ledger = { ...fullLedger(), version: 4 };
+    ledger.meta.e2e = { running };
+    await writeFile(file, JSON.stringify(ledger));
+    const bytes = await readFile(file);
+    await assert.rejects(new JobStore(file).load(), /meta\.e2e\.running is malformed/, 'variant ' + index);
+    assert.deepEqual(await readFile(file), bytes, 'ledger was rewritten for variant ' + index);
+  }
+});
+
+test('a malformed interrupted E2E checkpoint fails to load without rewriting the v4 ledger', async () => {
+  const file = join(dir, 'malformed-interrupted.json');
+  const ledger = { ...fullLedger(), version: 4 };
+  ledger.meta.e2e = { interrupted: { ...interruptedE2e, interrupted: -1 } };
+  await writeFile(file, JSON.stringify(ledger));
+  const bytes = await readFile(file);
+  await assert.rejects(new JobStore(file).load(), /meta\.e2e\.interrupted is malformed/);
+  assert.deepEqual(await readFile(file), bytes);
 });

@@ -20,6 +20,20 @@ By default it builds the checkout. To test an already loaded local image without
 
 The check starts a worker from a ticket, restarts ForgeHands with that worker still running and verifies that the same attempt completes with one draft PR. The normal-delivery scenario verifies a review verdict, merge, content and issue closure. A second ticket runs revert-on-red independently: it verifies red CI, the revert PR, the cause comment exactly once, the restored tree, green CI, and one restart of the reopened issue. Each GitHub E2E job runs on its native architecture. The live-agent suite below remains separate.
 
+### Image and test-suite coverage
+
+The GitHub **Test** job uploads `forgehands-suite-coverage-*`, which measures the backend coverage of the full Node test suite. This is separate from the image E2E artifacts: the reports have the same `src/` scope but exercise different paths, so the percentages should not be added together.
+
+After a passing E2E run, each matrix job reports ForgeHands backend coverage in the GitHub job summary. Download its architecture-specific artifact for LCOV, an HTML report, and JSON totals. The report combines both service processes across the restart and counts unexecuted `src/` files too. It does not measure the dashboard, mock, Forgejo, or provider code. No coverage percentage is required, but a missing or empty report fails the check.
+
+To generate a local report, use a fresh raw output directory:
+
+```sh
+npm ci
+E2E_COVERAGE_RAW_DIR=/tmp/forgehands-e2e-v8 bash test/ci-e2e/run.sh
+node test/ci-e2e/coverage.mjs /tmp/forgehands-e2e-v8 /tmp/forgehands-e2e-coverage
+```
+
 ## Set up the test repository
 
 1. **A repository of its own**, for example `team/forgehands-e2e`, with a default branch `main`, and its name in `ALLOWED_REPOS` (the webhooks of the forge must reach ForgeHands for it, like any other repository).

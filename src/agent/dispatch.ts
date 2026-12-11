@@ -2239,8 +2239,10 @@ export class Dispatcher {
     );
     return result;
   }
-  changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
-    return this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
+  async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
+    await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
+    // Acknowledge the durable write without waiting for upstream work in the next pass.
+    if (action === 'resume') this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
   }
 
   async pass(): Promise<void> {
@@ -2454,6 +2456,9 @@ export class Dispatcher {
   }
   pickNext(...args: Parameters<Scheduler['pickNext']>): ReturnType<Scheduler['pickNext']> {
     return this.scheduler.pickNext(...args);
+  }
+  orderQueued(...args: Parameters<Scheduler['orderQueued']>): ReturnType<Scheduler['orderQueued']> {
+    return this.scheduler.orderQueued(...args);
   }
   holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> {
     return this.scheduler.holdOf(...args);

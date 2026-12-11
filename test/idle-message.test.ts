@@ -25,7 +25,7 @@ test('idle alert setting defaults to two and zero disables', () => {
   }
 });
 
-const reasons = { dependencies: 0, files: 1, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, could_start: 0, cycle: 0, stuck: 0 };
+const reasons = { dependencies: 0, files: 1, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, control: 0, could_start: 0, cycle: 0, stuck: 0 };
 const blocker = (issue, extra = {}) => ({ repository: 'owner/repo', issue, issue_url: null, pr_url: null, reason: 'waiting', ...extra });
 test('idle message lists counts and up to ten blockers', () => {
   const message = idleMessage('en', { reasons, blockers: Array.from({ length: 12 }, (_, i) => blocker(i + 1)) });
@@ -47,6 +47,14 @@ test('idle message lists counts and up to ten blockers', () => {
   assert.match(idleMessage('en', { reasons, blockers: [blocker(1, { reason: 'a\u0000b\nc\u0007' })] }).text, /owner\/repo#1: a b c/);
   assert.match(idleMessage('en', { reasons, blockers: [] }).text, /dependencies: 0/);
   assert.match(idleMessage('de', { reasons, blockers: [] }).subject, /Leerlauf/);
+});
+test('idle message shows the control hold count in text and HTML even without blockers', () => {
+  for (const control of [0, 3]) {
+    const message = idleMessage('en', { reasons: { ...reasons, control }, blockers: [] });
+    const expected = new RegExp(`control: ${control}\\b`);
+    assert.match(message.text, expected);
+    assert.match(message.html, expected);
+  }
 });
 test('idle is accepted as immediate notification kind', () => {
   assert.doesNotThrow(() => loadConfig(env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idle' })));

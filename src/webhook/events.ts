@@ -16,6 +16,7 @@ export interface NormalizeOptions {
   bots?: BotRules & { fixRounds: number };
   /** COMMENT_RESTARTS and HUMAN_LOGIN: a comment of this login on an issue is an event (see normalizeComment). Absent: comments are ignored. */
   comments?: { human: string };
+  reviewEpicComments?: boolean;
   /** Comment mode with HUMAN_LOGIN: the native reviews of this login are events (approved, rejected and comment); nobody else's are. */
   humanReviews?: { human: string };
   /** The labels of the pull request before this event (the label memory of the dispatcher), or null when none is known. */
@@ -42,6 +43,7 @@ export function normalizeEvent(
     reviews = false,
     bots,
     comments,
+    reviewEpicComments = false,
     humanReviews,
     previousLabels,
   }: NormalizeOptions = {},
@@ -51,7 +53,10 @@ export function normalizeEvent(
       (pushes ? normalizePush(payload, allowedRepos) : null) ??
       (branchPushes ? normalizeBranchPush(payload, allowedRepos, bots) : null)
     );
-  if (event === 'issue_comment') return comments ? normalizeComment(payload, allowedRepos, comments.human) : null;
+  if (event === 'issue_comment')
+    return comments || reviewEpicComments
+      ? normalizeComment(payload, allowedRepos, comments?.human, reviewEpicComments)
+      : null;
   if (event === 'pull_request' && payload?.action === 'edited') return normalizeBodyEdit(payload, allowedRepos);
   if (event === 'pull_request' && branchPushes && HEAD_ACTIONS.has(String(payload?.action)))
     return normalizeBranchPull(payload, allowedRepos, bots);
@@ -394,7 +399,12 @@ function normalizeMainFailure(
 // A comment written on an issue (Forgejo's `issue_comment`, action `created`). Only the comments of HUMAN_LOGIN count: one of them may start the
 // last run of its issue again (Dispatcher.onComment). Comments on pull requests, edited or deleted comments and those of anybody else are ignored.
 // The payload is read for the author (`comment.user.login`, else the sender), the comment id and the issue; the dispatcher reads the issue from the forge.
-function normalizeComment(payload: Json, allowedRepos: Set<string>, human: string): ForgeEvent | null {
+function normalizeComment(
+  payload: Json,
+  allowedRepos: Set<string>,
+  human?: string,
+  reviewEpicComments = false,
+): ForgeEvent | null {
   if (payload?.action !== 'created') return null;
   const fullName = payload.repository?.full_name;
   if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
@@ -403,8 +413,11 @@ function normalizeComment(payload: Json, allowedRepos: Set<string>, human: strin
   // A pull request is an issue too: Forgejo marks it with a `pull_request` object (Gitea adds `is_pull`). Those comments are not handled here.
   if (issue.pull_request || payload.is_pull === true) return null;
   const comment = payload.comment;
-  const author = String(comment?.user?.login || payload.sender?.login || '');
-  if (!author || author.toLowerCase() !== human.toLowerCase()) return null;
+  const epicReview =
+    reviewEpicComments && typeof comment?.body === 'string' && comment.body.trim() === '/forgehands review-epic';
+  const commentAuthor = typeof comment?.user?.login === 'string' && comment.user.login.length > 0 ? comment.user.login : null;
+  const author = epicReview ? commentAuthor : String(comment?.user?.login || payload.sender?.login || '');
+  if (!epicReview && (!human || !author || author.toLowerCase() !== human.toLowerCase())) return null;
   if (!/^\d{1,18}$/.test(String(comment?.id ?? ''))) return null;
   const present = Array.isArray(issue.labels)
     ? issue.labels
@@ -429,7 +442,9 @@ function normalizeComment(payload: Json, allowedRepos: Set<string>, human: strin
       comments: Number.isSafeInteger(issue.comments) && issue.comments > 0 ? issue.comments : 0,
       labels: present,
     },
-    comment: { id: String(comment.id), login: author },
+    comment: epicReview
+      ? { id: String(comment.id), login: author, review_epic: true }
+      : { id: String(comment.id), login: author },
     sender: { login: author },
   };
 }
