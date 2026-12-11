@@ -400,6 +400,8 @@ Supply three JSON objects: `policy` (operator-selected `repository`, `defaultBra
 
 To cross-check admitted jobs against an operator-supplied local copy of the ForgeHands job ledger, run `node tools/rc-dry-run.ts --job-ledger jobs.json < snapshot.json`. This mode reads the file without loading or migrating the store. A waiting, queued or running release admission for that repository blocks the run. A missing, corrupt or unsupported ledger also blocks. The current ledger records admissions, not durable RC plan keys, so even a valid ledger with no active release reports `incomplete_history`: the CLI does not fall back to the caller's history lists in this mode. This is diagnostic only and never reserves a release slot.
 
+Add `--plan-journal ./rc-plans` alongside `--job-ledger jobs.json` to check a local journal in the same read-only run. An active release in the job ledger still blocks first. Otherwise, a matching journal entry returns `already_planned`; a different commit or digest for the same repo/tag returns `tag_conflict`. An absent entry still returns `incomplete_history`: a local journal is not proof that no plan exists elsewhere. Neither option writes files or reserves a release slot.
+
 A complete entry, with the optional parts:
 
 ```json
