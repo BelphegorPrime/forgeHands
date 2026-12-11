@@ -191,3 +191,99 @@ test('silent model: unparsable timestamp does not throw', () => {
     25,
   );
 });
+
+async function runningWorker(events, resumed = false) {
+  const t = await buildQuota(events);
+  ctx.clock = silenceNow;
+  const job = t.jobs.add({
+    ...worker(),
+    started: ctx.clock - 30 * 60_000,
+    ...(resumed ? { resumed_at: ctx.clock - 5 * 60_000 } : {}),
+  });
+  ctx.states[job.conversation_id] = 'running';
+  return { ...t, job, pausePath: '/api/conversations/' + job.conversation_id + '/pause' };
+}
+
+test('a silent model is paused and sent through the provider retry path', async () => {
+  const { dispatcher, job, forgejo, pausePath } = await runningWorker([
+    { kind: 'ObservationEvent', timestamp: minutesAgo(25) },
+  ]);
+  const api = dispatcher.api.bind(dispatcher);
+  dispatcher.api = async (...args) => {
+    const response = await api(...args);
+    if (args[0] === 'POST' && args[1] === pausePath) ctx.states[job.conversation_id] = 'paused';
+    return response;
+  };
+  const rounds = dispatcher.rounds(job.event);
+  const failures = 'forgehands_infra_failures_total{kind="provider"}';
+  const before = metric(failures);
+  await dispatcher.tick();
+  assert.equal(ctx.calls.filter(({ method, path }) => method === 'POST' && path === pausePath).length, 1);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(job.infra_failures.provider, 1);
+  assert.equal(dispatcher.rounds(job.event), rounds);
+  assert.equal(metric(failures) - before, 1);
+  assert.deepEqual(forgejo.wrote(), []);
+});
+
+test('recently resumed model is not read for silence or paused', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([], true);
+  const read = dispatcher.api.bind(dispatcher);
+  let eventReads = 0;
+  dispatcher.api = async (...args) => {
+    if (args[1].includes('/events/search')) eventReads++;
+    return read(...args);
+  };
+  await dispatcher.tick();
+  assert.equal(eventReads, 0);
+  assert.equal(
+    ctx.calls.some(({ path }) => path === pausePath),
+    false,
+  );
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});
+
+test('failed or malformed event reads never count as silence', async () => {
+  for (const events of [null, { kind: 'ObservationEvent' }, [{ kind: 'ObservationEvent', timestamp: 'invalid' }]]) {
+    const { dispatcher, job, pausePath } = await runningWorker(events);
+    await dispatcher.tick();
+    assert.equal(
+      ctx.calls.some(({ path }) => path === pausePath),
+      false,
+    );
+    assert.equal(job.status, 'running');
+    assert.equal(job.infra_failures, undefined);
+  }
+});
+
+test('a failed pause does not release a live worker or spend a provider retry', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([]);
+  const api = dispatcher.api.bind(dispatcher);
+  let attempts = 0;
+  dispatcher.api = async (...args) => {
+    if (args[0] === 'POST' && args[1] === pausePath) {
+      attempts++;
+      return Response.json({}, { status: 503 });
+    }
+    return api(...args);
+  };
+  const id = job.conversation_id;
+  await dispatcher.tick();
+  assert.equal(attempts, 1);
+  assert.equal(job.conversation_id, id);
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});
+
+test('an accepted pause that still shows a running conversation does not queue a duplicate', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([]);
+  const id = job.conversation_id;
+  await dispatcher.tick();
+  assert.ok(ctx.calls.some(({ method, path }) => method === 'POST' && path === pausePath));
+  assert.equal(job.conversation_id, id);
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});

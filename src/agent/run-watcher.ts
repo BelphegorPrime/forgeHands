@@ -26,7 +26,9 @@ import {
   detectCloneFailure,
   INFRA_RETRY_LIMIT,
   type InfraKind,
+  PROVIDER_SILENCE_MS,
   retryInfra,
+  silentModelMinutes,
 } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
@@ -199,6 +201,49 @@ export class RunWatcher {
       infrastructureKind,
       ...(usage ?? {}),
     });
+  }
+
+  private async silentModel(job: Job, now: number): Promise<number | null> {
+    const start = job.resumed_at ?? job.started ?? now;
+    if (!job.conversation_id || start + PROVIDER_SILENCE_MS > now) return null;
+    const path = '/api/conversations/' + encodeURIComponent(job.conversation_id);
+    const repository = job.event.repository.full_name;
+    try {
+      const response = await this.host.api(
+        'GET',
+        path + '/events/search?limit=10&sort_order=TIMESTAMP_DESC',
+        undefined,
+        repository,
+      );
+      if (!response.ok) return null;
+      const items = ((await response.json()) as Json)?.items;
+      if (!Array.isArray(items)) return null;
+      // Only a genuinely empty list can establish silence without a valid event timestamp.
+      if (
+        items.length &&
+        (!items[0] ||
+          typeof items[0].kind !== 'string' ||
+          typeof items[0].timestamp !== 'string' ||
+          !Number.isFinite(Date.parse(items[0].timestamp)))
+      )
+        return null;
+      const silent = silentModelMinutes(items, start, now);
+      if (silent === null) return null;
+      const pause = await this.host.api('POST', path + '/pause', undefined, repository);
+      // A replacement may start right away on a fallback tier; do not queue it if the old run may still be active.
+      if (!pause.ok) {
+        this.host.logger.error(job.key + ': could not pause silent conversation: HTTP ' + pause.status);
+        return null;
+      }
+      const current = await this.host.api('GET', path, undefined, repository);
+      if (!current.ok) return null;
+      const state = (await current.json()) as Json;
+      if ((state?.execution_status ?? state?.status) !== 'paused') return null;
+      return silent;
+    } catch (error) {
+      this.host.logger.error(job.key + ': could not check or pause silent conversation:', error.message);
+      return null;
+    }
   }
 
   async poll(job: Job, now: number): Promise<boolean> {
@@ -383,6 +428,15 @@ export class RunWatcher {
         );
       }
       return true;
+    }
+    if (state === 'running') {
+      const silent = await this.silentModel(job, now);
+      if (silent !== null) {
+        this.countTokens(job, usage);
+        await this.settleTrial(job, 'error');
+        await this.requeueInfra(job, 'provider', kind, attemptUsage, now, silent);
+        return true;
+      }
     }
     // A running worker that has used much of its iteration limit without a branch is nudged (NUDGE_AT_PERCENT).
     if (state === 'running' && (await this.host.nudger.nudgeIfNoBranch(job, now))) return true;
