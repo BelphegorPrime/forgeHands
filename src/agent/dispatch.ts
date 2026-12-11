@@ -61,6 +61,7 @@ import { parseReviewEvidence } from './review-evidence.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
 import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
+import { RunHistory } from './run-history.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -133,6 +134,7 @@ export class Dispatcher {
   deliveryCheck: DeliveryCheck = new DeliveryCheck(this);
   ticketCleanup: TicketCleanup = new TicketCleanup(this);
   idleReporter: IdleReporter = new IdleReporter(this);
+  readonly runHistory: RunHistory;
   runWatcher: RunWatcher = new RunWatcher(this);
   scheduler: Scheduler = new Scheduler(this);
   constructor(
@@ -148,6 +150,12 @@ export class Dispatcher {
     this.send = send;
     this.logger = logger;
     this.now = now;
+    this.runHistory = new RunHistory({
+      jobsFile: jobs.file,
+      api: (method, path, body, repository) => this.api(method, path, body, repository),
+      logger,
+      secrets: () => this.secretValues(),
+    });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
     this.lastStart = now();
     this.dry = new DryLog(logger);
@@ -2259,6 +2267,7 @@ export class Dispatcher {
     }
     let changed = false;
     const now = this.now();
+    if (this.config.runHistory) void this.runHistory.prune(now, this.config.runHistoryDays);
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();
     for (const job of this.jobs.list('running')) {

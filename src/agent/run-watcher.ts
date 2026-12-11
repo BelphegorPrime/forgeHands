@@ -65,6 +65,7 @@ export type RunWatcherHost = Pick<
   | 'nudger'
   | 'recordProviderHold'
   | 'route'
+  | 'runHistory'
   | 'reportCloneFailure'
   | 'securityReview'
   | 'sendMessage'
@@ -128,8 +129,42 @@ export class RunWatcher {
     }
   }
 
+  private captureHistory(job: Job, state: string, now: number): void {
+    if (!this.host.config.runHistory) return;
+    const event = job.event;
+    const kind = this.host.config.routes.get(job.label)?.kind ?? 'issue';
+    const repository = event.repository.full_name;
+    let issue = event.issue.number;
+    let pr = event.pull_request?.number;
+    // The main-red event carries the original PR number in its synthetic issue. Only the exact recorded merge can identify a ticket.
+    if (kind === 'main_red') {
+      pr = issue;
+      const merge = this.host.jobs.merges.find(
+        (entry) =>
+          entry.repository.toLowerCase() === repository.toLowerCase() &&
+          entry.number === pr &&
+          entry.sha === event.ci?.commit_sha,
+      );
+      const ticket = Number(/^ai\/issue-(\d+)$/.exec(merge?.branch ?? '')?.[1]);
+      if (Number.isSafeInteger(ticket) && ticket > 0) issue = ticket;
+    }
+    void this.host.runHistory.capture({
+      repository,
+      issue,
+      pr,
+      label: job.label,
+      kind,
+      tier: this.host.tierOf(job),
+      started: job.started,
+      finished: now,
+      result: state,
+      conversationId: job.conversation_id,
+    });
+  }
+
   // A run ended for good (not queued again): count it by kind and end state and time it.
   runEnded(job: Job, state: string, now: number): void {
+    this.captureHistory(job, state, now);
     const kind = this.host.config.routes.get(job.label)?.kind || 'issue';
     metrics.inc('forgehands_runs_finished_total', {
       kind,
@@ -222,6 +257,7 @@ export class RunWatcher {
           );
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
           const next = this.host.earliestStart(job, now);
+          this.captureHistory(job, state, now);
           this.finishAttempt(job, 'rate_limited', now, attemptUsage);
           Object.assign(job, {
             status: 'queued',
@@ -256,6 +292,7 @@ export class RunWatcher {
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
+      this.captureHistory(job, state, now);
       this.finishAttempt(job, 'error', now, attemptUsage);
       Object.assign(job, {
         status: 'queued',
@@ -367,6 +404,7 @@ export class RunWatcher {
     now: number,
     silentMinutes?: number,
   ): Promise<void> {
+    this.captureHistory(job, 'error', now);
     if (silentMinutes !== undefined) {
       this.host.logger.error(
         job.key + ': model silent for ' + silentMinutes + ' minutes, treated as a provider failure',
