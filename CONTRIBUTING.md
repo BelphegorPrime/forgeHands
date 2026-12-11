@@ -12,6 +12,20 @@ Read [AGENTS.md](AGENTS.md) first: it holds the rules of the project (zero runti
 
 Do not submit logs containing webhook secrets, tokens, or private issue contents.
 
+## Checking new unused production code
+
+Before handing off a PR that changes production code, compare Knip reports from the PR head and its base. In each checkout, run `npm ci` and use the repo's pinned Knip via `npm run --silent check:unused`. Use separate worktrees to avoid disturbing local changes. Keep both report paths outside the checked-out trees:
+
+```sh
+# Run in the base checkout:
+npm run --silent check:unused -- --production --reporter json > /tmp/forgehands-knip-base.json
+# Run in the PR checkout:
+npm run --silent check:unused -- --production --reporter json > /tmp/forgehands-knip-head.json
+node tools/compare-knip.mjs /tmp/forgehands-knip-base.json /tmp/forgehands-knip-head.json
+```
+
+This reports only new findings, by category, file and symbol, not counts or line numbers. It's advisory: findings exit successfully, but bad input is an error. Fix accidental orphan code or name the follow-up that will connect a deliberately staged module in the PR. Do not treat this report as a merge gate or hide existing findings.
+
 ## Developing with a dry run
 
 Run ForgeHands against a real test repository without letting it write anything: set `DRY_RUN=1` (and `DRY_RUN_REPOS=owner/repo` to keep other repositories live). Events are judged as usual, `/status` shows what would start, wait or merge, and every write is logged as `DRY RUN, not sent: ...`; a job that would start ends as `dry` with its first message in the ledger as `dry_prompt`. Reads still use your real tokens, so use a token of a throwaway user. See "Dry run" in the README for the limits.
@@ -113,3 +127,15 @@ rule. TypeScript's typecheck still runs separately.
 Use `npm run format -- <file>` to format an explicitly selected file and
 `npm run format:check -- <file>` to check without writing. Do not mix a tree-wide
 format with a behavior change. Formatting is not a CI gate yet.
+
+## Unused-code report
+
+Run `npm run check:unused` after `npm ci` for the full Knip report, including
+tests and tooling. Use `npm run check:unused -- --production` to audit the
+shipped backend and dashboard without counting test-only imports as usage.
+
+The command reports candidates without changing files or failing on findings.
+Review each candidate before removing anything, especially dynamic entry
+points and published interfaces. Knip does not report unused class or
+interface methods; this report cannot determine whether a method such as
+`Forge.listIssues` has a production caller.

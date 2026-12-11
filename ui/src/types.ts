@@ -139,10 +139,10 @@ export interface FactoryStatus {
 /** The end-to-end suite (E2E_REPO), null while it is off. */
 export interface E2eStatus {
   repository: string;
-  on_start: boolean;
   scenarios: string[];
   version: string;
   running: { trigger: 'start' | 'manual'; since: string } | null;
+  interrupted: { version: string; trigger: 'start' | 'manual'; scenario: string | null; at: string } | null;
   last: {
     version: string;
     trigger: 'start' | 'manual';

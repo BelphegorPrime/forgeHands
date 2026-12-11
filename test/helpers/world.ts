@@ -541,3 +541,215 @@ export function poster(world, url, secret) {
     return { code: response.status, status: (await response.json().catch(() => ({}))).status };
   };
 }
+
+const b64 = (text) => Buffer.from(text).toString("base64");
+const unb64 = (text) => Buffer.from(text, "base64").toString("utf8");
+
+export class FakeForge {
+  progress: (forge: FakeForge, action: string) => void;
+  constructor() {
+    this.issues = new Map();
+    this.pulls = new Map();
+    this.branches = new Map();
+    this.commits = new Map();
+    this.statuses = new Map();
+    // issue -> the numbers it depends on (Forgejo: the issue is blocked by them until they close).
+    this.blockers = new Map();
+    this.calls = [];
+    this.number = 100;
+    this.commitCount = 0;
+    this.progress = () => {};
+    this.commit(new Map([['README.md', 'hello']]));
+    this.branches.set('main', this.lastCommit);
+  }
+  tick(name) {
+    this.calls.push(name);
+    this.progress(this, name);
+  }
+  commit(snapshot) {
+    this.commitCount += 1;
+    this.lastCommit = 'c' + this.commitCount;
+    this.commits.set(this.lastCommit, snapshot);
+    return this.lastCommit;
+  }
+  snapshotOf(ref) {
+    const sha = this.branches.get(ref) ?? ref;
+    const snapshot = this.commits.get(sha);
+    if (!snapshot) throw new Error('GET ' + ref + ' -> HTTP 404');
+    return snapshot;
+  }
+  // A commit on a new or existing branch made from `base` with some files changed.
+  commitOn(branch, from, files) {
+    const snapshot = new Map(this.snapshotOf(from));
+    for (const [path, text] of Object.entries(files)) snapshot.set(path, text);
+    this.branches.set(branch, this.commit(snapshot));
+    return this.lastCommit;
+  }
+  openPull(head, title, issue) {
+    const number = this.nextNumber();
+    // pull_request is set as Forgejo sets it: its issue endpoint answers for pull requests too.
+    const pr = {
+      number,
+      title,
+      body: 'Closes #' + issue,
+      state: 'open',
+      merged: false,
+      merged_at: null,
+      merge_commit_sha: null,
+      pull_request: {},
+      head: { ref: head, sha: this.branches.get(head) },
+      labels: [],
+      comments: [],
+      updated_at: new Date().toISOString(),
+    };
+    this.pulls.set(number, pr);
+    return pr;
+  }
+  mergePull(number) {
+    const pr = this.pulls.get(number);
+    const tip = this.branches.get(pr.head.ref);
+    this.branches.set('main', tip);
+    Object.assign(pr, { state: 'closed', merged: true, merged_at: new Date().toISOString(), merge_commit_sha: tip });
+  }
+  nextNumber() {
+    this.number += 1;
+    return this.number;
+  }
+  // Forgejo refuses to close an issue that has an open dependency (HTTP 412); the dependency is listed by `dependencies`.
+  addDependency(issue, on) {
+    this.blockers.set(issue, [...(this.blockers.get(issue) ?? []), on]);
+  }
+  dependencies(_, number) {
+    this.tick('dependencies');
+    return (this.blockers.get(number) ?? []).map((on) => this.entry(on));
+  }
+  entry(number) {
+    const entry = this.issues.get(number) ?? this.pulls.get(number);
+    if (!entry) throw new Error('GET #' + number + ' -> HTTP 404');
+    return entry;
+  }
+
+  getRepository() {
+    this.tick('getRepository');
+    return { default_branch: 'main' };
+  }
+  branchTip(_, branch) {
+    this.tick('branchTip');
+    return this.branches.get(branch) ?? null;
+  }
+  commitStatus(_, sha) {
+    this.tick('commitStatus');
+    return { state: this.statuses.get(sha) ?? 'success', total_count: 1 };
+  }
+  compare(_, base, head) {
+    this.tick('compare');
+    const from = this.snapshotOf(base);
+    const to = this.snapshotOf(head);
+    const paths = new Set([...from.keys(), ...to.keys()]);
+    return { files: [...paths].filter((path) => from.get(path) !== to.get(path)).map((filename) => ({ filename })) };
+  }
+  createIssue(_, title, body) {
+    this.tick('createIssue');
+    const number = this.nextNumber();
+    const issue = {
+      number,
+      title,
+      body,
+      state: 'open',
+      labels: [],
+      comments: [],
+      html_url: null,
+      created_at: new Date().toISOString(),
+      closed_at: null,
+    };
+    this.issues.set(number, issue);
+    return issue;
+  }
+  getIssue(_, number) {
+    this.tick('getIssue');
+    return this.entry(number);
+  }
+  closeIssue(_, number) {
+    this.tick('closeIssue');
+    const open = (this.blockers.get(number) ?? []).filter((on) => this.entry(on).state === 'open');
+    if (open.length) throw new Error('PATCH /issues/' + number + ' -> HTTP 412');
+    this.entry(number).state = 'closed';
+  }
+  reopenIssue(_, number) {
+    this.tick('reopenIssue');
+    this.entry(number).state = 'open';
+  }
+  listComments(_, number) {
+    this.tick('listComments');
+    return this.entry(number).comments.map((body) => ({ body, created_at: '' }));
+  }
+  addComment(_, number, body) {
+    this.tick('addComment');
+    this.entry(number).comments.push(body);
+  }
+  findOrCreateLabel(_, name) {
+    this.tick('findOrCreateLabel');
+    return { id: name, name };
+  }
+  addLabels(_, number, labels) {
+    this.tick('addLabels');
+    const entry = this.entry(number);
+    for (const label of labels)
+      if (!entry.labels.some((known) => known.name === label.name))
+        entry.labels.push({ id: label.id, name: label.name });
+  }
+  getPull(_, number) {
+    this.tick('getPull');
+    const pr = this.pulls.get(number);
+    if (!pr) throw new Error('GET #' + number + ' -> HTTP 404');
+    return pr;
+  }
+  listIssues(_, { state, limit, page }) {
+    return [...this.issues.values()].filter((issue) => state === 'all' || issue.state === state)
+      .slice((page - 1) * limit, page * limit);
+  }
+
+  listPulls(_, { state, limit, page = 1 }) {
+    this.tick('listPulls');
+    const all = [...this.pulls.values()]
+      .filter((pr) => state === 'all' || pr.state === state)
+      .sort((a, b) => b.number - a.number);
+    return all.slice((page - 1) * limit, page * limit);
+  }
+  closePull(_, number) {
+    this.tick('closePull');
+    this.pulls.get(number).state = 'closed';
+  }
+  listBranches() {
+    this.tick('listBranches');
+    return [...this.branches].map(([name, sha]) => ({ name, sha }));
+  }
+  deleteBranch(_, name) {
+    this.tick('deleteBranch');
+    if (name === 'main') throw new Error('DELETE main -> HTTP 403');
+    this.branches.delete(name);
+  }
+  readFile(_, path, ref) {
+    this.tick('readFile');
+    const text = this.snapshotOf(ref).get(path);
+    return text === undefined ? null : { sha: 'blob:' + text, content: b64(text) };
+  }
+  writeFile(_, path, { branch, content, sha }) {
+    this.tick('writeFile');
+    const snapshot = new Map(this.snapshotOf(branch));
+    const current = snapshot.get(path);
+    if (sha && (current === undefined || 'blob:' + current !== sha)) throw new Error('PUT ' + path + ' -> HTTP 409');
+    if (!sha && current !== undefined) throw new Error('POST ' + path + ' -> HTTP 422');
+    snapshot.set(path, unb64(content));
+    this.branches.set(branch, this.commit(snapshot));
+    return this.lastCommit;
+  }
+  deleteFile(_, path, { branch, sha }) {
+    this.tick('deleteFile');
+    const snapshot = new Map(this.snapshotOf(branch));
+    if (!snapshot.has(path) || 'blob:' + snapshot.get(path) !== sha) throw new Error('DELETE ' + path + ' -> HTTP 409');
+    snapshot.delete(path);
+    this.branches.set(branch, this.commit(snapshot));
+    return this.lastCommit;
+  }
+}

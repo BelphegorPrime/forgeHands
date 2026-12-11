@@ -6,7 +6,7 @@ import { RunWatcher } from '../src/agent/run-watcher.ts';
 
 const make = (job) => {
   const event = { repository: { full_name: 'owner/repo' }, issue: { number: 9 } };
-  const jobs = { epicGaps: new Map(), list: () => [job], persist: async () => {} };
+  const jobs = { epicGaps: new Map(), list: () => [job], updateAttempt: () => {}, persist: async () => {} };
   const calls = [];
   const issue = { state: 'open' };
   const gaps = new EpicGaps(

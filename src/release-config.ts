@@ -1,67 +1,103 @@
+import {
+  decodeConfigHttpUrl,
+  decodeNonEmptyConfigText,
+  decodePlainConfigObject,
+  decodeStringList,
+} from './config-decoders.ts';
 import type { ReleaseArtifact, ReleaseDeployment, ReleaseFieldContext } from './types.ts';
+import { type DecodeResult, type Decoder, decodeIssue } from './utils/decoder.ts';
 
 function fail(ctx: ReleaseFieldContext, text: string): never {
   throw new Error(ctx.source + '[' + ctx.repository + '].' + ctx.field + ': ' + text);
 }
 
+const decodeReleaseFile: Decoder<string> = (value) => {
+  if (typeof value !== 'string') return decodeIssue('invalid_type');
+  if (
+    value.trim() === '' ||
+    value.startsWith('/') ||
+    value.startsWith('\\') ||
+    /^[A-Za-z]:/.test(value) ||
+    value.split(/[\\/]/).some((segment) => segment === '..')
+  )
+    return decodeIssue('invalid_format');
+  return { ok: true, value };
+};
+
 export function parseReleaseFile(value: unknown, ctx: ReleaseFieldContext): string {
-  if (typeof value !== 'string') fail(ctx, 'must be a safe relative file path');
-  if (value.trim() === '') fail(ctx, 'must be a safe relative file path');
-  if (value.startsWith('/')) fail(ctx, 'must be a safe relative file path');
-  if (value.startsWith('\\')) fail(ctx, 'must be a safe relative file path');
-  if (/^[A-Za-z]:/.test(value)) fail(ctx, 'must be a safe relative file path');
-  if (value.split(/[\\/]/).some((segment) => segment === '..')) fail(ctx, 'must be a safe relative file path');
-  return value;
+  const decoded = decodeReleaseFile(value);
+  if (!decoded.ok) fail(ctx, 'must be a safe relative file path');
+  return decoded.value;
 }
 
-function isHttpUrl(value: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
+const decodeReleaseArtifact: Decoder<ReleaseArtifact | undefined> = (value) => {
+  if (value === undefined) return { ok: true, value };
+  // Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
+  const decoded = decodePlainConfigObject(value);
+  if (!decoded.ok) return decoded;
+  const input = decoded.value;
+  if (input.kind === 'container') {
+    const image = decodeNonEmptyConfigText(input.image);
+    if (!image.ok) return decodeIssue('invalid_type', ['image']);
+    if (input.tag_forms === undefined) return { ok: true, value: { kind: 'container', image: image.value } };
+    const forms = decodeStringList(input.tag_forms);
+    if (!forms.ok || forms.value.some((form) => form.trim() === '')) return decodeIssue('invalid_type', ['tag_forms']);
+    return { ok: true, value: { kind: 'container', image: image.value, tagForms: forms.value } };
   }
-  return (url.protocol === 'http:' || url.protocol === 'https:') && url.username === '' && url.password === '';
+  if (input.kind === 'npm') {
+    const packageName = decodeNonEmptyConfigText(input.package);
+    if (!packageName.ok) return decodeIssue('invalid_type', ['package']);
+    const registry = input.registry;
+    if (typeof registry !== 'string' || !decodeConfigHttpUrl(registry).ok)
+      return decodeIssue('invalid_format', ['registry']);
+    return { ok: true, value: { kind: 'npm', package: packageName.value, registry } };
+  }
+  return decodeIssue('unexpected_value', ['kind']);
+};
+
+function releaseConfigValue<T>(
+  decoded: DecodeResult<T>,
+  ctx: ReleaseFieldContext,
+  messageOf: (field: string | number | undefined) => string,
+): T {
+  if (decoded.ok) return decoded.value;
+  const field = decoded.issues[0]?.path[0];
+  return fail(field === undefined ? ctx : { ...ctx, field: ctx.field + '.' + field }, messageOf(field));
 }
 
 export function parseReleaseArtifact(value: unknown, ctx: ReleaseFieldContext): ReleaseArtifact | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(ctx, 'must be an object');
-  // Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) fail(ctx, 'must be an object');
-  const input = value as Record<string, unknown>;
+  return releaseConfigValue(decodeReleaseArtifact(value), ctx, (field) => {
+    switch (field) {
+      case 'image':
+      case 'package':
+        return 'must be a non-empty string';
+      case 'tag_forms':
+        return 'must be an array of non-empty strings';
+      case 'registry':
+        return 'must be an http(s) URL without credentials';
+      case 'kind':
+        return 'must be "container" or "npm"';
+      default:
+        return 'must be an object';
+    }
+  });
+}
 
-  if (input.kind === 'container') {
-    const image = input.image;
-    if (typeof image !== 'string' || image.trim() === '') {
-      fail({ ...ctx, field: ctx.field + '.image' }, 'must be a non-empty string');
-    }
-    if (input.tag_forms !== undefined) {
-      const tagCtx: ReleaseFieldContext = { ...ctx, field: ctx.field + '.tag_forms' };
-      if (!Array.isArray(input.tag_forms)) fail(tagCtx, 'must be an array of non-empty strings');
-      for (const form of input.tag_forms) {
-        if (typeof form !== 'string' || form.trim() === '') fail(tagCtx, 'must be an array of non-empty strings');
-      }
-      return { kind: 'container', image, tagForms: input.tag_forms as string[] };
-    }
-    return { kind: 'container', image };
-  }
-
-  if (input.kind === 'npm') {
-    const packageName = input.package;
-    if (typeof packageName !== 'string' || packageName.trim() === '') {
-      fail({ ...ctx, field: ctx.field + '.package' }, 'must be a non-empty string');
-    }
-    const registry = input.registry;
-    const registryCtx: ReleaseFieldContext = { ...ctx, field: ctx.field + '.registry' };
-    if (typeof registry !== 'string' || !isHttpUrl(registry)) {
-      fail(registryCtx, 'must be an http(s) URL without credentials');
-    }
-    return { kind: 'npm', package: packageName, registry };
-  }
-
-  fail({ ...ctx, field: ctx.field + '.kind' }, 'must be "container" or "npm"');
+function releaseDeploymentDecoder(isRepositoryKey: (key: string) => boolean): Decoder<ReleaseDeployment | undefined> {
+  return (value) => {
+    if (value === undefined) return { ok: true, value };
+    const decoded = decodePlainConfigObject(value);
+    if (!decoded.ok) return decoded;
+    const input = decoded.value;
+    const repository = input.repository;
+    if (typeof repository !== 'string' || !isRepositoryKey(repository))
+      return decodeIssue('invalid_format', ['repository']);
+    const file = decodeReleaseFile(input.file);
+    if (!file.ok) return decodeIssue('invalid_format', ['file']);
+    const pinPattern = decodeNonEmptyConfigText(input.pin_pattern);
+    if (!pinPattern.ok) return decodeIssue('invalid_type', ['pin_pattern']);
+    return { ok: true, value: { repository, file: file.value, pinPattern: pinPattern.value } };
+  };
 }
 
 export function parseReleaseDeployment(
@@ -69,20 +105,16 @@ export function parseReleaseDeployment(
   ctx: ReleaseFieldContext,
   isRepositoryKey: (key: string) => boolean,
 ): ReleaseDeployment | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(ctx, 'must be an object');
-  // Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) fail(ctx, 'must be an object');
-  const input = value as Record<string, unknown>;
-  const repository = input.repository;
-  if (typeof repository !== 'string' || !isRepositoryKey(repository)) {
-    fail({ ...ctx, field: ctx.field + '.repository' }, 'must be a repository key such as owner/name');
-  }
-  const file = parseReleaseFile(input.file, { ...ctx, field: ctx.field + '.file' });
-  const pinPattern = input.pin_pattern;
-  if (typeof pinPattern !== 'string' || pinPattern.trim() === '') {
-    fail({ ...ctx, field: ctx.field + '.pin_pattern' }, 'must be a non-empty string');
-  }
-  return { repository, file, pinPattern };
+  return releaseConfigValue(releaseDeploymentDecoder(isRepositoryKey)(value), ctx, (field) => {
+    switch (field) {
+      case 'repository':
+        return 'must be a repository key such as owner/name';
+      case 'file':
+        return 'must be a safe relative file path';
+      case 'pin_pattern':
+        return 'must be a non-empty string';
+      default:
+        return 'must be an object';
+    }
+  });
 }

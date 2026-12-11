@@ -44,7 +44,8 @@ export type RouteKind =
   | 'epic_done'
   | 'conflict'
   | 'sensitive_review'
-  | 'main_red';
+  | 'main_red'
+  | 'release';
 
 export interface Route {
   profile: string;
@@ -78,7 +79,16 @@ export interface ProviderWait {
   from: number;
   until: number;
 }
-export const NOTIFY_KINDS = ['handover', 'blocked', 'conflict', 'failed', 'reminder', 'stalled', 'checks'] as const;
+export const NOTIFY_KINDS = [
+  'handover',
+  'blocked',
+  'conflict',
+  'failed',
+  'reminder',
+  'stalled',
+  'checks',
+  'idle',
+] as const;
 
 /** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
 export interface IdleCounts {
@@ -158,6 +168,17 @@ interface BaseConfig {
   dryRunRepos: Set<string>;
   /** RELEASE_REPOS: opt-in release settings per repository. Empty when unset; release routes stay disabled. */
   releaseRepos: Map<string, ReleaseRepoSettings>;
+  /** RELEASE_ALLOWED_SENDERS plus HUMAN_LOGIN: the only logins that may authorize a release route. */
+  releaseAllowedSenders: Set<string>;
+}
+
+// Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
+export interface ReleaseAuthorization {
+  repository: string;
+  issue: number;
+  label: string;
+  login: string;
+  deliveryId: string;
 }
 
 export interface WebhookConfig extends BaseConfig {
@@ -228,6 +249,7 @@ export interface DirectConfig extends BaseConfig {
   quotaHoldMaxMs: number;
   quotaGiveUpMs: number;
   splitLabel: string | null;
+  splitDepth: number;
   /** TICKET_PREFLIGHT (on by default, 0 = off): a worker's ticket that breaks a rule of src/agent/preflight.ts starts no run. */
   ticketPreflight: boolean;
   /** TICKET_PREFLIGHT_BLOCK: the rule numbers (1 to 4) whose findings reject a ticket; the other findings are advisory. Default [2, 3]. */
@@ -243,6 +265,8 @@ export interface DirectConfig extends BaseConfig {
   ticketStallMinutes: number;
   /** EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): how often an epic that the review found open goes back to the planner before a human is called. See epic-gaps.ts. */
   epicGapReplan: number;
+  /** EPIC_GAP_LABELS: normalized epic replan labels, empty by default. */
+  epicGapLabels: string[];
   /** EPIC_GAP_MAX_TICKETS (default 3, 1 to 20): at most this many new small tickets the planner may write in the second and later replan of an epic. */
   epicGapMaxTickets: number;
   /** EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): how long after its replan run ended an epic without new open sub-issues waits before
@@ -252,6 +276,13 @@ export interface DirectConfig extends BaseConfig {
   deleteAfterDays: number;
   /** The days after which a failed (or deleted) run's conversation goes: DELETE_FAILED_AFTER_DAYS, or DELETE_AFTER_DAYS when that is 0. */
   deleteFailedAfterDays: number;
+  /** RUN_HISTORY (default off): opt in to planned run history capture. */
+  runHistory: boolean;
+  /** RUN_HISTORY_PARENT_CONTEXT (default off): include bounded local history evidence for a verified parent issue. */
+  runHistoryParentContext: boolean;
+  /** RUN_HISTORY_DAYS (default 90, 0 = unlimited): retention for planned ledger-side history, independent of conversation deletion. */
+  runHistoryDays: number;
+  runHistoryTicketSnapshot: boolean;
   /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
   ledgerSyncHours: number;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
@@ -266,6 +297,8 @@ export interface DirectConfig extends BaseConfig {
   planAnswerRestarts: number;
   /** STALL_ALERT_MINUTES: a notification when nothing has started for this long while work waits on a hold that is not a dependency (0 = off). */
   stallAlertMinutes: number;
+  /** IDLE_ALERT_HOURS (0 = off): hours without a start before the idle alarm. */
+  idleAlertHours: number;
   /** NUDGE_AT_PERCENT: the share of a worker run's iteration limit after which, without a branch ai/issue-<n>, the run is nudged (0 = off). */
   nudgeAtPercent: number;
   /** NUDGE_MESSAGE: the text of the nudge instead of the default (null: the default). */
@@ -296,6 +329,8 @@ export interface DirectConfig extends BaseConfig {
   botRepos: Set<string>;
   botFixRounds: number;
   epicLabels: Set<string>;
+  /** EPIC_CLOSE_HOLD_REPOS: allowlisted repositories with guarded ForgeHands merge-driven Epic close paths. */
+  epicCloseHoldRepos: Set<string>;
   pollMs: number;
   jobsFile: string;
   /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */
@@ -304,11 +339,9 @@ export interface DirectConfig extends BaseConfig {
   recurringReasonMin: number;
 }
 
-/** E2E_REPO, E2E_ON_START, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
+/** E2E_REPO, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
 export interface E2eConfig {
   repository: string | null;
-  /** E2E_ON_START=1: run the suite once after a start whose version differs from the last recorded e2e version. */
-  onStart: boolean;
   /** E2E_SCENARIOS: the names to run; null means every scenario that is not experimental. */
   scenarios: string[] | null;
   /** E2E_TIMEOUT_MINUTES: the time one scenario may take, cleanup not included. A wait for a run counts it from the start of the run. */
@@ -378,7 +411,25 @@ export interface CloneBreakerSnapshot {
   trial_until: number | null;
 }
 
-/** The last end-to-end run, kept in the ledger (meta.e2e): its ForgeHands version, what started it and the result of each scenario. */
+/** One provider failure attributed to a conversation and time. */
+export interface ProviderFailureRecord {
+  conversation: string;
+  at: number;
+}
+
+/** Durable provider breaker state and its failure evidence. */
+export interface ProviderBreakerRecord {
+  state: CloneBreakerState;
+  opened_at: number | null;
+  retry_at: number | null;
+  trial: CloneBreakerTrial | null;
+  failures: ProviderFailureRecord[];
+}
+
+/** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
+export type ProviderBreakerSnapshot = CloneBreakerSnapshot;
+
+/** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;
   trigger: 'start' | 'manual';
@@ -388,6 +439,23 @@ export interface E2eRecord {
   error: string | null;
   results: ScenarioResult[];
 }
+
+export interface E2eRunningRecord {
+  version: string;
+  repository: string;
+  trigger: 'start' | 'manual';
+  started: number;
+  firstTicket: number;
+  defaultBranch: string;
+  startTree: string; // Baseline commit SHA.
+  scenario: string | null;
+}
+
+export interface E2eInterruptedRecord extends E2eRunningRecord {
+  interrupted: number; // Epoch milliseconds.
+}
+
+export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
   full_name: string;
@@ -434,6 +502,8 @@ export interface ForgeEvent extends BaseEvent {
   action?: string;
   label?: string;
   label_event?: boolean;
+  /** Set only by webhook normalizers when the payload names the added label itself; the dispatcher strips it on ordinary paths, and it is never proof by itself. */
+  native_label_added?: string;
   issue: IssueInfo;
   pull_request?: PullRequestRef;
   ci?: CiInfo;
@@ -446,7 +516,7 @@ export interface ForgeEvent extends BaseEvent {
   /** The changed files that match the deny list of the merge policy (security review runs only). */
   protected_files?: string[];
   /** A comment of HUMAN_LOGIN that started this run again (COMMENT_RESTARTS): the comment's id and its author. */
-  comment?: { id: string; login: string | null };
+  comment?: { id: string; login: string | null; review_epic?: true };
   /** A body edit asks for a second review of a head that already has one: the review gets its own job key and clone directory. */
   rereview?: boolean;
   /** PR comment that earned the single same-head review attempt. */
@@ -608,6 +678,18 @@ export interface OperatorRecord {
   at: number;
 }
 
+export interface EpicGapDrafts {
+  sha: string;
+  tickets: { title: string; body: string }[];
+  unresolved: number;
+}
+
+export interface EpicGapClaim {
+  at: number;
+  created: number[];
+  labeled: boolean;
+}
+
 export interface EpicGapRecord {
   repository: string;
   issue: number;
@@ -616,6 +698,7 @@ export interface EpicGapRecord {
   replans: number;
   human: boolean;
   reason: string;
+  claims?: Record<string, EpicGapClaim>;
   /** Set when the epic review was started once more after a replan run without new open sub-issues: the review that ends next decides with no
    * further replan (a human, when the epic is still open). `rereview_at` is when it was started. */
   rereview?: boolean;
@@ -624,6 +707,8 @@ export interface EpicGapRecord {
   not_met?: string[];
   /** Links to the reviewer comments, oldest first, at most 5. */
   reviews?: string[];
+  /** Drafts from the accepted reviewer comment for this exact head, never from a previous review. */
+  drafts?: EpicGapDrafts;
 }
 
 /** An epic the epic sweep (REVIEW_SWEEP_MINUTES, see src/agent/epic-sweep.ts) looked at, kept per epic ("repo#n", lower case) while it is open.
@@ -665,7 +750,19 @@ export interface StalledRecord {
   at: number;
 }
 
+/** Validated issue-scoped hand-back guard; this record is independent of job retention. */
+export interface ScopeRequestRecord {
+  jobId: string;
+  paths: string[];
+  phase: 'pending' | 'planning' | 'extended' | 'blocked';
+  plannerJobId?: string;
+  restartJobId?: string;
+}
+
 export interface Job {
+  /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
+  releaseAuthorization?: ReleaseAuthorization;
+  scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */
   key: string;
@@ -687,8 +784,8 @@ export interface Job {
   /** A planner run's dependencies when it started (sorted issue numbers). An answer to the plan counts the sub-issues created since (Dispatcher.planAnswer);
    * a job without it comes from before the snapshot existed. */
   deps_before?: number[];
-  /** Open dependencies of the planned ticket when its planner run started; they are copied to sub-issues. */
-  parent_deps?: number[];
+  /** Verified same-repository open dependencies at planner start, eligible for inheritance if still open at completion. */
+  local_parent_deps?: number[];
   finished?: number;
   result?: string;
   error?: string;
@@ -714,6 +811,11 @@ export interface Job {
   /** Stage B (FAILURE_ESCALATE): a fresh run of a round on the profile of its escalate_to route, started after `escalated_after` (the state the run stopped in,
    * `no_delivery` for an issue run that finished twice without a delivery, or `handback` for a worker that handed its ticket back by a comment). It is not a follow-up round: it does not count against MAX_ROUNDS. */
   failure_escalation?: boolean;
+  /** Forge login verified from the launched worker's token; absent when unknown or no conversation started. */
+  scope_launch?: {
+    login: string;
+    issue_baseline?: { branchTip: string | null; pull: { pullNumber: number; head: string } | null };
+  };
   round_start_head?: string;
   round_finding?: { file: string; title: string; route?: string; reviewer?: string };
   same_head_reviewer?: string;

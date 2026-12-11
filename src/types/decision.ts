@@ -1,4 +1,6 @@
-/** Constants and interfaces of the decision contract (slice 1/3 of #607). No validator yet. */
+/** Values and validation for the shared decision contract. */
+
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 
 export const WRITABLE_DECISION_KINDS = ['retry_handback'] as const;
 export type DecisionKind = (typeof WRITABLE_DECISION_KINDS)[number];
@@ -92,7 +94,7 @@ const HEAD = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const MIN_OPTIONS = 1;
 const MAX_OPTIONS = 10;
 
-// Module-private validators. Not exported: tests exercise parseDecisionRequest only.
+// The legacy parsers adapt the decoder result to their nullable API.
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -141,13 +143,13 @@ function parseEvidence(value: unknown): DecisionEvidenceRef | null {
 
 /**
  * Parses a DecisionRequest from untrusted input, keeping only known keys and
- * returning null on any violation. Unknown keys are dropped; options and
+ * rejecting any violation. Unknown keys are dropped; options and
  * evidence items are copied key by key. Optional keys absent in the input stay
  * absent in the output (no undefined keys are written).
  */
-export function parseDecisionRequest(value: unknown): DecisionRequest | null {
+export const decodeDecisionRequest: Decoder<DecisionRequest> = (value) => {
   try {
-    if (!isRecord(value)) return null;
+    if (!isRecord(value)) return decodeIssue('invalid_type');
     const input = value as Record<string, unknown>;
 
     const id = str(input.id);
@@ -170,63 +172,61 @@ export function parseDecisionRequest(value: unknown): DecisionRequest | null {
     const createdAt = input.createdAt;
     const expiresAt = input.expiresAt;
 
-    if (
-      id === undefined ||
-      branch === undefined ||
-      scope === undefined ||
-      policyVersion === undefined ||
-      reason === undefined ||
-      provenance === undefined
-    )
-      return null;
+    if (id === undefined) return decodeIssue('invalid_format', ['id']);
+    if (branch === undefined) return decodeIssue('invalid_format', ['branch']);
+    if (scope === undefined) return decodeIssue('invalid_format', ['scope']);
+    if (policyVersion === undefined) return decodeIssue('invalid_format', ['policyVersion']);
+    if (reason === undefined) return decodeIssue('invalid_format', ['reason']);
+    if (provenance === undefined) return decodeIssue('invalid_format', ['provenance']);
+    if (typeof kind !== 'string' || !WRITABLE_DECISION_KINDS.includes(kind as DecisionKind))
+      return decodeIssue('unexpected_value', ['kind']);
+    if (repository === undefined || !REPOSITORY.test(repository)) return decodeIssue('invalid_format', ['repository']);
+    if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0)
+      return decodeIssue('invalid_format', ['issue']);
+    if (pull !== undefined && (typeof pull !== 'number' || !Number.isSafeInteger(pull) || pull <= 0))
+      return decodeIssue('invalid_format', ['pull']);
+    if (typeof head !== 'string' || !HEAD.test(head)) return decodeIssue('invalid_format', ['head']);
 
-    if (typeof kind !== 'string' || !WRITABLE_DECISION_KINDS.includes(kind as DecisionKind)) return null;
-
-    if (repository === undefined || !REPOSITORY.test(repository)) return null;
-
-    if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0) return null;
-
-    if (pull !== undefined && (typeof pull !== 'number' || !Number.isSafeInteger(pull) || pull <= 0)) return null;
-
-    if (typeof head !== 'string' || !HEAD.test(head)) return null;
-
-    if (!Array.isArray(evidence)) return null;
+    if (!Array.isArray(evidence)) return decodeIssue('invalid_type', ['evidence']);
     const parsedEvidence: DecisionEvidenceRef[] = [];
     for (const item of evidence) {
       const parsed = parseEvidence(item);
-      if (parsed === null) return null;
+      if (parsed === null) return decodeIssue('invalid_format', ['evidence', parsedEvidence.length]);
       parsedEvidence.push(parsed);
     }
 
-    if (!Array.isArray(options) || options.length < MIN_OPTIONS || options.length > MAX_OPTIONS) return null;
+    if (!Array.isArray(options)) return decodeIssue('invalid_type', ['options']);
+    if (options.length < MIN_OPTIONS || options.length > MAX_OPTIONS) return decodeIssue('invalid_format', ['options']);
     const parsedOptions: DecisionOption[] = [];
     const seenOptionIds = new Set<string>();
     for (const item of options) {
       const parsed = parseOption(item);
-      if (parsed === null) return null;
-      if (seenOptionIds.has(parsed.id)) return null;
+      if (parsed === null) return decodeIssue('invalid_format', ['options', parsedOptions.length]);
+      if (seenOptionIds.has(parsed.id)) return decodeIssue('unexpected_value', ['options', parsedOptions.length, 'id']);
       seenOptionIds.add(parsed.id);
       parsedOptions.push(parsed);
     }
 
-    if (recommended === undefined || !seenOptionIds.has(recommended)) return null;
-
-    if (risk !== 'low' && risk !== 'medium' && risk !== 'high') return null;
+    if (recommended === undefined || !seenOptionIds.has(recommended))
+      return decodeIssue('unexpected_value', ['recommended']);
+    if (risk !== 'low' && risk !== 'medium' && risk !== 'high') return decodeIssue('unexpected_value', ['risk']);
 
     let confidenceOut: number | undefined;
     if (confidence !== undefined) {
-      if (typeof confidence !== 'number' || Number.isNaN(confidence) || confidence < 0 || confidence > 1) return null;
+      if (typeof confidence !== 'number' || Number.isNaN(confidence) || confidence < 0 || confidence > 1)
+        return decodeIssue('invalid_format', ['confidence']);
       confidenceOut = confidence;
     }
 
     let rationaleOut: string | undefined;
     if (rationale !== undefined) {
-      if (typeof rationale !== 'string') return null;
+      if (typeof rationale !== 'string') return decodeIssue('invalid_type', ['rationale']);
       rationaleOut = rationale;
     }
 
-    if (!isIso(createdAt) || !isIso(expiresAt)) return null;
-    if (Date.parse(expiresAt) <= Date.parse(createdAt)) return null;
+    if (!isIso(createdAt)) return decodeIssue('invalid_format', ['createdAt']);
+    if (!isIso(expiresAt)) return decodeIssue('invalid_format', ['expiresAt']);
+    if (Date.parse(expiresAt) <= Date.parse(createdAt)) return decodeIssue('unexpected_value', ['expiresAt']);
 
     const result: DecisionRequest = {
       id,
@@ -249,8 +249,72 @@ export function parseDecisionRequest(value: unknown): DecisionRequest | null {
     if (confidenceOut !== undefined) result.confidence = confidenceOut;
     if (rationaleOut !== undefined) result.rationale = rationaleOut;
     if (pull !== undefined) result.pull = pull;
-    return result;
+    return { ok: true, value: result };
   } catch {
-    return null;
+    return decodeIssue('invalid_type');
   }
+};
+
+export function parseDecisionRequest(value: unknown): DecisionRequest | null {
+  const decoded = decodeDecisionRequest(value);
+  return decoded.ok ? decoded.value : null;
+}
+
+function parseContinuation(value: unknown, id: string): DecisionContinuation | null {
+  if (!isRecord(value)) return null;
+  const { key, state, jobId, updatedAt } = value;
+  if (key !== decisionContinuationKey(id)) return null;
+  if (state !== 'none' && state !== 'claimed' && state !== 'resumed' && state !== 'failed') return null;
+  if (jobId !== undefined && str(jobId) === undefined) return null;
+  if (updatedAt !== undefined && !isIso(updatedAt)) return null;
+  return { key, state, ...(typeof jobId === 'string' && { jobId }), ...(updatedAt !== undefined && { updatedAt }) };
+}
+
+function parseActor(value: unknown): DecisionActor | null {
+  if (!isRecord(value)) return null;
+  if (value.type === 'control_token') return { type: 'control_token' };
+  const login = str(value.login);
+  return value.type === 'forge_human' && login !== undefined ? { type: 'forge_human', login } : null;
+}
+
+function parseResolution(value: unknown, options: DecisionOption[]): DecisionResolution | null {
+  if (!isRecord(value)) return null;
+  const { option, resolvedAt, audit } = value;
+  const reason = str(value.reason);
+  const actor = parseActor(value.actor);
+  if (typeof option !== 'string' || !options.some(({ id }) => id === option)) return null;
+  if (reason === undefined || !actor || !isIso(resolvedAt)) return null;
+  if (audit !== undefined && typeof audit !== 'string') return null;
+  return { option, reason, actor, resolvedAt, ...(audit !== undefined && { audit }) };
+}
+
+// Parsing carries no authority to act on a decision; older resolved rows can lack resolution metadata.
+export const decodeDecisionRecord: Decoder<DecisionRecord> = (value) => {
+  try {
+    const decoded = decodeDecisionRequest(value);
+    if (!decoded.ok) return decoded;
+    if (!isRecord(value)) return decodeIssue('invalid_type');
+    const request = decoded.value;
+    const { version, status } = value;
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
+      return decodeIssue('invalid_format', ['version']);
+    if (!DECISION_STATUSES.includes(status as DecisionStatus)) return decodeIssue('unexpected_value', ['status']);
+    const continuation = parseContinuation(value.continuation, request.id);
+    if (!continuation) return decodeIssue('invalid_format', ['continuation']);
+    const rawResolution = value.resolution;
+    if (rawResolution === undefined)
+      return { ok: true, value: { ...request, version, status: status as DecisionStatus, continuation } };
+    if (status === 'pending') return decodeIssue('unexpected_value', ['resolution']);
+    const resolution = parseResolution(rawResolution, request.options);
+    if (!resolution) return decodeIssue('invalid_format', ['resolution']);
+    // Preserve the serialized field order used by existing ledgers.
+    return { ok: true, value: { ...request, version, status: status as DecisionStatus, resolution, continuation } };
+  } catch {
+    return decodeIssue('invalid_type');
+  }
+};
+
+export function parseDecisionRecord(value: unknown): DecisionRecord | null {
+  const decoded = decodeDecisionRecord(value);
+  return decoded.ok ? decoded.value : null;
 }

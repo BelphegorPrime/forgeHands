@@ -162,6 +162,7 @@ test('pre-existing red: the check was already red on the first parent, so no rev
   assert.equal((await t.dispatcher.enqueue(red())).status, 'pre_existing');
   assert.equal(revertRuns(t).length, 0, 'no revert run');
   assert.equal(t.jobs.reverts.length, 0, 'no revert record');
+  assert.equal(t.dispatcher.revertKeeper.reviewSource(repo, 27), undefined);
   assert.equal(t.jobs.merges[0].pre_existing, true, 'the merge is counted as pre-existing');
   assert.equal(t.jobs.merges[0].reverted_by, undefined, 'the revert-rate metric does not see a revert');
   assert.equal(t.jobs.merges[0].needed_human, undefined);
@@ -191,6 +192,7 @@ test('rerun green: the rerun passed, so no revert and no comment', async () => {
   assert.equal(rerunRecords(t)[0].state, 'green');
   assert.equal(revertRuns(t).length, 0, 'no revert');
   assert.equal(t.jobs.reverts.length, 0);
+  assert.equal(t.dispatcher.revertKeeper.reviewSource(repo, 27), undefined);
   assert.equal(comments().length, 0, 'no comment');
   assert.equal(t.jobs.merges[0].reverted_by, undefined);
 });
@@ -202,6 +204,11 @@ test('rerun red: the rerun failed too, so the merge is reverted and the comment 
   assert.equal(await t.dispatcher.checkReruns(clock), true);
   assert.equal(rerunRecords(t)[0].state, 'red');
   assert.equal(revertRuns(t).length, 1, 'one revert run');
+  assert.equal(t.jobs.reverts.length, 1);
+  const [record] = t.jobs.reverts;
+  assert.equal(record.number, 27);
+  assert.equal(record.sha, SHA);
+  assert.equal(t.dispatcher.revertKeeper.reviewSource(repo, 27), record);
   assert.equal(comments().length, 1);
   assert.match(comments()[0], /A revert is started\. A rerun of the failed run did not turn it green\./);
 });

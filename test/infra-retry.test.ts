@@ -1,6 +1,10 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { metrics } from '../src/metrics.ts';
 import {
   INFRA_RETRY_DELAYS_MS,
@@ -10,7 +14,7 @@ import {
   silentModelMinutes,
 } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
-import { buildQuota, ctx, event, reviewJob } from './helpers/direct.ts';
+import { buildQuota, ctx, env, event, fakeApi, fakeForgejo, falling, quiet, reviewJob } from './helpers/direct.ts';
 
 const worker = () => ({
   ...reviewJob(),
@@ -190,4 +194,180 @@ test('silent model: unparsable timestamp does not throw', () => {
     silentModelMinutes([{ kind: 'ObservationEvent', timestamp: 'not-a-date' }], silenceNow - 25 * 60_000, silenceNow),
     25,
   );
+});
+
+async function buildSilentFallback(events) {
+  const config = loadConfig(env(falling()));
+  const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
+  await jobs.load();
+  const api = fakeApi();
+  const forgejo = fakeForgejo({});
+  const send = async (url, request) => {
+    const target = new URL(url);
+    if (target.origin === 'https://forge.example') return forgejo.send(url, request);
+    if (target.pathname.endsWith('/events/search')) return Response.json({ items: events });
+    return api(url, request);
+  };
+  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+}
+async function runningWorker(events, resumed = false, { minutes = 30, build = buildQuota } = {}) {
+  const t = await build(events);
+  ctx.clock = silenceNow;
+  const job = t.jobs.add({
+    ...worker(),
+    started: ctx.clock - minutes * 60_000,
+    ...(resumed ? { resumed_at: ctx.clock - 5 * 60_000 } : {}),
+  });
+  ctx.states[job.conversation_id] = 'running';
+  return { ...t, job, pausePath: '/api/conversations/' + job.conversation_id + '/pause' };
+}
+
+function confirmPause({ dispatcher, job, pausePath }) {
+  const api = dispatcher.api.bind(dispatcher);
+  dispatcher.api = async (...args) => {
+    const response = await api(...args);
+    if (args[0] === 'POST' && args[1] === pausePath && response.ok) ctx.states[job.conversation_id] = 'paused';
+    return response;
+  };
+}
+
+test('a silent model is paused and sent through the provider retry path', async () => {
+  const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }]);
+  confirmPause(run);
+  const { dispatcher, job, forgejo, pausePath } = run;
+  const rounds = dispatcher.rounds(job.event);
+  const failures = 'forgehands_infra_failures_total{kind="provider"}';
+  const before = metric(failures);
+  await dispatcher.tick();
+  assert.equal(ctx.calls.filter(({ method, path }) => method === 'POST' && path === pausePath).length, 1);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(job.infra_failures.provider, 1);
+  assert.equal(dispatcher.rounds(job.event), rounds);
+  assert.equal(metric(failures) - before, 1);
+  assert.deepEqual(forgejo.wrote(), []);
+});
+
+test('recently resumed model is not read for silence or paused', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([], true);
+  const read = dispatcher.api.bind(dispatcher);
+  let eventReads = 0;
+  dispatcher.api = async (...args) => {
+    if (args[1].includes('/events/search')) eventReads++;
+    return read(...args);
+  };
+  await dispatcher.tick();
+  assert.equal(eventReads, 0);
+  assert.equal(
+    ctx.calls.some(({ path }) => path === pausePath),
+    false,
+  );
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});
+
+test('failed or malformed event reads never count as silence', async () => {
+  for (const events of [null, { kind: 'ObservationEvent' }, [{ kind: 'ObservationEvent', timestamp: 'invalid' }]]) {
+    const { dispatcher, job, pausePath } = await runningWorker(events);
+    await dispatcher.tick();
+    assert.equal(
+      ctx.calls.some(({ path }) => path === pausePath),
+      false,
+    );
+    assert.equal(job.status, 'running');
+    assert.equal(job.infra_failures, undefined);
+  }
+});
+
+test('a failed pause does not release a live worker or spend a provider retry', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([]);
+  const api = dispatcher.api.bind(dispatcher);
+  let attempts = 0;
+  dispatcher.api = async (...args) => {
+    if (args[0] === 'POST' && args[1] === pausePath) {
+      attempts++;
+      return Response.json({}, { status: 503 });
+    }
+    return api(...args);
+  };
+  const id = job.conversation_id;
+  await dispatcher.tick();
+  assert.equal(attempts, 1);
+  assert.equal(job.conversation_id, id);
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});
+
+test('an accepted pause that still shows a running conversation does not queue a duplicate', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([]);
+  const id = job.conversation_id;
+  await dispatcher.tick();
+  assert.ok(ctx.calls.some(({ method, path }) => method === 'POST' && path === pausePath));
+  assert.equal(job.conversation_id, id);
+  assert.equal(job.status, 'running');
+  assert.equal(job.infra_failures, undefined);
+});
+
+test('run with no event 25 minutes after its start is requeued as a provider retry', async () => {
+  const run = await runningWorker([], false, { minutes: 25 });
+  confirmPause(run);
+  const { dispatcher, job, pausePath } = run;
+  await dispatcher.tick();
+  assert.equal(ctx.calls.filter(({ method, path }) => method === 'POST' && path === pausePath).length, 1);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.infra_failures.provider, 1);
+});
+
+for (const [name, kind, age] of [
+  ['run waiting on a long command is not touched before MAX_RUN_MINUTES', 'ActionEvent', 25],
+  ['model silent for less than the limit keeps running', 'ObservationEvent', 10],
+]) {
+  test(name, async () => {
+    const { dispatcher, job, pausePath } = await runningWorker([{ kind, timestamp: minutesAgo(age) }]);
+    const api = dispatcher.api.bind(dispatcher);
+    let eventReads = 0;
+    dispatcher.api = (...args) => {
+      if (args[0] === 'GET' && args[1].includes('/events/search')) eventReads++;
+      return api(...args);
+    };
+    await dispatcher.tick();
+    assert.equal(eventReads, 1);
+    assert.ok(ctx.calls.every(({ method, path }) => method !== 'POST' || path !== pausePath));
+    assert.equal(job.status, 'running');
+    assert.equal(job.infra_failures, undefined);
+  });
+}
+
+test('silent model uses the fallback route when the route has one', async () => {
+  const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }], false, {
+    build: buildSilentFallback,
+  });
+  confirmPause(run);
+  const { dispatcher, job, pausePath } = run;
+  const api = dispatcher.api.bind(dispatcher);
+  let beforeLaunch;
+  dispatcher.api = (...args) => {
+    if (args[0] === 'POST' && args[1] === '/api/conversations') {
+      beforeLaunch = { status: job.status, conversation: job.conversation_id, nextTry: job.next_try };
+    }
+    return api(...args);
+  };
+  const failures = 'forgehands_infra_failures_total{kind="provider"}';
+  const before = metric(failures);
+  await dispatcher.tick();
+  assert.equal(ctx.calls.filter(({ method, path }) => method === 'POST' && path === pausePath).length, 1);
+  assert.deepEqual(beforeLaunch, { status: 'queued', conversation: undefined, nextTry: ctx.clock });
+  const pauseIndex = ctx.calls.findIndex(({ method, path }) => method === 'POST' && path === pausePath);
+  const replacementIndex = ctx.calls.findIndex(
+    ({ method, path }) => method === 'POST' && path === '/api/conversations',
+  );
+  assert.ok(replacementIndex > pauseIndex);
+  assert.equal(job.provider_fallbacks, 1);
+  assert.equal(job.next_try, ctx.clock);
+  assert.equal(job.infra_retry, undefined);
+  assert.equal(job.infra_failures, undefined);
+  assert.equal(metric(failures) - before, 1);
+  assert.equal(job.status, 'running');
+  assert.equal(job.fell_back, 'ai:ready-free');
 });

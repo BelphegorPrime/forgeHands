@@ -36,6 +36,25 @@ test('valid record round-trips into a clean allowlisted copy', () => {
   const clean = sanitizeAttempt({ ...value, prompt: 'secret', events: [], token: 'secret', email: 'person' });
   assert.deepEqual(clean, value);
 });
+test('accepts a canonical revert job key without accepting bangs in other positions or fields', () => {
+  const value = {
+    ...record(),
+    jobKey: 'marcel/forgehands!pr274:main:red:61f61cb8',
+    route: 'main:red',
+    workflowKind: 'main_red',
+  };
+  assert.deepEqual(sanitizeAttempt(value), value);
+  for (const jobKey of [
+    'marcel/forgehands!not-a-pr:main:red:61f61cb8',
+    'marcel/forgehands!pr0:main:red:61f61cb8',
+    'marcel/forgehands!pr274:main!red:61f61cb8',
+    'marcel/forgehands!pr274:main:red:invalid!',
+    'a'.repeat(117) + '!pr1:main:red:61f61cb8',
+  ]) {
+    assert.equal(sanitizeAttempt({ ...value, jobKey }), null, jobKey);
+  }
+  assert.equal(sanitizeAttempt({ ...value, route: 'main!red' }), null);
+});
 test('rejects invalid schema, required fields, identifiers, numbers and verdicts', () => {
   const invalid = [
     { schemaVersion: 2 },

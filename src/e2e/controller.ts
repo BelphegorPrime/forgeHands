@@ -1,24 +1,26 @@
-// The end-to-end suite as ForgeHands runs it: when (E2E_ON_START after a version change, or on demand through POST /e2e/run), one run at a
-// time, the result kept in the ledger (so that a restart does not run it again for the same version), the gauge, the status section and a
+// The end-to-end suite as ForgeHands runs it: only on demand through POST /e2e/run, one run at a
+// time, with the result kept in the ledger, the gauge, the status section and a
 // notification of kind `failed` for every scenario that fails. The suite is off unless E2E_REPO names a test repository.
+import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import type { JobStore } from '../store/jobs.ts';
-import type { DirectConfig, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
+import { completedE2eRecord, type JobStore } from '../store/jobs.ts';
+import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
 import type { Scenario } from './format.ts';
 import { selectScenarios } from './scenarios.ts';
 import { e2eForgeOf, type E2eForge, type LedgerPort, type TicketRun } from './port.ts';
-import { runSuite, type ScenarioResult } from './runner.ts';
+import { recoverSuite, runSuite, suiteIssues, type ScenarioResult } from './runner.ts';
 
 export interface E2eDeps {
   config: DirectConfig;
   forge: Forge;
   jobs: JobStore;
   notifier: Notify;
-  /** The ForgeHands version (package.json): a start with another one than the ledger's runs the suite once. */
+  /** The ForgeHands version (package.json): the live result records the version it tested. */
   version: string;
   logger: Logger;
+  quiesce?: (repository: string, tickets: number[], pulls: number[]) => Promise<void>;
   now?: () => number;
   providerHoldOf?: LedgerOptions['providerHoldOf'];
   /** Drops the queued runs of an issue (ForgeHands' dispatcher; see Dispatcher.dropQueuedOf). Without it a closed ticket's queued run starts later. */
@@ -35,10 +37,10 @@ export interface E2eDeps {
 /** What the status page and /status.json show of the suite. */
 export interface E2eState {
   repository: string;
-  on_start: boolean;
   scenarios: string[];
   version: string;
   running: { trigger: 'start' | 'manual'; since: string } | null;
+  interrupted: { version: string; trigger: 'start' | 'manual'; scenario: string | null; at: string } | null;
   last: {
     version: string;
     trigger: 'start' | 'manual';
@@ -150,6 +152,8 @@ export class E2eController {
   private readonly deps: E2eDeps;
   private busy: { trigger: 'start' | 'manual'; since: number } | null = null;
 
+  private recovering = false;
+
   constructor(deps: E2eDeps) {
     this.deps = deps;
   }
@@ -171,7 +175,7 @@ export class E2eController {
     if (isDry(config, repository)) return { status: 'dry_run' };
     const e2eForge = e2eForgeOf(forge);
     if (!e2eForge) return { status: 'unsupported' };
-    if (this.busy) return { status: 'busy' };
+    if (this.busy || this.recovering || jobs.meta.e2e?.running) return { status: 'busy' };
     const scenarios = this.scenarios();
     this.busy = { trigger, since: this.now() };
     // `done` never rejects: a run that breaks is logged, and the next start is not blocked by it.
@@ -192,26 +196,42 @@ export class E2eController {
     return { status: 'started', done, scenarios: scenarios.map((scenario) => scenario.name) };
   }
 
-  /** At a start: with E2E_ON_START=1 and a version the ledger has no e2e run for, the suite runs once. Returns whether it started. */
-  onStart(): StartResult | { status: 'skipped' } {
-    const { config, jobs, version, logger } = this.deps;
-    if (!config.e2e.repository || !config.e2e.onStart) return { status: 'skipped' };
-    if (jobs.meta.e2e?.version === version) {
-      logger.log?.('e2e: version ' + version + ' was tested already, not run again at this start');
-      return { status: 'skipped' };
+  replaceInterrupted(): void {
+    const { jobs, version } = this.deps;
+    const interrupted = jobs.meta.e2e?.interrupted;
+    const completed = completedE2eRecord(jobs.meta.e2e);
+    if (interrupted && interrupted.repository === this.repository &&
+      !(completed?.version === version && completed.finished >= interrupted.interrupted)) this.start('start');
+  }
+
+  async recoverInterrupted(): Promise<void> {
+    if (this.busy || this.recovering) throw new Error('E2E controller is busy');
+    const { config, forge, jobs, quiesce } = this.deps;
+    const { running, ...history } = jobs.meta.e2e ?? {};
+    if (!running) return;
+    this.recovering = true;
+    try {
+      if (running.repository !== config.e2e.repository) throw new Error('E2E recovery repository changed');
+      if (isDry(config, running.repository)) throw new Error('E2E recovery cannot run in dry-run mode');
+      const port = e2eForgeOf(forge);
+      if (!port || !quiesce) throw new Error('E2E recovery is unsupported');
+      await recoverSuite(port, running, quiesce);
+      await this.save({ ...history, interrupted: { ...running, interrupted: this.now() } });
+    } finally {
+      this.recovering = false;
     }
-    const result = this.start('start');
-    if (result.status === 'started')
-      logger.log?.(
-        'e2e: version ' +
-          version +
-          ' is new, running ' +
-          result.scenarios.join(', ') +
-          ' against ' +
-          config.e2e.repository,
-      );
-    else logger.error('e2e: not run at this start (' + result.status + ')');
-    return result;
+  }
+
+  private async save(next: E2eLedger): Promise<void> {
+    const { jobs } = this.deps;
+    const previous = jobs.meta.e2e;
+    jobs.meta.e2e = next;
+    try {
+      await jobs.persist(this.now());
+    } catch (error) {
+      jobs.meta.e2e = previous;
+      throw error;
+    }
   }
 
   // The run itself: scenario by scenario, a notification for each failure, then the record in the ledger.
@@ -224,10 +244,18 @@ export class E2eController {
   ): Promise<void> {
     const { config, jobs, version, logger, notifier } = this.deps;
     const started = this.now();
+    const { default_branch: defaultBranch } = await forge.getRepository(repository);
+    const startTree = await forge.branchTip(repository, defaultBranch);
+    if (!startTree) throw new Error('E2E suite default branch does not exist');
+    const issues = await suiteIssues(forge, repository);
+    const firstTicket = issues.reduce((next, issue) => Math.max(next, issue.number + 1), 1);
+    const running = { runId: randomUUID(), repository, version, trigger, started, firstTicket, defaultBranch, startTree, scenario: null };
+    await this.save({ ...jobs.meta.e2e, running });
     let results: ScenarioResult[] = [];
     let error: string | null = null;
     try {
       results = await runSuite(scenarios, {
+        runId: running.runId,
         repository,
         forge,
         ledger,
@@ -238,7 +266,7 @@ export class E2eController {
         sleep: this.deps.sleep,
         onTicket: (number) => this.deps.exempt?.(repository, number),
         log: (line) => logger.log?.('e2e: ' + line),
-      });
+      }, (scenario) => this.save({ ...jobs.meta.e2e, running: { ...running, scenario: scenario.name } }));
     } catch (caught) {
       error = String((caught as Error)?.message || caught).slice(0, 600);
       logger.error('e2e: the suite could not run:', error);
@@ -322,10 +350,10 @@ export class E2eController {
       );
     }
     const record: E2eRecord = { version, trigger, started, finished: this.now(), error, results };
-    jobs.meta.e2e = record;
-    await jobs
-      .persist(this.now())
-      .catch((caught) => logger.error('e2e: the ledger could not be written:', (caught as Error)?.message));
+    if (error === null) {
+      const { running: _running, ...history } = jobs.meta.e2e ?? {};
+      await this.save({ ...history, ...record });
+    }
   }
 
   private now(): number {
@@ -341,7 +369,7 @@ export class E2eController {
    * Gauges of the last run, per scenario: the scenario verdict when decided, whether it was inconclusive, and the cleanup verdict.
    */
   gauges(): { name: string; labels: Record<string, string>; value: number }[] {
-    const record = this.deps.jobs.meta.e2e;
+    const record = completedE2eRecord(this.deps.jobs.meta.e2e);
     if (!this.repository || !record) return [];
     return record.results.flatMap((result) => [
       ...(result.inconclusive
@@ -364,14 +392,16 @@ export class E2eController {
   state(): E2eState | null {
     const { config, jobs, version } = this.deps;
     if (!config.e2e.repository) return null;
-    const record = jobs.meta.e2e;
+    const record = completedE2eRecord(jobs.meta.e2e);
+    const interrupted = jobs.meta.e2e?.interrupted;
     const iso = (at: number) => new Date(at).toISOString();
     return {
       repository: config.e2e.repository,
-      on_start: config.e2e.onStart,
       scenarios: this.scenarios().map((scenario) => scenario.name),
       version,
       running: this.busy ? { trigger: this.busy.trigger, since: iso(this.busy.since) } : null,
+      interrupted: interrupted ? { version: interrupted.version, trigger: interrupted.trigger,
+        scenario: interrupted.scenario, at: iso(interrupted.interrupted) } : null,
       last: record
         ? {
             version: record.version,

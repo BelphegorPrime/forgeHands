@@ -1,3 +1,5 @@
+import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+
 interface Ticket {
   title: string;
   body: string;
@@ -101,8 +103,8 @@ function gapSections(lines: string[]): Item[][] {
   return sections;
 }
 
-function itemFields(item: Item): { criterion: string; fix: string; command: string } | undefined {
-  if (item.invalid || item.fence?.valid === false) return;
+function decodeItemFields(item: Item): DecodeResult<{ criterion: string; fix: string; command: string }> {
+  if (item.invalid || item.fence?.valid === false) return decodeIssue('invalid_format');
   const parts: string[][] = [[]];
   const kinds: string[] = [];
   for (const line of item.fields) {
@@ -117,15 +119,18 @@ function itemFields(item: Item): { criterion: string; fix: string; command: stri
     }
     parts.at(-1)!.push(line.slice(offset));
   }
-  if (kinds[0] !== 'fix' || kinds.length > 2 || kinds[1] === 'fix') return;
+  if (kinds[0] !== 'fix' || kinds.length > 2 || kinds[1] === 'fix') return decodeIssue('invalid_format', ['fix']);
   const [criterion, fix, verification] = parts.map((lines) => lines.join('\n').trim());
-  if (!criterion || !fix || /[\p{Cc}\p{Cf}]/u.test((criterion + fix).replace(/[\n\t]/g, ''))) return;
+  if (!criterion || !fix || /[\p{Cc}\p{Cf}]/u.test((criterion + fix).replace(/[\n\t]/g, '')))
+    return decodeIssue('invalid_format');
   const inline = verification && [...verification.matchAll(span)][0];
-  if (verification && (item.fence || !inline || inline[0] !== verification)) return;
+  if (verification && (item.fence || !inline || inline[0] !== verification))
+    return decodeIssue('invalid_format', ['verification']);
   const command = item.fence?.command ?? (inline ? inline[2] : '');
   // Raw issue references can be consumed by automation even inside Markdown code fences.
-  if (!command.trim() || /#\d|[\p{Cc}\p{Cf}]/u.test(command.replace(/[\n\t]/g, ''))) return;
-  return { criterion, fix, command };
+  if (!command.trim() || /#\d|[\p{Cc}\p{Cf}]/u.test(command.replace(/[\n\t]/g, '')))
+    return decodeIssue('invalid_format', ['command']);
+  return { ok: true, value: { criterion, fix, command } };
 }
 
 function looksLikePath(token: string): boolean {
@@ -135,10 +140,11 @@ function looksLikePath(token: string): boolean {
   );
 }
 
-function filePaths(text: string): string[] | undefined {
+const decodeGapPaths: Decoder<string[]> = (text) => {
+  if (typeof text !== 'string') return decodeIssue('invalid_type');
   const paths = new Set<string>();
   for (const match of text.matchAll(new RegExp(span.source + '|[^\\s`]+|`+', 'g'))) {
-    if (!match[1] && match[0].startsWith('`')) return;
+    if (!match[1] && match[0].startsWith('`')) return decodeIssue('invalid_format');
     const token = match[1] ? match[2].trim() : match[0].replace(/^[('"“]+|[)'"”.;,!:]+$/g, '');
     if (!looksLikePath(token)) continue;
     const path = token.replace(/^\.\//, '').replace(/:\d+$/, '');
@@ -146,11 +152,11 @@ function filePaths(text: string): string[] | undefined {
       !/^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$/i.test(path) ||
       path.split('/').some((part) => part === '.' || part === '..')
     )
-      return;
+      return decodeIssue('invalid_format');
     paths.add(path);
   }
-  return [...paths];
-}
+  return { ok: true, value: [...paths] };
+};
 
 function quote(text: string): string {
   return text
@@ -183,12 +189,12 @@ export function parseEpicGapTickets(reviewBody: string, epic: number): { tickets
   const count = sections.reduce((total, section) => total + section.length, 0);
   if (sections.length !== 1 || !Number.isSafeInteger(epic) || epic < 1) return { tickets, unresolved: count };
   for (const item of sections[0]) {
-    const fields = itemFields(item);
-    if (!fields) continue;
-    const { criterion, fix, command } = fields;
-    const paths = filePaths(criterion + '\n' + fix);
+    const fields = decodeItemFields(item);
+    if (!fields.ok) continue;
+    const { criterion, fix, command } = fields.value;
+    const paths = decodeGapPaths(criterion + '\n' + fix);
     const title = titleFrom(criterion);
-    if (!paths?.length || !title) continue;
+    if (!paths.ok || !paths.value.length || !title) continue;
     let length = 3;
     for (const run of command.matchAll(/`+/g)) length = Math.max(length, run[0].length + 1);
     const fence = '`'.repeat(length);
@@ -197,7 +203,7 @@ export function parseEpicGapTickets(reviewBody: string, epic: number): { tickets
       body: [
         notice,
         '## Goal\n' + quote(criterion),
-        '## Files\n' + paths.map((path) => '- `' + path + '`').join('\n'),
+        '## Files\n' + paths.value.map((path) => '- `' + path + '`').join('\n'),
         '## Steps\n' + quote(fix),
         '## Acceptance\n' + fence + 'sh\n' + command + '\n' + fence,
         'Part of #' + epic,

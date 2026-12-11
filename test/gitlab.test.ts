@@ -644,21 +644,149 @@ test('issues and their links: blocks and is_blocked_by, only issues of this proj
   assert.equal(Object.hasOwn(issue, 'dependencyRepository'), false);
 });
 
+test('GitLab project issue lists preserve issue fields and request the selected state and page', async () => {
+  const open1 = '/issues?scope=all&per_page=2&page=1&state=opened';
+  const open2 = '/issues?scope=all&per_page=2&page=2&state=opened';
+  const closed = '/issues?scope=all&per_page=100&page=3&state=closed';
+  const all = '/issues?scope=all&per_page=2&page=4';
+  const issue = {
+    id: 700,
+    iid: 12,
+    title: 'T',
+    description: 'D',
+    state: 'opened',
+    web_url: 'https://gitlab.example/group/sub/hello/-/issues/12',
+    created_at: '2026-12-01T10:00:00Z',
+    user_notes_count: 7,
+    labels: ['ai:ready', 'bug'],
+  };
+  const { call, calls } = recorder({
+    ['GET ' + open1]: [issue],
+    ['GET ' + open2]: [],
+    ['GET ' + closed]: [{ ...issue, state: 'closed' }],
+    ['GET ' + all]: [issue, { ...issue, iid: 14, state: 'closed' }],
+  });
+  const gitlab = new GitlabForge(call);
+  assert.deepEqual(await gitlab.listIssues(repo, { state: 'open', limit: 2, page: 1 }), [
+    {
+      number: 12,
+      title: 'T',
+      body: 'D',
+      state: 'open',
+      html_url: issue.web_url,
+      created_at: issue.created_at,
+      comments: 7,
+      labels: [
+        { id: 'ai:ready', name: 'ai:ready' },
+        { id: 'bug', name: 'bug' },
+      ],
+    },
+  ]);
+  assert.deepEqual(await gitlab.listIssues(repo, { state: 'open', limit: 2, page: 2 }), []);
+  assert.equal((await gitlab.listIssues(repo, { state: 'closed', limit: 200, page: 3 }))[0].state, 'closed');
+  assert.deepEqual(
+    (await gitlab.listIssues(repo, { state: 'all', limit: 2, page: 4 })).map(({ number, state }) => [number, state]),
+    [
+      [12, 'open'],
+      [14, 'closed'],
+    ],
+  );
+  assert.deepEqual(calls, [
+    ['GET', open1, undefined],
+    ['GET', open2, undefined],
+    ['GET', closed, undefined],
+    ['GET', all, undefined],
+  ]);
+});
+
+test('GitLab project issue lists reject non-list responses and propagate transport errors', async () => {
+  const path = '/issues?scope=all&per_page=2&page=1';
+  const options = { state: 'all', limit: 2, page: 1 };
+  const transportError = new Error('HTTP 503');
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: {} }).call).listIssues(repo, options),
+    /did not answer with a list/,
+  );
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: transportError }).call).listIssues(repo, options),
+    (error) => error === transportError,
+  );
+});
+
 test('closing an issue and the notes of an issue or a merge request go to different resources', async () => {
   const notes = [
-    { created_at: 'a', body: 'one', author: { username: 'bot' }, system: false },
+    { id: 21, created_at: 'a', body: 'one', author: { username: 'bot' }, system: false },
     { created_at: 'b', body: 'added label', author: { username: 'bot' }, system: true },
   ];
   const { calls, call } = recorder({ 'GET /merge_requests/4/notes?sort=asc&order_by=created_at&per_page=100': notes });
   const gitlab = new GitlabForge(call);
   await gitlab.closeIssue(repo, 12);
   assert.deepEqual(calls[0], ['PUT', '/issues/12', { state_event: 'close' }]);
-  assert.deepEqual(await gitlab.listComments(repo, 4, 200), [{ created_at: 'a', body: 'one', user: { login: 'bot' } }]);
+  assert.deepEqual(await gitlab.listComments(repo, 4, 200), [
+    { id: 21, created_at: 'a', body: 'one', user: { login: 'bot' } },
+  ]);
   await gitlab.addComment(repo, 4, 'hi');
   await gitlab.addComment(repo, 12, 'hi', 'issue');
   assert.deepEqual(
     calls.slice(2).map(([method, path]) => method + ' ' + path),
     ['POST /merge_requests/4/notes', 'POST /issues/12/notes'],
+  );
+});
+
+const issueNotesPath = '/issues/12/notes?sort=asc&order_by=created_at&per_page=';
+
+test('issue note pages preserve IDs and continue past system notes', async () => {
+  const comment = { id: 21, created_at: 'a', body: 'one', author: { username: 'bot' }, system: false };
+  const system = { id: 22, created_at: 'b', body: 'added label', system: true };
+  const second = { id: 23, created_at: 'c', body: 'two', author: { username: 'operator' } };
+  const firstPath = issueNotesPath + '2&page=1';
+  const secondPath = issueNotesPath + '2&page=2';
+  const { call, calls } = recorder({ ['GET ' + firstPath]: [comment, system], ['GET ' + secondPath]: [second] });
+  const gitlab = new GitlabForge(call);
+  assert.deepEqual(await gitlab.listIssueCommentPage(repo, 12, 2, 1), {
+    comments: [{ id: 21, created_at: 'a', body: 'one', user: { login: 'bot' } }],
+    hasMore: true,
+  });
+  assert.deepEqual(await gitlab.listIssueCommentPage(repo, 12, 2, 2), {
+    comments: [{ id: 23, created_at: 'c', body: 'two', user: { login: 'operator' } }],
+    hasMore: false,
+  });
+  assert.deepEqual(calls, [
+    ['GET', firstPath, undefined],
+    ['GET', secondPath, undefined],
+  ]);
+});
+
+test('a full page of only system notes remains pageable and the requested size is capped at 50', async () => {
+  const path = issueNotesPath + '50&page=1';
+  const { call, calls } = recorder({ ['GET ' + path]: Array.from({ length: 50 }, () => ({ system: true })) });
+  assert.deepEqual(await new GitlabForge(call).listIssueCommentPage(repo, 12, 75, 1), {
+    comments: [],
+    hasMore: true,
+  });
+  assert.deepEqual(calls, [['GET', path, undefined]]);
+});
+
+test('invalid issue note pagination never calls GitLab', async () => {
+  const { call, calls } = recorder();
+  const gitlab = new GitlabForge(call);
+  for (const invalid of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(gitlab.listIssueCommentPage(repo, 12, invalid, 1), /positive safe integers/);
+    await assert.rejects(gitlab.listIssueCommentPage(repo, 12, 1, invalid), /positive safe integers/);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('issue note pages reject non-list responses and propagate transport errors', async () => {
+  const path = issueNotesPath + '2&page=1';
+  const transportError = new Error('HTTP 503');
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: {} }).call).listIssueCommentPage(repo, 12, 2, 1),
+    /did not answer with a list/,
+  );
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: transportError }).call).listIssueCommentPage(repo, 12, 2, 1),
+    (error) => error === transportError,
   );
 });
 
@@ -774,7 +902,7 @@ test('a GitLab review is submitted as a note that names the commit and, for appr
     ],
   });
   assert.deepEqual(await new GitlabForge(inline.call).listReviewComments(repo, 4, 1), [
-    { created_at: 'x', body: 'nit', user: { login: 'rev' } },
+    { id: 2, created_at: 'x', body: 'nit', user: { login: 'rev' } },
   ]);
 });
 

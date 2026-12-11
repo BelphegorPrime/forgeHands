@@ -1,3 +1,23 @@
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+
+type Finding = { file: string; title: string; key: string };
+
+export const decodeBlockingFinding: Decoder<Finding> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  const separator = input.indexOf('|');
+  if (separator < 0) return decodeIssue('invalid_format');
+  const file = input.slice(0, separator).trim().replace(/^\.\//, '');
+  const title = input
+    .slice(separator + 1)
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  if (!title) return decodeIssue('invalid_format', ['title']);
+  if (/[\\\x00-\x1f\x7f]|^[a-z]:/i.test(file) || file.split('/').some((part) => !part || part === '.' || part === '..'))
+    return decodeIssue('invalid_format', ['file']);
+  return { ok: true, value: { file, title, key: JSON.stringify([file, title]) } };
+};
+
 export function parseReviewEvidence(body: string): {
   ticketFault: string | null;
   correctedTicket: string | null;
@@ -63,24 +83,10 @@ export function parseReviewEvidence(body: string): {
     } else if (field[1] === 'Corrected ticket') {
       correctedTicket ??= value;
     } else {
-      const separator = value.indexOf('|');
-      if (separator < 0) continue;
-      const file = value.slice(0, separator).trim().replace(/^\.\//, '');
-      const title = value
-        .slice(separator + 1)
-        .trim()
-        .replace(/\s+/g, ' ')
-        .toLowerCase();
-      if (
-        !title ||
-        /[\\\x00-\x1f\x7f]|^[a-z]:/i.test(file) ||
-        file.split('/').some((part) => !part || part === '.' || part === '..')
-      )
-        continue;
-      const key = JSON.stringify([file, title]);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      findings.push({ file, title, key, quote });
+      const finding = decodeBlockingFinding(value);
+      if (!finding.ok || seen.has(finding.value.key)) continue;
+      seen.add(finding.value.key);
+      findings.push({ ...finding.value, quote });
     }
   }
   return { ticketFault, correctedTicket, findings };

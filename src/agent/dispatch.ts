@@ -1,44 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createForge, createTransport } from '../forge/index.ts';
-import { Merger } from './merge.ts';
-import type { VerdictEvidence } from './merge.ts';
-import { parseReviewEvidence } from './review-evidence.ts';
-import {
-  REVIEW_ESCALATE_LABEL,
-  REVIEW_HISTORY_LIMIT,
-  REVIEW_FINDING_LIMIT,
-  REVIEW_FINDING_KEY_LIMIT,
-  REVIEW_ESCALATION_TEXT_LIMIT,
-} from '../types.ts';
-import { pullBranch } from './bot.ts';
 import { DryLog, isDry, isWrite } from '../dry.ts';
-import { Reminder } from './remind.ts';
-import { Workspace } from './workspace.ts';
-import { LedgerSync } from './ledger-sync.ts';
-import { ReviewSweep } from './review-sweep.ts';
-import { TicketPreflight } from './preflight.ts';
-import { HandbackRouter } from './handback.ts';
-import { EpicGaps } from './epic-gaps.ts';
-import { ledgerEpics } from './epic-sweep.ts';
-import { isOperatorTicket } from './operator.ts';
-import type { OperatorEntry } from './operator.ts';
-import { RecurringFindings } from './recurring.ts';
-import { Notifier, mentionOf, pullUrl } from '../notify/index.ts';
+import type { Forge } from '../forge/index.ts';
+import { createForge, createTransport } from '../forge/index.ts';
+import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
-import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import { metrics, known, CLONE_BREAKER_STATES } from '../metrics.ts';
-import { CloneBreaker } from './clone-breaker.ts';
-import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
-import { isBotPull } from './bot.ts';
+import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
   BranchPushEvent,
   CloneBreakerState,
+  ControlAction,
+  ControlScope,
   DirectConfig,
-  Route,
-  RouteKind,
   Fetch,
   ForgeEvent,
   Job,
@@ -46,28 +24,60 @@ import type {
   Logger,
   NormalizedEvent,
   PushEvent,
+  ReleaseAuthorization,
   ReviewRoundRecord,
+  Route,
+  RouteKind,
 } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
-import type { Forge } from '../forge/index.ts';
-import type { Issue } from '../types/forge.ts';
-import { Nudger } from './nudge.ts';
-import { ROUND_KINDS, ACTIVE_STATUSES, TERMINAL, isUnstartedDependencyWait } from './run-states.ts';
-import { WaitKeeper } from './wait-keeper.ts';
-import { RevertKeeper } from './revert-keeper.ts';
+import {
+  REVIEW_ESCALATE_LABEL,
+  REVIEW_ESCALATION_TEXT_LIMIT,
+  REVIEW_FINDING_KEY_LIMIT,
+  REVIEW_FINDING_LIMIT,
+  REVIEW_HISTORY_LIMIT,
+} from '../types.ts';
+import { isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
-import { SecurityReview } from './security-review.ts';
+import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
+import { CloneBreaker } from './clone-breaker.ts';
+import { applyControl, controlBlocks } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { TicketCleanup } from './ticket-cleanup.ts';
+import { EpicGaps } from './epic-gaps.ts';
+import { holdEpicMergeClose } from './epic-close-hold.ts';
+import { ledgerEpics } from './epic-sweep.ts';
+import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
-import { RunWatcher } from './run-watcher.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
+import { InheritDeps } from './inherit-deps.ts';
+import { LedgerSync } from './ledger-sync.ts';
+import type { VerdictEvidence } from './merge.ts';
+import { Merger } from './merge.ts';
+import { Nudger } from './nudge.ts';
+import type { OperatorEntry } from './operator.ts';
+import { isOperatorTicket } from './operator.ts';
+import { TicketPreflight } from './preflight.ts';
+import { RecurringFindings } from './recurring.ts';
+import { denyRelease, releaseDecision } from './release-admission.ts';
+import { Reminder } from './remind.ts';
+import { RevertKeeper } from './revert-keeper.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
+import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
+import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
+import { RunHistory } from './run-history.ts';
+import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
+import { SecurityReview } from './security-review.ts';
+import { TicketCleanup } from './ticket-cleanup.ts';
+import { WaitKeeper } from './wait-keeper.ts';
+import { Workspace } from './workspace.ts';
+
 export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
+const admittedReleases = new WeakMap<ForgeEvent, ReleaseAuthorization>();
+const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
 /** Open dependency numbers; `local` records the ones verified to belong to this repository. */
@@ -85,6 +95,7 @@ export class Dispatcher {
   logger: Logger;
   now: () => number;
   current: Promise<void> | null = null;
+  private exclusiveTail: Promise<void> = Promise.resolve();
   timer: NodeJS.Timeout | undefined;
   merger: Merger;
   forge: Forge;
@@ -100,6 +111,8 @@ export class Dispatcher {
   preflight: TicketPreflight;
   /** Hand-backs: a worker run that hands its ticket back by a comment is run again, escalated or sent to the planner. See src/agent/handback.ts. */
   handback: HandbackRouter;
+  /** Copies verified local blockers to newly created planner sub-issues. */
+  inheritDeps: InheritDeps;
   /** The epic review found the epic open (EPIC_GAP_REPLAN): the planner again, then the human. See src/agent/epic-gaps.ts. */
   epicGaps: EpicGaps;
   /** The reconciler of REVIEW_SWEEP_MINUTES: starts the review of a head that has none in the ledger. */
@@ -126,6 +139,7 @@ export class Dispatcher {
   deliveryCheck: DeliveryCheck = new DeliveryCheck(this);
   ticketCleanup: TicketCleanup = new TicketCleanup(this);
   idleReporter: IdleReporter = new IdleReporter(this);
+  readonly runHistory: RunHistory;
   runWatcher: RunWatcher = new RunWatcher(this);
   scheduler: Scheduler = new Scheduler(this);
   constructor(
@@ -141,12 +155,19 @@ export class Dispatcher {
     this.send = send;
     this.logger = logger;
     this.now = now;
+    this.runHistory = new RunHistory({
+      jobsFile: jobs.file,
+      api: (method, path, body, repository) => this.api(method, path, body, repository),
+      logger,
+      secrets: () => this.secretValues(),
+      ...(config.runHistoryTicketSnapshot ? { ticketSource: () => this.forge } : {}),
+    });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
     this.lastStart = now();
     this.dry = new DryLog(logger);
     this.transport = createTransport(config, send, this.dry);
-    this.forge = createForge(config, (repository, method, path, body) =>
-      this.forgejoCall({ repository: { full_name: repository } }, method, path, body),
+    this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
+      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
     );
     this.merger = new Merger(config, send, logger, undefined, this.dry);
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
@@ -218,6 +239,10 @@ export class Dispatcher {
       tell: (kind, event, facts) => this.tell(kind, event, facts),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
+    });
+    this.inheritDeps = new InheritDeps(config, this.forge, logger, {
+      created: (planner, dependencies) => this.plannerCreated(planner, dependencies),
+      isPlanner: (label) => this.isPlannerLabel(label),
     });
     this.epicGaps = new EpicGaps(config, jobs, this.forge, logger, now, {
       hand: (event, text, reason, facts) => this.markForHuman(event, text, reason, facts),
@@ -362,9 +387,62 @@ export class Dispatcher {
     }
   }
 
+  // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
+  async enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
+    if (
+      event.type !== 'issues.labeled' ||
+      event.pull_request ||
+      event.ci ||
+      event.bot ||
+      event.native_label_added !== evidence.label ||
+      event.label !== evidence.label ||
+      evidence.repository !== event.repository.full_name ||
+      evidence.issue !== event.issue.number ||
+      !Number.isSafeInteger(evidence.issue) ||
+      evidence.issue < 1 ||
+      !evidence.login ||
+      evidence.login !== event.sender?.login?.toLowerCase() ||
+      !evidence.deliveryId.trim()
+    )
+      return { status: 'release_not_confirmed' };
+
+    // Do not carry extra or subsequently changed fields from the caller into the ledger.
+    const { repository, issue, label, login, deliveryId } = evidence;
+    const authorization = { repository, issue, label, login, deliveryId };
+    const { native_label_added: _proof, ...copy } = event;
+    return this.exclusive(async () => {
+      const decision = releaseDecision(this.config, authorization);
+      if (decision === 'ignore') return { status: 'release_ignored' };
+      if (decision === 'unauthorized') {
+        await denyRelease(this, authorization);
+        return { status: 'release_denied' };
+      }
+
+      // Check and persist under the same lock, including concurrent deliveries claiming different issue keys.
+      if (
+        this.jobs
+          .list()
+          .some(
+            ({ releaseAuthorization: stored }) =>
+              stored?.deliveryId === deliveryId && stored.repository.toLowerCase() === repository.toLowerCase(),
+          )
+      )
+        return { status: 'release_replay' };
+      if (this.jobs.activeByKey(this.issueKey(copy) + ':' + label)) return { status: 'duplicate_job' };
+
+      admittedReleases.set(copy, authorization);
+      try {
+        return await this.enqueueOne(copy, { wake: false });
+      } finally {
+        admittedReleases.delete(copy);
+      }
+    });
+  }
+
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
   // the first one; the others are the same event under their own label.
-  async enqueue(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+  async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    const { native_label_added: _proof, ...event } = input;
     // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
     if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
     if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
@@ -1023,12 +1101,15 @@ export class Dispatcher {
     );
   }
 
-  async forgeLoginForToken(token: string | undefined): Promise<string | undefined> {
+  async forgeLoginForToken(
+    token: string | undefined,
+    { fresh = false, logFailure = true }: { fresh?: boolean; logFailure?: boolean } = {},
+  ): Promise<string | undefined> {
     const access = this.config.forgejo;
     if (!access || !token) return;
     try {
       const authenticated =
-        token === access.token
+        !fresh && token === access.token
           ? this.forge
           : createForge(
               this.config,
@@ -1036,7 +1117,7 @@ export class Dispatcher {
             );
       return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
     } catch (error) {
-      this.logger.error('could not resolve configured forge identity:', error.message);
+      if (logFailure) this.logger.error('could not resolve configured forge identity:', error.message);
     }
   }
 
@@ -1076,9 +1157,14 @@ export class Dispatcher {
   }
 
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
-    const label = this.pickLabel(event);
+    const authorization = admittedReleases.get(event);
+    if (!authorization && event.label && this.config.routes.get(event.label)?.kind === 'release')
+      return { status: 'release_not_admitted' };
+    const label = authorization?.label ?? this.pickLabel(event);
     if (!label) return { status: 'duplicate_job' };
-    if (!this.config.routes.get(label)) throw new Error('no route for label ' + label);
+    const route = this.config.routes.get(label);
+    if (!route) throw new Error('no route for label ' + label);
+    if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
     await this.humanTookOver(event);
     // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
     const key = event.same_head_review
@@ -1090,8 +1176,9 @@ export class Dispatcher {
         (event.rereview ? ':rereview' : '');
     if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key))
       return { status: 'duplicate_job' };
-    const kind = this.config.routes.get(label)!.kind;
+    const kind = route.kind;
     if (
+      kind !== 'release' &&
       this.config.epicLabels.has(label) &&
       !event.pull_request &&
       !event.ci &&
@@ -1163,6 +1250,7 @@ export class Dispatcher {
       label,
       event: { ...event, label },
       status: open.length ? 'waiting' : 'queued',
+      ...(authorization ? { releaseAuthorization: authorization } : {}),
       ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
       ...(root !== event.issue.number ? { root } : {}),
       created: this.now(),
@@ -1362,7 +1450,11 @@ export class Dispatcher {
   // A failure escalation (stage B) is an extra try on the same commit and does not spend either budget.
   countsAsRound(job: Job): boolean {
     return (
-      ROUND_KINDS.has(this.roundKindOf(job)) && !job.round_reset && !job.failure_escalation && !job.round_without_commit
+      ROUND_KINDS.has(this.roundKindOf(job)) &&
+      !job.round_reset &&
+      !job.failure_escalation &&
+      !job.round_without_commit &&
+      !job.scopeHandback
     );
   }
 
@@ -1427,8 +1519,10 @@ export class Dispatcher {
     method: string,
     path: string,
     body?: unknown,
+    maxBytes?: number,
+    readTotalCount?: (header: string | null) => void,
   ): Promise<Json> {
-    return this.transport(event.repository.full_name, method, path, body);
+    return this.transport(event.repository.full_name, method, path, body, maxBytes, readTotalCount);
   }
 
   // The reviewer approved the pull request (label): merge it when the operator's policy for the repository allows.
@@ -1563,14 +1657,14 @@ export class Dispatcher {
       });
       for (const [id, rows] of groups) {
         const path = '/api/conversations/' + encodeURIComponent(id);
-        const inactive = async (): Promise<boolean> => {
+        const inactive = async (): Promise<string | undefined> => {
           const response = await this.api('GET', path, undefined, repository, timeout);
-          if (response.status === 404) return true;
+          if (response.status === 404) return 'deleted';
           if (!response.ok) throw new Error('Could not read E2E conversation state (HTTP ' + response.status + ')');
           const data = (await response.json()) as { execution_status?: unknown; status?: unknown } | null;
           const state = data?.execution_status || data?.status;
-          if (state === 'idle' || (typeof state === 'string' && TERMINAL.has(state))) return true;
-          if (typeof state === 'string' && active.has(state)) return false;
+          if (typeof state === 'string' && (state === 'idle' || TERMINAL.has(state))) return state;
+          if (typeof state === 'string' && active.has(state)) return undefined;
           throw new Error('Cannot verify unknown E2E conversation state');
         };
         let stopped = await inactive();
@@ -1585,8 +1679,14 @@ export class Dispatcher {
           }
         }
         if (!stopped) throw new Error('Timed out waiting for E2E conversation inactivity');
+        const now = this.now();
+        // One provider conversation may have several E2E rows. Keep one terminal digest after inactivity is proved.
+        await this.runWatcher.captureHistory(
+          rows[0]!,
+          stopped === 'idle' || stopped === 'paused' ? 'interrupted' : stopped,
+          now,
+        );
         await persistOrRestore(rows, async () => {
-          const now = this.now();
           for (const row of rows) {
             Object.assign(row, {
               status: 'deleted',
@@ -1691,12 +1791,20 @@ export class Dispatcher {
         // A merged pull request whose change was reverted: its ticket is reopened by the revert, not closed again here.
         if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
         const number = Number(match[1]);
-        const issue = await this.forge.getIssue(repository, number);
+        const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
+          if (!this.config.epicCloseHoldRepos.has(repository.toLowerCase())) throw error;
+          this.logger.error(
+            repository + '#' + number + ': holding merge-driven close; Epic classification unavailable',
+          );
+          return null;
+        });
         if (issue && issue.state === 'closed' && !issue.pull_request) {
           await this.ticketCleanup.markClosed(repository.toLowerCase() + '#' + number);
           this.noteTicket(repository.toLowerCase() + '#' + number, { closed_seen_at: this.now() });
         }
         if (!issue || issue.state !== 'open' || issue.pull_request) continue;
+        if (await holdEpicMergeClose(this.config, this.forge, this.jobs, repository, number, this.logger, issue))
+          continue;
         // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
         if (this.closedSinceMerge(repository.toLowerCase() + '#' + number, Date.parse(pr.merged_at as string)))
           continue;
@@ -1754,6 +1862,41 @@ export class Dispatcher {
           job.key.startsWith(repository + '#' + issue + ':') && this.config.routes.get(job.label)?.kind === 'issue',
       );
     return runs.at(-1)?.label;
+  }
+
+  // Prefer the previous worker on this issue. Otherwise prefer the configured normal entry route, not a fallback or escalation.
+  plannerWorkerLabel(planner: Job): string | undefined {
+    const prefix = this.issueKey(planner.event) + ':';
+    const eligible = (label: string) => this.config.routes.get(label)?.kind === 'issue' && !this.isPlannerLabel(label);
+    const previous = this.jobs
+      .list()
+      .findLast(
+        (run) =>
+          run.key.startsWith(prefix) &&
+          run.started !== undefined &&
+          run.created <= planner.created &&
+          eligible(run.label),
+      );
+    if (previous) return previous.label;
+    if (eligible('ai:ready')) return 'ai:ready';
+    const secondary = new Set(
+      [...this.config.routes.values()].flatMap((route) => [route.fallbackTo, route.escalateTo]),
+    );
+    const defaults = [...this.config.routes.keys()].filter((label) => eligible(label) && !secondary.has(label));
+    return defaults.length === 1 ? defaults[0] : undefined;
+  }
+
+  plannerReturnedToWorker(job: Job): boolean {
+    const prefix = this.issueKey(job.event) + ':';
+    return this.jobs
+      .list()
+      .some(
+        (run) =>
+          run !== job &&
+          run.key.startsWith(prefix) &&
+          run.result === 'plan_back_to_worker' &&
+          run.created <= job.created,
+      );
   }
 
   // The secret values a comment must not contain (AGENT_SECRETS and the forge token).
@@ -2181,15 +2324,29 @@ export class Dispatcher {
     return response;
   }
 
-  // Ticks never overlap: a caller waits for the running one and then runs a fresh pass.
+  // Each tick caller gets a fresh pass after earlier gated work settles.
   async tick(): Promise<void> {
-    while (this.current) await this.current.catch(() => {});
-    this.current = this.pass();
-    try {
-      await this.current;
-    } finally {
-      this.current = null;
-    }
+    return this.exclusive(async () => {
+      this.current = this.pass();
+      try {
+        await this.current;
+      } finally {
+        this.current = null;
+      }
+    });
+  }
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.exclusiveTail.then(fn, fn);
+    this.exclusiveTail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
+    await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
+    // Acknowledge the durable write without waiting for upstream work in the next pass.
+    if (action === 'resume') this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
   }
 
   async pass(): Promise<void> {
@@ -2199,6 +2356,7 @@ export class Dispatcher {
     }
     let changed = false;
     const now = this.now();
+    if (this.config.runHistory) void this.runHistory.prune(now, this.config.runHistoryDays);
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();
     for (const job of this.jobs.list('running')) {
@@ -2217,7 +2375,7 @@ export class Dispatcher {
       const job = this.scheduler.pickNext(now, tried);
       if (!job) break;
       tried.add(job.id);
-      if (await this.scheduler.startJob(job, now)) changed = true;
+      if (await this.startJob(job, now, DISPATCH_LOCK_HELD)) changed = true;
       if (job.started === now) started += 1;
     }
     if (started) this.lastStart = now;
@@ -2404,6 +2562,9 @@ export class Dispatcher {
   pickNext(...args: Parameters<Scheduler['pickNext']>): ReturnType<Scheduler['pickNext']> {
     return this.scheduler.pickNext(...args);
   }
+  orderQueued(...args: Parameters<Scheduler['orderQueued']>): ReturnType<Scheduler['orderQueued']> {
+    return this.scheduler.orderQueued(...args);
+  }
   holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> {
     return this.scheduler.holdOf(...args);
   }
@@ -2418,8 +2579,33 @@ export class Dispatcher {
   earliestStart(...args: Parameters<Scheduler['earliestStart']>): ReturnType<Scheduler['earliestStart']> {
     return this.scheduler.earliestStart(...args);
   }
-  startJob(...args: Parameters<Scheduler['startJob']>): ReturnType<Scheduler['startJob']> {
-    return this.scheduler.startJob(...args);
+  startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
+    const start = async () => {
+      const route = this.config.routes.get(job.label);
+      const secrets = this.config.agentSecrets;
+      const hasWorkerToken = Boolean(
+        secrets.FORGEJO_TOKEN || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+      );
+      const capture =
+        job.status === 'queued' &&
+        !controlBlocks(this.jobs, job) &&
+        job.event.type !== 'epic.done' &&
+        !this.config.epicLabels.has(job.label) &&
+        !job.event.bot &&
+        !job.event.same_head_review &&
+        !job.event.pull_request &&
+        route?.kind === 'issue' &&
+        hasWorkerToken &&
+        !this.isPlannerLabel(job.label) &&
+        !isDry(this.config, job.event.repository.full_name);
+      const attach = capture ? await this.deliveryCheck.captureScopeEvidence(job) : undefined;
+      const previous = job.scope_launch;
+      const started = await this.scheduler.startJob(job, now);
+      if (started && job.scope_launch !== previous) attach?.(job);
+      return started;
+    };
+    // Tick is already exclusive; outside callers still enter the same lock.
+    return lock === DISPATCH_LOCK_HELD ? start() : this.exclusive(start);
   }
   clearQuotaHolds(...args: Parameters<Scheduler['clearQuotaHolds']>): ReturnType<Scheduler['clearQuotaHolds']> {
     return this.scheduler.clearQuotaHolds(...args);

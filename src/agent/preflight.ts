@@ -6,11 +6,12 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
 // one read of the repository. The comment names the rule; the README says what each one means.
-//   1. every path named in Steps is listed in Files (or is a file that exists on the default branch);
+//   1. every path named in Steps is listed in Files;
 //   2. Acceptance has a fenced block that holds a command;
 //   3. that command is not a placeholder and its quotes close (a static check: running it on the default branch needs a checkout, which
 //      ForgeHands does not have, so it is not done here);
@@ -26,7 +27,10 @@ import { pullBranch } from './bot.ts';
 // pre-flight never closes a pull request.
 
 export interface Violation {
-  rule: 1 | 2 | 3 | 4;
+  rule: 1 | 2 | 3 | 4 | 5 | 6;
+  scope?: true;
+  line?: number;
+  source?: string;
   /** The line of the rejection comment. */
   text: string;
   /** The fact the worker's prompt carries when the finding does not reject the ticket. */
@@ -171,13 +175,20 @@ function headingsOf(lines: string[]): Heading[] {
 
 // The lines under every heading whose title matches, down to the next heading of the same or a higher level. `found` tells a missing
 // section from an empty one.
-function section(lines: string[], headings: Heading[], title: RegExp): { found: boolean; lines: string[] } {
-  const out: { found: boolean; lines: string[] } = { found: false, lines: [] };
+function section(
+  lines: string[],
+  headings: Heading[],
+  title: RegExp,
+): { found: boolean; lines: string[]; indexes: number[] } {
+  const out: { found: boolean; lines: string[]; indexes: number[] } = { found: false, lines: [], indexes: [] };
   headings.forEach((heading, i) => {
     if (!title.test(heading.title)) return;
     const next = headings.slice(i + 1).find((other) => other.level <= heading.level);
     out.found = true;
-    out.lines.push(...lines.slice(heading.index + 1, next ? next.index : lines.length));
+    for (let index = heading.index + 1; index < (next ? next.index : lines.length); index++) {
+      out.lines.push(lines[index]);
+      out.indexes.push(index);
+    }
   });
   return out;
 }
@@ -235,27 +246,110 @@ function stepPath(token: string, fenced: boolean): string | null {
   return path;
 }
 
-// The files a Steps section names: its code spans and bare words, and in a fenced block only the tokens with a slash.
-function stepPaths(lines: string[]): Set<string> {
-  const found = new Set<string>();
-  const add = (token: string, fenced: boolean) => {
-    const path = stepPath(token, fenced);
-    if (path) found.add(path);
-  };
+function escapeSourceLine(source: string): string {
+  return source.replace(/[\p{Cc}\u2028\u2029]/gu, '').replaceAll('`', '\\`');
+}
+
+function relativeModuleReference(specifier: string): string | null {
+  if (!/^(?:\.\/|\.\.\/)[\w@+.-]+(?:\/[\w@+.-]+)*$/.test(specifier)) return null;
+  if (specifier.includes('://') || /[\s()=[\]{}<>*"'`$,;|&]/.test(specifier)) return null;
+  const segments = specifier.split('/');
+  const base = segments[segments.length - 1];
+  if (/\d+\.\d+/.test(base)) return null;
+  return specifier;
+}
+
+// Interfaces commonly names fenced code, so both fenced and unfenced lines are candidates. In a fence, a file path needs a slash;
+// an explicit relative module reference is accepted there too because its quotes identify it as a specifier.
+function interfaceCandidates(
+  lines: string[],
+  indexes: number[],
+): { path: string; line: number; source: string }[] {
+  const found: { path: string; line: number; source: string }[] = [];
   let fence: string | null = null;
-  for (const line of lines) {
-    const open = FENCE.exec(line);
-    if (fence !== null) {
-      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) fence = null;
-      else for (const token of line.split(/[\s,;()<>"'|`]+/)) add(token, true);
-      continue;
+  for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
+    const source = lines[index];
+    const open = FENCE.exec(source);
+    const candidates = new Map<string, { path: string; at: number }>();
+    const add = (candidate: string | null, at: number) => {
+      if (!candidate) return;
+      const key = candidate.replace(/^(?:\.\/|\.\.\/)+/, '');
+      const previous = candidates.get(key);
+      if (!previous || at < previous.at) candidates.set(key, { path: candidate, at });
+    };
+    const addPathCandidate = (candidate: string | null, at: number) => {
+      if (!candidate) return;
+      const moduleSpecifier = /(?:\bimport\s+[^'"`]*?\bfrom\s*|\bexport\s+[^'"`]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])[^'"`]*$/.test(source.slice(0, at));
+      const anglePlaceholder = source.slice(0, at).trimEnd().endsWith('<');
+      const barePackage = candidate.startsWith('@') && !candidate.startsWith('./') && !candidate.startsWith('../');
+      if (moduleSpecifier || anglePlaceholder || barePackage) return;
+      add(candidate, at);
+    };
+
+    for (const match of source.matchAll(/\b(?:import\s+[^'\"`]*?\bfrom\s*|export\s+[^'\"`]*?\bfrom\s*|import\s+(?=['"`])\s*|import\s*\(\s*|require\s*\(\s*)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g)) {
+      add(relativeModuleReference(match[2]), match.index);
     }
-    if (open) {
+    for (const match of source.matchAll(/`((?:\.\/|\.\.\/)[^\s`]+)`/g)) {
+      add(relativeModuleReference(match[1]), match.index);
+    }
+
+    if (fence !== null) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) {
+        fence = null;
+        continue;
+      }
+      for (const token of source.matchAll(/[^\s,;()<>\"'|`]+/g)) {
+        const original = token[0].replace(/[.:]+$/, '');
+        if (!original.includes('/')) continue;
+        const path = stepPath(original, false);
+        if (path) addPathCandidate(relativeModuleReference(original) ?? path, token.index);
+      }
+    } else if (open) {
       fence = open[1];
       continue;
+    } else {
+      const spans = [...source.matchAll(/`([^`\n]+)`/g)];
+      const bare = source.replace(/`[^`\n]*`/g, (span) => ' '.repeat(span.length));
+      for (const span of spans) addPathCandidate(stepPath(span[1], false), span.index);
+      for (const word of bare.matchAll(/[^\s,;()<>"'|]+/g)) addPathCandidate(stepPath(word[0], false), word.index);
     }
-    for (const span of line.matchAll(/`([^`\n]+)`/g)) add(span[1], false);
-    for (const word of line.replace(/`[^`\n]*`/g, ' ').split(/[\s,;()<>"'|]+/)) add(word, false);
+
+    for (const { path, at } of [...candidates.values()].sort((a, b) => a.at - b.at)) {
+      found.push({ path, line: index + 1, source });
+    }
+  }
+  return found;
+}
+
+// Keep each body's line once even when nested Steps headings cover the same line.
+function stepPaths(lines: string[], indexes: number[]): { path: string; line: number; source: string }[] {
+  const found: { path: string; line: number; source: string }[] = [];
+  let fence: string | null = null;
+  for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
+    const source = lines[index];
+    const open = FENCE.exec(source);
+    let paths: (string | null)[];
+    if (fence !== null) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) {
+        fence = null;
+        continue;
+      }
+      paths = source.split(/[\s,;()<>"'|`]+/).map((token) => stepPath(token, true));
+    } else if (open) {
+      fence = open[1];
+      continue;
+    } else {
+      const spans = [...source.matchAll(/`([^`\n]+)`/g)];
+      const bare = source.replace(/`[^`\n]*`/g, (span) => ' '.repeat(span.length));
+      // Mask rather than remove spans so the two token streams keep their relative positions.
+      paths = [
+        ...spans.map((span) => ({ index: span.index, token: span[1] })),
+        ...Array.from(bare.matchAll(/[^\s,;()<>"'|]+/g), (word) => ({ index: word.index, token: word[0] })),
+      ]
+        .sort((a, b) => a.index - b.index)
+        .map(({ token }) => stepPath(token, false));
+    }
+    for (const path of new Set(paths)) if (path) found.push({ path, line: index + 1, source });
   }
   return found;
 }
@@ -307,34 +401,96 @@ function commandProblem(block: string): string | null {
   return null;
 }
 
+const filesHeading = /^(files|exact files|file list)$/;
+const decodeTicketSections: Decoder<{
+  lines: string[];
+  headings: Heading[];
+  steps: ReturnType<typeof section>;
+  files: ReturnType<typeof filesOf>;
+  acceptance: ReturnType<typeof section>;
+}> = (text) => {
+  if (typeof text !== 'string') return decodeIssue('invalid_type');
+  const lines = text.split(/\r?\n/);
+  const headings = headingsOf(lines);
+  return {
+    ok: true,
+    value: {
+      lines,
+      headings,
+      steps: section(lines, headings, /^steps?$/),
+      files: filesOf(section(lines, headings, filesHeading).lines),
+      acceptance: section(lines, headings, /^acceptance\b/),
+    },
+  };
+};
+
 // The violated rules of a ticket body, in rule order; none when the ticket passes. `exists` answers rule 4 (absent: rule 4 is not checked).
 export async function ticketViolations(body: string, exists?: Exists): Promise<Violation[]> {
-  const lines = String(body || '').split(/\r?\n/);
-  const headings = headingsOf(lines);
-  const steps = section(lines, headings, /^steps?$/);
-  const files = filesOf(section(lines, headings, /^(files|exact files|file list)$/).lines);
-  const acceptance = section(lines, headings, /^acceptance\b/);
+  const decoded = decodeTicketSections(String(body || ''));
+  if (!decoded.ok) throw new TypeError('invalid normalized ticket body');
+  const { lines, headings, steps, files, acceptance } = decoded.value;
   const violations: Violation[] = [];
 
   if (steps.found) {
-    // A name is listed when Files has it, or a bare name is the basename of a listed file, or a path is the end of a listed one. Otherwise it
-    // breaks the rule unless it is a file of the default branch (the exists function says so).
+    // A name is listed if Files has it, a listed file has its basename, or a listed file ends with the named path.
     const listed = [...files.keys()];
     const names = new Set(listed.map(baseName));
-    const unlisted = [...stepPaths(steps.lines)].filter(
-      (path) =>
-        !files.has(path) && !(path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)),
-    );
-    for (const path of unlisted) {
-      if (exists && (await exists(path)) === true) continue;
+    for (const { path, line, source } of stepPaths(lines, steps.indexes)) {
+      if (files.has(path) || (path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)))
+        continue;
+      const escaped = escapeSourceLine(source);
       violations.push({
         rule: 1,
+        scope: true,
         blockable: true,
-        text: '`' + path + '` is named in Steps but not listed in Files',
+        line,
+        source,
+        text: 'line ' + line + ': `' + path + '` is named in Steps but not listed in Files: ' + escaped,
         note: 'the Steps name `' + path + '`, which the Files list does not contain',
       });
     }
   }
+
+  const interfaces = section(lines, headings, /^interfaces?$/);
+  if (interfaces.found) {
+    const listed = [...files.keys()];
+    const names = new Set(listed.map(baseName));
+    const stripLeadingRelative = (path: string) => path.replace(/^(?:\.\/|\.\.\/)+/, '');
+    const withoutExtension = (path: string) => {
+      const slash = path.lastIndexOf('/');
+      const dot = path.lastIndexOf('.');
+      return dot > slash ? path.slice(0, dot) : path;
+    };
+    const isListedInterfaceCandidate = (path: string, moduleReference: boolean) => {
+      if (files.has(path)) return true;
+      if (path.includes('/') ? listed.some((item) => item.endsWith('/' + path)) : names.has(path)) return true;
+
+      const normalized = stripLeadingRelative(path);
+      const hasExtension = withoutExtension(normalized) !== normalized;
+      const extensionless = withoutExtension(normalized);
+      return listed.some((item) => {
+        const listedWithoutExtension = withoutExtension(item);
+        return (
+          item === normalized ||
+          item.endsWith('/' + normalized) ||
+          (moduleReference && !hasExtension && (listedWithoutExtension === extensionless || listedWithoutExtension.endsWith('/' + extensionless)))
+        );
+      });
+    };
+    for (const { path, line, source } of interfaceCandidates(lines, interfaces.indexes)) {
+      if (isListedInterfaceCandidate(path, /^(?:\.\/|\.\.\/)/.test(path))) continue;
+      violations.push({
+        rule: 6,
+        scope: true,
+        blockable: true,
+        line,
+        source,
+        text: 'line ' + line + ': `' + path + '` is named in Interfaces but not listed in Files: ' + escapeSourceLine(source),
+        note: 'the Interfaces name `' + path + '`, which the Files list does not contain',
+      });
+    }
+  }
+
 
   if (!acceptance.found)
     violations.push({
@@ -394,6 +550,25 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
           note: '`' + path + '` is listed in Files but does not exist on the default branch and is not marked new',
         });
       }
+    }
+  }
+  if (!files.size) {
+    const heading = headings.find(({ title }) => filesHeading.test(title));
+    const note = 'the ticket does not list any files; add the paths to a Files section';
+    if (!heading) {
+      violations.push({ rule: 5, scope: true, blockable: true, text: 'Files heading missing', note });
+    } else {
+      const line = heading.index + 1;
+      const source = lines[heading.index];
+      violations.push({
+        rule: 5,
+        scope: true,
+        blockable: true,
+        line,
+        source,
+        text: `line ${line}: ${source} lists no file`,
+        note,
+      });
     }
   }
   return violations;

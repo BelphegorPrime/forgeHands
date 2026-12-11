@@ -4,6 +4,7 @@ import { isDry } from '../dry.ts';
 import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
 import type { TokenTotals, Job, Json } from '../types.ts';
+import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
 import {
   TERMINAL,
   ROUND_KINDS,
@@ -21,12 +22,17 @@ import {
 import {
   classifyPlannerInfraComment,
   classifyProviderError,
+  countInfraFailure,
   detectCloneFailure,
   INFRA_RETRY_LIMIT,
+  type InfraKind,
+  PROVIDER_SILENCE_MS,
   retryInfra,
+  silentModelMinutes,
 } from './infra-failure.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
+import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
@@ -49,16 +55,20 @@ export type RunWatcherHost = Pick<
   | 'enqueueSameHeadReview'
   | 'epicGaps'
   | 'forge'
+  | 'inheritDeps'
   | 'isPlannerLabel'
   | 'issueKey'
   | 'jobs'
   | 'logger'
   | 'markForHuman'
   | 'noteTicket'
+  | 'plannerReturnedToWorker'
+  | 'plannerWorkerLabel'
   | 'now'
   | 'nudger'
   | 'recordProviderHold'
   | 'route'
+  | 'runHistory'
   | 'reportCloneFailure'
   | 'securityReview'
   | 'sendMessage'
@@ -122,8 +132,45 @@ export class RunWatcher {
     }
   }
 
+  async captureHistory(job: Job, state: string, now: number, outcome?: Promise<string | undefined>): Promise<void> {
+    if (!this.host.config.runHistory || !job.conversation_id?.trim()) return;
+    const event = job.event;
+    const kind = this.host.config.routes.get(job.label)?.kind ?? 'issue';
+    const repository = event.repository.full_name;
+    let issue = event.issue.number;
+    let pr = event.pull_request?.number;
+    // The main-red event carries the original PR number in its synthetic issue. Only the exact recorded merge can identify a ticket.
+    if (kind === 'main_red') {
+      pr = issue;
+      const merge = this.host.jobs.merges.find(
+        (entry) =>
+          entry.repository.toLowerCase() === repository.toLowerCase() &&
+          entry.number === pr &&
+          entry.sha === event.ci?.commit_sha,
+      );
+      const ticket = Number(/^ai\/issue-(\d+)$/.exec(merge?.branch ?? '')?.[1]);
+      if (Number.isSafeInteger(ticket) && ticket > 0) issue = ticket;
+    }
+    await this.host.runHistory.capture(
+      {
+        repository,
+        issue,
+        pr,
+        label: job.label,
+        kind,
+        tier: this.host.tierOf(job),
+        started: job.started,
+        finished: now,
+        result: state,
+        conversationId: job.conversation_id,
+      },
+      { metadataOnly: state === 'deleted', outcome },
+    ).stored;
+  }
+
   // A run ended for good (not queued again): count it by kind and end state and time it.
-  runEnded(job: Job, state: string, now: number): void {
+  async runEnded(job: Job, state: string, now: number, outcome?: Promise<string | undefined>): Promise<void> {
+    await this.captureHistory(job, state, now, outcome);
     const kind = this.host.config.routes.get(job.label)?.kind || 'issue';
     metrics.inc('forgehands_runs_finished_total', {
       kind,
@@ -143,6 +190,66 @@ export class RunWatcher {
     });
   }
 
+  finishAttempt(
+    job: Job,
+    reason: string,
+    now: number,
+    usage: AttemptUsage | null,
+    infrastructureKind: string | null = null,
+    conversationId = job.conversation_id,
+  ): void {
+    if (conversationId === undefined) return;
+    this.host.jobs.updateAttempt(job.key, conversationId, {
+      finishedAt: now,
+      terminalReason: reason,
+      infrastructureKind,
+      ...(usage ?? {}),
+    });
+  }
+
+  private async silentModel(job: Job, now: number): Promise<number | null> {
+    const start = job.resumed_at ?? job.started ?? now;
+    if (!job.conversation_id || start + PROVIDER_SILENCE_MS > now) return null;
+    const path = '/api/conversations/' + encodeURIComponent(job.conversation_id);
+    const repository = job.event.repository.full_name;
+    try {
+      const response = await this.host.api(
+        'GET',
+        path + '/events/search?limit=10&sort_order=TIMESTAMP_DESC',
+        undefined,
+        repository,
+      );
+      if (!response.ok) return null;
+      const items = ((await response.json()) as Json)?.items;
+      if (!Array.isArray(items)) return null;
+      // Only a genuinely empty list can establish silence without a valid event timestamp.
+      if (
+        items.length &&
+        (!items[0] ||
+          typeof items[0].kind !== 'string' ||
+          typeof items[0].timestamp !== 'string' ||
+          !Number.isFinite(Date.parse(items[0].timestamp)))
+      )
+        return null;
+      const silent = silentModelMinutes(items, start, now);
+      if (silent === null) return null;
+      const pause = await this.host.api('POST', path + '/pause', undefined, repository);
+      // A replacement may start right away on a fallback tier; do not queue it if the old run may still be active.
+      if (!pause.ok) {
+        this.host.logger.error(job.key + ': could not pause silent conversation: HTTP ' + pause.status);
+        return null;
+      }
+      const current = await this.host.api('GET', path, undefined, repository);
+      if (!current.ok) return null;
+      const state = (await current.json()) as Json;
+      if ((state?.execution_status ?? state?.status) !== 'paused') return null;
+      return silent;
+    } catch (error) {
+      this.host.logger.error(job.key + ': could not check or pause silent conversation:', error.message);
+      return null;
+    }
+  }
+
   async poll(job: Job, now: number): Promise<boolean> {
     // A continued run whose run call was not answered yet: the message is in its conversation already, so only the run call is repeated.
     // Past the run timeout the continuation is given up and the run counts as timed out, without a second message.
@@ -158,6 +265,7 @@ export class RunWatcher {
     let state: string | null = null;
     let costChanged = false;
     let usage: TokenTotals | null = null; // the tokens of the conversation as this read sees them (null: the read failed)
+    let attemptUsage: AttemptUsage | null = null;
     try {
       const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!));
       if (response.status === 404) state = 'deleted';
@@ -172,6 +280,7 @@ export class RunWatcher {
           costChanged = true;
         }
         usage = tokenUsage(data);
+        attemptUsage = parseAttemptUsage(data);
       }
     } catch (error) {
       this.host.logger.error('polling ' + job.key + ' failed:', error.message);
@@ -197,6 +306,8 @@ export class RunWatcher {
           );
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
           const next = this.host.earliestStart(job, now);
+          await this.captureHistory(job, state, now, Promise.resolve('rate_limited'));
+          this.finishAttempt(job, 'rate_limited', now, attemptUsage);
           Object.assign(job, {
             status: 'queued',
             started: undefined,
@@ -220,69 +331,7 @@ export class RunWatcher {
       if (infra) {
         this.countTokens(job, usage);
         await this.settleTrial(job, 'error');
-        // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
-        // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
-        const base =
-          infra === 'provider'
-            ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label))
-            : undefined;
-        const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
-        if (
-          infra === 'provider' &&
-          !job.fell_back &&
-          (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT &&
-          base &&
-          fallback &&
-          fallback.tier !== base.tier &&
-          (this.host.cooldowns.get(fallback.tier) || 0) <= now
-        ) {
-          const until = now + PROVIDER_FALLBACK_HOLD_MS;
-          this.host.recordProviderHold(base.tier, now, until);
-          this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
-          this.host.logger.error(
-            job.key +
-              ': provider of tier ' +
-              base.tier +
-              ' failed, holding it until ' +
-              new Date(until).toISOString() +
-              ' and starting on ' +
-              base.fallbackTo,
-          );
-          metrics.inc('forgehands_provider_fallbacks_total');
-          Object.assign(job, {
-            status: 'queued',
-            started: undefined,
-            fell_back: undefined,
-            conversation_id: undefined,
-            finished: undefined,
-            result: undefined,
-            next_try: now,
-            retry_at: now,
-            provider_fallbacks: (job.provider_fallbacks || 0) + 1,
-          });
-          return true;
-        }
-        if (await retryInfra(this.host, job, infra, now)) {
-          this.host.logger.error(
-            job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
-          );
-        } else {
-          Object.assign(job, { status: 'failed', result: 'error', finished: now });
-          await this.host.jobs.persist(now);
-          if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
-            const message =
-              kind === 'epic_done'
-                ? 'ForgeHands: the epic could not be checked because of an infrastructure failure and the retries are used up; criteria below are not assessed.'
-                : kind === 'ci_success' || kind === 'sensitive_review'
-                  ? 'ForgeHands: the pull request could not be checked: infrastructure (' +
-                    infra +
-                    ') retries are used up.'
-                  : 'ForgeHands: the run could not finish because of an infrastructure failure (' +
-                    infra +
-                    ') and the retries are used up.';
-            await this.host.markForHuman(job.event, message, 'infrastructure');
-          }
-        }
+        await this.requeueInfra(job, infra, kind, attemptUsage, now);
         return true;
       }
     }
@@ -292,6 +341,8 @@ export class RunWatcher {
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
+      await this.captureHistory(job, state, now);
+      this.finishAttempt(job, 'error', now, attemptUsage);
       Object.assign(job, {
         status: 'queued',
         started: undefined,
@@ -323,44 +374,91 @@ export class RunWatcher {
         }
       }
       if (stopped) {
+        this.finishAttempt(job, state, now, attemptUsage);
         Object.assign(job, { status: 'failed', result: state, finished: now });
         this.host.logger.error(job.key + ': paused, ' + stopped + ': not resumed');
-        this.runEnded(job, state, now);
+        await this.runEnded(job, state, now);
         await this.settleTrial(job, state);
         await this.host.waitKeeper.releaseFileWaits();
         return true;
       }
       if (await this.resume(job, state, now)) return true;
       Object.assign(job, { status: state === 'finished' ? 'done' : 'failed', result: state, finished: now });
-      this.runEnded(job, state, now);
-      await this.host.branchRefresher.checkBranchAfterRun(job);
-      await this.host.waitKeeper.releaseFileWaits();
-      const done = this.host.config.routes.get(job.label)?.kind;
-      // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
-      // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
-      if (
-        (done === 'pull_request' || (state !== 'finished' && state !== 'error')) &&
-        (await this.host.deliveryCheck.cloneHandback(job))
-      )
-        return true;
-      // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
-      if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
-      if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
-      else if (done === 'sensitive_review') {
-        if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
-        else await this.host.securityReview.handOverAfterSecurity(job);
-      } else if (state !== 'finished') {
-        if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
-      } else if (done === 'issue') {
-        if (await this.handlePlannerCompletion(job, now)) return true;
-        await this.host.deliveryCheck.checkDelivery(job);
-      } else if (done === 'pull_request') {
-        if ((await this.host.deliveryCheck.judgeRoundHead(job)) === 'unchanged') await this.roundWithoutCommit(job);
-        else await this.host.checkRoundsAfterRun(job);
-      } else if (done === 'epic_done') await this.host.epicGaps.review(job);
-      // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
-      await this.host.epicGaps.afterReplan(job, now);
+      const conversationId = job.conversation_id;
+      const deliveryRetry = job.delivery_retry;
+      let infrastructureKind: string | null = null;
+      // Enrichment can record the dispatcher outcome, but the provider's terminal metadata must be durable first.
+      let setOutcome: ((value: string | undefined) => void) | undefined;
+      const outcome = this.host.config.runHistory
+        ? new Promise<string | undefined>((resolve) => {
+            setOutcome = resolve;
+          })
+        : undefined;
+      // Delivery checks can classify a finished run as no_delivery or clear its conversation before a retry.
+      try {
+        await this.runEnded(job, state, now, outcome);
+        await this.host.branchRefresher.checkBranchAfterRun(job);
+        await this.host.waitKeeper.releaseFileWaits();
+        const done = this.host.config.routes.get(job.label)?.kind;
+        // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
+        // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
+        if (
+          (done === 'pull_request' || (state !== 'finished' && state !== 'error')) &&
+          (await this.host.deliveryCheck.cloneHandback(job))
+        ) {
+          infrastructureKind = 'clone';
+          return true;
+        }
+        // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
+        if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
+        if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
+        else if (done === 'sensitive_review') {
+          if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
+          else await this.host.securityReview.handOverAfterSecurity(job);
+        } else if (done === 'pull_request' && (await this.host.deliveryCheck.handleScopeHandback(job))) {
+          return true;
+        } else if (state !== 'finished') {
+          if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
+        } else if (done === 'issue') {
+          if (await this.handlePlannerCompletion(job, now)) return true;
+          await this.host.deliveryCheck.checkDelivery(job);
+        } else if (done === 'pull_request') {
+          if ((await this.host.deliveryCheck.judgeRoundHead(job)) === 'unchanged') await this.roundWithoutCommit(job);
+          else await this.host.checkRoundsAfterRun(job);
+        } else if (done === 'epic_done') await this.host.epicGaps.review(job);
+        // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
+        if (done === 'issue') await this.host.inheritDeps.afterPlanner(job);
+        await this.host.epicGaps.afterReplan(job, now);
+      } finally {
+        const noDelivery = job.result === 'no_delivery' || job.delivery_retry !== deliveryRetry;
+        setOutcome?.(
+          noDelivery
+            ? 'no_delivery'
+            : infrastructureKind
+              ? 'infrastructure: ' + infrastructureKind
+              : job.result === 'handback'
+                ? 'handback'
+                : undefined,
+        );
+        this.finishAttempt(
+          job,
+          noDelivery ? 'no_delivery' : state,
+          now,
+          attemptUsage,
+          infrastructureKind,
+          conversationId,
+        );
+      }
       return true;
+    }
+    if (state === 'running') {
+      const silent = await this.silentModel(job, now);
+      if (silent !== null) {
+        this.countTokens(job, usage);
+        await this.settleTrial(job, 'error');
+        await this.requeueInfra(job, 'provider', kind, attemptUsage, now, silent);
+        return true;
+      }
     }
     // A running worker that has used much of its iteration limit without a branch is nudged (NUDGE_AT_PERCENT).
     if (state === 'running' && (await this.host.nudger.nudgeIfNoBranch(job, now))) return true;
@@ -369,9 +467,95 @@ export class RunWatcher {
     if (job.started && (job.resumed_at ?? job.started) + this.host.config.maxRunMs < now) {
       this.countTokens(job, usage);
       if (await this.resume(job, 'timeout', now)) return true;
-      return this.failed(job, 'timeout', now);
+      return this.failed(job, 'timeout', now, attemptUsage);
     }
     return costChanged;
+  }
+
+  private async requeueInfra(
+    job: Job,
+    infra: InfraKind,
+    kind: string | undefined,
+    attemptUsage: AttemptUsage | null,
+    now: number,
+    silentMinutes?: number,
+  ): Promise<void> {
+    await this.captureHistory(
+      job,
+      silentMinutes === undefined ? 'error' : 'interrupted',
+      now,
+      Promise.resolve('infrastructure: ' + infra),
+    );
+    if (silentMinutes !== undefined) {
+      this.host.logger.error(
+        job.key + ': model silent for ' + silentMinutes + ' minutes, treated as a provider failure',
+      );
+    }
+    // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
+    // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
+    const base =
+      infra === 'provider' ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label)) : undefined;
+    const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
+    if (
+      infra === 'provider' &&
+      !job.fell_back &&
+      (job.provider_fallbacks || 0) < PROVIDER_FALLBACK_LIMIT &&
+      base &&
+      fallback &&
+      fallback.tier !== base.tier &&
+      (this.host.cooldowns.get(fallback.tier) || 0) <= now
+    ) {
+      const until = now + PROVIDER_FALLBACK_HOLD_MS;
+      this.host.recordProviderHold(base.tier, now, until);
+      this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
+      this.host.logger.error(
+        job.key +
+          ': provider of tier ' +
+          base.tier +
+          ' failed, holding it until ' +
+          new Date(until).toISOString() +
+          ' and starting on ' +
+          base.fallbackTo,
+      );
+      metrics.inc('forgehands_provider_fallbacks_total');
+      if (silentMinutes !== undefined) countInfraFailure('provider');
+      this.finishAttempt(job, 'error', now, attemptUsage, infra);
+      Object.assign(job, {
+        status: 'queued',
+        started: undefined,
+        fell_back: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+        next_try: now,
+        retry_at: now,
+        provider_fallbacks: (job.provider_fallbacks || 0) + 1,
+      });
+      return;
+    }
+    // The helper owns the retry decision and clears the conversation on success.
+    const conversationId = job.conversation_id;
+    if (await retryInfra(this.host, job, infra, now)) {
+      this.finishAttempt(job, 'error', now, attemptUsage, infra, conversationId);
+      this.host.logger.error(
+        job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
+      );
+    } else {
+      this.finishAttempt(job, 'error', now, attemptUsage, infra);
+      Object.assign(job, { status: 'failed', result: 'error', finished: now });
+      await this.host.jobs.persist(now);
+      if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
+        const message =
+          kind === 'epic_done'
+            ? 'ForgeHands: the epic could not be checked because of an infrastructure failure and the retries are used up; criteria below are not assessed.'
+            : kind === 'ci_success' || kind === 'sensitive_review'
+              ? 'ForgeHands: the pull request could not be checked: infrastructure (' + infra + ') retries are used up.'
+              : 'ForgeHands: the run could not finish because of an infrastructure failure (' +
+                infra +
+                ') and the retries are used up.';
+        await this.host.markForHuman(job.event, message, 'infrastructure');
+      }
+    }
   }
 
   // A finished planner can have handed back an infrastructure blocker or left nothing at all. The ordinary planner uses shared infra
@@ -394,6 +578,7 @@ export class RunWatcher {
     const previousLabels = jobs.getLabels(key);
     let infra: 'clone' | 'provider' | null = null;
     let questionLabels: string[] | null = null;
+    let handBack = false;
     try {
       const issue = await forge.getIssue(repository, number);
       if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
@@ -421,8 +606,11 @@ export class RunWatcher {
         if (!final) return false;
         infra = classifyPlannerInfraComment(final);
         if (!infra) {
-          if (!isPlannerQuestion(final)) return false;
-          questionLabels = labels.filter((label): label is string => typeof label === 'string');
+          if (isPlannerQuestion(final)) {
+            questionLabels = labels.filter((label): label is string => typeof label === 'string');
+          } else if (/^no split (?:is )?needed[.!]?$/i.test(final[0].trimEnd())) {
+            handBack = true;
+          } else return false;
         }
       }
     } catch (error) {
@@ -457,6 +645,7 @@ export class RunWatcher {
       metrics.inc('forgehands_planner_outcomes_total', { outcome: 'question' });
       return true;
     }
+    if (handBack) return this.returnPlannerToWorker(job, previousLabels, now);
     if (!job.delivery_retry) {
       Object.assign(job, {
         status: 'queued',
@@ -478,6 +667,70 @@ export class RunWatcher {
       );
     }
     await jobs.persist(now);
+    return true;
+  }
+
+  // A positive no-split report is not silence. Re-read before swapping labels so an intervening hold or manual reroute wins.
+  async returnPlannerToWorker(job: Job, previousLabels: string[] | null, now: number): Promise<boolean> {
+    const { config, forge, jobs } = this.host;
+    const event = job.event;
+    const key = this.host.issueKey(event);
+    const repository = event.repository.full_name;
+    const number = event.issue.number;
+    const busy = () => jobs.list(true).some((run) => run.key.startsWith(key + ':'));
+    const target = this.host.plannerWorkerLabel(job);
+    const returned = this.host.plannerReturnedToWorker(job);
+    try {
+      const issue = await forge.getIssue(repository, number);
+      if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return true;
+      const labels = issue.labels.map((label) => label?.name).filter((name) => typeof name === 'string');
+      const planner = issue.labels.find((label) => label?.name === job.label);
+      const competingRoute = labels.some((name) => name !== job.label && config.routes.get(name)?.kind === 'issue');
+      const stopped = [config.blockedLabel, config.holdLabel, config.operatorLabel].some((name) =>
+        labels.includes(name),
+      );
+      if (!planner?.id || stopped || competingRoute || busy() || jobs.getLabels(key) !== previousLabels) return true;
+      if (!target || returned) {
+        await this.host.markForHuman(
+          event,
+          returned
+            ? 'ForgeHands: the planner already returned this issue to a worker. A human has to decide the next step.'
+            : 'ForgeHands: the planner found no split, but there is no unambiguous worker route. A human has to choose one.',
+          'plan_no_worker',
+        );
+        return true;
+      }
+      const worker = await forge.findOrCreateLabel(repository, target, '#0e8a16');
+      if (!worker?.id || busy() || jobs.getLabels(key) !== previousLabels) return true;
+      // Apply the worker trigger first: a failed label write must not leave the issue without a route.
+      await forge.addLabels(repository, number, [worker], 'issue');
+      await forge.removeLabel(repository, number, planner, 'issue');
+      const next = [...labels.filter((name) => name !== job.label), target];
+      job.result = 'plan_back_to_worker';
+      if (jobs.getLabels(key) === previousLabels) jobs.setLabels(key, next, now);
+      await jobs.persist(now);
+      await this.host.enqueue(
+        {
+          source: event.source,
+          type: 'issues.labeled',
+          repository: event.repository,
+          sender: { login: null },
+          label: target,
+          issue: {
+            ...event.issue,
+            title: issue.title ?? event.issue.title,
+            body: issue.body ?? event.issue.body,
+            comments: issue.comments ?? event.issue.comments,
+            html_url: issue.html_url ?? event.issue.html_url,
+            labels: next,
+          },
+        },
+        { wake: false },
+      );
+      metrics.inc('forgehands_planner_outcomes_total', { outcome: 'back_to_worker' });
+    } catch (error) {
+      this.host.logger.error('could not return planner ' + job.key + ' to a worker:', (error as Error).message);
+    }
     return true;
   }
 
@@ -709,11 +962,16 @@ export class RunWatcher {
   }
 
   // A run that ran out of time (a continuation that never started counts the same): it is either escalated (stage B) or reported (stage C, as before).
-  async failed(job: Job, state: string, now: number): Promise<boolean> {
+  async failed(job: Job, state: string, now: number, usage: AttemptUsage | null = null): Promise<boolean> {
+    const conversationId = job.conversation_id;
     Object.assign(job, { status: 'failed', result: state, finished: now });
-    this.runEnded(job, state, now);
+    await this.runEnded(job, state, now);
     // A failed run that was actually a clone failure is queued again instead of escalated or reported (see clone-handback.ts).
-    if (await this.host.deliveryCheck.cloneHandback(job)) return true;
+    if (await this.host.deliveryCheck.cloneHandback(job)) {
+      this.finishAttempt(job, state, now, usage, 'clone', conversationId);
+      return true;
+    }
+    this.finishAttempt(job, state, now, usage, null, conversationId);
     await this.settleTrial(job, state);
     if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
     return true;
@@ -785,6 +1043,7 @@ export class RunWatcher {
         !event.pull_request &&
         exhausted &&
         job.label !== splitLabel &&
+        !this.host.plannerReturnedToWorker(job) &&
         !this.host.config.epicLabels.has(job.label)
       ) {
         const number = event.issue.number;
@@ -796,6 +1055,32 @@ export class RunWatcher {
         const names = issue.labels.map((entry) => entry?.name).filter((name) => typeof name === 'string');
         if (!failed || [blockedLabel, holdLabel, operatorLabel, splitLabel].some((name) => names.includes(name)))
           return;
+        const limit = this.host.config.splitDepth;
+        if (
+          limit > 0 &&
+          (await exhaustionSplitDepth(
+            this.host.forge,
+            this.host.jobs,
+            repository,
+            number,
+            issue.body ?? event.issue.body,
+            limit,
+            this.host.logger,
+          )) >= limit
+        ) {
+          metrics.inc('forgehands_split_refused_total');
+          await this.host.markForHuman(
+            event,
+            'ForgeHands: ' +
+              what +
+              ', and this ticket is already a slice of a split ticket (SPLIT_DEPTH=' +
+              limit +
+              '). A human has to decide: make it smaller by hand, raise the limits, or drop it.',
+            'failed_run',
+            { why: state },
+          );
+          return;
+        }
         const split = await this.host.forge.findOrCreateLabel(repository, splitLabel, '#5319e7');
         await this.host.forge.addComment(
           repository,
@@ -809,6 +1094,7 @@ export class RunWatcher {
         );
         await this.host.forge.removeLabel(repository, number, failed, 'issue');
         await this.host.forge.addLabels(repository, number, [split], 'issue');
+        this.host.jobs.recordExhaustionSplit(repository, number);
         const ticket = this.host.issueKey(event);
         const labels = [...names.filter((name) => name !== job.label), splitLabel];
         this.host.noteTicket(ticket, { split_at: this.host.now() });

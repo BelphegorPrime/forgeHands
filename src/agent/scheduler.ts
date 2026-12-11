@@ -2,7 +2,9 @@
 // and the start of a conversation.
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { REVERT_BRANCH } from './bot.ts';
 import { buildPrompt } from './prompt.ts';
+import { parentHistoryContext } from './run-history-parent.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
 import { stallLine } from './review-sweep.ts';
@@ -46,6 +48,8 @@ export type SchedulerHost = Pick<
   | 'usedFor'
   | 'roundsUsedUp'
   | 'route'
+  | 'revertKeeper'
+  | 'secretValues'
   | 'sameHeadReviewEligible'
   | 'securityReview'
   | 'tierOf'
@@ -57,6 +61,21 @@ export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
+
+  private revertContext(event: Job['event']) {
+    const ref = event.pull_request?.head_ref;
+    if (!ref || !REVERT_BRANCH.test(ref)) return null;
+    const number = Number(ref.slice('ai/revert-'.length));
+    const record =
+      Number.isSafeInteger(number) && number > 0
+        ? this.host.revertKeeper.reviewSource(event.repository.full_name, number)
+        : undefined;
+    const sha = record?.sha;
+    return {
+      number,
+      sha: typeof sha === 'string' && (sha.length === 40 || sha.length === 64) && !/[^0-9a-f]/i.test(sha) ? sha : null,
+    };
+  }
 
   constructor(host: SchedulerHost) {
     this.host = host;
@@ -216,14 +235,24 @@ export class Scheduler {
   // The priorities that waiting tickets lend to their open dependencies (PRIORITY_INHERIT, see inheritedPriorities) are read once per pass.
   pickNext(now: number, tried: Set<string>): Job | null {
     const heads = new Map<string, Job>();
-    const inherited = inheritedPriorities(this.host, now);
+    const candidates = new Map<string, Job[]>();
     for (const job of this.host.jobs.list('queued')) {
       if (tried.has(job.id) || (job.next_try && job.next_try > now) || !this.hasRoom(job, now)) continue;
       const repo = job.event.repository.full_name.toLowerCase();
-      const best = heads.get(repo);
-      if (!best || this.before(job, best, now, inherited)) heads.set(repo, job);
+      const list = candidates.get(repo) ?? [];
+      list.push(job);
+      candidates.set(repo, list);
     }
-    if (!heads.size) return null;
+    if (!candidates.size) return null;
+    const inherited = inheritedPriorities(this.host, now);
+    // Pick only the head in each repository. Sorting every candidate list here repeats work for each dispatched job.
+    for (const [repo, list] of candidates) {
+      let head: Job | undefined;
+      for (const job of list) {
+        if (!head || this.before(job, head, now, inherited)) head = job;
+      }
+      if (head) heads.set(repo, head);
+    }
     const recent = new Map<string, number>();
     for (const job of this.host.jobs
       .list()
@@ -245,6 +274,18 @@ export class Scheduler {
         pick = { repo, job, score, weight };
     }
     return pick!.job;
+  }
+
+  // The queue view sorts by the same comparison that pickNext uses to pick a single head.
+  orderQueued(jobs: Job[], now: number): Job[] {
+    return this.sortQueued(jobs, now, inheritedPriorities(this.host, now));
+  }
+
+  // Copy `jobs` sorted with `before` against the given inheritance snapshot, so every caller sorts by the same comparison.
+  private sortQueued(jobs: Job[], now: number, inherited: Map<string, number>): Job[] {
+    return [...jobs].sort((a, b) =>
+      this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0,
+    );
   }
 
   // Order within a repository: work on a ticket that has begun (a round, a review, a fix, a conflict, an epic review) before a new ticket, so
@@ -278,18 +319,22 @@ export class Scheduler {
   holdOf(
     job: Job,
     now: number,
-  ): { reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly'; tier?: string } | null {
+  ): {
+    reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly';
+    tier?: string;
+    scope?: 'global' | 'tier';
+  } | null {
     if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
     if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency' };
+    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
     const tierLimit = effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier;
     if (running.filter((other) => this.host.tierOf(other) === tier).length >= tierLimit)
-      return { reason: 'concurrency' };
+      return { reason: 'concurrency', tier, scope: 'tier' };
     const startedLastHour = this.host.jobs
       .list()
       .filter((other) => other.started && other.started > now - 3600000).length;
@@ -298,6 +343,8 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    // Release starts stay held until the follow-up ticket validates and serializes them.
+    if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) return false;
     if (
@@ -382,7 +429,7 @@ export class Scheduler {
     // PLAN_ANSWER_RESTARTS: a planner run records the dependencies it starts with; an answer later counts only the sub-issues created since (planAnswer).
     // Without a readable forge the snapshot stays out, and planAnswer falls back to the creation dates.
     delete job.deps_before;
-    delete job.parent_deps;
+    delete job.local_parent_deps;
     if (this.host.isPlannerLabel(job.label) && !job.event.pull_request && this.host.config.forgejo) {
       try {
         const before = await this.host.forge.dependencies(job.event.repository.full_name, job.event.issue.number);
@@ -392,8 +439,14 @@ export class Scheduler {
             .filter((number: unknown) => Number.isInteger(number))
             .sort((a: number, b: number) => a - b);
         if (Array.isArray(before))
-          job.parent_deps = before
-            .filter((issue: Json) => issue.state === 'open' && Number.isInteger(issue.number))
+          job.local_parent_deps = before
+            .filter(
+              (issue) =>
+                issue.dependencyRepository === job.event.repository.full_name.toLowerCase() &&
+                issue.state === 'open' &&
+                Number.isSafeInteger(issue.number) &&
+                issue.number > 0,
+            )
             .map((issue: Json) => issue.number)
             .sort((a: number, b: number) => a - b);
       } catch (error) {
@@ -423,6 +476,23 @@ export class Scheduler {
       !this.host.isPlannerLabel(job.label)
         ? await this.host.preflight.notesOf(job.event)
         : [];
+    const parentContext =
+      this.host.config.runHistoryParentContext &&
+      route.kind === 'issue' &&
+      !job.event.bot &&
+      !job.event.epic &&
+      !job.event.pull_request &&
+      !this.host.isPlannerLabel(job.label)
+        ? await parentHistoryContext(
+            this.host.forge,
+            this.host.jobs.file,
+            job.event.repository.full_name,
+            job.event.issue.number,
+            now,
+            this.host.config.runHistoryDays,
+            this.host.secretValues(),
+          )
+        : '';
     // A Git global config file of the run's own, so that two conversations of the same checkout never share what one writes with
     // `git config --global` (a credential helper, an include, a URL rewrite). It lives outside every checkout: created before a
     // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
@@ -446,7 +516,11 @@ export class Scheduler {
         content: [
           {
             type: 'text',
-            text: buildPrompt(job.event, this.host.config, checks, notes) + handbackLine(job) + stallLine(job.event),
+            text:
+              buildPrompt(job.event, this.host.config, checks, notes, undefined, this.revertContext(job.event)) +
+              handbackLine(job) +
+              stallLine(job.event) +
+              parentContext,
           },
         ],
       },
@@ -469,6 +543,8 @@ export class Scheduler {
     body.secrets = Object.fromEntries(
       secrets.map(([name, value]) => [name, { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' }]),
     );
+    // Evidence belongs only to a successful conversation from this attempt.
+    delete job.scope_launch;
     // A dry run judges and schedules as usual, but starts nothing: the job ends as `dry` with the message the agent would have got.
     // `started` stays set so that the hourly limit and the round count behave as live.
     if (dry) {
@@ -491,10 +567,20 @@ export class Scheduler {
       const reviewer = job.event.same_head_review
         ? await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value)
         : undefined;
-      const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const created = (await response.json()) as Json;
-      if (!created?.id) throw new Error('response without conversation id');
+      let created: Json;
+      let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
+      try {
+        const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
+        if (!response.ok) {
+          if (response.status >= 400 && response.status < 500 && response.status !== 408) outcome = 'client_error';
+          throw new Error('HTTP ' + response.status);
+        }
+        created = (await response.json()) as Json;
+        if (!created?.id) throw new Error('response without conversation id');
+        outcome = 'confirmed';
+      } finally {
+        metrics.inc('forgehands_openhands_start_requests_total', { kind: route.kind, outcome });
+      }
       if (trial) {
         confirmed = await this.host.confirmCloneTrial(job.id, created.id);
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
@@ -508,6 +594,20 @@ export class Scheduler {
         round_finding: roundFinding,
         same_head_reviewer: reviewer,
       });
+      if (
+        !job.event.bot &&
+        !job.event.same_head_review &&
+        !this.host.isPlannerLabel(job.label) &&
+        ((!job.event.pull_request && route.kind === 'issue') ||
+          (job.event.pull_request && route.kind === 'pull_request'))
+      ) {
+        // Use the secret in the actual payload, not a reconstruction from the tier or the forge account.
+        const login = await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value, {
+          fresh: true,
+          logFailure: false,
+        });
+        if (login && /^[a-z0-9][a-z0-9_.-]{0,254}$/.test(login)) job.scope_launch = { login };
+      }
       // Sticky attribution: only a successful provider-attributed fallback start sets it, and a later start never clears it.
       if (providerFallback) job.provider_fell_back = true;
       // The provider actually started the run, so its recorded retry wait ends now instead of at the scheduled retry time.

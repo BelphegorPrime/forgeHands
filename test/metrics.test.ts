@@ -22,6 +22,7 @@ let dir;
 let clock;
 let states;
 let failStarts;
+let startResponse;
 let forgejoStatus;
 
 const env = (extra = {}) => ({
@@ -57,6 +58,7 @@ function fakeApi() {
           head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
         }),
       };
+    if (request.method === 'POST' && startResponse) return startResponse();
     if (request.method === 'POST')
       return failStarts
         ? { ok: false, status: 503 }
@@ -102,6 +104,7 @@ beforeEach(async () => {
   clock = 1_000_000;
   states = {};
   failStarts = false;
+  startResponse = undefined;
   forgejoStatus = 200;
   metrics.reset();
 });
@@ -294,6 +297,97 @@ test('runs: started and finished by kind and end state, duration, error retries,
   await dispatcher.enqueue(event('ai:ready', 2));
   await dispatcher.tick();
   assert.equal(sample(metrics.render(), 'forgehands_openhands_api_errors_total{class="5xx"}'), 1);
+});
+
+test('conversation creation outcomes distinguish missing confirmation from client errors and actual starts', async () => {
+  const name = 'forgehands_openhands_start_requests_total';
+  const outcome = (detail) => name + '{kind="issue",outcome="' + detail + '"}';
+  assert.equal(sample(metrics.render(), name), undefined);
+  const { dispatcher } = await build();
+  const cases = [
+    () => {
+      throw new Error('connection lost');
+    },
+    () => new Response(null, { status: 408 }),
+    () => new Response(null, { status: 503 }),
+    () => new Response('not json', { status: 201 }),
+    () => Response.json({}, { status: 201 }),
+    () => new Response(null, { status: 429 }),
+  ];
+  for (const [index, response] of cases.entries()) {
+    startResponse = response;
+    await dispatcher.enqueue(event('ai:ready', index + 1));
+    await dispatcher.tick();
+  }
+  assert.equal(sample(metrics.render(), 'forgehands_runs_started_total{kind="issue"}'), undefined);
+  startResponse = undefined;
+  await dispatcher.enqueue(event('ai:ready', cases.length + 1));
+  await dispatcher.tick();
+  const text = metrics.render();
+  assert.equal(sample(text, outcome('unconfirmed')), 5);
+  assert.equal(sample(text, outcome('client_error')), 1);
+  assert.equal(sample(text, outcome('confirmed')), 1);
+  assert.equal(sample(text, 'forgehands_runs_started_total{kind="issue"}'), 1);
+});
+
+test('dry runs make no conversation creation requests', async () => {
+  const { dispatcher } = await build({ DRY_RUN: '1' });
+  await dispatcher.enqueue(event('ai:ready', 1));
+  await dispatcher.tick();
+  assert.doesNotMatch(metrics.render(), /^forgehands_openhands_start_requests_total/m);
+});
+
+test('orphan sweep actions render a distinct counter series with one-step deltas', () => {
+  const name = 'forgehands_orphan_sweep_actions_total';
+  const actions = ['review', 'changes', 'conflict', 'branch_update', 'handover'];
+  const initial = metrics.render();
+  assert.ok(initial.includes('# HELP ' + name + ' '));
+  assert.ok(initial.includes('# TYPE ' + name + ' counter'));
+  assert.equal(sample(initial, name), undefined);
+  const oldSweep = sample(initial, 'forgehands_review_sweep_starts_total');
+
+  const values = () => actions.map((action) => sample(metrics.render(), name + '{action="' + action + '"}') ?? 0);
+  for (const action of [...actions, 'review']) {
+    const before = values();
+    metrics.inc(name, { action });
+    assert.deepEqual(
+      values(),
+      before.map((count, i) => count + Number(actions[i] === action)),
+    );
+  }
+  const lines = metrics
+    .render()
+    .split('\n')
+    .filter((line) => line.startsWith(name));
+  assert.equal(lines.length, actions.length);
+  assert.ok(lines.every((line) => /^forgehands_orphan_sweep_actions_total\{action="[a-z_]+"\} [12]$/.test(line)));
+  assert.equal(sample(metrics.render(), 'forgehands_review_sweep_starts_total'), oldSweep);
+});
+
+test('labelled counters never emit a bare series while unlabelled waits start at zero', () => {
+  const cases: { name: string; labels: Record<string, string>; keys: string }[] = [
+    {
+      name: 'forgehands_merge_decisions_total',
+      labels: { result: 'merged', reason: 'merged' },
+      keys: 'reason="merged",result="merged"',
+    },
+    { name: 'forgehands_infra_failures_total', labels: { kind: 'clone' }, keys: 'kind="clone"' },
+    { name: 'forgehands_planner_outcomes_total', labels: { outcome: 'split' }, keys: 'outcome="split"' },
+    { name: 'forgehands_handbacks_total', labels: { kind: 'retry' }, keys: 'kind="retry"' },
+  ];
+  const initial = metrics.render();
+  for (const { name, labels, keys } of cases) {
+    assert.ok(initial.includes('# TYPE ' + name + ' counter'));
+    assert.equal(sample(initial, name), undefined, name);
+    metrics.inc(name, labels);
+    const after = metrics.render();
+    assert.equal(sample(after, name), undefined, name);
+    assert.equal(sample(after, name + '{' + keys + '}'), 1);
+  }
+  const waits = 'forgehands_wait_cycles_broken_total';
+  assert.equal(sample(initial, waits), 0);
+  metrics.inc(waits);
+  assert.equal(sample(metrics.render(), waits), 1);
 });
 
 test('Forgejo API errors count by class', async () => {

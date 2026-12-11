@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { attemptOutcomes } from '../src/agent/attempt-outcomes.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '../src/agent/bot.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
@@ -70,11 +71,13 @@ function freshWorld() {
     closed: [],
     statuses: { [PARENT]: { state: 'success', total_count: 1 } },
     writes: [],
+    transportCalls: 0,
     reopenFails: false,
     commentFails: false,
   };
 }
 async function send(url, request) {
+  world.transportCalls += 1;
   const u = new URL(url);
   if (u.host !== 'forge.example') {
     if (request.method === 'POST') {
@@ -145,6 +148,43 @@ function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA } = {}) {
     base: { ref: 'main' },
   };
 }
+function recordDeliveryAttempt(jobs) {
+  const row = {
+    schemaVersion: 1,
+    jobKey: `${repo}#26:ai:ready`,
+    conversationId: 'after-revert-delivery',
+    repository: repo,
+    issue: 26,
+    pullRequest: 27,
+    route: 'ai:ready',
+    profile: 'smart',
+    tier: 'smart',
+    workflowKind: 'issue',
+    workflowStage: 'work',
+    round: 0,
+    retry: 0,
+    queuedAt: clock - 2 * 3600000,
+    startedAt: clock - 2 * 3600000,
+    finishedAt: clock - 3600000,
+    terminalReason: 'completed',
+    infrastructureKind: null,
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens: {
+      prompt: 1000,
+      completion: 200,
+      cache_read: 10,
+      cache_write: 20,
+      reasoning: 30,
+    },
+    costAmount: 0.25,
+    costCurrency: 'USD',
+    reviewVerdict: null,
+  };
+  jobs.recordAttempt(row);
+  return row;
+}
 const red = (sha = SHA) => ({
   type: 'ci.main_failure',
   source: 'forgejo',
@@ -212,6 +252,7 @@ test('a merged revert reopens the ticket, quotes the cause once, and starts the 
   await t.dispatcher.enqueue(red());
   assert.equal(t.jobs.reverts.length, 1);
   assert.equal(t.jobs.reverts[0].issue, 26);
+  assert.equal(t.dispatcher.revertKeeper.reviewSource('owner/hello', 27)?.issue, 26);
   merged(40, 27);
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(world.issue.state, 'open', 'the ticket is reopened');
@@ -271,6 +312,104 @@ test('the second revert of the same ticket hits the limit: the ticket is blocked
   assert.equal(t.jobs.reverts.find((entry) => entry.number === 29).blocked, true);
 });
 
+test('a confirmed revert removes completion credit but retains attempts and spend on replay and restart', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: clock });
+  const t = await build();
+  seed(t);
+  const attempt = recordDeliveryAttempt(t.jobs);
+  assert.deepEqual(t.jobs.listAttempts(clock), [attempt]);
+  await t.dispatcher.enqueue(red());
+
+  const beforeRows = t.jobs.listAttempts(clock);
+  assert.deepEqual(beforeRows, [attempt]);
+  const before = attemptOutcomes(t.jobs, clock);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].issue, 26);
+  assert.equal(before[0].verifiedCompletions, 1);
+  assert.deepEqual(before[0].attemptIds, [repo + '#26:ai:ready|after-revert-delivery']);
+
+  merged(40, 27);
+  await t.dispatcher.closeMergedTickets(pushDefault());
+  const confirmed = attemptOutcomes(t.jobs, clock);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].issue, 26);
+  assert.equal(confirmed[0].verifiedCompletions, 0);
+  assert.equal(confirmed[0].reverted, true);
+  assert.equal(confirmed[0].reopened, true);
+  // Confirmation starts the scheduled revert and the fresh worker run.
+  // Neither is a second copy of the original, already-paid delivery attempt.
+  const newAttempt = {
+    ...attempt,
+    pullRequest: null,
+    profile: WORKER,
+    tier: 'free',
+    workflowStage: 'ordinary',
+    queuedAt: clock,
+    startedAt: clock,
+    finishedAt: null,
+    terminalReason: null,
+    tokens: null,
+    costAmount: null,
+    costCurrency: null,
+  };
+  const revertJobKey = repo + '!pr27:main:red:' + SHA.slice(0, 8);
+  const confirmedRows = [
+    ...beforeRows,
+    {
+      ...newAttempt,
+      jobKey: revertJobKey,
+      conversationId: 'conv-1',
+      issue: 27,
+      route: 'main:red',
+      profile: REVERTER,
+      workflowKind: 'main_red',
+    },
+    { ...newAttempt, conversationId: 'conv-2' },
+  ];
+  assert.deepEqual(confirmed[0].attemptIds, [
+    revertJobKey + '|conv-1',
+    ...before[0].attemptIds,
+    attempt.jobKey + '|conv-2',
+  ]);
+  assert.deepEqual(t.jobs.listAttempts(clock), confirmedRows);
+
+  await t.dispatcher.closeMergedTickets(pushDefault());
+  assert.deepEqual(attemptOutcomes(t.jobs, clock), confirmed);
+  assert.deepEqual(t.jobs.listAttempts(clock), confirmedRows);
+  await t.jobs.persist(clock);
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
+  assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
+  const restarted = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  await restarted.closeMergedTickets(pushDefault());
+  assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
+  assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
+  assert.equal(openhands.length, 2);
+});
+
+test('a red default branch keeps completion credit when revert retries are disabled and no revert is confirmed', async () => {
+  const t = await build({ REVERT_RETRIES: '0' });
+  seed(t);
+  const attempt = recordDeliveryAttempt(t.jobs);
+  assert.deepEqual(t.jobs.listAttempts(clock), [attempt]);
+  const before = attemptOutcomes(t.jobs, clock);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].issue, 26);
+  assert.equal(before[0].verifiedCompletions, 1);
+
+  await t.dispatcher.enqueue(red());
+  assert.equal(t.jobs.reverts.filter((entry) => entry.issue === 26).length, 0);
+  assert.equal(t.dispatcher.revertKeeper.revertOf(repo, 27), undefined);
+  assert.equal(t.jobs.list().some((job) => job.event.revert_retry), false);
+  const after = attemptOutcomes(t.jobs, clock);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].issue, 26);
+  assert.equal(after[0].verifiedCompletions, 1);
+  assert.equal(after[0].reverted, null);
+  assert.equal(after[0].reopened, null);
+});
+
 test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no restart', async () => {
   const t = await build({ REVERT_RETRIES: '0' });
   seed(t);
@@ -278,7 +417,13 @@ test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no res
   assert.equal(t.jobs.reverts.length, 1);
   assert.equal(t.jobs.reverts[0].issue, 0);
   assert.equal(t.jobs.reverts[0].sha, SHA);
-  assert.equal(t.dispatcher.revertKeeper.reviewSource('Owner/Hello', 27), t.jobs.reverts[0]);
+  const source = t.dispatcher.revertKeeper.reviewSource('owner/hello', 27);
+  assert.equal(source, t.jobs.reverts[0]);
+  assert.equal(source.number, 27);
+  assert.equal(source.sha, SHA);
+  assert.equal(source.issue, 0);
+  assert.equal(source.restarted, undefined);
+  assert.equal(source.reopened, undefined);
   assert.equal(t.dispatcher.revertKeeper.revertOf('owner/hello', 27), undefined);
   merged(40, 27);
   await t.dispatcher.closeMergedTickets(pushDefault());
@@ -288,6 +433,31 @@ test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no res
   assert.equal(loadConfig(env({ REVERT_RETRIES: '0' })).revertRetries, 0);
   assert.equal(loadConfig(env()).revertRetries, 1);
   assert.throws(() => loadConfig(env({ REVERT_RETRIES: '6' })), /REVERT_RETRIES must be an integer between 0 and 5/);
+});
+
+test('reloaded review metadata is local, scoped by repository and pull request, and not restart-eligible', async () => {
+  const t = await build({ REVERT_RETRIES: '0' });
+  seed(t);
+  await t.dispatcher.enqueue(red());
+  await t.jobs.persist(clock);
+
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const again = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  const calls = world.transportCalls;
+  const writes = world.writes.length;
+  const source = again.revertKeeper.reviewSource('owner/hello', 27);
+  assert.ok(source);
+  assert.equal(source, reloaded.reverts[0]);
+  assert.equal(source.number, 27);
+  assert.equal(source.sha, SHA);
+  assert.equal(source.issue, 0);
+  assert.equal(again.revertKeeper.reviewSource('OWNER/HELLO', 27), source);
+  assert.equal(again.revertKeeper.reviewSource('owner/other', 27), undefined);
+  assert.equal(again.revertKeeper.reviewSource('owner/hello', 28), undefined);
+  assert.equal(again.revertKeeper.revertOf('owner/hello', 27), undefined);
+  assert.equal(world.transportCalls, calls);
+  assert.equal(world.writes.length, writes);
 });
 
 test('a failed queue save keeps pre-existing revert metadata and drops the failed job', async () => {
@@ -325,7 +495,11 @@ test('a revert of a bot pull request or of a pull request without a ticket is re
   seed(t, { number: 30, branch: 'renovate/dep-1.x' });
   await t.dispatcher.enqueue(red());
   assert.equal(t.jobs.reverts.length, 1, 'review metadata for a bot pull request');
-  assert.equal(t.jobs.reverts[0].issue, 0);
+  const source = t.dispatcher.revertKeeper.reviewSource('owner/hello', 30);
+  assert.ok(source);
+  assert.equal(source.number, 30);
+  assert.equal(source.sha, SHA);
+  assert.equal(source.issue, 0);
   merged(50, 30);
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(reopens().length, 0);
@@ -377,6 +551,7 @@ test('the revert record survives a restart: the ledger reloads it, and the dupli
   assert.equal(reloaded.reverts.length, 1);
   assert.equal(reloaded.reverts[0].restarted, true);
   const again = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  assert.equal(again.revertKeeper.reviewSource('owner/hello', 27)?.issue, 26);
   await again.closeMergedTickets(pushDefault());
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);
 });
@@ -546,7 +721,9 @@ test('a red revert whose ledger holds a pull request ref is told as a revert, no
     two_keys: false,
   });
   world.pulls[40] = forgejoShape(40, 'ai/revert-27', { title: 'WIP: Revert: Add the feature' });
+  const before = t.jobs.reverts.length;
   assert.equal((await t.dispatcher.enqueue(red())).status, 'revert_red_told');
+  assert.equal(t.jobs.reverts.length, before);
   assert.equal(t.jobs.reverts.length, 0, 'no record for a revert of a revert');
   await t.dispatcher.tick();
   assert.equal(starts().length, 0);

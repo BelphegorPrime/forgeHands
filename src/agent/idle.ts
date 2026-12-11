@@ -63,7 +63,7 @@ export class IdleReporter {
         continue;
       }
       reasons[hold.reason] += 1;
-      if (hold.tier) tiers.add(hold.tier);
+      if (hold.reason === 'quota' && hold.tier) tiers.add(hold.tier);
     }
     return { reasons, tiers: [...tiers].sort(), cycles: cycles.map(cycleText) };
   }

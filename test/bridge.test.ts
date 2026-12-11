@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { after, before, test } from 'node:test';
+import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
-import { loadConfig } from '../src/config.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
 import { verifyForgejoSignature } from '../src/webhook/security.ts';
 
@@ -35,13 +35,15 @@ function fixture(overrides = {}) {
     ...overrides,
   };
 }
-async function post(body, opts = {}) {
-  const raw = Buffer.from(JSON.stringify(body));
+function post(body, opts = {}) {
+  return postRaw(Buffer.from(JSON.stringify(body)), opts);
+}
+async function postRaw(raw, opts = {}) {
   const signature = createHmac('sha256', config.forgejoSecret).update(raw).digest('hex');
   return fetch(base + '/webhooks/forgejo', {
     method: 'POST',
     headers: {
-      'content-type': 'application/json',
+      'content-type': opts.contentType ?? 'application/json',
       'x-forgejo-event': opts.event || 'issues',
       'x-forgejo-signature': opts.signature ?? signature,
       'x-gitea-delivery': opts.delivery || 'delivery-001',
@@ -113,4 +115,25 @@ test('open with already-applied label is accepted', async () => {
 test('health check is available', async () => {
   const response = await fetch(base + '/healthz');
   assert.equal(response.status, 200);
+});
+
+test('webhook still checks media type and signature before parsing JSON syntax', async () => {
+  const malformed = Buffer.from('{');
+  for (const [options, status, error] of [
+    [{ contentType: 'text/plain', signature: 'invalid' }, 415, 'expected_json'],
+    [{ signature: 'invalid' }, 401, 'invalid_signature'],
+    [{ contentType: 'Application/Json; charset=utf-8' }, 400, 'invalid_json'],
+  ]) {
+    const response = await postRaw(malformed, options);
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error });
+  }
+});
+
+test('parsed values still reach the provider normalizer instead of failing the JSON transport check', async () => {
+  for (const payload of [null, [], 1, 'text']) {
+    const response = await post(payload, { delivery: 'delivery-non-event' });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { status: 'ignored' });
+  }
 });

@@ -18,6 +18,8 @@ const COUNTERS: Record<string, string> = {
   forgehands_webhook_deliveries_total:
     'Webhook deliveries by Forgejo event and result (accepted, ignored, duplicate, rejected_signature, failed).',
   forgehands_runs_started_total: 'Agent runs started, by route kind.',
+  forgehands_openhands_start_requests_total:
+    'OpenHands conversation creation requests by route kind and outcome (confirmed, client_error, unconfirmed).',
   forgehands_rounds_without_commit_total:
     'Follow-up attempts that finished with the same pull request head, by repository.',
   forgehands_runs_finished_total:
@@ -45,12 +47,14 @@ const COUNTERS: Record<string, string> = {
   forgehands_workspace_cleaned_total:
     'Clone directories of the workspace deleted by the cleanup (WORKSPACE_CLEANUP_DIR).',
   forgehands_notifications_total:
-    'Notifications to the human by channel, kind (handover, blocked, conflict, failed, reminder, digest, disk_full) and result (sent, failed, dry).',
+    'Notifications to the human by channel, kind (handover, blocked, conflict, failed, reminder, digest, disk_full, idle) and result (sent, failed, dry).',
   forgehands_dry_run_writes_total: 'Writes that a dry run only logged (DRY_RUN).',
   forgehands_revert_retries_total:
     'Tickets started again after their change was reverted for turning the default branch red (REVERT_RETRIES).',
   forgehands_review_sweep_starts_total:
     'Reviews started by the review sweep for a head that had none in the ledger (REVIEW_SWEEP_MINUTES).',
+  forgehands_orphan_sweep_actions_total:
+    'Successful orphan pull request recovery actions in the review sweep, by action (review, changes, conflict, branch_update, handover).',
   forgehands_epic_sweep_starts_total:
     'Epic reviews (epic_done) started by the epic sweep (REVIEW_SWEEP_MINUTES) because every sub-issue of an open epic was closed and no epic review had run since, once per default-branch head.',
   forgehands_conversations_deleted_total:
@@ -73,6 +77,7 @@ const COUNTERS: Record<string, string> = {
     'Tickets or pull requests found deleted in the forge (a 404 on their own read); their waiting and queued jobs are dropped.',
   forgehands_nudges_total:
     'Worker runs that used much of their iteration limit without a pushed branch and were told to stop exploring and push (NUDGE_AT_PERCENT), by route kind.',
+  forgehands_split_refused_total: 'Automatic exhaustion splits refused because the configured depth cap was reached.',
   forgehands_failure_escalations_total:
     'Runs that ended stuck, timed out or out of iterations (rounds), or finished twice without a delivery (issues), and started once more on the profile of their escalate_to route (FAILURE_ESCALATE).',
   forgehands_handbacks_total:
@@ -88,7 +93,8 @@ const COUNTERS: Record<string, string> = {
   forgehands_reverts_needing_human_total:
     'Merges after which a red default branch needed a human (no revert route, a revert that went red, a ticket blocked after its revert), by repository.',
   forgehands_comment_ignored_total:
-    'Answers of HUMAN_LOGIN to a planner that started nothing, by reason (has_sub_issues, not_open, label_gone, plan_stopped, links_unknown, issue_unreadable, plan_answers_used_up).',
+    'Answers of HUMAN_LOGIN to a planner that started nothing, by reason (has_sub_issues, not_open, label_gone, plan_stopped, links_unknown, issue_unreadable, plan_answers_used_up).' +
+    ' Manual Epic review refusals: epic_review_not_human or epic_review_sender_not_allowed.',
   forgehands_preflight_total:
     'Worker tickets checked by the ticket pre-flight (TICKET_PREFLIGHT), by result (ok, rejected, advised, skipped) and rule (1 to 4 for a rejection or an advisory finding, none otherwise); a rejection counts once per blocking rule it breaks (TICKET_PREFLIGHT_BLOCK), an advised finding once per advisory rule, a skip is a ticket worked on before or with an open pull request.',
   forgehands_clone_breaker_transitions_total:
@@ -272,19 +278,24 @@ const LABELLED: Record<string, true> = Object.fromEntries(
   [
     'forgehands_webhook_deliveries_total',
     'forgehands_runs_started_total',
+    'forgehands_openhands_start_requests_total',
     'forgehands_runs_finished_total',
     'forgehands_rounds_without_commit_total',
     'forgehands_merges_total',
     'forgehands_merge_refusals_total',
+    'forgehands_merge_decisions_total',
     'forgehands_blocks_total',
     'forgehands_tier_runs_total',
     'forgehands_openhands_api_errors_total',
     'forgehands_forgejo_api_errors_total',
+    'forgehands_infra_failures_total',
     'forgehands_notifications_total',
     'forgehands_resumes_total',
     'forgehands_nudges_total',
+    'forgehands_handbacks_total',
     'forgehands_tokens_total',
-    'forgehands_wait_cycles_broken_total',
+    'forgehands_planner_outcomes_total',
+    'forgehands_orphan_sweep_actions_total',
     'forgehands_stuck_pr_blocks_total',
     'forgehands_epic_gaps_total',
     'forgehands_stalled_ticket_actions_total',

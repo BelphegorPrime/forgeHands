@@ -5,8 +5,10 @@ import { classifyCloneHandback } from './clone-handback.ts';
 import { retryInfra } from './infra-failure.ts';
 import { classifyHandback, handbackOf } from './handback.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
+import { detectScopeHandback } from './scope-handback.ts';
+import { extendScopeFiles } from './scope-request.ts';
 import { metrics } from '../metrics.ts';
-import type { ForgeEvent, Job, Json } from '../types.ts';
+import type { AttemptRecord, ForgeEvent, Job, Json } from '../types.ts';
 import type { Comment, Issue, PullRequest } from '../types/forge.ts';
 import type { CloneTrialOutcome } from './clone-breaker.ts';
 import type { Dispatcher } from './dispatch.ts';
@@ -18,6 +20,7 @@ export type DeliveryCheckHost = Pick<
   | 'forge'
   | 'forgeLoginForToken'
   | 'handback'
+  | 'isPlannerLabel'
   | 'jobs'
   | 'logger'
   | 'markForHuman'
@@ -42,6 +45,14 @@ const verifiedSameRepository = (pr: PullRequest, repository: string): boolean =>
   const head = pr?.head?.repo?.full_name;
   return typeof head === 'string' && head.toLowerCase() === repository.toLowerCase();
 };
+
+type ScopeBaseline = NonNullable<NonNullable<Job['scope_launch']>['issue_baseline']>;
+const scopeSha = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+const scopeNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+const scopeRepo = (value: unknown): value is string =>
+  typeof value === 'string' && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(value);
 
 type CommentReads = {
   login: () => Promise<string | null>;
@@ -71,6 +82,162 @@ export class DeliveryCheck {
     if (!job.round_start_head) return 'unknown';
     const head = await this.readRoundHead(job);
     return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
+  }
+
+  // Keep the result attempt-local until the start has succeeded and its worker identity has been confirmed.
+  async captureScopeEvidence(job: Job): Promise<(started: Job) => void> {
+    const baseline = job.event.pull_request ? undefined : await this.issueScopeBaseline(job);
+    return (started) => {
+      if (!started.scope_launch) return;
+      if (baseline) started.scope_launch.issue_baseline = baseline;
+      else delete started.scope_launch.issue_baseline;
+    };
+  }
+
+  private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
+    const { forge, config } = this.host;
+    const repository = job.event.repository.full_name;
+    if (!config.forgejo || config.forge === 'gitlab' || !scopeRepo(repository) || !scopeNumber(job.event.issue.number))
+      return;
+    const branch = 'ai/issue-' + job.event.issue.number;
+    try {
+      let branchTip: string | null;
+      try {
+        branchTip = await forge.branchTip(repository, branch);
+        // In the Forgejo adapter a successful but malformed branch response also produces null.
+        if (!scopeSha(branchTip)) return;
+      } catch (error) {
+        if (
+          !(error instanceof Error) ||
+          error.message !== 'GET /branches/' + encodeURIComponent(branch) + ' -> HTTP 404'
+        )
+          return;
+        branchTip = null;
+      }
+      const seen = new Set<number>();
+      let pull: ScopeBaseline['pull'] = null;
+      // Stop only on an empty page: a forge may cap page sizes below our requested limit.
+      for (let page = 1; page <= 20; page++) {
+        const entries = await forge.listPulls(repository, { state: 'all', limit: 50, page });
+        if (!Array.isArray(entries) || entries.length > 50) return;
+        if (!entries.length) return { branchTip, pull };
+        for (const entry of entries) {
+          if (!scopeNumber(entry?.number) || seen.has(entry.number)) return;
+          seen.add(entry.number);
+          const headRepo = entry?.head?.repo?.full_name;
+          if (scopeRepo(headRepo) && !verifiedSameRepository(entry, repository)) continue;
+          const ref = pullBranch(entry);
+          if (!ref) return;
+          if (ref !== branch) continue;
+          if (!scopeRepo(headRepo) || !scopeSha(entry.head?.sha) || pull) return;
+          pull = { pullNumber: entry.number, head: entry.head.sha };
+        }
+      }
+    } catch {
+      // If the forge cannot prove absence, there is no verified basis for a handback.
+    }
+  }
+
+  async scopeDiscussion(job: Job): Promise<{ issue: Issue; pull: PullRequest | null } | null> {
+    const launch = job.scope_launch;
+    const { forge, config } = this.host;
+    const { repository, issue: ref, pull_request: eventPull } = job.event;
+    if (
+      !launch ||
+      !config.forgejo ||
+      config.forge === 'gitlab' ||
+      !scopeRepo(repository.full_name) ||
+      !scopeNumber(ref.number) ||
+      !job.conversation_id ||
+      !job.started
+    )
+      return null;
+    const key = repository.full_name;
+    const branch = 'ai/issue-' + ref.number;
+    try {
+      const issue = await forge.getIssue(key, ref.number);
+      if (issue?.number !== ref.number || issue.state !== 'open' || issue.pull_request) return null;
+      if (eventPull) {
+        if (!scopeNumber(eventPull.number) || !scopeSha(job.round_start_head)) return null;
+        const pull = await forge.getPull(key, eventPull.number);
+        return pull?.number === eventPull.number &&
+          pull.state === 'open' &&
+          pull.merged === false &&
+          verifiedSameRepository(pull, key) &&
+          pullBranch(pull) === branch &&
+          pull.head?.sha === job.round_start_head
+          ? { issue, pull }
+          : null;
+      }
+      const baseline = launch.issue_baseline;
+      if (!baseline) return null;
+      const current = await this.issueScopeBaseline(job);
+      if (
+        !current ||
+        baseline.branchTip !== current.branchTip ||
+        baseline.pull?.pullNumber !== current.pull?.pullNumber ||
+        baseline.pull?.head !== current.pull?.head
+      )
+        return null;
+      if (!current.pull) return { issue, pull: null };
+      const pull = await forge.getPull(key, current.pull.pullNumber);
+      return pull?.number === current.pull.pullNumber &&
+        verifiedSameRepository(pull, key) &&
+        pullBranch(pull) === branch &&
+        pull.head?.sha === current.pull.head &&
+        pull.state === 'open' &&
+        pull.merged === false
+        ? { issue, pull }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async findScopeHandback(job: Job): Promise<string[] | null> {
+    // Other forges do not yet provide the same completeness guarantees.
+    if (this.host.config.forge !== 'forgejo') return null;
+    return detectScopeHandback(job, this.host.now(), this.host.jobs, this.host.forge, (current) =>
+      this.scopeDiscussion(current),
+    );
+  }
+
+  // A verified no-delivery report can ask for more scope, never grant it.
+  async handleScopeHandback(job: Job): Promise<boolean> {
+    const { config, jobs } = this.host;
+    const { repository, issue, bot } = job.event;
+    if (bot || this.host.isPlannerLabel(job.label)) return false;
+    if (job.scopeHandback) return true;
+    const paths = await this.findScopeHandback(job);
+    if (!paths) return false;
+    if (this.superseded(job)) return true;
+
+    const key = repository.full_name.toLowerCase() + '#' + issue.number;
+    const prior = jobs.scopeRequests.get(key);
+    const replay =
+      prior &&
+      (prior.jobId === job.id ||
+        (prior.paths.length === paths.length && prior.paths.every((path) => paths.includes(path))));
+    const needsHuman = prior
+      ? prior.phase !== 'blocked' && !replay
+      : !config.splitLabel || !this.host.isPlannerLabel(config.splitLabel);
+    job.scopeHandback = true;
+    if (!prior) jobs.scopeRequests.set(key, { jobId: job.id, paths, phase: needsHuman ? 'blocked' : 'pending' });
+    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, phase: 'blocked' });
+
+    try {
+      await jobs.persist(this.host.now());
+    } catch (error) {
+      this.host.logger.error('could not persist scope hand-back:', error.message);
+      return true;
+    }
+    if (needsHuman)
+      await this.host.markForHuman(
+        job.event,
+        'ForgeHands: a worker requested a change to the ticket file scope. Please review the request.',
+        'scope_handback',
+      );
+    return true;
   }
 
   async roundFinding(job: Job, sha: string): Promise<Job['round_finding']> {
@@ -308,9 +475,19 @@ export class DeliveryCheck {
       if (!issue || issue.state !== 'open') return;
       const branch = 'ai/issue-' + event.issue.number;
       const pulls = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
+      const recentPulls = pulls.filter(
+        (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
+      );
+      const baselinePull = job.scope_launch?.issue_baseline?.pull;
+      // Preserve ordinary takeovers and deliveries; only a verified old head might have moved its timestamp
+      // because the worker commented rather than pushed. The detector rechecks the full baseline before accepting.
       if (
-        pulls.some(
-          (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
+        recentPulls.some(
+          (pr) =>
+            !baselinePull ||
+            pr.number !== baselinePull.pullNumber ||
+            pr.head?.sha !== baselinePull.head ||
+            !verifiedSameRepository(pr, repository),
         )
       )
         return;
@@ -324,6 +501,14 @@ export class DeliveryCheck {
         await this.host.waitForOperator(job, prerequisites);
         return;
       }
+      // With no single Files section, the report cannot be applied; keep the existing delivery reads.
+      if (
+        typeof issue.body === 'string' &&
+        extendScopeFiles(issue.body, []) !== null &&
+        (await this.handleScopeHandback(job))
+      )
+        return;
+      if (recentPulls.length) return;
       const comments = await reads.comments(event.issue.number);
       // A comment since the run began is a delivery, unless it hands the ticket back: "done, but nothing pushed" or a blocker (see handback.ts).
       const written = comments.filter((comment) => Date.parse(comment.created_at) >= since);
@@ -620,12 +805,25 @@ export class DeliveryCheck {
   // for ever, green and unseen. Unless it moved on meanwhile, run it once more; after the second miss hand it to a human.
   async checkVerdict(job: Job): Promise<void> {
     const event = job.event;
+    const attemptKey = job.key;
+    const attemptConversation = job.conversation_id;
     if (job.infra_kind === 'clone' && job.status === 'queued') return;
     if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
       const names = (pr.labels || []).map((label: Json) => label.name);
+      const { approvedLabel, changesLabel, blockedLabel } = this.host.config;
+      const found = (
+        [
+          [approvedLabel, 'approved'],
+          [changesLabel, 'changes_requested'],
+          [blockedLabel, 'blocked'],
+        ] as const
+      ).filter(([label]) => names.includes(label));
+      if (found.length === 1 && !event.same_head_review && this.host.config.verdictSource !== 'review') {
+        await this.recordVerdict(attemptKey, attemptConversation, found[0][1]);
+      }
       // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a review that asks for changes hands it to a human, as the reviewer should have.
       if (
         event.bot &&
@@ -669,6 +867,7 @@ export class DeliveryCheck {
       }
       // The first time, review once more: such a run mostly ends early (a blind command, a spent iteration budget), not for good.
       if (!event.same_head_review && !job.verdict_retry) {
+        if (found.length <= 1) await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
         Object.assign(job, {
           status: 'queued',
           verdict_retry: 1,
@@ -680,6 +879,7 @@ export class DeliveryCheck {
         this.host.logger.error('review ' + job.key + ' ended without a verdict, running it once more');
         return;
       }
+      if (found.length <= 1) await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
       await this.host.markForHuman(
         event,
         'ForgeHands: the review of commit ' +
@@ -693,6 +893,20 @@ export class DeliveryCheck {
       );
     } catch (error) {
       this.host.logger.error('could not check the verdict of #' + event.pull_request.number + ':', error.message);
+    }
+  }
+
+  private async recordVerdict(
+    key: string,
+    conversationId: string | undefined,
+    reviewVerdict: NonNullable<AttemptRecord['reviewVerdict']>,
+  ): Promise<void> {
+    if (!conversationId) return;
+    try {
+      this.host.jobs.updateAttempt(key, conversationId, { reviewVerdict });
+      await this.host.jobs.persist(this.host.now());
+    } catch (error) {
+      this.host.logger.error('could not record the verdict of ' + key + ':', error.message);
     }
   }
 }

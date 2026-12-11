@@ -4,6 +4,8 @@
 // References: a step that creates a ticket names it (`as`), and a later step can use `$name` in a number or a text. `$ticket` is the
 // number of that ticket. A wait with `as` captures the number of the pull request it found.
 
+import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
+
 export interface CommentMatch {
   /** The text a comment must contain (`$name` references are expanded). */
   contains: string;
@@ -77,21 +79,23 @@ function references(text: string): string[] {
 }
 
 function checkText(where: string, value: unknown, known: Set<string>, field: string): string {
-  if (typeof value !== 'string' || !value.trim()) fail(where, field + ' must be a non-empty text');
-  for (const name of references(value as string))
+  const decoded = decodeScenarioText(value);
+  if (!decoded.ok) return fail(where, field + ' must be a non-empty text');
+  for (const name of references(decoded.value))
     if (!known.has(name)) fail(where, field + ' refers to $' + name + ', which no earlier step sets');
-  return value as string;
+  return decoded.value;
 }
 
 function checkPredicate(where: string, value: unknown, known: Set<string>): Predicate {
-  if (!isRecord(value)) fail(where, 'a predicate must be an object');
-  const kinds = ['issue', 'pull', 'findPull', 'mergeCommit', 'branch', 'runs', 'revertRestarts'].filter(
-    (key) => key in (value as object),
-  );
-  if (kinds.length !== 1)
-    fail(where, 'a predicate needs exactly one of issue, pull, findPull, mergeCommit, branch, runs or revertRestarts');
-  const kind = kinds[0];
-  const p = value as Record<string, unknown>;
+  const decoded = decodePredicateInput(value);
+  if (!decoded.ok) {
+    if (decoded.issues[0]?.code === 'invalid_type') return fail(where, 'a predicate must be an object');
+    return fail(
+      where,
+      'a predicate needs exactly one of issue, pull, findPull, mergeCommit, branch, runs or revertRestarts',
+    );
+  }
+  const { kind, fields: p } = decoded.value;
   const state = (allowed: string[]) => {
     if (p.state === undefined) return undefined;
     if (!allowed.includes(String(p.state))) fail(where, 'state must be one of ' + allowed.join(', '));
@@ -99,21 +103,19 @@ function checkPredicate(where: string, value: unknown, known: Set<string>): Pred
   };
   const comment = (): CommentMatch | undefined => {
     if (p.comment === undefined) return undefined;
-    if (!isRecord(p.comment)) fail(where, 'comment must be an object with contains, min and max');
-    const c = p.comment as Record<string, unknown>;
-    const min = c.min === undefined ? undefined : Number(c.min);
-    const max = c.max === undefined ? undefined : Number(c.max);
-    if (min !== undefined && (!Number.isInteger(min) || min < 0)) fail(where, 'comment.min must be a whole number');
-    if (max !== undefined && (!Number.isInteger(max) || max < 0)) fail(where, 'comment.max must be a whole number');
-    return {
-      contains: checkText(where, c.contains, known, 'comment.contains'),
-      ...(min === undefined ? {} : { min }),
-      ...(max === undefined ? {} : { max }),
-    };
+    const decoded = decodeCommentInput(p.comment);
+    if (!decoded.ok) {
+      const field = decoded.issues[0]?.path[0];
+      if (field === 'min' || field === 'max') return fail(where, 'comment.' + field + ' must be a whole number');
+      return fail(where, 'comment must be an object with contains, min and max');
+    }
+    const { contains, ...bounds } = decoded.value;
+    return { contains: checkText(where, contains, known, 'comment.contains'), ...bounds };
   };
   const label = (name: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) fail(where, 'hasLabel must be a label name');
-    return name as string;
+    const decoded = decodeScenarioText(name);
+    if (!decoded.ok) return fail(where, 'hasLabel must be a label name');
+    return decoded.value;
   };
   const counts = (kind: string): { atLeast?: number; exactly?: number } => {
     const atLeast = p.atLeast === undefined ? undefined : Number(p.atLeast);
@@ -171,37 +173,114 @@ function checkPredicate(where: string, value: unknown, known: Set<string>): Pred
   }
 }
 
-/** Checks a scenario definition (for example one read from JSON) and returns it typed. Throws with the scenario and step it is wrong in. */
-export function parseScenario(value: unknown): Scenario {
-  if (!isRecord(value)) throw new Error('a scenario must be an object');
+type ScenarioHeader = Omit<Scenario, 'steps'> & { steps: unknown[] };
+
+// Tolerant coercions are part of the scenario format; step references and predicate semantics stay in the parser.
+export const decodeScenarioHeader: Decoder<ScenarioHeader> = (value) => {
+  if (!isRecord(value)) return decodeIssue('invalid_type');
   const name = String(value.name ?? '');
-  if (!NAME.test(name))
-    throw new Error('scenario name must be lower case letters, digits and dashes, got ' + JSON.stringify(name));
-  const where = name;
-  if (typeof value.title !== 'string' || !value.title.trim()) fail(where, 'title is missing');
-  if (typeof value.description !== 'string') fail(where, 'description is missing');
+  if (!NAME.test(name)) return decodeIssue('invalid_format', ['name']);
+  if (typeof value.title !== 'string' || !value.title.trim()) return decodeIssue('invalid_format', ['title']);
+  if (typeof value.description !== 'string') return decodeIssue('invalid_type', ['description']);
   const experimental = value.experimental === true;
   if (value.experimental !== undefined && typeof value.experimental !== 'boolean')
-    fail(where, 'experimental must be true or false');
+    return decodeIssue('invalid_type', ['experimental']);
   if (experimental && (typeof value.precondition !== 'string' || !value.precondition.trim()))
-    fail(where, 'an experimental scenario needs a precondition');
-  if (!Array.isArray(value.steps) || value.steps.length === 0) fail(where, 'steps must be a non-empty list');
+    return decodeIssue('invalid_format', ['precondition']);
+  if (!Array.isArray(value.steps) || value.steps.length === 0) return decodeIssue('invalid_format', ['steps']);
+  return {
+    ok: true,
+    value: {
+      name,
+      title: value.title,
+      description: value.description,
+      experimental,
+      precondition: typeof value.precondition === 'string' ? value.precondition : null,
+      steps: value.steps,
+    },
+  };
+};
+
+const HEADER_ERRORS: Readonly<Record<string, string>> = {
+  title: 'title is missing',
+  description: 'description is missing',
+  experimental: 'experimental must be true or false',
+  precondition: 'an experimental scenario needs a precondition',
+  steps: 'steps must be a non-empty list',
+};
+
+const decodeScenarioText: Decoder<string> = (value) =>
+  typeof value === 'string' && value.trim()
+    ? { ok: true, value }
+    : decodeIssue(typeof value === 'string' ? 'invalid_format' : 'invalid_type');
+
+const decodeCommentInput: Decoder<{ contains: unknown; min?: number; max?: number }> = (value) => {
+  const decoded = decodeRecord(value);
+  if (!decoded.ok) return decoded;
+  const c = decoded.value;
+  const min = c.min === undefined ? undefined : Number(c.min);
+  const max = c.max === undefined ? undefined : Number(c.max);
+  if (min !== undefined && (!Number.isInteger(min) || min < 0)) return decodeIssue('invalid_format', ['min']);
+  if (max !== undefined && (!Number.isInteger(max) || max < 0)) return decodeIssue('invalid_format', ['max']);
+  return {
+    ok: true,
+    value: { contains: c.contains, ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) },
+  };
+};
+
+const decodeCapture: Decoder<string> = (value) =>
+  typeof value === 'string' && VARIABLE.test(value) ? { ok: true, value } : decodeIssue('invalid_format');
+
+function scenarioNumber(valid: (value: number) => boolean): Decoder<number> {
+  return (value) => {
+    const number = Number(value);
+    return valid(number) ? { ok: true, value: number } : decodeIssue('invalid_format');
+  };
+}
+
+const decodeTimeout = scenarioNumber((minutes) => minutes > 0 && minutes <= 1440);
+const decodeSettle = scenarioNumber((seconds) => Number.isInteger(seconds) && seconds >= 1 && seconds <= 3600);
+
+const PREDICATE_KINDS = ['issue', 'pull', 'findPull', 'mergeCommit', 'branch', 'runs', 'revertRestarts'] as const;
+type PredicateInput = { kind: (typeof PREDICATE_KINDS)[number]; fields: Record<string, unknown> };
+
+const decodePredicateInput: Decoder<PredicateInput> = (value) => {
+  if (!isRecord(value)) return decodeIssue('invalid_type');
+  const kinds = PREDICATE_KINDS.filter((key) => key in value);
+  if (kinds.length !== 1) return decodeIssue('invalid_format');
+  return { ok: true, value: { kind: kinds[0], fields: value } };
+};
+
+/** Checks a scenario definition (for example one read from JSON) and returns it typed. Throws with the scenario and step it is wrong in. */
+export function parseScenario(value: unknown): Scenario {
+  const decoded = decodeScenarioHeader(value);
+  if (!decoded.ok) {
+    const field = decoded.issues[0]?.path[0];
+    if (typeof field !== 'string' || !isRecord(value)) throw new Error('a scenario must be an object');
+    const name = String(value.name ?? '');
+    if (field === 'name')
+      throw new Error('scenario name must be lower case letters, digits and dashes, got ' + JSON.stringify(name));
+    return fail(name, HEADER_ERRORS[field]);
+  }
+  const { steps: rawSteps, ...header } = decoded.value;
+  const where = header.name;
   const known = new Set<string>();
-  const steps: Step[] = (value.steps as unknown[]).map((raw, index) => {
+  const steps: Step[] = rawSteps.map((raw, index) => {
     const at = where + ', step ' + (index + 1);
-    if (!isRecord(raw)) fail(at, 'a step must be an object');
-    const step = raw as Record<string, unknown>;
+    const decoded = decodeRecord(raw);
+    if (!decoded.ok) return fail(at, 'a step must be an object');
+    const step = decoded.value;
     const capture = (): string | undefined => {
       if (step.as === undefined) return undefined;
-      if (typeof step.as !== 'string' || !VARIABLE.test(step.as))
-        fail(at, 'as must be a name of letters and digits starting with a letter');
-      return step.as as string;
+      const decoded = decodeCapture(step.as);
+      if (!decoded.ok) return fail(at, 'as must be a name of letters and digits starting with a letter');
+      return decoded.value;
     };
     const timeout = (): number | undefined => {
       if (step.timeoutMinutes === undefined) return undefined;
-      const minutes = Number(step.timeoutMinutes);
-      if (!(minutes > 0) || minutes > 1440) fail(at, 'timeoutMinutes must be above 0 and at most 1440');
-      return minutes;
+      const decoded = decodeTimeout(step.timeoutMinutes);
+      if (!decoded.ok) return fail(at, 'timeoutMinutes must be above 0 and at most 1440');
+      return decoded.value;
     };
     switch (step.do) {
       case 'ticket': {
@@ -237,21 +316,13 @@ export function parseScenario(value: unknown): Scenario {
         return { do: 'assert', that, ...(step.message === undefined ? {} : { message: String(step.message) }) };
       }
       case 'settle': {
-        const seconds = Number(step.seconds);
-        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600)
-          fail(at, 'settle seconds must be a whole number from 1 to 3600');
-        return { do: 'settle', seconds };
+        const decoded = decodeSettle(step.seconds);
+        if (!decoded.ok) return fail(at, 'settle seconds must be a whole number from 1 to 3600');
+        return { do: 'settle', seconds: decoded.value };
       }
       default:
         return fail(at, 'do must be ticket, wait, assert or settle, got ' + JSON.stringify(step.do));
     }
   });
-  return {
-    name,
-    title: value.title as string,
-    description: value.description as string,
-    experimental,
-    precondition: typeof value.precondition === 'string' ? value.precondition : null,
-    steps,
-  };
+  return { ...header, steps };
 }

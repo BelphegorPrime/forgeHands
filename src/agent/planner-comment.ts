@@ -1,5 +1,19 @@
 import type { Comment } from '../types/forge.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { OPERATOR_QUESTION_MARKER } from './prompt.ts';
+
+const decodePlannerCommentBody: Decoder<string[]> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  if (input.length > 10_000) return decodeIssue('invalid_format');
+  const lines = input.split(/\r?\n/);
+  while (lines.length && !lines[0].trim()) lines.shift();
+  if (!lines.length) return decodeIssue('invalid_format');
+  const attribution = lines[0].trim().replace(/^[*_]+|[*_]+$/g, '');
+  if (/^This comment was created by an AI agent \(OpenHands\) on behalf of [^\r\n]+\.$/.test(attribution))
+    lines.shift();
+  while (lines.length && !lines[0].trim()) lines.shift();
+  return lines.length ? { ok: true, value: lines } : decodeIssue('invalid_format');
+};
 
 // Only the last unambiguous in-run comment by the forge agent can report an outcome.
 export function finalPlannerComment(
@@ -28,15 +42,9 @@ export function finalPlannerComment(
       else if (comment.id > latest.id) latest = comment;
     }
   }
-  if (tied || !latest || typeof latest.body !== 'string' || latest.body.length > 10_000) return null;
-  const lines = latest.body.split(/\r?\n/);
-  while (lines.length && !lines[0].trim()) lines.shift();
-  if (!lines.length) return null;
-  const attribution = lines[0].trim().replace(/^[*_]+|[*_]+$/g, '');
-  if (/^This comment was created by an AI agent \(OpenHands\) on behalf of [^\r\n]+\.$/.test(attribution))
-    lines.shift();
-  while (lines.length && !lines[0].trim()) lines.shift();
-  return lines.length ? lines : null;
+  if (tied || !latest) return null;
+  const decoded = decodePlannerCommentBody(latest.body);
+  return decoded.ok ? decoded.value : null;
 }
 
 export function isPlannerQuestion(lines: string[]): boolean {

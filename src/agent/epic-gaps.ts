@@ -8,6 +8,7 @@
 // or handed to the human at once. A replan that ended long ago (EPIC_GAP_STALL_MINUTES, also for records from before this check) is decided
 // by the sweep of the dispatcher's tick, so no epic waits for ever.
 import { isDry } from '../dry.ts';
+import { parseEpicGapTickets } from './epic-gap-tickets.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { Comment, Forge } from '../types/forge.ts';
@@ -50,6 +51,14 @@ export type EpicGapOutcome =
 // What a finished replan run (or the sweep for a stalled one) decided: nothing, the sub-issues it created wait, the epic is reviewed once more,
 // or the human was called.
 export type ReplanOutcome = 'skipped' | 'unreadable' | 'waiting' | 'rereviewed' | 'handed_no_plan';
+
+export interface FileResult {
+  status: 'none' | 'filed' | 'partial';
+  created: number[];
+  remaining: number;
+  failed: boolean;
+  linked: boolean;
+}
 
 // Control characters out; the reviewer's text is data, it must not change the layout of the comment it is quoted in.
 const clean = (text: string): string =>
@@ -109,6 +118,7 @@ export const epicKey = (repository: string, number: number): string => repositor
 // What the reviewer's comment gave: the quote and the normalized gap lines, the link, whether it is a usable measure of the gaps (`gaps`), and
 // else why not.
 interface ReviewerComment {
+  body?: string;
   quote: string;
   first: string;
   lines: string[];
@@ -126,6 +136,7 @@ export class EpicGaps {
   now: () => number;
   hooks: EpicGapHooks;
   nextSweep = 0;
+  filing = new Set<string>();
 
   constructor(
     config: DirectConfig,
@@ -201,12 +212,19 @@ export class EpicGaps {
       replans,
       human: false,
       reason: review.first,
+      claims: record?.claims,
       not_met: review.gaps ? review.lines : record?.not_met,
       reviews,
     };
+    // Use the full accepted comment; the planner quote can cut off fields required to draft a ticket.
+    if (sha && review.body !== undefined) {
+      const { tickets, unresolved } = parseEpicGapTickets(review.body, number);
+      if (tickets.length > 0 || unresolved > 0) base.drafts = { sha, tickets, unresolved };
+    }
     const where = sha ? ' of ' + (branch || 'the default branch') + ' at ' + sha.slice(0, 8) : '';
 
     let plannerFailed = false;
+    let labelFiltered = false;
     if (
       !review.unreadable &&
       !headFailed &&
@@ -222,6 +240,11 @@ export class EpicGaps {
         this.logger.error('could not read the labels of epic #' + number + ':', (error as Error).message);
       }
       if (planner) {
+        const allowed = this.config.epicGapLabels;
+        const labels = this.jobs.getLabels(key) ?? event.issue.labels;
+        labelFiltered = allowed.length > 0 && !labels.some((name) => allowed.includes(name.toLowerCase()));
+      }
+      if (planner && !labelFiltered) {
         try {
           await this.replan(repository, number, planner, review.quote, where, replans + 1, max);
           this.store(key, { ...base, replans: replans + 1 }, dry);
@@ -270,6 +293,11 @@ export class EpicGaps {
         review.lines.length +
         ' now).';
     } else if (plannerFailed) why = 'The epic could not be sent back to the planner.';
+    else if (labelFiltered)
+      why =
+        'The epic was not sent back to the planner (EPIC_GAP_LABELS: only epics labelled ' +
+        this.config.epicGapLabels.join(', ') +
+        ' are replanned).';
     else why = 'No planner label is there to send the epic back to.';
     const text =
       'ForgeHands: epic #' +
@@ -495,6 +523,8 @@ export class EpicGaps {
         'no comment from the reviewer',
         'The reviewer of the run could not be identified, so no comment counts as its review.',
       );
+
+
     const newest = (Array.isArray(comments) ? comments : [])
       .filter(
         (comment) =>
@@ -509,6 +539,7 @@ export class EpicGaps {
     const lines = notMetLines(quote);
     const gaps = /not met/i.test(clean(body)) && lines.length > 0;
     return {
+      body,
       quote,
       first: firstLines(body),
       lines,
@@ -516,6 +547,125 @@ export class EpicGaps {
       gaps,
       why: gaps ? '' : 'The last review has no "Not met" section with gaps in it.',
     };
+  }
+
+  async fileGaps(planner: Job, record: EpicGapRecord): Promise<FileResult> {
+    const none: FileResult = { status: 'none', created: [], remaining: 0, failed: false, linked: false };
+    const repository = planner.event.repository.full_name;
+    const epic = record.issue;
+    const key = epicKey(repository, epic);
+    const drafts = record.drafts;
+    if (isDry(this.config, repository)) return none;
+    if (!this.forge.createIssue) return none;
+    if (!drafts || drafts.tickets.length === 0 || !drafts.sha) return none;
+    const sha = drafts.sha;
+    let state: string | undefined;
+    try {
+      state = (await this.forge.getIssue(repository, epic))?.state;
+    } catch (error) {
+      this.logger.error('could not read epic #' + epic + ' before filing gaps:', (error as Error).message);
+      return none;
+    }
+    if (state !== 'open') return none;
+    const branch = planner.event.repository.default_branch;
+    if (!branch) return none;
+    let tip: string | null;
+    try {
+      tip = await this.forge.branchTip(repository, branch);
+    } catch (error) {
+      this.logger.error('could not read head of ' + repository + ' ' + branch + ' before filing gaps:', (error as Error).message);
+      return none;
+    }
+    if (tip !== sha) return none;
+    if ((this.jobs.epicGaps.get(key) ?? record).claims?.[sha]) return none;
+    const filingKey = key + '@' + sha;
+    if (this.filing.has(filingKey)) return none;
+    this.filing.add(filingKey);
+    try {
+      let worker: string | null;
+      try {
+        worker = await this.workerLabel(repository, epic);
+      } catch (error) {
+        this.logger.error('could not read worker label of epic #' + epic + ':', (error as Error).message);
+        return none;
+      }
+      if (!worker) return none;
+      const n = Math.min(drafts.tickets.length, this.config.epicGapMaxTickets);
+      const remaining = drafts.tickets.length - n + drafts.unresolved;
+      const current = this.jobs.epicGaps.get(key);
+      const base = current ?? record;
+      const claim = { at: this.now(), created: [] as number[], labeled: false };
+      const claimed: EpicGapRecord = { ...base, claims: { ...base.claims, [sha]: claim } };
+      this.jobs.epicGaps.set(key, claimed);
+      try {
+        await this.jobs.persist(this.now());
+      } catch (error) {
+        this.logger.error('could not persist epic gap claim for #' + epic + ':', (error as Error).message);
+        const latest = this.jobs.epicGaps.get(key);
+        if (latest === claimed) {
+          if (current) this.jobs.epicGaps.set(key, current);
+          else this.jobs.epicGaps.delete(key);
+        } else if (latest?.claims?.[sha] === claim) {
+          const claims = { ...latest.claims };
+          delete claims[sha];
+          this.jobs.epicGaps.set(key, { ...latest, claims });
+        }
+        return { ...none, remaining };
+      }
+      const persistClaim = async (): Promise<void> => {
+        try {
+          await this.jobs.persist(this.now());
+        } catch (error) {
+          this.logger.error('could not persist epic gap claim for #' + epic + ':', (error as Error).message);
+        }
+      };
+      let failed = false;
+      const created: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const ticket = drafts.tickets[i]!;
+        try {
+          const issue = await this.forge.createIssue!(repository, ticket.title, ticket.body);
+          claim.created.push(issue.number);
+          created.push(issue.number);
+          await persistClaim();
+        } catch (error) {
+          failed = true;
+          this.logger.error('could not create gap ticket for epic #' + epic + ':', (error as Error).message);
+          break;
+        }
+      }
+      let linked = false;
+      if (created.length > 0) {
+        linked = true;
+        for (const child of created) {
+          try {
+            await this.forge.addDependency(repository, epic, child);
+          } catch (error) {
+            linked = false;
+            this.logger.error('could not link gap ticket #' + child + ' to epic #' + epic + ':', (error as Error).message);
+            break;
+          }
+        }
+      }
+      let labeled = false;
+      if (linked && created.length > 0) {
+        try {
+          const label = await this.forge.findOrCreateLabel(repository, worker, '#0e8a16');
+          for (const child of created) await this.forge.addLabels(repository, child, [label], 'issue');
+          claim.labeled = true;
+          labeled = true;
+          await persistClaim();
+        } catch (error) {
+          this.logger.error('could not label gap tickets of epic #' + epic + ':', (error as Error).message);
+        }
+      }
+      const status: FileResult['status'] =
+        created.length === 0 ? 'none' : n === drafts.tickets.length && drafts.unresolved === 0 && !failed && linked && labeled ? 'filed' : 'partial';
+      await persistClaim();
+      return { status, created, remaining, failed, linked };
+    } finally {
+      this.filing.delete(filingKey);
+    }
   }
 
   // The planner's last comment of its run, the first lines of it (data, quoted for the human). Without one, or when the forge cannot be read, a
@@ -551,6 +701,22 @@ export class EpicGaps {
     if (epic) return epic;
     const split = this.config.splitLabel;
     return split && planner(split) ? split : null;
+  }
+
+  async workerLabel(repository: string, epic: number): Promise<string | null> {
+    const names = ((await this.forge.labelsOf(repository, epic, 'issue')) || []).map((label) => label.name);
+    const workerRoute = (name: string) =>
+      this.config.routes.get(name)?.kind === 'issue' &&
+      !this.hooks.isPlanner(name) &&
+      !this.config.epicLabels.has(name);
+    const assigned = [...new Set(names.filter(workerRoute))];
+    if (assigned.length === 1) return assigned[0];
+    if (assigned.length > 1) return null;
+
+    if (this.config.routes.get('ai:ready')?.kind === 'issue') return 'ai:ready';
+
+    const configured = [...this.config.routes.keys()].filter(workerRoute);
+    return configured.length === 1 ? configured[0] : null;
   }
 
   // The epic goes back to the planner: one comment with the quoted gaps, then the planner label off and on again, which is what starts the

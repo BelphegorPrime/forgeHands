@@ -99,3 +99,50 @@ export function checkFactsLines(facts: CheckFacts | null): string[] {
     'The check result above is final. Do not re-run the CI, do not re-derive whether the checks passed, and do not judge them again. A command that cannot run in this environment (a container build that needs privileges the runner lacks, for example) is reported as `not verified: runner limitation`; that is never a reason for NOT OK on its own.',
   ];
 }
+
+// Named risk evidence is deliberately independent of the legacy combined CI decision.
+const MAX_RISK_STATUSES = 1000;
+
+export async function readRiskChecks(
+  forge: Forge,
+  repository: string,
+  sha: string,
+  requiredNames: readonly string[],
+  trustedPublishers: ReadonlySet<string>,
+): Promise<{ missing: string[] }> {
+  const names = [...new Set(requiredNames)].sort();
+  if (!names.length || !/^[a-f0-9]{40}$/i.test(sha) || !forge.riskCommitStatus) return { missing: names };
+  try {
+    const status = await forge.riskCommitStatus(repository, sha);
+    const entries = status?.statuses;
+    if (
+      status?.sha !== sha ||
+      !Number.isSafeInteger(status.total_count) ||
+      status.total_count < 0 ||
+      status.total_count > MAX_RISK_STATUSES ||
+      !Array.isArray(entries) ||
+      entries.length !== status.total_count
+    ) {
+      return { missing: names };
+    }
+    const byName = new Map<string, { usable: boolean }>();
+    for (const entry of entries) {
+      if (!entry || typeof entry.context !== 'string' || entry.context.length === 0) return { missing: names };
+      const state = entry.status ?? entry.state;
+      if (
+        typeof state !== 'string' ||
+        state.length === 0 ||
+        (entry.status !== undefined && entry.state !== undefined && entry.status !== entry.state)
+      ) {
+        return { missing: names };
+      }
+      const login = entry.creator?.login;
+      const usable =
+        !byName.has(entry.context) && state === 'success' && typeof login === 'string' && trustedPublishers.has(login);
+      byName.set(entry.context, { usable });
+    }
+    return { missing: names.filter((name) => byName.get(name)?.usable !== true) };
+  } catch {
+    return { missing: names };
+  }
+}

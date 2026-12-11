@@ -6,6 +6,34 @@ It is **off by default**. Nothing runs until `E2E_REPO` names a repository, and 
 
 > **Never point `E2E_REPO` at a repository with real work in it.** A run creates tickets, closes them, closes the open pull requests it finds above its first ticket, deletes the `ai/issue-<n>` and `ai/revert-<n>` branches of its own numbers, and puts the default branch back to the tree it had at the start. Use a repository that exists only for this.
 
+## Deterministic GitHub CI check
+
+The former startup scenarios now gate publication in CI; ordinary deployments and restarts do not launch a live suite. When startup finds an interrupted suite, it first closes its tickets and pull requests, stops its jobs and verifies that the dedicated repository's original default-branch tree is restored. Only then can dispatch and webhook intake begin and a replacement suite run. Recovery matches tickets by the suite identity recorded in the checkpoint and in each ticket body, not by labels or issue numbers alone. If recovery fails, the checkpoint lacks a valid suite identity, or the configured repository or branch changed, startup stops with the original checkpoint intact. Older checkpoints without an identity require operator intervention. `/status` and `/status.json` show the recovered interruption separately from the last completed result.
+
+The GHCR workflow runs **Test → Build → E2E → Publish**. Build makes one multi-platform OCI archive. The AMD64 and ARM64 E2E jobs each load their platform from that archive and verify its checksum and source revision. Only after both jobs pass does Publish copy the same archive to GHCR, preserving its digests and without rebuilding. Pull requests never publish. To run the fixture locally with Docker and Compose:
+
+```sh
+bash test/ci-e2e/run.sh
+```
+
+By default it builds the checkout. To test an already loaded local image without a rebuild, pass `--image IMAGE`. In either case it starts a fresh SQLite Forgejo, the built ForgeHands image and a scripted OpenHands service on a private Compose network, then removes the network, containers and volumes. No ports, production tokens or model providers are needed. Forgejo creates and delivers real ticket, label and push events and stores real commits, statuses, pull requests and merges. Only OpenHands behavior and Actions completion events are scripted; this does not exercise a live Actions runner or a real model provider.
+
+The check starts a worker from a ticket, restarts ForgeHands with that worker still running and verifies that the same attempt completes with one draft PR. The normal-delivery scenario verifies a review verdict, merge, content and issue closure. A second ticket runs revert-on-red independently: it verifies red CI, the revert PR, the cause comment exactly once, the restored tree, green CI, and one restart of the reopened issue. Each GitHub E2E job runs on its native architecture. The live-agent suite below remains separate.
+
+### Image and test-suite coverage
+
+The GitHub **Test** job uploads `forgehands-suite-coverage-*`, which measures the backend coverage of the full Node test suite. This is separate from the image E2E artifacts: the reports have the same `src/` scope but exercise different paths, so the percentages should not be added together.
+
+After a passing E2E run, each matrix job reports ForgeHands backend coverage in the GitHub job summary. Download its architecture-specific artifact for LCOV, an HTML report, and JSON totals. The report combines both service processes across the restart and counts unexecuted `src/` files too. It does not measure the dashboard, mock, Forgejo, or provider code. No coverage percentage is required, but a missing or empty report fails the check.
+
+To generate a local report, use a fresh raw output directory:
+
+```sh
+npm ci
+E2E_COVERAGE_RAW_DIR=/tmp/forgehands-e2e-v8 bash test/ci-e2e/run.sh
+node test/ci-e2e/coverage.mjs /tmp/forgehands-e2e-v8 /tmp/forgehands-e2e-coverage
+```
+
 ## Set up the test repository
 
 1. **A repository of its own**, for example `team/forgehands-e2e`, with a default branch `main`, and its name in `ALLOWED_REPOS` (the webhooks of the forge must reach ForgeHands for it, like any other repository).
@@ -38,8 +66,6 @@ It is **off by default**. Nothing runs until `E2E_REPO` names a repository, and 
 5. **Nothing else** should write to the test repository while the suite runs. The cleanup assumes that the numbers above the first ticket of a run belong to the run.
 
 ## Run it
-
-**After a version change (`E2E_ON_START=1`).** At each start ForgeHands compares its version with the version of the last e2e run in its ledger (`meta.e2e` in `jobs.json`). A different one, or none, runs the suite once in the background. A restart of the same version runs nothing. A run that ends with a failure is recorded too, so a broken scenario does not run again at every restart; run it on demand instead.
 
 **On demand.** `POST /e2e/run` starts a run and answers `202` at once; a run already going answers `409`. The endpoint changes a test repository, so it is protected more strictly than `/status.json`:
 
@@ -132,14 +158,13 @@ Each action is tried on its own: one that fails is listed in `cleanup_reason`. *
 | Variable              | Default              | Meaning                                                                                                                                                        |
 | --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `E2E_REPO`            | unset (off)          | The test repository, `owner/name`, one of `ALLOWED_REPOS`. Needs direct mode and `FORGE_URL` / `FORGE_TOKEN`.                                                  |
-| `E2E_ON_START`        | `0`                  | `1`: run the suite once after a start whose version has no e2e run in the ledger. Needs `E2E_REPO`.                                                            |
-| `E2E_SCENARIOS`       | all non-experimental | Comma separated scenario names, run in the order given. Unknown names stop the start.                                                                          |
+| `E2E_SCENARIOS`       | all non-experimental | Comma separated scenario names, run in the order given. Unknown names are configuration errors.                                                                          |
 | `E2E_TIMEOUT_MINUTES` | `90`                 | Base minutes per scenario (1 to 1440), excluding cleanup. Provider waits can add at most the same allowance.                                  |
 | `E2E_QUEUE_MINUTES`   | `60`                 | How long a run of a ticket of the suite may wait in the queue before a wait for it fails (`queued_too_long`), 1 to 1440. Queueing is not part of the run time. |
 
 ## Forges
 
-Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/forge/forgejo`, Gitea inherits them). GitLab: no. Where the forge lacks them, `POST /e2e/run` answers `409` with `unsupported`, and a start with `E2E_ON_START=1` logs why it did not run.
+Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/forge/forgejo`, Gitea inherits them). GitLab: no. Where the forge lacks them, `POST /e2e/run` answers `409` with `unsupported`, for an unsupported forge.
 
 ## Limits and open points
 

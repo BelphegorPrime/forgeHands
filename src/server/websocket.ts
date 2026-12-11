@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+// Preserve the upgrade handler's base64 decoding and length check; authorization is separate.
+const decodeWebSocketKey: Decoder<string> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  return Buffer.from(input, 'base64').length === 16 ? { ok: true, value: input } : decodeIssue('invalid_format');
+};
 
 function frame(opcode: number, payload: Buffer): Buffer {
   const header = payload.length < 126 ? 2 : payload.length <= 0xffff ? 4 : 10;
@@ -51,12 +58,11 @@ export function attachWebSocket(
       socket.destroy();
       return;
     }
-    const key = req.headers['sec-websocket-key'];
-    const validKey = typeof key === 'string' && Buffer.from(key, 'base64').length === 16;
+    const key = decodeWebSocketKey(req.headers['sec-websocket-key']);
     if (
       req.method !== 'GET' ||
       req.headers.upgrade?.toLowerCase() !== 'websocket' ||
-      !validKey ||
+      !key.ok ||
       req.headers['sec-websocket-version'] !== '13'
     ) {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
@@ -74,7 +80,7 @@ export function attachWebSocket(
     }
 
     const accept = createHash('sha1')
-      .update(key + GUID)
+      .update(key.value + GUID)
       .digest('base64');
     socket.write(
       'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' +

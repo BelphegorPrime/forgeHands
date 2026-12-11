@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "entry": ["ui/src/main.tsx!", "test/**/*.test.ts", "test/ci-e2e/*.mjs"],
+  "project": ["src/**/*.ts!", "ui/src/**/*.{ts,tsx,css}!", "test/**/*.{ts,mjs}"],
+  "vite": {
+    "config": ["ui/vite.config.ts"]
+  }
+}

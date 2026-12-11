@@ -312,3 +312,144 @@ test('an escalated round whose escalation tier is on hold and has no fallback wa
   assert.equal(jobs.list()[0].fell_back, 'ai:escalate-free');
   assert.equal(starts()[0].body.agent_profile_id, FREE);
 });
+
+test('resuming a stuck conversation leaves its one attempt open until it finishes', async () => {
+  const { jobs, dispatcher } = await build({ RESUME_ATTEMPTS: '1' });
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  const job = jobs.list()[0];
+  const id = job.conversation_id;
+  ctx.states[id] = 'stuck';
+  ctx.costs[id] = 0.25;
+  await dispatcher.tick();
+  assert.equal(job.resumes, 1);
+  assert.equal(job.conversation_id, id);
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].finishedAt, null);
+  assert.equal(jobs.attempts[0].terminalReason, null);
+
+  ctx.clock += 61000;
+  ctx.states[id] = 'finished';
+  ctx.costs[id] = 0.5;
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].conversationId, id);
+  assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
+  assert.equal(jobs.attempts[0].terminalReason, 'finished');
+  assert.equal(jobs.attempts[0].costAmount, 0.5);
+});
+
+test('a failed round closes its own attempt before the escalation opens another', async () => {
+  const { jobs, dispatcher } = await build(escalating({ RESUME_ATTEMPTS: '0' }));
+  const pr = prEvent();
+  dispatcher.forge.getPull = async () => ({
+    ...pr.pull_request,
+    state: 'open',
+    head: { ...pr.pull_request.head, sha: 'a'.repeat(40) },
+  });
+  await dispatcher.enqueue(pr);
+  await dispatcher.tick();
+  const id = jobs.list()[0].conversation_id;
+  ctx.states[id] = 'stuck';
+  await dispatcher.tick();
+  await dispatcher.tick();
+  const [first, second] = jobs.attempts;
+  assert.equal(jobs.attempts.length, 2);
+  assert.equal(first.conversationId, id);
+  assert.equal(first.finishedAt, ctx.clock);
+  assert.equal(first.terminalReason, 'stuck');
+  assert.notEqual(second.conversationId, id);
+  assert.equal(second.route, 'ai:escalate');
+  assert.equal(second.finishedAt, null);
+});
+
+test('an OpenHands 404 closes the deleted attempt without usage', async () => {
+  const { jobs, dispatcher } = await build({});
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  const id = jobs.list()[0].conversation_id;
+  const api = dispatcher.api.bind(dispatcher);
+  dispatcher.api = (method, path, ...args) =>
+    method === 'GET' && path === '/api/conversations/' + id
+      ? Promise.resolve({ ok: false, status: 404 })
+      : api(method, path, ...args);
+  await dispatcher.tick();
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].conversationId, id);
+  assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
+  assert.equal(jobs.attempts[0].terminalReason, 'deleted');
+  assert.equal(jobs.attempts[0].tokens, null);
+  assert.equal(jobs.attempts[0].costAmount, null);
+});
+
+for (const [initial, terminal] of [
+  ['stuck', 'timeout'],
+  ['paused', 'paused'],
+]) {
+  test(`a pending continuation from ${initial} is finalized once as ${terminal} after a restart`, async (context) => {
+    ctx.clock = Date.parse('2026-12-11T13:00:00Z');
+    context.mock.timers.enable({ apis: ['Date'], now: ctx.clock });
+    const { config, jobs, dispatcher } = await build({
+      MAX_RUN_MINUTES: '1',
+      RESUME_ATTEMPTS: '1',
+      PAUSE_RESUMES: '1',
+    });
+    await dispatcher.enqueue(event('ai:ready'));
+    await dispatcher.tick();
+    const job = jobs.list()[0];
+    const id = job.conversation_id;
+    const runPath = '/api/conversations/' + id + '/run';
+    const api = dispatcher.api.bind(dispatcher);
+    dispatcher.api = (method, path, ...args) =>
+      method === 'POST' && path === runPath
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : api(method, path, ...args);
+    dispatcher.forge.getIssue = async () => issue(1, 'open', { labels: [{ name: 'ai:ready' }] });
+    ctx.states[id] = initial;
+    await dispatcher.tick();
+    assert.equal(job.resume_pending, true);
+
+    const before = jobs.listAttempts(ctx.clock);
+    assert.equal(before.length, 1);
+    assert.equal(before[0].conversationId, id);
+    assert.equal(before[0].finishedAt, null);
+    assert.equal(before[0].terminalReason, null);
+    await jobs.persist(ctx.clock);
+    const reloaded = new JobStore(jobs.file);
+    await reloaded.load();
+    assert.deepEqual(reloaded.listAttempts(ctx.clock), before);
+
+    const transport = fakeApi();
+    let runCalls = 0;
+    const restarted = new Dispatcher(
+      config,
+      reloaded,
+      async (url, request) => {
+        if (request.method === 'POST' && new URL(url).pathname === runPath) {
+          runCalls++;
+          return new Response(null, { status: 503 });
+        }
+        return transport(url, request);
+      },
+      quiet,
+      () => ctx.clock,
+    );
+    ctx.clock = job.resumed_at + config.maxRunMs;
+    await restarted.tick();
+    assert.equal(runCalls, 1, 'the continuation is still retried at the deadline');
+    assert.deepEqual(reloaded.listAttempts(ctx.clock), before);
+
+    ctx.clock++;
+    await restarted.tick();
+    assert.equal(runCalls, 1, 'no continuation was attempted after the deadline');
+    assert.equal(reloaded.list()[0].status, 'failed');
+    const after = [{ ...before[0], finishedAt: ctx.clock, terminalReason: terminal }];
+    assert.deepEqual(reloaded.listAttempts(ctx.clock), after);
+
+    await restarted.tick();
+    await reloaded.persist(ctx.clock);
+    const finalStore = new JobStore(jobs.file);
+    await finalStore.load();
+    assert.deepEqual(finalStore.listAttempts(ctx.clock), after);
+  });
+}

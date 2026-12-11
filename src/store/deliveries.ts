@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { decodeRecord } from '../utils/decoder.ts';
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -14,9 +15,9 @@ export class DeliveryStore {
   }
   async load(): Promise<void> {
     try {
-      const content = JSON.parse(await readFile(this.file, 'utf8'));
-      if (!content || typeof content !== 'object' || Array.isArray(content)) throw Error('Invalid delivery store');
-      for (const [key, value] of Object.entries(content)) {
+      const rows = decodeRecord(JSON.parse(await readFile(this.file, 'utf8')));
+      if (!rows.ok) throw Error('Invalid delivery store');
+      for (const [key, value] of Object.entries(rows.value)) {
         if (typeof value === 'number' && value > Date.now() - TTL_MS) this.records.set(key, value);
       }
     } catch (error) {

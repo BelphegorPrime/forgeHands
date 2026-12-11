@@ -1,23 +1,27 @@
 import { isBotPull } from '../../agent/bot.ts';
 import type { ForgeEvent, Json, NormalizedEvent, PushEvent } from '../../types.ts';
 import type { NormalizeOptions } from '../../webhook/events.ts';
+import {
+  decodeForgeCommitPrefix,
+  decodeForgeRepositoryName,
+  decodeGitlabHookLabelSnapshot,
+  decodePositiveForgeNumber,
+} from '../payload-format.ts';
 
 // GitLab's webhooks, turned into the same normalized events the Forgejo ones become. The header `X-Gitlab-Event` names the kind:
 // `Issue Hook`, `Merge Request Hook`, `Pipeline Hook` and `Push Hook`. Merge requests are the pull requests (`iid` is the number).
 
-const names = (labels: unknown): string[] =>
-  (Array.isArray(labels) ? labels : [])
-    .map((entry: Json) => (typeof entry === 'string' ? entry : (entry?.title ?? entry?.name)))
-    .filter((name: unknown): name is string => typeof name === 'string');
-
-const positive = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+function names(labels: unknown): string[] {
+  const decoded = decodeGitlabHookLabelSnapshot(labels);
+  return decoded.ok ? decoded.value.names : [];
+}
 
 function repositoryOf(payload: Json, allowedRepos: Set<string>): ForgeEvent['repository'] | null {
   const project = payload?.project;
-  const fullName = project?.path_with_namespace;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
+  const name = decodeForgeRepositoryName(project?.path_with_namespace);
+  if (!name.ok || !allowedRepos.has(name.value.toLowerCase())) return null;
   return {
-    full_name: fullName,
+    full_name: name.value,
     clone_url: project.git_http_url || null,
     html_url: project.web_url || null,
     default_branch: project.default_branch || null,
@@ -25,12 +29,18 @@ function repositoryOf(payload: Json, allowedRepos: Set<string>): ForgeEvent['rep
 }
 
 // The labels before and after a change (`changes.labels`), or null when the change does not touch labels.
-function labelChange(payload: Json): { previous: string[]; current: string[] } | null {
+function labelChange(payload: Json): { previous: string[]; current: string[]; completeSnapshots: boolean } | null {
   const change = payload?.changes?.labels;
   if (!change || typeof change !== 'object') return null;
-  return { previous: names(change.previous), current: names(change.current) };
+  const previous = decodeGitlabHookLabelSnapshot(change.previous);
+  const current = decodeGitlabHookLabelSnapshot(change.current);
+  // Dropping an unreadable entry can turn an unknown change into an apparent singleton addition.
+  return {
+    previous: previous.ok ? previous.value.names : [],
+    current: current.ok ? current.value.names : [],
+    completeSnapshots: previous.ok && previous.value.complete && current.ok && current.value.complete,
+  };
 }
-
 export function normalizeGitlabEvent(
   event: unknown,
   payload: Json,
@@ -58,7 +68,7 @@ function normalizeIssue(
 ): ForgeEvent | null {
   const issue = payload.object_attributes;
   const repository = repositoryOf(payload, allowedRepos);
-  if (!repository || !issue || !positive(issue.iid)) return null;
+  if (!repository || !issue || !decodePositiveForgeNumber(issue.iid).ok) return null;
   // Tasks and other work item types are not tickets.
   if (issue.type && issue.type !== 'Issue') return null;
   const base = { source: 'gitlab' as const, repository, sender: { login: payload.user?.username || null } };
@@ -83,11 +93,15 @@ function normalizeIssue(
     ? triggers.find((name) => change.current.includes(name))
     : triggers.find((name) => change.current.includes(name) && !change.previous.includes(name));
   if (!matched) return null;
+  // Positive addition evidence requires both before/after arrays and exactly one net addition, equal to matched.
+  const added = change.current.filter((name) => !change.previous.includes(name));
+  const nativeLabelAdded = change.completeSnapshots && added.length === 1 && added[0] === matched;
   return {
     ...base,
     type: 'issues.labeled',
     action: 'labeled',
     ...(labelEvents ? { label_event: true } : {}),
+    ...(nativeLabelAdded ? { native_label_added: matched } : {}),
     label: matched,
     issue: info(present),
   };
@@ -113,12 +127,12 @@ function normalizeMergeRequest(
     (!labels.length && !approved) ||
     mr.action !== 'update' ||
     mr.state !== 'opened' ||
-    !positive(mr.iid)
+    !decodePositiveForgeNumber(mr.iid).ok
   )
     return null;
   const change = labelChange(payload);
   const match = /^ai\/issue-(\d+)$/.exec(String(mr.source_branch || ''));
-  if (!change || !match || !positive(Number(match[1]))) return null;
+  if (!change || !match || !decodePositiveForgeNumber(Number(match[1])).ok) return null;
   const present = names(payload.labels ?? mr.labels);
   // Like Forgejo's `label_updated`, the dispatcher compares with the labels it saw before. The approval label counts when it is new in this change
   // (the approval merges, so it must not fire again for an unrelated change), and it comes first: a leftover round label must not hide it.
@@ -155,7 +169,13 @@ function normalizeMergeRequest(
 // is not recognised here.
 function normalizeReview(payload: Json, mr: Json, repository: ForgeEvent['repository']): ForgeEvent | null {
   const match = /^ai\/issue-(\d+)$/.exec(String(mr.source_branch || ''));
-  if (mr.state !== 'opened' || !positive(mr.iid) || !match || !positive(Number(match[1]))) return null;
+  if (
+    mr.state !== 'opened' ||
+    !decodePositiveForgeNumber(mr.iid).ok ||
+    !match ||
+    !decodePositiveForgeNumber(Number(match[1])).ok
+  )
+    return null;
   return {
     type: mr.action === 'approval' ? 'pull_request.review_approved' : 'pull_request.review_rejected',
     source: 'gitlab',
@@ -190,7 +210,15 @@ function normalizePipeline(
   const label = status === 'failed' ? ci.failure : ci.success;
   const mr = payload.merge_request;
   const repository = repositoryOf(payload, allowedRepos);
-  if (!label || !repository || !mr || typeof mr !== 'object' || !positive(mr.iid) || mr.state !== 'opened') return null;
+  if (
+    !label ||
+    !repository ||
+    !mr ||
+    typeof mr !== 'object' ||
+    !decodePositiveForgeNumber(mr.iid).ok ||
+    mr.state !== 'opened'
+  )
+    return null;
   if (typeof run.sha !== 'string' || !run.sha) return null;
   const fork = mr.source_project_id && mr.target_project_id && mr.source_project_id !== mr.target_project_id;
   const pr = {
@@ -201,7 +229,7 @@ function normalizePipeline(
   const bot = !match && !!bots && isBotPull(bots, pr, repository.full_name);
   if (bot && status === 'failed' && !bots!.fixRounds) return null;
   const issueNumber = bot ? mr.iid : match ? Number(match[1]) : 0;
-  if (!positive(issueNumber)) return null;
+  if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   return {
     type: 'ci.' + (status === 'failed' ? 'failure' : 'success'),
     source: 'gitlab',
@@ -234,8 +262,7 @@ function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | nu
   const repository = repositoryOf(payload, allowedRepos);
   const branch = payload.project?.default_branch;
   if (!repository || typeof branch !== 'string' || !branch || payload.ref !== 'refs/heads/' + branch) return null;
-  if (typeof payload.after !== 'string' || !/^[0-9a-f]{7,64}$/i.test(payload.after) || /^0+$/.test(payload.after))
-    return null;
+  if (!decodeForgeCommitPrefix(payload.after).ok || /^0+$/.test(payload.after)) return null;
   return {
     type: 'push.default',
     source: 'gitlab',

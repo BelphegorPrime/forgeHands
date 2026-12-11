@@ -73,7 +73,8 @@ export interface Comment {
 export interface CommitStatus {
   state: string;
   total_count: number;
-  statuses?: { context?: string; status?: string; state?: string; description?: string }[];
+  sha?: string;
+  statuses?: { context?: string; status?: string; state?: string; description?: string; creator?: { login?: string } }[];
 }
 
 export interface ChangedFile {
@@ -262,6 +263,8 @@ export interface Forge {
 
   // Commits and branches
   commitStatus(repository: string, sha: string): Promise<CommitStatus>;
+  /** Named risk evidence only; absent where the provider cannot establish whole-list completeness. */
+  riskCommitStatus?(repository: string, sha: string): Promise<CommitStatus | null>;
   /** The creation time of a commit (ISO text), or null when the forge does not say. */
   commitTime(repository: string, sha: string): Promise<string | null>;
   /**
@@ -326,10 +329,10 @@ export interface Forge {
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
-  // Fixtures of the end-to-end suite (src/e2e). A test repository needs these beyond the core; the core never calls them. A forge without
-  // them cannot run the suite (GitLab), and the suite says so at start. Writes pass the transport like every other write.
   getRepository?(repository: string): Promise<{ default_branch: string }>;
+  /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
+  // Optional branch operations for the end-to-end suite. Writes pass the transport like every other write.
   listBranches?(repository: string): Promise<BranchRef[]>;
   deleteBranch?(repository: string, branch: string): Promise<void>;
   /** The file at a ref, or null when the ref has no such file. */
@@ -353,4 +356,5 @@ export type Transport = (
   path: string,
   body?: unknown,
   maxBytes?: number,
+  readTotalCount?: (header: string | null) => void,
 ) => Promise<Json>;

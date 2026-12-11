@@ -283,3 +283,59 @@ test('a pull request answering 404 is not marked deleted in the forge (its queue
     await rm(t.base, { recursive: true, force: true });
   }
 });
+
+test('overlapping ledger sync callers share one forge read, and a later pass runs again', async (context) => {
+  const t = await setup([[repo + '#1']]);
+  context.after(() => rm(t.base, { recursive: true, force: true }));
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  t.sync.forge.getIssue = () => {
+    reads++;
+    return pending.promise;
+  };
+
+  const first = t.sync.run();
+  const overlapping = t.sync.run();
+  assert.equal(first, overlapping);
+  assert.equal(reads, 1);
+  pending.resolve({ state: 'open' });
+  assert.deepEqual(await Promise.all([first, overlapping]), [0, 0]);
+
+  assert.equal(await t.sync.run(), 0);
+  assert.equal(reads, 2);
+});
+
+test('sync reads a PR named by two pending jobs once and drops it only on a confirmed 404', async (context) => {
+  const t = await setup([[repo + '#1', 'waiting']]);
+  context.after(() => rm(t.base, { recursive: true, force: true }));
+  const original = t.jobs.list()[0];
+  original.event.pull_request = { number: 42 };
+  t.jobs.add({
+    key: repo + '#1:ci:success',
+    status: 'queued',
+    created: NOW,
+    event: { ...original.event, pull_request: { number: 42 } },
+  });
+  const drops = [];
+  t.sync.deleted = async (key) => {
+    drops.push(key);
+    return true;
+  };
+  let error = new Error('HTTP 503');
+  t.sync.forge.getPull = async (repository, number) => {
+    assert.equal(repository, repo);
+    t.reads.push('!pr' + number);
+    throw error;
+  };
+
+  assert.equal(await t.sync.run(), 0);
+  assert.deepEqual(t.reads, ['#1', '!pr42']);
+  assert.deepEqual(drops, []);
+
+  error = new Error('HTTP 404');
+  assert.equal(await t.sync.run(), 0);
+  assert.deepEqual(t.reads, ['#1', '!pr42', '#1', '!pr42']);
+  assert.deepEqual(drops, [repo + '!pr42']);
+  assert.deepEqual(t.closed, []);
+  assert.equal(t.jobs.isDeletedInForge(repo + '#1'), false);
+});

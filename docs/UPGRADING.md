@@ -2,6 +2,10 @@
 
 The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each section covers one release, oldest first, and says what changes for an operator. [CHANGELOG.md](../CHANGELOG.md) lists everything else.
 
+## Removing startup E2E runs
+
+Remove `E2E_ON_START` from your deployment. ForgeHands ignores the old variable and no longer starts a new suite at startup. The former default scenarios run against isolated test services before the release image is published. Keep `E2E_REPO` only if you want to run the live suite manually. Historical startup results remain readable.
+
 ## From 0.4.x to 0.10.0 at a glance
 
 Many features added since 0.4.0 are **on by default**, so a setup that only changes the image gets them. Check each row before you upgrade, and set its switch if you want the old behaviour:
@@ -26,12 +30,18 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to ledger version 4
+
+- Before starting the new version, stop ForgeHands and back up the configured ledger (`JOBS_FILE`, normally `jobs.json`).
+- Version 2, versionless, and version 3 ledgers load without inventing risk records. Existing valid attempts remain. The next save writes version 4, with `risk_records` omitted until a valid explanation is recorded.
+- For rollback to a version that reads only through v3, stop ForgeHands and restore the pre-upgrade backup before starting the older version. The older version refuses a v4 file. Do not edit the file's version to bypass the check. Changes made after the backup will not appear in the restored ledger.
+
 ## Upgrading to 1.0.0-rc.7: attempt records and ledger version 3
 
 - **The ledger is version 3.** The ledger (`jobs.json`) gains an `attempts` collection. Version 2 and versionless files migrate on the first start without backfill: no historical attempts are invented. The next save writes version 3.
 - **What an attempt record holds.** Scalar telemetry only: identifiers, route, profile and tier, workflow kind and stage, round, retry, timestamps in milliseconds, terminal reason, infrastructure kind, models, provider, token totals, cost amount and currency, and review verdict. A record never holds prompts, event bodies, credentials, personal data or provider payloads.
 - **Retention.** The newest 10,000 attempts are kept. A terminal attempt is removed 30 days after it finished, a non-terminal one 30 days after it started. Job and merge retention are unchanged.
-- **Nothing writes attempt records yet.** The store and the format exist; the dispatcher does not record attempts in this release.
+- **Attempt capture.** Version 1.0.0-rc.7 introduced the store but did not write attempts. For behaviour on `master`, see [Attempt telemetry](../README.md#attempt-telemetry); earlier conversations are not backfilled.
 - **Rollback is not compatible.** Before upgrading, take a backup copy of `jobs.json`. An older build refuses a version 3 file, saying it was written by a newer ForgeHands. To roll back, restore the backup (attempts recorded after the upgrade are lost), or move the file away to start with an empty ledger.
 
 ## Upgrading to 0.10.0: `ai:hold` stops every merge, and the ledger checks its version
@@ -324,7 +334,7 @@ Review runs now get the forge's check result of their head as data (`ForgeHands 
 
 ## Upgrading to 0.9.8: a ticket is checked before a worker starts
 
-**A new check, on by default.** A broken ticket used to start a worker anyway, which then failed, and the reviewer kept sending the pull request back. Two of three stuck pull requests on 2026-11-18 came from a ticket whose acceptance command grepped for text that no longer existed, and another whose steps required a file that its file list forbade. Now ForgeHands checks a worker's ticket (an issue on a worker route, not a planner) before the run starts: the `Steps`, `Files` and `Acceptance` sections, and that the listed files exist. The rules and their details are in the README, [A ticket is checked before a worker starts](README.md#a-ticket-is-checked-before-a-worker-starts).
+**A new check, on by default.** A broken ticket used to start a worker anyway, which then failed, and the reviewer kept sending the pull request back. Two of three stuck pull requests on 2026-11-18 came from a ticket whose acceptance command grepped for text that no longer existed, and another whose steps required a file that its file list forbade. Now ForgeHands checks a worker's ticket (an issue on a worker route, not a planner) before the run starts: the `Steps`, `Files` and `Acceptance` sections, and that the listed files exist. The rules and their details are in the README, [A ticket is checked before a worker starts](../README.md#a-ticket-is-checked-before-a-worker-starts).
 
 - **What changes for your tickets.** A ticket with no `Acceptance` section, or whose `Acceptance` has no fenced block with a command, now starts no run. A path named in `Steps` must be listed in `Files`, and a path listed in `Files` must exist on the default branch unless its line says `new`. Check your open `ai:ready` tickets before you upgrade: the ones that do not follow this shape will be sent back. The file list may use the heading `Exact files` (the one `WAIT_FOR_SAME_FILES` reads) instead of `Files`.
 - **What happens to a broken ticket.** With `SPLIT_LABEL` set the ticket goes to the planner, with no mention. Without it the ticket gets `BLOCKED_LABEL` and the comment mentions `HUMAN_LOGIN`. Either way the trigger label comes off, and one comment names each violated rule. A ticket is commented once per revision: when you fix it, its title or body changes and it is checked and commented again; set the label again to start it.
@@ -336,9 +346,9 @@ Review runs now get the forge's check result of their head as data (`ForgeHands 
 **A new feature, nothing changes until you switch it on.** ForgeHands can run a suite of scenarios against a dedicated test repository: a ticket goes through its run, the pull request is reviewed and merged, a change that turns the default branch red is reverted and its ticket started again once. The scenarios clean up after themselves. The suite is described in [docs/e2e.md](e2e.md).
 
 - Nothing to set: without `E2E_REPO` the suite is off, no endpoint answers runs (`/e2e/run` is `404`), and no metric or notification changes. `/status.json` has `"e2e": null`.
-- To use it, prepare a dedicated test repository first (its own `ALLOWED_REPOS` entry, the worker label, the CI step of docs/e2e.md) and set `E2E_REPO`. Then `E2E_ON_START=1` runs the suite once per version after a start, and `POST /e2e/run` with `Authorization: Bearer <STATUS_TOKEN>` runs it on demand. Never point it at a repository with real work in it.
+- To use it, prepare a dedicated test repository first (its own `ALLOWED_REPOS` entry, the worker label, the CI step of docs/e2e.md) and set `E2E_REPO`. In that release, `E2E_ON_START=1` ran the suite once per version after a start (now removed), and `POST /e2e/run` with `Authorization: Bearer <STATUS_TOKEN>` runs it on demand. Never point it at a repository with real work in it.
 - The new gauge `forgehands_e2e_scenario_ok{scenario}` (1 held, 0 failed) appears after the first run. `failed` notifications need `failed` in `NOTIFY_IMMEDIATE`, as every other immediate kind.
-- The result of the last run is kept in the ledger (`meta.e2e` in `jobs.json`). A version the ledger has a run for does not run again at a start, so an upgrade with `E2E_ON_START=1` runs the suite once, after which a restart of the same version runs nothing.
+- The result of the last run is kept in the ledger (`meta.e2e` in `jobs.json`). Existing results remain readable.
 - The cleanup restores the default branch with commits (the forge's REST API cannot move a branch pointer): the test repository's history grows by a commit per changed file in each run, and CI runs on them. This is why the repository must be a test repository.
 - Rollback: unset `E2E_REPO` (or go back to the previous version). The ledger's `meta.e2e` is ignored by the previous version.
 
@@ -363,7 +373,7 @@ The stuck-PR watchdog (`STUCK_PR_MINUTES`, default 90) missed agent pull request
 
 ## Upgrading to 0.9.10: a worker that hands its ticket back is not a delivery
 
-**A fix, on by default.** A worker run on an issue that ended with a comment counted as delivered, whatever the comment said. A worker that wrote "Blocked by conflicting scope ... npm ci exits with EUSAGE" (the ticket itself was broken) or "Implementation complete in working tree" (nothing was pushed, no pull request exists) ended in "worker done, waiting for the next event" for ever: nothing escalated, no planner, no human, and the tickets that depend on it waited with it. Now such a comment is a hand-back, and ForgeHands acts on it: see [A run that "finishes" without delivering is not done](README.md#humans-and-failures).
+**A fix, on by default.** A worker run on an issue that ended with a comment counted as delivered, whatever the comment said. A worker that wrote "Blocked by conflicting scope ... npm ci exits with EUSAGE" (the ticket itself was broken) or "Implementation complete in working tree" (nothing was pushed, no pull request exists) ended in "worker done, waiting for the next event" for ever: nothing escalated, no planner, no human, and the tickets that depend on it waited with it. Now such a comment is a hand-back, and ForgeHands acts on it: see [A run that "finishes" without delivering is not done](../README.md#humans-and-failures).
 
 - **What to expect.** A "done, but nothing pushed" comment runs the route once more, with the prompt asking it to push `ai/issue-<n>` and open the pull request. A blocker runs the route once more on its `escalate_to` profile (shown as "escalated after `handback`"). A second hand-back goes to the planner (`SPLIT_LABEL`): the worker's comment is quoted on the issue, and the trigger label is swapped for the planner's label. Without `SPLIT_LABEL` the ticket gets `BLOCKED_LABEL` and the mention of `HUMAN_LOGIN`, and the notification `blocked` goes out.
 - **What does not change.** A question, a plan or a progress comment is still a delivery. A run that opened or updated its pull request is still a delivery, whatever it also commented. A comment on a parent issue (`delivered_on`) is still a delivery.

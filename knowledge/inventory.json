@@ -1,0 +1,21 @@
+{
+  "algorithm": "sha256",
+  "files": [
+    {
+      "path": "ci.md",
+      "sha256": "cca47ddbf0edd61ec85d4f9b158c3f22f2eac1fcb28dbbbd60caef222e84fa5a"
+    },
+    {
+      "path": "index.md",
+      "sha256": "7a1e83882dcc8b09ffb7a98d61057a2c7e1fcadba65de4f935de6bd4f5972cd3"
+    },
+    {
+      "path": "labels.md",
+      "sha256": "546fd57a10b201c355a0be801a250f2d5c3f8d5cced0b1166358e910484d3952"
+    },
+    {
+      "path": "releases.md",
+      "sha256": "00a0f911940741a04bcb8d7dceb7eb93c36befbd32a3278aa87100dc57fb4947"
+    }
+  ]
+}

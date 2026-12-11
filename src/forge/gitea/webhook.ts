@@ -1,6 +1,7 @@
-import type { ForgeEvent, Json, NormalizedEvent } from '../../types.ts';
 import { pullBranch } from '../../agent/bot.ts';
-import { normalizeEvent, type NormalizeOptions } from '../../webhook/events.ts';
+import type { ForgeEvent, Json, NormalizedEvent } from '../../types.ts';
+import { type NormalizeOptions, normalizeEvent } from '../../webhook/events.ts';
+import { decodeForgeCommitPrefix, decodeForgeRepositoryName, decodePositiveForgeNumber } from '../payload-format.ts';
 
 // Gitea's webhooks, as ForgeHands reads them. The headers differ (X-Gitea-Event, X-Gitea-Signature), but the payloads of issues, pull
 // requests (label changes arrive as `label_updated` there too, under the headers `issues` and `pull_request`) and pushes are the ones
@@ -39,20 +40,19 @@ function normalizeWorkflowRun(
   // Cancelled and skipped runs are neither a failure nor a success.
   if (!outcome || !label || (run.event !== 'pull_request' && run.event !== 'push')) return null;
   const repository = payload.repository;
-  const fullName = repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
-  if (typeof run.head_sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(run.head_sha)) return null;
+  const name = decodeForgeRepositoryName(repository?.full_name);
+  if (!name.ok || !allowedRepos.has(name.value.toLowerCase())) return null;
+  if (!decodeForgeCommitPrefix(run.head_sha).ok) return null;
   const pulls: Json[] = Array.isArray(run.pull_requests) ? run.pull_requests : [];
   const pr = pulls.find(
     (entry) =>
       /^ai\/issue-\d+$/.test(pullBranch(entry)) &&
-      Number.isSafeInteger(entry.number) &&
-      entry.number > 0 &&
+      decodePositiveForgeNumber(entry.number).ok &&
       (entry.head?.repo?.id === undefined || repository.id === undefined || entry.head.repo.id === repository.id),
   );
   if (!pr) return null;
   const issueNumber = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
-  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) return null;
+  if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   const html =
     typeof repository.html_url === 'string' ? repository.html_url.replace(/\/$/, '') + '/pulls/' + pr.number : null;
   return {
@@ -61,7 +61,7 @@ function normalizeWorkflowRun(
     action: 'action_run_' + outcome,
     label,
     repository: {
-      full_name: fullName,
+      full_name: name.value,
       clone_url: repository.clone_url || null,
       html_url: repository.html_url || null,
       default_branch: repository.default_branch || null,

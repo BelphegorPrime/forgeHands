@@ -1,5 +1,12 @@
-import { isBotPull, pullBranch, REVERT_BRANCH, type BotRules } from '../agent/bot.ts';
+import { type BotRules, isBotPull, pullBranch, REVERT_BRANCH } from '../agent/bot.ts';
+import {
+  decodeForgeCommitPrefix,
+  decodeForgejoLabelSnapshot,
+  decodeForgeRepositoryName,
+  decodePositiveForgeNumber,
+} from '../forge/payload-format.ts';
 import type { BodyEditEvent, BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
+import { decodeJsonText } from '../utils/json-decoder.ts';
 
 export interface NormalizeOptions {
   labelEvents?: boolean;
@@ -16,10 +23,21 @@ export interface NormalizeOptions {
   bots?: BotRules & { fixRounds: number };
   /** COMMENT_RESTARTS and HUMAN_LOGIN: a comment of this login on an issue is an event (see normalizeComment). Absent: comments are ignored. */
   comments?: { human: string };
+  reviewEpicComments?: boolean;
   /** Comment mode with HUMAN_LOGIN: the native reviews of this login are events (approved, rejected and comment); nobody else's are. */
   humanReviews?: { human: string };
   /** The labels of the pull request before this event (the label memory of the dispatcher), or null when none is known. */
   previousLabels?: string[] | null;
+}
+
+function allowedName(value: unknown, allowedRepos: Set<string>): string | null {
+  const name = decodeForgeRepositoryName(value);
+  return name.ok && allowedRepos.has(name.value.toLowerCase()) ? name.value : null;
+}
+
+function labelNames(value: unknown): string[] {
+  const decoded = decodeForgejoLabelSnapshot(value);
+  return decoded.ok ? decoded.value.names : [];
 }
 
 // Keep the bridge intentionally small. Agent execution and git writes belong in OpenHands.
@@ -42,6 +60,7 @@ export function normalizeEvent(
     reviews = false,
     bots,
     comments,
+    reviewEpicComments = false,
     humanReviews,
     previousLabels,
   }: NormalizeOptions = {},
@@ -51,7 +70,10 @@ export function normalizeEvent(
       (pushes ? normalizePush(payload, allowedRepos) : null) ??
       (branchPushes ? normalizeBranchPush(payload, allowedRepos, bots) : null)
     );
-  if (event === 'issue_comment') return comments ? normalizeComment(payload, allowedRepos, comments.human) : null;
+  if (event === 'issue_comment')
+    return comments || reviewEpicComments
+      ? normalizeComment(payload, allowedRepos, comments?.human, reviewEpicComments)
+      : null;
   if (event === 'pull_request' && payload?.action === 'edited') return normalizeBodyEdit(payload, allowedRepos);
   if (event === 'pull_request' && branchPushes && HEAD_ACTIONS.has(String(payload?.action)))
     return normalizeBranchPull(payload, allowedRepos, bots);
@@ -69,17 +91,13 @@ export function normalizeEvent(
   if ((event !== 'issues' && event !== 'issue_label') || !payload || typeof payload !== 'object') return null;
   const isLabelEvent = labelEvents && (event === 'issue_label' || payload.action === 'label_updated');
   if (event === 'issue_label' && !isLabelEvent) return null;
-  const fullName = payload.repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
+  if (fullName === null) return null;
   const issue = payload.issue;
-  if (!issue || !Number.isSafeInteger(issue.number) || issue.number <= 0) return null;
+  if (!issue || !decodePositiveForgeNumber(issue.number).ok) return null;
   if (isLabelEvent ? payload.action !== 'label_updated' : payload.action !== 'opened' && payload.action !== 'labeled')
     return null;
-  const present = Array.isArray(issue.labels)
-    ? issue.labels
-        .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name))
-        .filter((name: unknown): name is string => typeof name === 'string')
-    : [];
+  const present = labelNames(issue.labels);
   const triggers = [...labels];
   let matched: string | undefined;
   if (isLabelEvent) {
@@ -97,6 +115,7 @@ export function normalizeEvent(
     source: 'forgejo',
     action: isLabelEvent ? 'labeled' : payload.action,
     ...(isLabelEvent ? { label_event: true } : {}),
+    ...(!isLabelEvent && payload.action === 'labeled' && matched ? { native_label_added: matched } : {}),
     label: matched,
     repository: {
       full_name: fullName,
@@ -140,18 +159,14 @@ function normalizeReview(
 ): ForgeEvent | null {
   const pr = payload?.pull_request;
   if (!pr || typeof pr !== 'object') return null;
-  const fullName = payload.repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
-  if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || pr.state !== 'open' || pr.merged) return null;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
+  if (fullName === null) return null;
+  if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
   const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
   const bot = !match && !!bots && isBotPull(bots, pr, fullName);
   const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
-  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) return null;
-  const present = Array.isArray(pr.labels)
-    ? pr.labels
-        .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name))
-        .filter((name: unknown): name is string => typeof name === 'string')
-    : [];
+  if (!decodePositiveForgeNumber(issueNumber).ok) return null;
+  const present = labelNames(pr.labels);
   const verdict = REVIEW_EVENTS[event];
   const reviewer = payload.sender?.login || null;
   if (human !== undefined && String(reviewer || '').toLowerCase() !== human.toLowerCase()) return null;
@@ -201,20 +216,16 @@ function normalizePullRequest(
   const pr = payload?.pull_request;
   if (!pr || typeof pr !== 'object' || (!labels.length && !approved)) return null;
   if (payload.action !== 'label_updated' && payload.action !== 'labeled') return null;
-  const fullName = payload.repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
-  if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || pr.state !== 'open' || pr.merged) return null;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
+  if (fullName === null) return null;
+  if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
   const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
   // A dependency bot's pull request has no ticket: it stands for itself. It takes part in rounds only when BOT_FIX_ROUNDS allows them.
   const bot = !match && !!bots && isBotPull(bots, pr, fullName);
   const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
-  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) return null;
+  if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   if (bot && !bots!.fixRounds) labels = [];
-  const present = Array.isArray(pr.labels)
-    ? pr.labels
-        .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name))
-        .filter((name: unknown): name is string => typeof name === 'string')
-    : [];
+  const present = labelNames(pr.labels);
   const isLabelEvent = payload.action === 'label_updated';
   let matched: string | undefined;
   let type = 'pull_request.labeled';
@@ -292,23 +303,19 @@ function normalizeCiRun(
     return null;
   // Forgejo also sends `action_run_failure` for a run that was cancelled (a newer push replaced it) or skipped: not a failure.
   if (run.status !== (event === 'action_run_failure' ? 'failure' : 'success')) return null;
-  const fullName = run.repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
-  let data: Json;
-  try {
-    data = JSON.parse(run.event_payload);
-  } catch {
-    return null;
-  }
+  const fullName = allowedName(run.repository?.full_name, allowedRepos);
+  if (fullName === null) return null;
+  const decoded = decodeJsonText(run.event_payload);
+  if (!decoded.ok) return null;
+  const data: Json = decoded.value;
   const pr = data?.pull_request;
-  if (!pr || !Number.isSafeInteger(pr.number) || pr.number <= 0 || pr.state !== 'open' || pr.merged) return null;
+  if (!pr || !decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
   const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
   const bot = !match && !!bots && isBotPull(bots, pr, fullName);
   // A red commit of a bot's pull request is only worth a fix round when BOT_FIX_ROUNDS asks for it.
   if (bot && event === 'action_run_failure' && !bots!.fixRounds) return null;
   const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
-  if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0 || typeof run.commit_sha !== 'string' || !run.commit_sha)
-    return null;
+  if (!decodePositiveForgeNumber(issueNumber).ok || typeof run.commit_sha !== 'string' || !run.commit_sha) return null;
   return {
     type: 'ci.' + (event === 'action_run_failure' ? 'failure' : 'success'),
     source: 'forgejo',
@@ -350,21 +357,12 @@ function normalizeMainFailure(
 ): ForgeEvent | null {
   const run = payload.run;
   if (!ci.revertOnRed || run.status !== 'failure' || typeof run.event_payload !== 'string') return null;
-  const fullName = run.repository?.full_name;
+  const fullName = allowedName(run.repository?.full_name, allowedRepos);
   const branch = run.repository?.default_branch;
-  if (
-    typeof fullName !== 'string' ||
-    !allowedRepos.has(fullName.toLowerCase()) ||
-    typeof branch !== 'string' ||
-    !branch
-  )
-    return null;
-  let data: Json;
-  try {
-    data = JSON.parse(run.event_payload);
-  } catch {
-    return null;
-  }
+  if (fullName === null || typeof branch !== 'string' || !branch) return null;
+  const decoded = decodeJsonText(run.event_payload);
+  if (!decoded.ok) return null;
+  const data: Json = decoded.value;
   if (data?.ref !== 'refs/heads/' + branch) return null;
   if (typeof run.commit_sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(run.commit_sha)) return null;
   return {
@@ -393,23 +391,28 @@ function normalizeMainFailure(
 // A comment written on an issue (Forgejo's `issue_comment`, action `created`). Only the comments of HUMAN_LOGIN count: one of them may start the
 // last run of its issue again (Dispatcher.onComment). Comments on pull requests, edited or deleted comments and those of anybody else are ignored.
 // The payload is read for the author (`comment.user.login`, else the sender), the comment id and the issue; the dispatcher reads the issue from the forge.
-function normalizeComment(payload: Json, allowedRepos: Set<string>, human: string): ForgeEvent | null {
+function normalizeComment(
+  payload: Json,
+  allowedRepos: Set<string>,
+  human?: string,
+  reviewEpicComments = false,
+): ForgeEvent | null {
   if (payload?.action !== 'created') return null;
-  const fullName = payload.repository?.full_name;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
+  if (fullName === null) return null;
   const issue = payload.issue;
-  if (!issue || !Number.isSafeInteger(issue.number) || issue.number <= 0) return null;
+  if (!issue || !decodePositiveForgeNumber(issue.number).ok) return null;
   // A pull request is an issue too: Forgejo marks it with a `pull_request` object (Gitea adds `is_pull`). Those comments are not handled here.
   if (issue.pull_request || payload.is_pull === true) return null;
   const comment = payload.comment;
-  const author = String(comment?.user?.login || payload.sender?.login || '');
-  if (!author || author.toLowerCase() !== human.toLowerCase()) return null;
+  const epicReview =
+    reviewEpicComments && typeof comment?.body === 'string' && comment.body.trim() === '/forgehands review-epic';
+  const commentAuthor =
+    typeof comment?.user?.login === 'string' && comment.user.login.length > 0 ? comment.user.login : null;
+  const author = epicReview ? commentAuthor : String(comment?.user?.login || payload.sender?.login || '');
+  if (!epicReview && (!human || !author || author.toLowerCase() !== human.toLowerCase())) return null;
   if (!/^\d{1,18}$/.test(String(comment?.id ?? ''))) return null;
-  const present = Array.isArray(issue.labels)
-    ? issue.labels
-        .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name))
-        .filter((name: unknown): name is string => typeof name === 'string')
-    : [];
+  const present = labelNames(issue.labels);
   return {
     type: 'issues.commented',
     source: 'forgejo',
@@ -428,17 +431,19 @@ function normalizeComment(payload: Json, allowedRepos: Set<string>, human: strin
       comments: Number.isSafeInteger(issue.comments) && issue.comments > 0 ? issue.comments : 0,
       labels: present,
     },
-    comment: { id: String(comment.id), login: author },
+    comment: epicReview
+      ? { id: String(comment.id), login: author, review_epic: true }
+      : { id: String(comment.id), login: author },
     sender: { login: author },
   };
 }
 
 // A closed issue: the issues that depend on it may be ready now (see the dispatcher).
 function normalizeClosed(payload: Json, allowedRepos: Set<string>): ForgeEvent | null {
-  const fullName = payload.repository?.full_name;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
   const issue = payload.issue;
-  if (typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase())) return null;
-  if (!issue || !Number.isSafeInteger(issue.number) || issue.number <= 0) return null;
+  if (fullName === null) return null;
+  if (!issue || !decodePositiveForgeNumber(issue.number).ok) return null;
   return {
     type: 'issues.closed',
     source: 'forgejo',
@@ -463,18 +468,11 @@ function normalizeClosed(payload: Json, allowedRepos: Set<string>): ForgeEvent |
 
 // A push to the default branch: the open pull requests may have fallen behind (see the dispatcher). Other branches and deletions do not count.
 function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | null {
-  const fullName = payload?.repository?.full_name;
+  const fullName = allowedName(payload?.repository?.full_name, allowedRepos);
   const branch = payload?.repository?.default_branch;
-  if (
-    typeof fullName !== 'string' ||
-    !allowedRepos.has(fullName.toLowerCase()) ||
-    typeof branch !== 'string' ||
-    !branch
-  )
-    return null;
+  if (fullName === null || typeof branch !== 'string' || !branch) return null;
   if (payload.ref !== 'refs/heads/' + branch) return null;
-  if (typeof payload.after !== 'string' || !/^[0-9a-f]{7,64}$/i.test(payload.after) || /^0+$/.test(payload.after))
-    return null;
+  if (!decodeForgeCommitPrefix(payload.after).ok || /^0+$/.test(payload.after)) return null;
   return {
     type: 'push.default',
     source: 'forgejo',
@@ -504,25 +502,17 @@ function reviewableBranch(branch: unknown, bots?: NormalizeOptions['bots']): bra
 // The actions of a pull request event that put a commit on it: it was opened or reopened, or its branch got a new head.
 const HEAD_ACTIONS = new Set(['opened', 'reopened', 'synchronized', 'synchronize']);
 
-const SHA = /^[0-9a-f]{7,64}$/i;
-
 // A push to a branch that is not the default one. Whether a pull request of an agent or bot stands on it is for the dispatcher to read.
 function normalizeBranchPush(
   payload: Json,
   allowedRepos: Set<string>,
   bots?: NormalizeOptions['bots'],
 ): BranchPushEvent | null {
-  const fullName = payload?.repository?.full_name;
-  if (
-    typeof fullName !== 'string' ||
-    !allowedRepos.has(fullName.toLowerCase()) ||
-    typeof payload.ref !== 'string' ||
-    !payload.ref.startsWith('refs/heads/')
-  )
-    return null;
+  const fullName = allowedName(payload?.repository?.full_name, allowedRepos);
+  if (fullName === null || typeof payload.ref !== 'string' || !payload.ref.startsWith('refs/heads/')) return null;
   const branch = payload.ref.slice('refs/heads/'.length);
   if (branch === payload.repository.default_branch || !reviewableBranch(branch, bots)) return null;
-  if (typeof payload.after !== 'string' || !SHA.test(payload.after) || /^0+$/.test(payload.after)) return null;
+  if (!decodeForgeCommitPrefix(payload.after).ok || /^0+$/.test(payload.after)) return null;
   return {
     type: 'push.branch',
     source: 'forgejo',
@@ -546,18 +536,16 @@ function normalizeBranchPull(
   bots?: NormalizeOptions['bots'],
 ): BranchPushEvent | null {
   const pr = payload?.pull_request;
-  const fullName = payload?.repository?.full_name;
-  if (!pr || typeof pr !== 'object' || typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase()))
-    return null;
+  const fullName = allowedName(payload?.repository?.full_name, allowedRepos);
+  if (!pr || typeof pr !== 'object' || fullName === null) return null;
   if (
-    !Number.isSafeInteger(pr.number) ||
-    pr.number <= 0 ||
+    !decodePositiveForgeNumber(pr.number).ok ||
     pr.state !== 'open' ||
     pr.merged ||
     !reviewableBranch(pullBranch(pr), bots)
   )
     return null;
-  if (typeof pr.head?.sha !== 'string' || !SHA.test(pr.head.sha)) return null;
+  if (!decodeForgeCommitPrefix(pr.head?.sha).ok) return null;
   return {
     type: 'push.branch',
     source: 'forgejo',
@@ -579,12 +567,11 @@ function normalizeBodyEdit(payload: Json, allowedRepos: Set<string>): BodyEditEv
   if (payload?.action !== 'edited' || !changes || typeof changes !== 'object' || !Object.hasOwn(changes, 'body'))
     return null;
   const pr = payload.pull_request;
-  const fullName = payload.repository?.full_name;
-  if (!pr || typeof pr !== 'object' || typeof fullName !== 'string' || !allowedRepos.has(fullName.toLowerCase()))
-    return null;
-  if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || pr.state !== 'open' || pr.merged) return null;
+  const fullName = allowedName(payload.repository?.full_name, allowedRepos);
+  if (!pr || typeof pr !== 'object' || fullName === null) return null;
+  if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
   const branch = pullBranch(pr);
-  if (!/^ai\/issue-\d+$/.test(branch) || typeof pr.head?.sha !== 'string' || !SHA.test(pr.head.sha)) return null;
+  if (!/^ai\/issue-\d+$/.test(branch) || !decodeForgeCommitPrefix(pr.head?.sha).ok) return null;
   const headRepo = pr.head.repo?.full_name;
   if (headRepo != null && headRepo !== fullName) return null;
   return {

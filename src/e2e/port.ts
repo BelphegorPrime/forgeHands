@@ -28,6 +28,7 @@ export type E2eForge = Pick<
   | 'deleteFile'
   | 'getRepository'
 > & {
+  listIssues: NonNullable<Forge['listIssues']>;
   createIssue: NonNullable<Forge['createIssue']>;
   listBranches: NonNullable<Forge['listBranches']>;
   deleteBranch: NonNullable<Forge['deleteBranch']>;
@@ -79,6 +80,7 @@ export interface LedgerPort {
 export function e2eForgeOf(forge: Forge): E2eForge | null {
   const required = [
     'createIssue',
+    'listIssues',
     'listBranches',
     'deleteBranch',
     'readFile',

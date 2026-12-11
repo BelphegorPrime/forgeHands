@@ -170,6 +170,64 @@ test('rule 1 advises: a path named in Steps but not listed in Files does not blo
   assert.deepEqual(blockingRules(found, [1, 2, 3]), [1]);
 });
 
+test('rule 1 reports normalized occurrences in body order without consulting branch existence', async () => {
+  const source = '\tEdit src/first.ts and `./src/shared.ts:7` and `src/shared.ts`.\u0000';
+  const lines = [
+    '# Introduction',
+    '',
+    '## Steps',
+    '### Step',
+    source,
+    '~~~sh',
+    'cat shared.ts ./src/fenced.ts ./src/fenced.ts',
+    '~~~',
+    '## Files',
+    '- `src/declared.ts`',
+    '## Steps',
+    'Edit `src/shared.ts` again.',
+    'Use `src/declared.ts` and `declared.ts` or `area/declared.ts`.',
+    '## Acceptance',
+    '~~~sh',
+    'npm test',
+    '~~~',
+  ];
+  const reads: string[] = [];
+  const found = await ticketViolations(lines.join('\r\n'), async (path) => {
+    reads.push(path);
+    return true;
+  });
+  assert.deepEqual(reads, ['src/declared.ts']);
+  const names = ['src/first.ts', 'src/shared.ts', 'src/fenced.ts', 'src/shared.ts', 'area/declared.ts'];
+  assert.deepEqual(rulesOf(found), [1, 1, 1, 1, 1]);
+  assert.deepEqual(
+    found.map(({ line, source, note }) => [line, source, note]),
+    [5, 5, 7, 12, 13].map((line, i) => [
+      line,
+      lines[line - 1],
+      'the Steps name `' + names[i] + '`, which the Files list does not contain',
+    ]),
+  );
+  assert.equal(found[1].scope, true);
+  assert.equal(found[1].blockable, true);
+  assert.equal(
+    found[1].text,
+    'line 5: `src/shared.ts` is named in Steps but not listed in Files: Edit src/first.ts and \\`./src/shared.ts:7\\` and \\`src/shared.ts\\`.',
+  );
+});
+
+test('rule 1 and rule 5 both advise when Files is absent or empty', async () => {
+  for (const files of [[], ['## Files', 'None yet.']]) {
+    const body = ['## Steps', 'Edit `src/existing.ts`.', ...files, '## Acceptance', '~~~sh', 'npm test', '~~~'].join(
+      '\n',
+    );
+    const found = await ticketViolations(body, async () => true);
+    assert.deepEqual(rulesOf(found), [1, 5]);
+    assert.equal(found[0].line, 2);
+    assert.deepEqual(blockingRules(found), []);
+    assert.deepEqual(blockingRules(found, [1, 2, 3]), [1]);
+  }
+});
+
 test('a bare slash path in Steps counts for rule 1 as well as a code span', async () => {
   const body = [
     '## Steps',
@@ -201,9 +259,9 @@ test('a version number or a dotted value in backticks is not a path, so it break
 test('Steps that name only listed files pass rule 1, and the Exact files heading is read as Files', async () => {
   const body = [
     '## Steps',
-    '1. Change `src/a.ts`.',
+    '1. Change `src/nested/a.ts`, `nested/a.ts` or `a.ts`.',
     '## Exact files',
-    '- `src/a.ts` (new)',
+    '- `src/nested/a.ts` (new)',
     '## Acceptance',
     '```sh',
     'npm test',
@@ -217,21 +275,61 @@ test('a ticket without a Steps section has nothing for rule 1 to check', async (
   assert.deepEqual(await ticketViolations(body), []);
 });
 
+test('rule 5 advises when Files is absent (including a heading only inside a fence)', async () => {
+  const body = ['```md', '## Files', '```', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
+  const found = await ticketViolations(body);
+  assert.deepEqual(found, [
+    {
+      rule: 5,
+      scope: true,
+      blockable: true,
+      text: 'Files heading missing',
+      note: 'the ticket does not list any files; add the paths to a Files section',
+    },
+  ]);
+  assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+});
+
+test('rule 5 identifies the first empty Files section and retains its exact source line', async () => {
+  const acceptance = ['## Acceptance', '```sh', 'npm test', '```'];
+  for (const [prefix, source, text] of [
+    [[], '## Files', 'line 1: ## Files lists no file'],
+    [['Context', ''], '## Exact files:', 'line 3: ## Exact files: lists no file'],
+    [['Context'], '  ### FILE LIST: ###', 'line 2:   ### FILE LIST: ### lists no file'],
+  ]) {
+    const body = [...prefix, source, 'None yet.', '## File list', '', ...acceptance].join('\r\n');
+    const found = await ticketViolations(body);
+    assert.deepEqual(found, [
+      {
+        rule: 5,
+        scope: true,
+        blockable: true,
+        line: prefix.length + 1,
+        source,
+        text,
+        note: 'the ticket does not list any files; add the paths to a Files section',
+      },
+    ]);
+    assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+    assert.deepEqual(await ticketViolations(body.replace('## File list', '## File list\r\n- src/example.ts')), []);
+  }
+});
+
 test('rule 2 breaks on a missing Acceptance section, one without a fence, and one with an empty fence', async () => {
   const missing = ['## Steps', '1. Do it.'].join('\n');
   const nofence = ['## Acceptance', 'Run npm test and read the output.'].join('\n');
   const empty = ['## Acceptance', '```sh', '   ', '```'].join('\n');
   const [a, b, c] = await Promise.all([missing, nofence, empty].map((body) => ticketViolations(body)));
-  assert.deepEqual(rulesOf(a), [2]);
+  assert.deepEqual(rulesOf(a), [2, 5]);
   assert.match(a[0].text, /no Acceptance section/);
-  assert.deepEqual(rulesOf(b), [2]);
+  assert.deepEqual(rulesOf(b), [2, 5]);
   assert.match(b[0].text, /no fenced command block/);
-  assert.deepEqual(rulesOf(c), [2]);
+  assert.deepEqual(rulesOf(c), [2, 5]);
 });
 
 test('rule 2 is not fooled by a heading inside a code block', async () => {
   const body = ['## Steps', '```md', '## Acceptance', '```', '1. Do it.'].join('\n');
-  assert.deepEqual(rulesOf(await ticketViolations(body)), [2]);
+  assert.deepEqual(rulesOf(await ticketViolations(body)), [2, 5]);
 });
 
 test('rule 3 breaks on a placeholder command and on a quote that is never closed', async () => {
@@ -240,15 +338,15 @@ test('rule 3 breaks on a placeholder command and on a quote that is never closed
   const open = ['## Acceptance', '```sh', 'echo "hello', '```'].join('\n');
   assert.match((await ticketViolations(placeholder))[0].text, /placeholder/);
   assert.match((await ticketViolations(dots))[0].text, /placeholder/);
-  assert.deepEqual(rulesOf(await ticketViolations(open)), [3]);
+  assert.deepEqual(rulesOf(await ticketViolations(open)), [3, 5]);
   assert.match((await ticketViolations(open))[0].text, /quote that is never closed/);
 });
 
 test('rule 3 is not fooled by an apostrophe in a comment, and reads a quote that closes on a later line', async () => {
   const comment = ['## Acceptance', '```sh', "# don't panic", 'npm test', '```'].join('\n');
   const multiline = ['## Acceptance', '```sh', 'grep -q "a', 'b" file.txt', '```'].join('\n');
-  assert.deepEqual(await ticketViolations(comment), []);
-  assert.deepEqual(await ticketViolations(multiline), []);
+  assert.deepEqual(rulesOf(await ticketViolations(comment)), [5]);
+  assert.deepEqual(rulesOf(await ticketViolations(multiline)), [5]);
 });
 
 test('rule 4 breaks when no listed file exists and nothing in the ticket says that it creates one', async () => {
@@ -361,18 +459,18 @@ test('a worker ticket that breaks a blocking rule starts no run, gets one commen
     'npm test',
     '```',
   ].join('\n');
-  // src/b.ts is not in the repository (the fake says so), so it is no file that exists: rule 1 breaks, because TICKET_PREFLIGHT_BLOCK lists it.
+  // The fake reports only src/a.ts missing: an already existing src/b.ts still breaks blocking rule 1.
   const { dispatcher, forge } = await build(
     { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
     ['ai:ready'],
-    ['src/b.ts'],
+    ['src/a.ts'],
   );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(result.status, 'ticket_rejected');
   assert.equal(starts().length, 0);
   assert.equal(forge.comments.length, 1);
-  assert.match(forge.comments[0].body, /rule 1: `src\/b\.ts`/);
+  assert.match(forge.comments[0].body, /rule 1: line 2: `src\/b\.ts`/);
   assert.doesNotMatch(forge.comments[0].body, /@/); // the planner takes it: no mention of the human
   assert.deepEqual(forge.removed, ['ai:ready']);
   assert.deepEqual(forge.added, ['ai:plan']);
@@ -577,12 +675,14 @@ const LEVEL_UP_76 = [
 ].join('\n');
 const nothingExists = async () => false;
 
-test('the openapi-generator#53 ticket is not blocked: its names are listed, code, versions or files of the default branch; the new test file is advisory', async () => {
+test('the openapi-generator#53 ticket is not blocked: the undeclared existing file and new test file are advisory by default', async () => {
   const found = await ticketViolations(OPENAPI_53, onOpenapi);
-  assert.deepEqual(rulesOf(found), [4]); // test/ts-models.test.ts: Steps create it, and it is not marked new
-  assert.match(found[0].note, /`test\/ts-models\.test\.ts` is listed in Files but does not exist/);
-  assert.deepEqual(blockingRules(found, [1, 2, 3, 4]), []);
-  // Without the repository only src/models.ts is a name that is neither listed nor code: rule 1, which blocks only when the list has 1.
+  assert.deepEqual(rulesOf(found), [1, 4]); // test/ts-models.test.ts: Steps create it, and it is not marked new
+  assert.equal(found[0].line, 4);
+  assert.match(found[1].note, /`test\/ts-models\.test\.ts` is listed in Files but does not exist/);
+  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found, [1, 2, 3, 4]), [1]);
+  // With or without a repository read src/models.ts is an undeclared file.
   const bare = await ticketViolations(OPENAPI_53);
   assert.deepEqual(rulesOf(bare), [1]);
   assert.match(bare[0].text, /`src\/models\.ts` is named in Steps but not listed in Files/);
@@ -610,7 +710,7 @@ test('code, URLs, versions, prose words and fenced code are not paths for rule 1
   assert.deepEqual(await ticketViolations(body), []);
 });
 
-test('a bare file name in Steps is a violation unless a listed file has that basename or the repository has it', async () => {
+test('a bare file name in Steps is a violation unless a listed file has that basename', async () => {
   const unlisted = [
     '## Steps',
     '1. Edit utils.ts after that.',
@@ -623,7 +723,7 @@ test('a bare file name in Steps is a violation unless a listed file has that bas
   ].join('\n');
   assert.deepEqual(rulesOf(await ticketViolations(unlisted)), [1]);
   assert.match((await ticketViolations(unlisted))[0].text, /`utils\.ts` is named in Steps but not listed in Files/);
-  assert.deepEqual(await ticketViolations(unlisted, async (path) => path === 'utils.ts' || path === 'src/a.ts'), []);
+  assert.deepEqual(rulesOf(await ticketViolations(unlisted, async () => true)), [1]);
   const suffix = [
     '## Steps',
     '1. Change `targets/typescript/models.ts`.',
@@ -656,6 +756,73 @@ test('a path inside a fenced block of Steps counts only with a slash', async () 
   assert.match(found[0].text, /`src\/x\.ts`/);
 });
 
+test('rule 6 checks paths and explicit relative module references named in Interfaces against Files', async () => {
+  const withInterfaces = (interfaceLines, files) =>
+    [
+      '## Steps',
+      '1. Change the interfaces.',
+      '## Interfaces',
+      ...interfaceLines,
+      '## Files',
+      ...files,
+      '## Acceptance',
+      '```sh',
+      'npm test',
+      '```',
+    ].join('\n');
+  const unlisted = withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']);
+  const found = await ticketViolations(unlisted);
+  assert.deepEqual(rulesOf(found), [6]);
+  assert.equal(found[0].scope, true);
+  assert.equal(found[0].blockable, true);
+  assert.equal(found[0].line, 4);
+  assert.equal(found[0].source, '- `src/interfaces.ts`');
+  assert.match(found[0].text, /^line 4: `src\/interfaces\.ts` is named in Interfaces but not listed in Files: - \\`src\/interfaces\.ts\\`$/);
+  assert.deepEqual(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/interfaces.ts`'])), []);
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']), async () => true)), [6]);
+
+  const extensionless = withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/a.ts`']);
+  const moduleFound = await ticketViolations(extensionless);
+  assert.deepEqual(rulesOf(moduleFound), [6]);
+  assert.match(moduleFound[0].text, /`\.\/knowledge\/rules` is named in Interfaces but not listed in Files/);
+  assert.deepEqual(await ticketViolations(withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`'])), []);
+  assert.deepEqual(await ticketViolations(withInterfaces(['- `./knowledge/rules`'], ['- `src/knowledge/rules.ts`'])), []);
+
+  const nonPaths = withInterfaces(
+    [
+      "- import fs from 'node:fs';",
+      "- import pkg from '@scope/pkg';",
+      '- export function foo() {}',
+      '- https://example.com/a/b.ts',
+      '- <path>',
+      '- $FILE',
+      '- `./src/a.ts`',
+    ],
+    ['- `src/a.ts`'],
+  );
+  assert.deepEqual(await ticketViolations(nonPaths), []);
+
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(["- import { x } from './src/example.js';"], ['- `src/example.ts`']))), [6]);
+  const sameLineDuplicate = await ticketViolations(withInterfaces(['- `./src/dup.ts` and `src/dup.ts`'], ['- `src/a.ts`']));
+  assert.deepEqual(rulesOf(sameLineDuplicate), [6]);
+  const fencedRelative = await ticketViolations(withInterfaces(['```ts', './example.ts', '```'], ['- `src/a.ts`']));
+  assert.deepEqual(rulesOf(fencedRelative), [6]);
+  assert.deepEqual(await ticketViolations(withInterfaces(['```ts', './example', '```'], ['- `src/a.ts`'])), []);
+  const suffixedImport = ["- import x from './foo.test';"];
+  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(suffixedImport, ['- `src/a.ts`']))), [6]);
+  assert.deepEqual(await ticketViolations(withInterfaces(suffixedImport, ['- `foo.test`'])), []);
+  const falsePositives = withInterfaces(
+    ['- import pkg from \"@scope/pkg.js\";', '- <src/example.ts>', '- Move from \"./example\" to production.'],
+    ['- `src/a.ts`'],
+  );
+  assert.deepEqual(await ticketViolations(falsePositives), []);
+
+  const duplicates = withInterfaces(['- `src/dup.ts`', '- `src/dup.ts`'], ['- `src/a.ts`']);
+  const duplicateFound = await ticketViolations(duplicates);
+  assert.deepEqual(rulesOf(duplicateFound), [6, 6]);
+  assert.deepEqual(duplicateFound.map((violation) => violation.line), [4, 5]);
+});
+
 test('the levelUp#75 ticket, whose files are all created, has advisory rule 4 findings only, because Steps say that it creates them', async () => {
   const found = await ticketViolations(LEVEL_UP_75, nothingExists);
   assert.deepEqual(rulesOf(found), [4, 4]);
@@ -683,6 +850,7 @@ test('the openapi-generator#53 ticket starts with its open pull request #85 and 
   assert.deepEqual(forge.closed, []);
   assert.deepEqual(forge.added, []);
   assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="4"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="1"}'), 1);
   assert.equal(metrics.counters.get('forgehands_preflight_total{result="ok",rule="none"}'), undefined);
 });
 
@@ -788,7 +956,7 @@ test('the rejection comment names at most six violations and counts the rest', a
   const body = forge.comments[0].body;
   assert.equal(body.split('\n').filter((line) => line.startsWith('- rule 1: ')).length, 6);
   assert.match(body, /- and 2 more/);
-  assert.doesNotMatch(body, /src\/x7\.ts/);
+  assert.doesNotMatch(body, /- rule 1: line 2: `src\/x7\.ts`/);
 });
 
 test('the pre-flight counts its results and the rules it rejects', async () => {

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -15,16 +14,18 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { decodeJsonText } from '../../src/utils/json-decoder.ts';
+import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
+import { LinkedText } from './components/forge-link.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
-import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
-import { LinkedText } from './components/forge-link.tsx';
 import { listedIssues } from './factory-view.ts';
-import { matchesFilter } from './ticket-filter.ts';
 import type { IssueFilter } from './ticket-filter.ts';
+import { matchesFilter } from './ticket-filter.ts';
 import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from './types.ts';
 
 type WindowKey = 'last_7_days' | 'last_30_days';
@@ -184,7 +185,12 @@ function App() {
       };
       socket.onmessage = (event) => {
         try {
-          setStatus(JSON.parse(String(event.data)) as DashboardStatus);
+          const message = decodeJsonText(String(event.data));
+          if (!message.ok) {
+            setError('Received an unreadable dashboard update.');
+            return;
+          }
+          setStatus(message.value as DashboardStatus);
           setError('');
         } catch {
           setError('Received an unreadable dashboard update.');

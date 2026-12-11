@@ -52,13 +52,16 @@ test('rounds are limited per issue; the pull request is told and marked when the
   assert.equal((await dispatcher.enqueue(prEvent())).status, 'rounds_exceeded');
   assert.equal(starts().length, 2);
   // every started round first looks whether an earlier approval has to be taken back
-  // (after every run the branch is looked at once, see checkBranchAfterRun, and a finished round reads its pull request once, see checkRoundsAfterRun:
-  // those reads are not part of the marking)
+  // Launch identity, branch and round-head reads are not part of marking the PR.
+  assert.equal(forgejo.filter((call) => call.method === 'GET' && call.path === '/api/v1/user').length, 2);
   const marking = forgejo.filter(
     (call) =>
       !(
         call.method === 'GET' &&
-        (call.path.endsWith('/issues/34/labels') || call.path.endsWith('/pulls/34') || call.path.includes('/branches/'))
+        (call.path === '/api/v1/user' ||
+          call.path.endsWith('/issues/34/labels') ||
+          call.path.endsWith('/pulls/34') ||
+          call.path.includes('/branches/'))
       ),
   );
   const paths = marking.map((call) => call.method + ' ' + call.path);

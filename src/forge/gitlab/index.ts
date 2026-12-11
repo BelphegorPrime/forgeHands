@@ -1,8 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { metrics } from '../../metrics.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
-import { normalizeGitlabEvent } from './webhook.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
   ChangedFile,
@@ -21,6 +19,9 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
+import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
+import { normalizeGitlabEvent } from './webhook.ts';
 
 export interface GitlabConfig {
   forgejo?: ForgejoAccess | null;
@@ -170,11 +171,10 @@ const NOT_FINISHED = new Set([
 ]);
 const IGNORED = new Set(['canceled', 'canceling', 'skipped']);
 
-const labelsOfJson = (labels: unknown): Label[] =>
-  (Array.isArray(labels) ? labels : [])
-    .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name || entry?.title))
-    .filter((name: unknown): name is string => typeof name === 'string')
-    .map((name: string) => ({ id: name, name }));
+function labelsOfJson(labels: unknown): Label[] {
+  const snapshot = decodeGitlabApiLabelSnapshot(labels);
+  return snapshot.ok ? snapshot.value.names.map((name) => ({ id: name, name })) : [];
+}
 
 // A merge request in the shape the core reads. `iid` is the number; `opened` is open, `merged` is closed and merged.
 export function toPull(mr: Json, repository: string): PullRequest {
@@ -210,6 +210,7 @@ export function toIssue(issue: Json): Issue {
     body: String(issue.description ?? ''),
     state: issue.state === 'closed' ? 'closed' : 'open',
     html_url: issue.web_url ?? null,
+    created_at: issue.created_at,
     comments: issue.user_notes_count ?? 0,
     labels: labelsOfJson(issue.labels),
   };
@@ -229,6 +230,7 @@ const fileOf = (diff: Json): ChangedFile => ({
   ...(diff.renamed_file && diff.old_path !== diff.new_path ? { previous_filename: diff.old_path } : {}),
 });
 const commentOf = (note: Json): Comment => ({
+  id: note.id,
   created_at: note.created_at,
   body: note.body,
   user: { login: note.author?.username },
@@ -475,6 +477,16 @@ export class GitlabForge implements Forge {
   async getIssue(repository: string, number: number): Promise<Issue> {
     return toIssue(await this.call(repository, 'GET', '/issues/' + number));
   }
+  async listIssues(
+    repository: string,
+    { state, limit, page }: Parameters<NonNullable<Forge['listIssues']>>[1],
+  ): Promise<Issue[]> {
+    const filter = state === 'all' ? '' : '&state=' + (state === 'open' ? 'opened' : 'closed');
+    const path = '/issues?scope=all&per_page=' + Math.min(limit, 100) + '&page=' + page + filter;
+    const issues = await this.call(repository, 'GET', path);
+    if (!Array.isArray(issues)) throw new Error('GET ' + path + ' did not answer with a list');
+    return issues.map(toIssue);
+  }
   async updateIssueBody(repository: string, number: number, body: string): Promise<void> {
     await this.call(repository, 'PUT', '/issues/' + number, { description: body });
   }
@@ -550,6 +562,21 @@ export class GitlabForge implements Forge {
       this.base(number, on) + '/notes?sort=asc&order_by=created_at&per_page=' + Math.min(limit, 100),
     );
     return (Array.isArray(notes) ? notes : []).filter((note: Json) => !note.system).map(commentOf);
+  }
+  async listIssueCommentPage(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0)
+      throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
+    const size = Math.min(limit, 50);
+    const path = '/issues/' + number + '/notes?sort=asc&order_by=created_at&per_page=' + size + '&page=' + page;
+    const notes = await this.call(repository, 'GET', path);
+    if (!Array.isArray(notes)) throw new Error('GET ' + path + ' did not answer with a list');
+    // Count the raw page before filtering: even a page of only system notes may have later comments.
+    return { comments: notes.filter((note: Json) => !note.system).map(commentOf), hasMore: notes.length >= size };
   }
   async addComment(repository: string, number: number, body: string, on: Subject = 'pull'): Promise<void> {
     await this.call(repository, 'POST', this.base(number, on) + '/notes', { body });

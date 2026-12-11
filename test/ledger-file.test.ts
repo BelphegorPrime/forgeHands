@@ -3,10 +3,10 @@
 // loaded or saved shows here first.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore, completedE2eRecord } from '../src/store/jobs.ts';
 import { sanitizeAttempt } from '../src/store/attempts.ts';
 
 const DAY = 86400000;
@@ -187,7 +187,7 @@ test('control keeps valid records and drops invalid siblings', async () => {
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
   assert.deepEqual(
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
@@ -235,7 +235,8 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
 });
 
 test('the ledger file keeps its keys in a fixed order', async () => {
-  const { saved } = await roundTrip(fullLedger());
+  const { saved, store } = await roundTrip(fullLedger());
+  assert.equal(store.hasExhaustionSplit('owner/repo', 7), false);
   assert.deepEqual(Object.keys(saved), [
     'version',
     'jobs',
@@ -276,7 +277,7 @@ test('a ledger file without a version is read as version 2, as before versions w
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
   );
-  assert.equal(saved.version, 3);
+  assert.equal(saved.version, 4);
 });
 
 test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
@@ -322,11 +323,11 @@ test('orphan_heads drops malformed stored values without dropping valid siblings
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 4 });
+  const text = JSON.stringify({ ...fullLedger(), version: 5 });
   await writeFile(file, text);
   await assert.rejects(
     new JobStore(file).load(),
-    /written by a newer ForgeHands \(version 4, this one reads up to 3\)/,
+    /written by a newer ForgeHands \(version 5, this one reads up to 4\)/,
   );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
@@ -358,11 +359,13 @@ test('every invalid entry dropped on load is logged with its collection and key'
   ]);
 });
 
-test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
+test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
-    const { saved } = await roundTrip(content);
-    assert.equal(saved.version, 3);
+    const { store, saved } = await roundTrip(content);
+    assert.equal(saved.version, 4);
     assert.deepEqual(saved.attempts, []);
+    assert.equal(store.riskRecords.size, 0);
+    assert.equal(Object.hasOwn(saved, 'risk_records'), false);
     assert.deepEqual(
       saved.jobs.map((entry) => entry.id),
       ['a', 'active-old'],
@@ -371,6 +374,166 @@ test('v2 and versionless ledgers migrate to v3 without attempts', async () => {
       saved.merges.map((entry) => entry.number),
       [4],
     );
+  }
+});
+
+test('a version 3 ledger keeps its attempts without inventing risk records on upgrade to version 4', async () => {
+  const existingAttempt = attempt();
+  const { store, saved } = await roundTrip({ ...fullLedger(), version: 3, attempts: [existingAttempt] });
+  assert.equal(saved.version, 4);
+  assert.deepEqual(saved.attempts, [existingAttempt]);
+  assert.equal(store.riskRecords.size, 0);
+  assert.equal(Object.hasOwn(saved, 'risk_records'), false);
+  assert.deepEqual(store.listDecisions(), []);
+  assert.equal(Object.hasOwn(saved, 'decisions'), false);
+  assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
+});
+
+const decisionRequest = (id = 'd1') => ({
+  id,
+  kind: 'retry_handback',
+  repository: repo,
+  issue: 7,
+  branch: 'ai/issue-7',
+  head: 'a'.repeat(40),
+  evidence: [{ type: 'job', id: 'j1' }],
+  scope: 'handback',
+  options: [{ id: 'retry', label: 'Retry', consequence: 'Run again' }],
+  recommended: 'retry',
+  risk: 'low',
+  policyVersion: 'p1',
+  reason: 'needs a decision',
+  provenance: 'test',
+  createdAt: new Date(NOW - DAY).toISOString(),
+  expiresAt: new Date(NOW + DAY).toISOString(),
+});
+
+test('decision writes share the ledger queue and only one update can use a version', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const create = store.createDecision(decisionRequest(), NOW);
+  const persist = store.persist(NOW);
+  const duplicate = store.createDecision(decisionRequest(), NOW);
+  assert.equal(store.getDecision('d1'), null);
+  const created = await create;
+  assert.equal(created.ok, true);
+  await persist;
+  assert.deepEqual(await duplicate, { ok: false, reason: 'exists', current: created.record });
+  const [winner, loser] = await Promise.all([
+    store.updateDecision('d1', 1, { status: 'expired', continuation: { key: 'wrong', state: 'claimed' } }, NOW),
+    store.updateDecision('d1', 1, { status: 'rejected' }, NOW),
+  ]);
+  assert.equal(winner.ok, true);
+  assert.equal(winner.record.version, 2);
+  assert.equal(winner.record.status, 'expired');
+  assert.deepEqual(winner.record.continuation, { key: 'decision:d1', state: 'claimed' });
+  assert.deepEqual(loser, { ok: false, reason: 'stale_version', current: winner.record });
+  loser.current.options[0].label = 'corrupted';
+  store.listDecisions()[0].evidence[0].id = 'corrupted';
+  assert.deepEqual(store.getDecision('d1'), winner.record);
+  assert.equal((await store.updateDecision('d1', 2, { status: 'pending' }, NOW)).reason, 'invalid');
+});
+
+test('a failed decision create or update leaves committed state unchanged and permits retry', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  // A directory at the destination makes atomic rename fail without relying on process permissions.
+  await mkdir(file);
+  await assert.rejects(store.createDecision(decisionRequest(), NOW));
+  assert.deepEqual(store.listDecisions(), []);
+  await rm(file, { recursive: true });
+  const created = await store.createDecision(decisionRequest(), NOW);
+  assert.equal(created.ok, true);
+
+  const intactLedger = await readFile(file, 'utf8');
+  await rm(file);
+  await mkdir(file);
+  await assert.rejects(store.updateDecision('d1', 1, { status: 'deferred' }, NOW));
+  assert.deepEqual(store.getDecision('d1'), created.record);
+  await rm(file, { recursive: true });
+  await writeFile(file, intactLedger);
+  const retried = await store.updateDecision('d1', 1, { status: 'deferred' }, NOW);
+  assert.equal(retried.ok, true);
+  assert.equal(retried.record.version, 2);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(reloaded.getDecision('d1'), retried.record);
+});
+
+test('a reload drops malformed decision rows and never frees a stored expired identity', async () => {
+  const file = join(dir, 'jobs.json');
+  const errors = [];
+  const writer = new JobStore(file);
+  await writer.createDecision(decisionRequest(), NOW);
+  await writer.updateDecision('d1', 1, { status: 'expired' }, NOW + 2 * DAY);
+  const content = JSON.parse(await readFile(file, 'utf8'));
+  content.decisions.mismatch = content.decisions.d1;
+  content.decisions.bad = { id: 'bad' };
+  await writeFile(file, JSON.stringify(content));
+
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.deepEqual(store.listDecisions(), writer.listDecisions());
+  assert.deepEqual(errors, [
+    'ledger: dropped an invalid entry of decisions (mismatch)',
+    'ledger: dropped an invalid entry of decisions (bad)',
+  ]);
+  await store.persist(NOW + 100 * DAY);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8')).decisions), ['d1']);
+  const recreate = await store.createDecision(decisionRequest(), NOW + 100 * DAY);
+  assert.equal(recreate.reason, 'exists');
+  assert.equal(recreate.current.status, 'expired');
+});
+
+test('checkpoint-only E2E running and interrupted records persist without inventing a completed version', async () => {
+  const running = {
+    version: '0.9.0',
+    repository: repo,
+    trigger: 'start',
+    started: NOW - DAY,
+    firstTicket: 1,
+    defaultBranch: 'master',
+    startTree: 'a'.repeat(40),
+    scenario: null,
+  };
+  const interrupted = { ...running, interrupted: NOW };
+  const ledger = fullLedger();
+  ledger.meta.e2e = { running, interrupted };
+  const { store, saved } = await roundTrip(ledger);
+  assert.equal(saved.version, 4);
+  assert.deepEqual(store.meta.e2e, { running, interrupted });
+  assert.deepEqual(saved.meta.e2e, { running, interrupted });
+  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
+});
+
+test('malformed E2E running and interrupted checkpoints refuse to load from the ledger file', async () => {
+  const cases = [
+    {
+      key: 'running',
+      value: { version: '0.9.0' },
+      message: 'Invalid job store: meta.e2e.running is malformed',
+    },
+    {
+      key: 'interrupted',
+      value: {
+        version: '0.9.0',
+        repository: repo,
+        trigger: 'manual',
+        started: NOW - DAY,
+        firstTicket: 1,
+        defaultBranch: 'master',
+        startTree: 'a'.repeat(40),
+        scenario: 'smoke',
+      },
+      message: 'Invalid job store: meta.e2e.interrupted is malformed',
+    },
+  ];
+  for (const [index, item] of cases.entries()) {
+    const file = join(dir, 'jobs' + index + '.json');
+    const ledger = fullLedger();
+    ledger.meta.e2e = { [item.key]: item.value };
+    await writeFile(file, JSON.stringify(ledger));
+    await assert.rejects(new JobStore(file, { error() {} }).load(), new RegExp(item.message));
   }
 });
 
@@ -506,6 +669,29 @@ test('recordAttempt keeps each conversation and refuses duplicate or invalid sta
   const reloaded = new JobStore(file, { error() {} });
   await reloaded.load();
   assert.deepEqual(reloaded.listAttempts(NOW), [first, retry]);
+});
+
+test('a revert attempt survives ledger reload and can be finished under the same key', async () => {
+  const file = join(dir, 'revert-attempt.json');
+  const starting = new JobStore(file);
+  const revert = attempt({
+    jobKey: repo.toLowerCase() + '!pr42:main:red:0123abcd',
+    finishedAt: null,
+    terminalReason: null,
+  });
+  starting.recordAttempt(revert);
+  await starting.persist(NOW);
+
+  const resumed = new JobStore(file);
+  await resumed.load();
+  assert.deepEqual(resumed.listAttempts(NOW), [revert]);
+  const finish = { finishedAt: NOW, terminalReason: 'finished' };
+  resumed.updateAttempt(revert.jobKey, revert.conversationId, finish);
+  await resumed.persist(NOW);
+
+  const completed = new JobStore(file);
+  await completed.load();
+  assert.deepEqual(completed.listAttempts(NOW), [{ ...revert, ...finish }]);
 });
 
 test('updateAttempt applies only valid allowed fields to the exact attempt and preserves its first terminal write and verdict', async () => {
@@ -677,6 +863,70 @@ test('review round snapshot boundary values load fine', async () => {
   for (const key of Object.keys(rounds)) assert.deepEqual(store.reviewRounds.get(key), rounds[key]);
 });
 
+test('exhaustion split markers preserve only canonical keys across a real file round trip', async () => {
+  const file = join(dir, 'jobs.json');
+  const errors: string[] = [];
+  const invalidMarkers = {
+    'Owner/repo#7': true,
+    'owner/repo#07': true,
+    'owner/repo#1e1': true,
+    'owner/repo#0': true,
+    'owner/repo#9007199254740992': true,
+    'owner//repo#7': true,
+    'owner/repo#7\n': true,
+    'owner/repo#8': false,
+    'owner/repo#9': 1,
+    'owner/repo#10': 'true',
+  };
+  await writeFile(
+    file,
+    JSON.stringify({ version: 2, jobs: [], exhaustion_splits: { 'owner/repo#7': true, ...invalidMarkers } }),
+  );
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
+  assert.equal(store.hasExhaustionSplit('owner//repo', 7), false);
+  assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
+  assert.deepEqual(
+    errors,
+    Object.keys(invalidMarkers).map((key) => 'ledger: dropped an invalid entry of exhaustion_splits (' + key + ')'),
+  );
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.exhaustion_splits, { 'owner/repo#7': true });
+  const keys = Object.keys(saved);
+  assert.equal(keys[keys.indexOf('attempts') + 1], 'exhaustion_splits');
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.equal(reloaded.hasExhaustionSplit('owner/repo', 7), true);
+});
+
+test('recorded exhaustion split survives pruning an expired job and restart', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [job('expired', 7, { created: OLD, finished: OLD, repository: 'owner/hello', event: { ...event(7), repository: { full_name: 'owner/hello' } } })] }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.equal(store.jobs.has('expired'), true);
+
+  store.recordExhaustionSplit('Owner/Hello', 7);
+  store.recordExhaustionSplit('owner/hello', 7);
+  store.recordExhaustionSplit('bad//repo', 7);
+  store.recordExhaustionSplit('owner/hello', Number.MAX_SAFE_INTEGER + 1);
+  assert.equal(store.hasExhaustionSplit('OWNER/HELLO', 7), true);
+  assert.equal(store.hasExhaustionSplit('owner/other', 7), false);
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.exhaustion_splits, { 'owner/hello#7': true });
+  assert.equal(saved.jobs.some((entry) => entry.id === 'expired'), false);
+
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.equal(reloaded.jobs.has('expired'), false);
+  assert.equal(reloaded.hasExhaustionSplit('Owner/Hello', 7), true);
+});
+
+
 test('exhaustion split lookup matches canonical in-memory markers', () => {
   const store = new JobStore(join(dir, 'jobs.json'));
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), false);
@@ -712,4 +962,220 @@ test('exhaustion split lookup rejects malformed inputs even when seeded', () => 
     store.exhaustionSplits.set(`owner/repo#${number}`, true);
     assert.equal(store.hasExhaustionSplit('owner/repo', number), false, 'malformed number: ' + number);
   }
+});
+
+const scopeRequest = (over = {}) => ({
+  jobId: 'worker',
+  paths: ['src/Foo.ts', 'src/foo.ts'],
+  phase: 'pending',
+  ...over,
+});
+
+test('legacy ledgers still omit an empty scope-request collection', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [] }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.equal(store.scopeRequests.size, 0);
+  await store.persist(NOW);
+  assert.equal(Object.hasOwn(JSON.parse(await readFile(file, 'utf8')), 'scope_requests'), false);
+});
+
+test('scope-request phases round-trip without unrecognized or malformed records', async () => {
+  const file = join(dir, 'jobs.json');
+  const valid = Object.fromEntries(
+    ['pending', 'planning', 'extended', 'blocked'].flatMap((phase, i) => [
+      [repo + '#' + (i * 2 + 1), scopeRequest({ phase })],
+      [repo + '#' + (i * 2 + 2), scopeRequest({ phase, plannerJobId: 'planner', restartJobId: 'restart' })],
+    ]),
+  );
+  const invalidRecords = [
+    { jobId: ' ' },
+    { plannerJobId: '' },
+    { restartJobId: 42 },
+    { phase: 'unknown' },
+    { paths: ['src/../file.ts'] },
+    { paths: ['src/.git/config'] },
+    { paths: ['/file.ts'] },
+    { paths: ['src\\file.ts'] },
+    { paths: ['src/file.ts', 'src/file.ts'] },
+    { paths: Array.from({ length: 21 }, (_, i) => 'src/file' + i + '.ts') },
+  ];
+  const scope_requests = {
+    ...Object.fromEntries(
+      Object.entries(valid).map(([key, value]) => [key, { ...value, reason: 'omit', comment: 'omit' }]),
+    ),
+    ...Object.fromEntries(invalidRecords.map((over, i) => [repo + '#' + (i + 30), scopeRequest(over)])),
+    [repo + '#03']: scopeRequest(),
+    [repo + '#pr4']: scopeRequest(),
+    ['OWNER/HELLO#50']: scopeRequest(),
+  };
+  await writeFile(file, JSON.stringify({ version: 3, jobs: [], scope_requests }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.deepEqual(Object.fromEntries(store.scopeRequests), valid);
+  Object.assign(store.scopeRequests.get(repo + '#1'), { extra: 'omit on save' });
+  await store.persist(NOW);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).scope_requests, valid);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(Object.fromEntries(reloaded.scopeRequests), valid);
+});
+
+test('retention pins only pending or planning origins and releases them on confirmed closure or deletion', async () => {
+  const file = join(dir, 'jobs.json');
+  const expiredJob = (id, number) => job(id, number, { created: OLD, finished: OLD });
+  const requests = {
+    [repo + '#1']: scopeRequest({ jobId: 'pending-worker', plannerJobId: 'planner', restartJobId: 'restart' }),
+    [repo + '#2']: scopeRequest({ jobId: 'planning-worker', phase: 'planning' }),
+    [repo + '#3']: scopeRequest({ jobId: 'extended-worker', phase: 'extended' }),
+    [repo + '#4']: scopeRequest({ jobId: 'blocked-worker', phase: 'blocked' }),
+    [repo + '#5']: scopeRequest({ jobId: 'missing-worker' }),
+  };
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 3,
+      jobs: [
+        expiredJob('pending-worker', 1),
+        expiredJob('planner', 1),
+        expiredJob('restart', 1),
+        expiredJob('planning-worker', 2),
+        expiredJob('extended-worker', 3),
+        expiredJob('blocked-worker', 4),
+        expiredJob('unrelated', 6),
+      ],
+      scope_requests: requests,
+    }),
+  );
+  const store = new JobStore(file);
+  await store.load();
+  await store.persist(NOW);
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(
+    reloaded.list().map(({ id }) => id),
+    ['pending-worker', 'planning-worker'],
+  );
+  assert.deepEqual(Object.fromEntries(reloaded.scopeRequests), requests);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#pr1'), false);
+  assert.equal(reloaded.scopeRequests.has(repo + '#1'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#1'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#5'), true);
+  assert.equal(reloaded.markClosed('OWNER/HELLO#5'), false);
+  assert.equal(reloaded.markDeletedInForge('OWNER/HELLO#2', NOW), 0);
+  await reloaded.persist(NOW);
+  const after = new JobStore(file);
+  await after.load();
+  assert.deepEqual(after.list(), []);
+  assert.deepEqual(Object.fromEntries(after.scopeRequests), {
+    [repo + '#3']: requests[repo + '#3'],
+    [repo + '#4']: requests[repo + '#4'],
+  });
+});
+
+const runningE2e = {
+  version: '1.2.3',
+  repository: 'owner/e2e',
+  trigger: 'start',
+  started: NOW,
+  firstTicket: 7,
+  defaultBranch: 'main',
+  startTree: '0123456789abcdef0123456789abcdef01234567',
+  scenario: null,
+};
+const interruptedE2e = { ...runningE2e, interrupted: NOW + 1000 };
+
+function completedE2eFixture(record) {
+  return {
+    ...record,
+    results: [
+      {
+        scenario: 'smoke',
+        ok: true,
+        started: record.started,
+        finished: record.finished,
+        failed_step: null,
+        reason: null,
+        cleanup: 'ok',
+        cleanup_reason: null,
+        cleanup_note: null,
+        notes: null,
+      },
+    ],
+  };
+}
+
+test('a v4 ledger preserves a results-less legacy E2E record without calling it completed', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = structuredClone(ledger.meta.e2e);
+  assert.equal(Object.hasOwn(legacy, 'results'), false);
+
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, legacy);
+  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
+});
+
+test('a legacy completed E2E record in a v4 ledger survives without checkpoints', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = legacy;
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, legacy);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('a running E2E checkpoint by itself round-trips without a completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  ledger.meta.e2e = { running: runningE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, { running: runningE2e });
+  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
+  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
+});
+
+test('an interrupted E2E checkpoint is retained beside a completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = { ...legacy, interrupted: interruptedE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('running and interrupted E2E checkpoints survive beside the same completed result', async () => {
+  const ledger = { ...fullLedger(), version: 4 };
+  const legacy = completedE2eFixture(ledger.meta.e2e);
+  ledger.meta.e2e = { ...legacy, running: runningE2e, interrupted: interruptedE2e };
+  const { store, saved } = await roundTrip(ledger);
+  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
+});
+
+test('malformed running E2E checkpoints fail to load without rewriting the v4 ledger', async () => {
+  const cases = [
+    { ...runningE2e, firstTicket: 0 },
+    { ...runningE2e, trigger: 'cron' },
+    { ...runningE2e, startTree: 5 },
+    'text',
+  ];
+  for (const [index, running] of cases.entries()) {
+    const file = join(dir, 'malformed-running-' + index + '.json');
+    const ledger = { ...fullLedger(), version: 4 };
+    ledger.meta.e2e = { running };
+    await writeFile(file, JSON.stringify(ledger));
+    const bytes = await readFile(file);
+    await assert.rejects(new JobStore(file).load(), /meta\.e2e\.running is malformed/, 'variant ' + index);
+    assert.deepEqual(await readFile(file), bytes, 'ledger was rewritten for variant ' + index);
+  }
+});
+
+test('a malformed interrupted E2E checkpoint fails to load without rewriting the v4 ledger', async () => {
+  const file = join(dir, 'malformed-interrupted.json');
+  const ledger = { ...fullLedger(), version: 4 };
+  ledger.meta.e2e = { interrupted: { ...interruptedE2e, interrupted: -1 } };
+  await writeFile(file, JSON.stringify(ledger));
+  const bytes = await readFile(file);
+  await assert.rejects(new JobStore(file).load(), /meta\.e2e\.interrupted is malformed/);
+  assert.deepEqual(await readFile(file), bytes);
 });

@@ -1,15 +1,6 @@
-import { metrics } from '../../metrics.ts';
-import {
-  decodeBase64,
-  decodeKnowledgeText,
-  isKnowledgeRequest,
-  knowledgeResponseCap,
-  readCappedBody,
-} from '../knowledge.ts';
+import type { RiskDiff } from '../../agent/risk-rules.ts';
 import { DryLog, isDry, isWrite } from '../../dry.ts';
-import { normalizeEvent } from '../../webhook/events.ts';
-import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
   BranchRef,
@@ -33,6 +24,36 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
+import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import { type Decoder, decodeIssue } from '../../utils/decoder.ts';
+import { normalizeEvent } from '../../webhook/events.ts';
+import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
+import {
+  decodeBase64,
+  decodeKnowledgeText,
+  isKnowledgeRequest,
+  knowledgeResponseCap,
+  readCappedBody,
+} from '../knowledge.ts';
+import { readForgejoRiskDiff } from './risk-diff.ts';
+
+const decodeCountHeader: Decoder<number> = (header) => {
+  if (typeof header !== 'string') return decodeIssue('invalid_type');
+  if (!/^[0-9]+$/.test(header)) return decodeIssue('invalid_format');
+  const value = Number(header);
+  return Number.isSafeInteger(value) ? { ok: true, value } : decodeIssue('invalid_format');
+};
+
+type KnowledgeEntry = { path: unknown; content: string; size: unknown };
+
+const decodeKnowledgeEntry: Decoder<KnowledgeEntry> = (entry) => {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return decodeIssue('invalid_type');
+  const { path, type, encoding, content, size } = entry as Record<string, unknown>;
+  if (type !== 'file') return decodeIssue('unexpected_value', ['type']);
+  if (encoding !== 'base64') return decodeIssue('unexpected_value', ['encoding']);
+  if (typeof content !== 'string') return decodeIssue('invalid_type', ['content']);
+  return { ok: true, value: { path, content, size } };
+};
 
 function dependencyRepositoryOf(raw: Json): string | undefined {
   if (raw === null || typeof raw !== 'object') return '';
@@ -59,6 +80,7 @@ export async function forgejoCall(
   body?: unknown,
   dry: DryLog = new DryLog(),
   maxBytes?: number,
+  readTotalCount?: (header: string | null) => void,
 ): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
@@ -81,6 +103,7 @@ export async function forgejoCall(
       metrics.apiError('forgejo', response.status);
     throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
   }
+  readTotalCount?.(response.headers.get('x-total-count'));
   if (maxBytes === undefined) return response.json().catch(() => null);
   const bytes = await readCappedBody(response, maxBytes);
   if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
@@ -92,8 +115,8 @@ export async function forgejoCall(
 }
 
 export function forgejoTransport(config: ForgejoConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body, maxBytes) =>
-    forgejoCall(config, send, repository, method, path, body, dry, maxBytes);
+  return (repository, method, path, body, maxBytes, readTotalCount) =>
+    forgejoCall(config, send, repository, method, path, body, dry, maxBytes, readTotalCount);
 }
 
 // Where Forgejo looks for workflows (modules/actions/workflows.go ListWorkflows): the first of these folders that exists in the tree is the
@@ -191,6 +214,9 @@ export class ForgejoForge implements Forge {
   compare(repository: string, base: string, head: string): Promise<Compare> {
     return this.call(repository, 'GET', '/compare/' + base + '...' + head);
   }
+  riskDiff(repository: string, pullNumber: number, head: string): Promise<RiskDiff> {
+    return readForgejoRiskDiff(this.call, repository, pullNumber, head);
+  }
   // Forgejo answers 409 when the rebase does not apply.
   async updateBranch(repository: string, number: number): Promise<UpdateBranchResult> {
     try {
@@ -242,6 +268,22 @@ export class ForgejoForge implements Forge {
 
   commitStatus(repository: string, sha: string): Promise<CommitStatus> {
     return this.call(repository, 'GET', '/commits/' + encodeURIComponent(sha) + '/status');
+  }
+  async riskCommitStatus(repository: string, sha: string): Promise<CommitStatus | null> {
+    let count: number | null = null;
+    const status = await this.call(
+      repository,
+      'GET',
+      '/commits/' + encodeURIComponent(sha) + '/status?page=1&limit=1000',
+      undefined,
+      5 * 1024 * 1024,
+      (header) => {
+        const decoded = decodeCountHeader(header);
+        if (decoded.ok) count = decoded.value;
+      },
+    );
+    // Forgejo's JSON total_count counts this page; only the header counts all contexts.
+    return count !== null && status?.total_count === count ? status : null;
   }
   async commitTime(repository: string, sha: string): Promise<string | null> {
     const commit = await this.call(repository, 'GET', '/git/commits/' + encodeURIComponent(sha));
@@ -327,8 +369,13 @@ export class ForgejoForge implements Forge {
       return dependencyRepository === undefined ? { ...raw } : { ...raw, dependencyRepository };
     });
   }
-  blocks(repository: string, number: number): Promise<Issue[]> {
-    return this.call(repository, 'GET', '/issues/' + number + '/blocks');
+  async blocks(repository: string, number: number): Promise<Issue[]> {
+    const list = await this.call(repository, 'GET', '/issues/' + number + '/blocks');
+    if (!Array.isArray(list)) return list;
+    return list.map((raw: Json) => {
+      const dependencyRepository = dependencyRepositoryOf(raw);
+      return dependencyRepository === undefined ? raw : { ...raw, dependencyRepository };
+    });
   }
   async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
     const cut = repository.indexOf('/');
@@ -462,18 +509,11 @@ export class ForgejoForge implements Forge {
         undefined,
         knowledgeResponseCap(maxBytes),
       );
-      if (
-        !entry ||
-        typeof entry !== 'object' ||
-        Array.isArray(entry) ||
-        entry.path !== path ||
-        entry.type !== 'file' ||
-        entry.encoding !== 'base64' ||
-        typeof entry.content !== 'string' ||
-        (typeof entry.size === 'number' && entry.size > maxBytes)
-      )
-        return null;
-      const bytes = decodeBase64(entry.content);
+      const decoded = decodeKnowledgeEntry(entry);
+      if (!decoded.ok) return null;
+      const { path: responsePath, size, content } = decoded.value;
+      if (responsePath !== path || (typeof size === 'number' && size > maxBytes)) return null;
+      const bytes = decodeBase64(content);
       return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
     } catch {
       return null;

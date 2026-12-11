@@ -1,3 +1,5 @@
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+
 function literalPath(path: string): boolean {
   return (
     path === path.trim() &&
@@ -44,17 +46,29 @@ function scanLines(lines: string[]) {
     return { plain, standalone: plain && !item, openFence: fence !== undefined, openingLine: fence?.openingLine };
   });
 }
-export function parseScopeRequest(text: string): { paths: string[]; reason: string } | null {
-  const lines = text.split(/\r?\n/);
+
+type ScopeRequest = { paths: string[]; reason: string };
+
+export const decodeScopeRequest: Decoder<ScopeRequest> = (input) => {
+  if (typeof input !== 'string') return decodeIssue('invalid_type');
+  const lines = input.split(/\r?\n/);
   const scan = scanLines(lines);
   const reports = lines.filter((line, i) => scan[i].standalone && /^ {0,3}Needs files:/.test(line));
-  if (reports.length !== 1 || reports[0].length > 2048) return null;
+  if (reports.length !== 1 || reports[0].length > 2048) return decodeIssue('invalid_format');
   const match = /^ {0,3}Needs files: (.*?) — (.*)$/.exec(reports[0]);
-  if (!match) return null;
+  if (!match) return decodeIssue('invalid_format');
   const paths = match[1].split(',').map((path) => path.replace(/^ +| +$/g, ''));
   const reason = match[2].trim();
-  if (!reason || paths.length > 20 || !paths.every(literalPath)) return null;
-  return { paths: [...new Set(paths)], reason };
+  if (!reason) return decodeIssue('invalid_format', ['reason']);
+  if (paths.length > 20) return decodeIssue('invalid_format', ['paths']);
+  const invalidPath = paths.findIndex((path) => !literalPath(path));
+  if (invalidPath !== -1) return decodeIssue('invalid_format', ['paths', invalidPath]);
+  return { ok: true, value: { paths: [...new Set(paths)], reason } };
+};
+
+export function parseScopeRequest(text: string): ScopeRequest | null {
+  const result = decodeScopeRequest(text);
+  return result.ok ? result.value : null;
 }
 
 export function extendScopeFiles(body: string, paths: readonly string[]): string | null {

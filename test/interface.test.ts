@@ -72,6 +72,8 @@ const METRICS = [
   'forgehands_notifications_total',
   'forgehands_nudges_total',
   'forgehands_openhands_api_errors_total',
+  'forgehands_openhands_start_requests_total',
+  'forgehands_orphan_sweep_actions_total',
   'forgehands_plan_answer_restarts_total',
   'forgehands_planner_outcomes_total',
   'forgehands_preflight_total',
@@ -86,6 +88,7 @@ const METRICS = [
   'forgehands_rounds_without_commit_total',
   'forgehands_runs_finished_total',
   'forgehands_runs_started_total',
+  'forgehands_split_refused_total',
   'forgehands_stalled_ticket_actions_total',
   'forgehands_stalled_tickets',
   'forgehands_stuck_pr_blocks_total',
@@ -114,7 +117,7 @@ test('the webhook paths and the ledger file version are the ones the versioning 
     ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab'],
   );
   // A new version needs a step in MIGRATIONS (src/store/jobs.ts) and an upgrade note; this line is changed with them.
-  assert.equal(LEDGER_VERSION, 3);
+  assert.equal(LEDGER_VERSION, 4);
 });
 
 // The clone breaker is exercised through the real status handler and a fixed clock: only state and timing may leave the ledger.
