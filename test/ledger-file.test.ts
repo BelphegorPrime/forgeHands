@@ -156,6 +156,63 @@ test('a version 2 ledger without meta.control stays without control', async () =
   assert.equal(Object.hasOwn(saved.meta, 'control'), false);
 });
 
+test('a v2 ledger without provider breaker metadata does not invent tiers on migration', async () => {
+  const { store, saved } = await roundTrip(fullLedger());
+  assert.equal(saved.version, 4);
+  assert.equal(store.meta.provider_breakers, undefined);
+  assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+});
+
+test('provider breaker metadata retains valid tiers and drops an invalid sibling across restart', async () => {
+  const standard = {
+    state: 'half_open',
+    opened_at: NOW - 1000,
+    retry_at: NOW,
+    trial: { owner: 'job-1', conversation: null, started: NOW, deadline: NOW + 1000 },
+    failures: [{ conversation: 'conv-1', at: NOW - 2000 }],
+  };
+  const economy = { state: 'closed', opened_at: null, retry_at: null, trial: null, failures: [] };
+  const ledger = fullLedger();
+  ledger.version = 4;
+  ledger.meta.provider_breakers = {
+    standard,
+    broken: { ...standard, failures: [{ conversation: 'conv-2', at: -1 }] },
+    economy,
+  };
+
+  const file = join(dir, 'jobs.json');
+  const errors = [];
+  await writeFile(file, JSON.stringify(ledger));
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.deepEqual({ ...store.meta.provider_breakers }, { standard, economy });
+  assert.equal(errors.filter((message) => message.includes('meta.provider_breakers')).length, 1);
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.version, 4);
+  assert.deepEqual(saved.meta.provider_breakers, { standard, economy });
+  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual({ ...reloaded.meta.provider_breakers }, { standard, economy });
+});
+
+test('non-map provider breaker metadata leaves unrelated ledger data intact', async () => {
+  for (const invalid of [null, 7, 'unconfigured', []]) {
+    const ledger = fullLedger();
+    ledger.version = 4;
+    ledger.meta.provider_breakers = invalid;
+    const { store, saved } = await roundTrip(ledger);
+    assert.equal(store.meta.provider_breakers, undefined);
+    assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+    assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+    assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+    assert.ok(saved.jobs.some(({ id }) => id === 'active-old'));
+  }
+});
+
 test('control keeps valid records and drops invalid siblings', async () => {
   const file = join(dir, 'jobs.json');
   const good = {
