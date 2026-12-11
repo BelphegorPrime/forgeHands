@@ -255,11 +255,7 @@ function relativeModuleReference(specifier: string): string | null {
   if (specifier.includes('://') || /[\s()=[\]{}<>*"'`$,;|&]/.test(specifier)) return null;
   const segments = specifier.split('/');
   const base = segments[segments.length - 1];
-  const dot = base.lastIndexOf('.');
-  if (dot > 0) {
-    const extension = base.slice(dot + 1).toLowerCase();
-    if (!FILE_EXTENSIONS.has(extension) || /\d+\.\d+/.test(base)) return null;
-  }
+  if (/\d+\.\d+/.test(base)) return null;
   return specifier;
 }
 
@@ -304,7 +300,9 @@ function interfaceCandidates(
       }
       for (const token of source.matchAll(/[^\s,;()<>\"'|`]+/g)) {
         const original = token[0].replace(/[.:]+$/, '');
-        addPathCandidate((original.includes('/') && relativeModuleReference(original)) || stepPath(original, true), token.index);
+        if (!original.includes('/')) continue;
+        const path = stepPath(original, false);
+        if (path) addPathCandidate(relativeModuleReference(original) ?? path, token.index);
       }
     } else if (open) {
       fence = open[1];
