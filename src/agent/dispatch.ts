@@ -46,6 +46,7 @@ import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
+import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
 import type { VerdictEvidence } from './merge.ts';
 import { Merger } from './merge.ts';
@@ -104,6 +105,8 @@ export class Dispatcher {
   preflight: TicketPreflight;
   /** Hand-backs: a worker run that hands its ticket back by a comment is run again, escalated or sent to the planner. See src/agent/handback.ts. */
   handback: HandbackRouter;
+  /** Copies verified local blockers to newly created planner sub-issues. */
+  inheritDeps: InheritDeps;
   /** The epic review found the epic open (EPIC_GAP_REPLAN): the planner again, then the human. See src/agent/epic-gaps.ts. */
   epicGaps: EpicGaps;
   /** The reconciler of REVIEW_SWEEP_MINUTES: starts the review of a head that has none in the ledger. */
@@ -222,6 +225,10 @@ export class Dispatcher {
       tell: (kind, event, facts) => this.tell(kind, event, facts),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
+    });
+    this.inheritDeps = new InheritDeps(config, this.forge, logger, {
+      created: (planner, dependencies) => this.plannerCreated(planner, dependencies),
+      isPlanner: (label) => this.isPlannerLabel(label),
     });
     this.epicGaps = new EpicGaps(config, jobs, this.forge, logger, now, {
       hand: (event, text, reason, facts) => this.markForHuman(event, text, reason, facts),
