@@ -290,6 +290,7 @@ export function createApp(
           direct && config.humanLogin && (config.commentRestarts || config.planAnswerRestarts)
             ? { human: config.humanLogin }
             : undefined,
+        reviewEpicComments: direct && [...config.routes.values()].some((route) => route.kind === 'epic_done'),
         previousLabels: direct && !isComment ? previousLabels : undefined,
       },
     );
@@ -300,10 +301,28 @@ export function createApp(
       return json(res, 202, { status: 'ignored' });
     }
     if (direct) normalized.previous_labels = previousLabels;
+    // A standalone Epic review command must be authorized by its comment author, never the webhook sender.
+    const manualEpic = direct && (normalized as ForgeEvent).comment?.review_epic === true;
+    if (manualEpic) {
+      const author = (normalized as ForgeEvent).comment?.login?.toLowerCase();
+      const reason =
+        !author || author !== config.humanLogin?.toLowerCase()
+          ? 'epic_review_not_human'
+          : config.allowedSenders && !config.allowedSenders.has(author)
+            ? 'epic_review_sender_not_allowed'
+            : null;
+      if (reason) {
+        metrics.inc('forgehands_comment_ignored_total', { reason });
+        remember();
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+    }
     // The CI outcome of a bot's pull request is let in by BOT_AUTHORS (the operator's own list), not by who triggered the run. Labels still need an allowed sender.
     // An approval needs no sender check: it only asks the merger to read the reviews, which decide. A rejection starts a round, so its author must be allowed.
     if (
       config.allowedSenders &&
+      !manualEpic &&
       normalized.type !== 'pull_request.review_approved' &&
       !((normalized as ForgeEvent).bot && normalized.type.startsWith('ci.')) &&
       // A failed default branch is judged by the ledger of ForgeHands' own merges, not by who triggered the run.
@@ -341,6 +360,13 @@ export function createApp(
     normalized.delivery_id = id;
     if (config.mode === 'direct') {
       try {
+        if (manualEpic) {
+          const status = await dispatcher!.onEpicReviewRequest(normalized as ForgeEvent);
+          remember();
+          if (status === 'queued') await store.mark(key);
+          delivered(status === 'ignored' ? 'ignored' : 'accepted');
+          return json(res, 202, { status, delivery_id: id });
+        }
         const result =
           normalized.type === 'pull_request.review_approved' ||
           normalized.type === 'pull_request.review_rejected' ||
