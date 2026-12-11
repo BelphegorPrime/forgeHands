@@ -134,7 +134,8 @@ test('the service process refuses intake before recovery and retries from the sa
     try {
       const response = await fetch(base + '/status.json', { headers: { Authorization: 'Bearer ' + statusToken } });
       if (response.ok) status = (await response.json()) as typeof status;
-      if (status?.e2e?.interrupted && replacementLedger) break;
+      // The response can already expose recovered state while the replacement request is still in flight.
+      if (status?.e2e?.interrupted && status.e2e.running === null && replacementLedger) break;
     } catch {
       /* The child does not listen until recovery is complete. */
     }
