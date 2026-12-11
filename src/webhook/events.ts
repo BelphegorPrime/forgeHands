@@ -416,9 +416,8 @@ function normalizeComment(
   const epicReview =
     reviewEpicComments && typeof comment?.body === 'string' && comment.body.trim() === '/forgehands review-epic';
   const commentAuthor = typeof comment?.user?.login === 'string' && comment.user.login.length > 0 ? comment.user.login : null;
-  const author = commentAuthor || payload.sender?.login || '';
-  const ordinaryAuthor = String(comment?.user?.login || payload.sender?.login || '');
-  if (!epicReview && (!human || !ordinaryAuthor || ordinaryAuthor.toLowerCase() !== human.toLowerCase())) return null;
+  const author = epicReview ? commentAuthor : String(comment?.user?.login || payload.sender?.login || '');
+  if (!epicReview && (!human || !author || author.toLowerCase() !== human.toLowerCase())) return null;
   if (!/^\d{1,18}$/.test(String(comment?.id ?? ''))) return null;
   const present = Array.isArray(issue.labels)
     ? issue.labels
@@ -444,9 +443,9 @@ function normalizeComment(
       labels: present,
     },
     comment: epicReview
-      ? { id: String(comment.id), login: commentAuthor, review_epic: true }
-      : { id: String(comment.id), login: ordinaryAuthor },
-    sender: { login: epicReview ? commentAuthor : ordinaryAuthor },
+      ? { id: String(comment.id), login: author, review_epic: true }
+      : { id: String(comment.id), login: author },
+    sender: { login: author },
   };
 }
 

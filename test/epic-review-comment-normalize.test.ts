@@ -38,9 +38,11 @@ test('command requires exact string body, IDs and allowed non-PR issue', () => {
 });
 
 test('command author is comment user only; ordinary comments preserve sender fallback', () => {
-  for (const user of [{ login: 'other' }, {}, { login: 1 }]) {
+  for (const user of [{ login: 'other' }, {}, { login: 1 }, { login: { toString: null } }]) {
     const event = normalize(payload({ comment: { ...payload().comment, body: '/forgehands review-epic', user }, sender: { login: 'author' } }), { reviewEpicComments: true });
-    assert.equal(event.comment.login, user.login === 'other' ? 'other' : null);
+    const expectedLogin = user.login === 'other' ? 'other' : null;
+    assert.equal(event.comment.login, expectedLogin);
+    assert.equal(event.sender.login, expectedLogin);
     assert.equal(event.comment.review_epic, true);
   }
   const ordinary = normalize(payload({ comment: { ...payload().comment, body: 'ordinary', user: {} } }), { comments: { human: 'author' } });
@@ -56,4 +58,3 @@ test('Gitea wrapper normalizes epic review command', () => {
   const event = normalizeGiteaEvent('issue_comment', payload(), new Set([repo]), ['ai:ready'], { reviewEpicComments: true });
   assert.deepEqual(event.comment, { id: '42', login: 'author', review_epic: true });
 });
-
