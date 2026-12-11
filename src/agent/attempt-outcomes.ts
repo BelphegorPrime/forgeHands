@@ -76,6 +76,9 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
   // PR joins pullRequests: it is a delivery PR, not a revert PR. A human merge has
   // no MergeRecord, so it never counts as the latest merge for `reverted`.
   for (const record of revertIndex.values()) {
+    // A ticketless revert or REVERT_RETRIES=0 still supplies evidence for the
+    // original PR but has no ticket of its own.
+    if (!Number.isSafeInteger(record.issue) || record.issue < 1) continue;
     const outcome = outcomeFor(record.repository, record.issue);
     if (!outcome.pullRequests.includes(record.number)) outcome.pullRequests.push(record.number);
     if (record.reopened === true) outcome.reopened = true;
@@ -107,12 +110,16 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
   }
   for (const attempt of jobs.listAttempts(now)) {
     const attemptId = attempt.jobKey + '|' + attempt.conversationId;
-    if (attempt.issue != null) {
+    // Revert-on-red was recorded with a synthetic issue number equal to the
+    // original PR. Join it only through a proven PR link, never as a new issue.
+    const mainRed = attempt.workflowKind === 'main_red';
+    const pullRequest = attempt.pullRequest ?? (mainRed ? attempt.issue : null);
+    if (!mainRed && attempt.issue != null && attempt.issue > 0) {
       outcomeFor(attempt.repository, attempt.issue).attemptIds.push(attemptId);
-    } else if (attempt.pullRequest != null) {
+    } else if (pullRequest != null) {
       const repository = attempt.repository.toLowerCase();
       for (const outcome of outcomes.values()) {
-        if (outcome.repository.toLowerCase() === repository && outcome.pullRequests.includes(attempt.pullRequest)) {
+        if (outcome.repository.toLowerCase() === repository && outcome.pullRequests.includes(pullRequest)) {
           outcome.attemptIds.push(attemptId);
           break;
         }
