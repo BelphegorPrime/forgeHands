@@ -1065,6 +1065,12 @@ The built release image passes isolated E2E tests in GitHub CI before publishing
 - **Seeing it:** a warning at start, a banner on `/status`, `dry_run` in `/status.json` (repositories and the latest 200 would-be writes, in memory), and the counter `forgehands_dry_run_writes_total`.
 - **Limits:** the dry job finishes at once, so concurrency over a run's duration is not simulated, and what depends on a write (a label that stays, an issue that closes) does not happen, so later events see the unchanged forge. The request body to OpenHands (it carries `AGENT_SECRETS`) is never logged, but `/status.json` shows up to 300 characters of would-be comment bodies: keep it behind `STATUS_TOKEN` or a proxy.
 
+### Local RC plan journal
+
+The RC rehearsal itself still makes no writes. To record a reviewed rehearsal result explicitly, create a private directory on a local filesystem, then use `node tools/rc-plan-journal.ts record ./rc-plans < proposal.json` with the output of the offline RC planner. The separate `check` command with the same arguments does not write. The directory must already exist and support atomic hard links and directory syncing.
+
+The journal stores one immutable repo/tag entry with the commit and artifact digest. An identical proposal returns `already_recorded` after restart; a different commit or digest for the same repo/tag returns `tag_conflict`. An interrupted write does not replace an entry. A missing directory or corrupt entry blocks. `not_recorded` means only that this local journal has no such entry; it is not release approval or a statement about global history. No webhook, scheduler or publication path reads this journal.
+
 ## Security and limitations
 
 See [SECURITY.md](SECURITY.md) for the trust model in full.
