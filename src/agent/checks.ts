@@ -111,9 +111,9 @@ export async function readRiskChecks(
   trustedPublishers: ReadonlySet<string>,
 ): Promise<{ missing: string[] }> {
   const names = [...new Set(requiredNames)].sort();
-  if (!names.length || !/^[a-f0-9]{40}$/i.test(sha)) return { missing: names };
+  if (!names.length || !/^[a-f0-9]{40}$/i.test(sha) || !forge.riskCommitStatus) return { missing: names };
   try {
-    const status = await forge.commitStatus(repository, sha);
+    const status = await forge.riskCommitStatus(repository, sha);
     const entries = status?.statuses;
     if (
       status?.sha !== sha ||

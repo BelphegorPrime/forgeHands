@@ -160,8 +160,8 @@ export class Dispatcher {
     this.lastStart = now();
     this.dry = new DryLog(logger);
     this.transport = createTransport(config, send, this.dry);
-    this.forge = createForge(config, (repository, method, path, body) =>
-      this.forgejoCall({ repository: { full_name: repository } }, method, path, body),
+    this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
+      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
     );
     this.merger = new Merger(config, send, logger, undefined, this.dry);
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
@@ -1446,8 +1446,10 @@ export class Dispatcher {
     method: string,
     path: string,
     body?: unknown,
+    maxBytes?: number,
+    readTotalCount?: (header: string | null) => void,
   ): Promise<Json> {
-    return this.transport(event.repository.full_name, method, path, body);
+    return this.transport(event.repository.full_name, method, path, body, maxBytes, readTotalCount);
   }
 
   // The reviewer approved the pull request (label): merge it when the operator's policy for the repository allows.

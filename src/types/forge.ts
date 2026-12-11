@@ -263,6 +263,8 @@ export interface Forge {
 
   // Commits and branches
   commitStatus(repository: string, sha: string): Promise<CommitStatus>;
+  /** Named risk evidence only; absent where the provider cannot establish whole-list completeness. */
+  riskCommitStatus?(repository: string, sha: string): Promise<CommitStatus | null>;
   /** The creation time of a commit (ISO text), or null when the forge does not say. */
   commitTime(repository: string, sha: string): Promise<string | null>;
   /**
@@ -354,4 +356,5 @@ export type Transport = (
   path: string,
   body?: unknown,
   maxBytes?: number,
+  readTotalCount?: (header: string | null) => void,
 ) => Promise<Json>;

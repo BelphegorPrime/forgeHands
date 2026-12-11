@@ -61,6 +61,7 @@ export async function forgejoCall(
   body?: unknown,
   dry: DryLog = new DryLog(),
   maxBytes?: number,
+  readTotalCount?: (header: string | null) => void,
 ): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
@@ -83,6 +84,7 @@ export async function forgejoCall(
       metrics.apiError('forgejo', response.status);
     throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
   }
+  readTotalCount?.(response.headers.get('x-total-count'));
   if (maxBytes === undefined) return response.json().catch(() => null);
   const bytes = await readCappedBody(response, maxBytes);
   if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
@@ -94,8 +96,8 @@ export async function forgejoCall(
 }
 
 export function forgejoTransport(config: ForgejoConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body, maxBytes) =>
-    forgejoCall(config, send, repository, method, path, body, dry, maxBytes);
+  return (repository, method, path, body, maxBytes, readTotalCount) =>
+    forgejoCall(config, send, repository, method, path, body, dry, maxBytes, readTotalCount);
 }
 
 // Where Forgejo looks for workflows (modules/actions/workflows.go ListWorkflows): the first of these folders that exists in the tree is the
@@ -247,6 +249,24 @@ export class ForgejoForge implements Forge {
 
   commitStatus(repository: string, sha: string): Promise<CommitStatus> {
     return this.call(repository, 'GET', '/commits/' + encodeURIComponent(sha) + '/status');
+  }
+  async riskCommitStatus(repository: string, sha: string): Promise<CommitStatus | null> {
+    let count: number | null = null;
+    const status = await this.call(
+      repository,
+      'GET',
+      '/commits/' + encodeURIComponent(sha) + '/status?page=1&limit=1000',
+      undefined,
+      5 * 1024 * 1024,
+      (header) => {
+        if (header !== null && /^[0-9]+$/.test(header)) {
+          const value = Number(header);
+          if (Number.isSafeInteger(value)) count = value;
+        }
+      },
+    );
+    // Forgejo's JSON total_count counts this page; only the header counts all contexts.
+    return count !== null && status?.total_count === count ? status : null;
   }
   async commitTime(repository: string, sha: string): Promise<string | null> {
     const commit = await this.call(repository, 'GET', '/git/commits/' + encodeURIComponent(sha));

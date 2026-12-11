@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readRiskChecks } from '../src/agent/checks.ts';
+import { createForge, createTransport } from '../src/forge/index.ts';
 import type { Forge } from '../src/types/forge.ts';
 
 const SHA = 'a'.repeat(40);
@@ -15,7 +16,7 @@ const row = (context: string, state = 'success', login = 'forge-ci') => ({
 function fixture(response: unknown) {
   const calls: string[][] = [];
   const forge = {
-    async commitStatus(repository: string, sha: string) {
+    async riskCommitStatus(repository: string, sha: string) {
       calls.push([repository, sha]);
       if (response instanceof Error) throw response;
       return response;
@@ -75,4 +76,43 @@ test('risk check names do not normalize; untrusted, missing and competing status
     const { forge } = fixture({ sha: SHA, total_count: statuses.length, statuses });
     assert.deepEqual(await readRiskChecks(forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
   }
+});
+
+test('Forgejo risk reads reject page-local counts without corroborating server completeness', async () => {
+  const result = { sha: SHA, state: 'success', total_count: 1, statuses: [row('build')] };
+  const path = '/api/v1/repos/' + repo + '/commits/' + SHA + '/status';
+  for (const kind of ['forgejo', 'gitea'] as const) {
+    for (const header of [null, 'bad', '1, 2', '2', '1']) {
+      const paths: string[] = [];
+      const config = {
+        forge: kind,
+        forgejo: { url: 'https://forge.example', token: 'test-fixture' },
+        timeoutMs: 2000,
+        dryRun: false,
+        dryRunRepos: new Set<string>(),
+      };
+      const forge = createForge(
+        config,
+        createTransport(config, async (url, init) => {
+          assert.equal(init?.method, 'GET');
+          const requested = new URL(url instanceof Request ? url.url : url);
+          paths.push(requested.pathname + requested.search);
+          return Response.json(result, { headers: header === null ? {} : { 'x-total-count': header } });
+        }),
+      );
+      assert.deepEqual(await readRiskChecks(forge, repo, SHA, ['build'], trusted), {
+        missing: header === '1' ? [] : ['build'],
+      });
+      // Existing combined CI keeps both its exact request shape and response.
+      assert.deepEqual(await forge.commitStatus(repo, SHA), result);
+      assert.deepEqual(paths, [path + '?page=1&limit=1000', path]);
+    }
+  }
+});
+
+test('named risk checks never substitute the older provider aggregate', async () => {
+  const forge = {
+    commitStatus: async () => assert.fail('risk checks may not fall back to the legacy status reader'),
+  } as unknown as Forge;
+  assert.deepEqual(await readRiskChecks(forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
 });
