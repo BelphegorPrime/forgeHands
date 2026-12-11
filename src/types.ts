@@ -659,6 +659,12 @@ export interface EpicGapDrafts {
   unresolved: number;
 }
 
+export interface EpicGapClaim {
+  at: number;
+  created: number[];
+  labeled: boolean;
+}
+
 export interface EpicGapRecord {
   repository: string;
   issue: number;
@@ -667,6 +673,7 @@ export interface EpicGapRecord {
   replans: number;
   human: boolean;
   reason: string;
+  claims?: Record<string, EpicGapClaim>;
   /** Set when the epic review was started once more after a replan run without new open sub-issues: the review that ends next decides with no
    * further replan (a human, when the epic is still open). `rereview_at` is when it was started. */
   rereview?: boolean;
