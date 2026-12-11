@@ -813,16 +813,16 @@ export class DeliveryCheck {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
       const names = (pr.labels || []).map((label: Json) => label.name);
-      if (!event.same_head_review && this.host.config.verdictSource !== 'review') {
-        const { approvedLabel, changesLabel, blockedLabel } = this.host.config;
-        const found = (
-          [
-            [approvedLabel, 'approved'],
-            [changesLabel, 'changes_requested'],
-            [blockedLabel, 'blocked'],
-          ] as const
-        ).filter(([label]) => names.includes(label));
-        if (found.length === 1) await this.recordVerdict(attemptKey, attemptConversation, found[0][1]);
+      const { approvedLabel, changesLabel, blockedLabel } = this.host.config;
+      const found = (
+        [
+          [approvedLabel, 'approved'],
+          [changesLabel, 'changes_requested'],
+          [blockedLabel, 'blocked'],
+        ] as const
+      ).filter(([label]) => names.includes(label));
+      if (found.length === 1 && !event.same_head_review && this.host.config.verdictSource !== 'review') {
+        await this.recordVerdict(attemptKey, attemptConversation, found[0][1]);
       }
       // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a review that asks for changes hands it to a human, as the reviewer should have.
       if (
@@ -867,7 +867,7 @@ export class DeliveryCheck {
       }
       // The first time, review once more: such a run mostly ends early (a blind command, a spent iteration budget), not for good.
       if (!event.same_head_review && !job.verdict_retry) {
-        await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
+        if (found.length <= 1) await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
         Object.assign(job, {
           status: 'queued',
           verdict_retry: 1,
@@ -879,7 +879,7 @@ export class DeliveryCheck {
         this.host.logger.error('review ' + job.key + ' ended without a verdict, running it once more');
         return;
       }
-      await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
+      if (found.length <= 1) await this.recordVerdict(attemptKey, attemptConversation, 'no_verdict');
       await this.host.markForHuman(
         event,
         'ForgeHands: the review of commit ' +

@@ -21,6 +21,8 @@ import {
   issue,
   buildVerdict,
   reviewJob,
+  reviewEnv,
+  reviewsRoute,
   prWith,
   commentsOf,
   verdict,
@@ -119,7 +121,13 @@ test('a review that ends without a verdict records no_verdict on its attempt alt
   assert.equal(job.status, 'queued');
   assert.equal(job.conversation_id, undefined);
   assert.equal(job.verdict_retry, 1);
-  assert.equal(jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === 'owner/hello#26:ci:success:abcdef01' && attempt.conversationId === 'conv-r')?.reviewVerdict, 'no_verdict');
+  assert.equal(
+    jobs
+      .listAttempts(ctx.clock)
+      .find((attempt) => attempt.jobKey === 'owner/hello#26:ci:success:abcdef01' && attempt.conversationId === 'conv-r')
+      ?.reviewVerdict,
+    'no_verdict',
+  );
 });
 
 test('a pull that moved or closed meanwhile records no verdict on its attempt', async () => {
@@ -154,12 +162,20 @@ test('a pull that moved or closed meanwhile records no verdict on its attempt', 
   });
   ctx.states['conv-r'] = 'finished';
   await dispatcher.tick();
-  assert.equal(jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === job.key && attempt.conversationId === 'conv-r')?.reviewVerdict, null);
+  assert.equal(
+    jobs.listAttempts(ctx.clock).find((attempt) => attempt.jobKey === job.key && attempt.conversationId === 'conv-r')
+      ?.reviewVerdict,
+    null,
+  );
 });
 
-async function verdictAttempt(labels) {
-  const { dispatcher, jobs, forgejo } = await buildVerdict(prWith(labels));
-  const job = jobs.add(reviewJob());
+async function verdictAttempt(labels, { reviewOnly = false, retry = false } = {}) {
+  const { dispatcher, jobs, forgejo } = await buildVerdict(
+    { ...prWith(labels), ...reviewsRoute([]) },
+    reviewOnly ? reviewEnv() : undefined,
+  );
+  const job = jobs.add({ ...reviewJob(), ...(retry ? { verdict_retry: 1 } : {}) });
+  const conversation = job.conversation_id;
   jobs.recordAttempt({
     schemaVersion: 1,
     jobKey: job.key,
@@ -188,22 +204,39 @@ async function verdictAttempt(labels) {
     reviewVerdict: null,
   });
   ctx.states[job.conversation_id] = 'finished';
-  await dispatcher.tick();
+  if (reviewOnly) await dispatcher.checkVerdict(job);
+  else await dispatcher.tick();
   assert.ok(forgejo.calls.some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')));
   const attempts = jobs.listAttempts(ctx.clock);
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].jobKey, job.key);
-  assert.equal(attempts[0].conversationId, job.conversation_id);
-  assert.equal(attempts[0].finishedAt, ctx.clock);
-  return attempts[0];
+  assert.equal(attempts[0].conversationId, conversation);
+  assert.equal(attempts[0].finishedAt, reviewOnly ? null : ctx.clock);
+  return { attempt: attempts[0], job, forgejo };
 }
 
 test('a review that ends with the approved label records approved on its attempt', async () => {
-  assert.equal((await verdictAttempt(['ai:approved'])).reviewVerdict, 'approved');
+  assert.equal((await verdictAttempt(['ai:approved'])).attempt.reviewVerdict, 'approved');
 });
 
 test('a pull with two verdict labels records no verdict on its attempt', async () => {
-  assert.equal((await verdictAttempt(['ai:approved', 'ai:changes'])).reviewVerdict, null);
+  assert.equal((await verdictAttempt(['ai:approved', 'ai:changes'])).attempt.reviewVerdict, null);
+});
+
+test('conflicting labels in review-only mode preserve the attempt verdict on the first miss', async () => {
+  const { attempt, job, forgejo } = await verdictAttempt(['ai:approved', 'ai:changes'], { reviewOnly: true });
+  assert.equal(job.status, 'queued');
+  assert.equal(job.verdict_retry, 1);
+  assert.equal(job.conversation_id, undefined);
+  assert.deepEqual(forgejo.wrote(), []);
+  assert.equal(attempt.reviewVerdict, null);
+});
+
+test('conflicting labels in review-only mode preserve the attempt verdict on the second miss', async () => {
+  const { attempt, forgejo } = await verdictAttempt(['ai:approved', 'ai:changes'], { reviewOnly: true, retry: true });
+  assert.deepEqual(forgejo.wrote(), ['POST /issues/34/comments', 'POST /issues/34/labels']);
+  assert.match(commentsOf(forgejo)[0], /ended twice without a verdict [(]no approving or rejecting review[)]/);
+  assert.equal(attempt.reviewVerdict, null);
 });
 
 test('a failing Forgejo call while checking the verdict is only logged', async () => {
