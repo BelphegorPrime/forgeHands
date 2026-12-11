@@ -8,6 +8,7 @@
 // or handed to the human at once. A replan that ended long ago (EPIC_GAP_STALL_MINUTES, also for records from before this check) is decided
 // by the sweep of the dispatcher's tick, so no epic waits for ever.
 import { isDry } from '../dry.ts';
+import { parseEpicGapTickets } from './epic-gap-tickets.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { Comment, Forge } from '../types/forge.ts';
@@ -109,6 +110,7 @@ export const epicKey = (repository: string, number: number): string => repositor
 // What the reviewer's comment gave: the quote and the normalized gap lines, the link, whether it is a usable measure of the gaps (`gaps`), and
 // else why not.
 interface ReviewerComment {
+  body?: string;
   quote: string;
   first: string;
   lines: string[];
@@ -204,6 +206,11 @@ export class EpicGaps {
       not_met: review.gaps ? review.lines : record?.not_met,
       reviews,
     };
+    // Use the full accepted comment; the planner quote can cut off fields required to draft a ticket.
+    if (sha && review.body !== undefined) {
+      const { tickets, unresolved } = parseEpicGapTickets(review.body, number);
+      if (tickets.length > 0 || unresolved > 0) base.drafts = { sha, tickets, unresolved };
+    }
     const where = sha ? ' of ' + (branch || 'the default branch') + ' at ' + sha.slice(0, 8) : '';
 
     let plannerFailed = false;
@@ -520,6 +527,7 @@ export class EpicGaps {
     const lines = notMetLines(quote);
     const gaps = /not met/i.test(clean(body)) && lines.length > 0;
     return {
+      body,
       quote,
       first: firstLines(body),
       lines,
