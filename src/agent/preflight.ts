@@ -423,14 +423,13 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
     } else {
       const line = heading.index + 1;
       const source = lines[heading.index];
-      const title = HEADING.exec(source)![2].replace(/:$/, '').trim();
       violations.push({
         rule: 5,
         scope: true,
         blockable: true,
         line,
         source,
-        text: `line ${line}: ${title} lists no file`,
+        text: `line ${line}: ${source} lists no file`,
         note,
       });
     }

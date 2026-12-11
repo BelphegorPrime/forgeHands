@@ -293,8 +293,9 @@ test('rule 5 advises when Files is absent (including a heading only inside a fen
 test('rule 5 identifies the first empty Files section and retains its exact source line', async () => {
   const acceptance = ['## Acceptance', '```sh', 'npm test', '```'];
   for (const [prefix, source, text] of [
-    [[], '## Files', 'line 1: Files lists no file'],
-    [['Context', ''], '## Exact files:', 'line 3: Exact files lists no file'],
+    [[], '## Files', 'line 1: ## Files lists no file'],
+    [['Context', ''], '## Exact files:', 'line 3: ## Exact files: lists no file'],
+    [['Context'], '  ### FILE LIST: ###', 'line 2:   ### FILE LIST: ### lists no file'],
   ]) {
     const body = [...prefix, source, 'None yet.', '## File list', '', ...acceptance].join('\r\n');
     const found = await ticketViolations(body);
