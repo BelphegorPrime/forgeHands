@@ -1,5 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { redact } from '../utils/redact.ts';
 
@@ -13,6 +14,7 @@ export interface RunHistorySnapshot {
   started?: number;
   finished: number;
   result: string;
+  outcome?: string;
   conversationId?: string;
 }
 
@@ -146,6 +148,7 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
         ...(run.started === undefined ? [] : [`Started: ${iso(run.started)}`]),
         `Finished: ${iso(run.finished)}`,
         `Result: ${short(run.result)}`,
+        ...(run.outcome === undefined ? [] : [`Outcome: ${short(run.outcome)}`]),
         ...(run.conversationId === undefined ? [] : [`Conversation: ${short(run.conversationId)}`]),
       ].join('\n'),
     ),
@@ -232,8 +235,8 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const COMPONENT = /^[A-Za-z0-9._-]+$/;
-const LABEL = /^[A-Za-z0-9._:-]+$/;
-const DIGEST = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)-[A-Za-z0-9._:-]+\.md$/;
+const STABLE_DIGEST = /^conversation-[a-f0-9]{64}\.md$/;
+const LEGACY_DIGEST = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)-[A-Za-z0-9._:-]+\.md$/;
 
 export function historyRoot(jobsFile: string): string {
   return join(dirname(jobsFile), 'history');
@@ -270,6 +273,41 @@ async function isPrivateDir(path: string): Promise<boolean> {
   return Boolean(
     stat?.isDirectory() && (stat.mode & 0o077) === 0 && (!process.getuid || stat.uid === process.getuid()),
   );
+}
+
+export function historyRepositoryDir(repository: string): string {
+  const parts = repository.split('/');
+  if (parts.length < 2) throw new Error('invalid history repository');
+  // Escape underscore runs and boundary underscores so two repository paths cannot share a bucket.
+  const ownerRepo = parts
+    .map((part) => component(part, COMPONENT).replace(/^_+|_+$|__+/g, (match) => '%5F'.repeat(match.length)))
+    .join('__');
+  if (Buffer.byteLength(ownerRepo) > 255) throw new Error('history repository component too long');
+  return ownerRepo;
+}
+
+async function digestFinished(path: string): Promise<number> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ELOOP') return undefined;
+    throw error;
+  });
+  if (!file) return NaN;
+  try {
+    const bytes = Buffer.alloc(2048);
+    const { bytesRead } = await file.read(bytes);
+    return Date.parse(/^    Finished: (\S+)$/m.exec(bytes.subarray(0, bytesRead).toString('utf8'))?.[1] ?? '');
+  } finally {
+    await file.close();
+  }
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  const dir = await open(path, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    await dir.sync();
+  } finally {
+    await dir.close();
+  }
 }
 
 export class RunHistory {
@@ -313,34 +351,70 @@ export class RunHistory {
     }
   }
 
-  async capture(run: RunHistorySnapshot): Promise<void> {
-    let temporary: string | undefined;
-    try {
-      const parts = run.repository.split('/');
-      if (parts.length !== 2 || !Number.isSafeInteger(run.issue) || run.issue < 1)
-        throw new Error('invalid run history destination');
-      // Keep ordinary names unchanged. Escape underscore runs and boundary underscores so two repositories cannot share a bucket.
-      const ownerRepo = parts
-        .map((part) => component(part, COMPONENT).replace(/^_+|_+$|__+/g, (match) => '%5F'.repeat(match.length)))
-        .join('__');
-      if (Buffer.byteLength(ownerRepo) > 255) throw new Error('history repository component too long');
-      const name = new Date(run.finished).toISOString() + '-' + component(run.label, LABEL) + '.md';
-      if (!DIGEST.test(name)) throw new Error('invalid history digest filename');
-      const contents = buildDigest(run, await this.events(run), this.options.secrets());
-      const repository = join(this.root, ownerRepo);
-      const issue = join(repository, String(run.issue));
-      for (const dir of [this.root, repository, issue]) await privateDir(dir);
-      temporary = join(issue, '.digest-' + randomUUID());
-      await writeFile(temporary, contents, { flag: 'wx', mode: 0o600 });
-      await rename(temporary, join(issue, name));
-      temporary = undefined;
-    } catch {
+  // Put the terminal metadata on disk before the scheduler forgets the conversation, but never block it on API enrichment.
+  // The promise pair lets callers await local durability and lets tests also observe completion of the background work.
+  capture(
+    run: RunHistorySnapshot,
+    options: { metadataOnly?: boolean; outcome?: Promise<string | undefined> } = {},
+  ): { stored: Promise<void>; complete: Promise<void> } {
+    const install = this.installMetadata(run).catch(() => {
       this.options.logger.error('could not write run history digest');
+      return undefined;
+    });
+    const complete = install
+      .then(async (path) => {
+        if (!path) return;
+        const [events, outcome] = await Promise.all([options.metadataOnly ? [] : this.events(run), options.outcome]);
+        if (!events.length && !outcome) return;
+        const temp = join(dirname(path), '.digest-' + randomUUID());
+        try {
+          await writeFile(
+            temp,
+            buildDigest({ ...run, outcome: outcome ?? run.outcome }, events, this.options.secrets()),
+            {
+              flag: 'wx',
+              mode: 0o600,
+              flush: true,
+            },
+          );
+          await rename(temp, path);
+          await syncDirectory(dirname(path));
+        } finally {
+          await rm(temp, { force: true });
+        }
+      })
+      .catch(() => this.options.logger.error('could not enrich run history digest'));
+    return { stored: install.then(() => undefined), complete };
+  }
+
+  private async installMetadata(run: RunHistorySnapshot): Promise<string | undefined> {
+    if (!run.conversationId?.trim()) return undefined;
+    if (!Number.isSafeInteger(run.issue) || run.issue < 1 || iso(run.finished) === 'unknown')
+      throw new Error('invalid run history destination');
+    const ownerRepo = historyRepositoryDir(run.repository);
+    const repository = join(this.root, ownerRepo);
+    const issue = join(repository, String(run.issue));
+    for (const dir of [this.root, repository, issue]) await privateDir(dir);
+    const identity = createHash('sha256').update(run.conversationId).digest('hex');
+    const path = join(issue, 'conversation-' + identity + '.md');
+    const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (existing) return undefined;
+    const temp = join(issue, '.digest-' + randomUUID());
+    try {
+      await writeFile(temp, buildDigest(run, [], this.options.secrets()), { flag: 'wx', mode: 0o600, flush: true });
+      // A hard link is an atomic, no-overwrite claim. Only the winner enriches it, even with concurrent captures or processes.
+      try {
+        await link(temp, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return undefined;
+        throw error;
+      }
+      await syncDirectory(issue);
+      return path;
     } finally {
-      if (temporary)
-        await rm(temporary, { force: true }).catch(() =>
-          this.options.logger.error('could not clean up temporary run history digest'),
-        );
+      await rm(temp, { force: true });
     }
   }
 
@@ -351,7 +425,7 @@ export class RunHistory {
     try {
       if (!(await isPrivateDir(this.root))) return;
       const cutoff = now - days * DAY;
-      const repositoryPattern = /^[A-Za-z0-9._%-]+__[A-Za-z0-9._%-]+$/;
+      const repositoryPattern = /^[A-Za-z0-9._%-]+(?:__[A-Za-z0-9._%-]+)+$/;
       for (const repository of await readdir(this.root, { withFileTypes: true })) {
         if (!repository.isDirectory() || !repositoryPattern.test(repository.name)) continue;
         const repoPath = join(this.root, repository.name);
@@ -362,8 +436,14 @@ export class RunHistory {
           if (!(await isPrivateDir(issuePath))) continue;
           for (const file of await readdir(issuePath, { withFileTypes: true })) {
             if (!file.isFile()) continue;
-            const stamp = DIGEST.exec(file.name)?.[1];
-            if (stamp && Date.parse(stamp) < cutoff) await rm(join(issuePath, file.name), { force: true });
+            const path = join(issuePath, file.name);
+            const legacy = LEGACY_DIGEST.exec(file.name)?.[1];
+            const finished = legacy
+              ? Date.parse(legacy)
+              : STABLE_DIGEST.test(file.name)
+                ? await digestFinished(path)
+                : NaN;
+            if (finished < cutoff) await rm(path, { force: true });
           }
         }
       }

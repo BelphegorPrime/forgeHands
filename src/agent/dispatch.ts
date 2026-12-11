@@ -1592,14 +1592,14 @@ export class Dispatcher {
       });
       for (const [id, rows] of groups) {
         const path = '/api/conversations/' + encodeURIComponent(id);
-        const inactive = async (): Promise<boolean> => {
+        const inactive = async (): Promise<string | undefined> => {
           const response = await this.api('GET', path, undefined, repository, timeout);
-          if (response.status === 404) return true;
+          if (response.status === 404) return 'deleted';
           if (!response.ok) throw new Error('Could not read E2E conversation state (HTTP ' + response.status + ')');
           const data = (await response.json()) as { execution_status?: unknown; status?: unknown } | null;
           const state = data?.execution_status || data?.status;
-          if (state === 'idle' || (typeof state === 'string' && TERMINAL.has(state))) return true;
-          if (typeof state === 'string' && active.has(state)) return false;
+          if (typeof state === 'string' && (state === 'idle' || TERMINAL.has(state))) return state;
+          if (typeof state === 'string' && active.has(state)) return undefined;
           throw new Error('Cannot verify unknown E2E conversation state');
         };
         let stopped = await inactive();
@@ -1614,8 +1614,14 @@ export class Dispatcher {
           }
         }
         if (!stopped) throw new Error('Timed out waiting for E2E conversation inactivity');
+        const now = this.now();
+        // One provider conversation may have several E2E rows. Keep one terminal digest after inactivity is proved.
+        await this.runWatcher.captureHistory(
+          rows[0]!,
+          stopped === 'idle' || stopped === 'paused' ? 'interrupted' : stopped,
+          now,
+        );
         await persistOrRestore(rows, async () => {
-          const now = this.now();
           for (const row of rows) {
             Object.assign(row, {
               status: 'deleted',

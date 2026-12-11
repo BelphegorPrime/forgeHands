@@ -132,8 +132,8 @@ export class RunWatcher {
     }
   }
 
-  private captureHistory(job: Job, state: string, now: number): void {
-    if (!this.host.config.runHistory) return;
+  async captureHistory(job: Job, state: string, now: number, outcome?: Promise<string | undefined>): Promise<void> {
+    if (!this.host.config.runHistory || !job.conversation_id?.trim()) return;
     const event = job.event;
     const kind = this.host.config.routes.get(job.label)?.kind ?? 'issue';
     const repository = event.repository.full_name;
@@ -151,23 +151,26 @@ export class RunWatcher {
       const ticket = Number(/^ai\/issue-(\d+)$/.exec(merge?.branch ?? '')?.[1]);
       if (Number.isSafeInteger(ticket) && ticket > 0) issue = ticket;
     }
-    void this.host.runHistory.capture({
-      repository,
-      issue,
-      pr,
-      label: job.label,
-      kind,
-      tier: this.host.tierOf(job),
-      started: job.started,
-      finished: now,
-      result: state,
-      conversationId: job.conversation_id,
-    });
+    await this.host.runHistory.capture(
+      {
+        repository,
+        issue,
+        pr,
+        label: job.label,
+        kind,
+        tier: this.host.tierOf(job),
+        started: job.started,
+        finished: now,
+        result: state,
+        conversationId: job.conversation_id,
+      },
+      { metadataOnly: state === 'deleted', outcome },
+    ).stored;
   }
 
   // A run ended for good (not queued again): count it by kind and end state and time it.
-  runEnded(job: Job, state: string, now: number): void {
-    this.captureHistory(job, state, now);
+  async runEnded(job: Job, state: string, now: number, outcome?: Promise<string | undefined>): Promise<void> {
+    await this.captureHistory(job, state, now, outcome);
     const kind = this.host.config.routes.get(job.label)?.kind || 'issue';
     metrics.inc('forgehands_runs_finished_total', {
       kind,
@@ -303,7 +306,7 @@ export class RunWatcher {
           );
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
           const next = this.host.earliestStart(job, now);
-          this.captureHistory(job, state, now);
+          await this.captureHistory(job, state, now, Promise.resolve('rate_limited'));
           this.finishAttempt(job, 'rate_limited', now, attemptUsage);
           Object.assign(job, {
             status: 'queued',
@@ -338,7 +341,7 @@ export class RunWatcher {
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
-      this.captureHistory(job, state, now);
+      await this.captureHistory(job, state, now);
       this.finishAttempt(job, 'error', now, attemptUsage);
       Object.assign(job, {
         status: 'queued',
@@ -374,7 +377,7 @@ export class RunWatcher {
         this.finishAttempt(job, state, now, attemptUsage);
         Object.assign(job, { status: 'failed', result: state, finished: now });
         this.host.logger.error(job.key + ': paused, ' + stopped + ': not resumed');
-        this.runEnded(job, state, now);
+        await this.runEnded(job, state, now);
         await this.settleTrial(job, state);
         await this.host.waitKeeper.releaseFileWaits();
         return true;
@@ -384,9 +387,16 @@ export class RunWatcher {
       const conversationId = job.conversation_id;
       const deliveryRetry = job.delivery_retry;
       let infrastructureKind: string | null = null;
+      // Enrichment can record the dispatcher outcome, but the provider's terminal metadata must be durable first.
+      let setOutcome: ((value: string | undefined) => void) | undefined;
+      const outcome = this.host.config.runHistory
+        ? new Promise<string | undefined>((resolve) => {
+            setOutcome = resolve;
+          })
+        : undefined;
       // Delivery checks can classify a finished run as no_delivery or clear its conversation before a retry.
       try {
-        this.runEnded(job, state, now);
+        await this.runEnded(job, state, now, outcome);
         await this.host.branchRefresher.checkBranchAfterRun(job);
         await this.host.waitKeeper.releaseFileWaits();
         const done = this.host.config.routes.get(job.label)?.kind;
@@ -421,6 +431,15 @@ export class RunWatcher {
         await this.host.epicGaps.afterReplan(job, now);
       } finally {
         const noDelivery = job.result === 'no_delivery' || job.delivery_retry !== deliveryRetry;
+        setOutcome?.(
+          noDelivery
+            ? 'no_delivery'
+            : infrastructureKind
+              ? 'infrastructure: ' + infrastructureKind
+              : job.result === 'handback'
+                ? 'handback'
+                : undefined,
+        );
         this.finishAttempt(
           job,
           noDelivery ? 'no_delivery' : state,
@@ -461,7 +480,12 @@ export class RunWatcher {
     now: number,
     silentMinutes?: number,
   ): Promise<void> {
-    this.captureHistory(job, 'error', now);
+    await this.captureHistory(
+      job,
+      silentMinutes === undefined ? 'error' : 'interrupted',
+      now,
+      Promise.resolve('infrastructure: ' + infra),
+    );
     if (silentMinutes !== undefined) {
       this.host.logger.error(
         job.key + ': model silent for ' + silentMinutes + ' minutes, treated as a provider failure',
@@ -941,7 +965,7 @@ export class RunWatcher {
   async failed(job: Job, state: string, now: number, usage: AttemptUsage | null = null): Promise<boolean> {
     const conversationId = job.conversation_id;
     Object.assign(job, { status: 'failed', result: state, finished: now });
-    this.runEnded(job, state, now);
+    await this.runEnded(job, state, now);
     // A failed run that was actually a clone failure is queued again instead of escalated or reported (see clone-handback.ts).
     if (await this.host.deliveryCheck.cloneHandback(job)) {
       this.finishAttempt(job, state, now, usage, 'clone', conversationId);
