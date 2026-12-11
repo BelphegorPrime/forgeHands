@@ -1,6 +1,7 @@
 // Parses and validates the optional `risk` object of a MERGE_POLICY entry. Legacy entries (no `risk`)
 // must behave exactly as before, so an absent value is `undefined`, never an advisory policy with no rules.
 import { createHash } from 'node:crypto';
+import type { MergeRule, Route } from '../types.ts';
 import { compileRiskRule } from './risk-rules.ts';
 import type { RiskChangeKind, RiskPolicy, RiskRule, RiskSeverity } from './risk-rules.ts';
 
@@ -160,4 +161,37 @@ export function parseRiskPolicy(
   };
   const revision = createHash('sha256').update(JSON.stringify(canonicalObject)).digest('hex');
   return { mode, revision, rules, trustedCheckPublishers };
+}
+
+// Explain missing prerequisites before refusing enforcement. A complete configuration still cannot activate it.
+export function assertRiskStartup(
+  policy: Map<string, MergeRule>,
+  ctx: { securityReviewers: Set<string> | null; routes: Map<string, Route> },
+): void {
+  for (const [repository, { risk }] of policy) {
+    if (risk?.mode !== 'enforced') continue;
+    if (risk.rules.some((rule) => rule.severity !== 'low' || rule.gates?.securityReview === true)) {
+      const prefix = 'MERGE_POLICY: risk of ' + repository + ' can request a security review and needs ';
+      if (!ctx.securityReviewers?.size) throw new Error(prefix + 'SECURITY_REVIEWERS');
+      const sensitive = [...ctx.routes.values()].filter((route) => route.kind === 'sensitive_review');
+      if (!sensitive.length) throw new Error(prefix + 'a sensitive_review route');
+      if (sensitive.some((route) => !route.forgejoTokenSecret))
+        throw new Error(
+          prefix +
+            '"forgejo_token_secret" on every sensitive_review route, so that the worker cannot sign as the security reviewer',
+        );
+    }
+    const namesChecks = risk.rules.some(
+      ({ gates }) => (gates?.requiredChecks?.length ?? 0) > 0 || (gates?.migrationProofChecks?.length ?? 0) > 0,
+    );
+    if (namesChecks && !risk.trustedCheckPublishers?.length)
+      throw new Error(
+        'MERGE_POLICY: risk of ' +
+          repository +
+          ' names checks and needs trusted_check_publishers: the dedicated CI account logins whose check statuses count (never the pull request worker)',
+      );
+    throw new Error(
+      'MERGE_POLICY: risk mode "enforced" of ' + repository + ' is not active yet; set "mode": "advisory" or omit it',
+    );
+  }
 }
