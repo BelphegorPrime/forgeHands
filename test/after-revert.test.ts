@@ -5,6 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { attemptOutcomes } from '../src/agent/attempt-outcomes.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '../src/agent/bot.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
@@ -147,6 +148,43 @@ function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA } = {}) {
     base: { ref: 'main' },
   };
 }
+function recordDeliveryAttempt(jobs) {
+  const row = {
+    schemaVersion: 1,
+    jobKey: `${repo}#26:ai:ready`,
+    conversationId: 'after-revert-delivery',
+    repository: repo,
+    issue: 26,
+    pullRequest: 27,
+    route: 'ai:ready',
+    profile: 'smart',
+    tier: 'smart',
+    workflowKind: 'issue',
+    workflowStage: 'work',
+    round: 0,
+    retry: 0,
+    queuedAt: clock - 2 * 3600000,
+    startedAt: clock - 2 * 3600000,
+    finishedAt: clock - 3600000,
+    terminalReason: 'completed',
+    infrastructureKind: null,
+    requestedModel: null,
+    actualModel: null,
+    actualProvider: null,
+    tokens: {
+      prompt: 1000,
+      completion: 200,
+      cache_read: 10,
+      cache_write: 20,
+      reasoning: 30,
+    },
+    costAmount: 0.25,
+    costCurrency: 'USD',
+    reviewVerdict: null,
+  };
+  jobs.recordAttempt(row);
+  return row;
+}
 const red = (sha = SHA) => ({
   type: 'ci.main_failure',
   source: 'forgejo',
@@ -272,6 +310,82 @@ test('the second revert of the same ticket hits the limit: the ticket is blocked
   assert.match(notice, /^@marcel ForgeHands: the merge of #29 turned the CI red again and was reverted by #41\./);
   assert.match(notice, /It is blocked \(ai:blocked\): a human has to look at it\./);
   assert.equal(t.jobs.reverts.find((entry) => entry.number === 29).blocked, true);
+});
+
+test('a confirmed revert removes completion credit but retains attempts and spend on replay and restart', async (context) => {
+  context.mock.timers.enable({ apis: ['Date'], now: clock });
+  const t = await build();
+  seed(t);
+  const attempt = recordDeliveryAttempt(t.jobs);
+  assert.deepEqual(t.jobs.listAttempts(clock), [attempt]);
+  await t.dispatcher.enqueue(red());
+
+  const beforeRows = t.jobs.listAttempts(clock);
+  assert.deepEqual(beforeRows, [attempt]);
+  const before = attemptOutcomes(t.jobs, clock);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].issue, 26);
+  assert.equal(before[0].verifiedCompletions, 1);
+  assert.deepEqual(before[0].attemptIds, [repo + '#26:ai:ready|after-revert-delivery']);
+
+  merged(40, 27);
+  await t.dispatcher.closeMergedTickets(pushDefault());
+  const confirmed = attemptOutcomes(t.jobs, clock);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].issue, 26);
+  assert.equal(confirmed[0].verifiedCompletions, 0);
+  assert.equal(confirmed[0].reverted, true);
+  assert.equal(confirmed[0].reopened, true);
+  // Confirmation starts the scheduled revert and the fresh worker run.
+  // Neither is a second copy of the original, already-paid delivery attempt.
+  const newAttempt = {
+    ...attempt,
+    pullRequest: null,
+    profile: WORKER,
+    tier: 'free',
+    workflowStage: 'ordinary',
+    queuedAt: clock,
+    startedAt: clock,
+    finishedAt: null,
+    terminalReason: null,
+    tokens: null,
+    costAmount: null,
+    costCurrency: null,
+  };
+  const revertJobKey = repo + '!pr27:main:red:' + SHA.slice(0, 8);
+  const confirmedRows = [
+    ...beforeRows,
+    {
+      ...newAttempt,
+      jobKey: revertJobKey,
+      conversationId: 'conv-1',
+      issue: 27,
+      route: 'main:red',
+      profile: REVERTER,
+      workflowKind: 'main_red',
+    },
+    { ...newAttempt, conversationId: 'conv-2' },
+  ];
+  assert.deepEqual(confirmed[0].attemptIds, [
+    revertJobKey + '|conv-1',
+    ...before[0].attemptIds,
+    attempt.jobKey + '|conv-2',
+  ]);
+  assert.deepEqual(t.jobs.listAttempts(clock), confirmedRows);
+
+  await t.dispatcher.closeMergedTickets(pushDefault());
+  assert.deepEqual(attemptOutcomes(t.jobs, clock), confirmed);
+  assert.deepEqual(t.jobs.listAttempts(clock), confirmedRows);
+  await t.jobs.persist(clock);
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
+  assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
+  const restarted = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  await restarted.closeMergedTickets(pushDefault());
+  assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
+  assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
+  assert.equal(openhands.length, 2);
 });
 
 test('REVERT_RETRIES=0 keeps review metadata only: no reopen, no comment, no restart', async () => {
