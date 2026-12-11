@@ -36,6 +36,8 @@ jobs:
         run: npm ci
       - name: lint
         run: npm run lint
+      - name: Verify OKF inventory
+        run: node tools/okf-inventory.mjs --check
       - name: fetch exact pull request base for advisory Knip comparison
         if: github.event_name == 'pull_request'
         env:
