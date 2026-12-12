@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assessReleaseMerge } from '../src/release/merge-evidence.ts';
+import { bindRolloutObservation } from '../src/release/rollout-observation.ts';
 
 const repository = 'example/project';
 const headSha = 'a'.repeat(40);
@@ -82,21 +83,58 @@ test('rejects missing, stale, skipped, duplicate or wrong-source required CI evi
 test('stable promotion still requires exact merge CI and a verified RC from the same series and base tree', () => {
   const stable = { ...proposal, tag: 'v1.0.0' };
   const confirmation = { ...approval, tag: stable.tag };
-  const rc = {
-    repository,
+  const expected = {
     tag: 'v1.0.0-rc.9',
     commitSha: 'c'.repeat(40),
     digest: 'sha256:' + 'd'.repeat(64),
-    sameBaseTree: true,
-    verified: true,
-    postRolloutE2e: {
-      tag: 'v1.0.0-rc.9',
-      commitSha: 'c'.repeat(40),
-      digest: 'sha256:' + 'd'.repeat(64),
+    configDigest: 'sha256:' + 'f'.repeat(64),
+    platform: 'linux/arm64',
+    runId: 'live-e2e-fixture-1',
+  } as const;
+  const container = {
+    containerId: 'container-one',
+    startedAt: 100,
+    configDigest: expected.configDigest,
+    platform: expected.platform,
+  };
+  const observations = {
+    before: { ...container, observedAt: 110 },
+    after: { ...container, observedAt: 160 },
+    run: {
+      id: expected.runId,
+      containerId: container.containerId,
+      startedAt: 120,
+      finishedAt: 150,
       result: 'success',
-      runId: 'live-e2e-fixture-1',
+      cleanup: 'success',
     },
   };
+  const postRolloutE2e = bindRolloutObservation(expected, observations, 161);
+  assert.ok(postRolloutE2e);
+  const rc = {
+    repository,
+    tag: expected.tag,
+    commitSha: expected.commitSha,
+    digest: expected.digest,
+    sameBaseTree: true,
+    verified: true,
+    postRolloutE2e,
+  };
+  // Even a copy of the exact output fields is not a verified observation.
+  assert.deepEqual(
+    assessReleaseMerge(policy, stable, merge, checks, confirmation, {
+      ...rc,
+      postRolloutE2e: { ...postRolloutE2e },
+    }),
+    { status: 'blocked', reason: 'stable_post_rollout_e2e_missing' },
+  );
+  assert.equal(
+    assessReleaseMerge(policy, stable, merge, checks, confirmation, {
+      ...rc,
+      postRolloutE2e: bindRolloutObservation({ ...expected, digest: 'sha256:' + 'e'.repeat(64) }, observations, 161),
+    }).status,
+    'blocked',
+  );
   assert.deepEqual(
     assessReleaseMerge(policy, stable, merge, checks, confirmation, { ...rc, postRolloutE2e: undefined }),
     {
