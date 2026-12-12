@@ -24,9 +24,11 @@ function need(condition: unknown, reason: string): asserts condition {
 export async function verifyPublishedRcImage(tag: string, commitSha: string, send: typeof fetch = fetch) {
   const parsed = matchTag(tag, 'v{version}');
   need(
-    parsed?.prerelease.length === 2 &&
-      parsed.prerelease[0] === 'rc' &&
-      /^[1-9][0-9]*$/.test(parsed.prerelease[1]) &&
+    parsed &&
+      (parsed.prerelease.length === 0 ||
+        (parsed.prerelease.length === 2 &&
+          parsed.prerelease[0] === 'rc' &&
+          /^[1-9][0-9]*$/.test(parsed.prerelease[1]))) &&
       /^[0-9a-f]{40}$/.test(commitSha) &&
       /[1-9a-f]/.test(commitSha),
     'invalid_image_identity',
@@ -68,7 +70,7 @@ export async function verifyPublishedRcImage(tag: string, commitSha: string, sen
   const getManifest = (ref: string, digest?: string) =>
     read(new URL('/v2/' + image + '/manifests/' + ref, registry), headers, digest, !digest);
 
-  const index = await getManifest(version);
+  const index = await getManifest(parsed.prerelease.length ? version : tag);
   need(Array.isArray(index.decoded.manifests), 'image_is_not_multi_architecture');
   for (const architecture of targetArchitectures) {
     const matches = index.decoded.manifests.map(record).filter((entry) => {

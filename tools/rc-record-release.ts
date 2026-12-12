@@ -15,8 +15,9 @@ export async function recordVerifiedPrerelease(
   send: typeof fetch = fetch,
 ) {
   const { api, token, tag, image, digest, commitSha } = input;
+  const prerelease = tag.includes('-rc.');
   must(
-    /^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$/.test(tag) &&
+    /^v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(tag) &&
       isCommit(commitSha) &&
       image === 'ghcr.io/belphegorprime/forgehands' &&
       /^sha256:[0-9a-f]{64}$/.test(digest),
@@ -42,7 +43,7 @@ export async function recordVerifiedPrerelease(
     must(
       row?.tag_name === tag &&
         row.target_commitish === commitSha &&
-        row.prerelease === true &&
+        row.prerelease === prerelease &&
         row.draft === false &&
         typeof row.id === 'number' &&
         Number.isSafeInteger(row.id) &&
@@ -66,7 +67,7 @@ export async function recordVerifiedPrerelease(
       name: tag,
       body: shaLine + '\n' + statusLine + '\n\nAMD64 and ARM64 were verified for this immutable image index.',
       draft: false,
-      prerelease: true,
+      prerelease,
     });
     acknowledged = response.ok;
     await response.body?.cancel();
@@ -85,6 +86,7 @@ if (import.meta.main) {
     must(
       !extra &&
         tag &&
+        (tag.includes('-rc.') || process.env.RC_STABLE_CONFIRMATION_ENABLED === '1') &&
         isCommit(commitSha ?? '') &&
         FORGEJO_SERVER_URL === primary &&
         FORGEJO_REPOSITORY?.toLowerCase() === project &&

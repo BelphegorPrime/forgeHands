@@ -4,6 +4,7 @@ import { assessReleaseMerge, type ReleaseMergePolicy } from '../src/release/merg
 import { parseSemVer } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
+import { verifyPublishedRcImage } from './rc-image-check.ts';
 
 const record = (value: unknown) => {
   const decoded = decodeRecord(value);
@@ -100,11 +101,15 @@ async function check([prText, approvedSha, extra]: string[]) {
   const packageBefore = record(JSON.parse(git('show', first + ':package.json')));
   const version = packageAfter?.version;
   const previous = packageBefore?.version;
+  const parsed = typeof version === 'string' && parseSemVer(version);
+  const stable = parsed && parsed.prerelease.length === 0;
   requireThat(
     typeof version === 'string' &&
       version.length <= 120 &&
-      parseSemVer(version)?.prerelease[0] === 'rc' &&
-      head.ref === 'release/rc/' + version,
+      parsed &&
+      (stable
+        ? head.ref === 'release/stable/' + version
+        : parsed.prerelease[0] === 'rc' && head.ref === 'release/rc/' + version),
     'not_a_release_candidate_branch',
   );
   requireThat(typeof previous === 'string' && parseSemVer(previous), 'invalid_previous_version');
@@ -190,12 +195,48 @@ async function check([prText, approvedSha, extra]: string[]) {
     prerelease: 'rc',
     requiredChecks: requiredGithub.map((name) => ({ source: 'github-image', name })),
   };
+  let rcProof:
+    | { repository: string; tag: string; commitSha: string; digest: string; verified: true; sameBaseTree: true }
+    | undefined;
+  if (stable) {
+    // The last RC distribution must already be verified, and stable may only promote its exact source tree.
+    requireThat(previous.startsWith(version + '-rc.'), 'matching_rc_required');
+    const previousTag = 'v' + previous;
+    const rcSha = git('rev-parse', '--verify', 'refs/tags/' + previousTag + '^{commit}');
+    requireThat(hashCommit(rcSha), 'matching_rc_required');
+    requireThat(
+      git('rev-parse', rcSha + '^{tree}') === git('rev-parse', first + '^{tree}'),
+      'stable_source_differs_from_rc',
+    );
+    const image = await verifyPublishedRcImage(previousTag, rcSha);
+    const receipt = await fetchObject(new URL('releases/tags/' + previousTag, api), forgeHeaders);
+    requireThat(
+      receipt?.tag_name === previousTag &&
+        receipt?.prerelease === true &&
+        receipt?.draft === false &&
+        typeof receipt.body === 'string' &&
+        receipt.body.split('\n').includes('Merge commit: ' + rcSha) &&
+        receipt.body.split('\n').includes('Verified image: ' + image.image + '@' + image.digest),
+      'verified_rc_receipt_required',
+    );
+    rcProof = {
+      repository,
+      tag: previousTag,
+      commitSha: rcSha,
+      digest: image.digest,
+      verified: true,
+      sameBaseTree: true,
+    };
+  }
   const identity = { repository, pullRequest: number, tag, headSha: head.sha };
-  return assessReleaseMerge(policy, identity, { ...identity, mergeSha, merged: true, baseBranch: base.ref }, checks, {
-    ...identity,
-    mergeSha: approvedSha,
-    confirmed: true,
-  });
+  return assessReleaseMerge(
+    policy,
+    identity,
+    { ...identity, mergeSha, merged: true, baseBranch: base.ref },
+    checks,
+    { ...identity, mergeSha: approvedSha, confirmed: true },
+    rcProof,
+  );
 }
 
 try {
@@ -210,6 +251,7 @@ try {
     const { FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, RC_PUBLISH_APPROVER, RC_WORKFLOW_ACTOR } = process.env;
     requireThat(
       confirmation === gate.tag &&
+        (gate.tag.includes('-rc.') || process.env.RC_STABLE_CONFIRMATION_ENABLED === '1') &&
         Boolean(RC_PUBLISH_APPROVER) &&
         RC_PUBLISH_APPROVER === RC_WORKFLOW_ACTOR &&
         FORGEJO_REPOSITORY?.toLowerCase() === gate.repository &&
