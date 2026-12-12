@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect } from 'node:net';
 import { createApp } from '../src/server/app.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { buildStatus, humanWaitRows, renderStatus } from '../src/server/status.ts';
 import { hasStatusSession, hasToken, statusSessionCookie } from '../src/server/auth.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
@@ -688,4 +688,38 @@ test('the operator tickets reach status.json with their forge addresses', () => 
       since: new Date(NOW - HOUR).toISOString(),
     },
   ]);
+});
+
+test('humanWaitRows matches buildStatus waiting_for_human', () => {
+  const config = loadConfig(env({ FORGE_URL: 'https://forge.example/', FORGE_TOKEN: 'forge-token' }));
+  const jobs = new JobStore(join(dir, 'x.json'));
+  jobs.stalled.set(repo + '#2', {
+    repository: repo,
+    issue: 2,
+    run: 'run-b',
+    restarts: 1,
+    human: true,
+    at: NOW - 3 * HOUR,
+  });
+  jobs.epicGaps.set(repo + '#9', {
+    repository: repo,
+    issue: 9,
+    sha: null,
+    at: NOW - DAY,
+    replans: 1,
+    human: true,
+    reason: 'The criteria of sub-issue 4 are missing',
+  });
+  const waiting = [
+    { repository: repo, issue: 3, pr: null, since: NOW - 2 * HOUR, reason: 'reminder', title: 'Ticket 3' },
+    { repository: repo, issue: 4, pr: 40, since: NOW - HOUR, reason: 'operator' },
+  ];
+
+  const rows = humanWaitRows(config, jobs, waiting);
+  assert.deepEqual(rows, buildStatus(config, jobs, NOW, undefined, waiting).waiting_for_human);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(
+    rows.map((row) => row.issue),
+    [3, 4, 2, 9],
+  );
 });
