@@ -285,3 +285,49 @@ test('bad or missing local evidence and incomplete arguments still fail closed i
   await writeFile(ledger, '{corrupt');
   assert.deepEqual(run(input, '--job-ledger', ledger, '--plan-journal', journal), blocked('unreadable_job_ledger'));
 });
+
+test('proposal trigger batches ordinary changes, including at the exact window boundary', async (t) => {
+  const file = await setupLedger(t);
+  const input = fixture();
+  const signals = {
+    repository,
+    headSha: head,
+    manualRequest: false,
+    releaseRelevantChanges: true,
+    releaseEpicClosed: false,
+    openRc: false,
+    asOf: 999,
+    nextWindowAt: 1000,
+  };
+  const proposal = run(input);
+  const check = async (overrides = {}) => {
+    const bytes = JSON.stringify({ ...signals, ...overrides });
+    await writeFile(file, bytes);
+    const result = run(input, '--proposal-trigger', file);
+    assert.equal(await readFile(file, 'utf8'), bytes);
+    return result;
+  };
+
+  assert.deepEqual(await check(), { code: 0, result: { status: 'not_due', reason: 'waiting_for_window' } });
+  assert.deepEqual(await check({ asOf: 1000 }), proposal);
+  assert.deepEqual(await check({ releaseEpicClosed: true }), proposal);
+  assert.deepEqual(await check({ releaseRelevantChanges: false, releaseEpicClosed: true, asOf: 1000 }), {
+    code: 0,
+    result: { status: 'not_due', reason: 'no_release_relevant_changes' },
+  });
+  assert.deepEqual(await check({ manualRequest: true, releaseRelevantChanges: false }), proposal);
+  assert.deepEqual(await check({ manualRequest: true, openRc: true }), blocked('open_rc'));
+  assert.deepEqual(
+    await check({ manualRequest: true, repository: 'team/wrong' }),
+    blocked('proposal_trigger_mismatch'),
+  );
+  assert.deepEqual(await check({ manualRequest: true, headSha: old }), blocked('proposal_trigger_mismatch'));
+  assert.deepEqual(await check({ openRc: null }), blocked('invalid_proposal_trigger'));
+
+  await writeFile(file, JSON.stringify({ ...signals, manualRequest: true }));
+  input.observed.artifact.headSha = old;
+  assert.deepEqual(run(input, '--proposal-trigger', file), blocked('unverified_artifact'));
+  input.observed.artifact.headSha = head;
+  input.observed.activeReleaseRepos = [repository];
+  assert.deepEqual(run(input, '--proposal-trigger', file), blocked('release_active'));
+});
