@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { commitReleaseTag } from '../src/release/commit-tag.ts';
 import { assessReleaseMerge, type ReleaseMergePolicy } from '../src/release/merge-evidence.ts';
+import { readOperatorRolloutConfirmation } from '../src/release/operator-rollout.ts';
 import { parseSemVer } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
@@ -226,6 +227,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
         verified: true;
         sameBaseTree: true;
         postRolloutE2e: Awaited<ReturnType<typeof observeDeployedRc>>;
+        operatorRollout: Awaited<ReturnType<typeof readOperatorRolloutConfirmation>>;
       }
     | undefined;
   if (stable) {
@@ -264,6 +266,22 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
           { send },
         )
       : null;
+    const operatorRollout =
+      env.RC_ROLLOUT_RUN_ID && env.RC_WORKFLOW_REF === 'refs/heads/master' && env.RC_PUBLISH_APPROVER
+        ? await readOperatorRolloutConfirmation(
+            {
+              api,
+              token: FORGEJO_TOKEN,
+              runId: env.RC_ROLLOUT_RUN_ID,
+              operator: env.RC_PUBLISH_APPROVER,
+              workflowSha: git('rev-parse', 'HEAD'),
+              tag: previousTag,
+              commitSha: rcSha,
+              digest: image.digest,
+            },
+            send,
+          )
+        : null;
     rcProof = {
       repository,
       tag: previousTag,
@@ -272,6 +290,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
       verified: true,
       sameBaseTree: true,
       postRolloutE2e,
+      operatorRollout,
     };
   }
   const identity = { repository, pullRequest: number, tag, headSha: head.sha };
