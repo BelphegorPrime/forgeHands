@@ -73,6 +73,47 @@ test('a failure while open or half open reports held and records nothing', async
   assert.equal(await breaker.reportFailure('tier-a', 'held-half'), true);
   assert.equal(jobs.meta.provider_breakers?.['tier-a']?.failures.length, 3);
 });
+test('a held failure prunes expired entries even when the state stays open', async () => {
+  await fresh();
+  await breaker.reportFailure('tier-a', 'first');
+  t += 2;
+  await breaker.reportFailure('tier-a', 'second');
+  await breaker.reportFailure('tier-a', 'third');
+  t += PROVIDER_BREAKER_WINDOW_MS - 1;
+
+  let writes = 0;
+  let fail = true;
+  class ObservedStore extends JobStore {
+    override persist(now?: number): Promise<void> {
+      writes++;
+      return fail ? Promise.reject(new Error('disk')) : super.persist(now);
+    }
+  }
+  const store = new ObservedStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+  let emitted = 0;
+  b.onTransition(() => { emitted++; });
+  const unpruned = structuredClone(store.meta.provider_breakers?.['tier-a']);
+  const disk = await readFile(file, 'utf8');
+
+  assert.equal(await b.reportFailure('tier-a', 'held'), false);
+  assert.deepEqual(store.meta.provider_breakers?.['tier-a'], unpruned);
+  assert.equal(await readFile(file, 'utf8'), disk);
+
+  fail = false;
+  assert.equal(await b.reportFailure('tier-a', 'held'), true);
+  assert.equal(store.meta.provider_breakers?.['tier-a']?.state, 'open');
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(reloaded.meta.provider_breakers?.['tier-a']?.failures.map((entry) => entry.conversation), [
+    'second', 'third',
+  ]);
+
+  assert.equal(await b.reportFailure('tier-a', 'held'), true);
+  assert.equal(writes, 2);
+  assert.equal(emitted, 0);
+});
 test('advance persists open to half_open once and emits it once', async () => {
   await fresh(); await failures();
   t += PROVIDER_BREAKER_HOLD_MS;
