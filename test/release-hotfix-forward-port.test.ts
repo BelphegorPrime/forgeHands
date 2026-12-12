@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
+
+test('forward-port prepares just the verified merge delta and never touches either source ref', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'forgehands-test-forward-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const write = (name: string, value: string) => writeFileSync(join(directory, name), value + '\n');
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  write('bug.txt', 'broken');
+  git('add', 'bug.txt');
+  git('commit', '-qm', 'stable base');
+  const releaseBaseSha = git('rev-parse', 'HEAD');
+  git('checkout', '-qb', 'fix');
+  write('bug.txt', 'fixed');
+  git('commit', '-qam', 'fix: restore behavior');
+  const approvedHeadSha = git('rev-parse', 'HEAD');
+  git('checkout', '-qb', 'release-local', releaseBaseSha);
+  git('merge', '--no-ff', '-qm', 'merge hotfix', 'fix');
+  const mergedSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/release/1.2', mergedSha);
+  git('checkout', '-q', 'main');
+  write('feature.txt', 'new feature unrelated to bug');
+  git('add', 'feature.txt');
+  git('commit', '-qm', 'feat: unrelated main feature');
+  const defaultSha = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', defaultSha);
+  const input = {
+    directory,
+    pullNumber: 16,
+    releaseBranch: 'release/1.2',
+    defaultBranch: 'main',
+    releaseBaseSha,
+    approvedHeadSha,
+    mergedSha,
+    defaultSha,
+  };
+  const refs = git('show-ref');
+  const result = prepareHotfixForwardPort(input);
+  assert.equal(result.status, 'planned');
+  if (result.status !== 'planned') assert.fail();
+  assert.equal(result.branch, 'ai/forward-16');
+  assert.equal(result.destinationSha, defaultSha);
+  assert.ok(result.patch.includes('cherry picked from commit ' + mergedSha));
+  assert.ok(result.patch.includes('diff --git a/bug.txt b/bug.txt'));
+  assert.ok(!result.patch.includes('feature.txt'));
+  assert.equal(git('show-ref'), refs);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(prepareHotfixForwardPort({ ...input, defaultSha: releaseBaseSha }).status, 'blocked');
+  assert.equal(prepareHotfixForwardPort({ ...input, approvedHeadSha: releaseBaseSha }).status, 'blocked');
+
+  write('bug.txt', 'different edit to the same line');
+  git('commit', '-qam', 'change same line on main');
+  const newer = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', newer);
+  assert.deepEqual(prepareHotfixForwardPort({ ...input, defaultSha: newer }), {
+    status: 'blocked',
+    reason: 'forward_port_conflict',
+  });
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('rev-parse', 'HEAD'), newer);
+  assert.equal(git('rev-parse', 'refs/remotes/origin/release/1.2'), mergedSha);
+});
