@@ -1,0 +1,79 @@
+name: Confirm ForgeHands RC tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: "Merged release pull request"
+        required: true
+      merge_sha:
+        description: "Exact merge SHA with green push CI"
+        required: true
+      confirm_tag:
+        description: "Exact RC tag to create (e.g. v1.0.0-rc.10)"
+        required: true
+
+concurrency:
+  group: forgehands-rc-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_RC_PUBLISH == '1' && github.actor == vars.FORGEHANDS_RC_PUBLISH_APPROVER
+    runs-on: docker
+    timeout-minutes: 16
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected branch and trusted verifier
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "${SERVER}/${REPO}.git"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Recheck live evidence then create only the confirmed tag
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          PR: ${{ inputs.pull_request }}
+          MERGE: ${{ inputs.merge_sha }}
+          TAG: ${{ inputs.confirm_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG_TOKEN"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
+          node tools/rc-merge-check.ts --publish-tag "$TAG" "$PR" "$MERGE"
+      - name: Verify the exact versioned image after mirror CI publishes it
+        env:
+          TAG: ${{ inputs.confirm_tag }}
+          MERGE: ${{ inputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          for _ in {1..20}; do
+            if result="$(node tools/rc-image-check.ts "$TAG" "$MERGE")"; then
+              printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            case "$result" in
+              *image_registry_unavailable*) sleep 30 ;;
+              *) printf '%s\n' "$result"; exit 1 ;;
+            esac
+          done
+          printf '%s\n' "$result"
+          exit 1
