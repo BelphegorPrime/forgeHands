@@ -50,7 +50,7 @@ export function prepareHotfixForwardPort(input: ForwardPortInput) {
       maxBuffer: 1024 * 1024,
       stdio: ['ignore', 'pipe', 'ignore'],
       env: {
-        PATH: process.env.PATH,
+        PATH: '/usr/bin:/bin',
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_TERMINAL_PROMPT: '0',
