@@ -279,14 +279,14 @@ test('an approved pull request that conflicts gets a conflict round; without a c
     [{ title: 'Fix 34', mergeable: true }, 0],
     [{ title: 'WIP: Fix 34', mergeable: false }, 0],
   ]) {
-    const { dispatcher, jobs } = await buildBranches(
+    const { dispatcher, jobs, forgejo } = await buildBranches(
       [pull(34, { labels: [{ name: 'ai:approved' }], ...over })],
-      {},
-      {},
+      { ['POST ' + API + '/pulls/34/update']: { __status: 409 } },
     );
     for (const job of jobs.list()) jobs.remove(job.id); // (the ledger file is shared by the cases)
     dispatcher.onMainMoved(movedEvent());
     await afterDelay(dispatcher);
+    assert.equal(updates(forgejo).length, expected);
     assert.equal(jobs.list().filter((job) => job.label === 'pr:conflict').length, expected, JSON.stringify(over));
   }
 });
