@@ -187,6 +187,24 @@ test('dashboard tickets link to issues and pull requests using safe forge URLs',
   assert.equal(ticket.pr_url, 'https://forge.example/owner/hello/pulls/77');
 });
 
+test('dashboard status distinguishes queued and running workers', () => {
+  const config = loadConfig(env());
+  const jobs = new JobStore(join(dir, 'queue-status.json'));
+  for (const [number, status] of [[7, 'queued'], [8, 'running']]) {
+    jobs.add({
+      key: repo + '#' + number + ':ai:ready',
+      label: 'ai:ready',
+      status,
+      created: NOW,
+      event: { repository: { full_name: repo }, issue: { number, title: 'Ticket ' + number } },
+    });
+  }
+
+  const { issues } = buildStatus(config, jobs, NOW);
+  assert.equal(issues.find((issue) => issue.issue === repo + '#7')?.state, 'queued: worker');
+  assert.equal(issues.find((issue) => issue.issue === repo + '#8')?.state, 'worker running');
+});
+
 test('the page refreshes itself, shows the summary and escapes titles', () => {
   const jobs = ledger();
   jobs.add({
