@@ -18,6 +18,8 @@ const hotfix = {
   authorizedBy: 'marcel',
   branch: 'release/1.2',
   baseSha: sha,
+  baseTag: 'v1.2.3',
+  nextVersion: '1.2.4',
 };
 const options = {
   HUMAN_LOGIN: 'marcel',
@@ -55,12 +57,17 @@ test('scheduler uses persisted hotfix binding and proves the precise release bra
   assert.ok(prompt.startsWith('Hotfix checkout and delivery (trusted rule):'));
   assert.ok(prompt.includes(hotfix.branch + ' at verified commit ' + sha));
   assert.ok(prompt.includes('Open or reuse a PR into release/1.2 only.'));
+  assert.ok(prompt.includes('stable tag is v1.2.3; the separate release procedure may publish only v1.2.4.'));
 });
 
 test('missing binding, another SHA, or disabled intake cannot turn a hotfix into an ordinary worker start', async () => {
   for (const [config, binding] of [
     [options, undefined],
     [options, hotfix],
+    [options, { ...hotfix, baseTag: 'v1.3.3' }],
+    [options, { ...hotfix, baseTag: 'v1.2.3-rc.1' }],
+    [options, { ...hotfix, nextVersion: '1.2.5' }],
+    [options, { ...hotfix, nextVersion: undefined }],
     [{ ...options, FORGEJO_HOTFIX_HOLD_FROM: '' }, hotfix],
   ]) {
     const { jobs, dispatcher } = await build(config);

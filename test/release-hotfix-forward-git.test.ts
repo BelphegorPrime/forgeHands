@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-forgejo.ts';
 import { createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { proposeHotfixForwardPort } from '../src/release/hotfix-forward-pr.ts';
@@ -73,8 +75,80 @@ test('the proposal creates one exact-content branch in a disposable remote and p
   const required = [{ source: 'fixture', name: 'CI' }];
   const branch = 'refs/heads/' + plan.branch;
   const before = git('show-ref');
-  const pulls: Awaited<ReturnType<Parameters<typeof proposeHotfixForwardPort>[0]['writer']['find']>> = [];
+  const pulls: unknown[] = [];
   let drafts = 0;
+  let redirectReads = 0;
+  let inventoryMode = 'normal';
+  const token = 'loopback-test-only';
+  const server = createServer(async (req, res) => {
+    try {
+      const prefix = '/api/v1/repos/owner/repo/';
+      assert.equal(req.headers.authorization, 'token ' + token);
+      assert.ok(req.url?.startsWith(prefix));
+      const [path, query] = req.url!.slice(prefix.length).split('?');
+      res.setHeader('content-type', 'application/json');
+      if (req.method === 'GET' && path.startsWith('branches/')) {
+        const name = decodeURIComponent(path.slice('branches/'.length));
+        assert.ok(name === 'main' || name === plan.branch);
+        return res.end(JSON.stringify({ name, commit: { id: remote('rev-parse', 'refs/heads/' + name) } }));
+      }
+      if (path === 'redirect-target') {
+        redirectReads++;
+        return res.end('[]');
+      }
+      assert.equal(path, 'pulls');
+      if (req.method === 'GET') {
+        assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {
+          state: 'all',
+          head: plan.branch,
+          page: '1',
+          limit: '50',
+        });
+        if (inventoryMode === 'redirect') {
+          res.writeHead(307, { location: prefix + 'redirect-target' });
+          return res.end();
+        }
+        if (inventoryMode !== 'missing-count') res.setHeader('x-total-count', pulls.length);
+        if (inventoryMode === 'truncated') res.setHeader('link', '<http://127.0.0.1/next>; rel="next"');
+        if (inventoryMode === 'oversized') return res.end(' '.repeat(1024 * 1024 + 1));
+        return res.end(JSON.stringify(pulls));
+      }
+      assert.equal(req.method, 'POST');
+      assert.equal(query, undefined);
+      drafts++;
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      assert.deepEqual(Object.keys(input), ['head', 'base', 'title', 'body']);
+      assert.equal(input.head, plan.branch);
+      assert.equal(input.base, plan.destination);
+      assert.equal(input.title, 'WIP: Forward-port hotfix #16');
+      assert.doesNotMatch(input.body, /closes #/i);
+      pulls.push({
+        number: 123,
+        head: { ref: input.head, sha: remote('rev-parse', branch), repo: { full_name: repository } },
+        base: { ref: input.base, repo: { full_name: repository } },
+        title: input.title,
+        body: input.body,
+        state: 'open',
+        draft: true,
+      });
+      // Simulate Forgejo storing the draft but the caller never receiving the create response.
+      res.destroy();
+    } catch (error) {
+      res.writeHead(500).end(String(error));
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const forgejo = createForgejoHotfixForwardWriter({
+    origin: 'http://127.0.0.1:' + address.port,
+    repository,
+    token,
+    git: writer,
+  });
   const proposal = {
     repository,
     issue: exact.issue,
@@ -86,23 +160,7 @@ test('the proposal creates one exact-content branch in a disposable remote and p
       required,
       checks: required.map((check) => ({ ...check, commitSha: exact.mergeSha, conclusion: 'success' })),
     },
-    writer: {
-      ...writer,
-      find: async () => pulls,
-      createDraft: async (_repo: string, input: { source: string; destination: string; body: string }) => {
-        drafts++;
-        assert.doesNotMatch(input.body, /closes #/i);
-        pulls.push({
-          number: 123,
-          repository,
-          source: input.source,
-          destination: input.destination,
-          headSha: remote('rev-parse', branch),
-          sourceMerge: exact.mergeSha,
-        });
-        throw new Error('simulated lost create response');
-      },
-    },
+    writer: forgejo,
   };
   assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'proposed', pullNumber: 123 });
   const head = remote('rev-parse', branch);
@@ -110,6 +168,21 @@ test('the proposal creates one exact-content branch in a disposable remote and p
   assert.equal(remote('rev-parse', head + ':bug.bin'), remote('rev-parse', verifiedMerge.mergedSha + ':bug.bin'));
   assert.equal(remote('show', head + ':main.txt'), 'independent main change');
   assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
+  const stored = pulls[0] as { state: string; draft: boolean; head: { repo: { full_name: string } } };
+  stored.state = 'closed';
+  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
+  stored.draft = false;
+  assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked');
+  stored.draft = true;
+  stored.head.repo.full_name = 'other/repo';
+  assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked');
+  stored.head.repo.full_name = repository;
+  for (const mode of ['missing-count', 'truncated', 'oversized', 'redirect']) {
+    inventoryMode = mode;
+    assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked', mode);
+  }
+  assert.equal(redirectReads, 0);
+  await assert.rejects(forgejo.find('other/repo', plan.branch), /evidence_unavailable/);
   assert.equal(drafts, 1);
   assert.equal(git('show-ref'), before);
   assert.equal(remote('rev-parse', 'refs/heads/main'), verifiedMerge.defaultSha);
