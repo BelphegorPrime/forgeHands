@@ -122,6 +122,7 @@ export async function proposeDeploymentDraft(
     let observed = await forge.inspectBranch(branch);
     if (observed && !matchesBranch(observed)) return block('deployment_branch_conflict');
     if (!observed) {
+      if ((await forge.findPulls(branch, policy.base)).length) return block('deployment_draft_conflict');
       if ((await forge.readTip(policy.base)) !== source) return block('deployment_base_moved');
       try {
         await forge.createBranch(branch, source, policy.path, update.file);
