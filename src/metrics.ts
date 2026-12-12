@@ -4,6 +4,7 @@
 // ALLOWED_REPOS, a route kind, a tier, a fixed reason) and never carry issue or pull request numbers, so the number of series stays bounded.
 import type { CloneBreakerState, DirectConfig, IdleState } from './types.ts';
 import type { JobStore } from './store/jobs.ts';
+import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 
@@ -101,6 +102,7 @@ const COUNTERS: Record<string, string> = {
     'Transitions of the clone breaker, by the state before and after (closed, open, half_open).',
 };
 const GAUGES: Record<string, string> = {
+  forgehands_control_state: 'Dispatch state by scope (0 running, 1 draining, 2 drained, 3 paused).',
   forgehands_jobs: 'Jobs in the ledger (it keeps 30 days), by status and route kind.',
   forgehands_jobs_waiting: 'Jobs that wait for a dependency or for a running agent to finish.',
   forgehands_queued_jobs: 'Jobs waiting for a free slot, by repository.',
@@ -320,6 +322,9 @@ export function gaugeSamples(
   idle: IdleState | null = null,
 ): Sample[] {
   const samples: Sample[] = [];
+  const states = { running: 0, draining: 1, drained: 2, paused: 3 };
+  for (const { scope, state } of controlSnapshot(jobs))
+    samples.push({ name: 'forgehands_control_state', labels: { scope }, value: states[state] });
   if (disk && disk.usedPercent !== null)
     samples.push({ name: 'forgehands_workspace_disk_used_percent', labels: {}, value: disk.usedPercent });
   if (disk && disk.freeBytes !== null)
