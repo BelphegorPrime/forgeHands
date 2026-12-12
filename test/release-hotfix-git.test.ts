@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { holdHotfixIntent } from '../src/release/held-intent.ts';
 import { inspectHotfixGit } from '../src/release/hotfix-git.ts';
+import { planHeldHotfix } from '../src/release/hotfix-preflight.ts';
 
 test('real Git proves the selected maintenance ancestry without inheriting an unrelated master feature', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-git-'));
@@ -71,4 +73,72 @@ test('real Git proves the selected maintenance ancestry without inheriting an un
     inspectHotfixGit({ ...params, releases: [params.releases[0], { ...params.releases[1], commitSha: master }] }),
     { status: 'blocked', reason: 'hotfix_refs_unverified' },
   );
+});
+
+test('a held signed request is bound to the exact repository, issue, stable line and Git commit', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-held-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, 'git');
+  const holdsDirectory = join(root, 'holds');
+  mkdirSync(directory);
+  mkdirSync(holdsDirectory, { mode: 0o700 });
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: directory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('init', '-q', '--initial-branch=master');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.com');
+  git('commit', '--allow-empty', '-qm', 'stable root');
+  const stable = git('rev-parse', 'HEAD');
+  git('tag', 'v1.2.3');
+  git('commit', '--allow-empty', '-qm', 'feat: unrelated master feature');
+  const master = git('rev-parse', 'HEAD');
+  const now = 1_800_000_000_000;
+  const repository = 'owner/repo';
+  const issue = 16;
+  const commentId = 42;
+  await holdHotfixIntent(
+    holdsDirectory,
+    { repository, issue, commentId, author: 'marcel', createdAt: now - 1 },
+    'release/1.2',
+  );
+  const evidence = {
+    repository,
+    directory,
+    refsComplete: true,
+    releases: [{ tag: 'v1.2.3', commitSha: stable, published: true }],
+  };
+  const input = {
+    holdsDirectory,
+    repository,
+    issue,
+    commentId,
+    humanLogin: 'marcel',
+    enabledFrom: now - 100,
+    now,
+    evidence,
+  };
+  assert.deepEqual(await planHeldHotfix(input), {
+    status: 'planned',
+    repository,
+    issue,
+    commentId,
+    authorizedBy: 'marcel',
+    branch: 'release/1.2',
+    baseSha: stable,
+    baseTag: 'v1.2.3',
+    createBranch: true,
+    nextVersion: '1.2.4',
+  });
+  for (const mismatch of [
+    { issue: 99 },
+    { commentId: 99 },
+    { humanLogin: 'other' },
+    { now: now + 300_000 },
+    { evidence: { ...evidence, repository: 'owner/other' } },
+    { evidence: { ...evidence, refsComplete: false } },
+  ])
+    assert.equal((await planHeldHotfix({ ...input, ...mismatch })).status, 'blocked');
+  assert.equal(git('rev-parse', 'HEAD'), master);
+  assert.equal(git('for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/master');
+  assert.equal(git('tag', '--list'), 'v1.2.3');
 });
