@@ -59,14 +59,21 @@ jobs:
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
           node tools/rc-merge-check.ts --publish-tag "$TAG" "$PR" "$MERGE"
-      - name: Verify the exact versioned image after mirror CI publishes it
+      - name: Verify the exact image and record the confirmed prerelease
         env:
           TAG: ${{ inputs.confirm_tag }}
           MERGE: ${{ inputs.merge_sha }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
           for _ in {1..20}; do
-            if result="$(node tools/rc-image-check.ts "$TAG" "$MERGE")"; then
+            if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
               printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
               exit 0
             fi
