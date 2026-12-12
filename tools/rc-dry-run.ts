@@ -242,24 +242,63 @@ function evaluate(input: unknown, { jobLedger, planJournal }: { jobLedger?: stri
   return proposal;
 }
 
-function parseArgs(args: string[]): { jobLedger?: string; planJournal?: string } | null {
+// The caller supplies already observed signals. This optional gate neither watches Forgejo nor grants admission.
+function proposalDue(file: string, proposal: { repository: string; sourceSha: string }) {
+  let signals: Record<string, unknown> | null;
+  try {
+    signals = record(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    return reject('invalid_proposal_trigger');
+  }
+  if (!signals) return reject('invalid_proposal_trigger');
+  const { repository, headSha, manualRequest, releaseRelevantChanges, releaseEpicClosed, openRc, asOf, nextWindowAt } =
+    signals;
+  if (
+    !present(repository) ||
+    !sha(headSha) ||
+    typeof manualRequest !== 'boolean' ||
+    typeof releaseRelevantChanges !== 'boolean' ||
+    typeof releaseEpicClosed !== 'boolean' ||
+    typeof openRc !== 'boolean' ||
+    typeof asOf !== 'number' ||
+    !Number.isSafeInteger(asOf) ||
+    asOf < 0 ||
+    typeof nextWindowAt !== 'number' ||
+    !Number.isSafeInteger(nextWindowAt) ||
+    nextWindowAt < 0
+  )
+    return reject('invalid_proposal_trigger');
+  if (repository !== proposal.repository || headSha !== proposal.sourceSha) return reject('proposal_trigger_mismatch');
+  if (openRc) return reject('open_rc');
+  if (manualRequest || (releaseRelevantChanges && (releaseEpicClosed || asOf >= nextWindowAt))) return null;
+  return {
+    status: 'not_due',
+    reason: releaseRelevantChanges ? 'waiting_for_window' : 'no_release_relevant_changes',
+  } as const;
+}
+
+function parseArgs(args: string[]): { jobLedger?: string; planJournal?: string; proposalTrigger?: string } | null {
   let jobLedger: string | undefined;
   let planJournal: string | undefined;
+  let proposalTrigger: string | undefined;
   for (let i = 0; i < args.length; i += 2) {
     const value = args[i + 1];
     if (!present(value)) return null;
     if (args[i] === '--job-ledger' && jobLedger === undefined) jobLedger = value;
     else if (args[i] === '--plan-journal' && planJournal === undefined) planJournal = value;
+    else if (args[i] === '--proposal-trigger' && proposalTrigger === undefined) proposalTrigger = value;
     else return null;
   }
   if (planJournal !== undefined && jobLedger === undefined) return null;
-  return { jobLedger, planJournal };
+  return { jobLedger, planJournal, proposalTrigger };
 }
 
-let result: ReturnType<typeof evaluate>;
+let result: ReturnType<typeof evaluate> | ReturnType<typeof proposalDue>;
 try {
   const options = parseArgs(process.argv.slice(2));
   result = options ? evaluate(JSON.parse(readFileSync(0, 'utf8')), options) : reject('invalid_arguments');
+  if (result.status === 'planned' && options?.proposalTrigger)
+    result = proposalDue(options.proposalTrigger, result) ?? result;
 } catch {
   result = reject('invalid_input');
 }
