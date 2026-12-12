@@ -260,10 +260,10 @@ paths:
                   - $ref: "#/components/schemas/UpstreamRejected"
                   - { $ref: "#/components/schemas/Error", properties: { error: { const: upstream_unavailable } } }
         "503":
-          description: Another request is processing this delivery.
+          description: Another request is processing this delivery, or the Forgejo RC proposal handoff is unavailable or unconfirmed.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: delivery_in_progress } } }
+              schema: { $ref: "#/components/schemas/Error", properties: { error: { enum: [delivery_in_progress, release_proposal_unavailable, release_proposal_dispatch_unconfirmed] } } }
   /webhooks/gitea:
     post:
       operationId: receiveGiteaWebhook
@@ -718,7 +718,7 @@ components:
         status:
           type: string
           description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
-          examples: [queued, dry_run, forwarded, recorded]
+          examples: [queued, dry_run, forwarded, recorded, proposal_dispatched]
         delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     StatusSnapshot:
       type: object
