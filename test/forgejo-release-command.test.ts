@@ -7,7 +7,7 @@ import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { signPayload } from '../src/webhook/security.ts';
-import { build, ctx, env, quiet, repo } from './helpers/direct.ts';
+import { WORKER, build, ctx, env, event, quiet, repo } from './helpers/direct.ts';
 
 const command = '/forgehands release';
 const options = {
@@ -205,6 +205,68 @@ test('an opted-in fresh comment holds one immutable intent per repo, never a sch
   await afterConfigChange.dispatcher.tick();
   assert.deepEqual(afterConfigChange.jobs.list(), []);
   assert.equal(await readFile(join(directory, entry), 'utf8'), bytes);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('an isolated handoff can stage one held job without treating a signed comment as native label evidence', async (t) => {
+  const label = 'ai:release';
+  const config = {
+    ...holdOptions(),
+    LABEL_ROUTES: JSON.stringify({ [label]: { profile: WORKER, tier: 'free', on: 'release' } }),
+  };
+  const createdAt = new Date(Date.now() - 3_000).toISOString();
+
+  async function connect() {
+    const { start, jobs, dispatcher, directory } = await fixture(t, config);
+    const { post } = await start();
+    return {
+      jobs,
+      dispatcher,
+      directory,
+      async stage(input = {}) {
+        const response = await post({ createdAt, ...input });
+        if (response.status !== 'held') return response;
+        // Test-only handoff. The real webhook stops at the intent file. Do not
+        // manufacture native label evidence or give the staged job authorization.
+        const [slot] = await readdir(directory);
+        const intent = JSON.parse(await readFile(join(directory, slot), 'utf8'));
+        assert.equal(intent.kind, 'forgejo-comment-release-hold');
+        assert.equal(intent.status, 'held');
+        const ticket = event(label, intent.issue, {
+          type: 'issue.release-hold-preview',
+          sender: { login: intent.author },
+        });
+        jobs.add({
+          key: intent.repository + '#' + intent.issue + ':' + label,
+          label,
+          event: ticket,
+          status: 'queued',
+          created: ctx.clock,
+        });
+        await jobs.persist(ctx.clock);
+        return response;
+      },
+    };
+  }
+
+  const original = await connect();
+  await mkdir(original.directory, { mode: 0o700 });
+  assert.equal((await original.stage({ signed: false })).code, 401);
+  assert.deepEqual(original.jobs.list(), []);
+  assert.equal((await original.stage()).status, 'held');
+
+  const restored = await connect();
+  const [job] = restored.jobs.list();
+  assert.ok(job);
+  assert.equal(job.key, repo + '#12:' + label);
+  assert.equal(job.event.sender.login, 'release-operator');
+  assert.equal(job.releaseAuthorization, undefined);
+  const before = structuredClone(job);
+  assert.equal((await restored.stage({ delivery: 'new-delivery' })).status, 'already_held');
+  assert.equal((await restored.stage({ commentId: 52 })).status, 'repository_has_hold');
+  ctx.clock += 60_000;
+  await restored.dispatcher.tick();
+  assert.deepEqual(restored.jobs.list(), [before]);
   assert.deepEqual(ctx.calls, []);
 });
 
