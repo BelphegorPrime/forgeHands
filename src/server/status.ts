@@ -496,7 +496,7 @@ function stateOf(
     return (
       (active.status === 'queued' ? 'queued: ' : '') +
       KIND_TEXT[active.kind] +
-      ' running' +
+      (active.status === 'running' ? ' running' : '') +
       (active.resumes ? ' (resumed)' : '') +
       (active.escalated_after
         ? ' (escalated after ' + active.escalated_after + ')'
