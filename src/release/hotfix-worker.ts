@@ -47,3 +47,43 @@ export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {
     'Implement only the bug fix and its regression test. Never push to the release branch, change tags, publish, or merge.',
   ].join('\n');
 }
+
+/** Undefined is unrelated; null is a recognized hotfix with invalid or ambiguous persisted evidence. */
+export function storedHotfixForPull(
+  jobs: readonly import('../types.ts').Job[],
+  repository: string,
+  headRef: string,
+): HotfixWorkerBinding | null | undefined {
+  const match = /^ai\/issue-([1-9]\d*)$/.exec(headRef);
+  if (!match) return undefined;
+  const issue = Number(match[1]);
+  const candidates = jobs.filter(
+    (job) =>
+      (job.event.type === hotfixWorkerEvent || Object.hasOwn(job, 'hotfixWorker')) &&
+      job.event.issue.number === issue &&
+      job.event.repository.full_name.toLowerCase() === repository.toLowerCase(),
+  );
+  if (!candidates.length) return undefined;
+  if (candidates.length !== 1) return null;
+  const binding = readHotfixWorker(candidates[0].hotfixWorker);
+  return binding?.repository === repository.toLowerCase() && binding.issue === issue ? binding : null;
+}
+
+export function hotfixPullMatches(
+  binding: HotfixWorkerBinding,
+  pull: import('../types/forge.ts').PullRequest,
+  number: number,
+  sha: string,
+): boolean {
+  return (
+    pull?.number === number &&
+    pull.state === 'open' &&
+    !pull.merged &&
+    pull.head?.ref === 'ai/issue-' + binding.issue &&
+    pull.head?.repo?.full_name?.toLowerCase() === binding.repository &&
+    /^[0-9a-f]{40}$/.test(sha) &&
+    pull.head?.sha === sha &&
+    pull.base?.ref === binding.branch &&
+    pull.base?.sha === binding.baseSha
+  );
+}
