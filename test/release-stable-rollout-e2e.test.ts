@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { validateRcRolloutDispatch } from '../tools/rc-confirm-rollout.ts';
 import { checkReleaseMerge } from '../tools/rc-merge-check.ts';
 
 const rcVersion = '1.2.3-rc.2';
@@ -13,6 +14,18 @@ const repo = { full_name: 'marcel/forgeHands' };
 const image = 'ghcr.io/belphegorprime/forgehands';
 const id = 'b'.repeat(64);
 const hash = (body: string) => 'sha256:' + createHash('sha256').update(body).digest('hex');
+type AttestationMode =
+  | 'valid'
+  | 'stale'
+  | 'digest'
+  | 'actor'
+  | 'sha'
+  | 'branch'
+  | 'workflow'
+  | 'event'
+  | 'skipped'
+  | 'rerun'
+  | 'changed';
 type Mode = 'stale_run' | 'restart' | 'wrong_index' | 'wrong_platform' | 'missing_scenario' | 'failed_cleanup';
 const env = {
   FORGEJO_SERVER_URL: 'https://git.szb.marcel.codes',
@@ -68,59 +81,103 @@ function setup(t: { after: (fn: () => void) => void }) {
     () => new Response(index, { headers: { 'docker-content-digest': indexDigest } }),
   );
   const jobs = ['Test', 'Build image once', 'Isolated Forgejo E2E (amd64)', 'Isolated Forgejo E2E (arm64)'];
-  const send: typeof fetch = async (target) => {
-    const { origin, pathname, searchParams } = new URL(String(target));
-    if (origin === env.FORGEJO_SERVER_URL) {
-      if (pathname.endsWith('/pulls/8'))
-        return Response.json({
-          number: 8,
-          merged: true,
-          merge_commit_sha: stable,
-          head: { sha: stable, ref: 'release/stable/' + stableVersion, repo },
-          base: { ref: 'master', repo },
-        });
-      if (pathname.endsWith('/commits/' + stable + '/status'))
-        return Response.json({
-          sha: stable,
-          state: 'success',
-          total_count: 2,
-          statuses: ['ci / test (push)', 'ci / lint (push)'].map((context) => ({ context, status: 'success' })),
-        });
-      if (pathname.endsWith('/releases/tags/v' + rcVersion))
-        return Response.json({
-          tag_name: 'v' + rcVersion,
-          prerelease: true,
-          draft: false,
-          body: 'Merge commit: ' + rc + '\nVerified image: ' + image + '@' + indexDigest,
-          postRolloutE2e: { tag: 'v' + rcVersion, commitSha: rc, digest: indexDigest, runId: 'old', result: 'success' },
-        });
-    } else if (origin === 'https://api.github.com') {
-      if (pathname.endsWith('/workflows/ghcr.yml/runs') && searchParams.get('head_sha') === stable)
-        return Response.json({
-          total_count: 1,
-          workflow_runs: [
+  const mock = (mode?: AttestationMode): typeof fetch => {
+    let runReads = 0;
+    const time = Date.now();
+    const date = (delta: number) => new Date(time + delta).toISOString();
+    return async (target) => {
+      const { origin, pathname, searchParams } = new URL(String(target));
+      if (origin === env.FORGEJO_SERVER_URL) {
+        if (pathname.endsWith('/actions/runs/42')) {
+          runReads++;
+          return Response.json({
+            id: 42,
+            repository: { ...repo, id: 7 },
+            trigger_user: { id: 8, login: mode === 'actor' ? 'other' : 'marcel' },
+            title:
+              'Confirm RC rollout v' + rcVersion + ' ' + rc + ' ' + (mode === 'digest' ? hash('other') : indexDigest),
+            prettyref: mode === 'branch' ? 'work/feature' : 'master',
+            commit_sha: mode === 'sha' ? rc : stable,
+            workflow_id: mode === 'workflow' ? 'other.yaml' : 'rc-confirm-rollout.yaml',
+            event: mode === 'event' ? 'push' : 'workflow_dispatch',
+            trigger_event: 'workflow_dispatch',
+            is_ref_deleted: false,
+            is_fork_pull_request: false,
+            status: 'success',
+            created: date(mode === 'stale' ? -25 * 60 * 60 * 1000 : -20_000),
+            stopped: date(-10_000),
+            updated: date(mode === 'changed' && runReads === 2 ? -500 : -1000),
+          });
+        }
+        if (pathname.endsWith('/actions/runs/42/jobs'))
+          return Response.json([
             {
-              id: 5,
-              run_attempt: 1,
-              head_sha: stable,
-              head_branch: 'master',
-              event: 'push',
-              status: 'completed',
-              conclusion: 'success',
+              id: 1,
+              repo_id: 7,
+              run_id: 42,
+              handle: 'confirm',
+              name: 'Validate RC rollout confirmation',
+              attempt: mode === 'rerun' ? 2 : 1,
+              status: mode === 'skipped' ? 'skipped' : 'success',
             },
-          ],
-        });
-      if (pathname.endsWith('/runs/5/attempts/1/jobs'))
-        return Response.json({
-          total_count: jobs.length,
-          jobs: jobs.map((name) => ({ name, head_sha: stable, status: 'completed', conclusion: 'success' })),
-        });
-    } else if (origin === 'https://ghcr.io') {
-      if (pathname === '/token') return Response.json({ token: 'fixture' });
-      const handler = resources.get(pathname.replace('/v2/belphegorprime/forgehands', ''));
-      if (handler) return handler();
-    }
-    assert.fail('Unexpected request to ' + origin + pathname);
+          ]);
+        if (pathname.endsWith('/pulls/8'))
+          return Response.json({
+            number: 8,
+            merged: true,
+            merge_commit_sha: stable,
+            head: { sha: stable, ref: 'release/stable/' + stableVersion, repo },
+            base: { ref: 'master', repo },
+          });
+        if (pathname.endsWith('/commits/' + stable + '/status'))
+          return Response.json({
+            sha: stable,
+            state: 'success',
+            total_count: 2,
+            statuses: ['ci / test (push)', 'ci / lint (push)'].map((context) => ({ context, status: 'success' })),
+          });
+        if (pathname.endsWith('/releases/tags/v' + rcVersion))
+          return Response.json({
+            tag_name: 'v' + rcVersion,
+            prerelease: true,
+            draft: false,
+            body: 'Merge commit: ' + rc + '\nVerified image: ' + image + '@' + indexDigest,
+            postRolloutE2e: {
+              tag: 'v' + rcVersion,
+              commitSha: rc,
+              digest: indexDigest,
+              runId: 'old',
+              result: 'success',
+            },
+          });
+      } else if (origin === 'https://api.github.com') {
+        if (pathname.endsWith('/workflows/ghcr.yml/runs') && searchParams.get('head_sha') === stable)
+          return Response.json({
+            total_count: 1,
+            workflow_runs: [
+              {
+                id: 5,
+                run_attempt: 1,
+                head_sha: stable,
+                head_branch: 'master',
+                event: 'push',
+                status: 'completed',
+                conclusion: 'success',
+              },
+            ],
+          });
+        if (pathname.endsWith('/runs/5/attempts/1/jobs'))
+          return Response.json({
+            total_count: jobs.length,
+            jobs: jobs.map((name) => ({ name, head_sha: stable, status: 'completed', conclusion: 'success' })),
+          });
+      } else if (origin === 'https://ghcr.io') {
+        if (pathname === '/token') return Response.json({ token: 'fixture' });
+        const handler = resources.get(pathname.replace('/v2/belphegorprime/forgehands', ''));
+        if (handler) return handler();
+      }
+      assert.fail('Unexpected request to ' + origin + pathname);
+    };
   };
   const makeHost = (architecture: 'amd64' | 'arm64', mode?: Mode) => {
     const started = Date.now() - 10_000;
@@ -164,14 +221,39 @@ function setup(t: { after: (fn: () => void) => void }) {
     };
     return { rollout: { architecture, scenarios: ['delivery', 'revert'], host }, calls };
   };
-  const run = async (rollout?: ReturnType<typeof makeHost>['rollout']) => {
+  const run = async (rollout?: ReturnType<typeof makeHost>['rollout'], mode?: AttestationMode) => {
     try {
-      return await checkReleaseMerge(['8', stable], { cwd, env, send, rollout });
+      return await checkReleaseMerge(['8', stable], {
+        cwd,
+        rollout,
+        send: mock(mode),
+        env: {
+          ...env,
+          RC_ROLLOUT_RUN_ID: mode ? '42' : undefined,
+          RC_WORKFLOW_REF: 'refs/heads/master',
+          RC_PUBLISH_APPROVER: 'marcel',
+        },
+      });
     } finally {
       assert.equal(git('tag', '--list'), 'v' + rcVersion);
     }
   };
-  return { run, makeHost, stable };
+  const attest = (actor = 'marcel', digest = indexDigest) =>
+    validateRcRolloutDispatch(
+      ['v' + rcVersion, rc, digest],
+      {
+        ...env,
+        RC_WORKFLOW_REF: 'refs/heads/master',
+        RC_WORKFLOW_ACTOR: actor,
+        RC_PUBLISH_APPROVER: 'marcel',
+        RC_WORKFLOW_SHA: stable,
+        RC_ROLLOUT_RUN_ID: '42',
+        RC_ROLLOUT_EVENT: 'workflow_dispatch',
+      },
+      cwd,
+      mock(),
+    );
+  return { run, makeHost, stable, rc, indexDigest, attest };
 }
 
 test('the stable merge check accepts a fresh rollout on the exact RC image on either architecture', async (t) => {
@@ -207,5 +289,48 @@ test('the stable merge check blocks a stale run, restart, other image or config,
     const { rollout, calls } = makeHost('amd64', mode);
     assert.deepEqual(await run(rollout), { status: 'blocked', reason: 'stable_post_rollout_e2e_missing' }, mode);
     if (mode === 'wrong_index' || mode === 'wrong_platform') assert.deepEqual(calls, ['inspect'], mode);
+  }
+});
+
+test('the authorized dispatch verifies the RC and Stable consumes the matching native confirmation', async (t) => {
+  const { run, attest, stable, rc, indexDigest } = setup(t);
+  assert.deepEqual(await attest(), {
+    status: 'confirmed',
+    kind: 'operator-attestation',
+    runId: '42',
+    tag: 'v' + rcVersion,
+    commitSha: rc,
+    digest: indexDigest,
+  });
+  assert.deepEqual(await run(undefined, 'valid'), {
+    status: 'verified',
+    repository: 'marcel/forgehands',
+    pullRequest: 8,
+    tag: 'v' + stableVersion,
+    commitSha: stable,
+  });
+  await assert.rejects(attest('someone-else'), { message: 'rollout_confirmation_not_authorized' });
+  await assert.rejects(attest('marcel', hash('different-image')), { message: 'deployed_image_does_not_match_rc' });
+});
+
+test('Stable rejects expired, mismatched, skipped, replayed and changing native confirmations', async (t) => {
+  const { run } = setup(t);
+  for (const mode of [
+    'stale',
+    'digest',
+    'actor',
+    'sha',
+    'branch',
+    'workflow',
+    'event',
+    'skipped',
+    'rerun',
+    'changed',
+  ] as const) {
+    assert.deepEqual(
+      await run(undefined, mode),
+      { status: 'blocked', reason: 'stable_post_rollout_e2e_missing' },
+      mode,
+    );
   }
 });
