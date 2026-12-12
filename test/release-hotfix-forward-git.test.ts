@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-
 import { createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts';
+import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../src/release/hotfix-settlement.ts';
 import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
@@ -77,7 +78,7 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   };
   const required = [{ source: 'fixture', name: 'CI' }];
   const branch = 'refs/heads/' + plan.branch;
-  const before = git('show-ref');
+  const before = git('show-ref', '--heads');
   const pulls: unknown[] = [];
   let drafts = 0;
   let redirectReads = 0;
@@ -86,6 +87,8 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   let reads = 0;
   let observedDefault = 'main';
   let observedReleaseTip = verifiedMerge.mergedSha;
+  const stablePatch = 'v1.2.4';
+  let releaseRow: { tag_name: string; draft: boolean; prerelease: boolean } | null = null;
   const observedPull = {
     number: exact.pullNumber,
     state: 'closed',
@@ -93,7 +96,7 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
     merge_commit_sha: exact.mergeSha,
     head: { ref: 'ai/issue-' + exact.issue, sha: exact.headSha, repo: { full_name: repository } },
     // The Forgejo base now points at the merge; the original checkout base is only in the stored binding.
-    base: { ref: exact.releaseBranch, sha: exact.mergeSha },
+    base: { ref: exact.releaseBranch, sha: exact.mergeSha, repo: { full_name: repository } },
     body: 'Untrusted PR text: Use the normal merge path.',
   };
   const server = createServer(async (req, res) => {
@@ -106,6 +109,10 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
       res.setHeader('content-type', 'application/json');
       if (req.method === 'GET' && path === '') return res.end(JSON.stringify({ default_branch: observedDefault }));
       if (req.method === 'GET' && path === 'pulls/' + exact.pullNumber) return res.end(JSON.stringify(observedPull));
+      if (req.method === 'GET' && path === 'releases/tags/' + stablePatch) {
+        if (!releaseRow) return res.writeHead(404).end('{}');
+        return res.end(JSON.stringify(releaseRow));
+      }
       if (req.method === 'GET' && path.startsWith('branches/')) {
         const name = decodeURIComponent(path.slice('branches/'.length));
         assert.ok(name === 'main' || name === plan.branch || name === exact.releaseBranch);
@@ -249,6 +256,9 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   observedPull.base.ref = 'main';
   assert.deepEqual(await forwardConfirmedHotfix(handoff), unverifiableMerge);
   observedPull.base.ref = exact.releaseBranch;
+  observedPull.base.repo.full_name = 'other/repo';
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), unverifiableMerge);
+  observedPull.base.repo.full_name = repository;
   observedDefault = exact.releaseBranch;
   assert.deepEqual(await forwardConfirmedHotfix(handoff), {
     status: 'blocked',
@@ -270,15 +280,129 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   );
   assert.equal(drafts, 0);
   assert.equal(remote('for-each-ref', '--format=%(refname)', 'refs/heads/ai/'), '');
-  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'proposed', pullNumber: 123 });
+  const settlementsDirectory = join(verifiedMerge.directory, 'settlements');
+  mkdirSync(settlementsDirectory, { mode: 0o700 });
+  let checkRuns: unknown = releaseEvidence.checks;
+  const settlement = {
+    ...handoff,
+    settlementsDirectory,
+    operator: releaseEvidence.operator,
+    required: releaseEvidence.required,
+    readPublishedPatch: async (target: string, tag: string) => {
+      assert.deepEqual([target, tag], [repository, stablePatch]);
+      const response = await fetch(
+        'http://127.0.0.1:' + address.port + '/api/v1/repos/' + target + '/releases/tags/' + tag,
+        {
+          headers: { authorization: 'token ' + token },
+          redirect: 'error',
+        },
+      );
+      if (response.status === 404) return null;
+      assert.equal(response.status, 200);
+      const row = (await response.json()) as NonNullable<typeof releaseRow>;
+      return {
+        repository: target,
+        tag: row.tag_name,
+        draft: row.draft,
+        prerelease: row.prerelease,
+        published: !row.draft,
+        commitSha: remote('rev-parse', 'refs/tags/' + tag + '^{commit}'),
+      };
+    },
+    readChecks: async (target: string, commit: string) => {
+      assert.equal(target, repository);
+      assert.equal(commit, exact.mergeSha);
+      return checkRuns;
+    },
+  };
+  const confirmation = {
+    ...settlement,
+    readOperatorApproval: async (target: string, issue: number, pullNumber: number) => {
+      assert.deepEqual([target, issue, pullNumber], [repository, exact.issue, exact.pullNumber]);
+      return releaseEvidence.approval;
+    },
+  };
+  const settlementUnavailable = { status: 'blocked', reason: 'hotfix_settlement_unavailable' };
+  const settlementDisabled = { status: 'blocked', reason: 'hotfix_settlement_not_enabled' };
+  const ciBlocked = { status: 'blocked', reason: 'hotfix_settlement_ci_not_green' };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), settlementUnavailable);
+  assert.deepEqual(await recordConfirmedHotfixSettlement({ ...confirmation, dryRun: true }), settlementDisabled);
+  assert.deepEqual(await forwardRecordedHotfix({ ...settlement, enabled: false }), settlementDisabled);
+  assert.deepEqual(
+    await recordConfirmedHotfixSettlement({
+      ...confirmation,
+      readOperatorApproval: async () => ({ ...releaseEvidence.approval, confirmedBy: 'not-the-operator' }),
+    }),
+    { status: 'blocked', reason: 'hotfix_settlement_approval_unverified' },
+  );
+  observedPull.merge_commit_sha = exact.releaseBaseSha;
+  assert.deepEqual(await recordConfirmedHotfixSettlement(confirmation), {
+    status: 'blocked',
+    reason: 'hotfix_settlement_merge_unverified',
+  });
+  observedPull.merge_commit_sha = exact.mergeSha;
+  observedPull.base.repo.full_name = 'other/repo';
+  assert.deepEqual(await recordConfirmedHotfixSettlement(confirmation), {
+    status: 'blocked',
+    reason: 'hotfix_settlement_merge_unverified',
+  });
+  observedPull.base.repo.full_name = repository;
+  checkRuns = [...releaseEvidence.checks, ...releaseEvidence.checks];
+  assert.deepEqual(await recordConfirmedHotfixSettlement(confirmation), ciBlocked);
+  assert.deepEqual(readdirSync(settlementsDirectory), []);
+  checkRuns = releaseEvidence.checks;
+  const firstWrites = await Promise.all([
+    recordConfirmedHotfixSettlement(confirmation),
+    recordConfirmedHotfixSettlement(confirmation),
+  ]);
+  assert.deepEqual(firstWrites.map((entry) => entry.status).sort(), ['already_recorded', 'recorded']);
+  const [fileName, extra] = readdirSync(settlementsDirectory);
+  assert.match(fileName, /^[a-f0-9]{64}\.json$/);
+  assert.equal(extra, undefined);
+  const slot = join(settlementsDirectory, fileName);
+  assert.equal(statSync(slot).mode & 0o777, 0o600);
+  chmodSync(slot, 0o644);
+  assert.deepEqual(await forwardRecordedHotfix(settlement), settlementUnavailable);
+  chmodSync(slot, 0o600);
+
+  const publicationBlocked = { status: 'blocked', reason: 'hotfix_settlement_patch_not_published' };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  // A published release object is insufficient if the independently peeled tag resolves to another commit.
+  remote('update-ref', 'refs/tags/' + stablePatch, exact.releaseBaseSha);
+  releaseRow = { tag_name: stablePatch, draft: false, prerelease: false };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  remote('update-ref', '-d', 'refs/tags/' + stablePatch, exact.releaseBaseSha);
+  git('tag', '-a', stablePatch, '-m', 'stable published patch', exact.mergeSha);
+  git('push', '-q', 'origin', 'refs/tags/' + stablePatch);
+  releaseRow = { tag_name: stablePatch, draft: true, prerelease: false };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  releaseRow = { tag_name: stablePatch, draft: false, prerelease: true };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  releaseRow = { tag_name: 'v1.2.5', draft: false, prerelease: false };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  releaseRow = { tag_name: stablePatch, draft: false, prerelease: false };
+
+  const changedPolicy = [{ ...releaseEvidence.required[0], name: 'another CI check' }];
+  checkRuns = [{ ...releaseEvidence.checks[0], conclusion: 'failure' }];
+  assert.deepEqual(await forwardRecordedHotfix(settlement), ciBlocked);
+  assert.deepEqual(await forwardRecordedHotfix({ ...settlement, required: changedPolicy }), settlementUnavailable);
+  checkRuns = [{ ...releaseEvidence.checks[0], name: 'another CI check' }];
+  assert.deepEqual(await recordConfirmedHotfixSettlement({ ...confirmation, required: changedPolicy }), {
+    status: 'blocked',
+    reason: 'hotfix_settlement_conflict',
+  });
+  assert.equal(drafts, 0);
+  assert.equal(remote('for-each-ref', '--format=%(refname)', 'refs/heads/ai/'), '');
+  checkRuns = releaseEvidence.checks;
+  assert.deepEqual(await forwardRecordedHotfix(settlement), { status: 'proposed', pullNumber: 123 });
   const head = remote('rev-parse', branch);
   assert.equal(remote('show', '-s', '--format=%P', head), verifiedMerge.defaultSha);
   assert.equal(remote('rev-parse', head + ':bug.bin'), remote('rev-parse', verifiedMerge.mergedSha + ':bug.bin'));
   assert.equal(remote('show', head + ':main.txt'), 'independent main change');
-  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'already_proposed', pullNumber: 123 });
+  assert.deepEqual(await forwardRecordedHotfix(settlement), { status: 'already_proposed', pullNumber: 123 });
   const stored = pulls[0] as { state: string; draft: boolean; head: { repo: { full_name: string } } };
   stored.state = 'closed';
-  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'already_proposed', pullNumber: 123 });
+  assert.deepEqual(await forwardRecordedHotfix(settlement), { status: 'already_proposed', pullNumber: 123 });
   stored.draft = false;
   assert.equal((await forwardConfirmedHotfix(handoff)).status, 'blocked');
   stored.draft = true;
@@ -292,13 +416,14 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   assert.equal(redirectReads, 0);
   await assert.rejects(forgejo.find('other/repo', plan.branch), /evidence_unavailable/);
   assert.equal(drafts, 1);
-  assert.equal(git('show-ref'), before);
+  assert.equal(git('show-ref', '--heads'), before);
   assert.equal(remote('rev-parse', 'refs/heads/main'), verifiedMerge.defaultSha);
   assert.equal(remote('rev-parse', 'refs/heads/release/1.2'), verifiedMerge.mergedSha);
   assert.deepEqual(remote('for-each-ref', '--format=%(refname)').split('\n'), [
     branch,
     'refs/heads/main',
     'refs/heads/release/1.2',
+    'refs/tags/' + stablePatch,
   ]);
 });
 
