@@ -6,6 +6,182 @@ info:
 servers:
   - url: /
 paths:
+  /api/control:
+    get:
+      operationId: readControl
+      summary: Read control state
+      description: Direct mode only. Returns 404 when `CONTROL_TOKEN` is unset or outside direct mode.
+      security:
+        - controlBearer: []
+      responses:
+        '200':
+          description: Latest control snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              example:
+                scopes:
+                  - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
+        '401':
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: unauthorized }
+        '404': { $ref: '#/components/responses/ControlDisabled' }
+  /api/control/drain:
+    post:
+      operationId: controlDrain
+      summary: Change control state to drain
+      description: Direct mode only. Returns 404 when `CONTROL_TOKEN` is unset or outside direct mode.
+      security:
+        - controlBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ControlRequest' }
+            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+      responses:
+        '200':
+          description: Latest control snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              example:
+                scopes:
+                  - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
+        '401':
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: unauthorized }
+        '404': { $ref: '#/components/responses/ControlDisabled' }
+        '400':
+          description: Invalid content type, body or scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '413':
+          description: Request body too large
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '500':
+          description: Control change could not be saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: control_write_failed }
+  /api/control/pause:
+    post:
+      operationId: controlPause
+      summary: Change control state to pause
+      description: Direct mode only. Returns 404 when `CONTROL_TOKEN` is unset or outside direct mode.
+      security:
+        - controlBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ControlRequest' }
+            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+      responses:
+        '200':
+          description: Latest control snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              example:
+                scopes:
+                  - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
+        '401':
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: unauthorized }
+        '404': { $ref: '#/components/responses/ControlDisabled' }
+        '400':
+          description: Invalid content type, body or scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '413':
+          description: Request body too large
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '500':
+          description: Control change could not be saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: control_write_failed }
+  /api/control/resume:
+    post:
+      operationId: controlResume
+      summary: Change control state to resume
+      description: Direct mode only. Returns 404 when `CONTROL_TOKEN` is unset or outside direct mode.
+      security:
+        - controlBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ControlRequest' }
+            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+      responses:
+        '200':
+          description: Latest control snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              example:
+                scopes:
+                  - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
+        '401':
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: unauthorized }
+        '404': { $ref: '#/components/responses/ControlDisabled' }
+        '400':
+          description: Invalid content type, body or scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '413':
+          description: Request body too large
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: invalid_body }
+        '500':
+          description: Control change could not be saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ControlError' }
+              example: { error: control_write_failed }
   /webhooks/forgejo:
     post:
       operationId: receiveForgejoWebhook
@@ -370,6 +546,10 @@ paths:
                   status: { enum: ["off", dry_run, unsupported, busy] }
 components:
   securitySchemes:
+    controlBearer:
+      type: http
+      scheme: bearer
+      description: Dedicated `CONTROL_TOKEN` only. No status credentials, cookies or URL tokens.
     statusBearer:
       type: http
       scheme: bearer
@@ -432,6 +612,12 @@ components:
         `X-Forwarded-Proto` value is `https`.
       schema: { type: string }
   responses:
+    ControlDisabled:
+      description: Control API is disabled
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ControlError' }
+          example: { error: not_found }
     NotFound:
       description: No matching route or resource is available.
       content:
@@ -454,6 +640,42 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    ControlError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    ControlRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      not: { required: [repository, route] }
+      properties:
+        reason:
+          type: string
+          description: Trimmed to 1–500 characters. No control characters or control bearer. Never include secrets.
+        repository:
+          type: string
+          description: Trimmed, lowercased member of `ALLOWED_REPOS`.
+        route:
+          type: string
+          description: Exact label in `LABEL_ROUTES`. Omit both selectors to target global scope.
+    ControlSnapshot:
+      type: object
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          items:
+            type: object
+            required: [scope, state, active_runs, since, actor, reason]
+            properties:
+              scope: { type: string, examples: [global, 'repository:owner/repo', 'route:ai:ready'] }
+              state: { type: string, enum: [running, paused, draining, drained] }
+              active_runs: { type: integer, minimum: 0 }
+              since: { type: [string, 'null'], format: date-time }
+              actor: { type: [string, 'null'], enum: [CONTROL_TOKEN, null] }
+              reason: { type: [string, 'null'] }
     Error:
       type: object
       required: [error]

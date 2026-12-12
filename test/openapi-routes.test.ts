@@ -79,7 +79,15 @@ test('every documented path in openapi.yaml is served', async () => {
 
 test('documented methods match the served routes', async () => {
   const documented = await documentedPaths();
-  const postOnly = ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab', '/e2e/run'];
+  const postOnly = [
+    '/webhooks/forgejo',
+    '/webhooks/gitea',
+    '/webhooks/gitlab',
+    '/e2e/run',
+    '/api/control/drain',
+    '/api/control/pause',
+    '/api/control/resume',
+  ];
   for (const [path, methods] of Object.entries(documented)) {
     const expected = postOnly.includes(path) ? ['post'] : ['get'];
     assert.deepEqual([...methods].sort(), expected, `unexpected methods for ${path}: ${methods.join(', ')}`);
