@@ -647,6 +647,8 @@ test('tokenUsage ignores nulls, strings, negatives, NaN and Infinity, and is nul
   );
 });
 test('tokenUsage is null for empty entries, empty calls and no observation', () => {
+  const empty = { accumulated_token_usage: {}, token_usages: [] };
+  assert.equal(tokenUsage({ stats: { usage_to_metrics: { a: empty } } }), null);
   assert.equal(
     tokenUsage({
       stats: { usage_to_metrics: { a: {}, b: { token_usages: [{}] }, c: { accumulated_token_usage: {} } } },
