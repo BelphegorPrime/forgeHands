@@ -26,16 +26,70 @@ interface Writer {
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 const objectId = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 
+interface ReviewedHotfixMerge {
+  repository: string;
+  issue: number;
+  pullNumber: number;
+  releaseBranch: string;
+  releaseBaseSha: string;
+  headSha: string;
+  mergeSha: string;
+  merged: boolean;
+}
+
+interface HotfixForwardApproval extends Omit<ReviewedHotfixMerge, 'merged'> {
+  confirmedBy: string;
+  confirmed: boolean;
+}
+
+type ForwardCheck = { source: string; name: string };
+type ForwardCheckObservation = ForwardCheck & { commitSha: string; conclusion: string };
+
 /** Only proposes the return of a verified merge. Never force-pushes, merges or closes tickets. */
 export async function proposeHotfixForwardPort(input: {
   repository: string;
   issue: number;
   verifiedMerge: Parameters<typeof prepareHotfixForwardPort>[0];
   writer: Writer;
+  /** Observations from the trusted merge and release-approval path, never issue or PR text. */
+  evidence: {
+    operator: string;
+    merge: ReviewedHotfixMerge;
+    approval: HotfixForwardApproval;
+    required: readonly ForwardCheck[];
+    checks: readonly ForwardCheckObservation[];
+  };
 }) {
   const { repository, issue, verifiedMerge, writer } = input;
   if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repository) || !Number.isSafeInteger(issue) || issue < 1)
     return blocked('forward_port_invalid_evidence');
+  const { merge, approval, operator, required, checks } = input.evidence;
+  const matchesMerge = (row: Omit<ReviewedHotfixMerge, 'merged'>) =>
+    row.repository === repository &&
+    row.issue === issue &&
+    row.pullNumber === verifiedMerge.pullNumber &&
+    row.releaseBranch === verifiedMerge.releaseBranch &&
+    row.releaseBaseSha === verifiedMerge.releaseBaseSha &&
+    row.headSha === verifiedMerge.approvedHeadSha &&
+    row.mergeSha === verifiedMerge.mergedSha;
+  if (merge.merged !== true || !matchesMerge(merge)) return blocked('forward_port_merge_unverified');
+  if (
+    !/^[a-z0-9_.-]+$/i.test(operator) ||
+    approval.confirmed !== true ||
+    approval.confirmedBy.toLowerCase() !== operator.toLowerCase() ||
+    !matchesMerge(approval)
+  )
+    return blocked('forward_port_not_confirmed');
+  if (!required.length) return blocked('forward_port_ci_not_green');
+  const requiredKeys = new Set<string>();
+  for (const { source, name } of required) {
+    const key = JSON.stringify([source, name]);
+    if (!source || !name || requiredKeys.has(key)) return blocked('forward_port_invalid_ci_policy');
+    requiredKeys.add(key);
+    const matching = checks.filter((check) => check.source === source && check.name === name);
+    if (matching.length !== 1 || matching[0].commitSha !== merge.mergeSha || matching[0].conclusion !== 'success')
+      return blocked('forward_port_ci_not_green');
+  }
   const plan = prepareHotfixForwardPort(verifiedMerge);
   if (plan.status !== 'planned') return plan;
   try {
