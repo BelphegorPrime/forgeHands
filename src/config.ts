@@ -517,6 +517,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  const proposalFrom = env.FORGEJO_RELEASE_PROPOSAL_FROM;
+  const releaseProposalFrom = proposalFrom ? parseCommentTime(proposalFrom) : null;
+  if (proposalFrom && (!releaseCommandRecord || releaseProposalFrom === null || releaseHoldFrom !== null))
+    throw new Error(
+      'FORGEJO_RELEASE_PROPOSAL_FROM needs an RFC3339 timestamp, FORGEJO_RELEASE_COMMAND_RECORD=1, and no held-intent cutoff',
+    );
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -567,6 +573,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
+    releaseProposalFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
