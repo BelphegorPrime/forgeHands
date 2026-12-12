@@ -1,3 +1,4 @@
+import { controlSnapshot } from '../agent/control.ts';
 import { isDry } from '../dry.ts';
 import type { DryLog, DryWrite } from '../dry.ts';
 import type { CloneBreakerState, DirectConfig, IdleCounts, IdleState, Job, TokenTotals } from '../types.ts';
@@ -147,6 +148,7 @@ export interface Status {
   expensive: ExpensiveIssue[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
+  control: { scopes: ReturnType<typeof controlSnapshot> };
   // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
   // issue_url / pr_url: the forge addresses of the ticket and its pull request (null without a forge); reason_links: as state_links.
   waiting_for_human: {
@@ -865,6 +867,7 @@ export function buildStatus(
     issues,
     expensive: expensiveIssues(issues),
     hidden,
+    control: { scopes: controlSnapshot(jobs) },
     waiting_for_human: humanWaitRows(config, jobs, waiting),
     workspace,
     factory: buildFactory(config, jobs, issues, closed, options.preflight ?? null),
@@ -1187,6 +1190,11 @@ export function renderStatus(status: Status): string {
     ' runs active, generated ' +
     escape(status.generated) +
     '. <a href="/status.json">JSON</a></p>' +
+    '<h2>Dispatch control</h2><table><tr><th>Scope</th><th>State</th><th>Active runs</th><th>Since</th><th>Actor</th><th>Reason</th></tr>' +
+    status.control.scopes.map(({ scope, state, active_runs, since, actor, reason }) =>
+      '<tr>' + [scope, state, active_runs, since, actor, reason].map((cell) => '<td>' + escape(cell) + '</td>').join('') + '</tr>'
+    ).join('') +
+    '</table>' +
     renderWorkspace(status) +
     waiting +
     renderE2e(status) +
