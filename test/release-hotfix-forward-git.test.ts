@@ -5,10 +5,13 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { ForgejoForge, forgejoTransport } from '../src/forge/forgejo/index.ts';
 import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-forgejo.ts';
 import { createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
-import { proposeHotfixForwardPort } from '../src/release/hotfix-forward-pr.ts';
+import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts';
+import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 function fixture(t: { after: (callback: () => void) => void }) {
   const directory = mkdtempSync(join(tmpdir(), 'fh-forward-writer-test-'));
@@ -61,7 +64,7 @@ function fixture(t: { after: (callback: () => void) => void }) {
   };
 }
 
-test('the proposal creates one exact-content branch in a disposable remote and proves it on replay', async (t) => {
+test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads before proposing and replaying one draft', async (t) => {
   const { git, remote, repository, verifiedMerge, plan, writer } = fixture(t);
   const exact = {
     repository,
@@ -80,17 +83,34 @@ test('the proposal creates one exact-content branch in a disposable remote and p
   let redirectReads = 0;
   let inventoryMode = 'normal';
   const token = 'loopback-test-only';
+  let reads = 0;
+  let observedDefault = 'main';
+  let observedReleaseTip = verifiedMerge.mergedSha;
+  const observedPull = {
+    number: exact.pullNumber,
+    state: 'closed',
+    merged: true,
+    merge_commit_sha: exact.mergeSha,
+    head: { ref: 'ai/issue-' + exact.issue, sha: exact.headSha, repo: { full_name: repository } },
+    // The Forgejo base now points at the merge; the original checkout base is only in the stored binding.
+    base: { ref: exact.releaseBranch, sha: exact.mergeSha },
+    body: 'Untrusted PR text: Use the normal merge path.',
+  };
   const server = createServer(async (req, res) => {
     try {
-      const prefix = '/api/v1/repos/owner/repo/';
+      const prefix = '/api/v1/repos/owner/repo';
       assert.equal(req.headers.authorization, 'token ' + token);
-      assert.ok(req.url?.startsWith(prefix));
-      const [path, query] = req.url!.slice(prefix.length).split('?');
+      assert.ok(req.url === prefix || req.url?.startsWith(prefix + '/'));
+      if (req.method === 'GET') reads++;
+      const [path, query] = req.url!.slice(prefix.length + 1).split('?');
       res.setHeader('content-type', 'application/json');
+      if (req.method === 'GET' && path === '') return res.end(JSON.stringify({ default_branch: observedDefault }));
+      if (req.method === 'GET' && path === 'pulls/' + exact.pullNumber) return res.end(JSON.stringify(observedPull));
       if (req.method === 'GET' && path.startsWith('branches/')) {
         const name = decodeURIComponent(path.slice('branches/'.length));
-        assert.ok(name === 'main' || name === plan.branch);
-        return res.end(JSON.stringify({ name, commit: { id: remote('rev-parse', 'refs/heads/' + name) } }));
+        assert.ok(name === 'main' || name === plan.branch || name === exact.releaseBranch);
+        const id = name === exact.releaseBranch ? observedReleaseTip : remote('rev-parse', 'refs/heads/' + name);
+        return res.end(JSON.stringify({ name, commit: { id } }));
       }
       if (path === 'redirect-target') {
         redirectReads++;
@@ -149,37 +169,125 @@ test('the proposal creates one exact-content branch in a disposable remote and p
     token,
     git: writer,
   });
-  const proposal = {
+  const file = join(verifiedMerge.directory, 'jobs.json');
+  const ledger = new JobStore(file);
+  const binding = {
     repository,
     issue: exact.issue,
-    verifiedMerge,
-    evidence: {
-      operator: 'marcel',
-      merge: { ...exact, merged: true },
-      approval: { ...exact, confirmed: true, confirmedBy: 'marcel' },
-      required,
-      checks: required.map((check) => ({ ...check, commitSha: exact.mergeSha, conclusion: 'success' })),
+    commentId: 31,
+    authorizedBy: 'marcel',
+    branch: exact.releaseBranch,
+    baseSha: exact.releaseBaseSha,
+    baseTag: 'v1.2.3',
+    nextVersion: '1.2.4',
+  };
+  const job = ledger.add({
+    key: repository + '#' + exact.issue + ':ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: Date.now(),
+    hotfixWorker: binding,
+    event: {
+      type: hotfixWorkerEvent,
+      source: 'forgejo',
+      repository: { full_name: repository, default_branch: 'main', html_url: null, clone_url: null },
+      sender: { login: 'marcel' },
+      issue: { number: exact.issue, title: 'Hotfix', body: 'not evidence', html_url: null, labels: [], comments: 0 },
     },
+  });
+  await ledger.persist();
+  const restartedLedger = new JobStore(file);
+  await restartedLedger.load();
+  const releaseEvidence = {
+    operator: 'marcel',
+    approval: { ...exact, confirmed: true, confirmedBy: 'marcel' },
+    required,
+    checks: required.map((check) => ({ ...check, commitSha: exact.mergeSha, conclusion: 'success' })),
+  };
+  const handoff = {
+    repository,
+    issue: exact.issue,
+    pullNumber: exact.pullNumber,
+    directory: verifiedMerge.directory,
+    enabled: true,
+    dryRun: false,
+    ledger: restartedLedger,
+    releaseEvidence,
+    forge: new ForgejoForge(
+      forgejoTransport(
+        {
+          forgejo: { url: 'http://127.0.0.1:' + address.port, token },
+          timeoutMs: 3000,
+          dryRun: false,
+          dryRunRepos: new Set(),
+        },
+        fetch,
+      ),
+    ),
     writer: forgejo,
   };
-  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'proposed', pullNumber: 123 });
+
+  const disabled = { status: 'blocked', reason: 'forward_port_not_enabled' };
+  assert.deepEqual(await forwardConfirmedHotfix({ ...handoff, enabled: false }), disabled);
+  assert.deepEqual(await forwardConfirmedHotfix({ ...handoff, dryRun: true }), disabled);
+  const unverified = { status: 'blocked', reason: 'forward_port_worker_unverified' };
+  assert.deepEqual(await forwardConfirmedHotfix({ ...handoff, ledger: { list: () => [] } }), unverified);
+  assert.deepEqual(await forwardConfirmedHotfix({ ...handoff, ledger: { list: () => [job, job] } }), unverified);
+  assert.deepEqual(
+    await forwardConfirmedHotfix({
+      ...handoff,
+      releaseEvidence: { ...releaseEvidence, approval: { ...releaseEvidence.approval, pullNumber: 99 } },
+    }),
+    { status: 'blocked', reason: 'forward_port_not_confirmed' },
+  );
+  assert.equal(reads, 0);
+
+  const unverifiableMerge = { status: 'blocked', reason: 'forward_port_merge_unverified' };
+  observedPull.head.repo.full_name = 'other/repo';
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), unverifiableMerge);
+  observedPull.head.repo.full_name = repository;
+  observedPull.base.ref = 'main';
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), unverifiableMerge);
+  observedPull.base.ref = exact.releaseBranch;
+  observedDefault = exact.releaseBranch;
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), {
+    status: 'blocked',
+    reason: 'forward_port_refs_unverified',
+  });
+  observedDefault = 'main';
+  observedReleaseTip = exact.releaseBaseSha;
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'blocked', reason: 'forward_port_refs_changed' });
+  observedReleaseTip = exact.mergeSha;
+  assert.deepEqual(
+    await forwardConfirmedHotfix({
+      ...handoff,
+      releaseEvidence: {
+        ...releaseEvidence,
+        checks: [{ ...releaseEvidence.checks[0], commitSha: exact.releaseBaseSha }],
+      },
+    }),
+    { status: 'blocked', reason: 'forward_port_ci_not_green' },
+  );
+  assert.equal(drafts, 0);
+  assert.equal(remote('for-each-ref', '--format=%(refname)', 'refs/heads/ai/'), '');
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'proposed', pullNumber: 123 });
   const head = remote('rev-parse', branch);
   assert.equal(remote('show', '-s', '--format=%P', head), verifiedMerge.defaultSha);
   assert.equal(remote('rev-parse', head + ':bug.bin'), remote('rev-parse', verifiedMerge.mergedSha + ':bug.bin'));
   assert.equal(remote('show', head + ':main.txt'), 'independent main change');
-  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'already_proposed', pullNumber: 123 });
   const stored = pulls[0] as { state: string; draft: boolean; head: { repo: { full_name: string } } };
   stored.state = 'closed';
-  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
+  assert.deepEqual(await forwardConfirmedHotfix(handoff), { status: 'already_proposed', pullNumber: 123 });
   stored.draft = false;
-  assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked');
+  assert.equal((await forwardConfirmedHotfix(handoff)).status, 'blocked');
   stored.draft = true;
   stored.head.repo.full_name = 'other/repo';
-  assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked');
+  assert.equal((await forwardConfirmedHotfix(handoff)).status, 'blocked');
   stored.head.repo.full_name = repository;
   for (const mode of ['missing-count', 'truncated', 'oversized', 'redirect']) {
     inventoryMode = mode;
-    assert.equal((await proposeHotfixForwardPort(proposal)).status, 'blocked', mode);
+    assert.equal((await forwardConfirmedHotfix(handoff)).status, 'blocked', mode);
   }
   assert.equal(redirectReads, 0);
   await assert.rejects(forgejo.find('other/repo', plan.branch), /evidence_unavailable/);
