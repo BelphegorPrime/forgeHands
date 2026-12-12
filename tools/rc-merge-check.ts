@@ -219,6 +219,7 @@ async function check([prText, approvedSha, extra]: string[]) {
         receipt.body.split('\n').includes('Verified image: ' + image.image + '@' + image.digest),
       'verified_rc_receipt_required',
     );
+    // Published image evidence is not a trusted observation of E2E on the deployed RC.
     rcProof = {
       repository,
       tag: previousTag,
