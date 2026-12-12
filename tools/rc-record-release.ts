@@ -56,7 +56,7 @@ export async function recordVerifiedPrerelease(
     return row.id;
   };
   const existing = await read();
-  if (existing !== null) return { status: 'already_recorded', release: existing, tag, commitSha, digest } as const;
+  if (existing !== null) return { status: 'already_recorded', release: existing, tag, commitSha, image, digest } as const;
 
   // A lost response is ambiguous. Look only, never issue a second create in the same attempt.
   let acknowledged = false;
@@ -76,7 +76,7 @@ export async function recordVerifiedPrerelease(
   }
   const created = await read();
   must(created !== null, 'release_record_unconfirmed');
-  return { status: acknowledged ? 'recorded' : 'already_recorded', release: created, tag, commitSha, digest } as const;
+  return { status: acknowledged ? 'recorded' : 'already_recorded', release: created, tag, commitSha, image, digest } as const;
 }
 
 if (import.meta.main) {
