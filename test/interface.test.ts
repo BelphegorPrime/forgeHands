@@ -48,6 +48,7 @@ const METRICS = [
   'forgehands_clone_breaker_transitions_total',
   'forgehands_comment_ignored_total',
   'forgehands_comment_restarts_total',
+  'forgehands_control_state',
   'forgehands_conversations_deleted_total',
   'forgehands_deleted_tickets_total',
   'forgehands_dry_run_writes_total',
