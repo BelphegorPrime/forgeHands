@@ -7,7 +7,13 @@ import { buildPrompt, type LaterReviewContext } from './prompt.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
-import { hotfixWorkerEvent, hotfixWorkerRule, readHotfixWorker } from '../release/hotfix-worker.ts';
+import {
+  hotfixPullMatches,
+  hotfixWorkerEvent,
+  hotfixWorkerRule,
+  readHotfixWorker,
+  storedHotfixForPull,
+} from '../release/hotfix-worker.ts';
 import { stallLine } from './review-sweep.ts';
 import { handbackLine } from './handback.ts';
 import { metrics } from '../metrics.ts';
@@ -418,6 +424,30 @@ export class Scheduler {
         return true;
       }
     }
+    const hotfixPull = job.event.pull_request;
+    const reviewBinding = hotfixPull
+      ? storedHotfixForPull(this.host.jobs.list(), job.event.repository.full_name, hotfixPull.head_ref)
+      : undefined;
+    if (reviewBinding !== undefined && hotfixPull) {
+      let valid = false;
+      const sha = job.event.ci?.commit_sha;
+      if (reviewBinding && sha && job.event.source === 'forgejo' && job.event.type === 'ci.success') {
+        try {
+          const pull = await this.host.forge.getPull(reviewBinding.repository, hotfixPull.number);
+          valid =
+            hotfixPullMatches(reviewBinding, pull, hotfixPull.number, sha) &&
+            (await this.host.forge.branchTip(reviewBinding.repository, reviewBinding.branch)) ===
+              reviewBinding.baseSha &&
+            (await this.host.merger.ciGreen(reviewBinding.repository, sha)) === 'green';
+        } catch {
+          // A missing observation cannot authorize a hotfix review.
+        }
+      }
+      if (!valid) {
+        Object.assign(job, { status: 'done', finished: now, result: 'hotfix_review_unverified' });
+        return true;
+      }
+    }
     if (
       job.event.same_head_review &&
       (!(await this.host.commitGreen(job.event)) || !(await this.host.sameHeadReviewEligible(job.event)))
@@ -589,6 +619,13 @@ export class Scheduler {
             type: 'text',
             text:
               (hotfix ? hotfixWorkerRule(hotfix) + '\n' : '') +
+              (reviewBinding
+                ? 'Hotfix review (trusted rule): review only the bug fix and its regression test against release branch ' +
+                  reviewBinding.branch +
+                  ' at ' +
+                  reviewBinding.baseSha +
+                  '. Do not merge or publish.\n'
+                : '') +
               buildPrompt(
                 job.event,
                 this.host.config,
