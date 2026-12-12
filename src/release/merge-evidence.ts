@@ -68,6 +68,16 @@ export function assessReleaseMerge(
       evidence.sameBaseTree !== true
     )
       return blocked('invalid_release_candidate');
+    const rollout = record(evidence.postRolloutE2e);
+    if (
+      rollout?.tag !== evidence.tag ||
+      rollout?.commitSha !== evidence.commitSha ||
+      rollout?.digest !== evidence.digest ||
+      rollout?.result !== 'success' ||
+      typeof rollout?.runId !== 'string' ||
+      !/^[0-9A-Za-z_-]{1,128}$/.test(rollout.runId)
+    )
+      return blocked('stable_post_rollout_e2e_missing');
   } else if (
     version.prerelease.length !== 2 ||
     version.prerelease[0] !== policy.prerelease ||
