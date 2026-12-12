@@ -11,7 +11,7 @@ const manifestTypes = [
   'application/vnd.oci.image.manifest.v1+json',
   'application/vnd.docker.distribution.manifest.v2+json',
 ];
-const targetArchitectures = ['amd64', 'arm64'];
+const targetArchitectures = ['amd64', 'arm64'] as const;
 const isDigest = (value: unknown): value is string => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 const record = (value: unknown) => {
   const decoded = decodeRecord(value);
@@ -21,7 +21,7 @@ function need(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }
 
-export async function verifyPublishedRcImage(tag: string, commitSha: string, send: typeof fetch = fetch) {
+export async function verifyPublishedRcPlatforms(tag: string, commitSha: string, send: typeof fetch = fetch) {
   const parsed = matchTag(tag, 'v{version}');
   need(
     parsed &&
@@ -72,6 +72,7 @@ export async function verifyPublishedRcImage(tag: string, commitSha: string, sen
 
   const index = await getManifest(parsed.prerelease.length ? version : tag);
   need(Array.isArray(index.decoded.manifests), 'image_is_not_multi_architecture');
+  const platforms: { architecture: (typeof targetArchitectures)[number]; configDigest: string }[] = [];
   for (const architecture of targetArchitectures) {
     const matches = index.decoded.manifests.map(record).filter((entry) => {
       const platform = record(entry?.platform);
@@ -91,8 +92,14 @@ export async function verifyPublishedRcImage(tag: string, commitSha: string, sen
         (labels['org.opencontainers.image.version'] === version || labels['org.opencontainers.image.version'] === tag),
       'image_revision_or_version_mismatch',
     );
+    platforms.push({ architecture, configDigest });
   }
-  return { status: 'verified', image: 'ghcr.io/' + image, version, commitSha, digest: index.hash } as const;
+  return { status: 'verified', image: 'ghcr.io/' + image, version, commitSha, digest: index.hash, platforms } as const;
+}
+
+export async function verifyPublishedRcImage(tag: string, commitSha: string, send: typeof fetch = fetch) {
+  const { platforms: _, ...image } = await verifyPublishedRcPlatforms(tag, commitSha, send);
+  return image;
 }
 
 if (import.meta.main) {
