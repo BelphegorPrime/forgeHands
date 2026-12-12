@@ -19,12 +19,12 @@ const options = {
   COMMENT_RESTARTS: '1',
 };
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, transport = async () => assert.fail('unexpected forge transport')) {
   const { config, dispatcher, jobs } = await build({ ...options, ...overrides });
   const start = async () => {
     const store = new DeliveryStore(config.dataFile);
     await store.load();
-    const server = createApp(config, store, async () => assert.fail('unexpected forge transport'), quiet, dispatcher);
+    const server = createApp(config, store, transport, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
     const post = async ({
@@ -334,4 +334,59 @@ test('freshness is independent of the cutoff and simultaneous comments compete f
   assert.equal((await readdir(directory)).length, 1);
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
+});
+
+test('a fresh signed release comment dispatches the proposal workflow once across restart without queuing an agent', async (t) => {
+  const calls = [];
+  const { start, jobs } = await fixture(
+    t,
+    { ...observation, FORGEJO_RELEASE_PROPOSAL_FROM: new Date(Date.now() - 60_000).toISOString() },
+    async (url, init) => {
+      const { pathname } = new URL(url);
+      calls.push({ pathname, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+      if (init.method === 'GET') return Response.json({ default_branch: 'master' });
+      return new Response(null, { status: 204 });
+    },
+  );
+  const first = await start();
+  const createdAt = new Date(Date.now() - 2_000).toISOString();
+  assert.equal((await first.post({ createdAt, signed: false })).code, 401);
+  assert.equal((await first.post({ createdAt: new Date(Date.now() - 70_000).toISOString() })).status, 'ignored');
+  assert.equal((await first.post({ createdAt, author: 'member', sender: 'member' })).status, 'ignored');
+  assert.deepEqual(calls, []);
+  assert.equal((await first.post({ createdAt })).status, 'proposal_dispatched');
+  const restarted = await start();
+  assert.equal((await restarted.post({ createdAt, delivery: 'new-envelope' })).status, 'duplicate');
+  assert.deepEqual(calls, [
+    { pathname: '/api/v1/repos/' + repo, method: 'GET', body: undefined },
+    {
+      pathname: '/api/v1/repos/' + repo + '/actions/workflows/rc-proposal.yaml/dispatches',
+      method: 'POST',
+      body: {
+        ref: 'master',
+        inputs: { issue: '12', comment_id: '51', requested_by: 'release-operator', requested_at: createdAt },
+      },
+    },
+  ]);
+  assert.deepEqual(jobs.list(), []);
+});
+
+test('an uncertain proposal dispatch requires operator reconciliation instead of silent replay', async (t) => {
+  let writes = 0;
+  const { start } = await fixture(
+    t,
+    { ...observation, FORGEJO_RELEASE_PROPOSAL_FROM: new Date(Date.now() - 60_000).toISOString() },
+    async (_url, init) => {
+      if (init.method === 'GET') return Response.json({ default_branch: 'master' });
+      writes++;
+      throw new Error('test connection lost');
+    },
+  );
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  assert.deepEqual(await (await start()).post({ createdAt }), {
+    code: 503,
+    error: 'release_proposal_dispatch_unconfirmed',
+  });
+  assert.equal((await (await start()).post({ createdAt, delivery: 'new-envelope' })).status, 'duplicate');
+  assert.equal(writes, 1);
 });
