@@ -89,7 +89,35 @@ test('stable promotion still requires exact merge CI and a verified RC from the 
     digest: 'sha256:' + 'd'.repeat(64),
     sameBaseTree: true,
     verified: true,
+    postRolloutE2e: {
+      tag: 'v1.0.0-rc.9',
+      commitSha: 'c'.repeat(40),
+      digest: 'sha256:' + 'd'.repeat(64),
+      result: 'success',
+      runId: 'live-e2e-fixture-1',
+    },
   };
+  assert.deepEqual(
+    assessReleaseMerge(policy, stable, merge, checks, confirmation, { ...rc, postRolloutE2e: undefined }),
+    {
+      status: 'blocked',
+      reason: 'stable_post_rollout_e2e_missing',
+    },
+  );
+  assert.equal(
+    assessReleaseMerge(policy, stable, merge, checks, confirmation, {
+      ...rc,
+      postRolloutE2e: { ...rc.postRolloutE2e, result: 'failed' },
+    }).status,
+    'blocked',
+  );
+  assert.equal(
+    assessReleaseMerge(policy, stable, merge, checks, confirmation, {
+      ...rc,
+      postRolloutE2e: { ...rc.postRolloutE2e, digest: 'sha256:' + 'e'.repeat(64) },
+    }).status,
+    'blocked',
+  );
   assert.deepEqual(assessReleaseMerge(policy, stable, merge, checks, confirmation, rc), {
     status: 'verified',
     repository,
