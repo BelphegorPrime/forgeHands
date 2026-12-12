@@ -362,15 +362,18 @@ test('a risk snapshot survives a real-ledger round trip with only sanitized fiel
   const writer = new JobStore(file);
   const input = {
     ...valid,
+    body: 'private pull request body',
+    token: 'private credential',
     privateValue: 'unexpected provider data',
     gates: { ...valid.gates, privateValue: 'unexpected nested data' },
   };
-  // Exercise the file boundary too, not only the in-memory setter.
-  writer.riskRecords.set(riskKey(valid), input);
+  writer.setRiskRecord(input);
   await writer.persist(valid.assessedAt);
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(saved.version, LEDGER_VERSION);
   assert.deepEqual(saved.risk_records, { [riskKey(valid)]: valid });
+  assert.equal(JSON.stringify(saved.risk_records).includes('body'), false);
+  assert.equal(JSON.stringify(saved.risk_records).includes('token'), false);
   const reader = new JobStore(file);
   await reader.load();
   assert.deepEqual(reader.riskRecords, new Map([[riskKey(valid), valid]]));
@@ -389,14 +392,15 @@ test('load discards mismatched keys and malformed rows without exposing ledger c
         'marcel/forgehands#pr07': valid,
         'Marcel/ForgeHands#pr7': valid,
         'private-source#pr7': valid,
-        'marcel/forgehands#pr8': { ...valid, pullRequest: 8, head: 'not an object id' },
+        'marcel/forgehands#pr8': { ...valid, pullRequest: 8, severity: 'critical' },
+        'marcel/forgehands#pr9': { ...valid, pullRequest: 9, head: 'not an object id' },
       },
     }),
   );
   const store = new JobStore(file, { error: (message) => errors.push(message) });
   await store.load();
   assert.deepEqual(store.riskRecords, new Map([[riskKey(valid), valid]]));
-  assert.deepEqual(errors, Array(4).fill('ledger: dropped an invalid entry of risk_records (invalid record)'));
+  assert.deepEqual(errors, Array(5).fill('ledger: dropped an invalid entry of risk_records (invalid record)'));
 });
 
 test('persist prunes records strictly older than seven days and omits the collection once empty', async (t) => {
