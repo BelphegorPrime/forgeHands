@@ -61,6 +61,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
           node tools/rc-merge-check.ts --publish-tag "$TAG" "$PR" "$MERGE"
       - name: Verify the exact image and record the confirmed release
+        id: record
         env:
           TAG: ${{ inputs.confirm_tag }}
           MERGE: ${{ inputs.merge_sha }}
@@ -77,6 +78,7 @@ jobs:
           for _ in {1..20}; do
             if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
               printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              printf 'receipt=%s\n' "$result" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             case "$result" in
@@ -86,3 +88,24 @@ jobs:
           done
           printf '%s\n' "$result"
           exit 1
+
+      - name: Propose one separately configured deployment draft
+        if: vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT == '1'
+        env:
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_CONFIRMED_TAG: ${{ inputs.confirm_tag }}
+          RC_CONFIRMED_MERGE: ${{ inputs.merge_sha }}
+          RC_VERIFIED_RELEASE_RECEIPT: ${{ steps.record.outputs.receipt }}
+          RC_DEPLOYMENT_DRAFT: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT }}
+          RC_DEPLOYMENT_REPOSITORY: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_REPOSITORY }}
+          RC_DEPLOYMENT_BASE: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_BASE }}
+          RC_DEPLOYMENT_FILE: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_FILE }}
+          RC_DEPLOYMENT_PREVIOUS_PIN: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_PREVIOUS_PIN }}
+          RC_DEPLOYMENT_TOKEN: ${{ secrets.FORGEHANDS_RC_DEPLOYMENT_TOKEN }}
+        run: |
+          set -euo pipefail
+          node tools/rc-propose-deployment.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
