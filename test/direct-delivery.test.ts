@@ -31,12 +31,33 @@ import {
 
 test('a worker run that finishes without a pull request or a comment is run once more, then a human is called', async () => {
   const t = await buildDelivery();
+  const firstId = t.job.conversation_id;
+  ctx.costs[firstId] = 0.25;
   await t.end();
   assert.equal(t.job.delivery_retry, 1);
   assert.equal(t.job.status, 'running', 'queued again and started in the same pass');
+  assert.equal(t.jobs.attempts.length, 2);
+  const [first, second] = t.jobs.attempts;
+  assert.equal(first.conversationId, firstId);
+  assert.equal(first.terminalReason, 'no_delivery');
+  assert.equal(first.finishedAt, ctx.clock);
+  assert.equal(first.costAmount, 0.25);
+  assert.notEqual(second.conversationId, firstId);
+  assert.equal(second.conversationId, t.job.conversation_id);
+  assert.equal(second.finishedAt, null);
+  assert.equal(second.terminalReason, null);
+
+  ctx.costs[second.conversationId] = 0.75;
   await t.end();
   assert.equal(t.job.status, 'failed');
   assert.equal(t.job.result, 'no_delivery');
+  assert.equal(t.jobs.attempts.length, 2);
+  assert.deepEqual(t.jobs.attempts[0], first);
+  const final = t.jobs.attempts[1];
+  assert.equal(final.conversationId, second.conversationId);
+  assert.equal(final.terminalReason, 'no_delivery');
+  assert.equal(final.finishedAt, ctx.clock);
+  assert.equal(final.costAmount, 0.75);
   assert.match(
     t.comments()[0],
     /^@marcel ForgeHands: the run for ai:ready finished twice without a pull request and without a comment, so nothing was delivered\./,
