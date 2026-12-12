@@ -1,5 +1,11 @@
-import type { DeploymentDraftForge } from '../src/release/deployment-draft.ts';
+import {
+  type DeploymentDraftForge,
+  type DeploymentDraftPolicy,
+  proposeDeploymentDraft,
+  type VerifiedReleaseReceipt,
+} from '../src/release/deployment-draft.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
+import { gitDeploymentDraft } from './rc-deployment-git.ts';
 
 type GitEvidence = Pick<DeploymentDraftForge, 'readFile' | 'inspectBranch' | 'createBranch'>;
 const primary = 'https://git.szb.marcel.codes';
@@ -133,4 +139,20 @@ export function forgejoDeploymentDraft(
       need(response.status === 201);
     },
   };
+}
+
+/** Explicit publishing-step seam; this is not invoked automatically by a release record or workflow. */
+export async function proposeForgejoDeployment(
+  receipt: VerifiedReleaseReceipt,
+  policy: DeploymentDraftPolicy,
+  token: string,
+) {
+  if (!policy.enabled) return { status: 'disabled' } as const;
+  const { repository, base } = policy;
+  const git = gitDeploymentDraft({ repository, base, token });
+  try {
+    return await proposeDeploymentDraft(receipt, policy, forgejoDeploymentDraft({ repository, token, git }));
+  } finally {
+    git.close();
+  }
 }
