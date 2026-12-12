@@ -335,3 +335,54 @@ test('freshness is independent of the cutoff and simultaneous comments compete f
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
 });
+
+test('only a new signed human hotfix comment can hold the exact requested base across restart', async (t) => {
+  const cutoff = new Date(Date.now() - 20_000).toISOString();
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  const { start, jobs, directory } = await fixture(t, { FORGEJO_HOTFIX_HOLD_FROM: cutoff });
+  const hotfixDirectory = directory.replace(/\.release-holds$/, '.hotfix-holds');
+  await mkdir(hotfixDirectory, { mode: 0o700 });
+  const { post } = await start();
+  const text = '/forgehands hotfix release/1.2';
+  const base = { author: 'marcel', sender: 'marcel', createdAt, text, marker: { body: 'Base: master' } };
+  for (const change of [
+    { author: 'release-operator', sender: 'release-operator' },
+    { sender: 'member' },
+    { createdAt: cutoff },
+    { action: 'edited' },
+    { repository: 'owner/unconfigured' },
+    { text: '/forgehands hotfix master' },
+    { text: '/forgehands hotfix v1.2.3-rc.1' },
+    { marker: { pull_request: {} } },
+  ])
+    assert.equal((await post({ ...base, ...change })).status, 'ignored');
+  assert.equal((await post({ ...base, signed: false })).code, 401);
+  assert.deepEqual(await readdir(hotfixDirectory), []);
+  assert.equal((await post(base)).status, 'held');
+  const restarted = await start();
+  assert.equal((await restarted.post({ ...base, delivery: 'new-delivery' })).status, 'already_held');
+  assert.equal((await restarted.post({ ...base, text: '/forgehands hotfix release/2.0' })).code, 409);
+  const [file] = await readdir(hotfixDirectory);
+  const saved = JSON.parse(await readFile(join(hotfixDirectory, file), 'utf8'));
+  assert.equal(saved.base, 'release/1.2');
+  assert.equal(saved.kind, 'forgejo-comment-hotfix-hold');
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('the hotfix command is disabled by default and dry-run never stores a hotfix intent', async (t) => {
+  const cutoff = new Date(Date.now() - 20_000).toISOString();
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  const input = {
+    createdAt,
+    author: 'marcel',
+    sender: 'marcel',
+    text: '/forgehands hotfix v1.2.3',
+  };
+  const disabled = await fixture(t);
+  const dry = await fixture(t, { FORGEJO_HOTFIX_HOLD_FROM: cutoff, DRY_RUN: '1' });
+  assert.equal((await (await disabled.start()).post(input)).status, 'ignored');
+  assert.equal((await (await dry.start()).post(input)).status, 'dry_run');
+  assert.deepEqual(disabled.jobs.list(), []);
+  assert.deepEqual(dry.jobs.list(), []);
+});
