@@ -339,6 +339,71 @@ test('resuming a stuck conversation leaves its one attempt open until it finishe
   assert.equal(jobs.attempts[0].costAmount, 0.5);
 });
 
+for (const [state, reason] of [
+  ['paused', 'paused'],
+  ['error', 'max_iterations'],
+  ['error', 'error'],
+] as const) {
+  test(`a run with no continuation closes its attempt as ${reason}`, async () => {
+    const { dispatcher, jobs } = await build({ PAUSE_RESUMES: '0', RESUME_ATTEMPTS: '0', ERROR_RETRIES: '0' });
+    await dispatcher.enqueue(event('ai:ready'));
+    await dispatcher.tick();
+    const id = jobs.list()[0].conversation_id;
+    if (reason === 'max_iterations') {
+      const api = dispatcher.api.bind(dispatcher);
+      dispatcher.api = (method, path, ...args) =>
+        method === 'GET' && path.startsWith(`/api/conversations/${id}/events/search?`)
+          ? Promise.resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ items: [{ kind: 'ConversationErrorEvent', code: 'MaxIterationsReached' }] }),
+            })
+          : api(method, path, ...args);
+    }
+    ctx.clock += 1000;
+    ctx.states[id] = state;
+    ctx.costs[id] = 0.75;
+    await dispatcher.tick();
+    assert.equal(jobs.list()[0].status, 'failed');
+    assert.equal(jobs.attempts.length, 1);
+    const [attempt] = jobs.attempts;
+    assert.equal(attempt.conversationId, id);
+    assert.equal(attempt.finishedAt, ctx.clock);
+    assert.equal(attempt.terminalReason, reason);
+    assert.equal(attempt.costAmount, 0.75);
+  });
+}
+
+test('a timeout continuation keeps one attempt open until the timeout budget is exhausted', async () => {
+  const { config, dispatcher, jobs } = await build({ MAX_RUN_MINUTES: '1', RESUME_ATTEMPTS: '1' });
+  await dispatcher.enqueue(event('ai:ready'));
+  await dispatcher.tick();
+  const job = jobs.list()[0];
+  const id = job.conversation_id;
+  dispatcher.forge.getIssue = async () => issue(1, 'open', { labels: [{ name: 'ai:ready' }] });
+
+  ctx.clock += config.maxRunMs + 1;
+  ctx.costs[id] = 0.25;
+  await dispatcher.tick();
+  assert.equal(job.resumes, 1);
+  assert.equal(job.conversation_id, id);
+  assert.equal(jobs.attempts.length, 1);
+  assert.equal(jobs.attempts[0].conversationId, id);
+  assert.equal(jobs.attempts[0].finishedAt, null);
+  assert.equal(jobs.attempts[0].terminalReason, null);
+
+  ctx.clock += config.maxRunMs + 1;
+  ctx.costs[id] = 0.75;
+  await dispatcher.tick();
+  assert.equal(job.status, 'failed');
+  assert.equal(jobs.attempts.length, 1);
+  const [attempt] = jobs.attempts;
+  assert.equal(attempt.conversationId, id);
+  assert.equal(attempt.finishedAt, ctx.clock);
+  assert.equal(attempt.terminalReason, 'timeout');
+  assert.equal(attempt.costAmount, 0.75);
+});
+
 test('a failed round closes its own attempt before the escalation opens another', async () => {
   const { jobs, dispatcher } = await build(escalating({ RESUME_ATTEMPTS: '0' }));
   const pr = prEvent();
