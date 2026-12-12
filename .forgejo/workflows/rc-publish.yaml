@@ -12,6 +12,10 @@ on:
       confirm_tag:
         description: "Exact release tag to create"
         required: true
+      rollout_run_id:
+        description: "Required for Stable: run ID from the successful RC rollout confirmation on this master commit"
+        required: false
+        type: string
 
 concurrency:
   group: forgehands-rc-tag
@@ -51,6 +55,8 @@ jobs:
           RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
           RC_WORKFLOW_ACTOR: ${{ github.actor }}
           RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_ROLLOUT_RUN_ID: ${{ inputs.rollout_run_id }}
           PR: ${{ inputs.pull_request }}
           MERGE: ${{ inputs.merge_sha }}
           TAG: ${{ inputs.confirm_tag }}
