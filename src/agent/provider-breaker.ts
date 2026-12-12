@@ -74,10 +74,10 @@ export class ProviderBreaker {
       const record = backup ? structuredClone(backup) : emptyRecord();
       const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
       const from = record.state;
-      this.normalize(record, now);
+      const changed = this.normalize(record, now);
       if (from !== record.state) transitions.push([tier, from, record.state]);
       if (record.state === 'open' || record.state === 'half_open') {
-        return from === record.state || this.commit(tier, record, backup, now, transitions);
+        return !changed || this.commit(tier, record, backup, now, transitions);
       }
       if (record.failures.some((entry) => entry.conversation === conversation)) {
         if (from !== record.state) await this.commit(tier, record, backup, now, transitions);
