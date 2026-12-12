@@ -78,3 +78,40 @@ test('rejects missing, stale, skipped, duplicate or wrong-source required CI evi
     });
   }
 });
+
+test('stable promotion still requires exact merge CI and a verified RC from the same series and base tree', () => {
+  const stable = { ...proposal, tag: 'v1.0.0' };
+  const confirmation = { ...approval, tag: stable.tag };
+  const rc = {
+    repository,
+    tag: 'v1.0.0-rc.9',
+    commitSha: 'c'.repeat(40),
+    digest: 'sha256:' + 'd'.repeat(64),
+    sameBaseTree: true,
+    verified: true,
+  };
+  assert.deepEqual(assessReleaseMerge(policy, stable, merge, checks, confirmation, rc), {
+    status: 'verified',
+    repository,
+    pullRequest,
+    tag: stable.tag,
+    commitSha: mergeSha,
+  });
+  for (const change of [
+    { verified: false },
+    { sameBaseTree: false },
+    { tag: 'v1.0.1-rc.9' },
+    { repository: 'other/repo' },
+    { digest: 'sha256:invalid' },
+  ]) {
+    assert.equal(
+      assessReleaseMerge(policy, stable, merge, checks, confirmation, { ...rc, ...change }).status,
+      'blocked',
+    );
+  }
+  assert.equal(assessReleaseMerge(policy, stable, merge, [], confirmation, rc).status, 'blocked');
+  assert.equal(
+    assessReleaseMerge(policy, stable, merge, checks, { ...confirmation, confirmed: false }, rc).status,
+    'blocked',
+  );
+});
