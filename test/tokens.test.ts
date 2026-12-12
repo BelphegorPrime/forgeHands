@@ -2,7 +2,7 @@
 // Token metrics: the tokens of a run's conversations (OpenHands' stats, every LLM call of every usage id) are counted when the run ends, per
 // repository, the tier it really ran on, the route kind and the type; the ledger keeps the totals and /status.json the 7-day sums per tier.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -81,8 +81,8 @@ const forgeSend = async (url, request) => {
   return reply(request.method === 'GET' ? [] : { id: 77 });
 };
 
-async function setup(sendForge = forgeSend) {
-  const config = loadConfig(env());
+async function setup(sendForge = forgeSend, overrides = {}) {
+  const config = loadConfig({ ...env(), ...overrides });
   const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
@@ -90,7 +90,7 @@ async function setup(sendForge = forgeSend) {
     String(url).startsWith('https://forge.example/') ? sendForge(url, request) : oh.send(url, request);
   const logger = { error() {} };
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
-  return { config, jobs, dispatcher, oh };
+  return { config, jobs, dispatcher, oh, send };
 }
 
 const event = (label, number = 57) => ({
@@ -195,22 +195,56 @@ test('a conversation read that fails adds nothing, and the next good read counts
 });
 
 test('a continued run adds only the tokens that came after its continuation', async () => {
-  const t = await setup();
-  const job = addRunning(t, 'ai:changes', 'conv-c1');
-  t.oh.usage['conv-c1'] = { default: { token_usages: [call(100, 10)] } };
-  t.oh.states['conv-c1'] = 'stuck';
+  const t = await setup(forgeSend, { RESUME_ATTEMPTS: '3' });
+  const conversation = 'conv-c1';
+  const original = addRunning(t, 'ai:changes', conversation);
+  t.oh.usage[conversation] = { default: { token_usages: [{ prompt_tokens: 100, completion_tokens: 10 }] } };
+  t.oh.states[conversation] = 'stuck';
   clock += MINUTE;
   await t.dispatcher.tick();
-  assert.equal(job.resumes, 1, 'the stuck run is continued on its conversation');
+  assert.equal(original.resumes, 1, 'the stuck run is continued on its conversation');
   assert.equal(tokens('prompt'), 100, 'what the stuck run used is counted at its stop');
-  t.oh.states['conv-c1'] = 'finished';
-  t.oh.usage['conv-c1'] = { default: { token_usages: [call(100, 10), call(40, 4)] } };
+  assert.equal(tokens('completion'), 10);
+
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const job = reloaded.jobs.get(original.id);
+  assert.ok(job);
+  const dispatcher = new Dispatcher(t.config, reloaded, t.send, { error() {} }, () => clock);
+
+  const highWater = { prompt: 100, completion: 10 };
+  const checkUnchanged = () => {
+    assert.equal(job.conversation_id, conversation);
+    assert.deepEqual(job.tokens, highWater);
+    assert.deepEqual(job.tokens_seen, highWater);
+    assert.equal(tokens('prompt'), 100);
+    assert.equal(tokens('completion'), 10);
+  };
+  checkUnchanged();
+
+  t.oh.usage[conversation] = { default: { token_usages: [{ prompt_tokens: 60 }] } };
   clock += 2 * MINUTE;
-  await t.dispatcher.tick();
+  await dispatcher.tick();
+  assert.equal(job.resumes, 2, 'the lower partial observation was polled at a continuation');
+  checkUnchanged();
+
+  t.oh.usage[conversation] = { default: { token_usages: [{ prompt_tokens: 100, completion_tokens: 10 }] } };
+  clock += 2 * MINUTE;
+  await dispatcher.tick();
+  assert.equal(job.resumes, 3, 'the old totals reappear at a continuation without adding tokens');
+  checkUnchanged();
+
+  t.oh.states[conversation] = 'finished';
+  t.oh.usage[conversation] = {
+    default: { token_usages: [{ prompt_tokens: 100, completion_tokens: 10 }, { prompt_tokens: 40, completion_tokens: 4 }] },
+  };
+  clock += 2 * MINUTE;
+  await dispatcher.tick();
   assert.equal(job.status, 'done');
-  assert.equal(tokens('prompt'), 140, 'the continuation adds 40, the first 100 are not counted twice');
-  assert.equal(tokens('completion'), 14);
-  assert.equal(job.tokens.prompt, 140);
+  assert.equal(tokens('prompt') - highWater.prompt, 40);
+  assert.equal(tokens('completion') - highWater.completion, 4);
+  assert.deepEqual(job.tokens, { prompt: 140, completion: 14 });
+  assert.deepEqual(job.tokens_seen, { prompt: 140, completion: 14 });
 });
 
 test('a new conversation after an error starts its own count; the first one is kept', async () => {
@@ -731,4 +765,51 @@ test('invalid-only observations store no token keys', async () => {
   assert.equal(job.status, 'done');
   assert.equal(Object.hasOwn(job, 'tokens'), false);
   assert.equal(Object.hasOwn(job, 'tokens_seen'), false);
+});
+
+test('token-only totals and an explicit cache-write zero survive a ledger reload', async () => {
+  const t = await setup();
+  const conversation = 'conv-token-reload';
+  const job = addRunning(t, 'ai:changes', conversation);
+  t.oh.usage[conversation] = { default: { token_usages: [{ prompt_tokens: 17, cache_write_tokens: 0 }] } };
+  clock += MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.equal(Object.hasOwn(job, 'tokens'), false);
+  assert.equal(Object.hasOwn(job, 'tokens_seen'), false);
+  assert.equal(tokens('prompt'), 0);
+
+  t.oh.states[conversation] = 'finished';
+  await t.dispatcher.tick();
+  const reloaded = new JobStore(t.jobs.file);
+  await reloaded.load();
+  const stored = reloaded.jobs.get(job.id);
+  assert.ok(stored);
+  assert.equal(stored.status, 'done');
+  assert.deepEqual(stored.tokens, { prompt: 17, cache_write: 0 });
+  assert.deepEqual(stored.tokens_seen, { prompt: 17, cache_write: 0 });
+  assert.equal(Object.hasOwn(stored, 'cost'), false);
+  assert.equal(Object.hasOwn(stored, 'cost_seen'), false);
+  assert.equal(tokens('prompt'), 17);
+  assert.doesNotMatch(metrics.render(), /^forgehands_tokens_total\{.*type="cache_write".*\}/m);
+});
+
+test('legacy jobs without usage keys retain their omissions after a load and save', async () => {
+  const file = join(dir, 'legacy-jobs.json');
+  const keys = ['tokens', 'tokens_seen', 'cost', 'cost_seen'];
+  const legacyJob = { id: 'legacy', key: repo + '#26:ai:changes', label: 'ai:changes', status: 'done', created: clock };
+  await writeFile(file, JSON.stringify({ version: 2, jobs: [legacyJob] }));
+
+  const store = new JobStore(file);
+  await store.load();
+  const loaded = store.jobs.get(legacyJob.id);
+  assert.ok(loaded);
+  for (const key of keys) assert.equal(Object.hasOwn(loaded, key), false, key);
+  await store.persist(clock);
+
+  const reopened = new JobStore(file);
+  await reopened.load();
+  const saved = reopened.jobs.get(legacyJob.id);
+  assert.ok(saved);
+  for (const key of keys) assert.equal(Object.hasOwn(saved, key), false, key);
 });
