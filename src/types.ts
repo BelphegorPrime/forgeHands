@@ -1,6 +1,7 @@
 // Shared shapes. The Forgejo and OpenHands payloads are untrusted JSON: they are read as `Json` and narrowed in the normalizers.
 export type Json = any;
 
+import type { HotfixWorkerBinding } from './release/hotfix-worker.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
 import type { RiskPolicy } from './agent/risk-rules.ts';
@@ -769,6 +770,8 @@ export interface ScopeRequestRecord {
 export interface Job {
   /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
   releaseAuthorization?: ReleaseAuthorization;
+  /** Internally staged; never supplied by a webhook or ticket. */
+  hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */
