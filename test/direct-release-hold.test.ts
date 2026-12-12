@@ -41,3 +41,43 @@ test('a queued release job does not start and is not mutated, while a queued rea
   assert.equal(starts().length, 1);
   assert.match(starts()[0].body.initial_message.content[0].text, /#849|849/);
 });
+
+test('admitted release stays parked across restart without blocking work in another repository', async () => {
+  const otherRepo = 'owner/other';
+  const label = 'ai:release';
+  const config = {
+    ALLOWED_REPOS: repo + ',' + otherRepo,
+    LABEL_ROUTES: JSON.stringify({
+      'ai:ready': { profile: WORKER, tier: 'free' },
+      [label]: { profile: WORKER, tier: 'free', on: 'release' },
+    }),
+    RELEASE_REPOS: JSON.stringify({ [repo]: {} }),
+    HUMAN_LOGIN: 'marcel',
+  };
+  const admitted = await build(config);
+  const authorization = { repository: repo, issue: 850, label, login: 'marcel', deliveryId: 'native-release-fixture' };
+  const request = event(label, authorization.issue, { native_label_added: label });
+  assert.equal((await admitted.dispatcher.enqueueRelease(request, authorization)).status, 'queued');
+
+  const restored = await build(config);
+  const release = restored.jobs.list()[0];
+  assert.deepEqual(release.releaseAuthorization, authorization);
+  const before = structuredClone(release);
+  const other = event('ai:ready', 851, {
+    repository: { full_name: otherRepo, clone_url: 'https://forge.example/owner/other.git', default_branch: 'main' },
+  });
+  assert.equal((await restored.dispatcher.enqueue(other, { wake: false })).status, 'queued');
+
+  for (let tick = 0; tick < 2; tick += 1) {
+    ctx.clock += 60_000;
+    await restored.dispatcher.tick();
+    assert.deepEqual(release, before);
+  }
+
+  assert.equal(starts().length, 1);
+  const running = restored.jobs.list('running');
+  assert.equal(running.length, 1);
+  assert.equal(running[0].event.repository.full_name, otherRepo);
+  assert.equal(running[0].event.issue.number, 851);
+  assert.equal((await build(config)).jobs.list().find((job) => job.id === release.id)?.status, 'queued');
+});
