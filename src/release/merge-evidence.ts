@@ -1,4 +1,5 @@
 import { decodeRecord } from '../utils/decoder.ts';
+import { isBoundRolloutObservation } from './rollout-observation.ts';
 import { matchTag } from './semver.ts';
 
 const record = (value: unknown) => {
@@ -70,6 +71,7 @@ export function assessReleaseMerge(
       return blocked('invalid_release_candidate');
     const rollout = record(evidence.postRolloutE2e);
     if (
+      !isBoundRolloutObservation(rollout) ||
       rollout?.tag !== evidence.tag ||
       rollout?.commitSha !== evidence.commitSha ||
       rollout?.digest !== evidence.digest ||
