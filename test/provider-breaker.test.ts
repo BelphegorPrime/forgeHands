@@ -63,7 +63,7 @@ test('snapshot is a pure read', async () => {
   const disk = await readFile(file, 'utf8'); const meta = structuredClone(jobs.meta);
   breaker.snapshot('tier-a');
   assert.equal(await readFile(file, 'utf8'), disk);
-  assert.deepEqual(JSON.parse(JSON.stringify(jobs.meta)), JSON.parse(JSON.stringify(meta))); 
+  assert.deepEqual(JSON.parse(JSON.stringify(jobs.meta)), JSON.parse(JSON.stringify(meta)));
 });
 test('a failure while open or half open reports held and records nothing', async () => {
   await fresh(); await failures();
@@ -91,6 +91,30 @@ test('a failed ledger write rolls back and emits nothing', async () => {
   assert.equal(await b.reportFailure('tier-a', 'conv'), false);
   assert.equal(failing.meta.provider_breakers, undefined);
   assert.equal(emitted, false);
+});
+test('a failure after the hold is not reported as held if the ledger write rolls back', async () => {
+  await fresh();
+  await failures();
+  const disk = await readFile(file, 'utf8');
+  const before = structuredClone(jobs.meta.provider_breakers?.['tier-a']);
+  assert.equal(before?.state, 'open');
+
+  class FailingStore extends JobStore {
+    override persist(): Promise<void> {
+      return Promise.reject(new Error('disk'));
+    }
+  }
+  const failing = new FailingStore(file, quiet);
+  await failing.load();
+  const b = new ProviderBreaker(failing, () => t, quiet);
+  const transitions: unknown[] = [];
+  b.onTransition((...transition) => transitions.push(transition));
+  t += PROVIDER_BREAKER_HOLD_MS;
+
+  assert.equal(await b.reportFailure('tier-a', 'conv-4'), false);
+  assert.deepEqual(failing.meta.provider_breakers?.['tier-a'], before);
+  assert.equal(await readFile(file, 'utf8'), disk);
+  assert.deepEqual(transitions, []);
 });
 test('listener order for committed transitions', async () => {
   await fresh(); const order: number[] = [];
