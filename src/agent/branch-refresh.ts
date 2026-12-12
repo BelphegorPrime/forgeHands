@@ -51,10 +51,7 @@ export class BranchRefresher {
     return changed;
   }
 
-  // Open agent pull requests (branch ai/issue-<n>) that fell behind the default branch. What a rebase throws away is a review, so only a
-  // pull request with neither an approval nor an OK review for its current commit is brought up to date, and only when no agent works on
-  // its issue. A rebase that conflicts becomes a conflict round of the worker. Approved and reviewed pull requests are left alone: they
-  // merge as they are, and a conflict shows when the merge is tried.
+  // Keep open agent pull requests current without rewriting a reviewed head unless it conflicts.
   async refreshBranches(event: PushEvent): Promise<boolean> {
     const tip = event.after;
     const pulls = await this.host.forge.listPulls(event.repository.full_name, { state: 'open', limit: 50 });
@@ -71,7 +68,11 @@ export class BranchRefresher {
   }
 
   // One open pull request against the default branch at `tip`: bring it up to date, or start a conflict round when the rebase conflicts.
-  async refreshPull(event: PushEvent, pr: Json, tip: string): Promise<{ changed: boolean; deferred: boolean }> {
+  async refreshPull(
+    event: PushEvent,
+    pr: Json,
+    tip: string,
+  ): Promise<{ changed: boolean; deferred: boolean; updating?: boolean }> {
     const none = { changed: false, deferred: false };
     const base = event.repository.full_name.toLowerCase() + '#';
     const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
@@ -103,21 +104,9 @@ export class BranchRefresher {
         reviewed = false;
       }
     }
-    // An approved or reviewed pull request is not brought up to date: that would throw the review away, and it merges as it is. But one
-    // that conflicts can be merged by nobody (a human waiting to merge a protected path would find it so). Once the WIP marker is gone,
-    // which approval removes, Forgejo's mergeable is reliable: a conflict starts a conflict round, after which CI and review run again.
     if (reviewed) {
-      if (
-        pr.mergeable === false &&
-        !this.host.forge.isWip(String(pr.title || '')) &&
-        (await this.startConflictRound(prEvent, tip))
-      )
-        return { changed: true, deferred: false };
-      return none;
-    }
-    // An update changes the head commit: it cancels the CI run in progress and throws away a review. So it only happens where it
-    // is needed (the branch and the default branch touch the same files) and not while CI runs or just after the last update.
-    if (!(await this.touchesSameFiles(event, pr, tip))) return none;
+      if (pr.mergeable !== false || this.host.forge.isWip(String(pr.title || ''))) return none;
+    } else if (!(await this.touchesSameFiles(event, pr, tip))) return none;
     const hold = await this.updateHold(event, pr);
     if (hold) {
       this.host.logger.error(event.repository.full_name + '#' + pr.number + ': update postponed (' + hold + ')');
@@ -127,19 +116,31 @@ export class BranchRefresher {
     try {
       if ((await this.host.forge.updateBranch(event.repository.full_name, pr.number)) === 'conflict') {
         metrics.inc('forgehands_branch_conflicts_total');
-        if (await this.startConflictRound(prEvent, tip)) return { changed: true, deferred: false };
-        return none;
+        return { ...none, changed: await this.startConflictRound(prEvent, tip) };
       }
       this.host.logger.error(
         event.repository.full_name + '#' + pr.number + ' brought up to date with the default branch',
       );
+      if (reviewed) await this.host.merger.clearApproval(prEvent);
       metrics.inc('forgehands_branch_updates_total');
+      return { ...none, updating: true };
     } catch (error) {
       this.host.logger.error('could not update #' + pr.number + ':', error.message);
+      return none;
     }
-    return none;
   }
 
+  async refreshMergeConflict(event: ForgeEvent, pr: Json): Promise<'updating' | 'handled' | 'unavailable'> {
+    if (!this.host.config.updateBranches || !this.host.config.forgejo || !event.repository.default_branch)
+      return 'unavailable';
+    const tip = await this.host.forge.branchTip(event.repository.full_name, event.repository.default_branch);
+    if (!tip) return 'unavailable';
+    const push: PushEvent = { ...event, type: 'push.default', after: tip };
+    const outcome = await this.refreshPull(push, pr, tip);
+    if (outcome.changed) this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
+    if (outcome.deferred) this.onMainMoved(push);
+    return outcome.updating ? 'updating' : 'handled';
+  }
   // The default branch may have moved while a run on this pull request was active (such a pull request is left alone, see refreshPull), and
   // no later push brings it back into view. When the run ends, look at the pull request once: the same update, the same conflict round.
   async checkBranchAfterRun(job: Job): Promise<void> {
