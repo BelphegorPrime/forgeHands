@@ -170,6 +170,7 @@ export class Dispatcher {
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
     );
     this.merger = new Merger(config, send, logger, undefined, this.dry);
+    this.merger.refreshConflict = (event, pr) => this.branchRefresher.refreshMergeConflict(event, pr);
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
     this.merger.ledger = jobs;
     this.merger.now = now;

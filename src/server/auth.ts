@@ -1,6 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
+export function hasBearerToken(header: string | undefined, token: string): boolean {
+  const match = /^Bearer +(\S+)$/i.exec(header ?? '');
+  return match !== null && timingSafeEqual(digest(match[1]), digest(token));
+}
 const STATUS_COOKIE = 'forgehands_status';
 const SESSION_MS = 8 * 60 * 60 * 1000;
 

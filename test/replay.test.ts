@@ -156,10 +156,11 @@ function steps(seed, restarts) {
 
 // A run of ForgeHands over one sequence. `clock` and the world live across restarts; the store, the dispatcher and the app are built again from
 // the files. Events reach ForgeHands as signed webhooks through the real app, as Forgejo sends them.
-async function harness(file, mode = 'comment') {
+async function harness(file, mode = 'comment', extra = {}, transport = (send) => send) {
   const state = { clock: START };
   const world = createWorld(ISSUES, () => state.clock);
-  const config = loadConfig(env(file, mode));
+  const config = loadConfig({ ...env(file, mode), ...extra });
+  const send = transport(world.send);
   const boot = async () => {
     if (state.server) await new Promise((resolve) => state.server.close(resolve));
     state.jobs = new JobStore(file, quiet);
@@ -171,8 +172,8 @@ async function harness(file, mode = 'comment') {
       quiet,
       () => {},
     );
-    state.dispatcher = new Dispatcher(config, state.jobs, world.send, quiet, () => state.clock, notifier);
-    state.server = createApp(config, new DeliveryStore(config.dataFile), world.send, quiet, state.dispatcher);
+    state.dispatcher = new Dispatcher(config, state.jobs, send, quiet, () => state.clock, notifier);
+    state.server = createApp(config, new DeliveryStore(config.dataFile), send, quiet, state.dispatcher);
     await new Promise((resolve) => state.server.listen(0, '127.0.0.1', resolve));
     // Default-branch push cleanup outlives the webhook response and is not part of dispatcher.current.
     // Finish it before the replay advances its fake clock or changes the fake forge state.
@@ -620,4 +621,92 @@ test('a restart in the middle of a sequence ends in the same ledger as the run w
     };
     assert.deepEqual(await ledger(fileB), await ledger(fileA), 'seed ' + seed + ', restart before step ' + at);
   }
+});
+
+const replayControlToken = 'synthetic-replay-control-token';
+async function httpControl(state, action, body) {
+  const response = await fetch(
+    `http://127.0.0.1:${state.server.address().port}/api/control${action ? '/' + action : ''}`,
+    {
+      method: action ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${replayControlToken}`, 'content-type': 'application/json' },
+      body: action ? JSON.stringify({ reason: 'Replay maintenance', ...body }) : undefined,
+    },
+  );
+  assert.equal(response.status, 200);
+  return (await response.json()).scopes;
+}
+
+test('HTTP global drain survives restart, lets active review merge and holds new work until resume', async (t) => {
+  const { state, world, apply, drain, close } = await harness(join(dir, 'drain.json'), 'comment', {
+    CONTROL_TOKEN: replayControlToken,
+  });
+  t.after(close);
+  await apply({ kind: 'push', number: 1 });
+  const pull = world.pullOf(1);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await apply({ kind: 'tick', minutes: 1 });
+  const [review] = state.jobs.list('running');
+  assert.equal(review?.label, 'ci:success');
+  const global = (scopes) => scopes.find((entry) => entry.scope === 'global');
+  assert.equal(global(await httpControl(state, 'drain')).state, 'draining');
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await drain();
+  const ticket = (status) => state.jobs.list(status).some((job) => job.event.issue?.number === 2);
+  assert.ok(ticket('queued'));
+  await apply({ kind: 'restart' });
+  assert.equal(global(await httpControl(state)).state, 'draining');
+  await apply({ kind: 'verdict', number: 1, ok: true });
+  await apply({ kind: 'approve', number: 1 });
+  world.conversations[review.conversation_id] = 'finished';
+  await apply({ kind: 'tick', minutes: 1 });
+  assert.ok(pull.merged);
+  assert.equal(global(await httpControl(state)).state, 'drained');
+  assert.ok(ticket('queued'));
+  assert.equal(global(await httpControl(state, 'resume')).state, 'running');
+  await drain();
+  assert.ok(ticket('running'));
+});
+
+test('HTTP repository pause holds only matching work', async (t) => {
+  const other = 'owner/other';
+  const { state, world, apply, drain, close } = await harness(
+    join(dir, 'pause.json'),
+    'comment',
+    {
+      CONTROL_TOKEN: replayControlToken,
+      ALLOWED_REPOS: `${REPO},${other}`,
+    },
+    (send) => (url, init) => send(String(url).replace(`/api/v1/repos/${other}/`, `/api/v1/repos/${REPO}/`), init),
+  );
+  t.after(close);
+  assert.equal(
+    (await httpControl(state, 'pause', { repository: REPO })).find((entry) => entry.scope === `repository:${REPO}`)
+      .state,
+    'paused',
+  );
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  world.issues[2].labels.add('ai:ready');
+  const [event, payload] = world.labelHook(2);
+  await state.post([
+    event,
+    {
+      ...payload,
+      repository: {
+        ...payload.repository,
+        full_name: other,
+        name: 'other',
+        clone_url: `https://forge.example/${other}.git`,
+      },
+    },
+  ]);
+  await drain();
+  assert.deepEqual(
+    state.jobs.list('running').map((job) => job.event.repository.full_name),
+    [other],
+  );
+  assert.deepEqual(
+    state.jobs.list('queued').map((job) => job.event.repository.full_name),
+    [REPO],
+  );
 });

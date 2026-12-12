@@ -12,6 +12,7 @@ import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { FORGES } from './forge/index.ts';
 import { parseNotify } from './notify/config.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
+import { parseCommentTime } from './release/held-intent.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type {
   Config,
@@ -512,6 +513,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
         'FORGEJO_RELEASE_COMMAND_RECORD needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS',
       );
   }
+  const holdFrom = env.FORGEJO_RELEASE_HOLD_FROM;
+  const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
+  if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
+    throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -530,6 +535,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   // STATUS_TOKEN protects /status, /status.json and /metrics (direct mode); without it they are open, as before.
   const statusToken = env.STATUS_TOKEN || null;
   if (statusToken !== null && statusToken.length < 16) throw new Error('STATUS_TOKEN must be at least 16 characters');
+  const controlToken = env.CONTROL_TOKEN || null;
+  if (controlToken !== null && (controlToken.length < 16 || /\s/.test(controlToken)))
+    throw new Error('CONTROL_TOKEN must be at least 16 characters and contain no whitespace');
+  if (controlToken !== null && controlToken === statusToken)
+    throw new Error('CONTROL_TOKEN must differ from STATUS_TOKEN');
+  if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'CONTROL_TOKEN'))
+    throw new Error('CONTROL_TOKEN must not be listed in AGENT_SECRETS');
   const statusPublic = statusPublicOf(env.STATUS_PUBLIC);
   if (statusPublic && statusToken !== null)
     throw new Error(
@@ -542,6 +554,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     allowedRepos,
     allowedSenders,
     statusToken,
+    controlToken,
     statusPublic,
     dataFile,
     port,
@@ -553,6 +566,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseRepos,
     releaseAllowedSenders,
     releaseCommandRecord,
+    releaseHoldFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),

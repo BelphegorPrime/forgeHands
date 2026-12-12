@@ -42,6 +42,7 @@ export interface VerdictEvidence {
 type ReviewResult = { ok: boolean; reason?: string; evidence?: VerdictEvidence; trustedApproval?: boolean };
 
 export class Merger {
+  refreshConflict?: (event: ForgeEvent, pr: Json) => Promise<'updating' | 'handled' | 'unavailable'>;
   config: DirectConfig;
   send: Fetch;
   logger: Logger;
@@ -278,6 +279,15 @@ export class Merger {
         twoKeys = true;
       }
       if (current?.mergeable === false) {
+        const refresh = await this.refreshConflict?.(event, current);
+        if (refresh === 'updating') {
+          await this.remark(
+            repository,
+            number,
+            'the pull request is being updated; the new head needs a fresh review.',
+          );
+        }
+        if (refresh && refresh !== 'unavailable') return metrics.refused('not_mergeable');
         await this.remark(
           repository,
           number,

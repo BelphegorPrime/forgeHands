@@ -156,6 +156,7 @@ interface BaseConfig {
   allowedRepos: Set<string>;
   allowedSenders: Set<string> | null;
   statusToken: string | null;
+  controlToken: string | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
   dataFile: string;
@@ -172,6 +173,8 @@ interface BaseConfig {
   releaseAllowedSenders: Set<string>;
   /** Forgejo command observation only; it confers no release authorization and starts no work. */
   releaseCommandRecord: boolean;
+  /** Optional cutoff for held intents; no held intent is executable. */
+  releaseHoldFrom?: number | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
