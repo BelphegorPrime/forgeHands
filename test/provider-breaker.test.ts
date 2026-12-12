@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '../src/store/jobs.ts';
@@ -153,6 +153,36 @@ test('advance persists open to half_open once and emits it once', async () => {
   breaker.onTransition((from, to) => { assert.equal(from, 'open'); assert.equal(to, 'half_open'); count++; });
   await breaker.advance(); await breaker.advance();
   assert.equal(count, 1);
+});
+test('advance skips invalid persisted tier keys without writing or emitting', async () => {
+  await fresh();
+  await breaker.reportFailure('valid-tier', 'seed');
+  const ledger = JSON.parse(await readFile(file, 'utf8'));
+  ledger.meta.provider_breakers['bad\ntier'] = {
+    state: 'open', opened_at: t - 1, retry_at: t - 1, trial: null, failures: [],
+  };
+  await writeFile(file, JSON.stringify(ledger, null, 2));
+
+  let writes = 0;
+  class ObservedStore extends JobStore {
+    override persist(now?: number): Promise<void> {
+      writes++;
+      return super.persist(now);
+    }
+  }
+  const store = new ObservedStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+  const transitions: unknown[] = [];
+  b.onTransition((...transition) => transitions.push(transition));
+  const disk = await readFile(file, 'utf8');
+
+  await b.advance();
+
+  assert.equal(writes, 0);
+  assert.equal(await readFile(file, 'utf8'), disk);
+  assert.equal(store.meta.provider_breakers?.['bad\ntier']?.state, 'open');
+  assert.deepEqual(transitions, []);
 });
 test('a failed ledger write rolls back and emits nothing', async () => {
   await fresh();

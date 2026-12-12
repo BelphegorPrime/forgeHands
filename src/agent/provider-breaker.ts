@@ -46,6 +46,7 @@ export class ProviderBreaker {
       const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
       let changed = false;
       for (const tier of Object.keys(records)) {
+        if (!this.validTier(tier)) continue;
         const before = structuredClone(records[tier]!);
         backups.set(tier, before);
         const record = records[tier]!;
