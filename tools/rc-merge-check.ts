@@ -5,6 +5,7 @@ import { parseSemVer } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
 import { verifyPublishedRcImage } from './rc-image-check.ts';
+import { observeDeployedRc } from './rc-rollout-observe.ts';
 
 const record = (value: unknown) => {
   const decoded = decodeRecord(value);
@@ -26,9 +27,10 @@ function sameRepo(value: unknown, repository: string) {
   return typeof name === 'string' && name.toLowerCase() === repository;
 }
 
-function git(...args: string[]) {
+function readGit(cwd: string, ...args: string[]) {
   return execFileSync('git', args, {
     encoding: 'utf8',
+    cwd,
     timeout: 10_000,
     maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
@@ -36,21 +38,37 @@ function git(...args: string[]) {
   }).trim();
 }
 
-async function fetchObject(url: URL, headers: Record<string, string> = {}): Promise<Record<string, unknown> | null> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error', headers });
+async function fetchObject(
+  send: typeof fetch,
+  url: URL,
+  headers: Record<string, string> = {},
+): Promise<Record<string, unknown> | null> {
+  const response = await send(url, { signal: AbortSignal.timeout(10_000), redirect: 'error', headers });
   requireThat(response.ok, 'evidence_service_unavailable');
   const bytes = await response.text();
   requireThat(bytes.length <= 1_000_000, 'evidence_response_too_large');
   return record(JSON.parse(bytes));
 }
 
-async function check([prText, approvedSha, extra]: string[]) {
+type ObserverPolicy = Parameters<typeof observeDeployedRc>[0];
+
+interface MergeCheckRuntime {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  send?: typeof fetch;
+  // Supplied only by a trusted host integration, never by CLI inputs or persisted status.
+  rollout?: Pick<ObserverPolicy, 'architecture' | 'scenarios'> & { host: Parameters<typeof observeDeployedRc>[1] };
+}
+
+export async function checkReleaseMerge([prText, approvedSha, extra]: string[], runtime: MergeCheckRuntime = {}) {
+  const { cwd = process.cwd(), env = process.env, send = fetch, rollout } = runtime;
+  const git = (...args: string[]) => readGit(cwd, ...args);
   const number = Number(prText);
   requireThat(
     !extra && /^\d{1,9}$/.test(prText ?? '') && number > 0 && hashCommit(approvedSha ?? ''),
     'invalid_approval_inputs',
   );
-  const { FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, FORGEJO_TOKEN } = process.env;
+  const { FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, FORGEJO_TOKEN } = env;
   requireThat(
     FORGEJO_SERVER_URL && FORGEJO_REPOSITORY?.toLowerCase() === 'marcel/forgehands' && FORGEJO_TOKEN,
     'not_enrolled',
@@ -62,7 +80,7 @@ async function check([prText, approvedSha, extra]: string[]) {
   );
   const api = new URL('/api/v1/repos/' + FORGEJO_REPOSITORY + '/', origin);
   const forgeHeaders = { Authorization: 'token ' + FORGEJO_TOKEN };
-  const pr = await fetchObject(new URL('pulls/' + number, api), forgeHeaders);
+  const pr = await fetchObject(send, new URL('pulls/' + number, api), forgeHeaders);
   const head = record(pr?.head);
   const base = record(pr?.base);
   const mergeSha = pr?.merge_commit_sha;
@@ -148,7 +166,7 @@ async function check([prText, approvedSha, extra]: string[]) {
   );
 
   const tag = 'v' + version;
-  const combined = await fetchObject(new URL('commits/' + mergeSha + '/status', api), forgeHeaders);
+  const combined = await fetchObject(send, new URL('commits/' + mergeSha + '/status', api), forgeHeaders);
   requireThat(
     combined?.sha === mergeSha &&
       combined.state === 'success' &&
@@ -163,6 +181,7 @@ async function check([prText, approvedSha, extra]: string[]) {
 
   const gh = new URL('https://api.github.com/repos/' + mirror + '/actions/');
   const runs = await fetchObject(
+    send,
     new URL('workflows/' + workflow + '/runs?event=push&branch=master&per_page=20&head_sha=' + mergeSha, gh),
   );
   requireThat(
@@ -180,7 +199,10 @@ async function check([prText, approvedSha, extra]: string[]) {
       Number.isSafeInteger(run.run_attempt),
     'image_merge_ci_not_green',
   );
-  const jobs = await fetchObject(new URL('runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100', gh));
+  const jobs = await fetchObject(
+    send,
+    new URL('runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100', gh),
+  );
   requireThat(Array.isArray(jobs?.jobs) && jobs.total_count === jobs.jobs.length, 'incomplete_image_checks');
   const checks = jobs.jobs
     .filter((job) => record(job)?.status === 'completed')
@@ -196,7 +218,15 @@ async function check([prText, approvedSha, extra]: string[]) {
     requiredChecks: requiredGithub.map((name) => ({ source: 'github-image', name })),
   };
   let rcProof:
-    | { repository: string; tag: string; commitSha: string; digest: string; verified: true; sameBaseTree: true }
+    | {
+        repository: string;
+        tag: string;
+        commitSha: string;
+        digest: string;
+        verified: true;
+        sameBaseTree: true;
+        postRolloutE2e: Awaited<ReturnType<typeof observeDeployedRc>>;
+      }
     | undefined;
   if (stable) {
     // The last RC distribution must already be verified, and stable may only promote its exact source tree.
@@ -208,8 +238,8 @@ async function check([prText, approvedSha, extra]: string[]) {
       git('rev-parse', rcSha + '^{tree}') === git('rev-parse', first + '^{tree}'),
       'stable_source_differs_from_rc',
     );
-    const image = await verifyPublishedRcImage(previousTag, rcSha);
-    const receipt = await fetchObject(new URL('releases/tags/' + previousTag, api), forgeHeaders);
+    const image = await verifyPublishedRcImage(previousTag, rcSha, send);
+    const receipt = await fetchObject(send, new URL('releases/tags/' + previousTag, api), forgeHeaders);
     requireThat(
       receipt?.tag_name === previousTag &&
         receipt?.prerelease === true &&
@@ -219,7 +249,21 @@ async function check([prText, approvedSha, extra]: string[]) {
         receipt.body.split('\n').includes('Verified image: ' + image.image + '@' + image.digest),
       'verified_rc_receipt_required',
     );
-    // Published image evidence is not a trusted observation of E2E on the deployed RC.
+    // A published image alone is not proof of rollout. An enrolled caller may
+    // request a fresh observation; there is no CLI or raw receipt input for it.
+    const postRolloutE2e = rollout
+      ? await observeDeployedRc(
+          {
+            tag: previousTag,
+            commitSha: rcSha,
+            digest: image.digest,
+            architecture: rollout.architecture,
+            scenarios: rollout.scenarios,
+          },
+          rollout.host,
+          { send },
+        )
+      : null;
     rcProof = {
       repository,
       tag: previousTag,
@@ -227,6 +271,7 @@ async function check([prText, approvedSha, extra]: string[]) {
       digest: image.digest,
       verified: true,
       sameBaseTree: true,
+      postRolloutE2e,
     };
   }
   const identity = { repository, pullRequest: number, tag, headSha: head.sha };
@@ -240,32 +285,35 @@ async function check([prText, approvedSha, extra]: string[]) {
   );
 }
 
-try {
-  const args = process.argv.slice(2);
-  const publish = args[0] === '--publish-tag';
-  const confirmation = publish ? args.splice(0, 2)[1] : undefined;
-  const gate = await check(args);
-  if (!publish || gate.status !== 'verified') {
-    process.stdout.write(JSON.stringify(gate) + '\n');
-    if (gate.status === 'blocked') process.exitCode = 1;
-  } else {
-    const { FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, RC_PUBLISH_APPROVER, RC_WORKFLOW_ACTOR } = process.env;
-    requireThat(
-      confirmation === gate.tag &&
-        (gate.tag.includes('-rc.') || process.env.RC_STABLE_CONFIRMATION_ENABLED === '1') &&
-        Boolean(RC_PUBLISH_APPROVER) &&
-        RC_PUBLISH_APPROVER === RC_WORKFLOW_ACTOR &&
-        FORGEJO_REPOSITORY?.toLowerCase() === gate.repository &&
-        git('remote', 'get-url', 'origin') === FORGEJO_SERVER_URL + '/' + FORGEJO_REPOSITORY + '.git',
-      'release_not_confirmed',
-    );
-    const result = await commitReleaseTag(gate, pipelineGitTags(process.cwd(), gate.repository));
-    process.stdout.write(JSON.stringify(result) + '\n');
-    if (result.status === 'blocked') process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    const args = process.argv.slice(2);
+    const publish = args[0] === '--publish-tag';
+    const confirmation = publish ? args.splice(0, 2)[1] : undefined;
+    const gate = await checkReleaseMerge(args);
+    if (!publish || gate.status !== 'verified') {
+      process.stdout.write(JSON.stringify(gate) + '\n');
+      if (gate.status === 'blocked') process.exitCode = 1;
+    } else {
+      const { FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, RC_PUBLISH_APPROVER, RC_WORKFLOW_ACTOR } = process.env;
+      requireThat(
+        confirmation === gate.tag &&
+          (gate.tag.includes('-rc.') || process.env.RC_STABLE_CONFIRMATION_ENABLED === '1') &&
+          Boolean(RC_PUBLISH_APPROVER) &&
+          RC_PUBLISH_APPROVER === RC_WORKFLOW_ACTOR &&
+          FORGEJO_REPOSITORY?.toLowerCase() === gate.repository &&
+          readGit(process.cwd(), 'remote', 'get-url', 'origin') ===
+            FORGEJO_SERVER_URL + '/' + FORGEJO_REPOSITORY + '.git',
+        'release_not_confirmed',
+      );
+      const result = await commitReleaseTag(gate, pipelineGitTags(process.cwd(), gate.repository));
+      process.stdout.write(JSON.stringify(result) + '\n');
+      if (result.status === 'blocked') process.exitCode = 1;
+    }
+  } catch (error) {
+    // Do not print forge responses, command arguments, or credential-bearing headers.
+    const reason = error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'unverified_release';
+    process.stdout.write(JSON.stringify({ status: 'blocked', reason }) + '\n');
+    process.exitCode = 1;
   }
-} catch (error) {
-  // Do not print forge responses, command arguments, or credential-bearing headers.
-  const reason = error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'unverified_release';
-  process.stdout.write(JSON.stringify({ status: 'blocked', reason }) + '\n');
-  process.exitCode = 1;
 }
