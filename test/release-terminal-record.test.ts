@@ -39,6 +39,7 @@ test('the verified prerelease receipt durably binds tag, exact commit and image 
     release: 21,
     tag: input.tag,
     commitSha: input.commitSha,
+    image: input.image,
     digest: input.digest,
   });
   assert.equal((await recordVerifiedPrerelease(input, send)).status, 'already_recorded');
