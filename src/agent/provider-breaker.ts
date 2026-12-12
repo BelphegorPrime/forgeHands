@@ -80,7 +80,7 @@ export class ProviderBreaker {
         return !changed || this.commit(tier, record, backup, now, transitions);
       }
       if (record.failures.some((entry) => entry.conversation === conversation)) {
-        if (from !== record.state) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, backup, now, transitions);
         return false;
       }
       record.failures.push({ conversation, at: now });
