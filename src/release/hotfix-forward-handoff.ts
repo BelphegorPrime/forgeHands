@@ -67,6 +67,7 @@ export async function forwardConfirmedHotfix(input: {
       pull.head?.repo?.full_name?.toLowerCase() !== repository ||
       pull.head?.sha !== approval.headSha ||
       pull.base?.ref !== binding.branch ||
+      (Object.hasOwn(pull.base, 'repo') && pull.base.repo?.full_name?.toLowerCase() !== repository) ||
       pull.merge_commit_sha !== approval.mergeSha
     )
       return blocked('forward_port_merge_unverified');
