@@ -11,7 +11,7 @@ import type { E2eController } from '../e2e/controller.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
-import { freshHeldComment, holdReleaseIntent } from '../release/held-intent.ts';
+import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
@@ -421,6 +421,69 @@ export function createApp(
         return json(res, 500, { error: 'enqueue_failed' });
       } finally {
         store.release(key);
+      }
+    }
+    // A hotfix command must never fall through to ordinary issue restart, even when disabled or malformed.
+    if (typeof commandBody === 'string' && /^\/forgehands\s+hotfix\b/i.test(commandBody.trim())) {
+      const base = /^\/forgehands hotfix ((?:release\/\d+\.\d+|v\d+\.\d+\.\d+))$/.exec(commandBody)?.[1];
+      const repositoryName = recordFields(releasePayload.repository).full_name;
+      const repository = typeof repositoryName === 'string' ? repositoryName.toLowerCase() : '';
+      const issueFields = recordFields(releasePayload.issue);
+      const issue = decodePositiveForgeNumber(issueFields.number);
+      const commentId = decodePositiveForgeNumber(commentFields.id);
+      const authorLogin = recordFields(commentFields.user).login;
+      const senderLogin = recordFields(releasePayload.sender).login;
+      const human = direct ? config.humanLogin?.toLowerCase() : undefined;
+      const createdAt =
+        config.hotfixHoldFrom == null
+          ? null
+          : freshHeldComment(commentFields.created_at, config.hotfixHoldFrom, Date.now());
+      if (
+        !base ||
+        base.length > 64 ||
+        /(?:^|[/.v])0\d/.test(base) ||
+        createdAt === null ||
+        releasePayload.action !== 'created' ||
+        issueFields.state !== 'open' ||
+        issueFields.pull_request != null ||
+        releasePayload.pull_request != null ||
+        (releasePayload.is_pull !== undefined && releasePayload.is_pull !== false) ||
+        !issue.ok ||
+        !commentId.ok ||
+        !config.allowedRepos.has(repository) ||
+        ![...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository) ||
+        !human ||
+        typeof authorLogin !== 'string' ||
+        authorLogin.toLowerCase() !== human ||
+        typeof senderLogin !== 'string' ||
+        senderLogin.toLowerCase() !== human ||
+        (config.allowedSenders !== null && !config.allowedSenders.has(human))
+      ) {
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+
+      const id = forge.deliveryId(req.headers, raw, event);
+      if (isDry(config, repository)) {
+        delivered('accepted');
+        return json(res, 202, { status: 'dry_run', delivery_id: id });
+      }
+
+      try {
+        const held = await holdHotfixIntent(
+          config.dataFile + '.hotfix-holds',
+          { repository, issue: issue.value, commentId: commentId.value, author: human, createdAt },
+          base,
+        );
+        delivered(held === 'already_held' ? 'duplicate' : 'accepted');
+        return json(res, held === 'repository_has_hold' ? 409 : held === 'already_held' ? 200 : 202, {
+          status: held,
+          delivery_id: id,
+        });
+      } catch {
+        delivered('failed');
+        logger.error('Forgejo hotfix hold could not be saved');
+        return json(res, 503, { error: 'release_hold_unavailable' });
       }
     }
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).
