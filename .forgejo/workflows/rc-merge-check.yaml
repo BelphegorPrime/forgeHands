@@ -16,7 +16,7 @@ on:
 
 jobs:
   verify:
-    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && github.event.pull_request.merged && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'release/rc/'))
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && github.event.pull_request.merged && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.event.pull_request.head.ref, 'release/rc/') || startsWith(github.event.pull_request.head.ref, 'release/stable/')))
     runs-on: docker
     timeout-minutes: 18
     container:
@@ -35,7 +35,7 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates
           git init -q .
           git config --global --add safe.directory "$PWD"
-          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags "${SERVER}/${REPO}.git" refs/heads/master:refs/remotes/origin/master
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags "${SERVER}/${REPO}.git" refs/heads/master:refs/remotes/origin/master
           git checkout -q --detach refs/remotes/origin/master
       - name: Verify the exact RC merge with live evidence
         env:

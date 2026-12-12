@@ -1,4 +1,4 @@
-name: Confirm ForgeHands RC tag
+name: Confirm ForgeHands release tag
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         description: "Exact merge SHA with green push CI"
         required: true
       confirm_tag:
-        description: "Exact RC tag to create (e.g. v1.0.0-rc.10)"
+        description: "Exact release tag to create"
         required: true
 
 concurrency:
@@ -39,7 +39,7 @@ jobs:
           git init -q .
           git config --global --add safe.directory "$PWD"
           git remote add origin "${SERVER}/${REPO}.git"
-          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags origin refs/heads/master:refs/remotes/origin/master
           test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
           git checkout -q --detach "$WORKFLOW_SHA"
       - name: Recheck live evidence then create only the confirmed tag
@@ -50,6 +50,7 @@ jobs:
           TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
           RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
           RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
           PR: ${{ inputs.pull_request }}
           MERGE: ${{ inputs.merge_sha }}
           TAG: ${{ inputs.confirm_tag }}
@@ -59,7 +60,7 @@ jobs:
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
           node tools/rc-merge-check.ts --publish-tag "$TAG" "$PR" "$MERGE"
-      - name: Verify the exact image and record the confirmed prerelease
+      - name: Verify the exact image and record the confirmed release
         env:
           TAG: ${{ inputs.confirm_tag }}
           MERGE: ${{ inputs.merge_sha }}
@@ -68,6 +69,7 @@ jobs:
           TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
           RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
           RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
         run: |
           set -euo pipefail
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
