@@ -2,7 +2,7 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
-## Unreleased
+## 1.0.0-rc.9
 
 ### Added
 
@@ -11,12 +11,18 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Optional epic replan labels.** `EPIC_GAP_LABELS` lets operators limit automatic replans to epics with any matching label. An empty list leaves behavior unchanged. An otherwise eligible epic without a matching label goes to the human with its review gaps, without spending a replan.
 
 - **Optional run history.** `RUN_HISTORY=1` saves compact, redacted summaries alongside the ledger. Capture is off by default. When enabled, summaries are retained for 90 days by default; `RUN_HISTORY_DAYS=0` keeps them indefinitely.
+- **Optional run-history context and ticket snapshots.** Direct-mode issue workers can use a bounded, structured excerpt from a verified same-repository parent with `RUN_HISTORY_PARENT_CONTEXT=1`. With capture enabled, `RUN_HISTORY_TICKET_SNAPSHOT=1` also saves a private, redacted ticket snapshot; the snapshot is not sent to workers. Both options are off by default.
+- **Dashboard detail pages.** The overview separates detailed views into dedicated pages.
+- **Optional dispatch control.** Direct-mode operators can read, pause, drain, or resume dispatch scopes through the HTTP control API. It is disabled without a separate `CONTROL_TOKEN`; keep it behind private TLS ingress. Pausing and draining do not stop active runs.
+- **Release preparation, not automatic publication.** Offline tools can classify committed changes, evaluate when to propose an RC, record a plan, and rehearse a tag decision. The opt-in Forgejo `/forgehands release` command records an authenticated receipt only; it does not start a release, create a tag, or publish an image.
 - **Scope hand-backs on Forgejo.** A verified request for missing files is recorded without consuming a follow-up round; an unchanged PR discussion is not a push. ForgeHands does not yet extend the scope or restart the worker automatically.
 
 ### Fixed
 
 - **Fallback after a silent model.** When a configured fallback is available, ForgeHands first confirms that the silent conversation has paused. A still-running conversation is not retried on another provider.
 - **Planner dependency inheritance.** New sub-issues inherit only verified open dependencies in their own repository. An issue number from another repository is never treated as a local blocker.
+
+- **Queue status.** Queued workers are no longer displayed as running.
 
 ### Release verification
 
