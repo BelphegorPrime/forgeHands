@@ -10,6 +10,7 @@ import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-
 import { createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts';
+import { createForgejoHotfixPublicationReader } from '../src/release/hotfix-publication-forgejo.ts';
 import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../src/release/hotfix-settlement.ts';
 import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
 import { JobStore } from '../src/store/jobs.ts';
@@ -58,6 +59,7 @@ function fixture(t: { after: (callback: () => void) => void }) {
   return {
     git,
     remote,
+    remoteDirectory,
     repository,
     verifiedMerge,
     plan,
@@ -66,7 +68,7 @@ function fixture(t: { after: (callback: () => void) => void }) {
 }
 
 test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads before proposing and replaying one draft', async (t) => {
-  const { git, remote, repository, verifiedMerge, plan, writer } = fixture(t);
+  const { git, remote, remoteDirectory, repository, verifiedMerge, plan, writer } = fixture(t);
   const exact = {
     repository,
     issue: 101,
@@ -88,7 +90,9 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   let observedDefault = 'main';
   let observedReleaseTip = verifiedMerge.mergedSha;
   const stablePatch = 'v1.2.4';
-  let releaseRow: { tag_name: string; draft: boolean; prerelease: boolean } | null = null;
+  let releaseRow: { tag_name: string; draft: boolean; prerelease: boolean; target_commitish?: string } | null = null;
+  let releaseHttpMode = 'normal';
+  let releaseReadCount = 0;
   const observedPull = {
     number: exact.pullNumber,
     state: 'closed',
@@ -110,8 +114,17 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
       if (req.method === 'GET' && path === '') return res.end(JSON.stringify({ default_branch: observedDefault }));
       if (req.method === 'GET' && path === 'pulls/' + exact.pullNumber) return res.end(JSON.stringify(observedPull));
       if (req.method === 'GET' && path === 'releases/tags/' + stablePatch) {
+        releaseReadCount++;
+        if (releaseHttpMode === 'redirect') return res.writeHead(307, { location: prefix + '/redirect-target' }).end();
+        if (releaseHttpMode === 'oversized') return res.end(' '.repeat(256 * 1024 + 1));
         if (!releaseRow) return res.writeHead(404).end('{}');
-        return res.end(JSON.stringify(releaseRow));
+        return res.end(
+          JSON.stringify({
+            id: 501,
+            published_at: releaseHttpMode === 'unpublished' ? '0001-01-01T00:00:00Z' : '2026-01-01T00:00:00Z',
+            ...releaseRow,
+          }),
+        );
       }
       if (req.method === 'GET' && path.startsWith('branches/')) {
         const name = decodeURIComponent(path.slice('branches/'.length));
@@ -288,27 +301,12 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
     settlementsDirectory,
     operator: releaseEvidence.operator,
     required: releaseEvidence.required,
-    readPublishedPatch: async (target: string, tag: string) => {
-      assert.deepEqual([target, tag], [repository, stablePatch]);
-      const response = await fetch(
-        'http://127.0.0.1:' + address.port + '/api/v1/repos/' + target + '/releases/tags/' + tag,
-        {
-          headers: { authorization: 'token ' + token },
-          redirect: 'error',
-        },
-      );
-      if (response.status === 404) return null;
-      assert.equal(response.status, 200);
-      const row = (await response.json()) as NonNullable<typeof releaseRow>;
-      return {
-        repository: target,
-        tag: row.tag_name,
-        draft: row.draft,
-        prerelease: row.prerelease,
-        published: !row.draft,
-        commitSha: remote('rev-parse', 'refs/tags/' + tag + '^{commit}'),
-      };
-    },
+    readPublishedPatch: createForgejoHotfixPublicationReader({
+      origin: 'http://127.0.0.1:' + address.port,
+      repository,
+      token,
+      testLocalRemote: remoteDirectory,
+    }),
     readChecks: async (target: string, commit: string) => {
       assert.equal(target, repository);
       assert.equal(commit, exact.mergeSha);
@@ -367,6 +365,12 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
 
   const publicationBlocked = { status: 'blocked', reason: 'hotfix_settlement_patch_not_published' };
   assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  const witnessReads = releaseReadCount;
+  await assert.rejects(settlement.readPublishedPatch('other/repo', stablePatch), /evidence_unavailable/);
+  await assert.rejects(settlement.readPublishedPatch(repository, stablePatch + '-rc.1'), /evidence_unavailable/);
+  assert.equal(releaseReadCount, witnessReads);
+  releaseRow = { tag_name: stablePatch, draft: false, prerelease: false };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), settlementUnavailable, 'publication without a remote ref');
   // A published release object is insufficient if the independently peeled tag resolves to another commit.
   remote('update-ref', 'refs/tags/' + stablePatch, exact.releaseBaseSha);
   releaseRow = { tag_name: stablePatch, draft: false, prerelease: false };
@@ -380,7 +384,15 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
   releaseRow = { tag_name: 'v1.2.5', draft: false, prerelease: false };
   assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
-  releaseRow = { tag_name: stablePatch, draft: false, prerelease: false };
+  releaseRow = { tag_name: stablePatch, draft: false, prerelease: false, target_commitish: exact.releaseBaseSha };
+  assert.deepEqual(await forwardRecordedHotfix(settlement), publicationBlocked);
+  releaseRow.target_commitish = exact.mergeSha;
+  for (const mode of ['unpublished', 'redirect', 'oversized']) {
+    releaseHttpMode = mode;
+    assert.equal((await forwardRecordedHotfix(settlement)).status, 'blocked', mode);
+  }
+  releaseHttpMode = 'normal';
+  assert.equal(redirectReads, 0);
 
   const changedPolicy = [{ ...releaseEvidence.required[0], name: 'another CI check' }];
   checkRuns = [{ ...releaseEvidence.checks[0], conclusion: 'failure' }];
