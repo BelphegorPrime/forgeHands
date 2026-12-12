@@ -91,7 +91,50 @@ test('forward-port prepares just the verified merge delta and never touches eith
       throw Error('reply was lost after creation');
     },
   };
-  const proposal = { repository: 'owner/repo', issue: 16, verifiedMerge: input, writer };
+  const exact = {
+    repository: 'owner/repo',
+    issue: 16,
+    pullNumber: 16,
+    releaseBranch: input.releaseBranch,
+    releaseBaseSha,
+    headSha: approvedHeadSha,
+    mergeSha: mergedSha,
+  };
+  const required = [
+    { source: 'forgejo', name: 'ci/test' },
+    { source: 'github', name: 'image E2E' },
+  ];
+  const evidence = {
+    operator: 'marcel',
+    merge: { ...exact, merged: true },
+    approval: { ...exact, confirmed: true, confirmedBy: 'marcel' },
+    required,
+    checks: required.map((check) => ({ ...check, commitSha: mergedSha, conclusion: 'success' })),
+  };
+  const proposal = { repository: 'owner/repo', issue: 16, verifiedMerge: input, writer, evidence };
+  const cases = [
+    [{ ...evidence, merge: { ...evidence.merge, merged: false } }, 'forward_port_merge_unverified'],
+    [{ ...evidence, approval: { ...evidence.approval, headSha: releaseBaseSha } }, 'forward_port_not_confirmed'],
+    [{ ...evidence, approval: { ...evidence.approval, confirmedBy: 'forge-bot' } }, 'forward_port_not_confirmed'],
+    [
+      { ...evidence, checks: evidence.checks.map((check) => ({ ...check, commitSha: approvedHeadSha })) },
+      'forward_port_ci_not_green',
+    ],
+    [{ ...evidence, checks: [...evidence.checks, evidence.checks[0]] }, 'forward_port_ci_not_green'],
+    [{ ...evidence, checks: evidence.checks.slice(1) }, 'forward_port_ci_not_green'],
+  ] as const;
+  const neverCalled = async () => assert.fail('must not inspect or write forge before evidence is green');
+  for (const [invalid, reason] of cases) {
+    assert.deepEqual(
+      await proposeHotfixForwardPort({
+        ...proposal,
+        evidence: invalid,
+        writer: { find: neverCalled, defaultTip: neverCalled, ensureBranch: neverCalled, createDraft: neverCalled },
+      }),
+      { status: 'blocked', reason },
+    );
+  }
+  assert.equal(drafts, 0);
   assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'proposed', pullNumber: 123 });
   assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
   opens[0].destination = 'release/1.2';
