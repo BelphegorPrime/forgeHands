@@ -25,14 +25,16 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
 }
 
 function stop(server: ReturnType<typeof createServer>): Promise<void> {
-  return new Promise((resolve) => server.close(() => resolve()));
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
 }
 
 test('the real entry point records only a release receipt and dedupes a redelivery after shutdown', {
   timeout: 15_000,
 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'fh-release-command-process-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const dataFile = join(dir, 'deliveries.json');
   const jobsFile = join(dir, 'jobs.json');
   await new JobStore(jobsFile).persist();
@@ -43,8 +45,20 @@ test('the real entry point records only a release receipt and dedupes a redelive
     upstreamRequests.push(req.method + ' ' + req.url);
     res.writeHead(500).end();
   });
+  const shutdowns: (() => Promise<unknown[]>)[] = [];
+  t.after(async () => {
+    try {
+      const results = await Promise.allSettled(shutdowns.map((shutdown) => shutdown()));
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    } finally {
+      try {
+        await stop(upstream);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  });
   const fixture = 'http://127.0.0.1:' + (await listen(upstream));
-  t.after(() => stop(upstream));
   const reservation = createServer();
   const port = await listen(reservation);
   await stop(reservation);
@@ -82,13 +96,19 @@ test('the real entry point records only a release receipt and dedupes a redelive
         output += String(data);
       });
     const closed = once(child, 'close');
-    const shutdown = async () => {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-      return closed;
-    };
-    t.after(async () => {
-      await shutdown();
-    });
+    const waitForClose = () => Promise.race([closed, sleep(1_000, null, { ref: false })]);
+    let stopping: Promise<unknown[]> | undefined;
+    const shutdown = () =>
+      (stopping ??= (async () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+        const terminated = await waitForClose();
+        if (terminated) return terminated;
+        child.kill('SIGKILL');
+        const killed = await waitForClose();
+        assert.ok(killed, 'ForgeHands did not close after SIGKILL: ' + output);
+        return killed;
+      })());
+    shutdowns.push(shutdown);
     const deadline = Date.now() + 4_000;
     while (Date.now() < deadline && child.exitCode === null) {
       try {
