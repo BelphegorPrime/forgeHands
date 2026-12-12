@@ -4,6 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
@@ -17,7 +18,7 @@ import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { signPayload } from '../webhook/security.ts';
-import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
+import { hasBearerToken, hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
 import { buildStatus, renderStatus } from './status.ts';
 import { attachWebSocket } from './websocket.ts';
 
@@ -72,9 +73,10 @@ class HttpError extends Error {
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
     if (size > limit) {
+      req.resume();
       throw new HttpError('Payload too large', 413);
     }
     chunks.push(chunk);
@@ -153,6 +155,75 @@ export function createApp(
       return json(res, 200, { status: 'ok' });
     }
     const pathname = req.url?.split('?')[0];
+    const controlRead = req.method === 'GET' && pathname === '/api/control';
+    const controlAction =
+      req.method !== 'POST'
+        ? null
+        : pathname === '/api/control/drain'
+          ? 'drain'
+          : pathname === '/api/control/pause'
+            ? 'pause'
+            : pathname === '/api/control/resume'
+              ? 'resume'
+              : null;
+    if (controlRead || controlAction) {
+      if (config.mode !== 'direct' || !config.controlToken || !dispatcher)
+        return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      if (controlAction) {
+        if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(res, 400, { error: 'expected_json' });
+        let raw: Buffer;
+        if (Number(req.headers['content-length']) > config.maxBodyBytes) {
+          req.resume();
+          return json(res, 413, { error: 'invalid_body' });
+        }
+        try {
+          raw = await readBody(req, config.maxBodyBytes);
+        } catch (error) {
+          return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
+        }
+        const decoded = decodeJsonText(raw.toString('utf8'));
+        const body = recordFields(decoded.ok ? decoded.value : null);
+        const { reason, repository, route } = body;
+        const trimmed = typeof reason === 'string' ? reason.trim() : '';
+        if (
+          typeof reason !== 'string' ||
+          !trimmed ||
+          trimmed.length > 500 ||
+          /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) ||
+          reason.includes(config.controlToken) ||
+          (repository !== undefined && route !== undefined) ||
+          Object.keys(body).some((key) => key !== 'reason' && key !== 'repository' && key !== 'route')
+        )
+          return json(res, 400, { error: 'invalid_body' });
+        const repo = typeof repository === 'string' ? repository.trim().toLowerCase() : '';
+        const label = typeof route === 'string' ? route : '';
+        if (
+          (repository !== undefined && !config.allowedRepos.has(repo)) ||
+          (route !== undefined && !config.routes.has(label))
+        )
+          return json(res, 400, { error: 'invalid_scope' });
+        const scope = repo ? { repository: repo } : label ? { route: label } : {};
+        try {
+          await dispatcher.changeControl(controlAction, scope, trimmed);
+        } catch {
+          logger.error('Control action could not be saved');
+          return json(res, 500, { error: 'control_write_failed' });
+        }
+        logger.log?.('Control action saved', {
+          time: new Date().toISOString(),
+          action: controlAction,
+          scope: controlKey(scope),
+          actor: CONTROL_ACTOR,
+          reason: trimmed,
+        });
+      }
+      return json(res, 200, { scopes: controlSnapshot(dispatcher.jobs) });
+    }
     if (req.method === 'GET' && pathname === '/openapi.yaml') {
       res.writeHead(200, {
         'content-type': 'application/yaml; charset=utf-8',

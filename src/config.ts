@@ -535,6 +535,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   // STATUS_TOKEN protects /status, /status.json and /metrics (direct mode); without it they are open, as before.
   const statusToken = env.STATUS_TOKEN || null;
   if (statusToken !== null && statusToken.length < 16) throw new Error('STATUS_TOKEN must be at least 16 characters');
+  const controlToken = env.CONTROL_TOKEN || null;
+  if (controlToken !== null && (controlToken.length < 16 || /\s/.test(controlToken)))
+    throw new Error('CONTROL_TOKEN must be at least 16 characters and contain no whitespace');
+  if (controlToken !== null && controlToken === statusToken)
+    throw new Error('CONTROL_TOKEN must differ from STATUS_TOKEN');
+  if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'CONTROL_TOKEN'))
+    throw new Error('CONTROL_TOKEN must not be listed in AGENT_SECRETS');
   const statusPublic = statusPublicOf(env.STATUS_PUBLIC);
   if (statusPublic && statusToken !== null)
     throw new Error(
@@ -547,6 +554,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     allowedRepos,
     allowedSenders,
     statusToken,
+    controlToken,
     statusPublic,
     dataFile,
     port,
