@@ -544,6 +544,79 @@ export function closedTickets(jobs: JobStore): Set<string> {
   return new Set([...byIssue].filter(([, closed]) => closed).map(([key]) => key));
 }
 
+export function humanWaitRows(
+  config: DirectConfig,
+  jobs: JobStore,
+  waiting: readonly HumanWaitInput[],
+): Status['waiting_for_human'] {
+  const closed = closedTickets(jobs);
+  const latestIssueRun = new Map<string, Job>();
+  for (const job of jobs.list()) {
+    const base = job.key.split(':')[0];
+    const route = config.routes.get(job.label);
+    if (route?.kind === 'issue' && !job.event?.pull_request) latestIssueRun.set(base, job);
+  }
+  return [
+      ...[...latestIssueRun].flatMap(([key, job]) => {
+        if (job.result !== 'plan_question' || job.status !== 'done' || !job.finished || job.archived_view) return [];
+        const labels = jobs.getLabels(key);
+        if (
+          !labels?.includes(job.label) ||
+          [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
+        )
+          return [];
+        return [
+          waitingRow(config, {
+            repository: job.event.repository.full_name,
+            issue: job.event.issue.number,
+            pr: null,
+            since: new Date(job.finished).toISOString().slice(0, 10),
+            reason: 'plan_question',
+            title: job.event.issue.title,
+          }),
+        ];
+      }),
+      ...waiting
+        .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
+        .map((entry) =>
+          waitingRow(config, {
+            repository: entry.repository,
+            issue: entry.issue,
+            pr: entry.pr,
+            since: new Date(entry.since).toISOString().slice(0, 10),
+            reason: entry.reason,
+            ...(entry.title ? { title: entry.title } : {}),
+          }),
+        ),
+      ...[...jobs.stalled.values()]
+        .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
+        .map((record) =>
+          waitingRow(config, {
+            repository: record.repository,
+            issue: record.issue,
+            pr: null,
+            since: new Date(record.at).toISOString().slice(0, 10),
+            reason: 'stalled_ticket',
+          }),
+        ),
+      ...[...jobs.epicGaps.values()]
+        .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
+        .map((record: EpicGapRecord) => {
+          const remaining = record.not_met?.length;
+          const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
+          const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
+          return waitingRow(config, {
+            repository: record.repository,
+            issue: record.issue,
+            pr: null,
+            since: new Date(record.at).toISOString().slice(0, 10),
+            reason,
+          });
+        }),
+
+  ];
+}
+
 export function buildStatus(
   config: DirectConfig,
   jobs: JobStore,
@@ -792,64 +865,7 @@ export function buildStatus(
     issues,
     expensive: expensiveIssues(issues),
     hidden,
-    waiting_for_human: [
-      ...[...latestIssueRun].flatMap(([key, job]) => {
-        if (job.result !== 'plan_question' || job.status !== 'done' || !job.finished || job.archived_view) return [];
-        const labels = jobs.getLabels(key);
-        if (
-          !labels?.includes(job.label) ||
-          [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
-        )
-          return [];
-        return [
-          waitingRow(config, {
-            repository: job.event.repository.full_name,
-            issue: job.event.issue.number,
-            pr: null,
-            since: new Date(job.finished).toISOString().slice(0, 10),
-            reason: 'plan_question',
-            title: job.event.issue.title,
-          }),
-        ];
-      }),
-      ...waiting
-        .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
-        .map((entry) =>
-          waitingRow(config, {
-            repository: entry.repository,
-            issue: entry.issue,
-            pr: entry.pr,
-            since: new Date(entry.since).toISOString().slice(0, 10),
-            reason: entry.reason,
-            ...(entry.title ? { title: entry.title } : {}),
-          }),
-        ),
-      ...[...jobs.stalled.values()]
-        .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
-        .map((record) =>
-          waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason: 'stalled_ticket',
-          }),
-        ),
-      ...[...jobs.epicGaps.values()]
-        .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
-        .map((record: EpicGapRecord) => {
-          const remaining = record.not_met?.length;
-          const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
-          const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
-          return waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason,
-          });
-        }),
-    ],
+    waiting_for_human: humanWaitRows(config, jobs, waiting),
     workspace,
     factory: buildFactory(config, jobs, issues, closed, options.preflight ?? null),
     ...(options.idle
