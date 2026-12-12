@@ -13,6 +13,8 @@ import {
   Sparkles,
   Wifi,
   WifiOff,
+  HeartPulse,
+  UserRound,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { decodeJsonText } from '../../src/utils/json-decoder.ts';
@@ -23,13 +25,27 @@ import { Button } from './components/ui/button.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card.tsx';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
-import { listedIssues } from './factory-view.ts';
+import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
 import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from './types.ts';
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
+type Page = 'overview' | 'tickets' | 'waiting' | 'repositories' | 'health';
+
+const pageNames: Record<Page, string> = {
+  overview: 'Overview',
+  tickets: 'Tickets',
+  waiting: 'Waiting for human',
+  repositories: 'Repositories',
+  health: 'Factory health',
+};
+
+function hashPage(): Page {
+  const value = location.hash.replace(/^#\/?/, '');
+  return value in pageNames ? (value as Page) : 'overview';
+}
 
 const money = (amount: number) =>
   new Intl.NumberFormat(undefined, {
@@ -140,6 +156,8 @@ function App() {
   const [windowKey, setWindowKey] = useState<WindowKey>('last_7_days');
   const [filter, setFilter] = useState<IssueFilter>('all');
   const [query, setQuery] = useState('');
+  const [project, setProject] = useState('all');
+  const [page, setPage] = useState<Page>(hashPage);
 
   useEffect(() => {
     let stopped = false;
@@ -215,11 +233,31 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onHashChange = () => setPage(hashPage());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const entries = status ? Object.entries(status.summary) : [];
+  const projects = entries.map(([repository]) => repository).sort((a, b) => a.localeCompare(b));
+  const visibleEntries = entries.filter(([repository]) => project === 'all' || repository === project);
+  const issueRepository = (issue: Issue) => {
+    const match = /^(.*)#\d+$/.exec(issue.issue);
+    return match ? match[1] : '';
+  };
+  const matchesProject = (issue: Issue) => project === 'all' || issueRepository(issue) === project;
+  const waitingForProject =
+    status?.waiting_for_human.filter((entry) => project === 'all' || entry.repository === project) ?? [];
+  const operatorTickets =
+    status?.factory.operator_tickets.list.filter(
+      (entry) => project === 'all' || entry.issue.startsWith(project + '#'),
+    ) ?? [];
+
   const waitingForHuman = new Set(
     status?.waiting_for_human.map((entry) => entry.repository.toLowerCase() + '#' + entry.issue),
   );
-  const totals = entries.reduce(
+  const totals = visibleEntries.reduce(
     (result, [, repository]) => {
       const summary: Summary = repository[windowKey];
       result.merged += summary.merged;
@@ -232,12 +270,15 @@ function App() {
   const visibleIssues =
     listedIssues(status?.issues ?? []).filter(
       (issue) =>
+        matchesProject(issue) &&
         matchesFilter(issue, filter, waitingForHuman) &&
         (issue.issue + ' ' + issue.title + ' ' + issue.state + ' ' + issue.runs.map((run) => run.label).join(' '))
           .toLowerCase()
           .includes(query.toLowerCase()),
     ) || [];
-  const activeTickets = status?.issues.filter((issue) => matchesFilter(issue, 'active', waitingForHuman)).length || 0;
+  const activeTickets =
+    status?.issues.filter((issue) => matchesProject(issue) && matchesFilter(issue, 'active', waitingForHuman)).length ||
+    0;
   const updatedAt = status ? timeLabel(status.generated) : '—';
   const filterTabs: { value: IssueFilter; label: string; title?: string }[] = [
     { value: 'all', label: 'Open' },
@@ -260,18 +301,21 @@ function App() {
           </span>
         </a>
         <div className="sidebar-label">WORKSPACE</div>
-        <a className="nav-item active" href="#overview">
+        <a className={'nav-item ' + (page === 'overview' ? 'active' : '')} href="#/overview">
           <Activity size={17} /> Overview
         </a>
-        <a className="nav-item" href="#tickets">
+        <a className={'nav-item ' + (page === 'tickets' ? 'active' : '')} href="#/tickets">
           <GitPullRequest size={17} /> Tickets{' '}
-          <span>{status?.issues.filter((issue) => !issue.closed).length || 0}</span>
+          <span>{status?.issues.filter((issue) => matchesProject(issue) && !issue.closed).length || 0}</span>
         </a>
-        <a className="nav-item" href="#repositories">
-          <Layers3 size={17} /> Repositories <span>{entries.length}</span>
+        <a className={'nav-item ' + (page === 'waiting' ? 'active' : '')} href="#/waiting">
+          <UserRound size={17} /> Waiting for human <span>{waitingForProject.length}</span>
         </a>
-        <a className="nav-item" href="#factory">
-          <ClipboardCheck size={17} /> Factory health
+        <a className={'nav-item ' + (page === 'repositories' ? 'active' : '')} href="#/repositories">
+          <Layers3 size={17} /> Repositories <span>{visibleEntries.length}</span>
+        </a>
+        <a className={'nav-item ' + (page === 'health' ? 'active' : '')} href="#/health">
+          <HeartPulse size={17} /> Factory health
         </a>
         <div className="sidebar-bottom">
           <div className="sidebar-status">
@@ -283,9 +327,24 @@ function App() {
       <main className="main-area" id="overview">
         <header className="topbar">
           <div className="breadcrumb">
-            ForgeHands <span>/</span> Overview
+            ForgeHands <span>/</span> {pageNames[page]}
           </div>
           <div className="topbar-right">
+            <label className="project-filter">
+              <Layers3 size={13} />
+              <select
+                value={project}
+                onChange={(event) => setProject(event.target.value)}
+                aria-label="Filter by project"
+              >
+                <option value="all">All projects</option>
+                {projects.map((repository) => (
+                  <option key={repository} value={repository}>
+                    {repository}
+                  </option>
+                ))}
+              </select>
+            </label>
             <Badge variant={connection === 'live' ? 'success' : 'warning'} className="connection-badge">
               {connection === 'live' ? <Wifi size={13} /> : <WifiOff size={13} />} {connectionText(connection)}
             </Badge>
@@ -296,26 +355,38 @@ function App() {
         <div className="page-content">
           <section className="page-heading">
             <div>
-              <p className="eyebrow">OPERATIONS OVERVIEW</p>
-              <h1>Agent activity</h1>
-              <p className="page-subtitle">Current runs, merge outcomes, and ticket queues.</p>
+              <p className="eyebrow">{page === 'overview' ? 'OPERATIONS OVERVIEW' : pageNames[page].toUpperCase()}</p>
+              <h1>{page === 'overview' ? 'Agent activity' : pageNames[page]}</h1>
+              <p className="page-subtitle">
+                {page === 'overview'
+                  ? 'What needs attention and what is moving now.'
+                  : page === 'tickets'
+                    ? 'Current work from the job ledger.'
+                    : page === 'waiting'
+                      ? 'Tickets handed to a human.'
+                      : page === 'repositories'
+                        ? 'Project outcomes and dispatcher capacity.'
+                        : 'Watchdogs, merge decisions, and end-to-end checks.'}
+              </p>
             </div>
-            <div className="window-control" aria-label="Summary time window">
-              <Button
-                variant={windowKey === 'last_7_days' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setWindowKey('last_7_days')}
-              >
-                7 days
-              </Button>
-              <Button
-                variant={windowKey === 'last_30_days' ? 'default' : 'outline'}
-                size="sm"
-                onClick={() => setWindowKey('last_30_days')}
-              >
-                30 days
-              </Button>
-            </div>
+            {(page === 'overview' || page === 'repositories') && (
+              <div className="window-control" aria-label="Summary time window">
+                <Button
+                  variant={windowKey === 'last_7_days' ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setWindowKey('last_7_days')}
+                >
+                  7 days
+                </Button>
+                <Button
+                  variant={windowKey === 'last_30_days' ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setWindowKey('last_30_days')}
+                >
+                  30 days
+                </Button>
+              </div>
+            )}
           </section>
 
           {status?.dry_run && (
@@ -336,267 +407,353 @@ function App() {
             </div>
           )}
 
-          {status && <WaitingForHuman status={status} />}
-          {status && <OperatorCard status={status} />}
+          {(page === 'overview' || page === 'repositories') && (
+            <section className="metric-grid" aria-label="Summary metrics">
+              <Metric
+                icon={Activity}
+                label="Running now"
+                value={String(status?.limits.running ?? '—')}
+                detail={
+                  status ? 'of ' + status.limits.max_concurrent + ' concurrent slots' : 'Connecting to the ledger'
+                }
+                tone="tone-red"
+              />
+              <Metric
+                icon={CircleCheck}
+                label="Merged tickets"
+                value={String(totals.merged)}
+                detail={status ? String(visibleEntries.length) + ' repositories in this window' : 'Last 7 days'}
+                tone="tone-green"
+              />
+              <Metric
+                icon={Clock3}
+                label="Waiting for a human"
+                value={String(waitingForProject.length)}
+                detail={String(activeTickets) + ' tickets actively moving'}
+                tone="tone-amber"
+              />
+              <Metric
+                icon={Coins}
+                label="Run cost"
+                value={money(totals.cost)}
+                detail={windowKey === 'last_7_days' ? 'Across the last 7 days' : 'Across the last 30 days'}
+                tone="tone-rose"
+              />
+            </section>
+          )}
 
-          <section className="metric-grid" aria-label="Summary metrics">
-            <Metric
-              icon={Activity}
-              label="Running now"
-              value={String(status?.limits.running ?? '—')}
-              detail={status ? 'of ' + status.limits.max_concurrent + ' concurrent slots' : 'Connecting to the ledger'}
-              tone="tone-red"
-            />
-            <Metric
-              icon={CircleCheck}
-              label="Merged tickets"
-              value={String(totals.merged)}
-              detail={status ? String(entries.length) + ' repositories in this window' : 'Last 7 days'}
-              tone="tone-green"
-            />
-            <Metric
-              icon={Clock3}
-              label="Waiting for a human"
-              value={String(status?.waiting_for_human.length ?? '—')}
-              detail={String(activeTickets) + ' tickets actively moving'}
-              tone="tone-amber"
-            />
-            <Metric
-              icon={Coins}
-              label="Run cost"
-              value={money(totals.cost)}
-              detail={windowKey === 'last_7_days' ? 'Across the last 7 days' : 'Across the last 30 days'}
-              tone="tone-rose"
-            />
-          </section>
+          {page === 'overview' && (
+            <div className="overview-grid">
+              <Card className="panel attention-panel">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Needs attention</CardTitle>
+                    <p className="panel-subtitle">Human hand-offs and operator prerequisites</p>
+                  </div>
+                  <span className="panel-icon warm">
+                    <UserRound size={17} />
+                  </span>
+                </CardHeader>
+                <CardContent className="attention-content">
+                  {waitingForProject.length ? (
+                    waitingForProject.slice(0, 5).map((entry) => (
+                      <a
+                        className="attention-row"
+                        key={entry.repository + '#' + entry.issue}
+                        href={entry.issue_url ?? entry.pr_url ?? '#'}
+                      >
+                        <strong>
+                          {entry.repository} #{entry.issue}
+                        </strong>
+                        <span>{reasonLabel(entry.reason)}</span>
+                      </a>
+                    ))
+                  ) : (
+                    <div className="attention-empty">
+                      <CircleCheck size={18} /> Nothing waiting for a human
+                    </div>
+                  )}
+                  {operatorTickets.length > 0 && (
+                    <a className="attention-footer" href="#/waiting">
+                      {operatorTickets.length} operator prerequisite{operatorTickets.length === 1 ? '' : 's'}{' '}
+                      <ArrowUpRight size={13} />
+                    </a>
+                  )}
+                </CardContent>
+              </Card>
 
-          <div className="section-grid">
-            <Card className="panel summary-panel" id="repositories">
-              <CardHeader className="panel-header">
-                <div>
-                  <CardTitle>Repository health</CardTitle>
-                  <p className="panel-subtitle">Merge outcomes and retries in the selected window</p>
+              <Card className="panel overview-tickets">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Active tickets</CardTitle>
+                    <p className="panel-subtitle">Most recent work across selected projects</p>
+                  </div>
+                  <a className="panel-link" href="#/tickets">
+                    View all <ArrowUpRight size={13} />
+                  </a>
+                </CardHeader>
+                <CardContent className="attention-content">
+                  {listedIssues(status?.issues ?? [])
+                    .filter((issue) => matchesProject(issue) && !issue.closed)
+                    .slice(0, 6)
+                    .map((issue) => (
+                      <a
+                        className="ticket-row"
+                        key={issue.issue}
+                        href={issue.issue_url ?? '#'}
+                        target={issue.issue_url ? '_blank' : undefined}
+                      >
+                        <span>
+                          <strong>{issue.issue}</strong>
+                          <small>{issue.title || 'Untitled ticket'}</small>
+                        </span>
+                        <Badge variant={issueVariant(issue)}>{issue.state}</Badge>
+                      </a>
+                    ))}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {page === 'repositories' && (
+            <div className="section-grid">
+              <Card className="panel summary-panel" id="repositories">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Repository health</CardTitle>
+                    <p className="panel-subtitle">Merge outcomes and retries in the selected window</p>
+                  </div>
+                  <span className="panel-icon">
+                    <Layers3 size={17} />
+                  </span>
+                </CardHeader>
+                <CardContent className="table-content">
+                  {visibleEntries.length ? (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Repository</TableHead>
+                          <TableHead>Merged</TableHead>
+                          <TableHead>Blocked</TableHead>
+                          <TableHead>Rounds without commit</TableHead>
+                          <TableHead>Retries</TableHead>
+                          <TableHead>Infrastructure failures</TableHead>
+                          <TableHead className="align-right">Cost</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {visibleEntries.map(([repository, data]) => {
+                          const summary = data[windowKey];
+                          return (
+                            <TableRow key={repository}>
+                              <TableCell>
+                                <span className="repo-name">
+                                  <span className="repo-dot" />
+                                  {repository}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <strong>{summary.merged}</strong>
+                                <span className="table-muted"> ({summary.merged_without_human} automatic)</span>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={summary.blocked ? 'danger' : 'secondary'}>{summary.blocked}</Badge>
+                              </TableCell>
+                              <TableCell>{summary.rounds_without_commit}</TableCell>
+                              <TableCell>
+                                {summary.review_retries} / {summary.error_retries}
+                              </TableCell>
+                              <TableCell>{summary.infra_failures}</TableCell>
+                              <TableCell className="align-right">{money(summary.cost)}</TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  ) : (
+                    <div className="empty-repositories">
+                      <Layers3 size={20} />
+                      <span>No repository activity yet</span>
+                    </div>
+                  )}
+                </CardContent>
+                <div className="panel-footer">
+                  <Sparkles size={14} /> Median merge time is shown from ledger history
                 </div>
-                <span className="panel-icon">
-                  <Layers3 size={17} />
-                </span>
+              </Card>
+
+              <Card className="panel capacity-panel">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Capacity</CardTitle>
+                    <p className="panel-subtitle">Current dispatcher limits</p>
+                  </div>
+                  <span className="panel-icon warm">
+                    <Activity size={17} />
+                  </span>
+                </CardHeader>
+                <CardContent className="capacity-content">
+                  <div className="capacity-number">
+                    <strong>{status?.limits.running ?? '—'}</strong>
+                    <span>active / {status?.limits.max_concurrent ?? '—'} slots</span>
+                  </div>
+                  <div className="capacity-track">
+                    <span
+                      style={{
+                        width: status
+                          ? Math.min(100, (status.limits.running / Math.max(1, status.limits.max_concurrent)) * 100) +
+                            '%'
+                          : '0%',
+                      }}
+                    />
+                  </div>
+                  <div className="capacity-meta">
+                    <span>
+                      <CircleDashed size={14} /> Max rounds
+                    </span>
+                    <strong>{status?.limits.max_rounds ?? '—'}</strong>
+                  </div>
+                  <div className="capacity-meta">
+                    <span>
+                      <ArrowUpRight size={14} /> Starts per hour
+                    </span>
+                    <strong>{status?.limits.max_runs_per_hour ?? '—'}</strong>
+                  </div>
+                  <div className="capacity-meta">
+                    <span>
+                      <ShieldAlert size={14} /> Blocked
+                    </span>
+                    <strong>{totals.blocked}</strong>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {status && <CloneBreaker breaker={status.clone_breaker} />}
+            </div>
+          )}
+
+          {page === 'waiting' && status && (
+            <>
+              <WaitingForHuman status={status} project={project === 'all' ? undefined : project} />
+              <OperatorCard status={status} project={project === 'all' ? undefined : project} />
+            </>
+          )}
+
+          {page === 'health' && status && <FactoryHealth status={status} />}
+
+          {page === 'tickets' && (
+            <Card className="panel tickets-panel" id="tickets">
+              <CardHeader className="tickets-header">
+                <div>
+                  <CardTitle>Ticket activity</CardTitle>
+                  <p className="panel-subtitle">Latest known work from the job ledger</p>
+                </div>
+                <label className="search-box">
+                  <Search size={16} />
+                  <input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Search tickets"
+                    aria-label="Search tickets"
+                  />
+                </label>
               </CardHeader>
-              <CardContent className="table-content">
-                {entries.length ? (
-                  <Table>
+              <CardContent className="tickets-content">
+                <Tabs value={filter} onValueChange={(value) => setFilter(value as IssueFilter)}>
+                  <TabsList>
+                    {filterTabs.map((tab) => (
+                      <TabsTrigger key={tab.value} value={tab.value} title={tab.title}>
+                        {tab.label}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+                {status && status.factory.deleted_in_forge > 0 && (
+                  <p className="table-muted deleted-note">
+                    {status.factory.deleted_in_forge} deleted in the forge, not listed
+                  </p>
+                )}
+                {visibleIssues.length ? (
+                  <Table className="ticket-table">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Repository</TableHead>
-                        <TableHead>Merged</TableHead>
-                        <TableHead>Blocked</TableHead>
-                        <TableHead>Rounds without commit</TableHead>
-                        <TableHead>Retries</TableHead>
-                        <TableHead>Infrastructure failures</TableHead>
+                        <TableHead>Ticket</TableHead>
+                        <TableHead>State</TableHead>
+                        <TableHead>Current runs</TableHead>
+                        <TableHead>Rounds</TableHead>
+                        <TableHead>Last started</TableHead>
                         <TableHead className="align-right">Cost</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {entries.map(([repository, data]) => {
-                        const summary = data[windowKey];
+                      {visibleIssues.map((issue) => {
+                        const run = issue.runs[0];
                         return (
-                          <TableRow key={repository}>
+                          <TableRow key={issue.issue}>
                             <TableCell>
-                              <span className="repo-name">
-                                <span className="repo-dot" />
-                                {repository}
-                              </span>
+                              <div className="ticket-title">
+                                <strong>
+                                  {issue.issue_url ? (
+                                    <a
+                                      className="ticket-link"
+                                      href={issue.issue_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                    >
+                                      {issue.issue}
+                                    </a>
+                                  ) : (
+                                    issue.issue
+                                  )}
+                                </strong>
+                                {issue.pr &&
+                                  (issue.pr_url ? (
+                                    <a className="pr-tag" href={issue.pr_url} target="_blank" rel="noopener noreferrer">
+                                      PR #{issue.pr}
+                                    </a>
+                                  ) : (
+                                    <span className="pr-tag">PR #{issue.pr}</span>
+                                  ))}
+                                <span>{issue.title || 'Untitled ticket'}</span>
+                              </div>
                             </TableCell>
                             <TableCell>
-                              <strong>{summary.merged}</strong>
-                              <span className="table-muted"> ({summary.merged_without_human} automatic)</span>
+                              <Badge variant={issueVariant(issue)}>
+                                <LinkedText text={issue.state} links={issue.state_links} />
+                              </Badge>
                             </TableCell>
                             <TableCell>
-                              <Badge variant={summary.blocked ? 'danger' : 'secondary'}>{summary.blocked}</Badge>
+                              <div className="run-labels">
+                                {issue.runs.slice(0, 3).map((item) => (
+                                  <span key={item.label + item.kind} className={'run-chip run-' + item.status}>
+                                    {item.label} · {item.status}
+                                  </span>
+                                ))}
+                                {issue.runs.length > 3 && <span className="table-muted">+{issue.runs.length - 3}</span>}
+                              </div>
                             </TableCell>
-                            <TableCell>{summary.rounds_without_commit}</TableCell>
                             <TableCell>
-                              {summary.review_retries} / {summary.error_retries}
+                              {issue.rounds}/{status?.limits.max_rounds ?? '—'}
                             </TableCell>
-                            <TableCell>{summary.infra_failures}</TableCell>
-                            <TableCell className="align-right">{money(summary.cost)}</TableCell>
+                            <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
+                            <TableCell className="align-right">
+                              {money(issue.runs.reduce((sum, item) => sum + (item.cost || 0), 0))}
+                            </TableCell>
                           </TableRow>
                         );
                       })}
                     </TableBody>
                   </Table>
                 ) : (
-                  <div className="empty-repositories">
-                    <Layers3 size={20} />
-                    <span>No repository activity yet</span>
+                  <div className="empty-state">
+                    <GitPullRequest size={22} />
+                    <strong>No tickets in this view</strong>
+                    <span>Try another filter or search term.</span>
                   </div>
                 )}
               </CardContent>
-              <div className="panel-footer">
-                <Sparkles size={14} /> Median merge time is shown from ledger history
-              </div>
             </Card>
-
-            <Card className="panel capacity-panel">
-              <CardHeader className="panel-header">
-                <div>
-                  <CardTitle>Capacity</CardTitle>
-                  <p className="panel-subtitle">Current dispatcher limits</p>
-                </div>
-                <span className="panel-icon warm">
-                  <Activity size={17} />
-                </span>
-              </CardHeader>
-              <CardContent className="capacity-content">
-                <div className="capacity-number">
-                  <strong>{status?.limits.running ?? '—'}</strong>
-                  <span>active / {status?.limits.max_concurrent ?? '—'} slots</span>
-                </div>
-                <div className="capacity-track">
-                  <span
-                    style={{
-                      width: status
-                        ? Math.min(100, (status.limits.running / Math.max(1, status.limits.max_concurrent)) * 100) + '%'
-                        : '0%',
-                    }}
-                  />
-                </div>
-                <div className="capacity-meta">
-                  <span>
-                    <CircleDashed size={14} /> Max rounds
-                  </span>
-                  <strong>{status?.limits.max_rounds ?? '—'}</strong>
-                </div>
-                <div className="capacity-meta">
-                  <span>
-                    <ArrowUpRight size={14} /> Starts per hour
-                  </span>
-                  <strong>{status?.limits.max_runs_per_hour ?? '—'}</strong>
-                </div>
-                <div className="capacity-meta">
-                  <span>
-                    <ShieldAlert size={14} /> Blocked
-                  </span>
-                  <strong>{totals.blocked}</strong>
-                </div>
-              </CardContent>
-            </Card>
-
-            {status && <CloneBreaker breaker={status.clone_breaker} />}
-          </div>
-
-          {status && <FactoryHealth status={status} />}
-
-          <Card className="panel tickets-panel" id="tickets">
-            <CardHeader className="tickets-header">
-              <div>
-                <CardTitle>Ticket activity</CardTitle>
-                <p className="panel-subtitle">Latest known work from the job ledger</p>
-              </div>
-              <label className="search-box">
-                <Search size={16} />
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search tickets"
-                  aria-label="Search tickets"
-                />
-              </label>
-            </CardHeader>
-            <CardContent className="tickets-content">
-              <Tabs value={filter} onValueChange={(value) => setFilter(value as IssueFilter)}>
-                <TabsList>
-                  {filterTabs.map((tab) => (
-                    <TabsTrigger key={tab.value} value={tab.value} title={tab.title}>
-                      {tab.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-              {status && status.factory.deleted_in_forge > 0 && (
-                <p className="table-muted deleted-note">
-                  {status.factory.deleted_in_forge} deleted in the forge, not listed
-                </p>
-              )}
-              {visibleIssues.length ? (
-                <Table className="ticket-table">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Ticket</TableHead>
-                      <TableHead>State</TableHead>
-                      <TableHead>Current runs</TableHead>
-                      <TableHead>Rounds</TableHead>
-                      <TableHead>Last started</TableHead>
-                      <TableHead className="align-right">Cost</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {visibleIssues.map((issue) => {
-                      const run = issue.runs[0];
-                      return (
-                        <TableRow key={issue.issue}>
-                          <TableCell>
-                            <div className="ticket-title">
-                              <strong>
-                                {issue.issue_url ? (
-                                  <a
-                                    className="ticket-link"
-                                    href={issue.issue_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    {issue.issue}
-                                  </a>
-                                ) : (
-                                  issue.issue
-                                )}
-                              </strong>
-                              {issue.pr &&
-                                (issue.pr_url ? (
-                                  <a className="pr-tag" href={issue.pr_url} target="_blank" rel="noopener noreferrer">
-                                    PR #{issue.pr}
-                                  </a>
-                                ) : (
-                                  <span className="pr-tag">PR #{issue.pr}</span>
-                                ))}
-                              <span>{issue.title || 'Untitled ticket'}</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={issueVariant(issue)}>
-                              <LinkedText text={issue.state} links={issue.state_links} />
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <div className="run-labels">
-                              {issue.runs.slice(0, 3).map((item) => (
-                                <span key={item.label + item.kind} className={'run-chip run-' + item.status}>
-                                  {item.label} · {item.status}
-                                </span>
-                              ))}
-                              {issue.runs.length > 3 && <span className="table-muted">+{issue.runs.length - 3}</span>}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            {issue.rounds}/{status?.limits.max_rounds ?? '—'}
-                          </TableCell>
-                          <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
-                          <TableCell className="align-right">
-                            {money(issue.runs.reduce((sum, item) => sum + (item.cost || 0), 0))}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              ) : (
-                <div className="empty-state">
-                  <GitPullRequest size={22} />
-                  <strong>No tickets in this view</strong>
-                  <span>Try another filter or search term.</span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          )}
 
           <footer className="page-footer">
             <span>

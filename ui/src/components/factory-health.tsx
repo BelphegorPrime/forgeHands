@@ -485,9 +485,12 @@ function CountList({
 }
 
 // The operator prerequisites: tickets labelled for the operator, that wait for a person. Shown right under "Waiting for a human".
-export function OperatorCard({ status }: { status: DashboardStatus }) {
+export function OperatorCard({ status, project }: { status: DashboardStatus; project?: string }) {
   const { operator_tickets: operator } = status.factory;
-  const rows = operatorRows(operator.list, status.generated);
+  const rows = operatorRows(
+    operator.list.filter((entry) => !project || entry.issue.startsWith(project + '#')),
+    status.generated,
+  );
   return (
     <Card className="panel waiting-panel" id="waiting-operator">
       <CardHeader className="panel-header">
@@ -526,8 +529,8 @@ export function OperatorCard({ status }: { status: DashboardStatus }) {
 }
 
 // The waiting list, first on the page: the reasons are shown as words, unknown ones too.
-export function WaitingForHuman({ status }: { status: DashboardStatus }) {
-  const entries = status.waiting_for_human;
+export function WaitingForHuman({ status, project }: { status: DashboardStatus; project?: string }) {
+  const entries = status.waiting_for_human.filter((entry) => !project || entry.repository === project);
   return (
     <Card className="panel waiting-panel" id="waiting">
       <CardHeader className="panel-header">
