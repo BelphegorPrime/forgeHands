@@ -1,7 +1,7 @@
 openapi: 3.2.0
 info:
   title: ForgeHands
-  version: 1.0.0-rc.8
+  version: 1.0.0-rc.9
   description: Forge webhook intake, service health, and direct-mode monitoring for ForgeHands.
 servers:
   - url: /
