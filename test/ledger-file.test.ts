@@ -144,6 +144,47 @@ async function roundTrip(content) {
   await store.persist(NOW);
   return { store, saved: JSON.parse(await readFile(file, 'utf8')) };
 }
+test('a version 2 ledger without meta.provider_breakers stays without it', async () => {
+  const input = fullLedger();
+  const { saved } = await roundTrip(input);
+  assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+  assert.equal(saved.meta.digest_sent, input.meta.digest_sent);
+  assert.deepEqual(saved.meta.e2e, input.meta.e2e);
+  assert.deepEqual(saved.jobs.map(({ id }) => id), ['a', 'active-old']);
+});
+test('provider breakers keep valid records and drop invalid siblings', async () => {
+  const input = fullLedger();
+  const open = {
+    state: 'open', opened_at: 1000, retry_at: 2000, trial: null,
+    failures: [{ conversation: 'c1', at: 900 }],
+  };
+  const halfOpen = {
+    state: 'half_open', opened_at: 1000, retry_at: 2000,
+    trial: { owner: 'job-1', conversation: 'c2', started: 1500, deadline: 2500 },
+    failures: [],
+  };
+  input.meta.provider_breakers = JSON.parse(`{"open":${JSON.stringify(open)},"half_open":${JSON.stringify(halfOpen)},"bad_state":${JSON.stringify({ ...open, state: 'bogus' })},"bad_failure":${JSON.stringify({ ...open, failures: [{ at: 900 }] })},"__proto__":${JSON.stringify(open)}}`);
+  const { saved } = await roundTrip(input);
+  assert.deepEqual(Object.keys(saved.meta.provider_breakers), ['open', 'half_open', '__proto__']);
+  assert.deepEqual(saved.meta.provider_breakers.open, open);
+  assert.deepEqual(saved.meta.provider_breakers.half_open, halfOpen);
+  assert.deepEqual(saved.meta.provider_breakers.__proto__, open);
+  assert.equal(Object.hasOwn(saved.meta.provider_breakers, 'bad_state'), false);
+  assert.equal(Object.hasOwn(saved.meta.provider_breakers, 'bad_failure'), false);
+  assert.equal(({}).state, undefined);
+  assert.equal(Object.hasOwn(Object.prototype, 'state'), false);
+  assert.equal(Object.hasOwn(Object.prototype, 'failures'), false);
+});
+test('an invalid meta.provider_breakers (not an object) is ignored without touching the rest of meta', async () => {
+  for (const invalid of ['text', [], null]) {
+    const input = fullLedger();
+    input.meta.provider_breakers = invalid;
+    const { saved } = await roundTrip(input);
+    assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+    assert.equal(saved.meta.digest_sent, input.meta.digest_sent);
+    assert.deepEqual(saved.meta.e2e, input.meta.e2e);
+  }
+});
 
 beforeEach(async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
