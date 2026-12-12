@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 
-test('forward-port prepares just the verified merge delta and never touches either source ref', (t) => {
+import { proposeHotfixForwardPort } from '../src/release/hotfix-forward-pr.ts';
+
+test('forward-port prepares just the verified merge delta and never touches either source ref', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-test-forward-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -56,6 +58,48 @@ test('forward-port prepares just the verified merge delta and never touches eith
   assert.equal(git('status', '--porcelain'), '');
   assert.equal(prepareHotfixForwardPort({ ...input, defaultSha: releaseBaseSha }).status, 'blocked');
   assert.equal(prepareHotfixForwardPort({ ...input, approvedHeadSha: releaseBaseSha }).status, 'blocked');
+
+  let drafts = 0;
+  let opens: Array<{
+    number: number;
+    repository: string;
+    source: string;
+    destination: string;
+    headSha: string;
+    sourceMerge: string;
+  }> = [];
+  const headSha = 'a'.repeat(40);
+  const writer = {
+    find: async () => opens,
+    defaultTip: async () => defaultSha,
+    ensureBranch: async (_repo: string, plan: typeof result, allowCreate: boolean) => {
+      assert.equal(allowCreate, opens.length === 0);
+      assert.equal(plan.sourceSha, mergedSha);
+      assert.equal(plan.destinationSha, defaultSha);
+      return headSha;
+    },
+    createDraft: async (
+      repository: string,
+      pr: { source: string; destination: string; title: string; body: string },
+    ) => {
+      drafts++;
+      assert.match(pr.title, /^WIP: /);
+      assert.doesNotMatch(pr.body, /closes #/i);
+      opens = [
+        { number: 123, repository, source: pr.source, destination: pr.destination, headSha, sourceMerge: mergedSha },
+      ];
+      throw Error('reply was lost after creation');
+    },
+  };
+  const proposal = { repository: 'owner/repo', issue: 16, verifiedMerge: input, writer };
+  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'proposed', pullNumber: 123 });
+  assert.deepEqual(await proposeHotfixForwardPort(proposal), { status: 'already_proposed', pullNumber: 123 });
+  opens[0].destination = 'release/1.2';
+  assert.deepEqual(await proposeHotfixForwardPort(proposal), {
+    status: 'blocked',
+    reason: 'forward_port_pull_conflict',
+  });
+  assert.equal(drafts, 1);
 
   write('bug.txt', 'different edit to the same line');
   git('commit', '-qam', 'change same line on main');
