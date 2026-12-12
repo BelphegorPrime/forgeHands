@@ -52,7 +52,7 @@ import {
 } from '../types.ts';
 import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
-import { decodeRiskRecord } from './risk-records.ts';
+import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const ATTEMPTS_MAX = 10_000;
@@ -948,9 +948,8 @@ const SCOPE_REQUESTS: Collection = {
 };
 
 function riskRecordAtKey(store: JobStore, key: string, value: unknown): RiskRecord | null {
-  const decoded = decodeRiskRecord(value);
-  if (!decoded.ok) return null;
-  const record = decoded.value;
+  const record = sanitizeRiskRecord(value);
+  if (!record) return null;
   return key === store.reviewKey(record.repository, record.pullRequest) ? record : null;
 }
 
