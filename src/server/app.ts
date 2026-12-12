@@ -10,6 +10,7 @@ import type { E2eController } from '../e2e/controller.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
+import { freshHeldComment, holdReleaseIntent } from '../release/held-intent.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
@@ -310,6 +311,33 @@ export function createApp(
       if (store.acquire(key) === 'completed') {
         delivered('duplicate');
         return json(res, 200, { status: 'duplicate', delivery_id: id });
+      }
+      if (config.releaseHoldFrom != null) {
+        try {
+          const createdAt = freshHeldComment(commentFields.created_at, config.releaseHoldFrom, Date.now());
+          if (createdAt === null) {
+            delivered('ignored');
+            return json(res, 202, { status: 'ignored' });
+          }
+          const held = await holdReleaseIntent(config.dataFile + '.release-holds', {
+            repository,
+            issue: issue.value,
+            commentId: commentId.value,
+            author,
+            createdAt,
+          });
+          delivered(held === 'already_held' ? 'duplicate' : 'accepted');
+          return json(res, held === 'repository_has_hold' ? 409 : held === 'already_held' ? 200 : 202, {
+            status: held,
+            delivery_id: id,
+          });
+        } catch {
+          delivered('failed');
+          logger.error('Forgejo release hold could not be saved');
+          return json(res, 503, { error: 'release_hold_unavailable' });
+        } finally {
+          store.release(key);
+        }
       }
       try {
         await store.mark(key);
