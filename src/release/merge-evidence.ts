@@ -29,6 +29,7 @@ export function assessReleaseMerge(
   mergeValue: unknown,
   checksValue: unknown,
   approvalValue: unknown,
+  verifiedRcValue?: unknown,
 ) {
   const proposal = record(proposalValue);
   const merge = record(mergeValue);
@@ -46,13 +47,34 @@ export function assessReleaseMerge(
   )
     return blocked('invalid_release_proposal');
   const version = matchTag(tag, policy.tagPattern);
-  if (
-    !version ||
+  if (!version) return blocked('invalid_release_candidate');
+  if (version.prerelease.length === 0) {
+    const evidence = record(verifiedRcValue);
+    const candidate = typeof evidence?.tag === 'string' ? matchTag(evidence.tag, policy.tagPattern) : null;
+    if (
+      !evidence ||
+      evidence.repository !== repository ||
+      !candidate ||
+      candidate.major !== version.major ||
+      candidate.minor !== version.minor ||
+      candidate.patch !== version.patch ||
+      candidate.prerelease.length !== 2 ||
+      candidate.prerelease[0] !== policy.prerelease ||
+      !/^[1-9][0-9]*$/.test(candidate.prerelease[1]) ||
+      !commit(evidence.commitSha) ||
+      typeof evidence.digest !== 'string' ||
+      !/^sha256:[0-9a-f]{64}$/.test(evidence.digest) ||
+      evidence.verified !== true ||
+      evidence.sameBaseTree !== true
+    )
+      return blocked('invalid_release_candidate');
+  } else if (
     version.prerelease.length !== 2 ||
     version.prerelease[0] !== policy.prerelease ||
     !/^[1-9][0-9]*$/.test(version.prerelease[1])
-  )
+  ) {
     return blocked('invalid_release_candidate');
+  }
 
   if (
     merge.merged !== true ||
