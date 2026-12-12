@@ -7,6 +7,7 @@ import { buildPrompt, type LaterReviewContext } from './prompt.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
+import { hotfixWorkerEvent, hotfixWorkerRule, readHotfixWorker } from '../release/hotfix-worker.ts';
 import { stallLine } from './review-sweep.ts';
 import { handbackLine } from './handback.ts';
 import { metrics } from '../metrics.ts';
@@ -378,6 +379,45 @@ export class Scheduler {
     if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) return false;
+    const hotfixJob = job.event.type === hotfixWorkerEvent || Object.hasOwn(job, 'hotfixWorker');
+    const hotfix = hotfixJob ? readHotfixWorker(job.hotfixWorker) : null;
+    if (hotfixJob) {
+      const config = this.host.config;
+      let valid = false;
+      if (
+        hotfix &&
+        config.forge === 'forgejo' &&
+        config.hotfixHoldFrom != null &&
+        job.event.type === hotfixWorkerEvent &&
+        job.event.source === 'forgejo' &&
+        !job.event.pull_request &&
+        !job.event.ci &&
+        !job.event.bot &&
+        !job.event.epic &&
+        config.routes.get(job.label)?.kind === 'issue' &&
+        !this.host.isPlannerLabel(job.label) &&
+        job.event.repository.full_name.toLowerCase() === hotfix.repository &&
+        job.event.issue.number === hotfix.issue &&
+        job.event.sender.login?.toLowerCase() === hotfix.authorizedBy &&
+        config.humanLogin?.toLowerCase() === hotfix.authorizedBy &&
+        config.allowedRepos.has(hotfix.repository) &&
+        [...config.releaseRepos.keys()].some((name) => name.toLowerCase() === hotfix.repository) &&
+        (config.allowedSenders === null || config.allowedSenders.has(hotfix.authorizedBy))
+      ) {
+        try {
+          valid = (await this.host.forge.branchTip(hotfix.repository, hotfix.branch)) === hotfix.baseSha;
+        } catch {
+          // A failed observation is not permission to fall back to another base.
+        }
+      }
+      if (!valid) {
+        Object.assign(job, { status: 'done', finished: now, result: 'hotfix_base_unverified' });
+        this.host.logger.error(
+          job.key + ': hotfix worker blocked; authorization or exact release base is no longer verified',
+        );
+        return true;
+      }
+    }
     if (
       job.event.same_head_review &&
       (!(await this.host.commitGreen(job.event)) || !(await this.host.sameHeadReviewEligible(job.event)))
@@ -548,6 +588,7 @@ export class Scheduler {
           {
             type: 'text',
             text:
+              (hotfix ? hotfixWorkerRule(hotfix) + '\n' : '') +
               buildPrompt(
                 job.event,
                 this.host.config,
