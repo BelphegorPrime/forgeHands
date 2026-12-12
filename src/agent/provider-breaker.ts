@@ -77,8 +77,7 @@ export class ProviderBreaker {
       this.normalize(record, now);
       if (from !== record.state) transitions.push([tier, from, record.state]);
       if (record.state === 'open' || record.state === 'half_open') {
-        if (from !== record.state && await this.commit(tier, record, backup, now, transitions)) return true;
-        return true;
+        return from === record.state || this.commit(tier, record, backup, now, transitions);
       }
       if (record.failures.some((entry) => entry.conversation === conversation)) {
         if (from !== record.state) await this.commit(tier, record, backup, now, transitions);
