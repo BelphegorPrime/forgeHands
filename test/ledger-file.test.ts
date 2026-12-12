@@ -144,47 +144,6 @@ async function roundTrip(content) {
   await store.persist(NOW);
   return { store, saved: JSON.parse(await readFile(file, 'utf8')) };
 }
-test('a version 2 ledger without meta.provider_breakers stays without it', async () => {
-  const input = fullLedger();
-  const { saved } = await roundTrip(input);
-  assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
-  assert.equal(saved.meta.digest_sent, input.meta.digest_sent);
-  assert.deepEqual(saved.meta.e2e, input.meta.e2e);
-  assert.deepEqual(saved.jobs.map(({ id }) => id), ['a', 'active-old']);
-});
-test('provider breakers keep valid records and drop invalid siblings', async () => {
-  const input = fullLedger();
-  const open = {
-    state: 'open', opened_at: 1000, retry_at: 2000, trial: null,
-    failures: [{ conversation: 'c1', at: 900 }],
-  };
-  const halfOpen = {
-    state: 'half_open', opened_at: 1000, retry_at: 2000,
-    trial: { owner: 'job-1', conversation: 'c2', started: 1500, deadline: 2500 },
-    failures: [],
-  };
-  input.meta.provider_breakers = JSON.parse(`{"open":${JSON.stringify(open)},"half_open":${JSON.stringify(halfOpen)},"bad_state":${JSON.stringify({ ...open, state: 'bogus' })},"bad_failure":${JSON.stringify({ ...open, failures: [{ at: 900 }] })},"__proto__":${JSON.stringify(open)}}`);
-  const { saved } = await roundTrip(input);
-  assert.deepEqual(Object.keys(saved.meta.provider_breakers), ['open', 'half_open', '__proto__']);
-  assert.deepEqual(saved.meta.provider_breakers.open, open);
-  assert.deepEqual(saved.meta.provider_breakers.half_open, halfOpen);
-  assert.deepEqual(saved.meta.provider_breakers.__proto__, open);
-  assert.equal(Object.hasOwn(saved.meta.provider_breakers, 'bad_state'), false);
-  assert.equal(Object.hasOwn(saved.meta.provider_breakers, 'bad_failure'), false);
-  assert.equal(({}).state, undefined);
-  assert.equal(Object.hasOwn(Object.prototype, 'state'), false);
-  assert.equal(Object.hasOwn(Object.prototype, 'failures'), false);
-});
-test('an invalid meta.provider_breakers (not an object) is ignored without touching the rest of meta', async () => {
-  for (const invalid of ['text', [], null]) {
-    const input = fullLedger();
-    input.meta.provider_breakers = invalid;
-    const { saved } = await roundTrip(input);
-    assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
-    assert.equal(saved.meta.digest_sent, input.meta.digest_sent);
-    assert.deepEqual(saved.meta.e2e, input.meta.e2e);
-  }
-});
 
 beforeEach(async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
@@ -195,63 +154,6 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 test('a version 2 ledger without meta.control stays without control', async () => {
   const { saved } = await roundTrip(fullLedger());
   assert.equal(Object.hasOwn(saved.meta, 'control'), false);
-});
-
-test('a v2 ledger without provider breaker metadata does not invent tiers on migration', async () => {
-  const { store, saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 4);
-  assert.equal(store.meta.provider_breakers, undefined);
-  assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
-});
-
-test('provider breaker metadata retains valid tiers and drops an invalid sibling across restart', async () => {
-  const standard = {
-    state: 'half_open',
-    opened_at: NOW - 1000,
-    retry_at: NOW,
-    trial: { owner: 'job-1', conversation: null, started: NOW, deadline: NOW + 1000 },
-    failures: [{ conversation: 'conv-1', at: NOW - 2000 }],
-  };
-  const economy = { state: 'closed', opened_at: null, retry_at: null, trial: null, failures: [] };
-  const ledger = fullLedger();
-  ledger.version = 4;
-  ledger.meta.provider_breakers = {
-    standard,
-    broken: { ...standard, failures: [{ conversation: 'conv-2', at: -1 }] },
-    economy,
-  };
-
-  const file = join(dir, 'jobs.json');
-  const errors = [];
-  await writeFile(file, JSON.stringify(ledger));
-  const store = new JobStore(file, { error: (message) => errors.push(message) });
-  await store.load();
-  assert.deepEqual({ ...store.meta.provider_breakers }, { standard, economy });
-  assert.equal(errors.filter((message) => message.includes('meta.provider_breakers')).length, 1);
-
-  await store.persist(NOW);
-  const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(saved.version, 4);
-  assert.deepEqual(saved.meta.provider_breakers, { standard, economy });
-  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
-
-  const reloaded = new JobStore(file, { error() {} });
-  await reloaded.load();
-  assert.deepEqual({ ...reloaded.meta.provider_breakers }, { standard, economy });
-});
-
-test('non-map provider breaker metadata leaves unrelated ledger data intact', async () => {
-  for (const invalid of [null, 7, 'unconfigured', []]) {
-    const ledger = fullLedger();
-    ledger.version = 4;
-    ledger.meta.provider_breakers = invalid;
-    const { store, saved } = await roundTrip(ledger);
-    assert.equal(store.meta.provider_breakers, undefined);
-    assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
-    assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
-    assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
-    assert.ok(saved.jobs.some(({ id }) => id === 'active-old'));
-  }
 });
 
 test('control keeps valid records and drops invalid siblings', async () => {
@@ -281,6 +183,80 @@ test('control keeps valid records and drops invalid siblings', async () => {
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(saved.meta.control, { global: good, 'repository:owner/hello': repository });
   assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+});
+
+test('a version 2 ledger without meta.provider_breakers stays without it', async () => {
+  const ledger = fullLedger();
+  const { store, saved } = await roundTrip(ledger);
+  assert.equal(saved.version, 4);
+  assert.equal(store.meta.provider_breakers, undefined);
+  assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  // Finished expired jobs and invalid rows are pruned; undefined fields are omitted on disk.
+  assert.deepEqual(saved.jobs, JSON.parse(JSON.stringify([ledger.jobs[0], ledger.jobs[2]])));
+});
+
+test('provider breakers keep valid records and drop invalid siblings', async () => {
+  const standard = {
+    state: 'half_open',
+    opened_at: NOW - 1000,
+    retry_at: NOW,
+    trial: { owner: 'job-1', conversation: null, started: NOW, deadline: NOW + 1000 },
+    failures: [{ conversation: 'conv-1', at: NOW - 2000 }],
+  };
+  const open = { ...standard, state: 'open', trial: null };
+  const claimed = { ...standard, trial: { ...standard.trial, conversation: 'conv-2' } };
+  const economy = { state: 'closed', opened_at: null, retry_at: null, trial: null, failures: [] };
+  const ledger = fullLedger();
+  ledger.version = 4;
+  const valid = { open, standard, claimed, economy, ['__proto__']: open };
+  ledger.meta.provider_breakers = {
+    open,
+    bad_state: { ...open, state: 'bogus' },
+    standard,
+    broken: { ...standard, failures: [{ conversation: 'conv-2', at: -1 }] },
+    bad_failure: { ...open, failures: [{ at: NOW }] },
+    claimed,
+    economy,
+    ['__proto__']: open,
+  };
+
+  const file = join(dir, 'jobs.json');
+  const errors = [];
+  await writeFile(file, JSON.stringify(ledger));
+  const store = new JobStore(file, { error: (message) => errors.push(message) });
+  await store.load();
+  assert.deepEqual({ ...store.meta.provider_breakers }, valid);
+  assert.equal(errors.filter((message) => message.includes('meta.provider_breakers')).length, 3);
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.version, 4);
+  assert.deepEqual(Object.keys(saved.meta.provider_breakers), Object.keys(valid));
+  assert.deepEqual(saved.meta.provider_breakers, valid);
+  assert.equal({}.state, undefined);
+  assert.equal(Object.hasOwn(Object.prototype, 'state'), false);
+  assert.equal(Object.hasOwn(Object.prototype, 'failures'), false);
+  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  assert.deepEqual({ ...reloaded.meta.provider_breakers }, valid);
+});
+
+test('an invalid meta.provider_breakers (not an object) is ignored without touching the rest of meta', async () => {
+  for (const invalid of [null, 7, 'unconfigured', []]) {
+    const ledger = fullLedger();
+    ledger.version = 4;
+    ledger.meta.provider_breakers = invalid;
+    const { store, saved } = await roundTrip(ledger);
+    assert.equal(store.meta.provider_breakers, undefined);
+    assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
+    assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
+    assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+    assert.ok(saved.jobs.some(({ id }) => id === 'active-old'));
+  }
 });
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
