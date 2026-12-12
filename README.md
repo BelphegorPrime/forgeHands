@@ -345,6 +345,21 @@ Route kinds, set by `"on"` (a route without it fires for a label on an issue):
 | `sensitive_review`          | a green commit that touches a protected path: advisory **security review**                                                                           |
 | `main_red`                  | a failed CI run of the default branch for a merge ForgeHands made: **revert** (optional, see [Safety nets](#safety-nets-for-merges-without-a-human)) |
 
+### Direct mode: OTLP traces (opt-in)
+
+Tracing is off by default. It requires a configured endpoint and uses OTLP over HTTP/protobuf. Trace-specific settings take precedence over their generic counterparts. A disabled override takes precedence over all exporter settings. Webhook mode ignores these settings.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `OTEL_SDK_DISABLED` | unset | `true` disables tracing even with an endpoint. |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` disables tracing; `otlp` is the only supported exporter. Selecting it does not enable tracing without an endpoint. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | Full trace endpoint URL, used as-is (no path appended). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base endpoint URL; ForgeHands appends `/v1/traces` to its path. |
+| `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | Only `http/protobuf` is supported. |
+| `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` | `2000` | Positive integer in milliseconds. Values above 2000 are clamped to 2000 ms. |
+
+Endpoint URLs must use HTTP or HTTPS and have no userinfo, query or fragment. Prefer HTTPS when sending traces off-host. Export is asynchronous and best effort: the queue holds at most 256 waiting spans, batches hold at most 32, and signal shutdown only waits up to the configured timeout. A failed collector does not stop ForgeHands. ForgeHands uses a fixed `service.name=forgehands` and only exports the allowed span names and `forgehands.result` values. Arbitrary resource attributes, custom exporter headers (including both OTLP headers variables), and environment-driven auto-instrumentation are unsupported. No trace is emitted at startup. This release provides the trace SDK wrapper; webhook and dispatch instrumentation is separate.
+
 ### Merge, review and rounds
 
 | Variable                          | Default                     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
