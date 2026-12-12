@@ -1,7 +1,22 @@
 // @ts-nocheck -- matches the shared direct-mode fixtures.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { API, REVIEWER, ctx, buildBranches, movedEvent, okReview, pull, repo, TIP, updates } from './helpers/direct.ts';
+import {
+  API,
+  BOT,
+  REVIEWER,
+  botApproved,
+  botMerge,
+  buildBranches,
+  commentsOf,
+  ctx,
+  movedEvent,
+  okReview,
+  pull,
+  repo,
+  TIP,
+  updates,
+} from './helpers/direct.ts';
 
 const approved = { id: 5, name: 'ai:approved' };
 const conflicting = pull(34, { title: 'Fix 34', mergeable: false, labels: [approved] });
@@ -67,4 +82,19 @@ test('successful update clears approval and only the rewritten head gets a revie
     [head],
   );
   assert.equal(await dispatcher.sweep.pass(), 0);
+});
+
+test('approved green conflict on a configured bot branch is handed to a human without an update', async () => {
+  const { dispatcher, forgejo } = await buildBranches(
+    [],
+    {
+      ...botMerge({ number: 34, mergeable: false, merge_base: conflicting.merge_base }),
+      ['GET ' + API + '/branches/main']: { commit: { id: TIP } },
+    },
+    { ...BOT, APPROVAL_GRACE_SECONDS: '0' },
+  );
+  const event = { ...botApproved(), repository: movedEvent().repository };
+  assert.equal(await dispatcher.merger.handle(event), 'not_mergeable');
+  assert.deepEqual(updates(forgejo), []);
+  assert.match(commentsOf(forgejo).join('\n'), /A human has to look at it\./);
 });

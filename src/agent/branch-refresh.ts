@@ -21,6 +21,8 @@ export type BranchRefresherHost = Pick<
   | 'tick'
 >;
 
+const REFRESH_BRANCH = /^ai\/issue-(\d+)$/;
+
 export class BranchRefresher {
   host: BranchRefresherHost;
   lastUpdate = new Map<string, number>(); // repository#pr -> when ForgeHands last updated its branch (the cooldown)
@@ -75,7 +77,7 @@ export class BranchRefresher {
   ): Promise<{ changed: boolean; deferred: boolean; updating?: boolean }> {
     const none = { changed: false, deferred: false };
     const base = event.repository.full_name.toLowerCase() + '#';
-    const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
+    const match = REFRESH_BRANCH.exec(pullBranch(pr));
     if (!match || pr.state !== 'open' || pr.merged || !pr.merge_base || pr.merge_base === tip) return none;
     if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== event.repository.full_name.toLowerCase())
       return none;
@@ -133,6 +135,7 @@ export class BranchRefresher {
   async refreshMergeConflict(event: ForgeEvent, pr: Json): Promise<'updating' | 'handled' | 'unavailable'> {
     if (!this.host.config.updateBranches || !this.host.config.forgejo || !event.repository.default_branch)
       return 'unavailable';
+    if (!REFRESH_BRANCH.test(pullBranch(pr))) return 'unavailable';
     const tip = await this.host.forge.branchTip(event.repository.full_name, event.repository.default_branch);
     if (!tip) return 'unavailable';
     const push: PushEvent = { ...event, type: 'push.default', after: tip };
