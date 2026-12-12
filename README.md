@@ -399,6 +399,10 @@ With `FORGEJO_RELEASE_COMMAND_RECORD=1`, put exactly `/forgehands release` in a 
 
 A receipt returns `recorded` and is deduplicated by signed repository, issue and comment identity in the existing delivery store (seven days, including across restart). A repository in dry-run scope returns `dry_run` without saving a receipt. This is observation only, not a release authorization or reservation: no job, Forgejo write, worker, tag or publication follows. Do not treat the receipt as approval to release.
 
+**Held release intent (disabled by default).** With observation already enabled, `FORGEJO_RELEASE_HOLD_FROM` can set an explicit RFC 3339 cutoff. Only a new authorized, signed creation event with a signed comment timestamp strictly after the cutoff, not in the future, and at most five minutes old qualifies. Prior receipts are never converted. The process must have a private pre-existing directory named by appending `.release-holds` to `DATA_FILE`; use persistent local storage that supports exclusive hard links and directory syncing. An unavailable directory fails closed without falling back to receipt writes.
+
+Each repository can have one held intent in this directory. The same comment is idempotent and a different comment cannot overwrite the slot. There is no automatic expiration or promotion. These are separate records, not scheduler jobs: config changes and restarts do not make them executable. No worker start, tag, publication or deployment is implemented by this mode.
+
 #### Offline release-candidate rehearsal
 
 `node tools/rc-dry-run.ts < snapshot.json` prints a proposed RC or a blocking reason. This standalone tool is not used by the webhook or scheduler. It reads no credentials, starts no worker, writes no files and does not create tags or publish anything.
