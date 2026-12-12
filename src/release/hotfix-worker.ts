@@ -1,3 +1,5 @@
+import { matchTag } from './semver.ts';
+
 export const hotfixWorkerEvent = 'issue.hotfix-worker';
 
 export interface HotfixWorkerBinding {
@@ -7,12 +9,17 @@ export interface HotfixWorkerBinding {
   authorizedBy: string;
   branch: string;
   baseSha: string;
+  baseTag: string;
+  nextVersion: string;
 }
 
 /** Never reinterpret incomplete persisted hotfix metadata as an ordinary issue run. */
 export function readHotfixWorker(value: unknown): HotfixWorkerBinding | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { repository, issue, commentId, authorizedBy, branch, baseSha } = value as Record<string, unknown>;
+  const { repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion } = value as Record<
+    string,
+    unknown
+  >;
   if (
     typeof repository !== 'string' ||
     !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repository) ||
@@ -31,11 +38,21 @@ export function readHotfixWorker(value: unknown): HotfixWorkerBinding | null {
     !/[1-9a-f]/.test(baseSha)
   )
     return null;
-  return { repository, issue, commentId, authorizedBy, branch, baseSha };
+  if (typeof baseTag !== 'string' || typeof nextVersion !== 'string') return null;
+  const stable = matchTag(baseTag, 'v{version}');
+  if (
+    !stable ||
+    stable.prerelease.length !== 0 ||
+    stable.patch >= Number.MAX_SAFE_INTEGER ||
+    branch !== 'release/' + stable.major + '.' + stable.minor ||
+    nextVersion !== stable.major + '.' + stable.minor + '.' + (stable.patch + 1)
+  )
+    return null;
+  return { repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion };
 }
 
 export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {
-  const { branch, baseSha, issue } = binding;
+  const { branch, baseSha, baseTag, nextVersion, issue } = binding;
   return [
     'Hotfix checkout and delivery (trusted rule):',
     'The only delivery target is ' + branch + ' at verified commit ' + baseSha + '.',
@@ -44,6 +61,8 @@ export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {
     'Open or reuse a PR into ' +
       branch +
       ' only. Stop if existing work targets another branch or does not descend from the verified commit.',
+    'The pinned stable tag is ' + baseTag + '; the separate release procedure may publish only v' + nextVersion + '.',
+    'Do not change release metadata or prepare a release yourself.',
     'Implement only the bug fix and its regression test. Never push to the release branch, change tags, publish, or merge.',
   ].join('\n');
 }
