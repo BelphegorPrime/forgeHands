@@ -7,7 +7,7 @@ import test from 'node:test';
 import { holdHotfixIntent } from '../src/release/held-intent.ts';
 import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { build, ctx, event, repo, starts } from './helpers/direct.ts';
+import { build, ctx, event, repo, starts, WORKER } from './helpers/direct.ts';
 
 const sha = 'a'.repeat(40);
 const label = 'ai:ready';
@@ -127,4 +127,56 @@ test('trusted handoff resolves the stored request into exactly one job, never pr
   await fresh.load();
   assert.equal(fresh.list().length, 1);
   assert.deepEqual(fresh.list()[0].hotfixWorker, { ...hotfix, baseSha: pin });
+});
+
+test('hotfix review checks the exact PR head, base and CI; normal merge cannot take over', async () => {
+  const review = 'ai:review';
+  const extra = {
+    ...options,
+    LABEL_ROUTES: JSON.stringify({
+      [label]: { profile: WORKER, tier: 'free' },
+      [review]: { profile: WORKER, tier: 'free', on: 'ci_success' },
+    }),
+  };
+  const { config, jobs, dispatcher } = await build(extra);
+  config.mergePolicy.set(repo, {});
+  stage(jobs, hotfix).status = 'done';
+  const head = 'c'.repeat(40);
+  const reviewEvent = event(review, 12, {
+    type: 'ci.success',
+    source: 'forgejo',
+    pull_request: { number: 25, head_ref: 'ai/issue-12' },
+    ci: { commit_sha: head },
+  });
+  const pr = {
+    number: 25,
+    state: 'open',
+    merged: false,
+    head: { ref: 'ai/issue-12', sha: head, repo: { full_name: repo } },
+    base: { ref: 'release/1.2', sha },
+  };
+  dispatcher.forge.branchTip = async () => sha;
+  dispatcher.merger.ciGreen = async () => 'green';
+  const schedule = (i) =>
+    jobs.add({ key: 'review' + i, label: review, event: reviewEvent, status: 'queued', created: ctx.clock });
+  let n = 0;
+  for (const wrong of [
+    { ...pr, base: { ref: 'main', sha } },
+    { ...pr, base: { ref: 'release/1.2', sha: 'b'.repeat(40) } },
+    { ...pr, head: { ...pr.head, sha: 'b'.repeat(40) } },
+    { ...pr, head: { ...pr.head, repo: { full_name: 'owner/fork' } } },
+  ]) {
+    dispatcher.forge.getPull = async () => wrong;
+    const job = schedule(n++);
+    assert.equal(await dispatcher.scheduler.startJob(job, ctx.clock), true);
+    assert.equal(job.result, 'hotfix_review_unverified');
+  }
+  assert.equal(starts().length, 0);
+  dispatcher.forge.getPull = async () => pr;
+  dispatcher.merger.forge.getPull = async () => ({ ...pr, base: { ref: 'main', sha } });
+  dispatcher.merger.forge.mergePull = async () => assert.fail('hotfix must not use normal merge');
+  assert.equal(await dispatcher.merger.handle(reviewEvent), 'hotfix_requires_release_flow');
+  assert.equal(await dispatcher.scheduler.startJob(schedule(n), ctx.clock), true);
+  assert.equal(starts().length, 1);
+  assert.match(starts()[0].body.initial_message.content[0].text, /Hotfix review .* release branch release\/1\.2/);
 });
