@@ -32,7 +32,7 @@ export interface PullRequest {
   html_url?: string | null;
   user?: { login?: string; username?: string };
   head: { ref: string; sha: string; repo?: { full_name?: string } | null };
-  base?: { ref?: string };
+  base?: { ref?: string; sha?: string };
   labels?: Label[];
 }
 
@@ -74,7 +74,13 @@ export interface CommitStatus {
   state: string;
   total_count: number;
   sha?: string;
-  statuses?: { context?: string; status?: string; state?: string; description?: string; creator?: { login?: string } }[];
+  statuses?: {
+    context?: string;
+    status?: string;
+    state?: string;
+    description?: string;
+    creator?: { login?: string };
+  }[];
 }
 
 export interface ChangedFile {
