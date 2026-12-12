@@ -184,3 +184,23 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 - Experimental scenarios 3 to 5 are not verified against a live instance; see their preconditions.
 - A run of the suite is not a test of the agent's quality: the tickets are small, and a model that does not deliver fails scenario 1 for reasons that are not ForgeHands' bug. Read the reason before you blame the code.
 - The `main` restore commits trigger CI on the test repository each time: that is the price of the REST-only cleanup.
+
+### Confirm the RC rollout for a stable release
+
+After running the tests above, use Forgejo Actions → **Confirm RC rollout** on
+`master`. The repository variable `FORGEHANDS_RC_ROLLOUT_CONFIRMATION=1` enables
+this manually dispatched, read-only job; only `FORGEHANDS_RC_PUBLISH_APPROVER`
+can confirm. Enter the tested RC tag, Git commit and OCI index digest, and only
+check **I tested this RC** if the tests and cleanup passed on the same running
+container. The job compares your inputs to Git, the release record and the
+published image for both architectures. It does not contact the deployment.
+This is your attestation, not a second run of the deployment tests.
+
+For the next stable release, dispatch **Confirm ForgeHands release tag**
+separately and copy the successful confirmation's numeric `runId` from its job
+output into `rollout_run_id` (not the run number in the page URL). The publisher
+verifies the native Forgejo run and its successful first-attempt job, the
+operator, the exact RC identity, and a maximum age of 24 hours. If `master` has
+moved since confirmation, start a new confirmation on the current protected
+commit. RC releases do not use this input. Stable still requires its usual
+publish flags, a separate confirmation and green CI on the exact merge commit.
