@@ -1,4 +1,5 @@
 import { decodeRecord } from '../utils/decoder.ts';
+import { isOperatorRolloutConfirmation } from './operator-rollout.ts';
 import { isBoundRolloutObservation } from './rollout-observation.ts';
 import { matchTag } from './semver.ts';
 
@@ -70,14 +71,21 @@ export function assessReleaseMerge(
     )
       return blocked('invalid_release_candidate');
     const rollout = record(evidence.postRolloutE2e);
+    const validAutomatedRollout =
+      isBoundRolloutObservation(rollout) &&
+      rollout?.tag === evidence.tag &&
+      rollout?.commitSha === evidence.commitSha &&
+      rollout?.digest === evidence.digest &&
+      rollout?.result === 'success' &&
+      typeof rollout?.runId === 'string' &&
+      /^[0-9A-Za-z_-]{1,128}$/.test(rollout.runId);
     if (
-      !isBoundRolloutObservation(rollout) ||
-      rollout?.tag !== evidence.tag ||
-      rollout?.commitSha !== evidence.commitSha ||
-      rollout?.digest !== evidence.digest ||
-      rollout?.result !== 'success' ||
-      typeof rollout?.runId !== 'string' ||
-      !/^[0-9A-Za-z_-]{1,128}$/.test(rollout.runId)
+      !validAutomatedRollout &&
+      !isOperatorRolloutConfirmation(evidence.operatorRollout, {
+        tag: String(evidence.tag),
+        commitSha: evidence.commitSha,
+        digest: evidence.digest,
+      })
     )
       return blocked('stable_post_rollout_e2e_missing');
   } else if (
