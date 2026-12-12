@@ -41,6 +41,38 @@ test('a repeated conversation id does not count twice', async () => {
   assert.equal(await breaker.reportFailure('tier-a', 'conv-1'), false);
   assert.equal(jobs.meta.provider_breakers?.['tier-a']?.failures.length, 1);
 });
+test('a duplicate while closed persists expired evidence only once', async () => {
+  await fresh();
+  await breaker.reportFailure('tier-a', 'expired');
+  t += 2;
+  await breaker.reportFailure('tier-a', 'recent');
+  t += PROVIDER_BREAKER_WINDOW_MS - 1;
+
+  let writes = 0;
+  class ObservedStore extends JobStore {
+    override persist(now?: number): Promise<void> {
+      writes++;
+      return super.persist(now);
+    }
+  }
+  const store = new ObservedStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+  const transitions: unknown[] = [];
+  b.onTransition((...transition) => transitions.push(transition));
+
+  assert.equal(await b.reportFailure('tier-a', 'recent'), false);
+  assert.equal(b.snapshot('tier-a').state, 'closed');
+  const reopened = new JobStore(file, quiet);
+  await reopened.load();
+  assert.deepEqual(reopened.meta.provider_breakers?.['tier-a']?.failures, [
+    { conversation: 'recent', at: t - PROVIDER_BREAKER_WINDOW_MS + 1 },
+  ]);
+
+  assert.equal(await b.reportFailure('tier-a', 'recent'), false);
+  assert.equal(writes, 1);
+  assert.deepEqual(transitions, []);
+});
 test('failures older than ten minutes expire from the window', async () => {
   await fresh();
   await breaker.reportFailure('tier-a', 'old');
