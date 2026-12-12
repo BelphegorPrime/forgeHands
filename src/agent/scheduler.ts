@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { REVERT_BRANCH } from './bot.ts';
-import { buildPrompt } from './prompt.ts';
+import { buildPrompt, type LaterReviewContext } from './prompt.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
 import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
@@ -61,6 +61,37 @@ export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
+
+  private laterReviewContext(event: Job['event']): LaterReviewContext | undefined {
+    if (event.type !== 'ci.success' || !event.pull_request || event.bot || event.same_head_review) return;
+    const jobs = this.host.jobs;
+    const previous = jobs.reviewRounds.get(
+      jobs.reviewKey(event.repository.full_name, event.pull_request.number),
+    )?.previous;
+    const current = event.ci?.commit_sha;
+    const firstHead = previous?.firstHead ?? previous?.head;
+    const objectId = (id: string | undefined): id is string =>
+      typeof id === 'string' && (id.length === 40 || id.length === 64) && !/[^0-9a-f]/i.test(id);
+    if (!previous || !objectId(previous.head) || !objectId(current) || !objectId(firstHead)) return;
+    if (previous.head.toLowerCase() === current.toLowerCase()) return;
+    const blockingFindings =
+      previous.blockingFindings ??
+      previous.keys.flatMap((key) => {
+        try {
+          const pair: unknown = JSON.parse(key);
+          if (Array.isArray(pair) && pair.length === 2) {
+            const [file, title] = pair;
+            if (typeof file === 'string' && file.trim() && typeof title === 'string' && title.trim()) {
+              return [`Blocking finding: ${file} | ${title}`];
+            }
+          }
+        } catch {
+          // A corrupt legacy key must not hide the rest of the accepted findings.
+        }
+        return [];
+      });
+    return { previousHead: previous.head, firstHead, blockingFindings };
+  }
 
   private revertContext(event: Job['event']) {
     const ref = event.pull_request?.head_ref;
@@ -517,7 +548,14 @@ export class Scheduler {
           {
             type: 'text',
             text:
-              buildPrompt(job.event, this.host.config, checks, notes, undefined, this.revertContext(job.event)) +
+              buildPrompt(
+                job.event,
+                this.host.config,
+                checks,
+                notes,
+                this.laterReviewContext(job.event),
+                this.revertContext(job.event),
+              ) +
               handbackLine(job) +
               stallLine(job.event) +
               parentContext,
