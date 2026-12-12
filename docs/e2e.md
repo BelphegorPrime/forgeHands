@@ -79,6 +79,17 @@ curl -s -X POST -H "Authorization: Bearer $STATUS_TOKEN" http://forgehands.examp
 
 Watch the progress on `/status` (an "End-to-end" section) or `/status.json` (`e2e.running`, `e2e.last`).
 
+## Operator-run release candidate rollout check
+
+The operator starts this check, either by following the scenarios manually or by running the on-demand suite on the isolated RC instance. It does not run on install or start another deployment. Use only a dedicated `E2E_REPO`; the suite makes real test-repository changes and restores the test tree. Do not send the status token, forge credentials, or raw status logs with unrelated tickets in the review record.
+
+1. Start with the Forgejo prerelease for the RC. Record its tag, exact commit SHA, OCI index digest and the deployed platform. Resolve the matching platform config digest from that index, not from the value the running service reports.
+2. Before the run, check on the test host that the instance actually uses that immutable image. Record the running container ID, start time and image config digest. Target that same instance directly, not a load-balanced endpoint that can switch instances during the run.
+3. For the on-demand suite, record the previous `e2e.last.at` and the new request time, require `202`, and wait for an idle suite and a fresh `e2e.last` with `trigger: manual`, `error: null`, all expected scenarios present, `ok: true` and `cleanup: ok`. For a manual run, record the equivalent per-scenario checks and cleanup with fresh start and end times. A `409`, an older result, an inconclusive step, or failed cleanup is not a pass.
+4. Check the same container ID, start time and config digest again after the test. A restart, replacement or mismatched digest invalidates the run. Keep the outcome with the tag, commit, image digests, test-repository identity and times in the operator's release record.
+
+A successful image CI job proves the image worked in CI, not which image the test host ran. Likewise, `/status.json` can preserve a prior successful run after restart and is not sufficient by itself. This checklist does not grant Stable publication rights or automatically unlock Stable; the release gate still requires trusted rollout evidence bound to the exact RC.
+
 ## Scenarios
 
 | Name                 | Experimental | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
