@@ -2651,6 +2651,7 @@ export class Dispatcher {
     }
     this.waitKeeper.depReads = 0;
     if (await this.waitKeeper.breakWaitCycles()) changed = true;
+    if (await this.waitKeeper.refreshLocalPriorityWaits()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
     const tried = new Set<string>();
     let started = 0;
