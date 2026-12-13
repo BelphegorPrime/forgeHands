@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { type HotfixReleaseRef, planHotfixBase } from './hotfix-base.ts';
-import { matchTag } from './semver.ts';
+import { matchTag } from '../semver.ts';
+import { type HotfixReleaseRef, planHotfixBase } from './base.ts';
 
 interface GitHotfixInput {
   directory: string;
