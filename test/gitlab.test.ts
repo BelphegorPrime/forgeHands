@@ -1138,3 +1138,47 @@ test('GitLab updateIssueBody PUTs the issue endpoint with only description and p
   });
   await assert.rejects(refused.updateIssueBody(repo, 12, 'x'), /HTTP 403/);
 });
+
+test('GitLab agentLogin reads /user, trims and lower-cases the username, and caches only success', async () => {
+  const calls: [string, string, string, unknown][] = [];
+  const call = async (_repository: string, method: string, path: string, body?: unknown) => {
+    calls.push([method, path, body]);
+    if (path === '/user') return { username: ' Marcel ' };
+    throw new Error('unexpected ' + path);
+  };
+  const gitlab = new GitlabForge(call);
+  assert.equal(await gitlab.agentLogin(), 'marcel');
+  assert.equal(await gitlab.agentLogin(), 'marcel', 'second call uses the cache');
+  assert.deepEqual(calls, [['GET', '/user', undefined]], 'only one request');
+});
+
+test('GitLab agentLogin retries after a failed read, and null username is not cached', async () => {
+  const calls: [string, string, string][] = [];
+  const call = async (_repository: string, method: string, path: string) => {
+    calls.push([method, path]);
+    if (calls.length === 1) throw new Error('GET /user -> HTTP 500');
+    return {};
+  };
+  const gitlab = new GitlabForge(call);
+  await assert.rejects(gitlab.agentLogin(), /HTTP 500/);
+  assert.equal(await gitlab.agentLogin(), null, '{} answer yields null');
+  assert.equal(await gitlab.agentLogin(), null, 'null is not cached, next call asks again');
+  assert.deepEqual(calls, [['GET', '/user'], ['GET', '/user'], ['GET', '/user']]);
+});
+
+test('GitLab transport: empty repository builds /api/v4/user, project calls keep /projects/<encoded path>', async () => {
+  const config = loadConfig(env());
+  const sent: string[] = [];
+  const send = async (url: string, init?: { headers?: Record<string, string> }) => {
+    sent.push(url);
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const transport = createTransport(config, send);
+  await transport('', 'GET', '/user');
+  assert.equal(sent[0], 'https://gitlab.example/api/v4/user');
+  await transport(repo, 'GET', '/issues');
+  assert.equal(
+    sent[sent.length - 1],
+    'https://gitlab.example/api/v4/projects/group%2Fsub%2Fhello/issues',
+  );
+});
