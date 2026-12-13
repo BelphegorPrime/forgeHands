@@ -8,10 +8,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { JobStore } from '../src/store/jobs.ts';
-import { signPayload } from '../src/webhook/security.ts';
+import { JobStore } from '../../src/store/jobs.ts';
+import { signPayload } from '../../src/webhook/security.ts';
 
-const entry = fileURLToPath(new URL('../src/index.ts', import.meta.url));
+const entry = fileURLToPath(new URL('../../src/index.ts', import.meta.url));
 const repo = 'fixture/release-restart';
 const secret = 'fixture-webhook-secret-only';
 
