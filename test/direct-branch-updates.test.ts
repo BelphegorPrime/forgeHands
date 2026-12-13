@@ -508,6 +508,63 @@ test('orphan recovery uses confirmed current head and default tip without probin
   assert.equal(await dispatcher.recoverOrphanConflict(repo, stale), 'deferred');
 });
 
+test('orphan recovery reports a WIP conflict, an updated branch, a CI hold and a cooldown apart, and never a failed write as handoff', async () => {
+  const sha = 'c'.repeat(40);
+  const wip = pull(63, {
+    title: 'WIP: agent fix',
+    mergeable: false,
+    merge_base: OLD_BASE,
+    base: { ref: 'main' },
+    head: { ref: 'ai/issue-55', sha, repo: { full_name: repo } },
+  });
+  const calls = (status, update) => ({
+    ['GET ' + API]: { default_branch: 'main' },
+    ['GET ' + API + '/branches/main']: { commit: { id: TIP } },
+    ['GET ' + API + '/pulls/63']: wip,
+    ['GET ' + API + '/issues/63/labels']: [],
+    ['GET ' + API + '/issues/63/comments']: [],
+    ['GET ' + API + '/git/commits/' + sha]: { created: '2026-11-15T10:00:00Z' },
+    ['GET ' + API + '/commits/' + sha + '/status']: status,
+    ['POST ' + API + '/pulls/63/update']: update,
+    ...filesRoutes(63, ['a.txt'], ['a.txt']),
+  });
+  const conflict = await buildBranches([wip], calls({ state: 'success', total_count: 1 }, { __status: 409 }));
+  assert.equal(await conflict.dispatcher.recoverOrphanConflict(repo, wip), 'conflict');
+  assert.deepEqual(updates(conflict.forgejo), ['63'], 'the guarded probe, not the WIP flag alone');
+  assert.equal(conflict.jobs.list().filter((job) => job.label === 'pr:conflict').length, 1);
+  assert.equal(await conflict.dispatcher.recoverOrphanConflict(repo, wip), 'deferred');
+  assert.equal(
+    conflict.jobs.list().filter((job) => job.label === 'pr:conflict').length,
+    1,
+    'a duplicate is not another round',
+  );
+  for (const job of conflict.jobs.list()) conflict.jobs.remove(job.id); // the ledger file is shared by the cases
+
+  const updated = await buildBranches([wip], calls({ state: 'success', total_count: 1 }, {}));
+  assert.equal(await updated.dispatcher.recoverOrphanConflict(repo, wip), 'branch_update');
+  assert.deepEqual(updates(updated.forgejo), ['63']);
+  assert.equal(
+    await updated.dispatcher.recoverOrphanConflict(repo, wip),
+    'deferred',
+    'the cooldown holds the next probe',
+  );
+  assert.deepEqual(updates(updated.forgejo), ['63'], 'a cooldown adds no second write');
+  assert.equal(updated.jobs.list().filter((job) => job.label === 'pr:conflict').length, 0);
+
+  const busy = await buildBranches([wip], calls({ state: 'pending', total_count: 1 }, {}));
+  assert.equal(await busy.dispatcher.recoverOrphanConflict(repo, wip), 'deferred');
+  assert.deepEqual(busy.forgejo.wrote(), [], 'a pending CI run holds the probe before any write');
+
+  const failed = await buildBranches([wip], calls({ state: 'success', total_count: 1 }, { __status: 500 }));
+  assert.equal(await failed.dispatcher.recoverOrphanConflict(repo, wip), 'deferred');
+  assert.deepEqual(commentsOf(failed.forgejo), [], 'a failed write is not a handoff');
+  assert.deepEqual(
+    failed.forgejo.wrote(),
+    ['POST /pulls/63/update'],
+    'the attempt only: no comment, no label, no round',
+  );
+});
+
 test('orphan recovery skips another target, defers missing evidence, and never treats WIP false as a standalone conflict', async () => {
   const witness = pull(63, {
     title: 'WIP: agent fix',
