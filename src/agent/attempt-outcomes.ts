@@ -73,8 +73,7 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     }
   }
   // Revert records join the outcome by their `issue` field, and their original
-  // PR joins pullRequests: it is a delivery PR, not a revert PR. A human merge has
-  // no MergeRecord, so it never counts as the latest merge for `reverted`.
+  // PR joins pullRequests so the outcome retains the original delivery.
   for (const record of revertIndex.values()) {
     // A ticketless revert or REVERT_RETRIES=0 still supplies evidence for the
     // original PR but has no ticket of its own.
@@ -102,11 +101,44 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     }
   }
   // A human merge has no MergeRecord; the ticket job is the only fact.
+  const humanMergeAt = new Map<string, number>();
   for (const job of jobs.list()) {
     if (job.merged_by !== 'human' || typeof job.merged_at !== 'number') continue;
     const match = /^(.+)#(\d+):/.exec(job.key);
     if (!match) continue;
-    markMerged(outcomeFor(match[1] as string, Number(match[2])), job.merged_at);
+    const outcome = outcomeFor(match[1] as string, Number(match[2]));
+    markMerged(outcome, job.merged_at);
+    humanMergeAt.set(outcome.key, Math.max(humanMergeAt.get(outcome.key) ?? -Infinity, job.merged_at));
+  }
+  // A confirmed revert can name the original ticket and PR even when the
+  // human merge itself has no MergeRecord. Only apply it if that human merge
+  // is the latest known delivery; a later linked merge supersedes the revert.
+  for (const [key, mergedAt] of humanMergeAt) {
+    const latest = latestMerge.get(key);
+    if (latest !== undefined && latest.merged_at >= mergedAt) continue;
+    const outcome = outcomes.get(key);
+    if (!outcome) continue;
+    const confirmedReverts = [...revertIndex.values()].filter((record) => {
+      if (
+        record.repository.toLowerCase() !== outcome.repository.toLowerCase() ||
+        record.issue !== outcome.issue ||
+        record.at < mergedAt ||
+        (record.state !== 'merged' && record.state !== 'handled') ||
+        typeof record.revert !== 'number'
+      ) {
+        return false;
+      }
+      // A PR merge record proves that its revert belongs to that delivery.
+      // Do not transfer an older agent merge's revert to a later human merge.
+      const linkedMerge = jobs.merges.find(
+        (merge) =>
+          merge.repository.toLowerCase() === outcome.repository.toLowerCase() &&
+          merge.number === record.number,
+      );
+      return linkedMerge === undefined || linkedMerge.merged_at >= mergedAt;
+    });
+    // Multiple historical PRs leave the human delivery's ownership ambiguous.
+    outcome.reverted = confirmedReverts.length === 1 ? true : null;
   }
   for (const attempt of jobs.listAttempts(now)) {
     const attemptId = attempt.jobKey + '|' + attempt.conversationId;
