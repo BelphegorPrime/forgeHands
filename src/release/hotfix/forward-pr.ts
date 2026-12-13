@@ -1,4 +1,4 @@
-import { prepareHotfixForwardPort } from './hotfix-forward-port.ts';
+import { prepareHotfixForwardPort } from './forward-port.ts';
 
 type PortPlan = Extract<ReturnType<typeof prepareHotfixForwardPort>, { status: 'planned' }>;
 interface ForwardPull {
