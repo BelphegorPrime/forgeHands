@@ -1,9 +1,9 @@
 import { isDry } from '../dry.ts';
 import { createForge, createTransport } from '../forge/index.ts';
+import type { JobStore } from '../store/jobs.ts';
 import type { Label } from '../types/forge.ts';
 import type { DirectConfig, Fetch } from '../types.ts';
 import { decodeRecord } from '../utils/decoder.ts';
-import type { Dispatcher } from './dispatch.ts';
 
 type Action = 'raise' | 'lower' | 'reset';
 
@@ -81,7 +81,12 @@ function targetOf(choices: Map<string, number>, action: Action) {
   return option?.[0] ?? null;
 }
 
-type Host = Pick<Dispatcher, 'jobs' | 'now' | 'applyQueuePriority'>;
+// What the operator's priority path reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
+interface Host {
+  jobs: JobStore;
+  now: () => number;
+  applyQueuePriority<T>(fn: () => Promise<T>): Promise<T>;
+}
 
 /** Forgejo stays authoritative. This path does not enqueue, trigger dispatch, or create labels. */
 export function createQueuePriorityOperator(config: DirectConfig, host: Host, send: Fetch) {

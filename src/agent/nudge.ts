@@ -1,8 +1,8 @@
 // The nudge (NUDGE_AT_PERCENT): a worker run that has used much of its iteration limit without a branch is told once to stop exploring and push.
 import { randomUUID } from 'node:crypto';
 import { metrics } from '../metrics.ts';
-import type { Job, Json } from '../types.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 
 // Nudge (NUDGE_AT_PERCENT): a run's actions are counted at most once a minute, and not before the run is three minutes old.
 const NUDGE_CHECK_EVERY_MS = 60000;
@@ -10,11 +10,17 @@ const NUDGE_MIN_RUN_MS = 180000;
 // A nudge is sent at most this many times without a trace of it in the events (the first send and one resend after a timeout).
 const NUDGE_TRIES = 2;
 
-// What Nudger reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type NudgerHost = Pick<
-  Dispatcher,
-  'api' | 'branchExists' | 'config' | 'jobs' | 'logger' | 'now' | 'sendMessage'
->;
+// What Nudger reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call, so that a
+// test that swaps the config or a fake keeps working.
+export interface NudgerHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  branchExists(repository: string, branch: string): Promise<boolean>;
+  sendMessage(job: Job, text: string, timeoutMs?: number): Promise<void>;
+}
 
 export class Nudger {
   host: NudgerHost;

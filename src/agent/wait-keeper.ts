@@ -2,16 +2,25 @@
 // cycle of waits is broken so that no ticket waits for itself.
 
 import { metrics } from '../metrics.ts';
-import type { Job } from '../types.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, Job, Logger } from '../types.ts';
 import { anyOverlap } from '../utils/path-overlap.ts';
 import { pullBranch } from './bot.ts';
-import type { Dispatcher } from './dispatch.ts';
 import { parseDeclaredFiles } from './files.ts';
 import { ACTIVE_STATUSES, DEP_CACHE_MS, DEP_READS_PER_PASS, FILE_PULLS_LOOKED_AT } from './run-states.ts';
 import { ticketKey, waitGraph } from './waits.ts';
 
-// What WaitKeeper reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type WaitKeeperHost = Pick<Dispatcher, 'config' | 'forge' | 'jobs' | 'logger' | 'now' | 'tick'>;
+// What WaitKeeper reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface WaitKeeperHost {
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  tick(): Promise<void>;
+}
 
 export class WaitKeeper {
   host: WaitKeeperHost;

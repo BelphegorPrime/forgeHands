@@ -2,25 +2,34 @@
 // branch has been quiet for a while; a run that ends on a pull request has its branch looked at too.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { ForgeEvent, Job, Json, PushEvent } from '../types.ts';
+import type { Facts } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Json, Logger, PushEvent } from '../types.ts';
 import { pullBranch } from './bot.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { Merger } from './merge.ts';
 
-// What BranchRefresher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type BranchRefresherHost = Pick<
-  Dispatcher,
-  | 'config'
-  | 'conflictRoundsOf'
-  | 'forge'
-  | 'issueKey'
-  | 'jobs'
-  | 'logger'
-  | 'markForHuman'
-  | 'merger'
-  | 'now'
-  | 'roundsUsedUp'
-  | 'tick'
->;
+// What BranchRefresher reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface BranchRefresherHost {
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  merger: Pick<Merger, 'clearApproval' | 'reviewOf'>;
+  issueKey(event: ForgeEvent): string;
+  conflictRoundsOf(event: ForgeEvent): number;
+  tick(): Promise<void>;
+  roundsUsedUp(event: ForgeEvent, limitName?: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS', onMarked?: () => void): Promise<void>;
+  markForHuman(
+    event: ForgeEvent,
+    text: string,
+    reason?: string,
+    facts?: Partial<Facts>,
+    onMarked?: () => void,
+  ): Promise<void>;
+}
 
 export type OrphanConflictOutcome = 'conflict' | 'branch_update' | 'handover' | 'deferred' | 'none';
 

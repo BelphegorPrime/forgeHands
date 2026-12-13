@@ -1,11 +1,20 @@
 import { isDry } from '../dry.ts';
+import type { JobStore } from '../store/jobs.ts';
 import type { QueueEntry, QueueView } from '../types/queue.ts';
-import type { Job } from '../types.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';
+import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
 
-type QueueHost = Pick<Dispatcher, 'config' | 'jobs' | 'logger' | 'holdOf' | 'orderQueued'>;
+// What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls go through
+// the dispatcher, not the scheduler, so that a test that swaps the dispatcher's holdOf still changes the view.
+interface QueueHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  logger: Logger;
+  holdOf: Scheduler['holdOf'];
+  orderQueued: Scheduler['orderQueued'];
+}
 
 function waitedFor(issues: number[] | undefined, what: string): string | null {
   return issues?.length ? what + ' ' + issues.map((n) => '#' + n).join(', ') : null;

@@ -1,15 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
+import type { CloneBreaker } from '../agent/clone-breaker.ts';
 import { controlBlocks } from '../agent/control.ts';
-import type { Dispatcher } from '../agent/dispatch.ts';
+import type { ProviderBreaker } from '../agent/provider-breaker.ts';
+import type { Scheduler } from '../agent/scheduler.ts';
 import { isDry } from '../dry.ts';
+import type { createTransport } from '../forge/index.ts';
 import { readCappedBody } from '../forge/knowledge.ts';
 import { metrics } from '../metrics.ts';
-import type { DirectConfig, Job } from '../types.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, Job, Logger, Route } from '../types.ts';
 import { decodeRecord } from '../utils/decoder.ts';
 import { currentReleasePlan, publishReleasePlanAgentAnswer, releasePlanAgentInput } from './plan-generator.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
+
+// What the release plan agent reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
+export interface ReleasePlanHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  transport: ReturnType<typeof createTransport>;
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  route(label: string): Route;
+  scheduler: Pick<Scheduler, 'hasRoom'>;
+  cloneBreaker: Pick<CloneBreaker, 'holds'>;
+  providerBreaker: Pick<ProviderBreaker, 'snapshot'>;
+}
 
 export const RELEASE_PLAN_AGENT_LABEL = 'forgehands:release-plan-agent';
 const agentEvent = 'release.plan.requested';
@@ -41,7 +59,7 @@ export function isReleasePlanAgentJob(job: Job) {
   return job.label === RELEASE_PLAN_AGENT_LABEL || job.event.type === agentEvent;
 }
 
-export function addReleasePlanAgentJob(host: Dispatcher, repository: string, issue: number) {
+export function addReleasePlanAgentJob(host: ReleasePlanHost, repository: string, issue: number) {
   const key = repository + '#' + issue + ':' + RELEASE_PLAN_AGENT_LABEL;
   if (!acceptsReleasePlanAgent(host.config, repository) || !Number.isSafeInteger(issue) || issue < 1)
     return { status: 'ignored' } as const;
@@ -65,7 +83,7 @@ export function addReleasePlanAgentJob(host: Dispatcher, repository: string, iss
   return { status: 'queued', job } as const;
 }
 
-function admitted(host: Dispatcher, job: Job) {
+function admitted(host: ReleasePlanHost, job: Job) {
   return (
     job.label === RELEASE_PLAN_AGENT_LABEL &&
     job.event.type === agentEvent &&
@@ -81,7 +99,7 @@ function finish(job: Job, now: number, status: 'done' | 'failed', result: string
   return true;
 }
 
-export async function startReleasePlanAgent(host: Dispatcher, job: Job, now: number) {
+export async function startReleasePlanAgent(host: ReleasePlanHost, job: Job, now: number) {
   if (job.status !== 'queued') return false;
   if (!admitted(host, job)) return finish(job, now, 'failed', 'release_plan_disabled');
   // No checkout happens here, so this run cannot act as the clone breaker's half-open trial.
@@ -161,7 +179,7 @@ export async function startReleasePlanAgent(host: Dispatcher, job: Job, now: num
   }
 }
 
-async function pauseExpiredAgent(host: Dispatcher, job: Job, now: number, path: string, repo: string) {
+async function pauseExpiredAgent(host: ReleasePlanHost, job: Job, now: number, path: string, repo: string) {
   if (!job.started || now - job.started < Math.min(host.config.maxRunMs, 10 * 60_000)) return false;
   try {
     if ((await host.api('POST', path + '/pause', undefined, repo)).ok)
@@ -206,7 +224,7 @@ export function finalAgentText(payload: Record<string, unknown>) {
   return answer;
 }
 
-export async function pollReleasePlanAgent(host: Dispatcher, job: Job, now: number) {
+export async function pollReleasePlanAgent(host: ReleasePlanHost, job: Job, now: number) {
   if (
     !admitted(host, job) ||
     !validId(job.conversation_id) ||

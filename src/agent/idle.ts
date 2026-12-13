@@ -1,19 +1,28 @@
 // What holds the work back while nothing starts: the idle line in the log, the idle state for the status page and the gauges, and the stall
 // alert (STALL_ALERT_MINUTES) when nothing has started for too long.
 import { isDry } from '../dry.ts';
+import type { Notifier } from '../notify/index.ts';
 import { idleMessage, stallMessage } from '../notify/texts.ts';
-import type { IdleCounts, IdleState } from '../types.ts';
-import type { Dispatcher } from './dispatch.ts';
-import { collectIdleBlockers } from './idle-blockers.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, IdleCounts, IdleState, Logger } from '../types.ts';
+import { collectIdleBlockers, type IdleBlockersHost } from './idle-blockers.ts';
 import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';
+import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
 import { cycleText, findCycles, ticketKey, waitGraph } from './waits.ts';
 
 // What IdleReporter reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type IdleReporterHost = Pick<
-  Dispatcher,
-  'config' | 'holdOf' | 'jobs' | 'lastStart' | 'logger' | 'notifier' | 'waitKeeper' | 'reminder' | 'operatorWaiting'
->;
+export interface IdleReporterHost extends IdleBlockersHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  lastStart: number;
+  logger: Logger;
+  notifier: Pick<Notifier, 'notify' | 'wants'>;
+  waitKeeper: Pick<WaitKeeper, 'forgeEdges' | 'cyclesLogged'>;
+  // Read through the dispatcher, not the scheduler, so that a test that wraps the dispatcher's holdOf still sees the wrapper.
+  holdOf: Scheduler['holdOf'];
+}
 
 export class IdleReporter {
   host: IdleReporterHost;

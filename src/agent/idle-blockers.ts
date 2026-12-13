@@ -1,11 +1,22 @@
 import type { Status } from '../server/status.ts';
 import { humanWaitRows } from '../server/status.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig } from '../types.ts';
+import type { OperatorEntry } from './operator.ts';
+import type { Reminder } from './remind.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
 import { ticketKey, waitGraph } from './waits.ts';
 
-export async function collectIdleBlockers(
-  host: Pick<Dispatcher, 'config' | 'jobs' | 'waitKeeper' | 'reminder' | 'operatorWaiting'>,
-): Promise<Status['waiting_for_human']> {
+// What the blocker list reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
+export interface IdleBlockersHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  waitKeeper: Pick<WaitKeeper, 'forgeEdges'>;
+  reminder: Pick<Reminder, 'waiting'>;
+  operatorWaiting(): OperatorEntry[];
+}
+
+export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Status['waiting_for_human']> {
   // The legacy waiting_for list carries bare issue numbers, including numbers from other repositories.
   // Only scheduler-verified local dependencies are authoritative; legacy/unknown edges need a bounded Forgejo read.
   const snapshot = host.jobs.list();

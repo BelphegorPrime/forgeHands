@@ -2,12 +2,21 @@
 // conversations of runs that ended long ago are archived, then deleted.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { Job, Json } from '../types.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
-import type { Dispatcher } from './dispatch.ts';
 
-// What TicketCleanup reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type TicketCleanupHost = Pick<Dispatcher, 'api' | 'config' | 'forge' | 'jobs' | 'logger' | 'now'>;
+// What TicketCleanup reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface TicketCleanupHost {
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+}
 
 export class TicketCleanup {
   host: TicketCleanupHost;

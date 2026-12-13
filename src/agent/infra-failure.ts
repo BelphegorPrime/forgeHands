@@ -1,8 +1,8 @@
 import { known, metrics } from '../metrics.ts';
-import type { Job } from '../types.ts';
-import type { Comment } from '../types/forge.ts';
+import type { Comment, Forge } from '../types/forge.ts';
+import type { DirectConfig, Job, Logger } from '../types.ts';
+import type { CloneFailureReport } from './clone-breaker.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
-import type { Dispatcher } from './dispatch.ts';
 import { UNAVAILABLE_CODES } from './run-states.ts';
 
 // The three places where the environment, not the code, can fail a run or a check.
@@ -169,11 +169,17 @@ export async function retryInfra(_host: unknown, job: Job, kind: InfraKind, now:
   return true;
 }
 
+// What the clone check reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
+export interface CloneFailureHost {
+  forge: Forge;
+  config: DirectConfig;
+  logger: Logger;
+  now: () => number;
+  reportCloneFailure(report: CloneFailureReport, repository: string): Promise<boolean>;
+}
+
 // Only the run's own ticket or pull request can supply evidence for this check.
-export async function detectCloneFailure(
-  host: Pick<Dispatcher, 'forge' | 'config' | 'logger' | 'now' | 'reportCloneFailure'>,
-  job: Job,
-): Promise<boolean> {
+export async function detectCloneFailure(host: CloneFailureHost, job: Job): Promise<boolean> {
   const { event, started: runStarted, conversation_id: conversation } = job;
   if (!host.config.forgejo || !event || runStarted === undefined || !conversation) return false;
   const repository = event.repository.full_name;

@@ -1,12 +1,20 @@
 // The security review (a route of kind sensitive_review): a green commit that touches a protected path gets a second, read-only review.
-import type { ForgeEvent, Job, Json } from '../types.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import type { Merger } from './merge.ts';
 
-// What SecurityReview reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SecurityReviewHost = Pick<
-  Dispatcher,
-  'config' | 'forge' | 'issueKey' | 'jobs' | 'logger' | 'merger' | 'now'
->;
+// What SecurityReview reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface SecurityReviewHost {
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  issueKey(event: ForgeEvent): string;
+  merger: Pick<Merger, 'changedFiles' | 'handle' | 'reviewOf' | 'securityReview'>;
+}
 
 export class SecurityReview {
   host: SecurityReviewHost;
