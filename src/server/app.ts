@@ -10,6 +10,7 @@ import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
 import { buildQueue } from '../agent/queue.ts';
 import { DryLog, isDry } from '../dry.ts';
+import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
 import { createForge, createTransport } from '../forge/index.ts';
@@ -838,59 +839,70 @@ export function createApp(
     }
     normalized.delivery_id = id;
     if (config.mode === 'direct') {
+      // Only the Forgejo Direct Mode delivery that just claimed the key is traced; rejected and duplicate requests never reach this point.
+      const tracing = config.forge === 'forgejo' ? dispatcher!.tracing : noTracing;
+      const webhookSpan = tracing.start('forgejo.webhook');
+      let failed = false;
       try {
-        if (manualEpic) {
-          const status = await dispatcher!.onEpicReviewRequest(normalized as ForgeEvent);
-          remember();
-          if (status === 'queued') await store.mark(key);
-          delivered(status === 'ignored' ? 'ignored' : 'accepted');
-          return json(res, 202, { status, delivery_id: id });
-        }
-        const result =
-          normalized.type === 'pull_request.review_approved' ||
-          normalized.type === 'pull_request.review_rejected' ||
-          normalized.type === 'pull_request.review_comment'
-            ? {
-                status: await dispatcher!.onReview(
-                  normalized as ForgeEvent,
-                  normalized.type === 'pull_request.review_approved',
-                ),
-              }
-            : normalized.type === 'pull_request.approved'
-              ? { status: await dispatcher!.approve(normalized as ForgeEvent) }
-              : normalized.type === 'issues.closed'
+        return await tracing.run(webhookSpan, async () => {
+          try {
+            if (manualEpic) {
+              const status = await dispatcher!.onEpicReviewRequest(normalized as ForgeEvent);
+              remember();
+              if (status === 'queued') await store.mark(key);
+              delivered(status === 'ignored' ? 'ignored' : 'accepted');
+              return json(res, 202, { status, delivery_id: id });
+            }
+            const result =
+              normalized.type === 'pull_request.review_approved' ||
+              normalized.type === 'pull_request.review_rejected' ||
+              normalized.type === 'pull_request.review_comment'
                 ? {
-                    status: await dispatcher!.onClosed(normalized as ForgeEvent),
+                    status: await dispatcher!.onReview(
+                      normalized as ForgeEvent,
+                      normalized.type === 'pull_request.review_approved',
+                    ),
                   }
-                : normalized.type === 'issues.commented'
-                  ? {
-                      status: await dispatcher!.onComment(normalized as ForgeEvent),
-                    }
-                  : isBranchPush(normalized) || isBodyEdit(normalized)
+                : normalized.type === 'pull_request.approved'
+                  ? { status: await dispatcher!.approve(normalized as ForgeEvent) }
+                  : normalized.type === 'issues.closed'
                     ? {
-                        status: isBranchPush(normalized)
-                          ? await dispatcher!.onBranchPush(normalized)
-                          : await dispatcher!.onBodyEdit(normalized),
+                        status: await dispatcher!.onClosed(normalized as ForgeEvent),
                       }
-                    : isPushEvent(normalized)
+                    : normalized.type === 'issues.commented'
                       ? {
-                          status:
-                            (dispatcher!
-                              .closeMergedTickets(normalized)
-                              .catch((error) => logger.error('closing merged tickets failed:', error.message)),
-                            dispatcher!.onMainMoved(normalized)),
+                          status: await dispatcher!.onComment(normalized as ForgeEvent),
                         }
-                      : await dispatcher!.enqueue(normalized);
-        remember();
-        await store.mark(key);
-        delivered('accepted');
-        return json(res, 202, { status: result.status, delivery_id: id });
-      } catch (error) {
-        delivered('failed');
-        logger.error('Enqueue failed:', error.message);
-        return json(res, 500, { error: 'enqueue_failed' });
+                      : isBranchPush(normalized) || isBodyEdit(normalized)
+                        ? {
+                            status: isBranchPush(normalized)
+                              ? await dispatcher!.onBranchPush(normalized)
+                              : await dispatcher!.onBodyEdit(normalized),
+                          }
+                        : isPushEvent(normalized)
+                          ? {
+                              status:
+                                (dispatcher!
+                                  .closeMergedTickets(normalized)
+                                  .catch((error) => logger.error('closing merged tickets failed:', error.message)),
+                                dispatcher!.onMainMoved(normalized)),
+                            }
+                          : await dispatcher!.enqueue(normalized);
+            remember();
+            await store.mark(key);
+            delivered('accepted');
+            return json(res, 202, { status: result.status, delivery_id: id });
+          } catch (error) {
+            failed = true;
+            delivered('failed');
+            logger.error('Enqueue failed:', error.message);
+            return json(res, 500, { error: 'enqueue_failed' });
+          } finally {
+            store.release(key);
+          }
+        });
       } finally {
-        store.release(key);
+        webhookSpan.end(failed ? 'failed' : 'accepted');
       }
     }
     const outgoing = Buffer.from(JSON.stringify(normalized));

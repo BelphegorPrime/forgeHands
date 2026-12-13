@@ -64,7 +64,7 @@ if (config.mode === 'direct') {
           ' GB'
       : 'workspace cleanup: off (WORKSPACE_CLEANUP_DIR is not set)',
   );
-  dispatcher = new Dispatcher(config, jobs);
+  dispatcher = new Dispatcher(config, jobs, fetch, console, Date.now, undefined, tracing);
   // The end-to-end suite (E2E_REPO): off unless a test repository is named. It drives the test repository through the same forge client.
   if (config.e2e.repository || jobs.meta.e2e?.running)
     e2e = new E2eController({

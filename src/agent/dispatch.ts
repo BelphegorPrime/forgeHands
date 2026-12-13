@@ -1,7 +1,9 @@
 import { reviewEscalationMarker } from '../utils/markers.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { Context } from '@opentelemetry/api';
 import { DryLog, isDry, isWrite } from '../dry.ts';
+import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { forgeTraits } from '../forge/traits.ts';
@@ -120,6 +122,10 @@ export class Dispatcher {
   dry: DryLog;
   reminder: Reminder;
   notifier: Notifier;
+  /** The trace wrapper the webhook and dispatch spans go through; off unless an OTLP endpoint is configured. */
+  readonly tracing: Tracing;
+  /** The webhook trace context and enqueue time of each job, taken by its first admitted start; never persisted. */
+  private jobOrigins = new WeakMap<Job, { context: Context | undefined; enqueuedAt: number }>();
   /** The workspace cleanup and the disk guard (WORKSPACE_CLEANUP_DIR); off unless that is set. */
   workspace: Workspace;
   /** Closes the tickets the forge has closed (LEDGER_SYNC_HOURS); off unless that is set. */
@@ -173,12 +179,14 @@ export class Dispatcher {
     logger: Logger = console,
     now: () => number = Date.now,
     notifier?: Notifier,
+    tracing: Tracing = noTracing,
   ) {
     this.config = config;
     this.jobs = jobs;
     this.send = send;
     this.logger = logger;
     this.now = now;
+    this.tracing = tracing;
     this.runHistory = new RunHistory({
       jobsFile: jobs.file,
       api: (method, path, body, repository) => this.api(method, path, body, repository),
@@ -1373,6 +1381,7 @@ export class Dispatcher {
           waiting_for_run: true,
           created: this.now(),
         });
+        this.rememberOrigin(deferred);
         try {
           await this.jobs.persist(this.now());
         } catch (error) {
@@ -1427,6 +1436,7 @@ export class Dispatcher {
       ...(root !== event.issue.number ? { root } : {}),
       created: this.now(),
     });
+    this.rememberOrigin(job);
     try {
       await this.jobs.persist(this.now());
     } catch (error) {
@@ -2541,14 +2551,21 @@ export class Dispatcher {
     body?: unknown,
     repository?: string,
     timeoutMs = this.config.timeoutMs,
+    traceparent?: string,
   ): Promise<Response> {
     if (isWrite(method) && isDry(this.config, repository)) {
       this.dry.record('OpenHands', method, path);
       return new Response('{}', { status: 200 });
     }
+    const headers: Record<string, string> = {
+      'X-Session-API-Key': this.config.apiKey,
+      'content-type': 'application/json',
+    };
+    // The conversation start is the only call that carries the trace of its own start span; no other endpoint or baggage is touched.
+    if (traceparent && method === 'POST' && path === '/api/conversations') headers.traceparent = traceparent;
     const response = await this.send(this.config.apiUrl + path, {
       method,
-      headers: { 'X-Session-API-Key': this.config.apiKey, 'content-type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
       redirect: 'error',
@@ -2824,6 +2841,19 @@ export class Dispatcher {
   }
   failed(...args: Parameters<RunWatcher['failed']>): ReturnType<RunWatcher['failed']> {
     return this.runWatcher.failed(...args);
+  }
+
+  // Reached from Scheduler (scheduler.ts): the origin of a queued job is taken once, so a retry or a recovered job starts a root of its own.
+  takeJobOrigin(job: Job): { context: Context | undefined; enqueuedAt: number } | undefined {
+    const origin = this.jobOrigins.get(job);
+    this.jobOrigins.delete(job);
+    return origin;
+  }
+
+  // A job added inside a webhook delivery remembers that delivery's trace and the moment it was enqueued. Nothing goes into the ledger.
+  private rememberOrigin(job: Job): void {
+    const context = this.tracing.current();
+    if (context) this.jobOrigins.set(job, { context, enqueuedAt: this.now() });
   }
 
   // Reached from other modules and from the tests; the work is done by Scheduler (scheduler.ts).
