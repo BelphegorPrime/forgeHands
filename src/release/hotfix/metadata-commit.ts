@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { planHotfixFromGit } from './hotfix-patch-from-git.ts';
+import { planHotfixFromGit } from './patch-from-git.ts';
 
 const blocked = { status: 'blocked', reason: 'hotfix_metadata_commit_failed' } as const;
 
