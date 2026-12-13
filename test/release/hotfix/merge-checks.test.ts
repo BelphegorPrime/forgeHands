@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { createHotfixMergeChecks } from '../src/release/hotfix/merge-checks.ts';
+import { createHotfixMergeChecks } from '../../../src/release/hotfix/merge-checks.ts';
 
 const sha = '1a'.repeat(20);
 const wrong = '2b'.repeat(20);
