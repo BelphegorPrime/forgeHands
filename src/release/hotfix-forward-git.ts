@@ -8,44 +8,98 @@ type Writer = Parameters<typeof proposeHotfixForwardPort>[0]['writer'];
 const sha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const maxPatchBytes = 1024 * 1024;
 
-function git(cwd: string, args: string[], input?: string) {
-  return spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'push.followTags=false', ...args], {
-    cwd,
-    input,
-    encoding: 'utf8',
-    timeout: 10000,
-    maxBuffer: maxPatchBytes,
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
-    env: {
-      PATH: '/usr/bin:/bin',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_ALLOW_PROTOCOL: 'file',
-      GIT_NO_LAZY_FETCH: '1',
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_AUTHOR_NAME: 'ForgeHands',
-      GIT_AUTHOR_EMAIL: 'forgehands@example.invalid',
-      GIT_COMMITTER_NAME: 'ForgeHands',
-      GIT_COMMITTER_EMAIL: 'forgehands@example.invalid',
+type GitEndpoint = { kind: 'local'; url: string } | { kind: 'forgejo'; url: string; token: string };
+
+const forgejoRepository = 'marcel/forgehands';
+const forgejoRemote = 'https://git.szb.marcel.codes/' + forgejoRepository + '.git';
+const validToken = /^[\x21-\x7e]{1,512}$/;
+
+function git(endpoint: GitEndpoint, cwd: string, args: string[], input?: string) {
+  return spawnSync(
+    'git',
+    [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'push.followTags=false',
+      '-c',
+      'http.followRedirects=false',
+      '-c',
+      'credential.helper=',
+      ...args,
+    ],
+    {
+      cwd,
+      input,
+      encoding: 'utf8',
+      timeout: 10000,
+      maxBuffer: maxPatchBytes,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      env: {
+        PATH: '/usr/bin:/bin',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_ALLOW_PROTOCOL: endpoint.kind === 'local' ? 'file' : 'https',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_AUTHOR_NAME: 'ForgeHands',
+        GIT_AUTHOR_EMAIL: 'forgehands@example.invalid',
+        GIT_COMMITTER_NAME: 'ForgeHands',
+        GIT_COMMITTER_EMAIL: 'forgehands@example.invalid',
+        ...(endpoint.kind === 'forgejo'
+          ? {
+              GIT_CONFIG_COUNT: '1',
+              GIT_CONFIG_KEY_0: 'http.' + endpoint.url + '.extraHeader',
+              GIT_CONFIG_VALUE_0: 'Authorization: token ' + endpoint.token,
+            }
+          : {}),
+      },
     },
-  });
+  );
 }
 
-function read(directory: string, args: string[], input?: string): string {
-  const result = git(directory, args, input);
-  if (result.status !== 0) throw new Error('forward-port git operation failed');
-  return result.stdout.trim();
-}
-
-/** File-only adapter for an explicitly bound Git remote. PR calls and live activation stay outside this adapter. */
+/** File-only adapter for isolated integration and development. */
 export function createLocalHotfixForwardGit(binding: {
   repository: string;
   remoteDirectory: string;
 }): Pick<Writer, 'defaultTip' | 'ensureBranch'> {
-  const { repository, remoteDirectory } = binding;
-  if (!isAbsolute(remoteDirectory) || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repository))
+  if (!isAbsolute(binding.remoteDirectory) || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(binding.repository))
     throw new Error('invalid forward-port remote binding');
+  return createForwardGit(binding.repository, { kind: 'local', url: binding.remoteDirectory });
+}
+
+/** Protected forward-port process only; no worker, stage or tag credentials. */
+export function createForgejoHotfixForwardGit(binding: {
+  repository: string;
+  token: string;
+  testLocalRemote?: string;
+}): Pick<Writer, 'defaultTip' | 'ensureBranch'> {
+  if (
+    binding.repository !== forgejoRepository ||
+    !validToken.test(binding.token) ||
+    (binding.testLocalRemote !== undefined && !isAbsolute(binding.testLocalRemote))
+  )
+    throw new Error('invalid Forgejo forward-port binding');
+  const endpoint: GitEndpoint =
+    binding.testLocalRemote === undefined
+      ? { kind: 'forgejo', url: forgejoRemote, token: binding.token }
+      : { kind: 'local', url: binding.testLocalRemote };
+  return createForwardGit(binding.repository, endpoint, 'master');
+}
+
+function createForwardGit(
+  repository: string,
+  endpoint: GitEndpoint,
+  fixedDestination?: string,
+): Pick<Writer, 'defaultTip' | 'ensureBranch'> {
+  const invoke = (cwd: string, args: string[], input?: string) => git(endpoint, cwd, args, input);
+  const remoteDirectory = endpoint.url;
+  function read(directory: string, args: string[], input?: string): string {
+    const result = invoke(directory, args, input);
+    if (result.status !== 0) throw new Error('forward-port git operation failed');
+    return result.stdout.trim();
+  }
 
   function checkRepository(requested: string) {
     if (requested !== repository) throw new Error('forward-port repository mismatch');
@@ -54,17 +108,18 @@ export function createLocalHotfixForwardGit(binding: {
   function destinationRef(branch: string) {
     const ref = 'refs/heads/' + branch;
     if (
+      (fixedDestination !== undefined && branch !== fixedDestination) ||
       !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(branch) ||
       branch.startsWith('release/') ||
       branch.startsWith('ai/') ||
-      git(tmpdir(), ['check-ref-format', ref]).status !== 0
+      invoke(tmpdir(), ['check-ref-format', ref]).status !== 0
     )
       throw new Error('invalid forward-port destination');
     return ref;
   }
 
   function remoteTip(directory: string, ref: string): string | null {
-    const result = git(directory, ['ls-remote', '--exit-code', '--refs', '--', remoteDirectory, ref]);
+    const result = invoke(directory, ['ls-remote', '--exit-code', '--refs', '--', remoteDirectory, ref]);
     if (result.status === 2) return null;
     const [oid, actual, extra] = result.stdout?.trim().split(/\t|\n/) ?? [];
     if (result.status !== 0 || !oid || !sha(oid) || actual !== ref || extra !== undefined)
@@ -135,7 +190,7 @@ export function createLocalHotfixForwardGit(binding: {
         checkDestination();
         // An empty lease is a compare-and-create, not a permission to overwrite a competing branch.
         // Reconcile exactly once after either an acknowledged or an ambiguous push.
-        git(work, [
+        invoke(work, [
           'push',
           '--porcelain',
           '--force-with-lease=' + ref + ':',
