@@ -177,6 +177,8 @@ interface BaseConfig {
   releaseCommandRecord: boolean;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
+  /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
+  releaseProposalFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
 }
