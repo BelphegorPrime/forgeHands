@@ -6,8 +6,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { projectAudit } from '../src/store/audit.ts';
 import { sanitizeAttempt } from '../src/store/attempts.ts';
-import { completedE2eRecord, JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
+import {
+  AUDIT_DIAGNOSTIC_CODES,
+  AUDIT_DIAGNOSTIC_LIMIT,
+  completedE2eRecord,
+  JobStore,
+  LEDGER_VERSION,
+} from '../src/store/jobs.ts';
 import { prKey } from '../src/utils/keys.ts';
 
 const DAY = 86400000;
@@ -32,6 +39,19 @@ const job = (id, number, over = {}) => ({
   created: NOW - DAY,
   finished: NOW - DAY,
   attempts: 0,
+  ...over,
+});
+const auditInput = (over = {}) => ({
+  sourceKey: { producer: 'forgehands', repository: repo, issue: 1 },
+  correlationId: repo + '#1',
+  repository: repo,
+  issue: 1,
+  actor: 'system',
+  source: 'forgehands',
+  type: 'state',
+  outcome: 'observed',
+  reasonCode: 'observed',
+  occurredAt: NOW,
   ...over,
 });
 const attempt = (over = {}) => ({
@@ -189,7 +209,7 @@ test('control keeps valid records and drops invalid siblings', async () => {
 test('a version 2 ledger without meta.provider_breakers stays without it', async () => {
   const ledger = fullLedger();
   const { store, saved } = await roundTrip(ledger);
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
   assert.equal(store.meta.provider_breakers, undefined);
   assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
   assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
@@ -233,7 +253,7 @@ test('provider breakers keep valid records and drop invalid siblings', async () 
 
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
   assert.deepEqual(Object.keys(saved.meta.provider_breakers), Object.keys(valid));
   assert.deepEqual(saved.meta.provider_breakers, valid);
   assert.equal({}.state, undefined);
@@ -262,7 +282,7 @@ test('an invalid meta.provider_breakers (not an object) is ignored without touch
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
   assert.deepEqual(
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
@@ -315,6 +335,7 @@ test('the ledger file keeps its keys in a fixed order', async () => {
   assert.deepEqual(Object.keys(saved), [
     'version',
     'jobs',
+    'audit',
     'operator_tickets',
     'labels',
     'priority_setters_proven',
@@ -352,7 +373,7 @@ test('a ledger file without a version is read as version 2, as before versions w
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
   );
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
 });
 
 test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
@@ -404,11 +425,11 @@ test('orphan_heads drops malformed stored values without dropping valid siblings
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 6 });
+  const text = JSON.stringify({ ...fullLedger(), version: LEDGER_VERSION + 1 });
   await writeFile(file, text);
   await assert.rejects(
     new JobStore(file).load(),
-    /written by a newer ForgeHands \(version 6, this one reads up to 5\)/,
+    new RegExp(`written by a newer ForgeHands \\(version ${LEDGER_VERSION + 1}, this one reads up to ${LEDGER_VERSION}\\)`),
   );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
@@ -443,7 +464,7 @@ test('every invalid entry dropped on load is logged with its collection and key'
 test('v2 and versionless ledgers migrate to the current version without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
     const { store, saved } = await roundTrip(content);
-    assert.equal(saved.version, 5);
+    assert.equal(saved.version, LEDGER_VERSION);
     assert.deepEqual(saved.attempts, []);
     assert.equal(store.riskRecords.size, 0);
     assert.equal(Object.hasOwn(saved, 'risk_records'), false);
@@ -461,7 +482,7 @@ test('v2 and versionless ledgers migrate to the current version without attempts
 test('a version 3 ledger keeps its attempts without inventing risk records on upgrade to version 4', async () => {
   const existingAttempt = attempt();
   const { store, saved } = await roundTrip({ ...fullLedger(), version: 3, attempts: [existingAttempt] });
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
   assert.deepEqual(saved.attempts, [existingAttempt]);
   assert.equal(store.riskRecords.size, 0);
   assert.equal(Object.hasOwn(saved, 'risk_records'), false);
@@ -581,7 +602,7 @@ test('checkpoint-only E2E running and interrupted records persist without invent
   const ledger = fullLedger();
   ledger.meta.e2e = { running, interrupted };
   const { store, saved } = await roundTrip(ledger);
-  assert.equal(saved.version, 5);
+  assert.equal(saved.version, LEDGER_VERSION);
   assert.deepEqual(store.meta.e2e, { running, interrupted });
   assert.deepEqual(saved.meta.e2e, { running, interrupted });
   assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
@@ -1306,4 +1327,290 @@ test('a version 4 ledger gets an empty waiting_for_local on a job that waits for
   assert.deepEqual(byKey['owner/hello#2:ai:ready'].waiting_for_local, [6]);
   assert.equal(byKey['owner/hello#3:ai:ready'].waiting_for_local, undefined);
   assert.equal(saved.version, LEDGER_VERSION);
+});
+
+test('audit records and jobs share one ledger commit', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  await store.load();
+  assert.deepEqual(store.auditSnapshot(), {
+    events: [],
+    gaps: [],
+    retainedFromSequence: 1,
+    highWaterSequence: 0,
+  });
+  const staged = store.recordAudit(auditInput());
+  assert.ok(staged);
+  assert.equal(staged.sequence, 1);
+  store.jobs.set('a', job('a', 1));
+  await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' });
+  assert.deepEqual(store.auditSnapshot().events, [], 'a staged record is not committed before a write');
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a']);
+  assert.deepEqual(saved.audit.events, [JSON.parse(JSON.stringify(staged))]);
+  assert.equal(saved.audit.highWaterSequence, 1);
+  assert.equal(saved.audit.retainedFromSequence, 1);
+
+  const snapshot = store.auditSnapshot();
+  assert.deepEqual(snapshot.events.map((entry) => entry.sequence), [1]);
+  assert.equal(snapshot.highWaterSequence, 1);
+});
+
+test('an audit record staged during a write waits for the next commit', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  await store.persist(NOW);
+  const first = store.recordAudit(auditInput());
+  assert.ok(first);
+  const write = store.persist(NOW);
+  await new Promise((resolve) => setImmediate(resolve));
+  const second = store.recordAudit(auditInput({ type: 'dispatch' }));
+  assert.ok(second);
+  assert.equal(second.sequence, 2);
+  await write;
+
+  let saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1]);
+  assert.deepEqual(store.auditSnapshot().events.map((entry) => entry.sequence), [1]);
+
+  await store.persist(NOW);
+  saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1, 2]);
+  assert.deepEqual(store.auditSnapshot().events.map((entry) => entry.sequence), [1, 2]);
+});
+
+test('audit duplicates in committed and pending records take no sequence, and reload dedupes', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const first = store.recordAudit(auditInput());
+  assert.ok(first);
+  assert.equal(store.recordAudit(auditInput({ occurredAt: NOW + 1000 })), null);
+  assert.equal(store.recordAudit(auditInput()), null);
+  const second = store.recordAudit(auditInput({ type: 'dispatch' }));
+  assert.ok(second);
+  assert.equal(second.sequence, 2);
+  assert.deepEqual(
+    store.auditDiagnostics().map((diagnostic) => diagnostic.code),
+    ['duplicate_event', 'duplicate_event'],
+  );
+
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1, 2]);
+  assert.notEqual(saved.audit.events[0].eventId, saved.audit.events[1].eventId);
+
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.equal(reloaded.recordAudit(auditInput()), null);
+  assert.ok(reloaded.auditDiagnostics().some((diagnostic) => diagnostic.code === 'duplicate_event'));
+  assert.deepEqual(reloaded.auditSnapshot().events.map((entry) => entry.sequence), [1, 2]);
+});
+
+test('audit snapshots and staged returns are defensive copies, and diagnostics stay bounded and safe', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const input = auditInput({
+    sourceKey: { producer: 'forgejo', repository: repo, pullRequest: 4, review: 9 },
+    correlationId: repo + '#pr4',
+    pullRequest: 4,
+    type: 'review',
+    outcome: 'accepted',
+    reasonCode: 'accepted',
+    evidence: [{ kind: 'review', id: 9 }],
+    scope: { kind: 'repository', repository: repo },
+  });
+  const staged = store.recordAudit(input);
+  assert.ok(staged);
+  staged.evidence[0].id = 999;
+  staged.scope.repository = 'evil/repo';
+  await store.persist(NOW);
+
+  const snapshot = store.auditSnapshot();
+  assert.equal(snapshot.events[0].evidence[0].id, 9);
+  assert.deepEqual(snapshot.events[0].scope, { kind: 'repository', repository: repo });
+  snapshot.events[0].evidence[0].id = 1;
+  snapshot.events[0].scope.repository = 'other/repo';
+  snapshot.gaps.push({ kind: 'legacy' });
+  snapshot.events.push({ ...snapshot.events[0], sequence: 2 });
+
+  const again = store.auditSnapshot();
+  assert.equal(again.events.length, 1);
+  assert.equal(again.events[0].evidence[0].id, 9);
+  assert.deepEqual(again.events[0].scope, { kind: 'repository', repository: repo });
+  assert.deepEqual(again.gaps, []);
+
+  for (let index = 0; index < AUDIT_DIAGNOSTIC_LIMIT + 25; index += 1) store.recordAudit({});
+  store.noteAuditGap({ kind: 'not-a-kind', correlationId: 'CANARY-gap-text' });
+  assert.equal(store.auditDiagnostics().length, AUDIT_DIAGNOSTIC_LIMIT);
+  assert.ok(
+    store.auditDiagnostics().every((diagnostic) => AUDIT_DIAGNOSTIC_CODES.includes(diagnostic.code)),
+    'diagnostics carry only the closed safe codes',
+  );
+  assert.deepEqual(store.auditSnapshot(), again, 'diagnostics never change the committed snapshot');
+});
+
+test('an older ledger gets an empty audit timeline with a legacy gap, a missing file starts fresh', async () => {
+  const file = join(dir, 'jobs.json');
+  await writeFile(file, JSON.stringify({ version: LEDGER_VERSION - 1, jobs: [job('a', 1)] }));
+  const store = new JobStore(file);
+  await store.load();
+  assert.deepEqual(store.auditSnapshot(), {
+    events: [],
+    gaps: [{ kind: 'legacy' }],
+    retainedFromSequence: 1,
+    highWaterSequence: 0,
+  });
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.version, LEDGER_VERSION);
+  assert.deepEqual(saved.audit, {
+    events: [],
+    gaps: [{ kind: 'legacy' }],
+    retainedFromSequence: 1,
+    highWaterSequence: 0,
+  });
+  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a']);
+
+  const fresh = new JobStore(join(dir, 'fresh.json'));
+  await fresh.load();
+  assert.deepEqual(fresh.auditSnapshot(), {
+    events: [],
+    gaps: [],
+    retainedFromSequence: 1,
+    highWaterSequence: 0,
+  });
+});
+
+test('malformed and unsupported audit rows leave valid jobs, keep high water and never persist canaries', async () => {
+  const file = join(dir, 'jobs.json');
+  const canary = 'CANARY-9f14-private text';
+  const validOne = projectAudit(auditInput(), 1);
+  const validThree = projectAudit(auditInput({ type: 'dispatch' }), 3);
+  assert.ok(validOne && validThree);
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: LEDGER_VERSION,
+      jobs: [job('a', 1)],
+      audit: {
+        events: [
+          validOne,
+          validThree,
+          { schemaVersion: 2, eventId: 'f'.repeat(64), sequence: 2, title: canary },
+          { schemaVersion: 1, eventId: 'not-a-digest', sequence: 2, note: canary },
+        ],
+        gaps: [
+          { kind: 'legacy' },
+          { kind: 'not-a-kind', note: canary },
+          { kind: 'corrupt_record', sequence: 4, note: canary },
+        ],
+        retainedFromSequence: 1,
+        highWaterSequence: 5,
+      },
+    }),
+  );
+
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  assert.deepEqual(store.list().map((entry) => entry.id), ['a'], 'a bad audit row does not block good jobs');
+  const snapshot = store.auditSnapshot();
+  assert.deepEqual(snapshot.events.map((entry) => entry.sequence), [1, 3]);
+  assert.equal(snapshot.retainedFromSequence, 1);
+  assert.equal(snapshot.highWaterSequence, 5, 'a valid stored high water survives partial corruption');
+  const kinds = snapshot.gaps.map((gap) => gap.kind);
+  assert.equal(kinds.filter((kind) => kind === 'unsupported_record').length, 1);
+  assert.equal(kinds.filter((kind) => kind === 'corrupt_record').length, 3);
+  assert.ok(kinds.includes('legacy'));
+  assert.deepEqual(
+    snapshot.gaps.find((gap) => gap.sequence === 4),
+    { kind: 'corrupt_record', sequence: 4 },
+    'unknown fields are dropped rather than persisted',
+  );
+  const codes = store.auditDiagnostics().map((diagnostic) => diagnostic.code);
+  assert.ok(codes.includes('load_unsupported'));
+  assert.ok(codes.includes('load_corrupt'));
+  assert.ok(codes.every((code) => AUDIT_DIAGNOSTIC_CODES.includes(code)));
+
+  await store.persist(NOW);
+  const text = await readFile(file, 'utf8');
+  assert.ok(!text.includes('CANARY'), 'no canary reaches the committed bytes');
+  const saved = JSON.parse(text);
+  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a']);
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1, 3]);
+  assert.equal(saved.audit.highWaterSequence, 5);
+  assert.equal(saved.audit.retainedFromSequence, 1);
+});
+
+test('a failed audit and job commit stays retryable, stays out of the snapshot, and recovers with a safe gap', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const staged = store.recordAudit(auditInput());
+  assert.ok(staged);
+  store.jobs.set('a', job('a', 1));
+  // A directory at the destination makes the atomic rename fail without relying on process permissions.
+  await mkdir(file);
+  await assert.rejects(store.persist(NOW));
+  assert.deepEqual(store.auditSnapshot(), {
+    events: [],
+    gaps: [],
+    retainedFromSequence: 1,
+    highWaterSequence: 0,
+  }, 'failed data is never claimed as committed');
+  assert.deepEqual(
+    store.auditDiagnostics().map((diagnostic) => diagnostic.code),
+    ['write_failed'],
+  );
+
+  await rm(file, { recursive: true });
+  await store.persist(NOW);
+  const snapshot = store.auditSnapshot();
+  assert.deepEqual(snapshot.events.map((entry) => entry.sequence), [1]);
+  assert.deepEqual(snapshot.gaps, [{ kind: 'write_failed' }]);
+  assert.equal(snapshot.highWaterSequence, 1);
+
+  const text = await readFile(file, 'utf8');
+  const saved = JSON.parse(text);
+  assert.deepEqual(saved.jobs.map((entry) => entry.id), ['a']);
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1]);
+  assert.deepEqual(saved.audit.gaps, [{ kind: 'write_failed' }]);
+  assert.ok(!text.includes('sourceKey'));
+
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(reloaded.auditSnapshot(), snapshot);
+  assert.deepEqual(reloaded.list().map((entry) => entry.id), ['a']);
+});
+
+test('repeated saves never duplicate a retained audit record', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file);
+  const staged = store.recordAudit(auditInput());
+  assert.ok(staged);
+  await Promise.all([store.persist(NOW), store.persist(NOW)]);
+  await store.persist(NOW);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(saved.audit.events.map((entry) => entry.sequence), [1]);
+  assert.equal(new Set(saved.audit.events.map((entry) => entry.eventId)).size, 1);
+
+  const reloaded = new JobStore(file);
+  await reloaded.load();
+  assert.deepEqual(reloaded.auditSnapshot().events.map((entry) => entry.sequence), [1]);
+});
+
+test('a large audit batch commits without exceeding the argument limit', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  // More gaps than a single `push(...items)` call can take as arguments.
+  const count = 150_000;
+  for (let index = 0; index < count; index++) store.noteAuditGap({ kind: 'legacy' });
+
+  await store.persist(NOW);
+
+  const snapshot = store.auditSnapshot();
+  assert.equal(snapshot.gaps.length, count);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.audit.gaps.length, count);
+  assert.deepEqual(saved.audit.gaps, snapshot.gaps, 'disk and snapshot agree after a large commit');
 });
