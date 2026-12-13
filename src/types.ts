@@ -178,10 +178,10 @@ interface BaseConfig {
   releaseCommandRecord: boolean;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
-  /** Optional cutoff for signed, non-executable hotfix holds. */
-  hotfixHoldFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
+  /** Optional cutoff for signed, non-executable hotfix holds. */
+  hotfixHoldFrom?: number | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
