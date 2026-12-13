@@ -13,6 +13,7 @@ RUN npm run typecheck && npm run ui:build
 # Runtime: Node runs the TypeScript sources directly, with only the locked production dependencies.
 FROM node:26-alpine
 WORKDIR /app
+RUN apk add --no-cache git
 RUN mkdir -p /app/data && chown -R node:node /app/data
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev

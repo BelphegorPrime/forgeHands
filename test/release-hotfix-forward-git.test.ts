@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
 import { ForgejoForge, forgejoTransport } from '../src/forge/forgejo/index.ts';
 import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-forgejo.ts';
 import { createForgejoHotfixForwardGit, createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
@@ -14,10 +14,11 @@ import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { createForgejoHotfixPublicationReader } from '../src/release/hotfix-publication-forgejo.ts';
 import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../src/release/hotfix-settlement.ts';
+import { withHotfixStageEvidence } from '../src/release/hotfix-stage-evidence.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
-import { signPayload } from '../src/webhook/security.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { signPayload } from '../src/webhook/security.ts';
 
 function fixture(t: { after: (callback: () => void) => void }) {
   const directory = mkdtempSync(join(tmpdir(), 'fh-forward-writer-test-'));
@@ -202,12 +203,13 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
   const localGit = (...args: string[]) =>
     execFileSync('git', args, { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   localGit('update-ref', 'refs/remotes/origin/' + exact.releaseBranch, exact.releaseBaseSha);
+  localGit('update-ref', 'refs/heads/' + exact.releaseBranch, exact.releaseBaseSha);
   localGit('tag', 'v1.2.3', exact.releaseBaseSha);
   const now = Date.now();
   const signingSecret = 'isolated-local-webhook-signature';
   const config = loadConfig({
     FORGE_WEBHOOK_SECRET: signingSecret,
-    FORGE_URL: 'http://forgejo.fixture.invalid',
+    FORGE_URL: 'https://forgejo.fixture.invalid',
     FORGE_TOKEN: 'synthetic-forge-token',
     OPENHANDS_API_URL: 'http://worker.fixture.invalid',
     OPENHANDS_API_KEY: 'synthetic-worker-token',
@@ -216,6 +218,8 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     HUMAN_LOGIN: 'marcel',
     DATA_FILE: join(verifiedMerge.directory, 'deliveries.json'),
     FORGEJO_HOTFIX_HOLD_FROM: new Date(now - 60_000).toISOString(),
+    FORGEJO_HOTFIX_STAGE_FROM: new Date(now - 30_000).toISOString(),
+    FORGEJO_HOTFIX_STAGE_ROUTE: 'ai:ready',
     RELEASE_REPOS: JSON.stringify({ [repository]: {} }),
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } }),
   });
@@ -249,12 +253,40 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     return localGit('rev-parse', 'refs/remotes/origin/' + ref);
   };
   dispatch.openDependencies = async () => [];
+  let verifiedPublished = false;
+  let lookedUp = 0;
+  let snapshotDirectory = '';
   const intake = createApp(
     config,
     new DeliveryStore(config.dataFile),
     async () => assert.fail('unexpected intake transport'),
     undefined,
     dispatch,
+    null,
+    (request, use) =>
+      withHotfixStageEvidence(
+        { ...request, origin: 'http://127.0.0.1:12345' },
+        (evidence) => {
+          snapshotDirectory = evidence.directory;
+          return use(evidence);
+        },
+        {
+          remote: snapshot,
+          send: async (target) => {
+            assert.equal(new URL(String(target)).pathname, '/api/v1/repos/' + repository + '/releases/tags/v1.2.3');
+            lookedUp++;
+            if (!verifiedPublished) return new Response(null, { status: 404 });
+            return Response.json({
+              id: 7,
+              tag_name: 'v1.2.3',
+              draft: false,
+              prerelease: false,
+              published_at: '2026-01-01T00:00:00Z',
+              target_commitish: exact.releaseBaseSha,
+            });
+          },
+        },
+      ),
   );
   await new Promise<void>((resolve) => intake.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => intake.close(() => resolve())));
@@ -297,12 +329,23 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     });
   assert.equal((await post('incorrect', 'bad-signature')).status, 401);
   assert.deepEqual(ledger.list(), []);
-  const accepted = await post(signPayload(signingSecret, Buffer.from(signedBody)), 'hotfix-order');
-  assert.equal(accepted.status, 202);
-  assert.equal(((await accepted.json()) as { status: string }).status, 'held');
+  assert.equal(lookedUp, 0);
+  const signature = signPayload(signingSecret, Buffer.from(signedBody));
+  const held = await post(signature, 'hotfix-order');
+  assert.equal(held.status, 202);
+  assert.match(await held.text(), /"staging":"unverified"/);
+  assert.equal(lookedUp, 1);
   assert.deepEqual(ledger.list(), []);
-  assert.deepEqual(await dispatch.stageHeldHotfix(input, 'ai:ready'), { status: 'staged' });
-  assert.deepEqual(await dispatch.stageHeldHotfix(input, 'ai:ready'), { status: 'duplicate' });
+  verifiedPublished = true;
+  const accepted = await post(signature, 'hotfix-order-retry');
+  assert.equal(accepted.status, 200);
+  assert.match(await accepted.text(), /"staging":"staged"/);
+  assert.ok(snapshotDirectory);
+  assert.throws(() => statSync(snapshotDirectory), /ENOENT/);
+  const duplicate = await post(signature, 'hotfix-order-duplicate');
+  assert.equal(duplicate.status, 200);
+  assert.match(await duplicate.text(), /"staging":"duplicate"/);
+  assert.equal(ledger.list().length, 1);
   assert.equal(workerCalls.length, 0);
   const [job] = ledger.list();
   assert.ok(job);

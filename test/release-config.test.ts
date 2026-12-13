@@ -288,3 +288,26 @@ test('RC proposal and hotfix intake retain independent opt-in cutoffs', () => {
     /FORGEJO_RELEASE_PROPOSAL_FROM/,
   );
 });
+
+test('hotfix staging is separately opt-in, with a later cutoff, HTTPS origin and an issue route', () => {
+  const cutoff = '2026-01-02T03:04:05.000Z';
+  const shared = {
+    ...direct,
+    HUMAN_LOGIN: 'operator',
+    FORGE_URL: 'https://forge.example',
+    FORGE_TOKEN: 'synthetic-forge-token',
+    RELEASE_REPOS: release({ 'team/app': {} }),
+    FORGEJO_HOTFIX_HOLD_FROM: cutoff,
+  };
+  assert.equal(loadConfig(shared).hotfixStageRoute, null);
+  const staged = { ...shared, FORGEJO_HOTFIX_STAGE_ROUTE: 'ai:ready', FORGEJO_HOTFIX_STAGE_FROM: cutoff };
+  assert.equal(loadConfig(staged).hotfixStageFrom, Date.parse(cutoff));
+  for (const extra of [
+    { FORGEJO_HOTFIX_STAGE_ROUTE: '' },
+    { FORGEJO_HOTFIX_STAGE_FROM: '2026-01-01T00:00:00.000Z' },
+    { FORGEJO_HOTFIX_STAGE_ROUTE: 'ai:undefined' },
+    { FORGE_URL: 'http://forge.example' },
+    { FORGE_URL: 'https://forge.example/path' },
+  ])
+    assert.throws(() => loadConfig({ ...staged, ...extra }), /staging|FORGEJO_HOTFIX_STAGE_ROUTE/);
+});

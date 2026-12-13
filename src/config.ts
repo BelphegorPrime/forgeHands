@@ -598,6 +598,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     throw new Error(
       'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
     );
+  const hotfixStageRoute = env.FORGEJO_HOTFIX_STAGE_ROUTE || null;
+  const hotfixStageCutoff = env.FORGEJO_HOTFIX_STAGE_FROM || null;
+  const hotfixStageFrom = hotfixStageCutoff ? parseCommentTime(hotfixStageCutoff) : null;
+  const hotfixStageOrigin = forgeUrl && hotfixStageRoute ? URL.parse(forgeUrl) : null;
+  if (
+    (hotfixStageRoute || hotfixStageCutoff) &&
+    (!hotfixStageRoute ||
+      hotfixStageFrom === null ||
+      hotfixHoldFrom === null ||
+      hotfixStageFrom < hotfixHoldFrom ||
+      !forgeUrl ||
+      !forgeToken ||
+      !/^[\x21-\x7e]{1,512}$/.test(forgeToken) ||
+      hotfixStageOrigin?.protocol !== 'https:' ||
+      hotfixStageOrigin.pathname !== '/' ||
+      hotfixStageOrigin.search ||
+      hotfixStageOrigin.hash ||
+      hotfixStageOrigin.username ||
+      hotfixStageOrigin.password)
+  )
+    throw new Error(
+      'Hotfix staging needs FORGEJO_HOTFIX_STAGE_ROUTE, FORGEJO_HOTFIX_STAGE_FROM after the hold cutoff, and HTTPS Forgejo access',
+    );
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -682,6 +705,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releasePlanFrom,
     releasePlanProfile,
     hotfixHoldFrom,
+    hotfixStageRoute,
+    hotfixStageFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
@@ -734,6 +759,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     agentSecrets[name.replace(/^FORGE_/, 'FORGEJO_')] = value;
   }
   const routes = parseRoutes(env.LABEL_ROUTES || '');
+  if (hotfixStageRoute && routes.get(hotfixStageRoute)?.kind !== 'issue')
+    throw new Error('FORGEJO_HOTFIX_STAGE_ROUTE must be an issue worker route');
   if ([...routes.keys()].some((label) => label.toLowerCase() === RELEASE_PLAN_AGENT_LABEL))
     throw new Error('The themed release-plan agent label is reserved for signed requests');
   if (releasePlanProfile) {
