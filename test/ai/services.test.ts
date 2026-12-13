@@ -1,7 +1,8 @@
+import '../../src/ai/reflect.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { DecisionInput } from '../../src/ai/decision-client.ts';
 import { createAiServices } from '../../src/ai/services.ts';
-import type { DecisionInput } from '../../src/decision-client.ts';
 
 const input: DecisionInput = {
   evidence: 'A feature has a verified integration test.',
