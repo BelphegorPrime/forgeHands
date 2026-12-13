@@ -318,7 +318,8 @@ export class ReviewSweep {
       const current = await exact();
       if (!current) return;
       const result = await this.enqueue(this.eventOf(repository, listed, candidate, sha, label, 'green'));
-      if (result.status === 'queued') {
+      // A deferred review is still the start of this head, as in the ordinary sweep: the queue owns it now.
+      if (result.status === 'queued' || result.status === 'deferred') {
         metrics.inc('forgehands_review_sweep_starts_total');
         return acknowledge('review');
       }
