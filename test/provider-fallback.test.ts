@@ -1,13 +1,14 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
 // A provider failure on a tier whose route has fallback_to holds that tier and restarts the job on the fallback route at once.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { test } from 'node:test';
+import { applyControl } from '../src/agent/control.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '../src/agent/run-watcher.ts';
-import { ctx, env, event, fakeApi, fakeForgejo, falling, quiet, FREE, WORKER } from './helpers/direct.ts';
+import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
+import { ctx, env, event, FREE, fakeApi, fakeForgejo, falling, quiet, WORKER } from './helpers/direct.ts';
 
 const unavailable = [
   { kind: 'ConversationErrorEvent', code: 'LLMServiceUnavailableError', detail: 'Maximum combo retry limit reached' },
@@ -230,4 +231,74 @@ test('recording a hold preserves the continuous outage start and never welds an 
     from: ctx.clock + 600000,
     until: ctx.clock + 900000,
   });
+});
+
+test('real dispatcher polls provider failures, holds the tier durably and admits one recovery trial', async () => {
+  const { config, jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  const third = running(jobs, {
+    key: 'owner/hello#28:ai:ready',
+    conversation_id: 'outage-3',
+    event: event('ai:ready', 28),
+  });
+  const first = running(jobs, { conversation_id: 'outage-1' });
+  const second = running(jobs, {
+    key: 'owner/hello#27:ai:ready',
+    conversation_id: 'outage-2',
+    event: event('ai:ready', 27),
+  });
+  for (const id of ['outage-1', 'outage-2', 'outage-3']) ctx.states[id] = 'error';
+  await dispatcher.tick();
+  assert.equal(dispatcher.providerBreaker.snapshot('cheap').state, 'open');
+  const held = [first, second, third].find((item) => item.infra_retry === undefined);
+  assert.ok(held, 'the threshold conversation did not consume an infrastructure retry');
+  assert.equal(held.status, 'queued');
+
+  const restored = new JobStore(jobs.file);
+  await restored.load();
+  const api = fakeApi();
+  const forge = fakeForgejo({});
+  const restarted = new Dispatcher(
+    config,
+    restored,
+    (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)),
+    quiet,
+    () => ctx.clock,
+  );
+  const before = ctx.calls.filter((call) => call.method === 'POST').length;
+  await restarted.tick();
+  assert.equal(ctx.calls.filter((call) => call.method === 'POST').length, before);
+  const next = queuedJob(restored, 31);
+  ctx.clock = restarted.providerBreaker.snapshot('cheap').retry_at + 1;
+  await restarted.tick();
+  const [trial] = restored.list('running');
+  assert.ok(trial?.conversation_id);
+  assert.equal(restarted.providerBreaker.snapshot('cheap').state, 'half_open');
+  await restarted.tick();
+  assert.equal(next.status, 'queued');
+  assert.equal(restored.list('running').length, 1);
+
+  await applyControl(restored, 'pause', { repository: 'owner/hello' }, 'operator hold', ctx.clock);
+  ctx.states[trial.conversation_id] = 'finished';
+  await restarted.tick();
+  assert.equal(restarted.providerBreaker.snapshot('cheap').state, 'closed');
+  assert.equal(next.status, 'queued');
+  assert.equal(restored.meta.control['repository:owner/hello'].action, 'pause');
+  await applyControl(restored, 'resume', { repository: 'owner/hello' }, 'operator release', ctx.clock);
+  await restarted.tick();
+  assert.ok(restored.list('running').length > 0, 'removing the separate operator hold permits queued work');
+});
+
+test('an ambiguous trial start keeps its lease and a direct same-owner call cannot start again', async () => {
+  const { jobs, dispatcher } = await build({}, { fallback_to: undefined });
+  for (const id of ['outage-1', 'outage-2', 'outage-3']) await dispatcher.providerBreaker.reportFailure('cheap', id);
+  ctx.clock = dispatcher.providerBreaker.snapshot('cheap').retry_at + 1;
+  const job = queuedJob(jobs, 38);
+  ctx.failStarts = true;
+  await dispatcher.tick();
+  const after = ctx.calls.filter((call) => call.method === 'POST').length;
+  assert.equal(after, 1);
+  assert.ok(dispatcher.providerBreaker.snapshot('cheap').trial_until);
+  ctx.failStarts = false;
+  assert.equal(await dispatcher.startJob(job, ctx.clock), false);
+  assert.equal(ctx.calls.filter((call) => call.method === 'POST').length, after);
 });

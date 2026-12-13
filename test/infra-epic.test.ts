@@ -66,6 +66,7 @@ const watcherFor = (t, job, { exhausted = false, cloneFailure = true } = {}) => 
     jobs: t.jobs,
     markForHuman: async (...args) => t.calls.push(['human', ...args]),
     settleCloneTrial: async () => {},
+    providerBreaker: { settle: async () => {} },
     branchRefresher: { checkBranchAfterRun: async () => {} },
     waitKeeper: { releaseFileWaits: async () => {} },
     deliveryCheck: { cloneHandback: async () => false, runsTrial: () => false },
