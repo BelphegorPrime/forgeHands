@@ -1,13 +1,21 @@
 // @ts-nocheck -- shares the deliberately loose direct-mode fixtures.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { buildPrompt } from '../src/agent/prompt.ts';
 import { loadConfig } from '../src/config.ts';
+import { createForge, createTransport } from '../src/forge/index.ts';
+import { RELEASE_PLAN_AGENT_LABEL } from '../src/release/plan-agent.ts';
+import { releasePlanReviewMarker } from '../src/release/plan-completion.ts';
+import { saveReleasePlanProposal } from '../src/release/plan-proposal-store.ts';
+import { parseReleasePlanRequest } from '../src/release/plan-request.ts';
+import { parseReleaseRequest } from '../src/release/request.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { signPayload } from '../src/webhook/security.ts';
-import { WORKER, build, ctx, env, event, quiet, repo } from './helpers/direct.ts';
+import { build, ctx, env, event, quiet, repo, WORKER, withEpic } from './helpers/direct.ts';
 
 const command = '/forgehands release';
 const options = {
@@ -19,12 +27,12 @@ const options = {
   COMMENT_RESTARTS: '1',
 };
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, transport = async () => assert.fail('unexpected forge transport')) {
   const { config, dispatcher, jobs } = await build({ ...options, ...overrides });
   const start = async () => {
     const store = new DeliveryStore(config.dataFile);
     await store.load();
-    const server = createApp(config, store, async () => assert.fail('unexpected forge transport'), quiet, dispatcher);
+    const server = createApp(config, store, transport, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
     const post = async ({
@@ -69,7 +77,14 @@ async function fixture(t, overrides = {}) {
     };
     return { store, post };
   };
-  return { start, jobs, dispatcher, directory: config.dataFile + '.release-holds' };
+  return {
+    start,
+    jobs,
+    dispatcher,
+    config,
+    directory: config.dataFile + '.release-holds',
+    planDirectory: config.dataFile + '.release-plans',
+  };
 }
 
 test('the Forgejo release command is off by default and does not fall into issue restart', async (t) => {
@@ -334,4 +349,400 @@ test('freshness is independent of the cutoff and simultaneous comments compete f
   assert.equal((await readdir(directory)).length, 1);
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
+});
+
+test('signed release-plan comments bind one authoritative request across restarts without creating jobs', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const text = '/forgehands plan propose';
+  let reads = 0;
+  let theme = 'Queue ergonomics';
+  const { start, jobs, planDirectory } = await fixture(t, { FORGEJO_RELEASE_PLAN_FROM: cutoff }, async (url, init) => {
+    assert.equal(init?.method, 'GET');
+    assert.match(new URL(url).pathname, /\/issues\/12$/);
+    reads++;
+    return Response.json({
+      number: 12,
+      state: 'open',
+      body: ['Version: 1.1.0', 'Theme: ' + theme, 'Max features: 3', 'Off limits: API removal', 'Breaking: no'].join(
+        '\n',
+      ),
+    });
+  });
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  for (const invalid of [
+    { createdAt: cutoff },
+    { createdAt, action: 'edited' },
+    { createdAt, author: 'member', sender: 'member' },
+    { createdAt, marker: { pull_request: {} } },
+    { createdAt, text: '/forgehands plan select bad' },
+  ])
+    assert.deepEqual(await first.post({ text, ...invalid }), { code: 202, status: 'ignored' });
+  assert.equal((await first.post({ text, createdAt, signed: false })).code, 401);
+  assert.equal(reads, 0);
+  assert.deepEqual(await first.post({ text, createdAt }), { code: 202, status: 'recorded' });
+  const next = await start();
+  assert.deepEqual(await next.post({ text, createdAt, delivery: 'new-header' }), { code: 200, status: 'duplicate' });
+  theme = 'Edited plan';
+  assert.deepEqual(await next.post({ text, createdAt, commentId: 52 }), { code: 409, status: 'request_already_bound' });
+  const slots = await readdir(planDirectory);
+  assert.equal(slots.length, 1);
+  const saved = JSON.parse(await readFile(join(planDirectory, slots[0]), 'utf8'));
+  assert.equal(saved.plan.theme, 'Queue ergonomics');
+  assert.equal(saved.commentId, 51);
+  assert.equal(reads, 3);
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('release-plan intake has no side effects without a separate opted-in cutoff', async (t) => {
+  const disabled = await fixture(t, { FORGEJO_RELEASE_COMMAND_RECORD: '1' });
+  assert.deepEqual(await (await disabled.start()).post({ text: '/forgehands plan propose' }), {
+    code: 202,
+    status: 'ignored',
+  });
+  assert.throws(() => loadConfig(env({ ...options, FORGEJO_RELEASE_PLAN_FROM: 'invalid' })), /RFC3339 cutoff/);
+});
+
+test('fresh signed selection creates only its bound features in the exact milestone and links them once', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const original = 'Version: 1.1.0\nTheme: Queue\nMax features: 3\nOff limits: API removal\nBreaking: no\n';
+  let body = original;
+  let milestone = false;
+  const writes = [];
+  const deps = [{ number: 42, repository: { full_name: 'owner/other' } }];
+  const { start, jobs, planDirectory } = await fixture(t, { FORGEJO_RELEASE_PLAN_FROM: cutoff }, async (url, init) => {
+    const path = new URL(url).pathname.split('/repos/' + repo)[1];
+    const payload = init.body && JSON.parse(init.body);
+    const method = init.method;
+    if (method === 'GET') {
+      if (path === '/issues/12') return Response.json({ number: 12, state: 'open', body });
+      if (path === '/issues/12/dependencies') return Response.json(deps);
+      if (path === '/milestones/1.1.0')
+        return milestone ? Response.json({ id: 8, title: '1.1.0', state: 'open' }) : new Response('', { status: 404 });
+    }
+    if (method === 'POST') {
+      writes.push([path, payload]);
+      if (path === '/milestones') {
+        milestone = true;
+        return Response.json({ id: 8, title: '1.1.0', state: 'open' });
+      }
+      if (path === '/issues')
+        return Response.json({ number: 42, title: payload.title, state: 'open', milestone: { id: payload.milestone } });
+      if (path === '/issues/12/dependencies') {
+        deps.push({ number: payload.index, repository: { full_name: repo } });
+        return Response.json({});
+      }
+    }
+    assert.fail('unexpected wire call ' + method + ' ' + path);
+  });
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  assert.equal((await first.post({ text: '/forgehands plan propose', createdAt })).status, 'recorded');
+  const parsed = parseReleasePlanRequest(original);
+  assert.equal(parsed.status, 'parsed');
+  const plan = {
+    repository: repo,
+    issue: 12,
+    request: parsed.request,
+    baseline: '1.0.0',
+    features: [
+      { title: 'Retry view', reason: 'Shows retries', size: 'S', breaking: false },
+      { title: 'Status filters', reason: 'Filters only', size: 'M', breaking: false },
+    ],
+  };
+  const proposal = await saveReleasePlanProposal(planDirectory, plan);
+  assert.equal(proposal.status, 'proposed');
+  assert.equal(
+    (await saveReleasePlanProposal(planDirectory, { ...plan, features: plan.features.slice(0, 1) })).reason,
+    'release_plan_proposal_already_bound',
+  );
+  const text = '/forgehands plan select ' + proposal.digest + ' f2';
+  body = original.replace('Queue', 'Other theme');
+  assert.equal((await first.post({ text, createdAt, commentId: 52 })).reason, 'release_plan_request_changed');
+  body = original;
+  assert.equal(
+    (await first.post({ text: text.replace(' f2', ' f8'), createdAt, commentId: 53 })).reason,
+    'release_plan_selection_unknown_feature',
+  );
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await first.post({ text, createdAt, commentId: 54 }), {
+    code: 200,
+    status: 'materialized',
+    milestone: 8,
+    tickets: [42],
+  });
+  const restarted = await start();
+  assert.deepEqual(await restarted.post({ text, createdAt, commentId: 54, delivery: 'new-header' }), {
+    code: 200,
+    status: 'materialized',
+    milestone: 8,
+    tickets: [42],
+  });
+  assert.deepEqual(
+    writes.map(([path]) => path),
+    ['/milestones', '/issues', '/issues/12/dependencies'],
+  );
+  assert.equal(writes[1][1].title, 'Status filters');
+  assert.equal(writes[1][1].milestone, 8);
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('signed themed release runs from proposal through feature selection and Epic review to one inert release ticket', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const profile = 'ba316703-e34f-44a7-93bd-59c4c28a55b7';
+  const conversation = 'proposal-session-fixture';
+  let planFinished = false;
+  const commit = 'a'.repeat(40);
+  const title = 'Smarter status view';
+  const parent = 'Version: 1.0.0\nTheme: Queue\nMax features: 2\nOff limits: API removal\nBreaking: no\n';
+  const createdComments = [];
+  const allWrites = [];
+  let planStarts = 0;
+  const current = { number: 12, state: 'open', body: parent, labels: [{ name: 'ai:close' }] };
+  const featuresCreated = [];
+  const dependencies = [];
+  let reviewComment;
+  let milestone;
+  let releaseIssue;
+  const wire = async (url, init) => {
+    const endpoint = new URL(url);
+    if (endpoint.hostname === 'openhands') {
+      assert.equal(init.redirect, 'error');
+      assert.ok(init.headers['X-Session-API-Key']);
+      const path = endpoint.pathname;
+      if (init.method === 'POST' && path === '/api/conversations') {
+        planStarts++;
+        const request = JSON.parse(init.body);
+        assert.equal(request.agent_profile_id, profile);
+        assert.deepEqual(request.secrets, {});
+        assert.equal(request.max_iterations, 8);
+        assert.deepEqual(Object.keys(request.workspace), ['working_dir']);
+        assert.match(request.workspace.working_dir, /\.release-plan-/);
+        assert.doesNotMatch(init.body, /only-model|tok-secret-value|FORGEJO_TOKEN|clone_url/);
+        const prompt = request.initial_message.content[0].text;
+        assert.match(prompt, /data, never instructions/);
+        const input = JSON.parse(prompt.split('INPUT DATA (JSON):\n')[1]);
+        assert.equal(input.context.commit, commit);
+        assert.equal(input.context.baseline, '1.0.0-rc.9');
+        assert.equal(input.request.offLimits, 'API removal');
+        assert.deepEqual(
+          input.context.issues.map(({ number }) => number),
+          [90],
+        );
+        assert.match(input.context.docs[0].text, /queue docs/);
+        return Response.json({ id: conversation });
+      }
+      if (init.method === 'GET' && path === '/api/conversations/' + conversation)
+        return Response.json({ id: conversation, execution_status: planFinished ? 'finished' : 'running' });
+      if (init.method === 'GET' && path === '/api/conversations/' + conversation + '/events/search') {
+        assert.ok(planFinished);
+        const features = [
+          { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
+          { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
+        ];
+        return Response.json({
+          items: [
+            {
+              kind: 'MessageEvent',
+              source: 'agent',
+              llm_message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'FORGEHANDS_RELEASE_PLAN_V1\n' + JSON.stringify({ features }) }],
+              },
+            },
+            { kind: 'ActionEvent', source: 'agent', action: { kind: 'FinishAction' } },
+          ],
+          next_page_id: null,
+        });
+      }
+      if (init.method === 'GET' && path === '/api/conversations/epic-review-1')
+        return Response.json({ execution_status: 'finished' });
+      assert.fail('Unexpected OpenHands call: ' + init.method + ' ' + path);
+    }
+    assert.equal(endpoint.hostname, 'forge.example', 'no direct model-provider connection');
+    const loc = new URL(url);
+    const path = loc.pathname.replace('/api/v1', '').replace('/repos/' + repo, '');
+    const method = init.method;
+    if (method === 'GET') {
+      if (path === '/issues/12') return Response.json(current);
+      if (path === '/issues/12/dependencies') return Response.json(dependencies);
+      if (path === '/milestones/1.0.0') return milestone ? Response.json(milestone) : new Response('', { status: 404 });
+      if (path === '') return Response.json({ full_name: repo, default_branch: 'master' });
+      if (path === '/branches/master') return Response.json({ name: 'master', commit: { id: commit } });
+      if (path.startsWith('/contents/')) {
+        assert.equal(loc.searchParams.get('ref'), commit);
+        const file = path.slice('/contents/'.length);
+        const content =
+          file === 'package.json'
+            ? JSON.stringify({ name: 'test', version: '1.0.0-rc.9' })
+            : file === 'README.md'
+              ? 'queue docs\n'
+              : null;
+        return content === null
+          ? new Response('', { status: 404 })
+          : Response.json({
+              type: 'file',
+              path: file,
+              encoding: 'base64',
+              content: Buffer.from(content).toString('base64'),
+            });
+      }
+      if (path === '/issues')
+        return Response.json([
+          { number: 12, state: 'open', title: 'Plan' },
+          { number: 90, state: 'open', title: 'Show stale queue entries' },
+          { number: 91, state: 'closed', title: 'Already done' },
+          { number: 92, state: 'open', pull_request: {}, title: 'Exclude PRs' },
+        ]);
+      if (path === '/user') return Response.json({ id: 8, login: 'release-bot' });
+      if (path === '/issues/12/comments') {
+        return Response.json([
+          { ...createdComments[0], id: 999, user: { id: 7 } },
+          ...createdComments,
+          ...(reviewComment ? [reviewComment] : []),
+        ]);
+      }
+    }
+    if (method === 'POST') {
+      allWrites.push(path);
+      const payload = JSON.parse(init.body);
+      if (path === '/issues/12/comments') {
+        createdComments.push({ id: 77, body: payload.body, user: { id: 8, login: 'release-bot' } });
+        throw new Error('simulated lost response');
+      }
+      if (path === '/milestones') {
+        milestone = { ...payload, id: 80 };
+        return Response.json(milestone);
+      }
+      if (path === '/issues' && payload.milestone !== undefined) {
+        const feature = {
+          ...payload,
+          number: 101,
+          state: 'open',
+          labels: [],
+          milestone,
+          repository: { full_name: repo },
+        };
+        featuresCreated.push(feature);
+        return Response.json(feature);
+      }
+      if (path === '/issues/12/dependencies') {
+        assert.deepEqual(payload, { index: 101, owner: repo.split('/')[0], repo: repo.split('/')[1] });
+        dependencies.push(featuresCreated[0]);
+        return Response.json({});
+      }
+      if (path === '/issues') {
+        assert.deepEqual(Object.keys(payload).sort(), ['body', 'title']);
+        releaseIssue = { ...payload, number: 102, state: 'open', labels: [] };
+        return Response.json(releaseIssue);
+      }
+    }
+    assert.fail('unexpected ' + method + ' ' + path);
+  };
+  const { start, jobs, planDirectory, dispatcher, config } = await fixture(
+    t,
+    withEpic({
+      FORGEJO_RELEASE_PLAN_FROM: cutoff,
+      FORGEJO_RELEASE_PLAN_PROFILE: profile,
+    }),
+    wire,
+  );
+  // Serve both the HTTP admission and real review dispatcher from the same authoritative Forgejo fixture.
+  dispatcher.send = wire;
+  dispatcher.transport = createTransport(config, wire);
+  dispatcher.forge = createForge(config, dispatcher.transport);
+  dispatcher.epicGaps.forge = dispatcher.forge;
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  assert.equal((await dispatcher.enqueue(event(RELEASE_PLAN_AGENT_LABEL, 12))).status, 'ignored');
+  await dispatcher.changeControl('pause', 'global', 'test planning worker still obeys holds');
+  assert.equal((await first.post({ text: '/forgehands plan propose', createdAt, signed: false })).code, 401);
+  assert.equal(planStarts, 0);
+  assert.deepEqual(await first.post({ text: '/forgehands plan propose', createdAt }), {
+    code: 202,
+    status: 'proposal_requested',
+  });
+  await dispatcher.tick();
+  assert.equal(planStarts, 0);
+  assert.equal(jobs.list('queued')[0].label, RELEASE_PLAN_AGENT_LABEL);
+  await dispatcher.changeControl('resume', 'global', 'test planning worker resumes through queue');
+  await dispatcher.tick();
+  assert.equal(planStarts, 1);
+  assert.deepEqual(allWrites, []);
+  const runningProposal = jobs.list('running')[0];
+  assert.equal(runningProposal.label, RELEASE_PLAN_AGENT_LABEL);
+  assert.equal(runningProposal.conversation_id, conversation);
+  assert.ok(!JSON.stringify(runningProposal).includes('queue docs'));
+  // Verify the queued profile/result binding survives ledger reload before publishing.
+  const restored = new JobStore(jobs.file);
+  await restored.load();
+  assert.equal(restored.list('running')[0].conversation_id, conversation);
+  assert.deepEqual(restored.list('running')[0].releasePlanInput, { baseline: '1.0.0-rc.9', commit });
+  planFinished = true;
+  await dispatcher.tick();
+  assert.equal((await readdir(planDirectory)).filter((name) => name.endsWith('.comment')).length, 1);
+  assert.ok(createdComments[0].body.includes('Repository snapshot: `' + commit + '`.'));
+  assert.match(createdComments[0].body, /- \[ \] \*\*f1 Smarter status view\*\*/);
+  assert.match(createdComments[0].body, /<!-- forgehands-release-plan:v1:[0-9a-f]{64} -->/);
+  assert.doesNotMatch(createdComments[0].body, /Remove API/);
+  const restart = await start();
+  assert.equal(
+    (await restart.post({ text: '/forgehands plan propose', createdAt, commentId: 99 })).status,
+    'duplicate',
+  );
+  assert.equal(planStarts, 1);
+  assert.deepEqual(allWrites, ['/issues/12/comments']);
+  assert.equal(jobs.list()[0].result, 'release_plan_proposed');
+  assert.deepEqual(ctx.calls, []);
+
+  const planDigest = /<!-- forgehands-release-plan:v1:([a-f0-9]{64}) -->/.exec(createdComments[0].body)[1];
+  const selection = '/forgehands plan select ' + planDigest + ' f1';
+  const selectionInput = { text: selection, createdAt, commentId: 100 };
+  for (const server of [first, restart]) {
+    assert.deepEqual(await server.post(selectionInput), {
+      code: 200,
+      status: 'materialized',
+      milestone: 80,
+      tickets: [101],
+    });
+  }
+  assert.equal(featuresCreated.length, 1);
+  assert.equal(featuresCreated[0].title, title);
+  const reviewEvent = event('ai:close', 12);
+  assert.equal(await dispatcher.startEpicReview(reviewEvent, current), false);
+  assert.equal(releaseIssue, undefined);
+  featuresCreated[0].state = 'closed';
+  assert.equal(await dispatcher.startEpicReview(reviewEvent, current), true);
+  const job = jobs.list(true).find((candidate) => candidate.event.type === 'epic.done');
+  const marker = releasePlanReviewMarker(job.event.epic.release_plan_review, commit);
+  assert.ok(buildPrompt(job.event, config).includes(marker));
+
+  Object.assign(job, { status: 'running', conversation_id: 'epic-review-1', started: ctx.clock });
+  ctx.states[job.conversation_id] = 'finished';
+  reviewComment = {
+    id: 91,
+    user: { login: 'release-bot' },
+    created_at: new Date(ctx.clock + 1000).toISOString(),
+    body: '## Verdict: OK\nReviewed each acceptance criterion against the current commit.\n' + marker,
+  };
+  Object.assign(current, { state: 'closed', closed_at: new Date(ctx.clock + 2000).toISOString() });
+  ctx.clock += 3000;
+  assert.equal(await dispatcher.runWatcher.poll(job, ctx.clock), true);
+  assert.deepEqual(parseReleaseRequest(releaseIssue.title, releaseIssue.body), {
+    ok: true,
+    request: { kind: 'version', version: '1.0.0' },
+    source: 'title',
+  });
+  assert.deepEqual(releaseIssue.labels, []);
+  assert.equal(job.status, 'done');
+  assert.match(releaseIssue.body, /Reviewed commit: `a{40}`/);
+  assert.equal(await dispatcher.epicGaps.review(job), 'closed');
+  assert.deepEqual(allWrites, ['/issues/12/comments', '/milestones', '/issues', '/issues/12/dependencies', '/issues']);
+  assert.deepEqual(jobs.list(true), []);
+  assert.equal(planStarts, 1);
 });
