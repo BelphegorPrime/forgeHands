@@ -5,6 +5,7 @@ import { pendingEpics } from '../agent/epic-sweep.ts';
 import { INFRA_KINDS } from '../agent/infra-failure.ts';
 import { holdKey } from '../agent/merge.ts';
 import type { TicketPreflight } from '../agent/preflight.ts';
+import { ProviderBreaker } from '../agent/provider-breaker.ts';
 import type { RevertRate } from '../agent/revert-rate.ts';
 import { revertRate } from '../agent/revert-rate.ts';
 import { behindBlocked, blockedTickets, stalledTickets } from '../agent/stuck.ts';
@@ -122,6 +123,7 @@ export interface Status {
   limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
   // The durable clone breaker at this request (see agent/clone-breaker.ts): open holds every new start, half_open admits one trial.
   clone_breaker: CloneBreakerStatus;
+  provider_breakers: Record<string, CloneBreakerStatus>;
   // Where the human is told (no secrets): the channels, the immediate kinds and the time of the digest.
   notify: { channels: string[]; immediate: string[]; digest: string | null };
   dry_run: { repositories: string[] | 'all'; would_write: DryWrite[] } | null;
@@ -187,8 +189,7 @@ const iso = (value: number | null): string | null => (value === null ? null : ne
 
 // The published breaker view: normalize the durable record at `now` as the scheduler does, then keep only state and timing. Evidence,
 // conversation ids and the trial's owner never leave the ledger.
-function cloneBreakerStatus(jobs: JobStore, now: number): CloneBreakerStatus {
-  const snapshot = new CloneBreaker(jobs, () => now).snapshot();
+function breakerStatus(snapshot: ReturnType<CloneBreaker['snapshot']>): CloneBreakerStatus {
   return {
     state: snapshot.state,
     since: iso(snapshot.since),
@@ -852,7 +853,12 @@ export function buildStatus(
       max_rounds: config.maxRounds,
       max_runs_per_hour: runtimeLimits.effective.max_runs_per_hour,
     },
-    clone_breaker: cloneBreakerStatus(jobs, now),
+    clone_breaker: breakerStatus(new CloneBreaker(jobs, () => now).snapshot()),
+    provider_breakers: Object.fromEntries(
+      [...new Set([...config.routes.values()].map(({ tier }) => tier))]
+        .sort()
+        .map((tier) => [tier, breakerStatus(new ProviderBreaker(jobs, () => now).snapshot(tier))]),
+    ),
     summary: Object.fromEntries(
       Object.keys(month)
         .sort()
