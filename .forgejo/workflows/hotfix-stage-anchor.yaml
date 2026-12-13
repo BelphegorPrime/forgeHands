@@ -62,5 +62,5 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$STAGE_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
-          node tools/hotfix-anchor-stage.ts
+          node tools/hotfix/anchor-stage.ts
           printf 'Hotfix staging run ID: %s\n' "$STAGE_RUN_ID" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
