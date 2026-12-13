@@ -75,7 +75,7 @@ Only `retry_handback` decisions can be written. An update must name the version 
 
 ### Attempt telemetry
 
-In Direct Mode, ForgeHands records one attempt for each OpenHands conversation it successfully creates for a job. Dry runs, failed creates and resumes of the same conversation do not add records. Existing conversations started before attempt capture was introduced are not backfilled. The watcher finishes the original record when a conversation ends definitively or is replaced by a quota, error or infrastructure retry. A retry or escalation that starts a new conversation gets a separate record. Usage that OpenHands does not report stays `null`; an explicit zero is not treated as missing. See [OpenHands usage fields](#openhands-usage-fields) for the source of each value.
+In Direct Mode, ForgeHands records one attempt for each OpenHands conversation it successfully creates for a job. Dry runs, failed creates and resumes of the same conversation do not add records. Existing conversations started before attempt capture was introduced are not backfilled. The watcher finishes the original record when a conversation ends definitively or is replaced by a quota, error or infrastructure retry. A retry or escalation that starts a new conversation gets a separate record. When a planner finishes without delivery and is queued for one retry, the same ledger save records the original conversation as finished with `no_delivery`, so a restart cannot leave that attempt unfinished. Usage that OpenHands does not report stays `null`; an explicit zero is not treated as missing. See [OpenHands usage fields](#openhands-usage-fields) for the source of each value.
 
 #### OpenHands usage fields
 
