@@ -8,6 +8,7 @@ import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import { prepareReleasePlanReview } from '../release/plan-completion.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
@@ -42,8 +43,8 @@ import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { EpicGaps } from './epic-gaps.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
+import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
@@ -63,8 +64,8 @@ import { RevertKeeper } from './revert-keeper.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
-import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunHistory } from './run-history.ts';
+import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -2010,8 +2011,20 @@ export class Dispatcher {
     const repository = event.repository.full_name;
     const key = repository.toLowerCase() + '#' + epic.number + ':' + route;
     if (this.epicReviewActive(repository, epic.number)) return false;
-    let children = manual?.children ?? [];
-    if (!manual) {
+    let planReview: Awaited<ReturnType<typeof prepareReleasePlanReview>>;
+    try {
+      planReview = await prepareReleasePlanReview(this.config, this.forge, repository, epic);
+    } catch {
+      this.logger.error('Could not verify release-plan review prerequisites');
+      return false;
+    }
+    if (planReview.status === 'blocked') {
+      this.logger.error('Themed release plan review withheld: ' + planReview.reason);
+      return false;
+    }
+    if (this.epicReviewActive(repository, epic.number)) return false;
+    let children = planReview.status === 'prepared' ? planReview.children : (manual?.children ?? []);
+    if (!manual && planReview.status !== 'prepared') {
       try {
         children = (await this.forge.dependencies(repository, epic.number)).map((issue: Json) => ({
           number: issue.number,
@@ -2032,7 +2045,10 @@ export class Dispatcher {
         source: this.forge.kind,
         action: 'dependencies_closed',
         label: route,
-        repository: event.repository,
+        repository:
+          planReview.status === 'prepared'
+            ? { ...event.repository, default_branch: planReview.branch }
+            : event.repository,
         issue: {
           number: epic.number,
           title: String(epic.title || '').slice(0, 1000),
@@ -2041,7 +2057,14 @@ export class Dispatcher {
           comments: epic.comments || 0,
           labels: (epic.labels || []).map((label: Json) => label.name),
         },
-        epic: { children, ...(manual && { head_sha: manual.headSha }) },
+        epic: {
+          children,
+          ...(manual && { head_sha: manual.headSha }),
+          ...(planReview.status === 'prepared' && {
+            head_sha: planReview.head,
+            release_plan_review: planReview.binding,
+          }),
+        },
         sender: event.sender,
       },
     });
