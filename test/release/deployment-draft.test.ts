@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type DeploymentDraftForge, proposeDeploymentDraft } from '../src/release/deployment-draft.ts';
-import { recordVerifiedPrerelease } from '../tools/rc-record-release.ts';
+import { type DeploymentDraftForge, proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';
 const old = image + ':1.0.0-rc.9';
