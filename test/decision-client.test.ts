@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDecisionClient, type DecisionInput } from '../src/decision-client.ts';
+import { createDecisionClient, type DecisionInput } from '../src/ai/decision-client.ts';
 
 const payload: DecisionInput = {
   evidence: 'A new decision supersedes only one requirement.',
