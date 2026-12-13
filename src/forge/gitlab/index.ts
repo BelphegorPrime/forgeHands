@@ -47,13 +47,16 @@ export async function gitlabCall(
     return { id: 0, dry_run: true };
   }
   const { url, token } = config.forgeAccess as ForgeAccess;
-  const response = await send(url + '/api/v4' + (repository ? '/projects/' + encodeURIComponent(repository) : '') + path, {
-    method,
-    headers: { 'private-token': token, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(config.timeoutMs),
-    redirect: 'error',
-  }).catch((error) => {
+  const response = await send(
+    url + '/api/v4' + (repository ? '/projects/' + encodeURIComponent(repository) : '') + path,
+    {
+      method,
+      headers: { 'private-token': token, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(config.timeoutMs),
+      redirect: 'error',
+    },
+  ).catch((error) => {
     metrics.apiError('forgejo', null);
     throw error;
   });
@@ -272,7 +275,7 @@ export class GitlabForge implements Forge {
   async agentLogin(): Promise<string | null> {
     if (this.login) return this.login;
     const user = await this.call('', 'GET', '/user');
-    this.login = String(user?.username || '').trim().toLowerCase() || null;
+    this.login = typeof user?.username === 'string' ? user.username.trim().toLowerCase() || null : null;
     return this.login;
   }
 
