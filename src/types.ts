@@ -1,5 +1,4 @@
 import type { ReleasePlanReview } from './release/plan-completion.ts';
-import type { ReleasePlanModel } from './release/plan-generator.ts';
 // Shared shapes. The Forgejo and OpenHands payloads are untrusted JSON: they are read as `Json` and narrowed in the normalizers.
 export type Json = any;
 
@@ -47,7 +46,8 @@ export type RouteKind =
   | 'conflict'
   | 'sensitive_review'
   | 'main_red'
-  | 'release';
+  | 'release'
+  | 'release_plan';
 
 export interface Route {
   profile: string;
@@ -178,7 +178,7 @@ interface BaseConfig {
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
   releasePlanFrom?: number | null;
-  releasePlanModel?: ReleasePlanModel | null;
+  releasePlanProfile?: string | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
@@ -523,6 +523,8 @@ export interface ForgeEvent extends BaseEvent {
     head_sha?: string;
     release_plan_review?: ReleasePlanReview;
   };
+  /** Internal signed proposal job only; never supplied by a webhook payload. */
+  release_plan_profile?: string;
   base_sha?: string;
   /** A native review (VERDICT_SOURCE review or both) that triggered this event: who wrote it. */
   review?: { reviewer: string | null; human?: boolean; id?: string; commit?: string };
@@ -793,6 +795,7 @@ export interface Job {
   waiting_for_files?: number[];
   waiting_for_run?: boolean;
   conversation_id?: string;
+  releasePlanInput?: { commit: string; baseline: string };
   started?: number;
   /** A planner run's dependencies when it started (sorted issue numbers). An answer to the plan counts the sub-issues created since (Dispatcher.planAnswer);
    * a job without it comes from before the snapshot existed. */
