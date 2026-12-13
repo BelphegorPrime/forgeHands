@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { proveHotfixLineCi } from '../src/release/hotfix/line-ci.ts';
+import { proveHotfixLineCi } from '../../../src/release/hotfix/line-ci.ts';
 
 test('require workflows pinned on the maintenance base and exact candidate, not on master alone', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-line-ci-'));
@@ -27,8 +27,8 @@ test('require workflows pinned on the maintenance base and exact candidate, not 
   const old = commit('stable version predates maintenance CI');
   const forge = '.forgejo/workflows/ci.yaml';
   const mirror = '.github/workflows/ghcr.yml';
-  const forgeCi = readFileSync(new URL('../' + forge, import.meta.url), 'utf8');
-  const githubCi = readFileSync(new URL('../' + mirror, import.meta.url), 'utf8');
+  const forgeCi = readFileSync(new URL('../../../' + forge, import.meta.url), 'utf8');
+  const githubCi = readFileSync(new URL('../../../' + mirror, import.meta.url), 'utf8');
   assert.match(forgeCi, /branches: \[master, "release\/\*"\]/);
   assert.match(githubCi, /permissions:\n  contents: read/);
   const publish = githubCi.split('    name: Publish tested image\n')[1];
