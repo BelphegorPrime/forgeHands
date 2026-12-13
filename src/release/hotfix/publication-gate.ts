@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import type { Forge } from '../../types/forge.ts';
-import { proveHotfixLineCi } from '../hotfix-line-ci.ts';
-import type { createHotfixMergeChecks } from '../hotfix-merge-checks.ts';
-import { readHotfixWorker } from '../hotfix-worker.ts';
+import { proveHotfixLineCi } from './line-ci.ts';
+import type { createHotfixMergeChecks } from './merge-checks.ts';
 import { planHotfixFromGit } from './patch-from-git.ts';
+import { readHotfixWorker } from './worker.ts';
 
 const sha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
