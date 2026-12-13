@@ -1,8 +1,8 @@
 // @ts-nocheck -- hand-written webhook fixtures are deliberately loose; src/ is checked strictly.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeEvent } from '../src/webhook/events.ts';
-import { normalizeGitlabEvent } from '../src/forge/gitlab/webhook.ts';
+import { normalizeEvent } from '../../src/webhook/events.ts';
+import { normalizeGitlabEvent } from '../../src/forge/gitlab/webhook.ts';
 
 const allowed = new Set(['owner/hello']);
 const label = 'ai:ready';
@@ -92,13 +92,7 @@ for (const labelEvents of [false, true]) {
   const options = { labelEvents };
 
   test(`GitLab update from previous-absent to current-present sets native label evidence ${mode} labelEvents`, () => {
-    const event = normalizeGitlabEvent(
-      'Issue Hook',
-      gitlabPayload('update', [label], []),
-      allowed,
-      [label],
-      options,
-    );
+    const event = normalizeGitlabEvent('Issue Hook', gitlabPayload('update', [label], []), allowed, [label], options);
     assert.equal(event?.native_label_added, label);
     if (labelEvents) assert.equal(event?.label_event, true);
     else assert.equal(event?.label_event, undefined);
