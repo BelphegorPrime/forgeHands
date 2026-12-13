@@ -1,4 +1,4 @@
-import { decodeRecord } from '../utils/decoder.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
 
 const validRepo = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const validBranch = /^release\/(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/;
