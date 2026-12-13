@@ -42,8 +42,8 @@ import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { EpicGaps } from './epic-gaps.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
+import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { IdleReporter } from './idle.ts';
@@ -63,8 +63,8 @@ import { RevertKeeper } from './revert-keeper.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
-import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunHistory } from './run-history.ts';
+import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -2343,6 +2343,10 @@ export class Dispatcher {
       () => {},
     );
     return result;
+  }
+  applyQueuePriority<T>(fn: () => Promise<T>): Promise<T> {
+    // Serialize the observed label update with scheduler work, but never start a pass here.
+    return this.exclusive(fn);
   }
   async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
     await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));

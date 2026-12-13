@@ -5,7 +5,6 @@
 // The durable record holds only the normalized failure class, the repository, the time and the conversation: never raw clone output, a clone
 // URL, or a secret. It lives in the ledger (meta.clone_breaker), so a restart keeps the hold, the single-trial claim and the one notification.
 import type { JobStore } from '../store/jobs.ts';
-import { CLONE_FAILURE_CLASSES } from '../types.ts';
 import type {
   CloneBreakerRecord,
   CloneBreakerSnapshot,
@@ -14,6 +13,7 @@ import type {
   CloneFailureRecord,
   Logger,
 } from '../types.ts';
+import { CLONE_FAILURE_CLASSES } from '../types.ts';
 
 /** The window in which confirmed failures count toward the threshold. */
 export const CLONE_BREAKER_WINDOW_MS = 10 * 60_000;
@@ -82,6 +82,22 @@ export class CloneBreaker {
     const record = this.record();
     return (
       record.state === 'half_open' && record.trial === null && (record.retry_at === null || now >= record.retry_at)
+    );
+  }
+
+  /** Inspect the same timing transition without touching the live record or claiming the trial. */
+  wouldBlock(now: number): boolean {
+    const current = this.jobs.meta.clone_breaker;
+    if (!current) return false;
+    const projected = { ...current };
+    this.normalize(now, projected);
+    return (
+      projected.state !== 'closed' &&
+      !(
+        projected.state === 'half_open' &&
+        projected.trial === null &&
+        (projected.retry_at === null || now >= projected.retry_at)
+      )
     );
   }
 
@@ -197,8 +213,7 @@ export class CloneBreaker {
   }
 
   // Drops what can no longer count or hold, and moves an elapsed hold to half_open. It never closes the breaker: only checkout evidence does.
-  private normalize(now: number): boolean {
-    const record = this.record();
+  private normalize(now: number, record = this.record()): boolean {
     let changed = false;
     const failures = record.failures.filter(
       (entry) => Number.isFinite(entry.at) && entry.at <= now && now - entry.at <= CLONE_BREAKER_WINDOW_MS,
