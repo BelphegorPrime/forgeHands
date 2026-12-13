@@ -42,6 +42,15 @@ export class ProviderBreaker {
     return { state: record.state, since: record.opened_at, retry_at: record.retry_at, trial_until: record.trial?.deadline ?? null };
   }
 
+  /** Read committed recovery evidence without changing admission or touching the forge. */
+  recoveryClosedAt(tier: string): number | null {
+    const record = this.read(tier);
+    const at = record.recovered_at;
+    return record.state === 'closed' && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= this.now()
+      ? at
+      : null;
+  }
+
   canStart(tier: string): boolean {
     const snapshot = this.snapshot(tier);
     return snapshot.state === 'closed' || (snapshot.state === 'half_open' && snapshot.trial_until === null);
@@ -124,6 +133,7 @@ export class ProviderBreaker {
     return this.change<void>(tier, undefined, (record, now, transitions) => {
       this.normalize(tier, record, now, transitions);
       if (!machine.settleTrial(record, conversation, successful ? 'checkout' : 'failed', now, TIMING)) return { write: false, result: undefined };
+      if (successful) record.recovered_at = now;
       transitions.push([tier, 'half_open', successful ? 'closed' : 'open']);
       return { write: true, result: undefined };
     });
