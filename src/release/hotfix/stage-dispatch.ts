@@ -1,12 +1,12 @@
-import { readCappedBody } from '../forge/knowledge.ts';
-import { decodeRecord } from '../utils/decoder.ts';
-import { nativeHotfixStageRunId } from './hotfix-stage-native.ts';
+import { readCappedBody } from '../../forge/knowledge.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { nativeHotfixStageRunId } from './stage-native.ts';
 import {
   claimHotfixStageDispatch,
   encodeHotfixStageDispatch,
   hotfixStageDispatchRun,
   readHotfixStageReceipt,
-} from './hotfix-stage-receipt.ts';
+} from './stage-receipt.ts';
 
 const project = 'marcel/forgehands';
 const path = '/api/v1/repos/' + project + '/actions/workflows/hotfix-stage-anchor.yaml/dispatches';
