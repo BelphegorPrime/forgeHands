@@ -1,7 +1,8 @@
+import { OPERATOR_QUESTION_MARKER } from '../utils/markers.ts';
 import { agentApi } from '../forge/index.ts';
 import { releasePlanReviewMarker } from '../release/plan-completion.ts';
 import type { DirectConfig, ForgeEvent } from '../types.ts';
-import { OPERATOR_QUESTION_MARKER } from '../utils/markers.ts';
+import { agentBranch } from './bot.ts';
 import type { CheckFacts } from './checks.ts';
 import { checkFactsLines } from './checks.ts';
 import { isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from './operator.ts';
@@ -877,8 +878,8 @@ function buildVariantPrompt(
       '. They can refine or correct the task.',
     '2. If your role implements the issue (not planning or reviewing), look for earlier work: GET ' +
       agent.pulls() +
-      ' and find the pull request whose head branch is ai/issue-' +
-      issue.number +
+      ' and find the pull request whose head branch is ' +
+      agentBranch(issue.number) +
       '.',
     '   - Open pull request: continue it. Check out that branch, read what was said about it: the reviews and their comments (GET ' +
       agent.pullReviews('<number>') +
