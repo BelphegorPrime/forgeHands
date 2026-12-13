@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { decodeRecord } from '../utils/decoder.ts';
-import { parseCommentTime } from './held-intent.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { parseCommentTime } from '../held-intent.ts';
 
 const repositoryName = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const stableTag = /^v(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/;
