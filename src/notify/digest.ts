@@ -1,11 +1,13 @@
+import { pullBranch } from '../agent/bot.ts';
+import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
+import { forgeItemUrl } from '../server/forge-links.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge, PullRequest } from '../types/forge.ts';
 // The daily digest: what is for the human right now, read from the ledger, the reminder's list of waiting pull requests and the quota holds.
 // No message when there is nothing (the operator wants no "all fine" mail).
 import type { DirectConfig, Job } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
 import type { DigestData, DigestItem, FixPair, FixQuote } from './texts.ts';
 import { cleanTitle } from './texts.ts';
-import { pullBranch } from '../agent/bot.ts';
-import type { Forge, PullRequest } from '../types/forge.ts';
 
 const DAY_MS = 86400000;
 
@@ -65,6 +67,7 @@ export function collectDigest(
   waiting: WaitingPull[],
   cooldowns: Map<string, number>,
   now: number,
+  inbox: readonly OperatorInboxEntry[] = [],
 ): DigestData {
   const all = jobs.list().filter((job) => job.status !== 'dry');
   const byTicket = new Map<string, Job[]>();
@@ -166,7 +169,30 @@ export function collectDigest(
     all.filter((job) => job.merged_at && job.merged_at >= now - DAY_MS).map((job) => job.key.split(':')[0]),
   ).size;
   waitingItems.sort((a, b) => (b.days ?? 0) - (a.days ?? 0));
-  return { waiting: waitingItems, blocked: blockedItems, failed: failedItems, quota, merged };
+  const operatorInbox = [...inbox]
+    .sort(
+      (a, b) =>
+        a.since - b.since ||
+        a.repository.localeCompare(b.repository) ||
+        a.issue - b.issue ||
+        a.reason.localeCompare(b.reason),
+    )
+    .map((entry) => ({
+      repository: entry.repository,
+      number: entry.issue,
+      title: cleanTitle(entry.title),
+      reason: entry.reason,
+      days: Math.max(0, Math.floor((now - entry.since) / DAY_MS)),
+      url: forgeItemUrl(config, entry.repository, 'issue', entry.issue) ?? undefined,
+    }));
+  return {
+    waiting: waitingItems,
+    blocked: blockedItems,
+    failed: failedItems,
+    quota,
+    merged,
+    ...(operatorInbox.length ? { operatorInbox } : {}),
+  };
 }
 
 // ---- Follow-up fixes after automatic merges (the quality figure of the digest) ----

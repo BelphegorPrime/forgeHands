@@ -113,6 +113,44 @@ function Metric({
   );
 }
 
+function ProviderBreakers({ breakers }: { breakers: Record<string, CloneBreakerStatus> }) {
+  const tiers = Object.entries(breakers);
+  if (!tiers.length) return null;
+  return (
+    <Card className="panel" id="provider-breakers">
+      <CardHeader className="panel-header">
+        <div>
+          <CardTitle>Provider breakers</CardTitle>
+          <p className="panel-subtitle">
+            A held tier can use its configured fallback. One successful trial releases the hold.
+          </p>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <dl>
+          {tiers.map(([tier, breaker]) => (
+            <div className="overview-metric" key={tier}>
+              <dt>{tier}</dt>
+              <dd>
+                <Badge
+                  variant={breaker.state === 'closed' ? 'success' : breaker.state === 'open' ? 'danger' : 'warning'}
+                >
+                  {breaker.state.replace('_', ' ')}
+                </Badge>
+                {breaker.trial_until
+                  ? ' Trial expires ' + shortDate(breaker.trial_until)
+                  : breaker.state === 'open'
+                    ? ' Next trial ' + shortDate(breaker.retry_at)
+                    : ''}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
 function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
   const variant = breaker.state === 'closed' ? 'success' : breaker.state === 'open' ? 'danger' : 'warning';
   const detail =
@@ -637,6 +675,7 @@ function App() {
               </Card>
 
               {status && <CloneBreaker breaker={status.clone_breaker} />}
+              {status?.provider_breakers && <ProviderBreakers breakers={status.provider_breakers} />}
             </div>
           )}
 

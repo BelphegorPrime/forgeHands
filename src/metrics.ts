@@ -2,11 +2,12 @@
 // process (Prometheus copes with that); the gauges are read from the ledger when /metrics is asked for (see gaugeSamples).
 // Callers use one-liners: metrics.inc('forgehands_merges_total', { repository }). Label values are limited to known sets (a repository of
 // ALLOWED_REPOS, a route kind, a tier, a fixed reason) and never carry issue or pull request numbers, so the number of series stays bounded.
-import type { CloneBreakerState, DirectConfig, IdleState } from './types.ts';
-import type { JobStore } from './store/jobs.ts';
+
+import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
-import { CloneBreaker } from './agent/clone-breaker.ts';
+import type { JobStore } from './store/jobs.ts';
+import type { CloneBreakerState, DirectConfig, IdleState } from './types.ts';
 
 type Labels = Record<string, string>;
 interface Sample {
@@ -98,6 +99,7 @@ const COUNTERS: Record<string, string> = {
     ' Manual Epic review refusals: epic_review_not_human or epic_review_sender_not_allowed.',
   forgehands_preflight_total:
     'Worker tickets checked by the ticket pre-flight (TICKET_PREFLIGHT), by result (ok, rejected, advised, skipped) and rule (1 to 4 for a rejection or an advisory finding, none otherwise); a rejection counts once per blocking rule it breaks (TICKET_PREFLIGHT_BLOCK), an advised finding once per advisory rule, a skip is a ticket worked on before or with an open pull request.',
+  forgehands_provider_breaker_transitions_total: 'Durable per-tier provider breaker state transitions.',
   forgehands_clone_breaker_transitions_total:
     'Transitions of the clone breaker, by the state before and after (closed, open, half_open).',
 };
@@ -305,6 +307,7 @@ const LABELLED: Record<string, true> = Object.fromEntries(
     'forgehands_reverts_needing_human_total',
     'forgehands_comment_ignored_total',
     'forgehands_preflight_total',
+    'forgehands_provider_breaker_transitions_total',
     'forgehands_clone_breaker_transitions_total',
   ].map((name) => [name, true]),
 );

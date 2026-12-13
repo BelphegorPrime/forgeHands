@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // REVIEW_SWEEP_MINUTES: the reconciler that starts the review of a pull request head that has none in the ledger.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
@@ -69,7 +69,7 @@ const pull = (number, head, over = {}) => ({
       html_url: 'https://forge.example/owner/hello',
     },
   },
-  labels: [],
+  labels: [{ name: 'ai:ready' }],
   created_at: new Date(clock - 2 * DAY).toISOString(),
   ...over,
 });
@@ -161,7 +161,12 @@ test('levelUp #71: a round that rebased and ended without a commit leaves the ne
   addJob(t.jobs, { label: 'ci:success', issue: 56, pr: 34, commit: OLD, status: 'done' });
   addJob(t.jobs, { label: 'pr:conflict', issue: 56, pr: 34, status: 'done' });
   addJob(t.jobs, { label: 'ai:changes', issue: 56, pr: 34, status: 'done' });
-  world.pulls = [pull(34, NEW, { head: { ref: 'ai/issue-56', sha: NEW, repo: { full_name: repo } }, labels: [] })];
+  world.pulls = [
+    pull(34, NEW, {
+      head: { ref: 'ai/issue-56', sha: NEW, repo: { full_name: repo } },
+      labels: [{ name: 'ai:ready' }],
+    }),
+  ];
   assert.equal(await t.dispatcher.sweep.run(), 1);
   const started = t.jobs.list().filter((job) => job.event.ci?.commit_sha === NEW);
   assert.equal(started.length, 1);
@@ -443,4 +448,62 @@ test('approval safety net: a dry run starts nothing and merges nothing', async (
   const merges = approvedWorld(['src/a.mjs']);
   await t.dispatcher.sweep.run();
   assert.equal(merges.length, 0);
+});
+
+test('orphan recovery uses confirmed green CI, stamps the exact head, and excludes uncertain heads from ordinary review', async () => {
+  const { dispatcher, jobs } = await build();
+  const recovered = [];
+  world.pulls = [pull(34, NEW, { labels: [] }), pull(35, OLD, { labels: [] }), pull(36, OLD, { labels: [] })];
+  dispatcher.sweep.hooks.recoverOrphanConflict = async (_repo, row) => (row.number === 35 ? 'deferred' : 'none');
+  dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+  dispatcher.merger.ciGreen = async (_repo, head) => (head === NEW ? 'green' : 'no_ci');
+  dispatcher.sweep.enqueue = async (e) => {
+    recovered.push(e.pull_request.number);
+    return { status: 'queued' };
+  };
+  assert.equal(await dispatcher.sweep.run(), 1);
+  assert.deepEqual(recovered, [34]);
+  const key = jobs.reviewKey(repo, 34);
+  assert.equal(jobs.orphanHeads.get(key), NEW);
+  const reopened = new JobStore(jobs.file);
+  await reopened.load();
+  assert.equal(reopened.orphanHeads.get(key), NEW);
+  await dispatcher.sweep.run();
+  assert.deepEqual(recovered, [34]);
+});
+
+test('the orphan sweep caps successful actions globally and counts an action only for the matching old head', async () => {
+  const { dispatcher, jobs } = await build();
+  world.pulls = Array.from({ length: 7 }, (_, i) => pull(34 + i, NEW, { labels: [] }));
+  const handled = [];
+  dispatcher.sweep.hooks.recoverOrphanConflict = async (_repo, row) => {
+    handled.push(row.number);
+    return 'branch_update';
+  };
+  dispatcher.sweep.enqueue = async () => assert.fail('known branch action must not review');
+  assert.equal(await dispatcher.sweep.run(), 0);
+  assert.deepEqual(handled, [34, 35, 36, 37, 38]);
+  assert.equal(jobs.orphanHeads.size, 5);
+  await dispatcher.sweep.run();
+  assert.deepEqual(handled, [34, 35, 36, 37, 38, 39, 40]);
+});
+
+test('orphan NOT OK requires exact trusted evidence and labels the PR without re-queuing the current head', async () => {
+  const { dispatcher, jobs } = await build();
+  world.pulls = [pull(34, NEW, { labels: [] }), pull(35, OLD, { labels: [] })];
+  dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+  dispatcher.merger.reviewOf = async (_repo, num) => ({
+    ok: false,
+    reason: 'not_ok',
+    ...(num === 34 ? { evidence: { head: NEW } } : {}),
+  });
+  const targets = [];
+  dispatcher.forge.findOrCreateLabel = async (_repo, name) => ({ id: 1, name });
+  dispatcher.forge.addLabels = async (...args) => {
+    targets.push(args);
+  };
+  dispatcher.sweep.enqueue = async () => assert.fail('verdict exists');
+  await dispatcher.sweep.run();
+  assert.deepEqual(targets, [[repo, 34, [{ id: 1, name: 'ai:changes' }], 'pull']]);
+  assert.deepEqual([...jobs.orphanHeads.values()], [NEW]);
 });

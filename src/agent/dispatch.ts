@@ -66,7 +66,9 @@ import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import type { OperatorEntry } from './operator.ts';
 import { isOperatorTicket } from './operator.ts';
+import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
+import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
 import { denyRelease, releaseDecision } from './release-admission.ts';
 import { Reminder } from './remind.ts';
@@ -138,6 +140,7 @@ export class Dispatcher {
   lastStart: number;
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
   cloneBreaker: CloneBreaker;
+  readonly providerBreaker: ProviderBreaker;
   cloneBreakerHydrated = false;
   private reviewMutations = new Map<string, Promise<string>>();
   private cloneBreakerMutations: Promise<void> = Promise.resolve();
@@ -151,6 +154,12 @@ export class Dispatcher {
   ticketCleanup: TicketCleanup = new TicketCleanup(this);
   idleReporter: IdleReporter = new IdleReporter(this);
   readonly runHistory: RunHistory;
+  private readonly operatorInbox: OperatorInbox;
+  private inboxTimer?: NodeJS.Timeout;
+  private inboxStartedAt?: number;
+  private inboxRead?: Promise<void>;
+  private inboxLogins = new Map<string, { login: string; until: number }>();
+  private inboxIdentityCursor = 0;
   runWatcher: RunWatcher = new RunWatcher(this);
   scheduler: Scheduler = new Scheduler(this);
   constructor(
@@ -174,12 +183,24 @@ export class Dispatcher {
       ...(config.runHistoryTicketSnapshot ? { ticketSource: () => this.forge } : {}),
     });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
+    this.providerBreaker = new ProviderBreaker(jobs, now, logger);
+    this.providerBreaker.onTransition((from, to, tier) =>
+      metrics.inc('forgehands_provider_breaker_transitions_total', { from, to, tier }),
+    );
     this.lastStart = now();
     this.dry = new DryLog(logger);
     this.transport = createTransport(config, send, this.dry);
     this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
     );
+    this.operatorInbox = new OperatorInbox({
+      forge: this.forge,
+      allowedRepos: [...config.allowedRepos],
+      humanLogin: config.humanLogin ?? undefined,
+      operatorLabel: config.operatorLabel,
+      now,
+      logReadFailure: () => logger.error('Operator inbox: an upstream read failed'),
+    });
     this.merger = new Merger(config, send, logger, undefined, this.dry);
     this.merger.refreshConflict = (event, pr) => this.branchRefresher.refreshMergeConflict(event, pr);
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
@@ -224,6 +245,7 @@ export class Dispatcher {
         block: (event, text, why) => this.markForHuman(event, text, why),
         rounds: (event) => this.rounds(event),
         exempt: (repository, number) => this.e2eTickets.has(repository.toLowerCase() + '#' + number),
+        recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
       {
         startReview: (event, epic) => this.startEpicReview(event, epic),
@@ -1517,6 +1539,58 @@ export class Dispatcher {
     );
   }
 
+  recoverOrphanConflict(repository: string, pr: Json) {
+    return this.exclusive(() => this.branchRefresher.recoverOrphanConflict(repository, pr));
+  }
+
+  operatorInboxWaiting() {
+    return this.operatorInbox.snapshot();
+  }
+
+  // Keep the scanner independent of queue locks and notifier settings. Resolve only configured account identities.
+  refreshOperatorInbox(): Promise<void> {
+    if (this.inboxRead) return this.inboxRead;
+    this.inboxRead = this.readOperatorInbox()
+      .catch(() => {
+        this.logger.error('Operator inbox: refresh failed');
+      })
+      .finally(() => {
+        this.inboxRead = undefined;
+      });
+    return this.inboxRead;
+  }
+
+  private async readOperatorInbox(): Promise<void> {
+    if (!this.config.forgejo || !this.forge.listIssues) return;
+    if (!this.config.humanLogin || !this.forge.listIssueCommentPage) {
+      return this.operatorInbox.refresh(undefined);
+    }
+    const tokens = [
+      ...new Set(
+        [
+          this.config.forgejo.token,
+          this.config.agentSecrets.FORGEJO_TOKEN,
+          ...[...this.config.routes.values()]
+            .filter((route) => route.kind === 'issue' && route.forgejoTokenSecret)
+            .map((route) => this.config.agentSecrets[route.forgejoTokenSecret!]),
+        ].filter((token): token is string => Boolean(token)),
+      ),
+    ];
+    const now = this.now();
+    const due = tokens.filter((token) => (this.inboxLogins.get(token)?.until ?? -Infinity) <= now);
+    const rotated = due.length ? this.inboxIdentityCursor % due.length : 0;
+    for (const token of [...due.slice(rotated), ...due.slice(0, rotated)].slice(0, 4)) {
+      const login = await this.forgeLoginForToken(token, { fresh: true, logFailure: false });
+      if (login) this.inboxLogins.set(token, { login, until: now + 15 * 60_000 });
+      else this.logger.error('Operator inbox: an agent identity could not be verified');
+    }
+    this.inboxIdentityCursor += 4;
+    const identities = tokens.map((token) => this.inboxLogins.get(token));
+    // An incomplete identity read is not proof that a formerly observed question disappeared.
+    const allKnown = identities.every((identity) => identity && identity.until > now);
+    return this.operatorInbox.refresh(allKnown ? identities.map((identity) => identity!.login) : undefined);
+  }
+
   // The operator tickets for /status (waiting_for_human): the ones not closed yet, with their titles.
   operatorWaiting(): OperatorEntry[] {
     return [...this.jobs.operatorTickets.values()].map((record) => ({
@@ -1644,10 +1718,15 @@ export class Dispatcher {
   // "fallback_to" whose tier is free, the fallback route (profile and tier; the limits, branch, kind and prompt stay those of the own route).
   effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
     const base = this.escalationTarget(job) ?? this.route(job.label);
-    if (base.fallbackTo && (this.scheduler.cooldowns.get(base.tier) || 0) > now) {
+    const breakerHeld = !this.providerBreaker.canStart(base.tier);
+    if (base.fallbackTo && (breakerHeld || (this.scheduler.cooldowns.get(base.tier) || 0) > now)) {
       const fallback = this.config.routes.get(base.fallbackTo);
-      if (fallback && (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now) {
-        const providerFallback = this.scheduler.providerHoldActive(base.tier, now);
+      if (
+        fallback &&
+        this.providerBreaker.canStart(fallback.tier) &&
+        (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now
+      ) {
+        const providerFallback = breakerHeld || this.scheduler.providerHoldActive(base.tier, now);
         return providerFallback
           ? { route: fallback, fellBack: base.fallbackTo, providerFallback }
           : { route: fallback, fellBack: base.fallbackTo };
@@ -2336,7 +2415,11 @@ export class Dispatcher {
   }
 
   // The rounds are used up: say so on the pull request and mark it for a human. Best effort, a failure is only logged.
-  async roundsUsedUp(event: ForgeEvent, limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS'): Promise<void> {
+  async roundsUsedUp(
+    event: ForgeEvent,
+    limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS',
+    onMarked?: () => void,
+  ): Promise<void> {
     if (limitName === 'CONFLICT_ROUNDS') {
       const limit = this.config.conflictRounds;
       const reason = limitName + '=' + limit;
@@ -2346,6 +2429,7 @@ export class Dispatcher {
         'ForgeHands: ' + reason + ' is used up. A human has to resolve the conflict on this pull request now.',
         'rounds_used_up',
         { reason, of: limit },
+        onMarked,
       );
       return;
     }
@@ -2363,7 +2447,13 @@ export class Dispatcher {
   }
 
   // Say why on the pull request (or, for an epic, on its issue) and label it for a human. Best effort, a failure is only logged.
-  async markForHuman(event: ForgeEvent, text: string, reason = 'other', facts: Partial<Facts> = {}): Promise<void> {
+  async markForHuman(
+    event: ForgeEvent,
+    text: string,
+    reason = 'other',
+    facts: Partial<Facts> = {},
+    onMarked?: () => void,
+  ): Promise<void> {
     metrics.inc('forgehands_blocks_total', { reason });
     this.noteTicket(this.issueKey(event), { blocked_at: this.now() });
     this.tell(
@@ -2386,6 +2476,7 @@ export class Dispatcher {
       await this.forge.addComment(repository, number, mentionOf(this.config) + text, on);
       const label = await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
       await this.forge.addLabels(repository, number, [label], on);
+      onMarked?.();
     } catch (error) {
       this.logger.error('could not mark the pull request:', error.message);
     }
@@ -2426,7 +2517,17 @@ export class Dispatcher {
         [...this.reminder.waiting.values()],
         this.scheduler.cooldowns,
         now,
+        this.operatorInboxWaiting(),
       );
+      // A startup refresh is asynchronous. Do not mark an otherwise empty digest as done before the inbox
+      // has had a chance to discover work. Bound the delay so a permanently unavailable forge cannot hold it.
+      if (
+        digestIsEmpty(data) &&
+        this.inboxStartedAt !== undefined &&
+        now - this.inboxStartedAt < 30 * 60_000 &&
+        !this.operatorInbox.initialSnapshotReady()
+      )
+        return false;
       // The follow-up figure is read from the forge only when a digest goes out: it is shown in a digest and never sends one by itself.
       if (!digestIsEmpty(data)) data.fixes = await collectFixes(this.config, this.jobs, this.forge, now, this.logger);
       const message = digestMessage(language, data, this.config.allowedRepos.size > 1);
@@ -2459,10 +2560,19 @@ export class Dispatcher {
     this.workspace.start();
     this.ledgerSync.start();
     this.sweep.start();
+    if (this.config.forgejo && this.forge.listIssues && !this.inboxTimer) {
+      this.inboxStartedAt = this.now();
+      void this.refreshOperatorInbox();
+      this.inboxTimer = setInterval(() => void this.refreshOperatorInbox(), 60_000);
+      this.inboxTimer.unref?.();
+    }
     return this.tick();
   }
   stop(): void {
     clearInterval(this.timer);
+    clearInterval(this.inboxTimer);
+    this.inboxTimer = undefined;
+    this.inboxStartedAt = undefined;
     this.workspace.stop();
     this.ledgerSync.stop();
     this.sweep.stop();
@@ -2544,6 +2654,7 @@ export class Dispatcher {
   }
 
   async pass(): Promise<void> {
+    await this.providerBreaker.advance();
     if (!this.cloneBreakerHydrated) {
       this.cloneBreakerHydrated = true;
       await this.cloneBreaker.hydrate();
@@ -2599,6 +2710,7 @@ export class Dispatcher {
     if (started) this.lastStart = now;
     this.idleReporter.reportIdle(now, started);
     this.idleReporter.checkStall(now);
+    await this.idleReporter.checkIdleAlert(now, started);
     if (await this.branchRefresher.refreshMoved(now)) changed = true;
     // Two-key merges on hold (TWO_KEYS_HOLD_MINUTES): the due ones are looked at, the merge comes when the hold has ended.
     if (await this.merger.recheckHolds()) changed = true;

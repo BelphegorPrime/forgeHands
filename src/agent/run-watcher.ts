@@ -1,24 +1,11 @@
 // A run that is going: its conversation is polled, and when it ends it is continued (stuck, timeout, paused), escalated, retried after an
 // error or a quota, or reported, and the follow-up checks of what it left behind start.
 import { isDry } from '../dry.ts';
-import { mentionOf } from '../notify/index.ts';
 import { known, metrics } from '../metrics.ts';
-import type { TokenTotals, Job, Json } from '../types.ts';
+import { mentionOf } from '../notify/index.ts';
+import type { Job, Json, TokenTotals } from '../types.ts';
 import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
-import {
-  TERMINAL,
-  ROUND_KINDS,
-  ERROR_RETRY_DELAY_MS,
-  RESUMABLE,
-  PAUSE_MESSAGE,
-  RESUME_SETTLE_MS,
-  ESCALATABLE,
-  ROUTE_KINDS,
-  TOKEN_TYPES,
-  TOKEN_FIELDS,
-  tokenUsage,
-  conversationCost,
-} from './run-states.ts';
+import type { Dispatcher } from './dispatch.ts';
 import {
   classifyPlannerInfraComment,
   classifyProviderError,
@@ -30,9 +17,22 @@ import {
   retryInfra,
   silentModelMinutes,
 } from './infra-failure.ts';
-import type { Dispatcher } from './dispatch.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
 import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
+import {
+  conversationCost,
+  ERROR_RETRY_DELAY_MS,
+  ESCALATABLE,
+  PAUSE_MESSAGE,
+  RESUMABLE,
+  RESUME_SETTLE_MS,
+  ROUND_KINDS,
+  ROUTE_KINDS,
+  TERMINAL,
+  TOKEN_FIELDS,
+  TOKEN_TYPES,
+  tokenUsage,
+} from './run-states.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
@@ -73,6 +73,7 @@ export type RunWatcherHost = Pick<
   | 'securityReview'
   | 'sendMessage'
   | 'settleCloneTrial'
+  | 'providerBreaker'
   | 'tell'
   | 'tierOf'
   | 'waitKeeper'
@@ -383,6 +384,9 @@ export class RunWatcher {
         return true;
       }
       if (await this.resume(job, state, now)) return true;
+      const providerTier = this.host.tierOf(job);
+      if (state === 'finished' && providerTier && job.conversation_id && !error)
+        await this.host.providerBreaker.settle(providerTier, job.conversation_id, true);
       Object.assign(job, { status: state === 'finished' ? 'done' : 'failed', result: state, finished: now });
       const conversationId = job.conversation_id;
       const deliveryRetry = job.delivery_retry;
@@ -491,6 +495,29 @@ export class RunWatcher {
         job.key + ': model silent for ' + silentMinutes + ' minutes, treated as a provider failure',
       );
     }
+    if (infra === 'provider' && job.conversation_id) {
+      const tier = this.host.tierOf(job);
+      if (tier) {
+        const breaker = this.host.providerBreaker;
+        await breaker.settle(tier, job.conversation_id, false);
+        await breaker.reportFailure(tier, job.conversation_id);
+        if (!breaker.canStart(tier)) {
+          if (silentMinutes !== undefined) countInfraFailure('provider');
+          this.finishAttempt(job, 'error', now, attemptUsage, infra);
+          Object.assign(job, {
+            status: 'queued',
+            started: undefined,
+            fell_back: undefined,
+            conversation_id: undefined,
+            finished: undefined,
+            result: undefined,
+            next_try: undefined,
+            retry_at: undefined,
+          });
+          return;
+        }
+      }
+    }
     // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
     // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
     const base =
@@ -503,6 +530,7 @@ export class RunWatcher {
       base &&
       fallback &&
       fallback.tier !== base.tier &&
+      this.host.providerBreaker.canStart(fallback.tier) &&
       (this.host.cooldowns.get(fallback.tier) || 0) <= now
     ) {
       const until = now + PROVIDER_FALLBACK_HOLD_MS;

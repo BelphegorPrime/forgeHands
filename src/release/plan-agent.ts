@@ -86,6 +86,8 @@ export async function startReleasePlanAgent(host: Dispatcher, job: Job, now: num
   if (!admitted(host, job)) return finish(job, now, 'failed', 'release_plan_disabled');
   // No checkout happens here, so this run cannot act as the clone breaker's half-open trial.
   if (!host.scheduler.hasRoom(job, now) || host.cloneBreaker.holds()) return false;
+  // The proposal profile is independently selected and cannot validate the ordinary worker tier as a trial.
+  if (host.providerBreaker.snapshot(host.route(job.label).tier).state !== 'closed') return false;
   const { repository, issue, release_plan_profile: profile } = job.event;
   const repo = repository.full_name;
   const directory = host.config.dataFile + '.release-plans';

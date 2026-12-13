@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import {
   API,
   BOT,
-  REVIEWER,
   botApproved,
   botMerge,
   buildBranches,
@@ -13,6 +12,7 @@ import {
   movedEvent,
   okReview,
   pull,
+  REVIEWER,
   repo,
   TIP,
   updates,
@@ -50,11 +50,15 @@ test('successful update clears approval and only the rewritten head gets a revie
     pulls,
     {
       ...okReview(34),
+      ['GET ' + API]: { default_branch: 'main' },
+      ['GET ' + API + '/branches/main']: { commit: { id: TIP } },
+      ['GET ' + API + '/pulls/34']: () => pulls[0],
       [update]: () => {
         pulls[0] = {
           ...conflicting,
           created_at: new Date(ctx.clock).toISOString(),
           merge_base: TIP,
+          base: { ...conflicting.base, ref: 'main' },
           head: { ...conflicting.head, sha: head },
         };
         return {};

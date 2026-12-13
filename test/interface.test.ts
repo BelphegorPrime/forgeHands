@@ -2,17 +2,17 @@
 // The public interface that the versioning promise covers (README, "Stability and versioning"). A test here fails when a change touches
 // that interface: then the change is deliberate, the README and .env.example say so, and the release notes name it.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LEDGER_VERSION, JobStore } from '../src/store/jobs.ts';
+import { test } from 'node:test';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
 import { createForge } from '../src/forge/index.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
+import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
 
 // Every .ts file under src/.
 function sources(dir = 'src') {
@@ -46,6 +46,7 @@ const METRICS = [
   'forgehands_branch_updates_total',
   'forgehands_clone_breaker_state',
   'forgehands_clone_breaker_transitions_total',
+  'forgehands_provider_breaker_transitions_total',
   'forgehands_comment_ignored_total',
   'forgehands_comment_restarts_total',
   'forgehands_control_state',

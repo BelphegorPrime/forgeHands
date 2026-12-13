@@ -43,6 +43,17 @@ test('the real entry point records only a release receipt and dedupes a redelive
   const upstreamRequests: string[] = [];
   const upstream = createServer((req, res) => {
     upstreamRequests.push(req.method + ' ' + req.url);
+    if (req.method === 'GET' && req.url === '/api/v1/user') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ login: 'fixture-agent' }));
+      return;
+    }
+    if (
+      req.method === 'GET' &&
+      req.url === '/api/v1/repos/' + repo + '/issues?state=open&type=issues&limit=25&page=1'
+    ) {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+      return;
+    }
     res.writeHead(500).end();
   });
   const shutdowns: (() => Promise<unknown[]>)[] = [];
@@ -175,5 +186,13 @@ test('the real entry point records only a release receipt and dedupes a redelive
   assert.deepEqual(await shutdownRestart(), [0, null]);
   assert.deepEqual(await readFile(dataFile), receipt);
   assert.deepEqual(await readFile(jobsFile), originalJobs);
-  assert.deepEqual(upstreamRequests, []);
+  // The background inbox may identify its reader and scan once at startup. The release receipt itself must not call upstream.
+  const allowedInbox = new Set([
+    'GET /api/v1/user',
+    'GET /api/v1/repos/' + repo + '/issues?state=open&type=issues&limit=25&page=1',
+  ]);
+  assert.deepEqual(
+    upstreamRequests.filter((request) => !allowedInbox.has(request)),
+    [],
+  );
 });

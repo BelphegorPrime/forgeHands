@@ -124,6 +124,7 @@ export type LedgerMeta = {
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
   control?: Record<string, ControlRecord>;
+  idle_alert?: { since: number | null; alerted: boolean };
   control_limits?: RuntimeLimitRecord;
 };
 
@@ -851,6 +852,14 @@ const META: Collection = {
   load(store, raw, drop) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.ledgerMeta.digest_sent = raw.digest_sent;
+    if (isObject(raw.idle_alert)) {
+      const { since, alerted } = raw.idle_alert;
+      if (
+        (since === null || (typeof since === 'number' && Number.isSafeInteger(since) && since >= 0)) &&
+        typeof alerted === 'boolean'
+      )
+        store.ledgerMeta.idle_alert = { since, alerted };
+    }
     if (isObject(raw.e2e)) {
       const e2e: E2eLedger = {};
       if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);

@@ -1,13 +1,14 @@
 // The waits of the ledger kept moving: waits on the files of older tickets (WAIT_FOR_SAME_FILES) are released when those tickets end, and a
 // cycle of waits is broken so that no ticket waits for itself.
-import { parseDeclaredFiles } from './files.ts';
-import { anyOverlap } from '../utils/path-overlap.ts';
-import { pullBranch } from './bot.ts';
+
 import { metrics } from '../metrics.ts';
 import type { Job } from '../types.ts';
-import { ticketKey, waitGraph } from './waits.ts';
-import { FILE_PULLS_LOOKED_AT, ACTIVE_STATUSES, DEP_CACHE_MS, DEP_READS_PER_PASS } from './run-states.ts';
+import { anyOverlap } from '../utils/path-overlap.ts';
+import { pullBranch } from './bot.ts';
 import type { Dispatcher } from './dispatch.ts';
+import { parseDeclaredFiles } from './files.ts';
+import { ACTIVE_STATUSES, DEP_CACHE_MS, DEP_READS_PER_PASS, FILE_PULLS_LOOKED_AT } from './run-states.ts';
+import { ticketKey, waitGraph } from './waits.ts';
 
 // What WaitKeeper reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type WaitKeeperHost = Pick<Dispatcher, 'config' | 'forge' | 'jobs' | 'logger' | 'now' | 'tick'>;
@@ -18,7 +19,7 @@ export class WaitKeeper {
   cyclePairs = new Set<string>();
   cyclesLogged = new Set<string>();
   // The open dependencies read from the forge for the wait graph: ticket key -> when read and what was open (a failed read is an empty answer).
-  depCache = new Map<string, { at: number; open: string[] }>();
+  depCache = new Map<string, { at: number; open: string[]; verifiedLocal: string[] }>();
   depReads = 0; // reads spent in the current pass
 
   constructor(host: WaitKeeperHost) {
@@ -97,9 +98,10 @@ export class WaitKeeper {
   // The open dependencies of a ticket, read from the forge. Cached per ticket for DEP_CACHE_MS; a failed read counts as none (cached too, so the
   // ticket is not read again in that time); past DEP_READS_PER_PASS reads in a pass the answer is none for now (not cached). A ticket whose jobs are
   // all archived (closed on the status page) is not read: its open dependencies do not hold anything back.
-  async forgeEdges(node: string): Promise<string[]> {
+  async forgeEdges(node: string, verifiedLocalOnly = false): Promise<string[]> {
     const cached = this.depCache.get(node);
-    if (cached && this.host.now() - cached.at < DEP_CACHE_MS) return cached.open;
+    if (cached && this.host.now() - cached.at < DEP_CACHE_MS)
+      return verifiedLocalOnly ? cached.verifiedLocal : cached.open;
     const own = this.host.jobs.list().filter((job) => ticketKey(job) === node);
     if (!this.host.config.forgejo || (own.length && own.every((job) => job.archived_view))) return [];
     if (this.depReads >= DEP_READS_PER_PASS) return [];
@@ -107,19 +109,26 @@ export class WaitKeeper {
     const at = own[0]?.event.repository.full_name ?? node.split('#')[0];
     const number = Number(node.split('#')[1]);
     let open: string[] = [];
+    let verifiedLocal: string[] = [];
     try {
       const dependencies = await this.host.forge.dependencies(at, number);
-      open = (Array.isArray(dependencies) ? dependencies : [])
-        .filter((issue) => issue.state === 'open')
-        .map((issue) => node.split('#')[0] + '#' + issue.number);
+      const source = node.split('#')[0];
+      const active = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open');
+      open = active.map((issue) => source + '#' + issue.number);
+      // Diagnostic output must never mistake an unknown/foreign issue for a same-number local human blocker.
+      verifiedLocal = active
+        .filter(
+          (issue) => issue.dependencyRepository === source && Number.isSafeInteger(issue.number) && issue.number > 0,
+        )
+        .map((issue) => source + '#' + issue.number);
     } catch (error) {
       this.host.logger.error(
         'could not read the dependencies of #' + number + ', its waits are not known for now:',
         error.message,
       );
     }
-    this.depCache.set(node, { at: this.host.now(), open });
-    return open;
+    this.depCache.set(node, { at: this.host.now(), open, verifiedLocal });
+    return verifiedLocalOnly ? verifiedLocal : open;
   }
 
   // A same-files wait that closes a cycle is not taken: the older ticket already waits for this one, through explicit dependencies or other waits in
