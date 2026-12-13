@@ -12,6 +12,12 @@ import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
+import {
+  isOperatorTicket,
+  isPlannerRoute,
+  operatorPlannerLines,
+  operatorWorkerLines,
+} from '../src/agent/operator.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -152,6 +158,48 @@ beforeEach(async () => {
   sent = [];
 });
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
+
+test('operator prompt helpers cover route, issue and dependency variants', () => {
+  const config = loadConfig(env());
+  assert.equal(isOperatorTicket(event('needs:operator', 31), config), true);
+  assert.equal(
+    isOperatorTicket({ ...event('needs:operator', 31), pull_request: { number: 31 } }, config),
+    false,
+  );
+  assert.equal(isOperatorTicket({ ...event('needs:operator', 31), ci: { commit_sha: 'a'.repeat(40) } }, config), false);
+  assert.equal(isOperatorTicket({ ...event('needs:operator', 31), type: 'pull_request.closed' }, config), false);
+  assert.equal(isPlannerRoute(config, 'ai:plan'), true);
+  assert.equal(isPlannerRoute(config, 'ai:ready'), false);
+  assert.equal(isPlannerRoute(config, undefined), false);
+
+  const withDependencies = {
+    name: 'Forgejo',
+    issues: () => '$FORGEJO_URL/issues',
+    issueCreateBody: 'issue JSON',
+    labels: () => '$FORGEJO_URL/labels',
+    dependencyAdd: (number) => '$FORGEJO_URL/issues/' + number + '/dependencies',
+    dependencyBody: 'dependency JSON',
+  };
+  const planner = operatorPlannerLines(config, withDependencies);
+  assert.ok(planner.some((line) => line.includes('POST $FORGEJO_URL/issues/<worker ticket>/dependencies')));
+  assert.ok(planner.some((line) => line.includes('ONE ticket')));
+
+  const worker = operatorWorkerLines(config, withDependencies, 27);
+  assert.ok(worker.some((line) => line.includes('GET $FORGEJO_URL/issues?state=open')));
+  assert.ok(worker.some((line) => line.includes('POST $FORGEJO_URL/issues/27/dependencies')));
+
+  const withoutDependencies = {
+    name: 'GitLab',
+    labels: () => '$FORGE_URL/labels',
+  };
+  const gitlabPlanner = operatorPlannerLines(config, withoutDependencies);
+  assert.ok(gitlabPlanner.some((line) => line.includes('This forge has no dependency API')));
+  assert.ok(gitlabPlanner.some((line) => line.includes('create it in the forge')));
+
+  const gitlabWorker = operatorWorkerLines(config, withoutDependencies, 28);
+  assert.ok(gitlabWorker.some((line) => line.includes('This forge has no dependency API')));
+  assert.ok(gitlabWorker.some((line) => line.includes('a title, a body and the label')));
+});
 
 test('the planner prompt lists operator prerequisites before it splits, and the worker prompt says what to do when it needs one', () => {
   const config = loadConfig(env());
