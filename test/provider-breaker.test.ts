@@ -480,6 +480,7 @@ test('an open hold survives a restart', async () => {
   const { breaker: b } = await persistAndReopen();
   assert.deepEqual(b.snapshot('tier-a'), snap);
   assert.equal(b.canStart('tier-a'), false);
+  assert.equal(await b.claim('tier-a', 'owner-1'), 'held');
   t += PROVIDER_BREAKER_HOLD_MS + 1;
   assert.equal(b.canStart('tier-a'), true);
 });
@@ -519,12 +520,23 @@ test('a trial that timed out during downtime reopens with a fresh hold on advanc
   await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
   t += PROVIDER_BREAKER_TRIAL_MS + 1;
   const { breaker: b } = await persistAndReopen();
-  // Snapshot normalizes: expired trial reopens with a fresh hold.
-  const snap = b.snapshot('tier-a');
-  assert.equal(snap.state, 'open');
-  assert.equal(snap.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  const transitions: [string, string, string][] = [];
+  b.onTransition((from, to, tier) => transitions.push([tier, from, to]));
+
   await b.advance();
   assert.equal(b.snapshot('tier-a').state, 'open');
+  assert.equal(b.snapshot('tier-a').retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.deepEqual(transitions, [['tier-a', 'half_open', 'open']]);
+
+  const persisted = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(persisted.meta.provider_breakers['tier-a'].state, 'open');
+  assert.equal(persisted.meta.provider_breakers['tier-a'].retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(persisted.meta.provider_breakers['tier-a'].trial, null);
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.state, 'open');
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.trial, null);
 });
 
 test('the failure window survives a restart', async () => {
@@ -557,10 +569,10 @@ test('no transition is emitted by loading the ledger or by snapshot', async () =
   await fresh(); await failures();
   await jobs.persist(t);
   const reopened = new JobStore(file, quiet);
-  await reopened.load();
   const b = new ProviderBreaker(reopened, () => t, quiet);
   const transitions: unknown[] = [];
   b.onTransition(() => transitions.push(1));
+  await reopened.load();
   assert.deepEqual(transitions, []);
   b.snapshot('tier-a');
   assert.deepEqual(transitions, []);
@@ -583,7 +595,7 @@ test('corrupt tier records do not reset healthy siblings', async () => {
         good,
         'bad-state': { ...good, state: 'bogus' },
         'bad-failures': { ...good, failures: 'x' },
-        '__proto__': good,
+        ['__proto__']: good,
       },
     },
   };
@@ -596,16 +608,24 @@ test('corrupt tier records do not reset healthy siblings', async () => {
   assert.equal(goodSnap.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
   assert.equal(b.snapshot('bad-state').state, 'closed');
   assert.equal(b.snapshot('bad-failures').state, 'closed');
-  assert.deepEqual(Object.keys(store.meta.provider_breakers!), ['good']);
+  assert.equal(Object.hasOwn(store.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(store.meta.provider_breakers!['__proto__'].state, 'open');
+  assert.deepEqual(Object.keys(store.meta.provider_breakers!), ['good', '__proto__']);
   assert.equal(await b.reportFailure('good', 'conv-4'), true);
   assert.equal(b.snapshot('good').state, 'open');
   // While open, reportFailure records nothing: the window stays as loaded.
   await store.persist(t);
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.deepEqual(Object.keys(saved.meta.provider_breakers!), ['good']);
+  assert.equal(Object.hasOwn(saved.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(saved.meta.provider_breakers!['__proto__'].state, 'open');
+  assert.deepEqual(Object.keys(saved.meta.provider_breakers!), ['good', '__proto__']);
   assert.deepEqual(saved.meta.provider_breakers!.good.failures.map((e: { conversation: string }) => e.conversation), ['conv-1', 'conv-2', 'conv-3']);
   assert.equal(saved.meta.digest_sent, '2023-11-14');
   assert.equal(saved.version, 4);
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.equal(Object.hasOwn(reloaded.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(reloaded.meta.provider_breakers!['__proto__'].state, 'open');
 });
 
 test('an old ledger without provider_breakers loads and keeps unrelated data', async () => {
