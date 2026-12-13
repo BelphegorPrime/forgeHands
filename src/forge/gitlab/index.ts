@@ -20,6 +20,13 @@ import type {
   UpdateBranchResult,
 } from '../../types/forge.ts';
 import type { Config, Fetch, ForgeAccess, Json } from '../../types.ts';
+import {
+  decodeBase64,
+  decodeKnowledgeText,
+  isKnowledgeRequest,
+  knowledgeResponseCap,
+  readCappedBody,
+} from '../knowledge.ts';
 import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 
@@ -41,6 +48,7 @@ export async function gitlabCall(
   path: string,
   body?: unknown,
   dry: DryLog = new DryLog(),
+  maxBytes?: number,
 ): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
@@ -61,11 +69,19 @@ export async function gitlabCall(
     metrics.apiError('forgejo', response.status);
     throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
   }
-  return response.json().catch(() => null);
+  if (maxBytes === undefined) return response.json().catch(() => null);
+  const bytes = await readCappedBody(response, maxBytes);
+  if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
 }
 
 export function gitlabTransport(config: GitlabConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body) => gitlabCall(config, send, repository, method, path, body, dry);
+  return (repository, method, path, body, maxBytes) =>
+    gitlabCall(config, send, repository, method, path, body, dry, maxBytes);
 }
 
 // GitLab marks a draft merge request by a title prefix (the `draft` field of the API follows it). `WIP:` is not recognised any more.
@@ -608,6 +624,50 @@ export class GitlabForge implements Forge {
   }
   async removeLabel(repository: string, number: number, label: Label, on: Subject = 'pull'): Promise<void> {
     await this.call(repository, 'PUT', this.base(number, on), { remove_labels: label.name });
+  }
+
+  // Read-only and pinned to a commit. The files API does not say whether a blob is a symlink, so the tree metadata is checked first:
+  // only a regular file (mode 100644 or 100755) is read, and the file's blob id must match that tree entry.
+  async readKnowledgeFile(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null> {
+    if (!isKnowledgeRequest(path, commit, maxBytes)) return null;
+    try {
+      const separator = path.lastIndexOf('/');
+      const directory = separator === -1 ? '' : path.slice(0, separator);
+      let entry: Json = null;
+      for (let page = 1; page <= 20; page++) {
+        const tree: Json = await this.call(
+          repository,
+          'GET',
+          '/repository/tree?ref=' +
+            encodeURIComponent(commit) +
+            '&path=' +
+            encodeURIComponent(directory) +
+            '&per_page=100&page=' +
+            page,
+          undefined,
+          1048576,
+        );
+        if (!Array.isArray(tree)) return null;
+        entry = tree.find((candidate: Json) => candidate?.path === path) ?? null;
+        if (entry || tree.length < 100) break;
+      }
+      if (!entry) return null;
+      if (entry.type !== 'blob' || (entry.mode !== '100644' && entry.mode !== '100755')) return null;
+      const file: Json = await this.call(
+        repository,
+        'GET',
+        '/repository/files/' + encodeURIComponent(path) + '?ref=' + encodeURIComponent(commit),
+        undefined,
+        knowledgeResponseCap(maxBytes),
+      );
+      if (!file || typeof file !== 'object' || Array.isArray(file)) return null;
+      if (file.encoding !== 'base64' || typeof file.content !== 'string' || file.blob_id !== entry.id) return null;
+      if (typeof file.size === 'number' && file.size > maxBytes) return null;
+      const bytes = decodeBase64(file.content);
+      return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
+    } catch {
+      return null;
+    }
   }
 
   base(number: number, on: Subject): string {

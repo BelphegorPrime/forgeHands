@@ -343,3 +343,270 @@ for (const kind of ['forgejo', 'gitea'] as const) {
     assert.equal(requests, before);
   });
 }
+
+// A real GitLab API double: it records every request and lets each test answer the tree and files endpoints.
+async function gitlabKnowledgeServer(t, handler) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    requests.push({ url: req.url, headers: req.headers });
+    handler(req, res);
+  });
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  const config = {
+    forge: 'gitlab',
+    timeoutMs: 2000,
+    dryRun: false,
+    dryRunRepos: new Set(),
+    forgeAccess: { url: `http://127.0.0.1:${address.port}`, token: 'tok' },
+  };
+  return { forge: createForge({ forge: 'gitlab' }, createTransport(config, fetch)), requests };
+}
+
+function gitlabQuery(url) {
+  return new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '');
+}
+
+function gitlabJson(res, value) {
+  res.end(JSON.stringify(value));
+}
+
+function gitlabKnowledgeFilePath(url) {
+  return decodeURIComponent(url.split('/repository/files/')[1].split('?')[0]);
+}
+
+test('gitlab knowledge read checks the pinned tree before the file and encodes ref and path', async (t) => {
+  const path = 'docs/adr/0001 x.md';
+  const text = 'pinned knowledge';
+  const entries = {
+    'docs/adr/0001 x.md': { id: 'docs-blob', type: 'blob', mode: '100644' },
+    'AGENTS.md': { id: 'root-blob', type: 'blob', mode: '100755' },
+  };
+  const { forge, requests } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      const directory = gitlabQuery(req.url).get('path');
+      gitlabJson(
+        res,
+        Object.entries(entries)
+          .filter(([file]) => (directory === '' ? !file.includes('/') : file.startsWith(directory + '/')))
+          .map(([file, entry]) => ({ ...entry, path: file })),
+      );
+      return;
+    }
+    const entry = entries[gitlabKnowledgeFilePath(req.url)];
+    gitlabJson(res, {
+      encoding: 'base64',
+      content: Buffer.from(text).toString('base64'),
+      blob_id: entry.id,
+      size: Buffer.byteLength(text),
+    });
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', path, commit, 100), text);
+  assert.deepEqual(
+    requests.map((request) => request.url),
+    [
+      `/api/v4/projects/o%2Fr/repository/tree?ref=${commit}&path=docs%2Fadr&per_page=100&page=1`,
+      `/api/v4/projects/o%2Fr/repository/files/docs%2Fadr%2F0001%20x.md?ref=${commit}`,
+    ],
+  );
+  assert.equal(requests[0].headers['private-token'], 'tok');
+  assert.equal(requests[1].headers['private-token'], 'tok');
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'AGENTS.md', commit, 100), text);
+  assert.equal(requests[2].url, `/api/v4/projects/o%2Fr/repository/tree?ref=${commit}&path=&per_page=100&page=1`);
+  assert.equal(requests[3].url, `/api/v4/projects/o%2Fr/repository/files/AGENTS.md?ref=${commit}`);
+});
+
+test('gitlab knowledge read accepts modes 100644 and 100755 only', async (t) => {
+  const accepted = {
+    'regular.md': { id: 'a', type: 'blob', mode: '100644' },
+    'executable.md': { id: 'b', type: 'blob', mode: '100755' },
+  };
+  const rejected = [
+    ['symlink.md', { id: 'c', type: 'blob', mode: '120000' }],
+    ['submodule.md', { id: 'd', type: 'commit', mode: '160000' }],
+    ['directory.md', { id: 'e', type: 'tree', mode: '040000' }],
+    ['odd-mode.md', { id: 'f', type: 'blob', mode: '100664' }],
+    ['tree-type.md', { id: 'g', type: 'tree', mode: '100644' }],
+    ['commit-type.md', { id: 'h', type: 'commit', mode: '100644' }],
+  ];
+  const entries = { ...accepted, ...Object.fromEntries(rejected) };
+  let files = 0;
+  const { forge } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(
+        res,
+        Object.entries(entries).map(([file, entry]) => ({ ...entry, path: file })),
+      );
+      return;
+    }
+    files++;
+    const entry = entries[gitlabKnowledgeFilePath(req.url)];
+    gitlabJson(res, {
+      encoding: 'base64',
+      content: Buffer.from('regular text').toString('base64'),
+      blob_id: entry.id,
+    });
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'regular.md', commit, 100), 'regular text');
+  assert.equal(await forge.readKnowledgeFile('o/r', 'executable.md', commit, 100), 'regular text');
+  for (const [path] of rejected) assert.equal(await forge.readKnowledgeFile('o/r', path, commit, 100), null);
+  assert.equal(files, 2, 'no files request for a mode or type that is not a regular file');
+});
+
+test('gitlab knowledge read finds the entry on a later tree page', async (t) => {
+  const path = 'docs/late.md';
+  const { forge, requests } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      const page = Number(gitlabQuery(req.url).get('page'));
+      const entries = Array.from({ length: 100 }, (_, i) => ({
+        id: 'other-' + i,
+        path: 'docs/other-' + i + '.md',
+        type: 'blob',
+        mode: '100644',
+      }));
+      if (page === 2) entries.splice(0, entries.length, { id: 'late', path, type: 'blob', mode: '100644' });
+      gitlabJson(res, entries);
+      return;
+    }
+    gitlabJson(res, {
+      encoding: 'base64',
+      content: Buffer.from('late text').toString('base64'),
+      blob_id: 'late',
+    });
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', path, commit, 100), 'late text');
+  assert.equal(requests.length, 3);
+  assert.match(requests[1].url, /page=2$/);
+});
+
+test('gitlab knowledge read returns null when the file is not in the tree, on 404, 403 and 500', async (t) => {
+  let status = 404;
+  const { forge } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(
+        res,
+        gitlabQuery(req.url).get('path') === ''
+          ? [{ id: 'error', path: 'error.md', type: 'blob', mode: '100644' }]
+          : [],
+      );
+      return;
+    }
+    res.writeHead(status).end();
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'missing.md', commit, 100), null);
+  for (const next of [404, 403, 500]) {
+    status = next;
+    assert.equal(await forge.readKnowledgeFile('o/r', 'error.md', commit, 100), null, 'HTTP ' + next);
+  }
+});
+
+test('gitlab knowledge read returns null when the blob id of the file differs from the tree entry', async (t) => {
+  const { forge } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(res, [{ id: 'tree-id', path: 'id.md', type: 'blob', mode: '100644' }]);
+      return;
+    }
+    gitlabJson(res, {
+      encoding: 'base64',
+      content: Buffer.from('text').toString('base64'),
+      blob_id: 'file-id',
+    });
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'id.md', commit, 100), null);
+});
+
+test('gitlab knowledge read returns null for a redirect and does not follow it', async (t) => {
+  let destinationHits = 0;
+  const { forge, requests } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(res, [{ id: 'redirect', path: 'redirect.md', type: 'blob', mode: '100644' }]);
+      return;
+    }
+    if (req.url === '/destination') {
+      destinationHits++;
+      res.end();
+      return;
+    }
+    res.writeHead(302, { location: '/destination' }).end();
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'redirect.md', commit, 100), null);
+  assert.equal(destinationHits, 0);
+  assert.equal(requests.length, 2);
+});
+
+test('gitlab knowledge read cancels an oversized chunked response', async (t) => {
+  let chunkedClosed;
+  const { forge } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(res, [{ id: 'chunked', path: 'chunked.md', type: 'blob', mode: '100644' }]);
+      return;
+    }
+    chunkedClosed = new Promise((resolve) => res.once('close', () => resolve()));
+    const writer = setInterval(() => res.write(Buffer.alloc(4096)), 10);
+    res.once('close', () => clearInterval(writer));
+    res.write(Buffer.alloc(4096));
+  });
+
+  assert.equal(await forge.readKnowledgeFile('o/r', 'chunked.md', commit, 100), null);
+  assert.ok(chunkedClosed, 'chunked request was not made');
+  let deadline;
+  try {
+    await Promise.race([
+      chunkedClosed,
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('chunked response did not close within 2 seconds')), 2000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(deadline);
+  }
+});
+
+test('gitlab knowledge read returns null above the byte limit, for malformed base64, invalid UTF-8 and NUL bytes', async (t) => {
+  const payloads = {
+    'oversize.md': Buffer.from('01234567890').toString('base64'),
+    'malformed.md': 'abc',
+    'invalid-utf8.md': Buffer.from(Uint8Array.of(0xff, 0xfe)).toString('base64'),
+    'nul.md': Buffer.from(Uint8Array.of(0x68, 0x00)).toString('base64'),
+  };
+  const { forge } = await gitlabKnowledgeServer(t, (req, res) => {
+    if (req.url.includes('/repository/tree?')) {
+      gitlabJson(
+        res,
+        Object.keys(payloads).map((path) => ({ id: path, path, type: 'blob', mode: '100644' })),
+      );
+      return;
+    }
+    const path = gitlabKnowledgeFilePath(req.url);
+    gitlabJson(res, { encoding: 'base64', content: payloads[path], blob_id: path });
+  });
+
+  for (const path of Object.keys(payloads))
+    assert.equal(await forge.readKnowledgeFile('o/r', path, commit, path === 'oversize.md' ? 10 : 100), null, path);
+});
+
+test('gitlab knowledge read never sends a request for a traversal path or a branch name', async (t) => {
+  const { forge, requests } = await gitlabKnowledgeServer(t, (_req, res) => {
+    res.writeHead(500).end();
+  });
+
+  for (const bad of ['../x.md', '/etc/x.md', 'a%2e%2e/x.md', 'a.txt'])
+    assert.equal(await forge.readKnowledgeFile('o/r', bad, commit, 100), null);
+  assert.equal(await forge.readKnowledgeFile('o/r', 'ok.md', 'main', 100), null);
+  assert.equal(requests.length, 0);
+});
