@@ -943,6 +943,7 @@ components:
       type: object
       description: >-
         One bounded value of a dimension (route, requested or actual model, configured kind), or `unknown`/`other`.
+        A route or model that is not a canonical identifier is `unknown`, so no free-form ledger string is published.
         Counts are attempts, not runs shared across models.
       required: [value, samples, wall, queue, success, retries, rounds, reviews, tokens, cost]
       properties:
@@ -991,8 +992,9 @@ components:
     AttemptCurrency:
       type: object
       description: >-
-        Observed spend on all in-scope terminal attempts in one reported currency, failed retries and reverted work included.
-        Currencies are never summed; spend per verified completion is null without a completion, never a division by attempts.
+        Observed spend on all in-scope terminal attempts in one reported ISO 4217 currency, failed retries and reverted work included.
+        Free-form ledger currency strings are omitted. Currencies are never summed; spend per verified completion is null without a
+        completion, never a division by attempts.
       required: [currency, spend, samples, coverage, spend_per_verified_completion]
       properties:
         currency: { type: string }

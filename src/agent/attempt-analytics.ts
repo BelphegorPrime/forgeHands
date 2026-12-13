@@ -91,17 +91,37 @@ export interface AttemptKindMetric {
 const percentile = (sorted: number[], p: number): number | null =>
   sorted.length ? (sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] as number) : null;
 
-const seconds = (value: number): number => Math.round(value * 1000) / 1000;
+// The median of a sorted list averages the two middle samples when the count is even; null for an empty one.
+const median = (sorted: number[]): number | null => {
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[middle] as number)
+    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+};
+
 const ratio = (part: number, whole: number): number | null =>
   whole > 0 ? Math.round((part / whole) * 1e6) / 1e6 : null;
 const money = (value: number): number => Math.round(value * 1e6) / 1e6;
 
 const latency = (values: number[]): AttemptLatency => {
   const sorted = [...values].sort((a, b) => a - b);
-  return { samples: sorted.length, median: percentile(sorted, 0.5), p95: percentile(sorted, 0.95) };
+  return { samples: sorted.length, median: median(sorted), p95: percentile(sorted, 0.95) };
 };
 
 const lexical = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+// Ledger strings reach status and must stay canonical: a free-form message or credential is never published.
+const CANONICAL_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$/;
+const canonicalIdentifier = (value: string | null): string =>
+  value !== null && CANONICAL_IDENTIFIER.test(value) ? value : ATTEMPT_UNKNOWN;
+
+// Only ISO 4217 codes are currencies; a free-form ledger string is not published as one.
+const CURRENCY_CODES = new Set(Intl.supportedValuesOf('currency'));
+const canonicalCurrency = (value: string): string | null => {
+  const upper = value.toUpperCase();
+  return CURRENCY_CODES.has(upper) ? upper : null;
+};
 
 function terminalAttempts(
   jobs: JobStore,
@@ -134,7 +154,7 @@ function dimensionValue(attempt: AttemptRecord, dimension: keyof AttemptAnalytic
       : dimension === 'requested_model'
         ? attempt.requestedModel
         : attempt.actualModel;
-  return value === null || value === '' ? ATTEMPT_UNKNOWN : value;
+  return canonicalIdentifier(value);
 }
 
 function summarizeGroup(value: string, attempts: AttemptRecord[]): AttemptGroup {
@@ -229,10 +249,12 @@ function currencies(attempts: AttemptRecord[], verifiedCompletions: number): Att
   const totals = new Map<string, { spend: number; samples: number }>();
   for (const attempt of attempts) {
     if (attempt.costAmount === null || attempt.costCurrency === null) continue;
-    const entry = totals.get(attempt.costCurrency) ?? { spend: 0, samples: 0 };
+    const currency = canonicalCurrency(attempt.costCurrency);
+    if (currency === null) continue;
+    const entry = totals.get(currency) ?? { spend: 0, samples: 0 };
     entry.spend += attempt.costAmount;
     entry.samples += 1;
-    totals.set(attempt.costCurrency, entry);
+    totals.set(currency, entry);
   }
   return [...totals.entries()]
     .sort((a, b) => b[1].samples - a[1].samples || lexical(a[0], b[0]))

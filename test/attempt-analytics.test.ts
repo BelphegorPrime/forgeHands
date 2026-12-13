@@ -153,10 +153,10 @@ test('terminal attempts are grouped separately by route, requested model, actual
   const ready = group(analytics, 'route', 'ai:ready');
   assert.equal(ready.samples, 2);
   assert.equal(ready.wall.samples, 2);
-  assert.equal(ready.wall.median, 1); // [1s, 10s]
+  assert.equal(ready.wall.median, 5.5); // [1s, 10s]: the two middle samples are averaged
   assert.equal(ready.wall.p95, 10);
   assert.equal(ready.queue.samples, 2);
-  assert.equal(ready.queue.median, 1); // [1s, 10s]
+  assert.equal(ready.queue.median, 5.5); // [1s, 10s]
   assert.equal(ready.queue.p95, 10);
   assert.deepEqual(ready.success, { count: 2, rate: 1 });
   assert.equal(ready.retries, 0);
@@ -214,6 +214,39 @@ test('currencies are reported apart, and spend per completion divides by verifie
   assert.equal(reverted.currencies[0].currency, 'USD');
   assert.equal(reverted.currencies[0].spend, 4);
   assert.equal(reverted.currencies[0].spend_per_verified_completion, null);
+
+  // A higher-tier escalation on the same issue gets its own route group; duplicate merge and revert
+  // records still produce one issue-level outcome, and both attempts keep their spend.
+  record({
+    conversationId: 'c-escalated',
+    route: 'ai:strong',
+    tier: 'strong',
+    round: 1,
+    retry: 1,
+    costAmount: 2,
+    costCurrency: 'USD',
+  });
+  store.merges.push(merge());
+  store.reverts.push(revert({ at: NOW - 500 }));
+
+  const escalated = attemptAnalytics(store, NOW);
+  assert.deepEqual(
+    escalated.dimensions.route.map((entry) => [entry.value, entry.samples]),
+    [
+      ['ai:ready', 3],
+      ['ai:strong', 1],
+    ],
+  );
+  assert.deepEqual(escalated.issue_cohort, {
+    merges: 1,
+    reverts: 1,
+    reopens: 0,
+    verified_completions: 0,
+  });
+  assert.deepEqual(escalated.currencies, [
+    { currency: 'USD', spend: 6, samples: 3, coverage: 0.75, spend_per_verified_completion: null },
+    { currency: 'EUR', spend: 0, samples: 1, coverage: 0.25, spend_per_verified_completion: null },
+  ]);
 });
 
 test('an empty ledger has null rates and no groups or currencies, and unfinished attempts are left out', () => {
@@ -366,4 +399,34 @@ test('the published view carries no job, conversation, issue or pull request IDs
   ])
     assert.ok(!text.includes(forbidden), 'the published view must not contain ' + forbidden);
   assert.ok(text.includes('model-x'), 'the bounded model dimension stays a value');
+});
+
+test('free-form ledger strings are not published as route, model or currency values', () => {
+  const freeForm = {
+    route: 'synthetic route note',
+    requestedModel: 'synthetic private note',
+    actualModel: 'synthetic actual model note',
+    costAmount: 3,
+    costCurrency: 'synthetic currency note',
+  };
+  record(freeForm);
+
+  const analytics = attemptAnalytics(store, NOW);
+  const text = JSON.stringify(analytics);
+  for (const forbidden of Object.values(freeForm).filter((value) => typeof value === 'string'))
+    assert.ok(!text.includes(forbidden), 'the published view must not contain ' + forbidden);
+
+  assert.deepEqual(
+    analytics.dimensions.route.map((entry) => entry.value),
+    ['unknown'],
+  );
+  assert.deepEqual(
+    analytics.dimensions.requested_model.map((entry) => entry.value),
+    ['unknown'],
+  );
+  assert.deepEqual(
+    analytics.dimensions.actual_model.map((entry) => entry.value),
+    ['unknown'],
+  );
+  assert.deepEqual(analytics.currencies, []);
 });
