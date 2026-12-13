@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forgejoTransport } from '../src/forge/forgejo/index.ts';
-import { createReleasePlanForge } from '../src/forge/forgejo/release-plan.ts';
+import { forgejoTransport } from '../../src/forge/forgejo/index.ts';
+import { createReleasePlanForge } from '../../src/forge/forgejo/release-plan.ts';
 
 test('verify the exact milestone; concurrent starts and a lost response do not cause another create', async () => {
   const repo = 'marcel/forgehands';
