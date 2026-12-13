@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { validateRcRolloutDispatch } from '../tools/rc-confirm-rollout.ts';
-import { checkReleaseMerge } from '../tools/rc-merge-check.ts';
+import { validateRcRolloutDispatch } from '../../tools/rc-confirm-rollout.ts';
+import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
 
 const rcVersion = '1.2.3-rc.2';
 const stableVersion = '1.2.3';
