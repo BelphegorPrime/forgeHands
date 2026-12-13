@@ -187,8 +187,8 @@ test('epic review needs a route, the epic label, an open epic and Forgejo access
   noRoute.config.routes.delete('epic:done');
   assert.equal(await noRoute.dispatcher.onClosed(closedEvent(11)), 'nothing_ready');
   const noAccess = await buildEpic(base);
-  noAccess.config.forgejo = null;
-  assert.equal(await noAccess.dispatcher.onClosed(closedEvent(11)), 'no_forgejo_access');
+  noAccess.config.forgeAccess = null;
+  assert.equal(await noAccess.dispatcher.onClosed(closedEvent(11)), 'no_forge_access');
   const failing = await buildEpic({});
   assert.equal(await failing.dispatcher.onClosed(closedEvent(11)), 'blocks_unknown');
   assert.equal(starts().length, 0);

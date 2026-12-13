@@ -179,7 +179,7 @@ export class TicketCleanup {
   // look at the tickets that are in a state the status page shows as a problem (failed run, rounds used up, waiting) and mark those that the
   // forge says are closed. At most 20 reads per pass; the rest follows in the next hourly pass. A read that fails changes nothing.
   async sweepClosed(now: number): Promise<boolean> {
-    if (!this.host.config.forgejo || now < this.nextClosedSweep) return false;
+    if (!this.host.config.forgeAccess || now < this.nextClosedSweep) return false;
     const tickets = new Map<string, Job[]>();
     for (const job of this.host.jobs.list())
       if (!job.key.split(':')[0].includes('!'))

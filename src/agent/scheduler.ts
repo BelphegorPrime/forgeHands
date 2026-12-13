@@ -1,5 +1,6 @@
 // Which queued job starts next, and starting it: the order of the queue, the limits per tier, repository and hour, quota and disk holds,
 // and the start of a conversation.
+import { forgeTraits } from '../forge/traits.ts';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { isDry } from '../dry.ts';
@@ -433,7 +434,7 @@ export class Scheduler {
     if (
       this.host.config.routes.get(job.label)?.kind !== 'issue' ||
       job.event.pull_request ||
-      !this.host.config.forgejo
+      !this.host.config.forgeAccess
     ) {
       return 'clear';
     }
@@ -461,6 +462,7 @@ export class Scheduler {
     if (hotfixJob) {
       const config = this.host.config;
       let valid = false;
+      // The hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): its jobs and CI events carry source 'forgejo' and it reads Forgejo's own statuses.
       if (
         hotfix &&
         config.forge === 'forgejo' &&
@@ -502,6 +504,7 @@ export class Scheduler {
     if (reviewBinding !== undefined && hotfixPull) {
       let valid = false;
       const sha = job.event.ci?.commit_sha;
+      // Hotfix flow, Forgejo-only like the check above: its CI events carry source 'forgejo'.
       if (reviewBinding && sha && job.event.source === 'forgejo' && job.event.type === 'ci.success') {
         try {
           const pull = await this.host.forge.getPull(reviewBinding.repository, hotfixPull.number);
@@ -584,7 +587,7 @@ export class Scheduler {
     // Without a readable forge the snapshot stays out, and planAnswer falls back to the creation dates.
     delete job.deps_before;
     delete job.local_parent_deps;
-    if (this.host.isPlannerLabel(job.label) && !job.event.pull_request && this.host.config.forgejo) {
+    if (this.host.isPlannerLabel(job.label) && !job.event.pull_request && this.host.config.forgeAccess) {
       try {
         const before = await this.host.forge.dependencies(job.event.repository.full_name, job.event.issue.number);
         if (Array.isArray(before))
@@ -701,12 +704,13 @@ export class Scheduler {
       [...this.host.config.routes.values()].map((entry) => entry.forgejoTokenSecret).filter(Boolean),
     );
     const own = route.forgejoTokenSecret ? this.host.config.agentSecrets[route.forgejoTokenSecret] : undefined;
+    const tokenSecret = forgeTraits(this.host.config).tokenSecret;
     // GIT_CONFIG_GLOBAL always comes from ForgeHands: a configured value of that name is dropped so that the per-start path wins.
     const secrets = [
       ...Object.entries(this.host.config.agentSecrets || {}).filter(
-        ([name]) => name !== 'GIT_CONFIG_GLOBAL' && !claimed.has(name) && !(own && name === 'FORGEJO_TOKEN'),
+        ([name]) => name !== 'GIT_CONFIG_GLOBAL' && !claimed.has(name) && !(own && name === tokenSecret),
       ),
-      ...(own ? [['FORGEJO_TOKEN', own] as [string, string]] : []),
+      ...(own ? [[tokenSecret, own] as [string, string]] : []),
       ['GIT_CONFIG_GLOBAL', gitConfigGlobal] as [string, string],
     ];
     body.secrets = Object.fromEntries(
@@ -737,7 +741,7 @@ export class Scheduler {
         route.kind === 'pull_request' ? await this.host.deliveryCheck.readRoundHead(job) : undefined;
       const roundFinding = roundStartHead ? await this.host.deliveryCheck.roundFinding(job, roundStartHead) : undefined;
       const reviewer = job.event.same_head_review
-        ? await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value)
+        ? await this.host.forgeLoginForToken(body.secrets[forgeTraits(this.host.config).tokenSecret]?.value)
         : undefined;
       // In particular, do not replay this job's own unconfirmed reservation after an ambiguous POST.
       // claim() can recover that owner, but here the previous request may already have reached OpenHands.
@@ -792,7 +796,7 @@ export class Scheduler {
           (job.event.pull_request && route.kind === 'pull_request'))
       ) {
         // Use the secret in the actual payload, not a reconstruction from the tier or the forge account.
-        const login = await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value, {
+        const login = await this.host.forgeLoginForToken(body.secrets[forgeTraits(this.host.config).tokenSecret]?.value, {
           fresh: true,
           logFailure: false,
         });

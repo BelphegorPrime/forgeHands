@@ -102,7 +102,7 @@ export class ReviewSweep {
   get enabled(): boolean {
     return (
       this.config.reviewSweepMinutes > 0 &&
-      this.config.forgejo !== null &&
+      this.config.forgeAccess !== null &&
       [...this.config.routes.values()].some((route) => route.kind === 'ci_success')
     );
   }
@@ -888,7 +888,7 @@ export class ReviewSweep {
   // held pull request (BLOCKED_LABEL, HOLD_LABEL, a two-key hold in the ledger), a draft, a pull request that touches a protected path (the
   // merge policy's deny list, the hand-over is the dispatcher's), a pull request with a job of its own running or queued. Returns the number handled.
   async sweepApproved(repository: string, pulls: Json[], now: number): Promise<number> {
-    if (!this.config.forgejo || !this.config.mergePolicy.get(repository.toLowerCase())) return 0;
+    if (!this.config.forgeAccess || !this.config.mergePolicy.get(repository.toLowerCase())) return 0;
     let handled = 0;
     for (const pr of pulls) {
       const ref = this.approvedCandidate(repository, pr);

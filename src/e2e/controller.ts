@@ -272,7 +272,7 @@ export class E2eController {
         repository,
       );
     }
-    const link = config.forgejo ? config.forgejo.url + '/' + repository : undefined;
+    const link = config.forgeAccess ? config.forgeAccess.url + '/' + repository : undefined;
     for (const result of results) {
       if (result.inconclusive) {
         logger.log?.('e2e: ' + result.scenario + ' inconclusive: ' + result.reason);

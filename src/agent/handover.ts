@@ -117,7 +117,7 @@ export async function handOver(
   metrics.inc('forgehands_blocks_total', { reason });
   deps.note(target.ticket ?? target.repository.toLowerCase() + '#' + target.number, { blocked_at: deps.now() });
   tellHuman(deps, kindOf(reason), target, { why: reason, ...facts });
-  if (!deps.config.forgejo) return false;
+  if (!deps.config.forgeAccess) return false;
   const on = target.pullRequest ? undefined : 'issue';
   try {
     await deps.forge.addComment(target.repository, target.number, mentionOf(deps.config) + text, on);

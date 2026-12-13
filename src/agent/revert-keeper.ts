@@ -178,7 +178,7 @@ export class RevertKeeper {
 
   private async revertMergedNow(repository: string, revert: Json, number: number): Promise<boolean> {
     const record = this.revertOf(repository, number) ?? (await this.recoverRevert(repository, number));
-    if (!record || record.state === 'handled' || !this.host.config.forgejo) return false;
+    if (!record || record.state === 'handled' || !this.host.config.forgeAccess) return false;
     const name = repository.toLowerCase();
     const ticket = record.issue;
     const branch = revert.base?.ref || 'the default branch';
@@ -342,7 +342,7 @@ export class RevertKeeper {
   // revert of a revert. A failure outside the window or of a commit ForgeHands did not merge does nothing.
   async onMainFailure(event: ForgeEvent): Promise<{ status: string }> {
     if (!this.host.config.revertOnRed) return { status: 'revert_off' };
-    if (!this.host.config.forgejo) return { status: 'no_forgejo_access' };
+    if (!this.host.config.forgeAccess) return { status: 'no_forge_access' };
     const repository = event.repository.full_name;
     const sha = event.ci!.commit_sha.toLowerCase();
     const merge = this.host.jobs.merges.find(

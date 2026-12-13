@@ -1,5 +1,6 @@
 import { pullBranch } from '../agent/bot.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
+import { forgeTraits } from '../forge/traits.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge, PullRequest } from '../types/forge.ts';
@@ -13,9 +14,10 @@ const DAY_MS = 86400000;
 
 // A link to a pull request where only its number is known: the forge's own address, for Forgejo and Gitea (GitLab says it in the events).
 function pullLink(config: DirectConfig, repository: string, number: number): string | undefined {
-  const base = config.forgejo?.url;
-  return base && config.forge !== 'gitlab'
-    ? base.replace(/\/$/, '') + '/' + repository + '/pulls/' + number
+  const base = config.forgeAccess?.url;
+  const traits = forgeTraits(config);
+  return base && traits.linkFromNumber
+    ? base.replace(/\/$/, '') + '/' + repository + traits.webSegment('pr') + number
     : undefined;
 }
 

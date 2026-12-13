@@ -1,3 +1,4 @@
+import { forgeTraits } from '../forge/traits.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DryLog, isDry, isWrite } from '../dry.ts';
@@ -406,7 +407,7 @@ export class Dispatcher {
     }
     // The block (BLOCKED_LABEL) has other causes than used-up rounds too (a review that ended twice without a verdict, an approval that was not
     // trusted, a failed run): none of them outlasts the human looking at the pull request, and a merge refuses while the label is on.
-    if (!this.config.forgejo) return;
+    if (!this.config.forgeAccess) return;
     try {
       const repository = event.repository.full_name;
       const labels = await this.forge.labelsOf(repository, event.pull_request.number);
@@ -427,9 +428,10 @@ export class Dispatcher {
     return this.exclusive(async () => {
       const config = this.config;
       const { repository, issue, commentId } = input;
+      // The hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's native reviews and statuses, so it is not asked of a capability.
       if (
         config.forge !== 'forgejo' ||
-        !config.forgejo ||
+        !config.forgeAccess ||
         !config.humanLogin ||
         config.hotfixHoldFrom == null ||
         !config.allowedRepos.has(repository) ||
@@ -506,7 +508,7 @@ export class Dispatcher {
           label,
           repository: {
             full_name: repository,
-            clone_url: config.forgejo.url + '/' + repository + '.git',
+            clone_url: forgeTraits(config).cloneUrl(config.forgeAccess.url, repository),
             default_branch: defaultBranch,
             html_url: null,
           },
@@ -717,7 +719,7 @@ export class Dispatcher {
   // would have: the same event, the same key per commit, the same security review. Anything unclear (the forge cannot be read, the pull request
   // is gone or has moved on) starts nothing; the next event tries again.
   async onBranchPush(event: BranchPushEvent): Promise<string> {
-    if (!this.config.reviewWithoutCi || !this.config.forgejo) return 'review_without_ci_off';
+    if (!this.config.reviewWithoutCi || !this.config.forgeAccess) return 'review_without_ci_off';
     const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
     if (!label) return 'no_review_route';
     const repository = event.repository.full_name;
@@ -801,7 +803,7 @@ export class Dispatcher {
     if (event.review?.human) return this.onHumanReview(event);
     if (event.type === 'pull_request.review_comment') return 'ignored_review';
     if (approved) return this.approve(event);
-    if (!this.config.forgejo || !event.pull_request) return 'no_forgejo_access';
+    if (!this.config.forgeAccess || !event.pull_request) return 'no_forge_access';
     return this.startChangesRound(event);
   }
 
@@ -832,7 +834,7 @@ export class Dispatcher {
     const compare = !human && !event.bot;
     let pr: Json;
     let evidence: VerdictEvidence | undefined;
-    if (number && this.config.forgejo && (native || compare)) {
+    if (number && this.config.forgeAccess && (native || compare)) {
       try {
         pr = await this.forge.getPull(repository, number);
         if (pr?.state === 'open' && !pr.merged && pr.head?.sha) {
@@ -989,7 +991,7 @@ export class Dispatcher {
   // comment starts nothing and merges nothing: the merge stays driven by the label and the verdict. Anything unclear starts nothing.
   async onHumanReview(event: ForgeEvent): Promise<string> {
     if (event.type !== 'pull_request.review_rejected') return 'human_review_no_round';
-    if (!this.config.forgejo || !event.pull_request) return 'no_forgejo_access';
+    if (!this.config.forgeAccess || !event.pull_request) return 'no_forge_access';
     const repository = event.repository.full_name;
     const number = event.pull_request.number;
     const human = String(this.config.humanLogin || '').toLowerCase();
@@ -1045,7 +1047,7 @@ export class Dispatcher {
     if (!human || !event.comment || (!this.config.commentRestarts && !this.config.planAnswerRestarts))
       return 'comment_restarts_off';
     if (String(event.comment.login || '').toLowerCase() !== human) return 'not_the_human';
-    if (!this.config.forgejo) return 'no_forgejo_access';
+    if (!this.config.forgeAccess) return 'no_forge_access';
     const repository = event.repository.full_name;
     const ticket = this.issueKey(event);
     const commentKey = 'comment:' + ticket + '#' + event.comment.id;
@@ -1263,7 +1265,7 @@ export class Dispatcher {
     token: string | undefined,
     { fresh = false, logFailure = true }: { fresh?: boolean; logFailure?: boolean } = {},
   ): Promise<string | undefined> {
-    const access = this.config.forgejo;
+    const access = this.config.forgeAccess;
     if (!access || !token) return;
     try {
       const authenticated =
@@ -1271,7 +1273,7 @@ export class Dispatcher {
           ? this.forge
           : createForge(
               this.config,
-              createTransport({ ...this.config, forgejo: { ...access, token } }, this.send, this.dry),
+              createTransport({ ...this.config, forgeAccess: { ...access, token } }, this.send, this.dry),
             );
       return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
     } catch (error) {
@@ -1285,7 +1287,7 @@ export class Dispatcher {
     const route = label ? this.config.routes.get(label) : undefined;
     if (!label || route?.kind !== 'ci_success' || !sha || !job.event.pull_request || !job.round_finding?.reviewer)
       return false;
-    const login = await this.forgeLoginForToken(this.config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN']);
+    const login = await this.forgeLoginForToken(this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret]);
     if (!login || login !== job.round_finding?.reviewer) return false;
     const event: ForgeEvent = {
       ...job.event,
@@ -1300,7 +1302,7 @@ export class Dispatcher {
   }
 
   async sameHeadReviewEligible(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgejo || !event.pull_request || !event.ci) return false;
+    if (!this.config.forgeAccess || !event.pull_request || !event.ci) return false;
     const repo = event.repository.full_name;
     const number = event.pull_request.number;
     try {
@@ -1555,15 +1557,15 @@ export class Dispatcher {
   }
 
   private async readOperatorInbox(): Promise<void> {
-    if (!this.config.forgejo || !this.forge.listIssues) return;
+    if (!this.config.forgeAccess || !this.forge.listIssues) return;
     if (!this.config.humanLogin || !this.forge.listIssueCommentPage) {
       return this.operatorInbox.refresh(undefined);
     }
     const tokens = [
       ...new Set(
         [
-          this.config.forgejo.token,
-          this.config.agentSecrets.FORGEJO_TOKEN,
+          this.config.forgeAccess.token,
+          this.config.agentSecrets[forgeTraits(this.config).tokenSecret],
           ...[...this.config.routes.values()]
             .filter((route) => route.kind === 'issue' && route.forgejoTokenSecret)
             .map((route) => this.config.agentSecrets[route.forgejoTokenSecret!]),
@@ -1766,7 +1768,7 @@ export class Dispatcher {
   // A 404 here is not a read error: the ticket's own read tells a deleted ticket (its waiting jobs are dropped, and a job of it is `deleted` when the
   // caller looks again) from a ticket without dependencies (nothing to wait for). Only a 404 of the ticket itself counts as deleted.
   async openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies> {
-    if (!this.config.forgejo) return [];
+    if (!this.config.forgeAccess) return [];
     try {
       const dependencies = await this.forge.dependencies(event.repository.full_name, number);
       // An issue marked deleted in the forge (see LedgerSync) cannot be waited for, whatever the dependency list still says.
@@ -1789,7 +1791,7 @@ export class Dispatcher {
 
   // Legacy jobs only have numbers. Verify their repository before ranking without using the read to release or extend any waits.
   private async refreshLegacyDependencyPriority(): Promise<boolean> {
-    if (!this.config.forgejo || !this.config.priorityInherit || !this.config.priorityLabels.size) return false;
+    if (!this.config.forgeAccess || !this.config.priorityInherit || !this.config.priorityLabels.size) return false;
     let changed = false;
     for (const job of this.jobs.list('waiting')) {
       if (job.event.pull_request || !job.waiting_for?.length || job.waiting_for_local !== undefined) continue;
@@ -1938,7 +1940,7 @@ export class Dispatcher {
     if (this.jobs.operatorTickets.delete(ticket)) await this.jobs.persist(this.now());
     await this.ticketCleanup.markClosed(ticket);
     this.noteTicket(ticket, { closed_seen_at: this.now() });
-    if (!this.config.forgejo) return 'no_forgejo_access';
+    if (!this.config.forgeAccess) return 'no_forge_access';
     await this.waitKeeper.releaseFileWaitsNow();
     let blocked: Json;
     try {
@@ -1980,7 +1982,7 @@ export class Dispatcher {
   // push to the default branch, close the tickets whose agent pull request was merged into it. Closing sends the usual "issue closed"
   // event, which starts what waits. Best effort.
   async closeMergedTickets(event: PushEvent): Promise<number> {
-    if (!this.config.forgejo) return 0;
+    if (!this.config.forgeAccess) return 0;
     await this.waitKeeper.releaseFileWaitsNow();
     const repository = event.repository.full_name;
     let closed = 0;
@@ -2117,7 +2119,7 @@ export class Dispatcher {
 
   // The secret values a comment must not contain (AGENT_SECRETS and the forge token).
   secretValues(): string[] {
-    return [...Object.values(this.config.agentSecrets || {}), this.config.forgejo?.token].filter(
+    return [...Object.values(this.config.agentSecrets || {}), this.config.forgeAccess?.token].filter(
       (value): value is string => typeof value === 'string' && value.length > 0,
     );
   }
@@ -2131,7 +2133,7 @@ export class Dispatcher {
       !human ||
       !event.comment?.id ||
       event.comment.login?.toLowerCase() !== human ||
-      !this.config.forgejo ||
+      !this.config.forgeAccess ||
       !this.epicReviewRoute()
     )
       return 'ignored';
@@ -2287,7 +2289,7 @@ export class Dispatcher {
 
   // Is the commit of a CI run no longer the head of its pull request? Unknown (no access, error) counts as not stale.
   async isStale(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgejo) return false;
+    if (!this.config.forgeAccess) return false;
     try {
       const pr = await this.forge.getPull(event.repository.full_name, event.pull_request!.number);
       // A pull request that closed meanwhile has nothing left to fix or review (Gitea's run event does not say whether it is open).
@@ -2302,7 +2304,7 @@ export class Dispatcher {
   // Forgejo sends one event per finished workflow run. All workflows of the commit have to be green: the combined commit
   // status says so (a repository without any workflow file needs no green run, see REVIEW_WITHOUT_CI). Without Forgejo access ForgeHands cannot tell and starts no review.
   async commitGreen(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgejo) {
+    if (!this.config.forgeAccess) {
       this.logger.error(
         'ci success of ' +
           this.issueKey(event) +
@@ -2320,7 +2322,7 @@ export class Dispatcher {
 
   // Is the commit of a failed CI run pending (a re-run is under way) or green? Then there is nothing to fix. Unknown counts as still red.
   async commitRecovered(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgejo) return false;
+    if (!this.config.forgeAccess) return false;
     try {
       const status = await this.forge.commitStatus(event.repository.full_name, event.ci!.commit_sha);
       return status?.state === 'pending' || status?.state === 'success';
@@ -2333,7 +2335,7 @@ export class Dispatcher {
   // A failed run whose failed checks name a timeout or a runner error is rerun up to INFRA_RETRY_LIMIT times per commit, then handed to a human once.
   // Null means the failure is not infrastructure (or cannot be told): a fix round starts as before. The status text is never stored or logged.
   async handleCiInfrastructure(event: ForgeEvent): Promise<{ status: string } | null> {
-    if (!this.config.forgejo || !event.ci) return null;
+    if (!this.config.forgeAccess || !event.ci) return null;
     const repository = event.repository.full_name;
     const sha = event.ci.commit_sha;
     let statuses;
@@ -2389,7 +2391,7 @@ export class Dispatcher {
     const event = job.event;
     if (
       this.roundKindOf(job) === 'conflict' ||
-      !this.config.forgejo ||
+      !this.config.forgeAccess ||
       !event?.pull_request ||
       this.rounds(event) < this.roundLimit(event)
     )
@@ -2525,7 +2527,7 @@ export class Dispatcher {
     this.workspace.start();
     this.ledgerSync.start();
     this.sweep.start();
-    if (this.config.forgejo && this.forge.listIssues && !this.inboxTimer) {
+    if (this.config.forgeAccess && this.forge.listIssues && !this.inboxTimer) {
       this.inboxStartedAt = this.now();
       void this.refreshOperatorInbox();
       this.inboxTimer = setInterval(() => void this.refreshOperatorInbox(), 60_000);
@@ -2694,7 +2696,7 @@ export class Dispatcher {
   // would build the same thing again, and its queued or waiting jobs other than the planner's go. A worker running on it is left alone.
   // Best effort; without forge access, or without an open pull request, nothing changes.
   async endOriginalPull(event: ForgeEvent, label: string): Promise<void> {
-    if (!this.config.forgejo) return;
+    if (!this.config.forgeAccess) return;
     const repository = event.repository.full_name;
     const number = event.issue.number;
     try {
@@ -2855,7 +2857,7 @@ export class Dispatcher {
       const route = this.config.routes.get(job.label);
       const secrets = this.config.agentSecrets;
       const hasWorkerToken = Boolean(
-        secrets.FORGEJO_TOKEN || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+        secrets[forgeTraits(this.config).tokenSecret] || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
       );
       const capture =
         job.status === 'queued' &&

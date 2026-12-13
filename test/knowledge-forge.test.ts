@@ -192,7 +192,7 @@ for (const forge of ['forgejo', 'gitea'] as const) {
     assert(address && typeof address !== 'string');
     const url = 'http://127.0.0.1:' + address.port;
     const call = createTransport(
-      { forge, timeoutMs: 2000, dryRun: false, dryRunRepos: new Set(), forgejo: { url, token: 'tok' } },
+      { forge, timeoutMs: 2000, dryRun: false, dryRunRepos: new Set(), forgeAccess: { url, token: 'tok' } },
       fetch,
     );
     const repository = 'team/example';
@@ -311,7 +311,7 @@ for (const kind of ['forgejo', 'gitea'] as const) {
       timeoutMs: 2000,
       dryRun: false,
       dryRunRepos: new Set(),
-      forgejo: { url: `http://127.0.0.1:${address.port}`, token: 'tok' },
+      forgeAccess: { url: `http://127.0.0.1:${address.port}`, token: 'tok' },
     };
     const forge = createForge(config, createTransport(config, fetch));
     assert.equal(await forge.readKnowledgeFile!('o/r', path, commit, 100), text);

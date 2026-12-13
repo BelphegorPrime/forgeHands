@@ -1,16 +1,18 @@
 import { DryLog } from '../dry.ts';
-import { GiteaForge, giteaAgentApi } from './gitea/index.ts';
-import { ForgejoForge, forgejoAgentApi, forgejoTransport } from './forgejo/index.ts';
-import { GitlabForge, gitlabAgentApi, gitlabTransport } from './gitlab/index.ts';
-import type { Config, Fetch, ForgejoAccess } from '../types.ts';
 import type { AgentApi, Forge, ForgeKind, Transport } from '../types/forge.ts';
+import type { Config, Fetch, ForgeAccess } from '../types.ts';
+import { ForgejoForge, forgejoAgentApi, forgejoTransport } from './forgejo/index.ts';
+import { GiteaForge, giteaAgentApi } from './gitea/index.ts';
+import { GitlabForge, gitlabAgentApi, gitlabTransport } from './gitlab/index.ts';
 
 export type { Forge, ForgeKind, Transport } from '../types/forge.ts';
 
 export const FORGES: readonly ForgeKind[] = ['forgejo', 'gitea', 'gitlab'];
 
 // The one place that knows which implementation belongs to FORGE. Everything else talks to the `Forge` interface.
-type ForgeConfig = Pick<Config, 'forge' | 'timeoutMs' | 'dryRun' | 'dryRunRepos'> & { forgejo?: ForgejoAccess | null };
+type ForgeConfig = Pick<Config, 'forge' | 'timeoutMs' | 'dryRun' | 'dryRunRepos'> & {
+  forgeAccess?: ForgeAccess | null;
+};
 
 // The lowest layer: one HTTP call with the forge's credentials. DRY_RUN stops writes here and API errors are counted here.
 export function createTransport(config: ForgeConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {

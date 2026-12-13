@@ -65,7 +65,7 @@ test('after a push to the default branch the tickets of merged agent pull reques
     'only the open ticket of a merged agent pull request into the default branch (closed first, then told)',
   );
   const offline = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
-  offline.config = { ...config, forgejo: null };
+  offline.config = { ...config, forgeAccess: null };
   assert.equal(await offline.closeMergedTickets(movedEvent()), 0, 'without Forgejo access nothing happens');
 });
 

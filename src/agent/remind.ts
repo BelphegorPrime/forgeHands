@@ -75,7 +75,7 @@ export class Reminder {
   async run(now: number): Promise<boolean> {
     if (
       !this.config.remindAfterDays ||
-      !this.config.forgejo ||
+      !this.config.forgeAccess ||
       !this.config.humanLogin ||
       (this.last && now - this.last < DAY_MS)
     )

@@ -66,7 +66,7 @@ function readInput(
     !reason.trim() ||
     reason.length > 500 ||
     /[\p{Cc}\p{Zl}\p{Zp}`]/u.test(reason) ||
-    [config.controlToken, config.statusToken, config.priorityControl?.token, config.forgejo?.token].some(
+    [config.controlToken, config.statusToken, config.priorityControl?.token, config.forgeAccess?.token].some(
       (secret) => secret && reason.includes(secret),
     )
   )
@@ -91,10 +91,10 @@ interface Host {
 /** Forgejo stays authoritative. This path does not enqueue, trigger dispatch, or create labels. */
 export function createQueuePriorityOperator(config: DirectConfig, host: Host, send: Fetch) {
   const enrollment = config.priorityControl;
-  const primary = config.forgejo;
+  const primary = config.forgeAccess;
   const choices = writeablePriorityLabels(config);
   if (!enrollment || !primary || !choices.size) return null;
-  const transport = createTransport({ ...config, forgejo: { url: primary.url, token: enrollment.token } }, send);
+  const transport = createTransport({ ...config, forgeAccess: { url: primary.url, token: enrollment.token } }, send);
   const forge = createForge(config, transport);
   const primaryForge = createForge(config, createTransport(config, send));
   const capability = {

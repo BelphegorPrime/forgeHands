@@ -13,7 +13,7 @@ test('verify the exact milestone; concurrent starts and a lost response do not c
   const forge = createReleasePlanForge(
     forgejoTransport(
       {
-        forgejo: { url: 'https://forgejo.fixture', token: 'fixture-only' },
+        forgeAccess: { url: 'https://forgejo.fixture', token: 'fixture-only' },
         timeoutMs: 2000,
         dryRun: false,
         dryRunRepos: new Set(),

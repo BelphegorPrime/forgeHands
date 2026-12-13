@@ -1,5 +1,6 @@
 // A run that is going: its conversation is polled, and when it ends it is continued (stuck, timeout, paused), escalated, retried after an
 // error or a quota, or reported, and the follow-up checks of what it left behind start.
+import { forgeTraits } from '../forge/traits.ts';
 import { isDry } from '../dry.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
@@ -635,8 +636,8 @@ export class RunWatcher {
     const { config, forge, jobs } = this.host;
     const event = job.event;
     if (
-      !config.forgejo ||
-      config.forge === 'gitlab' ||
+      !config.forgeAccess ||
+      !forgeTraits(config).plannerCompletion ||
       !job.started ||
       event.pull_request ||
       !this.host.isPlannerLabel(job.label)
@@ -813,7 +814,7 @@ export class RunWatcher {
   // closed epic have no label to look at, so only a closed ticket stops them. One read of the forge. Without forge access nothing can be
   // read, so the run is resumed as it always was.
   async pauseStop(job: Job): Promise<string | null> {
-    if (!this.host.config.forgejo) return null;
+    if (!this.host.config.forgeAccess) return null;
     const event = job.event;
     const repository = event.repository.full_name;
     const kind = this.host.config.routes.get(job.label)?.kind;
@@ -1000,7 +1001,7 @@ export class RunWatcher {
       !job.event.pull_request ||
       job.escalated ||
       !ESCALATABLE.has(state) ||
-      !this.host.config.forgejo
+      !this.host.config.forgeAccess
     )
       return false;
     if (
@@ -1113,7 +1114,7 @@ export class RunWatcher {
   // Best effort: a failing call is only logged.
   async reportFailure(job: Job, state: string): Promise<void> {
     const event = job.event;
-    if (!this.host.config.forgejo || !event || state === 'deleted' || state === 'finished') return;
+    if (!this.host.config.forgeAccess || !event || state === 'deleted' || state === 'finished') return;
     const kind = this.host.config.routes.get(job.label)?.kind;
     const what =
       job.round_without_commit && state === 'no_delivery'

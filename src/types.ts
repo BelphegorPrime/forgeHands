@@ -139,7 +139,7 @@ export interface NotifyConfig {
   humanMention: boolean;
 }
 
-export interface ForgejoAccess {
+export interface ForgeAccess {
   url: string;
   token: string;
 }
@@ -240,8 +240,8 @@ export interface DirectConfig extends BaseConfig {
   /** Conflict rounds per issue; they are not counted against maxRounds. */
   conflictRounds: number;
   escalateFromRound: number;
-  /** API access (FORGE_URL and FORGE_TOKEN, or FORGEJO_URL and FORGEJO_TOKEN); the field keeps its first name. */
-  forgejo: ForgejoAccess | null;
+  /** API access (FORGE_URL and FORGE_TOKEN, or FORGEJO_URL and FORGEJO_TOKEN). */
+  forgeAccess: ForgeAccess | null;
   blockedLabel: string;
   /** OPERATOR_LABEL: a ticket with this label is work for an operator; no run starts on it (see agent/operator.ts). */
   operatorLabel: string;

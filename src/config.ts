@@ -923,7 +923,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // From this round on a route with "escalate_to" runs with the stronger profile; by default only the last round.
     escalateFromRound: positiveInt(env.ESCALATE_FROM_ROUND, maxRounds, 'ESCALATE_FROM_ROUND', 100) as number,
     // To tell the pull request that the rounds are used up (needs both; otherwise ForgeHands only logs it).
-    forgejo:
+    forgeAccess:
       forgeUrl && forgeToken
         ? {
             url: httpUrl(forgeUrl, env.FORGE_URL ? 'FORGE_URL' : 'FORGEJO_URL')

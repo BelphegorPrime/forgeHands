@@ -32,7 +32,7 @@ export class InheritDeps {
       job.status !== 'done' ||
       !this.hooks.isPlanner(job.label) ||
       job.event.pull_request ||
-      !this.config.forgejo ||
+      !this.config.forgeAccess ||
       !Array.isArray(job.local_parent_deps) ||
       !job.local_parent_deps.length ||
       isDry(this.config, repository)

@@ -25,7 +25,7 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import type { Config, Fetch, ForgeAccess, Json } from '../../types.ts';
 import { type Decoder, decodeIssue } from '../../utils/decoder.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
@@ -63,7 +63,7 @@ function dependencyRepositoryOf(raw: Json): string | undefined {
   return typeof name === 'string' && name.trim() !== '' ? name.trim().toLowerCase() : '';
 }
 export interface ForgejoConfig {
-  forgejo?: ForgejoAccess | null;
+  forgeAccess?: ForgeAccess | null;
   timeoutMs: number;
   dryRun: Config['dryRun'];
   dryRunRepos: Config['dryRunRepos'];
@@ -87,7 +87,7 @@ export async function forgejoCall(
     dry.record(repository, method, path, body);
     return { id: 0, dry_run: true };
   }
-  const { url, token } = config.forgejo as ForgejoAccess;
+  const { url, token } = config.forgeAccess as ForgeAccess;
   const response = await send(url + '/api/v1' + (repository ? '/repos/' + repository : '') + path, {
     method,
     headers: { authorization: 'token ' + token, 'content-type': 'application/json' },

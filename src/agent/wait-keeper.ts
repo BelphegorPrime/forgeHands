@@ -41,7 +41,7 @@ export class WaitKeeper {
   async filesBlockers(job: Job): Promise<number[]> {
     const event = job.event;
     const mine = parseDeclaredFiles(event.issue.body);
-    if (!this.host.config.waitForSameFiles || !this.host.config.forgejo || !mine.length) return [];
+    if (!this.host.config.waitForSameFiles || !this.host.config.forgeAccess || !mine.length) return [];
     const repository = event.repository.full_name;
     const number = event.issue.number;
     const blockers = new Set<number>();
@@ -112,7 +112,7 @@ export class WaitKeeper {
     if (cached && this.host.now() - cached.at < DEP_CACHE_MS)
       return verifiedLocalOnly ? cached.verifiedLocal : cached.open;
     const own = this.host.jobs.list().filter((job) => ticketKey(job) === node);
-    if (!this.host.config.forgejo || (own.length && own.every((job) => job.archived_view))) return [];
+    if (!this.host.config.forgeAccess || (own.length && own.every((job) => job.archived_view))) return [];
     if (this.depReads >= DEP_READS_PER_PASS) return [];
     this.depReads += 1;
     const at = own[0]?.event.repository.full_name ?? node.split('#')[0];

@@ -22,7 +22,7 @@ function fixture(comments = [failedClone]) {
   const reads = [];
   const logs = [];
   const host = {
-    config: { forgejo: {} },
+    config: { forgeAccess: {} },
     now: () => started + 2_000,
     logger: { error: (...args) => logs.push(args) },
     forge: {

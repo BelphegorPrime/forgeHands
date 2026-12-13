@@ -63,7 +63,7 @@ export class LedgerSync {
 
   // Needs the forge's access (FORGEJO_URL and FORGEJO_TOKEN): without it there is nothing to read.
   get enabled(): boolean {
-    return this.config.ledgerSyncHours > 0 && this.config.forgejo !== null;
+    return this.config.ledgerSyncHours > 0 && this.config.forgeAccess !== null;
   }
 
   start(): void {

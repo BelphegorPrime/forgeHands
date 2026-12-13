@@ -114,7 +114,7 @@ export class Merger {
   // Does this commit have no CI that could run: no workflow file in the tree? Only a positive answer is kept, and only in memory. Off
   // switch, a forge that cannot tell, an unreadable forge: all of them answer false ("unknown"), so nothing is reviewed on a guess.
   async noWorkflows(repository: string, sha: string): Promise<boolean> {
-    if (!this.config.reviewWithoutCi || !this.config.forgejo || !this.forge.hasWorkflows) return false;
+    if (!this.config.reviewWithoutCi || !this.config.forgeAccess || !this.forge.hasWorkflows) return false;
     const key = repository.toLowerCase() + '@' + sha;
     if (this.noCiSeen.has(key)) return true;
     try {
@@ -193,7 +193,7 @@ export class Merger {
   async decide(event: ForgeEvent, regraced: boolean, seen: { sha: string | null }): Promise<string> {
     const repository = event.repository.full_name;
     const policy = this.config.mergePolicy.get(repository.toLowerCase());
-    if (!policy || !this.config.forgejo) return 'no_merge_policy';
+    if (!policy || !this.config.forgeAccess) return 'no_merge_policy';
     const number = event.pull_request!.number;
     try {
       const pr = await this.forge.getPull(repository, number);
@@ -958,7 +958,7 @@ export class Merger {
 
   // A new round or review means the earlier approval no longer covers the branch. Best effort.
   async clearApproval(event: { repository: { full_name: string }; pull_request?: { number: number } }): Promise<void> {
-    if (!this.config.forgejo) return;
+    if (!this.config.forgeAccess) return;
     const repository = event.repository.full_name;
     const number = event.pull_request!.number;
     try {

@@ -19,12 +19,12 @@ import type {
   Transport,
   UpdateBranchResult,
 } from '../../types/forge.ts';
-import type { Config, Fetch, ForgejoAccess, Json } from '../../types.ts';
+import type { Config, Fetch, ForgeAccess, Json } from '../../types.ts';
 import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 
 export interface GitlabConfig {
-  forgejo?: ForgejoAccess | null;
+  forgeAccess?: ForgeAccess | null;
   timeoutMs: number;
   dryRun: Config['dryRun'];
   dryRunRepos: Config['dryRunRepos'];
@@ -46,7 +46,7 @@ export async function gitlabCall(
     dry.record(repository, method, path, body);
     return { id: 0, dry_run: true };
   }
-  const { url, token } = config.forgejo as ForgejoAccess;
+  const { url, token } = config.forgeAccess as ForgeAccess;
   const response = await send(url + '/api/v4' + (repository ? '/projects/' + encodeURIComponent(repository) : '') + path, {
     method,
     headers: { 'private-token': token, 'content-type': 'application/json' },

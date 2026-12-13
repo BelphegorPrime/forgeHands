@@ -49,7 +49,7 @@ export class Nudger {
     if (
       !this.host.config.nudgeAtPercent ||
       !worker ||
-      !this.host.config.forgejo ||
+      !this.host.config.forgeAccess ||
       !job.started ||
       !job.conversation_id ||
       job.nudged !== undefined ||
