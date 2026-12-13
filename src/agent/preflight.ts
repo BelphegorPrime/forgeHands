@@ -8,7 +8,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { ticketKey } from '../utils/keys.ts';
-import { pullBranch } from './bot.ts';
+import { agentBranch, pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
 // one read of the repository. The comment names the rule; the README says what each one means.
@@ -649,7 +649,7 @@ export class TicketPreflight {
 
   // Is the pull request of branch ai/issue-<n> open? Up to PULL_PAGES pages of PULL_PAGE open pull requests are read.
   async hasOpenPull(repository: string, number: number): Promise<boolean> {
-    const branch = 'ai/issue-' + number;
+    const branch = agentBranch(number);
     for (let page = 1; page <= PULL_PAGES; page++) {
       const pulls = await this.forge.listPulls(repository, { state: 'open', limit: PULL_PAGE, page });
       const list = Array.isArray(pulls) ? pulls : [];

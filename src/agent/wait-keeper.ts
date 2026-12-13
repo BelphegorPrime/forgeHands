@@ -7,7 +7,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { anyOverlap } from '../utils/path-overlap.ts';
-import { pullBranch } from './bot.ts';
+import { issueOfBranch, pullBranch } from './bot.ts';
 import { parseDeclaredFiles } from './files.ts';
 import { ACTIVE_STATUSES, DEP_CACHE_MS, DEP_READS_PER_PASS, FILE_PULLS_LOOKED_AT } from './run-states.ts';
 import { jobTicketKey, waitGraph } from './waits.ts';
@@ -49,7 +49,7 @@ export class WaitKeeper {
     try {
       const pulls = await this.host.forge.listPulls(repository, { state: 'open', limit: FILE_PULLS_LOOKED_AT });
       for (const pr of (Array.isArray(pulls) ? pulls : []).slice(0, FILE_PULLS_LOOKED_AT)) {
-        const other = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))?.[1]);
+        const other = issueOfBranch(pullBranch(pr)) ?? 0;
         if (!other || other >= number || blockers.has(other)) continue;
         const files = await this.host.forge.pullFiles(repository, pr.number, 100);
         const names = (Array.isArray(files) ? files : []).flatMap((file) =>

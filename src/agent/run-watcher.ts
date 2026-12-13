@@ -9,7 +9,9 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, Route, TokenTotals } from '../types.ts';
+import { TOKEN_FIELDS } from '../utils/usage.ts';
 import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
+import { issueOfBranch } from './bot.ts';
 import type { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import type { DeliveryCheck } from './delivery.ts';
@@ -41,7 +43,6 @@ import {
   ROUND_KINDS,
   ROUTE_KINDS,
   TERMINAL,
-  TOKEN_FIELDS,
   TOKEN_TYPES,
   tokenUsage,
 } from './run-states.ts';
@@ -181,7 +182,7 @@ export class RunWatcher {
           entry.number === pr &&
           entry.sha === event.ci?.commit_sha,
       );
-      const ticket = Number(/^ai\/issue-(\d+)$/.exec(merge?.branch ?? '')?.[1]);
+      const ticket = issueOfBranch(merge?.branch ?? '') ?? 0;
       if (Number.isSafeInteger(ticket) && ticket > 0) issue = ticket;
     }
     await this.host.runHistory.capture(

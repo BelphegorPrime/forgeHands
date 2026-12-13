@@ -1,6 +1,7 @@
 // The states of a run and the limits the dispatcher and its collaborators share, with the helpers that read a conversation's usage.
 import type { IdleCounts, Job, Json, TokenTotals } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { TOKEN_FIELDS } from '../utils/usage.ts';
 
 // `paused` counts: the run stopped (an OpenHands restart, or POST /pause). It is an interruption, so it is resumed (see resume), not a verdict on the ticket.
 export const TERMINAL = new Set(['finished', 'error', 'stuck', 'deleted', 'paused', 'max_iterations']);
@@ -49,7 +50,6 @@ export const ROUTE_KINDS = [
 ];
 export const TOKEN_TYPES = ['prompt', 'completion', 'cache_read', 'reasoning'] as const;
 
-export const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
 // The transport can omit counters. Never coerce malformed or missing counters to zero.
 const decodeUsageNumber: Decoder<number> = (value) => {
   if (typeof value !== 'number') return decodeIssue('invalid_type');

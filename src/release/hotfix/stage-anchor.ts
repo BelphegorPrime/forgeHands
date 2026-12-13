@@ -1,3 +1,4 @@
+import { agentBranch } from '../../agent/bot.ts';
 import type { PullRequest } from '../../types/forge.ts';
 import { planHotfixFromGit } from './patch-from-git.ts';
 import type { HotfixStageReceipt } from './stage-receipt.ts';
@@ -24,7 +25,7 @@ export async function verifyHotfixStageAnchor(directory: string, receipt: Hotfix
   async function observe() {
     const [branch, head, pull] = await Promise.all([
       evidence.readBranch('refs/heads/' + binding.branch),
-      evidence.readBranch('refs/heads/ai/issue-' + binding.issue),
+      evidence.readBranch('refs/heads/' + agentBranch(binding.issue)),
       evidence.readPull(pullNumber),
     ]);
     return (

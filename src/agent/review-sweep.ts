@@ -5,7 +5,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
 import { REVIEW_ESCALATE_LABEL } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
-import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
+import { agentBranch, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import type { OrphanConflictOutcome } from './branch-refresh.ts';
 import type { EpicSweepHooks } from './epic-sweep.ts';
 import { sweepEpics } from './epic-sweep.ts';
@@ -36,8 +36,8 @@ const STALL_MAX_READS = 20;
 export function stallLine(event: ForgeEvent): string {
   return event.stall_retry
     ? '\n\nYour last run on this ticket ended without a pull request, without a comment and with the ticket still open, so nothing was delivered. ' +
-        'This is a fresh run: deliver this time, by pushing the branch ai/issue-' +
-        event.issue.number +
+        'This is a fresh run: deliver this time, by pushing the branch ' +
+        agentBranch(event.issue.number) +
         ' and opening its pull request, or by closing the ticket when it is done.'
     : '';
 }
@@ -230,7 +230,7 @@ export class ReviewSweep {
 
   // Even an orphan that is not ready must stay out of the ordinary review and stuck-watchdog lanes.
   private isOrphanLane(repository: string, pr: Json): boolean {
-    if (!this.hooks.recoverOrphanConflict || !/^ai\/issue-\d+$/.test(pullBranch(pr))) return false;
+    if (!this.hooks.recoverOrphanConflict || issueOfBranch(pullBranch(pr)) === null) return false;
     const owner = pr.head?.repo?.full_name;
     if (typeof owner === 'string' && owner.toLowerCase() !== repository.toLowerCase()) return false;
     if (!Array.isArray(pr.labels)) return true;
@@ -374,8 +374,8 @@ export class ReviewSweep {
       return null;
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || this.now() - created > MAX_AGE_MS) return null;
-    const agent = /^ai\/issue-(\d+)$/.exec(ref);
-    if (agent) return { issue: Number(agent[1]), bot: false };
+    const agent = issueOfBranch(ref);
+    if (agent !== null) return { issue: agent, bot: false };
     const bots = {
       authors: this.config.botAuthors,
       prefixes: this.config.botBranchPrefixes,
@@ -478,8 +478,8 @@ export class ReviewSweep {
     const exempt = (number: number): boolean => Boolean(this.hooks.exempt?.(repository, number));
     const agent = new Set<number>();
     for (const pr of pulls) {
-      const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
-      if (match && pr?.state === 'open' && !pr.merged) agent.add(Number(match[1]));
+      const ticket = issueOfBranch(pullBranch(pr));
+      if (ticket !== null && pr?.state === 'open' && !pr.merged) agent.add(ticket);
     }
     // The runs of each ticket of this repository (a dependency bot's or a pull request's run has no ticket of its own).
     const runs = new Map<number, Job[]>();
@@ -711,8 +711,8 @@ export class ReviewSweep {
   async watchOne(repository: string, pr: Json, now: number): Promise<boolean> {
     if (!pr || pr.state !== 'open' || pr.merged || this.isDraft(pr)) return false;
     const branch = pullBranch(pr);
-    const agent = /^ai\/issue-(\d+)$/.exec(branch);
-    if (!agent && !REVERT_BRANCH.test(branch)) return false;
+    const agent = issueOfBranch(branch);
+    if (agent === null && !REVERT_BRANCH.test(branch)) return false;
     if (!Number.isSafeInteger(pr.number) || pr.number <= 0) return false;
     if (typeof pr.head?.sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(pr.head.sha)) return false;
     if (
@@ -727,8 +727,8 @@ export class ReviewSweep {
       return false;
     // An approval or a hold is somebody's decision (the merger's, or the operator's): the watchdog keeps out of it.
     if ([this.config.approvedLabel, this.config.holdLabel].some((name) => names.includes(name))) return false;
-    const issue = agent ? Number(agent[1]) : (this.revertTicket(repository, pr.number) ?? 0);
-    const event = this.stuckEvent(repository, pr, issue, !agent);
+    const issue = agent !== null ? agent : (this.revertTicket(repository, pr.number) ?? 0);
+    const event = this.stuckEvent(repository, pr, issue, agent === null);
     const sha = pr.head.sha.toLowerCase();
     const key = prKey(repository, pr.number);
     let record = this.jobs.stuck.get(key);
@@ -955,9 +955,9 @@ export class ReviewSweep {
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || this.now() - created > MAX_AGE_MS) return null;
     const ref = pullBranch(pr);
-    const agent = /^ai\/issue-(\d+)$/.exec(ref);
+    const agent = issueOfBranch(ref);
     const name = repository.toLowerCase();
-    if (agent) return { issue: Number(agent[1]), issueKey: ticketKey(name, Number(agent[1])) };
+    if (agent !== null) return { issue: agent, issueKey: ticketKey(name, agent) };
     const bots = {
       authors: this.config.botAuthors,
       prefixes: this.config.botBranchPrefixes,

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
+import { agentBranch } from './bot.ts';
 
 // Nudge (NUDGE_AT_PERCENT): a run's actions are counted at most once a minute, and not before the run is three minutes old.
 const NUDGE_CHECK_EVERY_MS = 60000;
@@ -80,7 +81,7 @@ export class Nudger {
     if (used < Math.ceil((max * this.host.config.nudgeAtPercent) / 100)) return false;
     let pushed: boolean;
     try {
-      pushed = await this.host.branchExists(repository, 'ai/issue-' + number);
+      pushed = await this.host.branchExists(repository, agentBranch(number));
     } catch (error) {
       this.host.logger.error(job.key + ': the branch is not read, no nudge yet (' + error.message + ')');
       return false;
@@ -206,7 +207,7 @@ export class Nudger {
 
   // The nudge's text: the default, or NUDGE_MESSAGE with {used}, {max} and {branch} filled in.
   nudgeText(used: number, max: number, number: number): string {
-    const branch = 'ai/issue-' + number;
+    const branch = agentBranch(number);
     if (this.host.config.nudgeMessage)
       return this.host.config.nudgeMessage
         .replaceAll('{used}', String(used))

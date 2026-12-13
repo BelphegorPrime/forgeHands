@@ -1,3 +1,4 @@
+import { agentBranch } from '../../agent/bot.ts';
 import type { PullRequest } from '../../types/forge.ts';
 import { createHotfixMetadataCommit } from './metadata-commit.ts';
 import { dispatchVerifiedHotfixStage, type HotfixStageDispatch } from './stage-dispatch.ts';
@@ -31,7 +32,7 @@ export async function stageHotfixMetadata(
   const binding = validated;
   const prepared = createHotfixMetadataCommit({ directory, binding, publishedBaseSha, fixSha });
   if (prepared.status !== 'prepared') return prepared;
-  const headRef = 'refs/heads/ai/issue-' + binding.issue;
+  const headRef = 'refs/heads/' + agentBranch(binding.issue);
   const baseRef = 'refs/heads/' + binding.branch;
   const next = prepared.commit;
 

@@ -10,7 +10,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
-import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
+import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
@@ -208,7 +208,7 @@ export class Merger {
         pr,
         repository,
       );
-      if (!bot && !/^ai\/issue-\d+$/.test(pullBranch(pr))) return 'not_an_agent_branch';
+      if (!bot && issueOfBranch(pullBranch(pr)) === null) return 'not_an_agent_branch';
       const sha = pr.head.sha;
       seen.sha = sha;
       // A revert pull request (REVERT_ON_RED) is an agent pull request as any other, but skips the hold and the daily limit.
@@ -338,7 +338,7 @@ export class Merger {
       );
       // A bot's pull request belongs to no ticket: there is nothing to close.
       if (bot) return 'merged';
-      const issue = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
+      const issue = issueOfBranch(pullBranch(pr))!;
       try {
         if (!(await holdEpicMergeClose(this.config, this.forge, this.ledger, repository, issue, this.logger))) {
           await this.forge.closeIssue(repository, issue);
@@ -905,9 +905,7 @@ export class Merger {
   // An approval without a review behind it: take it off, say so, hand the pull request to a human. Best effort.
   // The ledger's name of a ticket: "repo#issue" for an agent branch (ai/issue-<n>), "repo!pr<n>" for a bot's pull request (no branch given).
   ticketOf(repository: string, number: number, agentBranch: string | null): string {
-    return agentBranch === null
-      ? botKey(repository, number)
-      : ticketKey(repository, /^ai\/issue-(\d+)$/.exec(agentBranch)![1]);
+    return agentBranch === null ? botKey(repository, number) : ticketKey(repository, issueOfBranch(agentBranch)!);
   }
 
   async rejectApproval(repository: string, number: number, sha: string, reason?: string, pr?: Json): Promise<void> {

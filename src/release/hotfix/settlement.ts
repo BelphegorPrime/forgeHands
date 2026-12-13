@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { agentBranch } from '../../agent/bot.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 import { forwardConfirmedHotfix } from './forward-handoff.ts';
 import { storedHotfixForPull } from './worker.ts';
@@ -35,7 +36,7 @@ function approvalOf(context: Context, value: unknown): { approval: Approval; tag
   if (!decoded.ok) return null;
   const { repository, issue, pullNumber } = context;
   const { confirmed, confirmedBy, releaseBranch, releaseBaseSha, headSha, mergeSha } = decoded.value;
-  const binding = storedHotfixForPull(context.ledger.list(), repository, 'ai/issue-' + issue);
+  const binding = storedHotfixForPull(context.ledger.list(), repository, agentBranch(issue));
   if (
     !binding ||
     decoded.value.repository !== repository ||
@@ -164,7 +165,7 @@ export async function recordConfirmedHotfixSettlement(
       pull?.number !== input.pullNumber ||
       pull.state !== 'closed' ||
       pull.merged !== true ||
-      pull.head?.ref !== 'ai/issue-' + input.issue ||
+      pull.head?.ref !== agentBranch(input.issue) ||
       pull.head?.repo?.full_name?.toLowerCase() !== input.repository ||
       pull.head?.sha !== approval.headSha ||
       pull.base?.ref !== approval.releaseBranch ||

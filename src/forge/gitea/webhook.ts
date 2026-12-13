@@ -1,4 +1,4 @@
-import { pullBranch } from '../../agent/bot.ts';
+import { issueOfBranch, pullBranch } from '../../agent/bot.ts';
 import type { ForgeEvent, Json, NormalizedEvent } from '../../types.ts';
 import { type NormalizeOptions, normalizeEvent } from '../../webhook/events.ts';
 import { decodeForgeCommitPrefix, decodeForgeRepositoryName, decodePositiveForgeNumber } from '../payload-format.ts';
@@ -46,12 +46,12 @@ function normalizeWorkflowRun(
   const pulls: Json[] = Array.isArray(run.pull_requests) ? run.pull_requests : [];
   const pr = pulls.find(
     (entry) =>
-      /^ai\/issue-\d+$/.test(pullBranch(entry)) &&
+      issueOfBranch(pullBranch(entry)) !== null &&
       decodePositiveForgeNumber(entry.number).ok &&
       (entry.head?.repo?.id === undefined || repository.id === undefined || entry.head.repo.id === repository.id),
   );
   if (!pr) return null;
-  const issueNumber = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
+  const issueNumber = issueOfBranch(pullBranch(pr))!;
   if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   const html =
     typeof repository.html_url === 'string' ? repository.html_url.replace(/\/$/, '') + '/pulls/' + pr.number : null;

@@ -11,7 +11,7 @@ import type { CommitStatus, Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, RerunRecord, RevertRecord } from '../types.ts';
 import { botKey, ticketKey } from '../utils/keys.ts';
 import { redact } from '../utils/redact.ts';
-import { isPullRef, pullBranch, REVERT_BRANCH } from './bot.ts';
+import { isPullRef, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { markReverted, revertRate } from './revert-rate.ts';
 import type { PreExisting } from './run-states.ts';
 import { RERUN_NOTE, RUN_UNFINISHED } from './run-states.ts';
@@ -130,20 +130,20 @@ export class RevertKeeper {
         this.host.logger.error('could not read #' + number + ' to name its branch:', error.message);
       }
     }
-    const ticket = /^ai\/issue-(\d+)$/.exec(branch);
-    if (!ticket) return undefined;
+    const ticket = issueOfBranch(branch);
+    if (ticket === null) return undefined;
     // The await above lets another event make the record meanwhile: that one is used, not a second record for the same merge.
     const existing = this.revertOf(repository, number);
     if (existing) return existing;
     const metadata = this.reviewSource(repository, number);
     if (metadata) {
-      metadata.issue = Number(ticket[1]);
+      metadata.issue = ticket;
       return metadata;
     }
     const record: RevertRecord = {
       repository: name,
       number,
-      issue: Number(ticket[1]),
+      issue: ticket,
       sha: String(merge.sha || ''),
       state: 'started',
       at: this.host.now(),
@@ -481,14 +481,14 @@ export class RevertKeeper {
       return { status: 'handed_to_human' };
     }
     // REVERT_RETRIES: the revert of an agent's merge is recorded, so that its merged revert can reopen and restart the ticket (see revertMerged). Every newly queued revert is recorded; a record with issue 0 is review metadata only.
-    const ticket = /^ai\/issue-(\d+)$/.exec(head);
+    const ticket = issueOfBranch(head);
     let record = this.reviewSource(repository, number);
     let insertedRecord: RevertRecord | undefined;
     if (!record) {
       record = {
         repository: repository.toLowerCase(),
         number,
-        issue: ticket && this.host.config.revertRetries ? Number(ticket[1]) : 0,
+        issue: ticket !== null && this.host.config.revertRetries ? ticket : 0,
         sha,
         state: 'started' as const,
         at: this.host.now(),

@@ -1,3 +1,4 @@
+import { agentBranch } from '../../agent/bot.ts';
 import { matchTag } from '../semver.ts';
 
 export const hotfixWorkerEvent = 'issue.hotfix-worker';
@@ -57,7 +58,9 @@ export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {
     'Hotfix checkout and delivery (trusted rule):',
     'The only delivery target is ' + branch + ' at verified commit ' + baseSha + '.',
     'Fetch that branch from origin and verify its tip is exactly that commit. If not, stop before changes.',
-    'For new work create ai/issue-' + issue + ' starting from that exact commit, not the repository default branch.',
+    'For new work create ' +
+      agentBranch(issue) +
+      ' starting from that exact commit, not the repository default branch.',
     'Open or reuse a PR into ' +
       branch +
       ' only. Stop if existing work targets another branch or does not descend from the verified commit.',
@@ -98,7 +101,7 @@ export function hotfixPullMatches(
     pull?.number === number &&
     pull.state === 'open' &&
     !pull.merged &&
-    pull.head?.ref === 'ai/issue-' + binding.issue &&
+    pull.head?.ref === agentBranch(binding.issue) &&
     pull.head?.repo?.full_name?.toLowerCase() === binding.repository &&
     /^[0-9a-f]{40}$/.test(sha) &&
     pull.head?.sha === sha &&

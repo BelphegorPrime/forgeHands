@@ -1,4 +1,4 @@
-import { type BotRules, isBotPull, pullBranch, REVERT_BRANCH } from '../agent/bot.ts';
+import { type BotRules, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../agent/bot.ts';
 import {
   decodeForgeCommitPrefix,
   decodeForgejoLabelSnapshot,
@@ -162,9 +162,9 @@ function normalizeReview(
   const fullName = allowedName(payload.repository?.full_name, allowedRepos);
   if (fullName === null) return null;
   if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
-  const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
-  const bot = !match && !!bots && isBotPull(bots, pr, fullName);
-  const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
+  const ticket = issueOfBranch(pullBranch(pr));
+  const bot = ticket === null && !!bots && isBotPull(bots, pr, fullName);
+  const issueNumber = bot ? pr.number : (ticket ?? 0);
   if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   const present = labelNames(pr.labels);
   const verdict = REVIEW_EVENTS[event];
@@ -219,10 +219,10 @@ function normalizePullRequest(
   const fullName = allowedName(payload.repository?.full_name, allowedRepos);
   if (fullName === null) return null;
   if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
-  const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
+  const ticket = issueOfBranch(pullBranch(pr));
   // A dependency bot's pull request has no ticket: it stands for itself. It takes part in rounds only when BOT_FIX_ROUNDS allows them.
-  const bot = !match && !!bots && isBotPull(bots, pr, fullName);
-  const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
+  const bot = ticket === null && !!bots && isBotPull(bots, pr, fullName);
+  const issueNumber = bot ? pr.number : (ticket ?? 0);
   if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   if (bot && !bots!.fixRounds) labels = [];
   const present = labelNames(pr.labels);
@@ -310,11 +310,11 @@ function normalizeCiRun(
   const data: Json = decoded.value;
   const pr = data?.pull_request;
   if (!pr || !decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
-  const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
-  const bot = !match && !!bots && isBotPull(bots, pr, fullName);
+  const ticket = issueOfBranch(pullBranch(pr));
+  const bot = ticket === null && !!bots && isBotPull(bots, pr, fullName);
   // A red commit of a bot's pull request is only worth a fix round when BOT_FIX_ROUNDS asks for it.
   if (bot && event === 'action_run_failure' && !bots!.fixRounds) return null;
-  const issueNumber = bot ? pr.number : match ? Number(match[1]) : 0;
+  const issueNumber = bot ? pr.number : (ticket ?? 0);
   if (!decodePositiveForgeNumber(issueNumber).ok || typeof run.commit_sha !== 'string' || !run.commit_sha) return null;
   return {
     type: 'ci.' + (event === 'action_run_failure' ? 'failure' : 'success'),
@@ -491,7 +491,7 @@ function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | nu
 // the pull request itself (author, state, head) against the forge; this only keeps pushes of every other branch from costing an API call.
 function reviewableBranch(branch: unknown, bots?: NormalizeOptions['bots']): branch is string {
   if (typeof branch !== 'string' || !branch) return false;
-  if (/^ai\/issue-\d+$/.test(branch) || REVERT_BRANCH.test(branch)) return true;
+  if (issueOfBranch(branch) !== null || REVERT_BRANCH.test(branch)) return true;
   return (
     !!bots &&
     bots.authors.size > 0 &&
@@ -571,7 +571,7 @@ function normalizeBodyEdit(payload: Json, allowedRepos: Set<string>): BodyEditEv
   if (!pr || typeof pr !== 'object' || fullName === null) return null;
   if (!decodePositiveForgeNumber(pr.number).ok || pr.state !== 'open' || pr.merged) return null;
   const branch = pullBranch(pr);
-  if (!/^ai\/issue-\d+$/.test(branch) || !decodeForgeCommitPrefix(pr.head?.sha).ok) return null;
+  if (issueOfBranch(branch) === null || !decodeForgeCommitPrefix(pr.head?.sha).ok) return null;
   const headRepo = pr.head.repo?.full_name;
   if (headRepo != null && headRepo !== fullName) return null;
   return {

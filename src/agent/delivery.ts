@@ -7,7 +7,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
 import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
-import { pullBranch } from './bot.ts';
+import { agentBranch, pullBranch } from './bot.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
 import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
@@ -118,7 +118,7 @@ export class DeliveryCheck {
       !scopeNumber(job.event.issue.number)
     )
       return;
-    const branch = 'ai/issue-' + job.event.issue.number;
+    const branch = agentBranch(job.event.issue.number);
     try {
       let branchTip: string | null;
       try {
@@ -172,7 +172,7 @@ export class DeliveryCheck {
     )
       return null;
     const key = repository.full_name;
-    const branch = 'ai/issue-' + ref.number;
+    const branch = agentBranch(ref.number);
     try {
       const issue = await forge.getIssue(key, ref.number);
       if (issue?.number !== ref.number || issue.state !== 'open' || issue.pull_request) return null;
@@ -455,7 +455,7 @@ export class DeliveryCheck {
         const own = await this.host.forge.getPull(repository, event.pull_request.number);
         pulls = own?.number === event.pull_request.number ? [own] : [];
       } else {
-        const branch = 'ai/issue-' + event.issue.number;
+        const branch = agentBranch(event.issue.number);
         const listed = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
         pulls = (Array.isArray(listed) ? listed : []).filter((pr) => pullBranch(pr) === branch);
       }
@@ -498,7 +498,7 @@ export class DeliveryCheck {
       const issue = await this.host.forge.getIssue(repository, event.issue.number);
       // A ticket that is closed (by the run, or by a person) is delivered: a comment on its parent is then the report, see parentComment below.
       if (!issue || issue.state !== 'open') return;
-      const branch = 'ai/issue-' + event.issue.number;
+      const branch = agentBranch(event.issue.number);
       const pulls = await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
       const recentPulls = pulls.filter(
         (pr) => sameRepository(pr, repository) && pullBranch(pr) === branch && Date.parse(pr.updated_at) >= since,
@@ -653,7 +653,7 @@ export class DeliveryCheck {
       this.host.logger.error('could not read the comments of #' + issue + ':', error.message);
     }
     try {
-      const branch = 'ai/issue-' + issue;
+      const branch = agentBranch(issue);
       pulls ??= await this.host.forge.listPulls(repository, { state: 'all', limit: 50, sort: 'recentupdate' });
       const pull = (Array.isArray(pulls) ? pulls : []).find(
         (pr) => verifiedSameRepository(pr, repository) && pullBranch(pr) === branch,

@@ -8,7 +8,7 @@ import { immediateMessage } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
-import { isBotPull, pullBranch } from './bot.ts';
+import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { Merger } from './merge.ts';
 
 const DAY_MS = 86400000;
@@ -143,7 +143,7 @@ export class Reminder {
           return 'it is approved and green, but touches protected paths, so it is left to you to merge';
       }
     }
-    const issue = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
+    const issue = issueOfBranch(pullBranch(pr))!;
     const base = ticketKey(repository, issue) + ':';
     if (
       this.jobs
@@ -167,16 +167,16 @@ export class Reminder {
     let written = 0;
     let looked = 0;
     for (const pr of Array.isArray(pulls) ? pulls : []) {
-      const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
+      const ticket = issueOfBranch(pullBranch(pr));
       // A dependency bot's pull request (BOT_AUTHORS) has no ticket: it is reminded only when it is marked blocked.
       const bot =
-        !match &&
+        ticket === null &&
         isBotPull(
           { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos },
           pr,
           repository,
         );
-      if ((!match && !bot) || pr.state !== 'open' || pr.merged) continue;
+      if ((ticket === null && !bot) || pr.state !== 'open' || pr.merged) continue;
       if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()) continue;
       if (looked++ >= MAX_PULLS) break;
       try {
@@ -201,7 +201,7 @@ export class Reminder {
         const since = handover || (streak.length ? at(streak[0]) - days * DAY_MS : Date.parse(pr.updated_at) || now);
         seen.set(ticketKey(repository, pr.number), {
           repository,
-          issue: match ? Number(match[1]) : pr.number,
+          issue: ticket ?? pr.number,
           pr: pr.number,
           since,
           reason,

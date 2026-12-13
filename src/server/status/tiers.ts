@@ -3,8 +3,9 @@ import { revertRate } from '../../agent/revert-rate.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
+import { addTokens, roundCost } from '../../utils/usage.ts';
 import { FIX_ROUND_KINDS } from './jobs.ts';
-import { DAY_MS, finiteOrZero } from './shared.ts';
+import { DAY_MS } from './shared.ts';
 import type { Summary, TierStats, TierTokens } from './types.ts';
 
 // Nearest rank percentile of a sorted list; null for an empty one.
@@ -73,7 +74,7 @@ function summarize(
       infra_by_kind: Object.fromEntries(
         INFRA_KINDS.map((kind) => [kind, fresh.reduce((sum, job) => sum + (job.infra_failures?.[kind] ?? 0), 0)]),
       ),
-      cost: Math.round(fresh.reduce((sum, job) => sum + (job.cost || 0), 0) * 1000) / 1000,
+      cost: roundCost(fresh.reduce((sum, job) => sum + (job.cost || 0), 0)),
     };
   }
   return result;
@@ -103,12 +104,13 @@ function tokenStats(
     if (!tier) continue;
     const repo = String(job.event?.repository?.full_name || repositoryOfKey(job.key)).toLowerCase();
     const entry = ((result[repo] ||= {})[tier] ||= emptyTokens());
-    entry.prompt += finiteOrZero(job.tokens.prompt);
-    entry.completion += finiteOrZero(job.tokens.completion);
-    entry.cache_read += finiteOrZero(job.tokens.cache_read);
+    addTokens(entry, job.tokens, TIER_TOKEN_FIELDS);
   }
   return result;
 }
+
+// The tier tokens published in /status.json have three fields, not the five a ledger entry keeps.
+const TIER_TOKEN_FIELDS = ['prompt', 'completion', 'cache_read'] as const;
 
 const emptyTokens = (): TierTokens => ({ prompt: 0, completion: 0, cache_read: 0 });
 
