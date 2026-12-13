@@ -1,9 +1,9 @@
-import { forgeTraits } from '../forge/traits.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
+import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
@@ -47,7 +47,7 @@ import {
   REVIEW_FINDING_LIMIT,
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
-import { isBotPull, pullBranch } from './bot.ts';
+import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
@@ -683,12 +683,15 @@ export class Dispatcher {
       return 'pull_unreadable';
     }
     if (!pr || pr.state !== 'open' || pr.merged || pullBranch(pr) !== event.branch) return 'no_open_pull';
-    const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
-    if (!match || (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()))
+    const ticket = issueOfBranch(pullBranch(pr));
+    if (
+      ticket === null ||
+      (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase())
+    )
       return 'not_an_agent_branch';
     const sha: string = pr.head.sha;
     if (typeof sha !== 'string' || sha.toLowerCase() !== event.after.toLowerCase()) return 'stale_push';
-    const issue = Number(match[1]);
+    const issue = ticket;
     if (this.sweep.activeOn(repository, number, repository.toLowerCase() + '#' + issue)) return 'review_active';
     const verdict = await this.merger.reviewOf(repository, number, sha, true);
     if (verdict.ok || verdict.reason !== 'not_ok') return 'not_not_ok';
@@ -745,8 +748,8 @@ export class Dispatcher {
       pr,
       repository,
     );
-    const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
-    if (!bot && !match) return 'not_an_agent_branch';
+    const ticket = issueOfBranch(pullBranch(pr));
+    if (!bot && ticket === null) return 'not_an_agent_branch';
     // As for a CI outcome: an agent's commit counts only from a sender who may trigger runs; a bot is let in by BOT_AUTHORS.
     if (
       !bot &&
@@ -767,7 +770,7 @@ export class Dispatcher {
     if (!(await this.merger.noWorkflows(repository, sha))) return 'ci_expected';
     const number = pr.number;
     const issue = {
-      number: bot ? number : Number(match![1]),
+      number: bot ? number : ticket!,
       title: String(pr.title || '').slice(0, 1000),
       body: String(pr.body || '').slice(0, 50000),
       html_url: pr.html_url || null,
@@ -1287,7 +1290,9 @@ export class Dispatcher {
     const route = label ? this.config.routes.get(label) : undefined;
     if (!label || route?.kind !== 'ci_success' || !sha || !job.event.pull_request || !job.round_finding?.reviewer)
       return false;
-    const login = await this.forgeLoginForToken(this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret]);
+    const login = await this.forgeLoginForToken(
+      this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret],
+    );
     if (!login || login !== job.round_finding?.reviewer) return false;
     const event: ForgeEvent = {
       ...job.event,
@@ -1999,16 +2004,16 @@ export class Dispatcher {
           closed += (await this.revertKeeper.revertMerged(repository, pr, Number(reverted[1]))) ? 1 : 0;
           continue;
         }
-        const match = /^ai\/issue-(\d+)$/.exec(pullBranch(pr));
+        const issueNumber = issueOfBranch(pullBranch(pr));
         if (
-          !match ||
+          issueNumber === null ||
           !pr.merged ||
           (event.repository.default_branch && pr.base?.ref && pr.base.ref !== event.repository.default_branch)
         )
           continue;
         // A merged pull request whose change was reverted: its ticket is reopened by the revert, not closed again here.
         if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
-        const number = Number(match[1]);
+        const number = issueNumber;
         const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
           if (!this.config.epicCloseHoldRepos.has(repository.toLowerCase())) throw error;
           this.logger.error(
@@ -2702,7 +2707,7 @@ export class Dispatcher {
     try {
       const pulls = await this.forge.listPulls(repository, { state: 'open', limit: 50 });
       const pr = (Array.isArray(pulls) ? pulls : []).find(
-        (entry) => pullBranch(entry) === 'ai/issue-' + number && entry.state === 'open',
+        (entry) => pullBranch(entry) === agentBranch(number) && entry.state === 'open',
       );
       if (!pr) return;
       if (isDry(this.config, repository)) {
@@ -2857,7 +2862,8 @@ export class Dispatcher {
       const route = this.config.routes.get(job.label);
       const secrets = this.config.agentSecrets;
       const hasWorkerToken = Boolean(
-        secrets[forgeTraits(this.config).tokenSecret] || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+        secrets[forgeTraits(this.config).tokenSecret] ||
+          (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
       );
       const capture =
         job.status === 'queued' &&

@@ -1,6 +1,7 @@
 import type { AttemptRecord, Json } from '../types.ts';
 import { type Decoder, decodeRecord } from '../utils/decoder.ts';
-import { conversationCost, TOKEN_FIELDS, tokenUsage } from './run-states.ts';
+import { TOKEN_FIELDS } from '../utils/usage.ts';
+import { conversationCost, tokenUsage } from './run-states.ts';
 
 export type AttemptUsage = Pick<
   AttemptRecord,

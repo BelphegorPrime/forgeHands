@@ -41,7 +41,18 @@ export function isBotPull(rules: BotRules, pr: Json, repository: string): boolea
   if (!rules.authors.size) return false;
   if (rules.repos?.size && !rules.repos.has(repository.toLowerCase())) return false;
   const login = String(pr.user?.login || pr.user?.username || '').toLowerCase();
-  if (!login || !rules.authors.has(login) || !ref || /^ai\/issue-\d+$/.test(ref)) return false;
+  if (!login || !rules.authors.has(login) || !ref || issueOfBranch(ref) !== null) return false;
   if (rules.prefixes.length && !rules.prefixes.some((prefix) => ref.startsWith(prefix))) return false;
   return sameRepo;
+}
+
+// The branch ForgeHands gives the worker run of a ticket, and the ticket a branch name belongs to (null for any other name, such as ai/revert-<n>
+// or a bot's branch). Every build and every match of an agent branch goes through these two.
+export function agentBranch(issue: number): string {
+  return 'ai/issue-' + issue;
+}
+
+export function issueOfBranch(name: string | null | undefined): number | null {
+  const match = /^ai\/issue-(\d+)$/.exec(name ?? '');
+  return match ? Number(match[1]) : null;
 }

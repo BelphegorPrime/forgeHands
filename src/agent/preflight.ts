@@ -7,7 +7,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
-import { pullBranch } from './bot.ts';
+import { agentBranch, pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
 // one read of the repository. The comment names the rule; the README says what each one means.
@@ -261,10 +261,7 @@ function relativeModuleReference(specifier: string): string | null {
 
 // Interfaces commonly names fenced code, so both fenced and unfenced lines are candidates. In a fence, a file path needs a slash;
 // an explicit relative module reference is accepted there too because its quotes identify it as a specifier.
-function interfaceCandidates(
-  lines: string[],
-  indexes: number[],
-): { path: string; line: number; source: string }[] {
+function interfaceCandidates(lines: string[], indexes: number[]): { path: string; line: number; source: string }[] {
   const found: { path: string; line: number; source: string }[] = [];
   let fence: string | null = null;
   for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
@@ -279,14 +276,19 @@ function interfaceCandidates(
     };
     const addPathCandidate = (candidate: string | null, at: number) => {
       if (!candidate) return;
-      const moduleSpecifier = /(?:\bimport\s+[^'"`]*?\bfrom\s*|\bexport\s+[^'"`]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])[^'"`]*$/.test(source.slice(0, at));
+      const moduleSpecifier =
+        /(?:\bimport\s+[^'"`]*?\bfrom\s*|\bexport\s+[^'"`]*?\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(['"`])[^'"`]*$/.test(
+          source.slice(0, at),
+        );
       const anglePlaceholder = source.slice(0, at).trimEnd().endsWith('<');
       const barePackage = candidate.startsWith('@') && !candidate.startsWith('./') && !candidate.startsWith('../');
       if (moduleSpecifier || anglePlaceholder || barePackage) return;
       add(candidate, at);
     };
 
-    for (const match of source.matchAll(/\b(?:import\s+[^'\"`]*?\bfrom\s*|export\s+[^'\"`]*?\bfrom\s*|import\s+(?=['"`])\s*|import\s*\(\s*|require\s*\(\s*)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g)) {
+    for (const match of source.matchAll(
+      /\b(?:import\s+[^'\"`]*?\bfrom\s*|export\s+[^'\"`]*?\bfrom\s*|import\s+(?=['"`])\s*|import\s*\(\s*|require\s*\(\s*)(['\"`])((?:\.\/|\.\.\/)[^\s'\"`]+)\1/g,
+    )) {
       add(relativeModuleReference(match[2]), match.index);
     }
     for (const match of source.matchAll(/`((?:\.\/|\.\.\/)[^\s`]+)`/g)) {
@@ -473,7 +475,9 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
         return (
           item === normalized ||
           item.endsWith('/' + normalized) ||
-          (moduleReference && !hasExtension && (listedWithoutExtension === extensionless || listedWithoutExtension.endsWith('/' + extensionless)))
+          (moduleReference &&
+            !hasExtension &&
+            (listedWithoutExtension === extensionless || listedWithoutExtension.endsWith('/' + extensionless)))
         );
       });
     };
@@ -485,12 +489,17 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
         blockable: true,
         line,
         source,
-        text: 'line ' + line + ': `' + path + '` is named in Interfaces but not listed in Files: ' + escapeSourceLine(source),
+        text:
+          'line ' +
+          line +
+          ': `' +
+          path +
+          '` is named in Interfaces but not listed in Files: ' +
+          escapeSourceLine(source),
         note: 'the Interfaces name `' + path + '`, which the Files list does not contain',
       });
     }
   }
-
 
   if (!acceptance.found)
     violations.push({
@@ -639,7 +648,7 @@ export class TicketPreflight {
 
   // Is the pull request of branch ai/issue-<n> open? Up to PULL_PAGES pages of PULL_PAGE open pull requests are read.
   async hasOpenPull(repository: string, number: number): Promise<boolean> {
-    const branch = 'ai/issue-' + number;
+    const branch = agentBranch(number);
     for (let page = 1; page <= PULL_PAGES; page++) {
       const pulls = await this.forge.listPulls(repository, { state: 'open', limit: PULL_PAGE, page });
       const list = Array.isArray(pulls) ? pulls : [];

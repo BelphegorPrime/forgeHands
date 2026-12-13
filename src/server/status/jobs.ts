@@ -4,11 +4,10 @@ import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
+import { addTokens, roundCost, sumTokens } from '../../utils/usage.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
-import { DAY_MS, finiteOrZero } from './shared.ts';
+import { DAY_MS } from './shared.ts';
 import type { ExpensiveIssue, IssueUsage, Run, Status, UsageSum } from './types.ts';
-
-export const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'] as const;
 
 const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
 
@@ -16,10 +15,10 @@ function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null, cost: numb
   sum.runs += 1;
   if (tokens) {
     const total = (sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
-    for (const field of TOKEN_FIELDS) total[field] += finiteOrZero(tokens[field]);
+    addTokens(total, tokens);
     sum.reported += 1;
   }
-  if (cost !== null) sum.cost = Math.round(((sum.cost ?? 0) + cost) * 1000) / 1000;
+  if (cost !== null) sum.cost = roundCost((sum.cost ?? 0) + cost);
 }
 
 // The usage of one ticket from its runs (see IssueUsage).
@@ -316,7 +315,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       pr: job.event?.pull_request?.number || null,
       started: job.started ? new Date(job.started).toISOString() : null,
       finished: job.finished ? new Date(job.finished).toISOString() : null,
-      cost: typeof job.cost === 'number' ? Math.round(job.cost * 1000) / 1000 : null,
+      cost: typeof job.cost === 'number' ? roundCost(job.cost) : null,
       retry_at: job.retry_at,
       waiting_for: job.waiting_for,
       waiting_for_files: job.waiting_for_files,
@@ -330,15 +329,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
           ? (job.resumes || 0) + (job.pause_resumes || 0)
           : undefined,
       escalated_after: job.escalated_after,
-      tokens: job.tokens
-        ? {
-            prompt: finiteOrZero(job.tokens.prompt),
-            completion: finiteOrZero(job.tokens.completion),
-            cache_read: finiteOrZero(job.tokens.cache_read),
-            cache_write: finiteOrZero(job.tokens.cache_write),
-            reasoning: finiteOrZero(job.tokens.reasoning),
-          }
-        : null,
+      tokens: job.tokens ? sumTokens([job.tokens]) : null,
     };
     const pullTicket = base.includes('!pr');
     const entry = byIssue.get(base) || {

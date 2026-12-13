@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { agentBranch } from '../../agent/bot.ts';
 import type { Forge } from '../../types/forge.ts';
 import { proveHotfixLineCi } from './line-ci.ts';
 import type { createHotfixMergeChecks } from './merge-checks.ts';
@@ -73,7 +74,7 @@ export async function verifyHotfixPublicationCandidate(input: {
       pr.state === 'closed' &&
       pr.merged === true &&
       pr.merge_commit_sha === mergeSha &&
-      pr.head?.ref === 'ai/issue-' + issue &&
+      pr.head?.ref === agentBranch(issue) &&
       pr.head?.repo?.full_name?.toLowerCase() === repository &&
       pr.head.sha === reviewedSha &&
       pr.base?.ref === branch &&

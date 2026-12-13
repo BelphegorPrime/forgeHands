@@ -1,5 +1,6 @@
-import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
+import { issueOfBranch } from './bot.ts';
 export interface IssueOutcome {
   key: string;
   repository: string;
@@ -58,9 +59,9 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
     if (seenMerges.has(dedupeKey)) continue;
     seenMerges.add(dedupeKey);
     if (/^ai\/revert-\d+$/.test(merge.branch)) continue;
-    const match = /^ai\/issue-(\d+)$/.exec(merge.branch);
-    if (!match) continue;
-    const outcome = outcomeFor(merge.repository, Number(match[1]));
+    const ticket = issueOfBranch(merge.branch);
+    if (ticket === null) continue;
+    const outcome = outcomeFor(merge.repository, ticket);
     outcome.pullRequests.push(merge.number);
     markMerged(outcome, merge.merged_at);
     const latest = latestMerge.get(outcome.key);
@@ -132,8 +133,7 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
       // Do not transfer an older agent merge's revert to a later human merge.
       const linkedMerge = jobs.merges.find(
         (merge) =>
-          merge.repository.toLowerCase() === outcome.repository.toLowerCase() &&
-          merge.number === record.number,
+          merge.repository.toLowerCase() === outcome.repository.toLowerCase() && merge.number === record.number,
       );
       return linkedMerge === undefined || linkedMerge.merged_at >= mergedAt;
     });

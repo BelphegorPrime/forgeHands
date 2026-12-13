@@ -1,4 +1,4 @@
-import { pullBranch } from '../agent/bot.ts';
+import { issueOfBranch, pullBranch } from '../agent/bot.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
@@ -298,7 +298,7 @@ export async function collectFixes(
   // Who merged: only the pull requests that ForgeHands or a dependency bot could have merged are asked (their branch or author says so).
   const automatic = merged.filter(
     (pr) =>
-      /^ai\/issue-\d+$/.test(pr.branch) ||
+      issueOfBranch(pr.branch) !== null ||
       config.botBranchPrefixes.some((prefix) => pr.branch.startsWith(prefix)) ||
       config.botAuthors.has(pr.author),
   );

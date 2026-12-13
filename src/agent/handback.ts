@@ -3,6 +3,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
+import { agentBranch } from './bot.ts';
 import type { HandOverOptions } from './handover.ts';
 
 // Hand-backs. A worker run on an issue route that ends with a comment, and leaves no pull request from
@@ -45,8 +46,8 @@ export function handbackOf(
 // The line added to the prompt of the run that is made once more after "done, but nothing pushed" (fixed text, the number is ours).
 export function pushLine(number: number): string {
   return (
-    'Your last run reported work but pushed nothing and opened no pull request: push the branch ai/issue-' +
-    number +
+    'Your last run reported work but pushed nothing and opened no pull request: push the branch ' +
+    agentBranch(number) +
     ' and open the pull request, even if an optional check could not run.'
   );
 }

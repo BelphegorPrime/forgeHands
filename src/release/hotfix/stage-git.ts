@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
+import { agentBranch } from '../../agent/bot.ts';
 import type { stageHotfixMetadata } from './stage-metadata.ts';
 import { readHotfixWorker } from './worker.ts';
 
@@ -39,7 +40,7 @@ export function createHotfixStageGit(input: {
     throw unavailable();
 
   const remote = testLocalRemote ?? new URL('/' + repository + '.git', origin).href;
-  const issueRef = 'refs/heads/ai/issue-' + binding.issue;
+  const issueRef = 'refs/heads/' + agentBranch(binding.issue);
   const baseRef = 'refs/heads/' + binding.branch;
   const git = (...args: string[]) =>
     spawnSync(

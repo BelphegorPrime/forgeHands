@@ -6,7 +6,7 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, PushEvent } from '../types.ts';
-import { pullBranch } from './bot.ts';
+import { issueOfBranch, pullBranch } from './bot.ts';
 import type { Merger } from './merge.ts';
 
 // What BranchRefresher reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
@@ -35,8 +35,6 @@ export type OrphanConflictOutcome = 'conflict' | 'branch_update' | 'handover' | 
 
 const validSha = (value: unknown): value is string =>
   typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value);
-
-const REFRESH_BRANCH = /^ai\/issue-(\d+)$/;
 
 export class BranchRefresher {
   host: BranchRefresherHost;
@@ -89,10 +87,9 @@ export class BranchRefresher {
     const { forge, config, jobs } = this.host;
     const repo = repository.toLowerCase();
     if (!config.forgeAccess || !config.allowedRepos.has(repo) || isDry(config, repo)) return 'deferred';
-    const match = REFRESH_BRANCH.exec(pullBranch(pr));
-    const issue = Number(match?.[1]);
+    const issue = issueOfBranch(pullBranch(pr));
     if (
-      !match ||
+      issue === null ||
       !Number.isSafeInteger(issue) ||
       issue <= 0 ||
       !Number.isSafeInteger(pr.number) ||
@@ -191,11 +188,10 @@ export class BranchRefresher {
   ): Promise<{ changed: boolean; deferred: boolean; updating?: boolean; action?: OrphanConflictOutcome }> {
     const none = { changed: false, deferred: false };
     const base = event.repository.full_name.toLowerCase() + '#';
-    const match = REFRESH_BRANCH.exec(pullBranch(pr));
-    if (!match || pr.state !== 'open' || pr.merged || !pr.merge_base || pr.merge_base === tip) return none;
+    const issue = issueOfBranch(pullBranch(pr));
+    if (issue === null || pr.state !== 'open' || pr.merged || !pr.merge_base || pr.merge_base === tip) return none;
     if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== event.repository.full_name.toLowerCase())
       return none;
-    const issue = Number(match[1]);
     if (this.host.jobs.list(true).some((job) => job.key.startsWith(base + issue + ':'))) return none;
     const labels = (pr.labels || []).map((label: Json) => label.name);
     if (labels.includes(this.host.config.blockedLabel)) return none;
@@ -255,7 +251,7 @@ export class BranchRefresher {
   async refreshMergeConflict(event: ForgeEvent, pr: Json): Promise<'updating' | 'handled' | 'unavailable'> {
     if (!this.host.config.updateBranches || !this.host.config.forgeAccess || !event.repository.default_branch)
       return 'unavailable';
-    if (!REFRESH_BRANCH.test(pullBranch(pr))) return 'unavailable';
+    if (issueOfBranch(pullBranch(pr)) === null) return 'unavailable';
     const tip = await this.host.forge.branchTip(event.repository.full_name, event.repository.default_branch);
     if (!tip) return 'unavailable';
     const push: PushEvent = { ...event, type: 'push.default', after: tip };

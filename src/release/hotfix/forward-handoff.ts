@@ -1,3 +1,4 @@
+import { agentBranch } from '../../agent/bot.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { Forge } from '../../types/forge.ts';
 import { proposeHotfixForwardPort } from './forward-pr.ts';
@@ -36,7 +37,7 @@ export async function forwardConfirmedHotfix(input: {
   )
     return blocked('forward_port_invalid_evidence');
 
-  const source = 'ai/issue-' + issue;
+  const source = agentBranch(issue);
   // The merged worker is terminal and therefore absent from the active-only ledger view.
   const binding = storedHotfixForPull(input.ledger.list(), repository, source);
   if (!binding) return blocked('forward_port_worker_unverified');

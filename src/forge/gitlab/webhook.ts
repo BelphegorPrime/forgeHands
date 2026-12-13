@@ -1,4 +1,4 @@
-import { isBotPull } from '../../agent/bot.ts';
+import { isBotPull, issueOfBranch } from '../../agent/bot.ts';
 import type { ForgeEvent, Json, NormalizedEvent, PushEvent } from '../../types.ts';
 import type { NormalizeOptions } from '../../webhook/events.ts';
 import {
@@ -131,8 +131,8 @@ function normalizeMergeRequest(
   )
     return null;
   const change = labelChange(payload);
-  const match = /^ai\/issue-(\d+)$/.exec(String(mr.source_branch || ''));
-  if (!change || !match || !decodePositiveForgeNumber(Number(match[1])).ok) return null;
+  const ticket = issueOfBranch(String(mr.source_branch || ''));
+  if (!change || ticket === null || !decodePositiveForgeNumber(ticket).ok) return null;
   const present = names(payload.labels ?? mr.labels);
   // Like Forgejo's `label_updated`, the dispatcher compares with the labels it saw before. The approval label counts when it is new in this change
   // (the approval merges, so it must not fire again for an unrelated change), and it comes first: a leftover round label must not hide it.
@@ -151,7 +151,7 @@ function normalizeMergeRequest(
     label: matched,
     repository,
     issue: {
-      number: Number(match[1]),
+      number: ticket,
       title: String(mr.title || '').slice(0, 1000),
       body: String(mr.description || '').slice(0, 50000),
       html_url: mr.url || null,
@@ -168,12 +168,12 @@ function normalizeMergeRequest(
 // (all rules met) is not used: it comes together with the last `approval`. The author is not in the payload, so a bot's merge request
 // is not recognised here.
 function normalizeReview(payload: Json, mr: Json, repository: ForgeEvent['repository']): ForgeEvent | null {
-  const match = /^ai\/issue-(\d+)$/.exec(String(mr.source_branch || ''));
+  const ticket = issueOfBranch(String(mr.source_branch || ''));
   if (
     mr.state !== 'opened' ||
     !decodePositiveForgeNumber(mr.iid).ok ||
-    !match ||
-    !decodePositiveForgeNumber(Number(match[1])).ok
+    ticket === null ||
+    !decodePositiveForgeNumber(ticket).ok
   )
     return null;
   return {
@@ -182,7 +182,7 @@ function normalizeReview(payload: Json, mr: Json, repository: ForgeEvent['reposi
     action: 'reviewed',
     repository,
     issue: {
-      number: Number(match[1]),
+      number: ticket,
       title: String(mr.title || '').slice(0, 1000),
       body: String(mr.description || '').slice(0, 50000),
       html_url: mr.url || null,
@@ -225,10 +225,10 @@ function normalizePipeline(
     user: { login: payload.user?.username },
     head: { ref: mr.source_branch, repo: { full_name: fork ? 'fork:' + mr.source_project_id : repository.full_name } },
   };
-  const match = /^ai\/issue-(\d+)$/.exec(String(mr.source_branch || ''));
-  const bot = !match && !!bots && isBotPull(bots, pr, repository.full_name);
+  const ticket = issueOfBranch(String(mr.source_branch || ''));
+  const bot = ticket === null && !!bots && isBotPull(bots, pr, repository.full_name);
   if (bot && status === 'failed' && !bots!.fixRounds) return null;
-  const issueNumber = bot ? mr.iid : match ? Number(match[1]) : 0;
+  const issueNumber = bot ? mr.iid : (ticket ?? 0);
   if (!decodePositiveForgeNumber(issueNumber).ok) return null;
   return {
     type: 'ci.' + (status === 'failed' ? 'failure' : 'success'),
