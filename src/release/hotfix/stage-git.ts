@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import { readHotfixWorker } from '../hotfix-worker.ts';
 import type { stageHotfixMetadata } from './stage-metadata.ts';
+import { readHotfixWorker } from './worker.ts';
 
 type GitTransport = Pick<Parameters<typeof stageHotfixMetadata>[0]['transport'], 'readBranch' | 'advance'>;
 const oid = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
