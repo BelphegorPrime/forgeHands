@@ -1,14 +1,14 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import {
-  parseSemVer,
-  formatSemVer,
   compareSemVer,
-  splitTagPattern,
-  matchTag,
-  renderTag,
+  formatSemVer,
   latestVersion,
-} from '../src/release/semver.ts';
+  matchTag,
+  parseSemVer,
+  renderTag,
+  splitTagPattern,
+} from '../../src/release/semver.ts';
 
 function v(major: number, minor: number, patch: number, prerelease: string[] = []) {
   return { major, minor, patch, prerelease };
