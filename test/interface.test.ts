@@ -119,7 +119,7 @@ test('the webhook paths and the ledger file version are the ones the versioning 
     ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab'],
   );
   // A new version needs a step in MIGRATIONS (src/store/jobs.ts) and an upgrade note; this line is changed with them.
-  assert.equal(LEDGER_VERSION, 5);
+  assert.equal(LEDGER_VERSION, 6);
 });
 
 // The clone breaker is exercised through the real status handler and a fixed clock: only state and timing may leave the ledger.
