@@ -126,6 +126,118 @@ test('a security review that ended without its comment is run once more, then on
   );
 });
 
+test('security review startup and checks stop on stale pull requests and logged failures', async () => {
+  const { dispatcher, jobs } = await buildSensitive(['compose.yaml']);
+  const event = ciEvent('success');
+  await dispatcher.securityReview.startSecurityReview({ ...event, pull_request: undefined });
+  assert.equal(jobs.list().filter((job) => job.label === 'sensitive:review').length, 0);
+
+  dispatcher.merger.changedFiles = async () => {
+    throw new Error('files unavailable');
+  };
+  let logged = '';
+  dispatcher.logger.error = (...parts) => {
+    logged += parts.join(' ');
+  };
+  await dispatcher.securityReview.startSecurityReview(event);
+  assert.match(logged, /could not start the security review/);
+
+  const stale = {
+    key: 'owner/hello#34:sensitive:review:abcdef01',
+    label: 'sensitive:review',
+    status: 'running',
+    created: ctx.clock,
+    event: { ...event, type: 'ci.sensitive', label: 'sensitive:review' },
+  };
+  dispatcher.forge.getPull = async () => ({
+    state: 'open',
+    merged: false,
+    head: { sha: 'd'.repeat(40) },
+  });
+  let checked = false;
+  dispatcher.merger.securityReview = async () => {
+    checked = true;
+    return true;
+  };
+  await dispatcher.securityReview.checkSecurityReview(stale);
+  assert.equal(checked, false, 'a stale head is not checked');
+
+  dispatcher.forge.getPull = async () => {
+    throw new Error('forge unavailable');
+  };
+  await dispatcher.securityReview.checkSecurityReview(stale);
+  assert.match(logged, /could not check the security review/);
+});
+
+test('a security review missing twice is retried once and then handed over', async () => {
+  const { dispatcher } = await buildSensitive(['compose.yaml']);
+  const job = {
+    key: 'owner/hello#34:sensitive:review:abcdef01',
+    label: 'sensitive:review',
+    status: 'running',
+    created: ctx.clock,
+    event: { ...ciEvent('success'), type: 'ci.sensitive', label: 'sensitive:review' },
+  };
+  dispatcher.forge.getPull = async () => ({
+    state: 'open',
+    merged: false,
+    head: { sha: 'abcdef0123456789' },
+  });
+  dispatcher.merger.securityReview = async () => false;
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.verdict_retry, 1);
+  assert.equal(job.started, undefined);
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(handovers, 0);
+
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(handovers, 1, 'a missing second review releases the hand-over');
+});
+
+test('a security hand-over continues only for approved or natively approved pull requests', async () => {
+  const { dispatcher } = await buildSensitive(['compose.yaml']);
+  const job = {
+    key: 'owner/hello#34:sensitive:review:abcdef01',
+    label: 'sensitive:review',
+    status: 'done',
+    created: ctx.clock,
+    event: { ...ciEvent('success'), type: 'ci.sensitive', label: 'sensitive:review' },
+  };
+  dispatcher.forge.getPull = async () => ({
+    state: 'open',
+    merged: false,
+    head: { sha: 'abcdef0123456789' },
+    labels: [{ name: 'ai:approved' }],
+  });
+  let handled = 0;
+  dispatcher.merger.handle = async () => {
+    handled += 1;
+  };
+  await dispatcher.securityReview.handOverAfterSecurity(job);
+  assert.equal(handled, 1);
+
+  dispatcher.forge.getPull = async () => ({
+    state: 'open',
+    merged: false,
+    head: { sha: 'abcdef0123456789' },
+    labels: [],
+  });
+  dispatcher.config.verdictSource = 'review';
+  dispatcher.merger.reviewOf = async () => ({ ok: true });
+  await dispatcher.securityReview.handOverAfterSecurity(job);
+  assert.equal(handled, 2);
+
+  dispatcher.merger.reviewOf = async () => ({ ok: false });
+  await dispatcher.securityReview.handOverAfterSecurity(job);
+  assert.equal(handled, 2, 'an unapproved pull request stays held');
+});
+
 test('the hand-over to the human says what the security review found for this commit', async () => {
   const review = (word) => [
     {
