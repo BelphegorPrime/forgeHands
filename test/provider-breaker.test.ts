@@ -642,6 +642,61 @@ test('a closed breaker after a successful trial stays closed after a restart wit
   assert.equal(b.canStart('tier-a'), true);
 });
 
+test('only a successful confirmed recovery persists a close timestamp for its tier', async () => {
+  await fresh();
+  assert.equal(breaker.recoveryClosedAt('tier-a'), null);
+  await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  await breaker.claim('tier-a', 'owner-1');
+  await breaker.confirm('tier-a', 'owner-1', 'conv-first');
+  await breaker.settle('tier-a', 'conv-other', true);
+  assert.equal(breaker.recoveryClosedAt('tier-a'), null);
+  await breaker.settle('tier-a', 'conv-first', false);
+  assert.equal(breaker.recoveryClosedAt('tier-a'), null);
+  t += PROVIDER_BREAKER_HOLD_MS;
+  await breaker.claim('tier-a', 'owner-2');
+  await breaker.confirm('tier-a', 'owner-2', 'conv-success');
+  await breaker.settle('tier-a', 'conv-success', true);
+  const closedAt = t;
+  assert.equal(breaker.recoveryClosedAt('tier-a'), closedAt);
+  assert.equal(breaker.recoveryClosedAt('tier-b'), null);
+
+  // The successful settlement itself must be durable: do not call persist() before reopening.
+  const reopened = new JobStore(file, quiet);
+  await reopened.load();
+  const next = new ProviderBreaker(reopened, () => t, quiet);
+  t++;
+  assert.equal(next.recoveryClosedAt('tier-a'), closedAt);
+  await next.settle('tier-a', 'conv-success', true);
+  assert.equal(next.recoveryClosedAt('tier-a'), closedAt);
+
+  await next.reportFailure('tier-a', 'new-1');
+  await next.reportFailure('tier-a', 'new-2');
+  await next.reportFailure('tier-a', 'new-3');
+  assert.equal(next.snapshot('tier-a').state, 'open');
+  assert.equal(next.recoveryClosedAt('tier-a'), null);
+});
+
+test('legacy or invalid close evidence does not authorize recovery or change admission', async () => {
+  await fresh();
+  await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  await breaker.claim('tier-a', 'owner-1');
+  await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
+  await breaker.settle('tier-a', 'conv-trial', true);
+  for (const invalid of [undefined, -1, 0.1, t + 1, 'not a timestamp']) {
+    await jobs.commitMeta('provider_breakers', (records) => {
+      Object.assign(records!['tier-a']!, { recovered_at: invalid });
+      return records!;
+    }, t);
+    const reopened = new JobStore(file, quiet);
+    await reopened.load();
+    const next = new ProviderBreaker(reopened, () => t, quiet);
+    assert.equal(next.recoveryClosedAt('tier-a'), null);
+    assert.equal(next.canStart('tier-a'), true);
+  }
+});
+
 test('no transition is emitted by loading the ledger or by snapshot', async () => {
   await fresh();
   await failures();
