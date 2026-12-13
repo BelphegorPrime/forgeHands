@@ -5,6 +5,7 @@ COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci
 COPY src ./src
 COPY test ./test
+COPY tools ./tools
 COPY ui ./ui
 COPY openapi.yaml ./openapi.yaml
 RUN npm run typecheck && npm run ui:build

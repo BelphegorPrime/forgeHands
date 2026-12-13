@@ -1,0 +1,66 @@
+# Separate from ordinary CI and deliberately read-only. This workflow does not
+# provision a publishing secret or create tags, releases, images or deployments.
+name: Verify RC merge
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: "Merged release pull request number"
+        required: true
+      merge_sha:
+        description: "Exact approved merge commit (40 hex characters)"
+        required: true
+
+jobs:
+  verify:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && github.event.pull_request.merged && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.event.pull_request.head.ref, 'release/rc/') || startsWith(github.event.pull_request.head.ref, 'release/stable/')))
+    runs-on: docker
+    timeout-minutes: 18
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected branch and trusted verifier
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags "${SERVER}/${REPO}.git" refs/heads/master:refs/remotes/origin/master
+          git checkout -q --detach refs/remotes/origin/master
+      - name: Verify the exact RC merge with live evidence
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          PR: ${{ inputs.pull_request || github.event.pull_request.number }}
+          MERGE: ${{ inputs.merge_sha || github.event.pull_request.merge_commit_sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            node tools/rc-merge-check.ts "$PR" "$MERGE"
+            exit
+          fi
+          for _ in {1..30}; do
+            if result="$(node tools/rc-merge-check.ts "$PR" "$MERGE")"; then
+              printf '%s\n' "$result"
+              exit 0
+            fi
+            case "$result" in
+              *forgejo_merge_ci_not_green*|*image_merge_ci_not_green*|*ambiguous_image_ci*|*evidence_service_unavailable*)
+                sleep 30 ;;
+              *) printf '%s\n' "$result"; exit 1 ;;
+            esac
+          done
+          printf '%s\n' "$result"
+          exit 1

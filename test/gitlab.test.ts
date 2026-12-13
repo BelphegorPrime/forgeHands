@@ -1138,3 +1138,59 @@ test('GitLab updateIssueBody PUTs the issue endpoint with only description and p
   });
   await assert.rejects(refused.updateIssueBody(repo, 12, 'x'), /HTTP 403/);
 });
+
+test('GitLab agentLogin reads /user, trims and lower-cases the username, and caches only success', async () => {
+  const { calls, call } = recorder({ 'GET /user': { username: ' Marcel ' } });
+  const gitlab = new GitlabForge(async (repository, method, path, body) => {
+    assert.equal(repository, '', 'the user request is not project-scoped');
+    return call(repository, method, path, body);
+  });
+  assert.equal(await gitlab.agentLogin(), 'marcel');
+  assert.equal(await gitlab.agentLogin(), 'marcel', 'second call uses the cache');
+  assert.deepEqual(calls, [['GET', '/user', undefined]], 'only one request');
+});
+
+test('GitLab agentLogin retries after a failed read', async () => {
+  const { calls, call } = recorder({
+    'GET /user': () => {
+      if (calls.length === 1) throw new Error('GET /user -> HTTP 500');
+      return { username: ' Marcel ' };
+    },
+  });
+  const gitlab = new GitlabForge(call);
+  await assert.rejects(gitlab.agentLogin(), /HTTP 500/);
+  assert.equal(await gitlab.agentLogin(), 'marcel');
+  assert.deepEqual(calls, [
+    ['GET', '/user', undefined],
+    ['GET', '/user', undefined],
+  ]);
+});
+
+test('GitLab agentLogin does not cache a missing username', async () => {
+  const { calls, call } = recorder({
+    'GET /user': () => (calls.length === 1 ? {} : { username: ' Marcel ' }),
+  });
+  const gitlab = new GitlabForge(call);
+  assert.equal(await gitlab.agentLogin(), null);
+  assert.equal(await gitlab.agentLogin(), 'marcel');
+  assert.deepEqual(calls, [
+    ['GET', '/user', undefined],
+    ['GET', '/user', undefined],
+  ]);
+});
+
+test('GitLab transport: empty repository builds /api/v4/user, project calls keep /projects/<encoded path>', async () => {
+  const config = loadConfig(env());
+  const sent = [];
+  const send = async (url, init) => {
+    sent.push({ url, method: init.method, headers: init.headers });
+    return { ok: true, status: 200, json: async () => (url.endsWith('/user') ? { username: 'marcel' } : []) };
+  };
+  const transport = createTransport(config, send);
+  await transport('', 'GET', '/user');
+  assert.equal(sent[0].url, 'https://gitlab.example/api/v4/user');
+  assert.equal(sent[0].method, 'GET');
+  assert.equal(sent[0].headers['private-token'], 'glpat-secret');
+  await transport(repo, 'GET', '/issues');
+  assert.equal(sent[1].url, 'https://gitlab.example/api/v4/projects/group%2Fsub%2Fhello/issues');
+});

@@ -2508,6 +2508,10 @@ export class Dispatcher {
     );
     return result;
   }
+  applyQueuePriority<T>(fn: () => Promise<T>): Promise<T> {
+    // Serialize the observed label update with scheduler work, but never start a pass here.
+    return this.exclusive(fn);
+  }
   async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
     await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
     // Acknowledge the durable write without waiting for upstream work in the next pass.

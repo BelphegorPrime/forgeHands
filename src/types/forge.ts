@@ -106,6 +106,13 @@ export interface Review {
   official?: boolean;
 }
 
+export interface ReleaseProposalTrigger {
+  issue: number;
+  commentId: number;
+  author: string;
+  createdAt: number;
+}
+
 /** What a submitted review says. */
 export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
 
@@ -336,6 +343,7 @@ export interface Forge {
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
   getRepository?(repository: string): Promise<{ default_branch: string }>;
+  dispatchReleaseProposal?(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void>;
   /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
   // Optional branch operations for the end-to-end suite. Writes pass the transport like every other write.

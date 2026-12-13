@@ -18,6 +18,7 @@ import type {
   ListPullsOptions,
   MergeOptions,
   PullRequest,
+  ReleaseProposalTrigger,
   Review,
   ReviewVerdict,
   Subject,
@@ -450,6 +451,17 @@ export class ForgejoForge implements Forge {
     const info = await this.call(repository, 'GET', '');
     if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
     return { default_branch: info.default_branch };
+  }
+  async dispatchReleaseProposal(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void> {
+    await this.call(repository, 'POST', '/actions/workflows/rc-proposal.yaml/dispatches', {
+      ref: branch,
+      inputs: {
+        issue: String(trigger.issue),
+        comment_id: String(trigger.commentId),
+        requested_by: trigger.author,
+        requested_at: new Date(trigger.createdAt).toISOString(),
+      },
+    });
   }
   createIssue(repository: string, title: string, body: string): Promise<Issue> {
     return this.call(repository, 'POST', '/issues', { title, body });

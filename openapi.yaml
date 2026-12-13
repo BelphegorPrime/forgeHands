@@ -69,6 +69,61 @@ paths:
               properties:
                 reason: { type: string, minLength: 1, maxLength: 500 }
       responses: *runtimeLimitResponses
+  /api/control/priority:
+    get:
+      operationId: readQueuePriorityActions
+      summary: Read the enabled queue priority controls
+      description: Requires the dedicated control bearer and an enrolled Forgejo priority-control identity.
+      security: [{ controlBearer: [] }]
+      responses:
+        "200":
+          description: The configured actions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [raise, lower, reset]
+                properties:
+                  raise: { type: boolean }
+                  lower: { type: boolean }
+                  reset: { type: boolean }
+        "401": { description: Invalid or missing control bearer. }
+        "404": { description: Priority controls disabled. }
+    post:
+      operationId: changeQueuePriority
+      summary: Set or reset an existing queue ticket's priority label
+      description: Writes only provisioned priority labels through the enrolled Forgejo identity, with an audit reason; does not launch a worker.
+      security: [{ controlBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [repository, issue, action, reason]
+              properties:
+                repository: { type: string, example: owner/repo }
+                issue: { type: integer, minimum: 1 }
+                action: { type: string, enum: [raise, lower, reset] }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200":
+          description: Applied, unchanged, or dry run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result, label]
+                properties:
+                  result: { type: string, enum: [applied, unchanged, dry_run] }
+                  label: { type: [string, "null"] }
+        "400": { description: Invalid action, issue scope, reason or content type. }
+        "401": { description: Invalid or missing control bearer. }
+        "404": { description: Priority controls disabled or no eligible queue ticket. }
+        "409": { description: Priority direction, credential or label is not provisioned. }
+        "413": { description: Request body too large. }
+        "502": { description: Forgejo operation cannot be confirmed; inspect the ticket before retrying. }
   /api/control/drain:
     post:
       operationId: controlDrain
@@ -297,10 +352,10 @@ paths:
                   - $ref: "#/components/schemas/UpstreamRejected"
                   - { $ref: "#/components/schemas/Error", properties: { error: { const: upstream_unavailable } } }
         "503":
-          description: Another request is processing this delivery.
+          description: Another request is processing this delivery, or the Forgejo RC proposal handoff is unavailable or unconfirmed.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: delivery_in_progress } } }
+              schema: { $ref: "#/components/schemas/Error", properties: { error: { enum: [delivery_in_progress, release_proposal_unavailable, release_proposal_dispatch_unconfirmed] } } }
   /webhooks/gitea:
     post:
       operationId: receiveGiteaWebhook
@@ -412,6 +467,27 @@ paths:
         "200": { $ref: "#/components/responses/StatusHtml" }
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/queue:
+    get:
+      operationId: getRepositoryQueue
+      summary: Read the current queue for one allowed repository
+      description: *statusAccess
+      security: *statusSecurity
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          description: The configured owner/repository identifier (case-insensitive).
+          schema: { type: string, example: owner/repo }
+      responses:
+        "200":
+          description: Current running, startable and waiting rows. Startable order is local to this repository.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueView" }
+        "400": { description: A single repository parameter is required. }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { description: Queue is unavailable or repository is not allowed. }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -680,6 +756,35 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    QueueEntry:
+      type: object
+      additionalProperties: false
+      required: [issue, title, url, kind, priority, priority_source, root, queued_since, reason]
+      properties:
+        issue: { type: integer }
+        title: { type: string }
+        url: { type: [string, "null"], format: uri }
+        kind: { type: string }
+        priority: { type: integer }
+        priority_source: { type: [string, "null"], description: Direct priority label when known. }
+        root: { type: integer }
+        queued_since: { type: string, format: date-time }
+        reason: { type: [string, "null"] }
+    QueueView:
+      type: object
+      additionalProperties: false
+      required: [repository, running, startable, waiting]
+      properties:
+        repository: { type: string }
+        running:
+          type: array
+          items: { $ref: "#/components/schemas/QueueEntry" }
+        startable:
+          type: array
+          items: { $ref: "#/components/schemas/QueueEntry" }
+        waiting:
+          type: array
+          items: { $ref: "#/components/schemas/QueueEntry" }
     ControlError:
       type: object
       required: [error]
@@ -809,7 +914,7 @@ components:
         status:
           type: string
           description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
-          examples: [queued, dry_run, forwarded, recorded]
+          examples: [queued, dry_run, forwarded, recorded, proposal_dispatched]
         delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     StatusSnapshot:
       type: object

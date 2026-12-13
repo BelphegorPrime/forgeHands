@@ -316,14 +316,14 @@ export class Scheduler {
   }
 
   // The queue view sorts by the same comparison that pickNext uses to pick a single head.
-  orderQueued(jobs: Job[], now: number): Job[] {
-    return this.sortQueued(jobs, now, inheritedPriorities(this.host, now));
+  orderQueued(jobs: Job[], now: number, inherited = inheritedPriorities(this.host, now, false)): Job[] {
+    return this.sortQueued(jobs, now, inherited);
   }
 
   // Copy `jobs` sorted with `before` against the given inheritance snapshot, so every caller sorts by the same comparison.
   private sortQueued(jobs: Job[], now: number, inherited: Map<string, number>): Job[] {
     return [...jobs].sort((a, b) =>
-      this.before(a, b, now, inherited) ? -1 : this.before(b, a, now, inherited) ? 1 : 0,
+      this.before(a, b, now, inherited, false) ? -1 : this.before(b, a, now, inherited, false) ? 1 : 0,
     );
   }
 
@@ -333,12 +333,12 @@ export class Scheduler {
   // the control API, the higher first, and a waiting ticket gains priority over time so it cannot be starved); then the lowest own issue number;
   // then the job that was queued first. With PRIORITY_INHERIT a queued ticket that a waiting ticket is held back by ranks with that waiting ticket's
   // priority (`inherited`, keyed "repo#n", see inheritedPriorities): the blocker goes ahead of routine work instead of behind it.
-  before(a: Job, b: Job, now: number, inherited: Map<string, number> = new Map()): boolean {
+  before(a: Job, b: Job, now: number, inherited: Map<string, number> = new Map(), report = true): boolean {
     const begun = (job: Job) => (job.event.pull_request || job.event.type === 'epic.done' ? 0 : 1);
     if (begun(a) !== begun(b)) return begun(a) < begun(b);
     const priority = (job: Job) =>
       Math.max(
-        effectivePriority(job, this.host, now),
+        effectivePriority(job, this.host, now, report),
         inherited.get(job.event.repository.full_name.toLowerCase() + '#' + job.event.issue.number) ?? -Infinity,
       );
     if (priority(a) !== priority(b)) return priority(a) > priority(b);
@@ -358,13 +358,15 @@ export class Scheduler {
   holdOf(
     job: Job,
     now: number,
+    readOnly = false,
   ): {
     reason: 'control' | 'clone_breaker' | 'disk' | 'quota' | 'concurrency' | 'hourly';
     tier?: string;
     scope?: 'global' | 'tier';
   } | null {
     if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
-    if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
+    const clone = this.host.cloneBreaker;
+    if (readOnly ? clone.wouldBlock(now) : clone.holds() && !clone.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
     const limits = activeRuntimeLimits(this.host.jobs, now)?.values;

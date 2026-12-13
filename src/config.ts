@@ -560,6 +560,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  const proposalFrom = env.FORGEJO_RELEASE_PROPOSAL_FROM;
+  const releaseProposalFrom = proposalFrom ? parseCommentTime(proposalFrom) : null;
+  if (proposalFrom && (!releaseCommandRecord || releaseProposalFrom === null || releaseHoldFrom !== null))
+    throw new Error(
+      'FORGEJO_RELEASE_PROPOSAL_FROM needs an RFC3339 timestamp, FORGEJO_RELEASE_COMMAND_RECORD=1, and no held-intent cutoff',
+    );
   // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
   const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
   const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
@@ -617,6 +623,36 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     throw new Error('CONTROL_TOKEN must differ from STATUS_TOKEN');
   if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'CONTROL_TOKEN'))
     throw new Error('CONTROL_TOKEN must not be listed in AGENT_SECRETS');
+  const priorityLoginRaw = env.PRIORITY_CONTROL_LOGIN || '';
+  const priorityToken = env.PRIORITY_CONTROL_FORGE_TOKEN || '';
+  const priorityLabels = parsePriorityLabels(env.PRIORITY_LABELS);
+  const priorityControl =
+    priorityLoginRaw || priorityToken
+      ? { login: parseHumanLogin(priorityLoginRaw)?.toLowerCase() ?? '', token: priorityToken }
+      : null;
+  if (
+    priorityControl &&
+    (!direct ||
+      forge !== 'forgejo' ||
+      !controlToken ||
+      !forgeUrl ||
+      !forgeToken ||
+      !priorityControl.login ||
+      priorityControl.login === humanLogin?.toLowerCase() ||
+      !allowedSenders ||
+      allowedSenders.has(priorityControl.login) ||
+      releaseAllowedSenders.has(priorityControl.login) ||
+      !/^[\x21-\x7e]{16,512}$/.test(priorityControl.token) ||
+      [statusToken, controlToken, forgeToken, forgejoSecret, env.OPENHANDS_API_KEY].includes(priorityControl.token) ||
+      env.AGENT_SECRETS?.split(',').some((name) => {
+        const key = name.trim();
+        return key === 'PRIORITY_CONTROL_FORGE_TOKEN' || env[key] === priorityControl.token;
+      }) ||
+      !priorityLabels.size)
+  )
+    throw new Error(
+      'Queue priority writes need a dedicated Forgejo identity excluded from allowed senders, priority labels, and CONTROL_TOKEN',
+    );
   const statusPublic = statusPublicOf(env.STATUS_PUBLIC);
   if (statusPublic && statusToken !== null)
     throw new Error(
@@ -642,12 +678,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
+    releaseProposalFrom,
     releasePlanFrom,
     releasePlanProfile,
     hotfixHoldFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
+    priorityControl,
   };
 
   if (!direct) {

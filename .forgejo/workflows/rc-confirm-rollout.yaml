@@ -1,0 +1,68 @@
+name: Confirm RC rollout
+run-name: Confirm RC rollout ${{ inputs.rc_tag }} ${{ inputs.rc_commit }} ${{ inputs.image_digest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      rc_tag:
+        description: "Tested Forgejo RC tag (vX.Y.Z-rc.N)"
+        required: true
+        type: string
+      rc_commit:
+        description: "Exact Git commit from the tested RC"
+        required: true
+        type: string
+      image_digest:
+        description: "Tested sha256 OCI index digest"
+        required: true
+        type: string
+      confirm_tested:
+        description: "I tested this RC on the same running container before and after the test, and cleanup succeeded"
+        required: true
+        type: boolean
+
+jobs:
+  confirm:
+    name: Validate RC rollout confirmation
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_RC_ROLLOUT_CONFIRMATION == '1' && github.actor == vars.FORGEHANDS_RC_PUBLISH_APPROVER
+    runs-on: docker
+    timeout-minutes: 5
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected workflow checkout
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "${SERVER}/${REPO}.git"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Validate and record the authenticated operator attestation
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_WORKFLOW_SHA: ${{ github.sha }}
+          RC_ROLLOUT_RUN_ID: ${{ github.run_id }}
+          RC_ROLLOUT_EVENT: ${{ github.event_name }}
+          TESTED: ${{ inputs.confirm_tested }}
+          TAG: ${{ inputs.rc_tag }}
+          COMMIT: ${{ inputs.rc_commit }}
+          DIGEST: ${{ inputs.image_digest }}
+        run: |
+          set -euo pipefail
+          test "$TESTED" = "true"
+          node tools/rc-confirm-rollout.ts "$TAG" "$COMMIT" "$DIGEST" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

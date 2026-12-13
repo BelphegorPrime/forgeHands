@@ -160,6 +160,8 @@ interface BaseConfig {
   allowedSenders: Set<string> | null;
   statusToken: string | null;
   controlToken: string | null;
+  /** Optional dedicated Forgejo service identity for operator-backed priority changes, never given to workers. */
+  priorityControl: { login: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
   dataFile: string;
@@ -178,6 +180,8 @@ interface BaseConfig {
   releaseCommandRecord: boolean;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
+  /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
+  releaseProposalFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
   /** Optional cutoff for signed, non-executable hotfix holds. */
