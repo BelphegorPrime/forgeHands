@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -258,11 +258,16 @@ test('a job recovered after restart starts a new root and reports recovered_or_i
   const before = h.clock.at;
   assert.equal((await h.post(1, 'd1')).body.status, 'queued');
   const recovered = new RecordingTracing(() => 0);
-  const restarted = new Dispatcher(h.config, h.jobs, h.send, quiet, () => h.clock.at, undefined, recovered);
+  const snapshot = join(h.dir, 'restarted-jobs.json');
+  await copyFile(join(h.dir, 'jobs.json'), snapshot);
+  const restoredJobs = new JobStore(snapshot);
+  await restoredJobs.load();
+  const restarted = new Dispatcher(h.config, restoredJobs, h.send, quiet, () => h.clock.at, undefined, recovered);
+  assert.equal(restoredJobs.list('queued').length, 1);
   h.clock.at += 1_000;
   await restarted.changeControl('resume', {}, 'trace test');
   await restarted.tick();
-  assert.equal(h.jobs.list('running').length, 1);
+  assert.equal(restoredJobs.list('running').length, 1);
 
   assert.equal(named(recovered, 'dispatch.queue_wait').length, 0, 'no queue duration is fabricated');
   const job = named(recovered, 'dispatch.job')[0];
