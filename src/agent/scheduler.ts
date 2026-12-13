@@ -751,6 +751,7 @@ export class Scheduler {
       delete job.nudge_gave_up;
       this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
+      delete job.tokens_observed;
       if (job.cost !== undefined) job.cost_seen = 0;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
