@@ -174,10 +174,23 @@ export async function openProposal(
       title: 'WIP: chore: release v' + version,
       head: branch,
       base: baseBranch,
-      body:
-        proof +
-        '\n\nReview the version files and changelog on this exact head. Merge only after CI passes. ' +
-        'This draft does not publish; tagging requires a separate approval after merge CI.',
+      body: [
+        proof,
+        '',
+        '## Release review checklist',
+        '',
+        'Exact proposal head: `' + candidate + '`.',
+        '[Release commit range](' + primary + '/' + FORGEJO_REPOSITORY + '/compare/' + priorSha + '...' + source + ').',
+        '',
+        '- [ ] Reconcile the changelog with the commit range: every release-worthy change is covered, deliberate omissions make sense, and every entry is supported by a commit.',
+        '- [ ] Mark breaking changes and link to upgrade guidance for any removed or renamed settings, files, labels or endpoints. If guidance is missing, do not merge yet.',
+        '- [ ] Check that `package.json`, `package-lock.json` (including its root package) and `openapi.yaml` all report `' +
+          version +
+          '`, and the diff changes only those files and `CHANGELOG.md`.',
+        '- [ ] Verify CI on this proposal head and merge as the human operator. If the head changes, review the new head.',
+        '',
+        'This checklist is not approval. Tagging still requires green CI on the exact merge commit and separate operator approval.',
+      ].join('\n'),
     }),
   );
   need(
