@@ -63,6 +63,8 @@ import {
   AUDIT_SCHEMA_VERSION,
   decodeAuditEvent,
   projectAudit,
+  reconcileAudit,
+  retainAudit,
   type AuditEvent,
   type AuditGap,
   type AuditGapKind,
@@ -372,7 +374,7 @@ export class JobStore {
   }
 
   // Malformed audit rows are dropped with a bounded safe marker; they must never stop valid jobs below from loading.
-  private loadAudit(raw: unknown): void {
+  private loadAudit(raw: unknown, now: number): void {
     if (raw === undefined) {
       this.auditGaps = [{ kind: 'legacy' }];
       this.refreshAuditRetention();
@@ -390,6 +392,7 @@ export class JobStore {
     const eventIds = new Set<string>();
     const sequences = new Set<number>();
     const gaps: AuditGap[] = [];
+    let previousSequence = 0;
     let corruptGaps = 0;
     let highWater = 0;
     const corrupt = (sequence?: number): void => {
@@ -419,13 +422,15 @@ export class JobStore {
             }
             continue;
           }
-          if (eventIds.has(event.eventId) || sequences.has(event.sequence)) {
+          // A duplicate identity or a row that moves backwards is corrupt evidence, so the first copy is kept and the sequence marked.
+          if (eventIds.has(event.eventId) || sequences.has(event.sequence) || event.sequence <= previousSequence) {
             corrupt(event.sequence);
             this.noteAuditDiagnostic('load_corrupt');
             continue;
           }
           eventIds.add(event.eventId);
           sequences.add(event.sequence);
+          previousSequence = event.sequence;
           events.push(event);
           highWater = Math.max(highWater, event.sequence);
         }
@@ -460,25 +465,37 @@ export class JobStore {
       }
     }
 
-    events.sort((a, b) => a.sequence - b.sequence);
-    this.auditEvents = events;
-    this.auditGaps = gaps;
-    this.auditHighWaterSequence = highWater;
+    // Bound and reconcile what the file held before it becomes the in-memory committed state.
+    const retained = retainAudit(
+      reconcileAudit({
+        events,
+        gaps,
+        retainedFromSequence: events.length > 0 ? events[0].sequence : highWater + 1,
+        highWaterSequence: highWater,
+      }),
+      now,
+    );
+    this.auditEvents = retained.events;
+    this.auditGaps = retained.gaps;
+    this.auditHighWaterSequence = retained.highWaterSequence;
     this.refreshAuditRetention();
   }
 
-  private auditForWrite(batchEvents: AuditEvent[], batchGaps: AuditGap[]): AuditSnapshot {
+  private auditForWrite(batchEvents: AuditEvent[], batchGaps: AuditGap[], now: number): AuditSnapshot {
     const events = [...this.auditEvents, ...batchEvents];
     const gaps = [...this.auditGaps, ...batchGaps];
     let highWater = this.auditHighWaterSequence;
     for (const event of events) highWater = Math.max(highWater, event.sequence);
     for (const gap of gaps) if (gap.sequence !== undefined) highWater = Math.max(highWater, gap.sequence);
-    return {
-      events,
-      gaps,
-      retainedFromSequence: events.length > 0 ? events[0].sequence : highWater + 1,
-      highWaterSequence: highWater,
-    };
+    return retainAudit(
+      reconcileAudit({
+        events,
+        gaps,
+        retainedFromSequence: events.length > 0 ? events[0].sequence : highWater + 1,
+        highWaterSequence: highWater,
+      }),
+      now,
+    );
   }
 
   setRiskRecord(record: RiskRecord): void {
@@ -547,7 +564,7 @@ export class JobStore {
     return this.closedTickets().has(ticket);
   }
 
-  async load(): Promise<void> {
+  async load(now = Date.now()): Promise<void> {
     let text: string;
     try {
       text = await readFile(this.file, 'utf8');
@@ -575,7 +592,7 @@ export class JobStore {
       }
       this.jobs.set(job.id, job as unknown as Job);
     });
-    this.loadAudit(content.audit);
+    this.loadAudit(content.audit, now);
     for (const collection of [...COLLECTIONS, JobStore.DECISIONS])
       collection.load(this, content?.[collection.file], drop);
     // Setters recorded before #357 (`priority_setters`) may name a human who only edited an issue that already had the label, so they carry
@@ -887,7 +904,7 @@ export class JobStore {
     // Capture the audit batch before the first I/O: a record staged while the rename is in flight belongs to the next write.
     const batchEvents = this.pendingAuditEvents.slice();
     const batchGaps = this.pendingAuditGaps.slice();
-    const audit = this.auditForWrite(batchEvents, batchGaps);
+    const audit = this.auditForWrite(batchEvents, batchGaps, now);
     const content: Record<string, unknown> = {
       version: LEDGER_VERSION,
       jobs: [...this.jobs.values()],

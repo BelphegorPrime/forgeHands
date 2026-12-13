@@ -1609,8 +1609,8 @@ test('a large audit batch commits without exceeding the argument limit', async (
   await store.persist(NOW);
 
   const snapshot = store.auditSnapshot();
-  assert.equal(snapshot.gaps.length, count);
+  assert.equal(snapshot.gaps.length, 256, 'the committed snapshot keeps only the newest bounded gaps');
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(saved.audit.gaps.length, count);
+  assert.equal(saved.audit.gaps.length, 256);
   assert.deepEqual(saved.audit.gaps, snapshot.gaps, 'disk and snapshot agree after a large commit');
 });
