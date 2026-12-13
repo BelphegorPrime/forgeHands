@@ -1,0 +1,120 @@
+name: Publish approved ForgeHands hotfix
+run-name: 'Publish hotfix #${{ inputs.pull_request }} ${{ inputs.reviewed_sha }} ${{ inputs.merge_sha }} ${{ inputs.confirm_tag }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Exact merged hotfix pull request number
+        required: true
+        type: string
+      reviewed_sha:
+        description: Exact reviewed hotfix PR head
+        required: true
+        type: string
+      merge_sha:
+        description: Exact green maintenance merge
+        required: true
+        type: string
+      confirm_tag:
+        description: Exact stable patch tag
+        required: true
+        type: string
+      confirm_publish:
+        description: I explicitly authorize publishing this reviewed patch
+        required: true
+        default: false
+        type: boolean
+      stage_run_id:
+        description: Native run ID of the successful staging attestation
+        required: true
+        type: string
+
+concurrency:
+  group: forgehands-hotfix-publication
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Publish approved hotfix
+    if: github.ref == 'refs/heads/master' && inputs.confirm_publish == true && vars.FORGEHANDS_HOTFIX_PUBLISH == '1' && github.actor == vars.FORGEHANDS_HOTFIX_PUBLISH_OPERATOR
+    runs-on: docker
+    timeout-minutes: 18
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected verifier
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "https://git.szb.marcel.codes/marcel/forgehands.git"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://git.szb.marcel.codes/marcel/forgehands.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: token $TOKEN" \
+            git -c http.followRedirects=false fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Verify the native stage, operator confirmation and exact push CI
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          GITHUB_READ_TOKEN: ${{ secrets.FORGEHANDS_HOTFIX_GITHUB_READ_TOKEN }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_HOTFIX_TAG_TOKEN }}
+          HOTFIX_PUBLISH: ${{ vars.FORGEHANDS_HOTFIX_PUBLISH }}
+          PUBLISH_OPERATOR: ${{ vars.FORGEHANDS_HOTFIX_PUBLISH_OPERATOR }}
+          STAGE_SERVICE: ${{ vars.FORGEHANDS_HOTFIX_STAGE_SERVICE }}
+          PUBLISH_ACTOR: ${{ github.actor }}
+          PUBLISH_REF: ${{ github.ref }}
+          PUBLISH_EVENT: ${{ github.event_name }}
+          PUBLISH_RUN_ID: ${{ github.run_id }}
+          STAGE_RUN_ID: ${{ inputs.stage_run_id }}
+          HOTFIX_PR: ${{ inputs.pull_request }}
+          HOTFIX_REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          HOTFIX_MERGE_SHA: ${{ inputs.merge_sha }}
+          HOTFIX_TAG: ${{ inputs.confirm_tag }}
+          HOTFIX_CONFIRM: ${{ inputs.confirm_publish }}
+        run: |
+          set -euo pipefail
+          node tools/hotfix/publish.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      - name: Record the stable patch only when both images match the merge
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_HOTFIX_TAG_TOKEN }}
+          HOTFIX_PUBLISH: ${{ vars.FORGEHANDS_HOTFIX_PUBLISH }}
+          PUBLISH_OPERATOR: ${{ vars.FORGEHANDS_HOTFIX_PUBLISH_OPERATOR }}
+          PUBLISH_ACTOR: ${{ github.actor }}
+          PUBLISH_REF: ${{ github.ref }}
+          PUBLISH_EVENT: ${{ github.event_name }}
+          HOTFIX_TAG: ${{ inputs.confirm_tag }}
+          HOTFIX_MERGE_SHA: ${{ inputs.merge_sha }}
+          HOTFIX_CONFIRM: ${{ inputs.confirm_publish }}
+        run: |
+          set -euo pipefail
+          for _ in {1..20}; do
+            if result="$(node tools/hotfix/publish.ts --record "$HOTFIX_TAG" "$HOTFIX_MERGE_SHA")"; then
+              printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            case "$result" in
+              *image_registry_unavailable*) sleep 30 ;;
+              *) printf '%s\n' "$result"; exit 1 ;;
+            esac
+          done
+          printf '%s\n' "$result"
+          exit 1

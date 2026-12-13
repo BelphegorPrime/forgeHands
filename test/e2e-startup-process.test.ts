@@ -47,7 +47,7 @@ test('the service process refuses intake before recovery and retries from the sa
     startTree: baseline,
     scenario: 'revert-on-red',
   };
-  jobs.meta.e2e = { running };
+  jobs.ledgerMeta.e2e = { running };
   await jobs.persist();
   const original = await readFile(file);
 

@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
 import { createApp } from '../src/server/app.ts';
+import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -100,6 +100,7 @@ test('/status.json returns the hidden count, and ?all=1 returns every ticket (th
     merger: { decisions: new Map() },
     reminder: { waiting: new Map() },
     operatorWaiting: () => [],
+    operatorInboxWaiting: () => [],
     workspace: { state: () => null, enabled: false },
     cooldowns: new Map(),
     idleState: () => null,

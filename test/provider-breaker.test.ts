@@ -17,9 +17,9 @@ const quiet = { error() {} };
 
 class CountedJobStore extends JobStore {
   persistCalls = 0;
-  override persist(now?: number): Promise<void> {
+  override write(now: number): Promise<void> {
     this.persistCalls++;
-    return super.persist(now);
+    return super.write(now);
   }
 }
 
@@ -58,9 +58,9 @@ test('a duplicate while closed persists expired evidence only once', async () =>
 
   let writes = 0;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return super.persist(now);
+      return super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -124,9 +124,9 @@ test('a held failure prunes expired entries even when the state stays open', asy
   let writes = 0;
   let fail = true;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return fail ? Promise.reject(new Error('disk')) : super.persist(now);
+      return fail ? Promise.reject(new Error('disk')) : super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -173,9 +173,9 @@ test('advance skips invalid persisted tier keys without writing or emitting', as
 
   let writes = 0;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return super.persist(now);
+      return super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -195,7 +195,7 @@ test('advance skips invalid persisted tier keys without writing or emitting', as
 test('a failed ledger write rolls back and emits nothing', async () => {
   await fresh();
   // Force persistence failure to exercise rollback without altering the real ledger implementation.
-  class FailingStore extends JobStore { override persist(): Promise<void> { return Promise.reject(new Error('disk')); } }
+  class FailingStore extends JobStore { override write(): Promise<void> { return Promise.reject(new Error('disk')); } }
   const failing = new FailingStore(file, quiet); await failing.load();
   const b = new ProviderBreaker(failing, () => t, quiet);
   let emitted = false; b.onTransition(() => { emitted = true; });
@@ -211,7 +211,7 @@ test('a failure after the hold is not reported as held if the ledger write rolls
   assert.equal(before?.state, 'open');
 
   class FailingStore extends JobStore {
-    override persist(): Promise<void> {
+    override write(): Promise<void> {
       return Promise.reject(new Error('disk'));
     }
   }
@@ -456,10 +456,198 @@ test('a failed ledger write on claim returns held and leaves no trial', async ()
   await fresh(); await failures();
   t += PROVIDER_BREAKER_HOLD_MS;
   class FailingStore extends JobStore {
-    override persist(): Promise<void> { return Promise.reject(new Error('disk')); }
+    override write(): Promise<void> { return Promise.reject(new Error('disk')); }
   }
   const failing = new FailingStore(file, quiet); await failing.load();
   const b = new ProviderBreaker(failing, () => t, quiet);
   assert.equal(await b.claim('tier-a', 'owner-1'), 'held');
   assert.equal(failing.meta.provider_breakers?.['tier-a']?.trial, null);
+});
+
+async function persistAndReopen(): Promise<{ jobs: JobStore; breaker: ProviderBreaker }> {
+  await jobs.persist(t);
+  const reopened = new JobStore(file, quiet);
+  await reopened.load();
+  const b = new ProviderBreaker(reopened, () => t, quiet);
+  return { jobs: reopened, breaker: b };
+}
+
+test('an open hold survives a restart', async () => {
+  await fresh(); await failures();
+  const snap = breaker.snapshot('tier-a');
+  assert.equal(snap.state, 'open');
+  assert.equal(snap.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  const { breaker: b } = await persistAndReopen();
+  assert.deepEqual(b.snapshot('tier-a'), snap);
+  assert.equal(b.canStart('tier-a'), false);
+  assert.equal(await b.claim('tier-a', 'owner-1'), 'held');
+  t += PROVIDER_BREAKER_HOLD_MS + 1;
+  assert.equal(b.canStart('tier-a'), true);
+});
+
+test('a claimed unconfirmed trial survives a restart and only its owner resumes it', async () => {
+  await fresh(); await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
+  const { breaker: b } = await persistAndReopen();
+  const snap = b.snapshot('tier-a');
+  assert.equal(snap.state, 'half_open');
+  assert.equal(snap.trial_until, t + PROVIDER_BREAKER_TRIAL_MS);
+  assert.equal(await b.claim('tier-a', 'owner-2'), 'held');
+  assert.equal(await b.claim('tier-a', 'owner-1'), 'trial');
+  assert.equal(b.snapshot('tier-a').state, 'half_open');
+});
+
+test('a confirmed trial survives a restart and only its conversation settles it', async () => {
+  await fresh(); await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
+  await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
+  const { breaker: b } = await persistAndReopen();
+  const snap = b.snapshot('tier-a');
+  assert.equal(snap.state, 'half_open');
+  assert.equal(snap.trial_until, t + PROVIDER_BREAKER_TRIAL_MS);
+  await b.settle('tier-a', 'other-conv', true);
+  assert.equal(b.snapshot('tier-a').state, 'half_open');
+  await b.settle('tier-a', 'conv-trial', true);
+  assert.equal(b.snapshot('tier-a').state, 'closed');
+});
+
+test('a trial that timed out during downtime reopens with a fresh hold on advance', async () => {
+  await fresh(); await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
+  await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
+  t += PROVIDER_BREAKER_TRIAL_MS + 1;
+  const { breaker: b } = await persistAndReopen();
+  const transitions: [string, string, string][] = [];
+  b.onTransition((from, to, tier) => transitions.push([tier, from, to]));
+
+  await b.advance();
+  assert.equal(b.snapshot('tier-a').state, 'open');
+  assert.equal(b.snapshot('tier-a').retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.deepEqual(transitions, [['tier-a', 'half_open', 'open']]);
+
+  const persisted = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(persisted.meta.provider_breakers['tier-a'].state, 'open');
+  assert.equal(persisted.meta.provider_breakers['tier-a'].retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(persisted.meta.provider_breakers['tier-a'].trial, null);
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.state, 'open');
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(reloaded.meta.provider_breakers?.['tier-a']?.trial, null);
+});
+
+test('the failure window survives a restart', async () => {
+  await fresh();
+  assert.equal(await breaker.reportFailure('tier-a', 'conv-1'), false);
+  assert.equal(await breaker.reportFailure('tier-a', 'conv-2'), false);
+  assert.equal(breaker.snapshot('tier-a').state, 'closed');
+  const { breaker: b } = await persistAndReopen();
+  assert.equal(b.snapshot('tier-a').state, 'closed');
+  assert.equal(await b.reportFailure('tier-a', 'conv-3'), true);
+  assert.equal(b.snapshot('tier-a').state, 'open');
+});
+
+test('a closed breaker after a successful trial stays closed after a restart with an empty window', async () => {
+  await fresh(); await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
+  await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
+  await breaker.settle('tier-a', 'conv-trial', true);
+  assert.equal(breaker.snapshot('tier-a').state, 'closed');
+  const { jobs, breaker: b } = await persistAndReopen();
+  const snap = b.snapshot('tier-a');
+  assert.equal(snap.state, 'closed');
+  assert.equal(b.snapshot('tier-a').retry_at, null);
+  assert.deepEqual(jobs.meta.provider_breakers?.['tier-a']?.failures, []);
+  assert.equal(b.canStart('tier-a'), true);
+});
+
+test('no transition is emitted by loading the ledger or by snapshot', async () => {
+  await fresh(); await failures();
+  await jobs.persist(t);
+  const reopened = new JobStore(file, quiet);
+  const b = new ProviderBreaker(reopened, () => t, quiet);
+  const transitions: unknown[] = [];
+  b.onTransition(() => transitions.push(1));
+  await reopened.load();
+  assert.deepEqual(transitions, []);
+  b.snapshot('tier-a');
+  assert.deepEqual(transitions, []);
+});
+
+test('corrupt tier records do not reset healthy siblings', async () => {
+  const good = {
+    state: 'open',
+    opened_at: t - 1000,
+    retry_at: t + PROVIDER_BREAKER_HOLD_MS,
+    trial: null,
+    failures: [{ conversation: 'conv-1', at: t - 2000 }, { conversation: 'conv-2', at: t - 1000 }, { conversation: 'conv-3', at: t - 500 }],
+  };
+  const ledger = {
+    version: 2,
+    jobs: [],
+    meta: {
+      digest_sent: '2023-11-14',
+      provider_breakers: {
+        good,
+        'bad-state': { ...good, state: 'bogus' },
+        'bad-failures': { ...good, failures: 'x' },
+        ['__proto__']: good,
+      },
+    },
+  };
+  await writeFile(file, JSON.stringify(ledger));
+  const store = new JobStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+  const goodSnap = b.snapshot('good');
+  assert.equal(goodSnap.state, 'open');
+  assert.equal(goodSnap.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(b.snapshot('bad-state').state, 'closed');
+  assert.equal(b.snapshot('bad-failures').state, 'closed');
+  assert.equal(Object.hasOwn(store.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(store.meta.provider_breakers!['__proto__'].state, 'open');
+  assert.deepEqual(Object.keys(store.meta.provider_breakers!), ['good', '__proto__']);
+  assert.equal(await b.reportFailure('good', 'conv-4'), true);
+  assert.equal(b.snapshot('good').state, 'open');
+  // While open, reportFailure records nothing: the window stays as loaded.
+  await store.persist(t);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(Object.hasOwn(saved.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(saved.meta.provider_breakers!['__proto__'].state, 'open');
+  assert.deepEqual(Object.keys(saved.meta.provider_breakers!), ['good', '__proto__']);
+  assert.deepEqual(saved.meta.provider_breakers!.good.failures.map((e: { conversation: string }) => e.conversation), ['conv-1', 'conv-2', 'conv-3']);
+  assert.equal(saved.meta.digest_sent, '2023-11-14');
+  assert.equal(saved.version, 4);
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.equal(Object.hasOwn(reloaded.meta.provider_breakers!, '__proto__'), true);
+  assert.equal(reloaded.meta.provider_breakers!['__proto__'].state, 'open');
+});
+
+test('an old ledger without provider_breakers loads and keeps unrelated data', async () => {
+  const ledger = {
+    version: 2,
+    jobs: [{ id: 'job-1', key: 'owner/hello#1:ai:ready', label: 'ai:ready', event: {}, status: 'done', created: t, finished: t, attempts: 0 }],
+    meta: { digest_sent: '2023-11-14' },
+  };
+  await writeFile(file, JSON.stringify(ledger));
+  const store = new JobStore(file, quiet);
+  await store.load();
+  assert.equal(store.meta.digest_sent, '2023-11-14');
+  assert.equal(store.meta.provider_breakers, undefined);
+  const b = new ProviderBreaker(store, () => t, quiet);
+  assert.equal(await b.reportFailure('tier-a', 'conv-1'), false);
+  assert.equal(await b.reportFailure('tier-a', 'conv-2'), false);
+  assert.equal(await b.reportFailure('tier-a', 'conv-3'), true);
+  await store.persist(t);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.version, 4);
+  assert.equal(saved.meta.digest_sent, '2023-11-14');
+  assert.equal(saved.jobs.length, 1);
+  assert.equal(saved.jobs[0].id, 'job-1');
+  assert.deepEqual(Object.keys(saved.meta.provider_breakers!), ['tier-a']);
 });

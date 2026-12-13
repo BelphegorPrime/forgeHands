@@ -195,6 +195,7 @@ export interface DashboardStatus {
     max_runs_per_hour: number;
   };
   clone_breaker: CloneBreakerStatus;
+  provider_breakers?: Record<string, CloneBreakerStatus>;
   notify: { channels: string[]; immediate: string[]; digest: string | null };
   dry_run: { repositories: string[] | 'all'; would_write: unknown[] } | null;
   summary: Record<

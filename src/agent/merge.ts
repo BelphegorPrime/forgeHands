@@ -1,19 +1,18 @@
-import { storedHotfixForPull } from '../release/hotfix-worker.ts';
+import { DryLog, isDry } from '../dry.ts';
 import { createForge, createTransport } from '../forge/index.ts';
-import { DryLog } from '../dry.ts';
-import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { metrics } from '../metrics.ts';
-import { NO_NOTIFY, mentionOf, pullUrl } from '../notify/index.ts';
-import { immediateMessage } from '../notify/texts.ts';
 import { checksMessage } from '../notify/checks.ts';
+import type { Notify } from '../notify/index.ts';
+import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
+import type { Facts } from '../notify/texts.ts';
+import { immediateMessage } from '../notify/texts.ts';
+import { storedHotfixForPull } from '../release/hotfix/worker.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge, Transport } from '../types/forge.ts';
+import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
+import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
-import type { Facts } from '../notify/texts.ts';
-import type { Notify } from '../notify/index.ts';
-import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
-import type { Forge, Transport } from '../types/forge.ts';
-import type { JobStore } from '../store/jobs.ts';
-import { isDry } from '../dry.ts';
 
 const PAGE = 50;
 const MAX_FILES = 1000;
@@ -676,13 +675,20 @@ export class Merger {
   }
 
   // The verdict of the pull request for this commit, from the source the operator chose (VERDICT_SOURCE).
-  async reviewOf(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
+  async reviewOf(
+    repository: string,
+    number: number,
+    sha: string,
+    withEvidence = false,
+    strict = false,
+  ): Promise<ReviewResult> {
     const record = this.ledger?.reviewRounds.get(this.ledger.reviewKey(repository, number));
     const result = await this.selectVerdict(
       repository,
       number,
       sha,
       withEvidence || Boolean(record && record.previous),
+      strict,
     );
     if (result.ok && result.trustedApproval && this.ledger && record?.previous) {
       delete record.previous;
@@ -698,25 +704,26 @@ export class Merger {
     number: number,
     sha: string,
     withEvidence: boolean,
+    strict = false,
   ): Promise<ReviewResult> {
     if (this.config.checksFromCi) {
       const refused = await this.checksVerdict(repository, sha);
       if (refused) return refused;
     }
     const source = this.config.verdictSource;
-    if (source === 'comment') return this.commentVerdict(repository, number, sha, withEvidence);
+    if (source === 'comment') return this.commentVerdict(repository, number, sha, withEvidence, strict);
     let native: ReviewResult;
     try {
-      native = await this.nativeVerdict(repository, number, sha, withEvidence);
+      native = await this.nativeVerdict(repository, number, sha, withEvidence, strict);
     } catch (error) {
       // Only `both` has another source to fall back on; `review` fails (the merge reports it) rather than guess.
-      if (source === 'review') throw error;
+      if (strict || source === 'review') throw error;
       this.logger.error('could not read the reviews of #' + number + ', going by the verdict comment:', error.message);
-      return this.commentVerdict(repository, number, sha, withEvidence);
+      return this.commentVerdict(repository, number, sha, withEvidence, strict);
     }
     if (native.ok || source === 'review' || native.reason === 'changes_requested') return native;
     // `both`: a verdict comment counts too, unless a current review asks for changes (that one wins).
-    return this.commentVerdict(repository, number, sha, withEvidence);
+    return this.commentVerdict(repository, number, sha, withEvidence, strict);
   }
 
   // CHECKS_FROM_CI: a head whose recorded check failed gets no OK, whatever the reviewer wrote. A head without any CI is reported once per
@@ -753,8 +760,9 @@ export class Merger {
     return { approvals, changes, any };
   }
 
-  private async nativeDecisions(repository: string, number: number, sha: string) {
+  private async nativeDecisions(repository: string, number: number, sha: string, strict = false) {
     const reviews = await this.forge.listReviews(repository, number);
+    if (strict && !Array.isArray(reviews)) throw new Error('Review list unavailable');
     const latest = new Map<string, Json>();
     for (const review of Array.isArray(reviews) ? reviews : []) {
       const login = String(review.user?.login || '').toLowerCase();
@@ -785,8 +793,14 @@ export class Merger {
     return { approvals, changes, any: latest.size > 0, rejection };
   }
 
-  async nativeVerdict(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
-    const { approvals, changes, any, rejection } = await this.nativeDecisions(repository, number, sha);
+  async nativeVerdict(
+    repository: string,
+    number: number,
+    sha: string,
+    withEvidence = false,
+    strict = false,
+  ): Promise<ReviewResult> {
+    const { approvals, changes, any, rejection } = await this.nativeDecisions(repository, number, sha, strict);
     if (changes.length) {
       const evidence = withEvidence && rejection?.official !== false && this.verdictEvidence('review', rejection, sha);
       return { ok: false, reason: 'changes_requested', ...(evidence ? { evidence } : {}) };
@@ -802,7 +816,13 @@ export class Merger {
 
   // The latest review comment of the current commit: written after the commit, long enough to hold evidence, and starting with
   // "Verdict: OK" or "Verdict: NOT OK". A comment of anybody counts (a human may review too); the latest one decides.
-  async commentVerdict(repository: string, number: number, sha: string, withEvidence = false): Promise<ReviewResult> {
+  async commentVerdict(
+    repository: string,
+    number: number,
+    sha: string,
+    withEvidence = false,
+    strict = false,
+  ): Promise<ReviewResult> {
     let since = 0;
     let knownHead = false;
     try {
@@ -817,7 +837,9 @@ export class Merger {
         error.message,
       );
     }
+    if (strict && !knownHead) throw new Error('Review head time unavailable');
     const comments = await this.forge.listComments(repository, number, 100);
+    if (strict && (!Array.isArray(comments) || comments.length >= 100)) throw new Error('Review history unavailable');
     const verdicts = (Array.isArray(comments) ? comments : [])
       .filter(
         (comment: Json) =>

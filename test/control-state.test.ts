@@ -55,7 +55,7 @@ test('writes, replaces, reloads and persists latest scoped decisions', async () 
 test('failed persistence restores the previous in-memory state', async () => {
   await applyControl(jobs, 'pause', {}, 'existing', NOW);
   const previous = structuredClone(jobs.meta);
-  jobs.persist = async () => {
+  jobs.write = async () => {
     throw new Error('write failed');
   };
   await assert.rejects(applyControl(jobs, 'resume', {}, 'new', NOW + 1), /write failed/);
@@ -63,7 +63,7 @@ test('failed persistence restores the previous in-memory state', async () => {
 });
 
 test('failed first persistence removes newly created control metadata', async () => {
-  jobs.persist = async () => {
+  jobs.write = async () => {
     throw new Error('write failed');
   };
   await assert.rejects(applyControl(jobs, 'pause', {}, 'new', NOW), /write failed/);

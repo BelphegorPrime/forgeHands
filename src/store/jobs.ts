@@ -118,6 +118,31 @@ export type DecisionResult =
   | { ok: true; record: DecisionRecord }
   | { ok: false; reason: 'invalid' | 'exists' | 'not_found' | 'stale_version'; current?: DecisionRecord };
 
+export type LedgerMeta = {
+  digest_sent?: string;
+  e2e?: E2eLedger;
+  clone_breaker?: CloneBreakerRecord;
+  provider_breakers?: Record<string, ProviderBreakerRecord>;
+  control?: Record<string, ControlRecord>;
+  idle_alert?: { since: number | null; alerted: boolean };
+  control_limits?: RuntimeLimitRecord;
+};
+
+// A copy a commit may change freely. A record keyed by a name taken from outside stays prototype-less, so a name such as `__proto__` stays plain data.
+function cloneMeta<T>(value: T): T {
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== null)
+    return structuredClone(value);
+  const copy = Object.create(null);
+  for (const [name, entry] of Object.entries(value))
+    Object.defineProperty(copy, name, {
+      value: structuredClone(entry),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  return copy;
+}
+
 export class JobStore {
   private decisions = new Map<string, DecisionRecord>();
   private staged: Map<string, DecisionRecord> | null = null;
@@ -147,14 +172,11 @@ export class JobStore {
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
-  meta: {
-    digest_sent?: string;
-    e2e?: E2eLedger;
-    clone_breaker?: CloneBreakerRecord;
-    provider_breakers?: Record<string, ProviderBreakerRecord>;
-    control?: Record<string, ControlRecord>;
-    control_limits?: RuntimeLimitRecord;
-  } = {};
+  ledgerMeta: LedgerMeta = {};
+  /** Readers only: assigning a key does not compile (nested values are not frozen). Change a fact with `commitMeta`, which persists it and rolls it back on a failed write. */
+  get meta(): Readonly<LedgerMeta> {
+    return this.ledgerMeta;
+  }
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
   dedupe = new Map<string, number>();
   /** Two-key merges on hold (TWO_KEYS_HOLD_MINUTES), per pull request ("repo#pr<n>"). Held until merged, cleared or the pull request changes; never pruned by age. */
@@ -538,12 +560,39 @@ export class JobStore {
     return result;
   }
 
+  /**
+   * Change one meta fact and write it: `mutate` gets a copy and returns the new value (undefined removes the key). A failed write brings the
+   * old value back (or deletes a new key) and throws; commits and their rollbacks share one queue, so they cannot undo each other.
+   */
+  commitMeta<K extends keyof LedgerMeta>(
+    key: K,
+    mutate: (draft: LedgerMeta[K] | undefined) => LedgerMeta[K] | undefined,
+    now = Date.now(),
+  ): Promise<void> {
+    return this.transact(async () => {
+      const meta = this.ledgerMeta;
+      const existed = Object.hasOwn(meta, key);
+      const previous = meta[key];
+      const next = mutate(cloneMeta(previous));
+      if (next === undefined) delete meta[key];
+      else meta[key] = next;
+      try {
+        await this.write(now);
+      } catch (error) {
+        if (existed) meta[key] = previous;
+        else delete meta[key];
+        throw error;
+      }
+    });
+  }
+
   persist(now = Date.now()): Promise<void> {
     this.writes = this.writes.catch(() => {}).then(() => this.write(now));
     return this.writes;
   }
 
-  private async write(now: number): Promise<void> {
+  /** Writes the ledger file. Public as the one seam where a test makes the disk fail or counts writes; production code goes through persist or commitMeta. */
+  async write(now: number): Promise<void> {
     const expired = (job: Job) => !ACTIVE.has(job.status) && (job.finished || job.created) < now - KEEP_MS;
     // A pending scope request still needs the originating worker's context.
     const pinnedWorkers = new Set<string>();
@@ -802,7 +851,15 @@ const META: Collection = {
   file: 'meta',
   load(store, raw, drop) {
     if (!isObject(raw)) return;
-    if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
+    if (string(raw.digest_sent)) store.ledgerMeta.digest_sent = raw.digest_sent;
+    if (isObject(raw.idle_alert)) {
+      const { since, alerted } = raw.idle_alert;
+      if (
+        (since === null || (typeof since === 'number' && Number.isSafeInteger(since) && since >= 0)) &&
+        typeof alerted === 'boolean'
+      )
+        store.ledgerMeta.idle_alert = { since, alerted };
+    }
     if (isObject(raw.e2e)) {
       const e2e: E2eLedger = {};
       if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
@@ -816,10 +873,10 @@ const META: Collection = {
         if (!interrupted.ok) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
         e2e.interrupted = interrupted.value;
       }
-      if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.meta.e2e = e2e;
+      if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.ledgerMeta.e2e = e2e;
     }
     const breaker = decodeCloneBreaker(raw.clone_breaker);
-    if (breaker.ok) store.meta.clone_breaker = breaker.value;
+    if (breaker.ok) store.ledgerMeta.clone_breaker = breaker.value;
     if (isObject(raw.provider_breakers)) {
       const breakers: Record<string, ProviderBreakerRecord> = Object.create(null);
       for (const [tier, value] of Object.entries(raw.provider_breakers)) {
@@ -827,11 +884,11 @@ const META: Collection = {
           Object.defineProperty(breakers, tier, { value, enumerable: true, writable: true, configurable: true });
         else drop('meta.provider_breakers', tier);
       }
-      if (Object.keys(breakers).length) store.meta.provider_breakers = breakers;
+      if (Object.keys(breakers).length) store.ledgerMeta.provider_breakers = breakers;
     }
     if (raw.control_limits !== undefined) {
       const limits = decodeRuntimeLimitRecord(raw.control_limits);
-      if (limits) store.meta.control_limits = limits;
+      if (limits) store.ledgerMeta.control_limits = limits;
       else drop('meta.control_limits', 'control_limits');
     }
     if (isObject(raw.control)) {
@@ -847,13 +904,13 @@ const META: Collection = {
         const decoded = decodeControlRecord(value);
         if (decoded.ok && decoded.value.scope === key) control[key] = decoded.value;
       }
-      if (Object.keys(control).length) store.meta.control = control;
+      if (Object.keys(control).length) store.ledgerMeta.control = control;
     }
   },
   prune() {},
   save: (store) => {
     const { control, provider_breakers, ...meta } = store.meta;
-    const saved: typeof store.meta = { ...meta };
+    const saved: LedgerMeta = { ...meta };
     if (control && Object.keys(control).length) saved.control = control;
     if (provider_breakers && Object.keys(provider_breakers).length) saved.provider_breakers = provider_breakers;
     return saved;

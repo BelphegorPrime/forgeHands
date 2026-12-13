@@ -193,7 +193,7 @@ if (mode === 'serve') {
       }
       const eventUrl = new URL(url, mock);
       const eventRun = calls.find(({ id }) => eventUrl.pathname === '/api/conversations/' + id + '/events/search');
-      if (method === 'GET' && eventRun && eventUrl.searchParams.get('sort_order') === 'TIMESTAMP_ASC') {
+      if (method === 'GET' && eventRun && eventUrl.searchParams.get('sort_order') === 'TIMESTAMP') {
         eventRun.historyReads = (eventRun.historyReads ?? 0) + 1;
         return send(200, {
           items: [

@@ -1,43 +1,43 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // A push to the default branch: closing merged tickets, branch updates and conflict rounds.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
 import {
+  API,
+  afterDelay,
+  buildBranches,
+  CHANGES,
+  commentsOf,
   ctx,
-  WORKER,
-  repo,
-  quiet,
   env,
   event,
-  starts,
-  webhook,
-  CHANGES,
-  prEvent,
-  API,
   fakeForgejo,
-  issue,
-  commentsOf,
-  withBranches,
-  TIP,
-  OLD_BASE,
-  pull,
-  noReview,
-  okReview,
-  buildBranches,
-  pushPayload,
-  movedEvent,
-  updates,
-  afterDelay,
   filesRoutes,
+  issue,
+  movedEvent,
+  noReview,
+  OLD_BASE,
+  okReview,
+  prEvent,
+  pull,
+  pushPayload,
+  quiet,
+  repo,
+  starts,
+  TIP,
   ticket,
+  updates,
+  WORKER,
+  webhook,
+  withBranches,
 } from './helpers/direct.ts';
 
 test('after a push to the default branch the tickets of merged agent pull requests are closed, once, and only those', async () => {
@@ -483,4 +483,52 @@ test('the signed default-branch push holds managed, remembered and unclassified 
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('orphan recovery uses confirmed current head and default tip without probing a known conflict', async () => {
+  const sha = 'a'.repeat(40);
+  const witness = pull(63, {
+    title: 'Clean agent fix',
+    mergeable: false,
+    merge_base: OLD_BASE,
+    base: { ref: 'main' },
+    head: { ref: 'ai/issue-52', sha, repo: { full_name: repo } },
+  });
+  const calls = {
+    ['GET ' + API]: { default_branch: 'main' },
+    ['GET ' + API + '/branches/main']: { commit: { id: TIP } },
+    ['GET ' + API + '/pulls/63']: witness,
+  };
+  const { dispatcher, forgejo } = await buildBranches([witness], calls);
+  assert.equal(await dispatcher.recoverOrphanConflict(repo, witness), 'conflict');
+  assert.equal(dispatcher.jobs.list('queued').filter((j) => j.event.type === 'pull_request.conflict').length, 1);
+  assert.equal(updates(forgejo).length, 0);
+  assert.equal(await dispatcher.recoverOrphanConflict(repo, witness), 'deferred');
+  const stale = { ...witness, head: { ...witness.head, sha: 'b'.repeat(40) } };
+  assert.equal(await dispatcher.recoverOrphanConflict(repo, stale), 'deferred');
+});
+
+test('orphan recovery skips another target, defers missing evidence, and never treats WIP false as a standalone conflict', async () => {
+  const witness = pull(63, {
+    title: 'WIP: agent fix',
+    mergeable: false,
+    merge_base: OLD_BASE,
+    base: { ref: 'main' },
+    head: { ref: 'ai/issue-52', sha: 'a'.repeat(40), repo: { full_name: repo } },
+  });
+  const calls = {
+    ['GET ' + API]: { default_branch: 'main' },
+    ['GET ' + API + '/branches/main']: { commit: { id: TIP } },
+  };
+  const offTarget = { ...witness, base: { ref: 'stable' } };
+  const first = await buildBranches([offTarget], { ...calls, ['GET ' + API + '/pulls/63']: offTarget });
+  assert.equal(await first.dispatcher.recoverOrphanConflict(repo, offTarget), 'none');
+  assert.deepEqual(first.forgejo.wrote(), []);
+  const currentBase = { ...witness, merge_base: TIP };
+  const second = await buildBranches([currentBase], { ...calls, ['GET ' + API + '/pulls/63']: currentBase });
+  assert.equal(await second.dispatcher.recoverOrphanConflict(repo, currentBase), 'none');
+  assert.deepEqual(second.forgejo.wrote(), []);
+  const third = await buildBranches([witness], { ...calls, ['GET ' + API + '/pulls/63']: witness, ...noReview(63) });
+  assert.equal(await third.dispatcher.recoverOrphanConflict(repo, witness), 'deferred');
+  assert.deepEqual(third.forgejo.wrote(), []);
 });

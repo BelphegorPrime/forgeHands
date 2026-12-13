@@ -10,7 +10,7 @@ import {
   hotfixWorkerRule,
   readHotfixWorker,
   storedHotfixForPull,
-} from '../release/hotfix-worker.ts';
+} from '../release/hotfix/worker.ts';
 import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts';
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
@@ -32,6 +32,7 @@ export type SchedulerHost = Pick<
   | 'admitCloneTrial'
   | 'api'
   | 'cloneBreaker'
+  | 'providerBreaker'
   | 'commitGreen'
   | 'commitRecovered'
   | 'config'
@@ -150,7 +151,12 @@ export class Scheduler {
     if (job.next_try && job.next_try > now) return undefined;
     const hold = this.holdOf(job, now);
     if (!hold || hold.reason !== 'quota' || !hold.tier) return undefined;
-    const interval = this.providerHolds.get(hold.tier);
+    const breaker = this.host.providerBreaker.snapshot(hold.tier);
+    const deadline = breaker.state === 'open' ? breaker.retry_at : breaker.trial_until;
+    const interval =
+      breaker.since !== null && deadline !== null
+        ? { from: breaker.since, until: deadline }
+        : this.providerHolds.get(hold.tier);
     if (!interval || interval.until <= now || interval.from >= interval.until) return undefined;
     const eligible = Math.max(job.created || 0, job.next_try || 0, job.retry_at || 0);
     if (eligible > now) return undefined;
@@ -209,7 +215,13 @@ export class Scheduler {
         ? [this.host.config.routes.get(base.fallbackTo)!.tier]
         : []),
     ];
-    const earliest = Math.min(...tiers.map((tier) => this.cooldowns.get(tier) || 0));
+    const earliest = Math.min(
+      ...tiers.map((tier) => {
+        const breaker = this.host.providerBreaker.snapshot(tier);
+        const providerUntil = breaker.state === 'open' ? breaker.retry_at : breaker.trial_until;
+        return Math.max(this.cooldowns.get(tier) || 0, providerUntil ?? 0);
+      }),
+    );
     return earliest > now ? earliest : undefined;
   }
 
@@ -374,7 +386,8 @@ export class Scheduler {
       return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
-    if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
+    if ((this.cooldowns.get(tier) || 0) > now || !this.host.providerBreaker.canStart(tier))
+      return { reason: 'quota', tier };
     const tierLimits = limits?.max_concurrent_per_tier;
     const tierOverride = tierLimits && Object.hasOwn(tierLimits, tier) ? tierLimits[tier] : undefined;
     const tierLimit =
@@ -686,6 +699,9 @@ export class Scheduler {
       );
       return true;
     }
+    let providerTrial = false;
+    let providerConfirmed = false;
+    let definitiveProviderStartRejection = false;
     try {
       const roundStartHead =
         route.kind === 'pull_request' ? await this.host.deliveryCheck.readRoundHead(job) : undefined;
@@ -693,12 +709,26 @@ export class Scheduler {
       const reviewer = job.event.same_head_review
         ? await this.host.forgeLoginForToken(body.secrets.FORGEJO_TOKEN?.value)
         : undefined;
+      // In particular, do not replay this job's own unconfirmed reservation after an ambiguous POST.
+      // claim() can recover that owner, but here the previous request may already have reached OpenHands.
+      const admission = this.host.providerBreaker.canStart(effective.tier)
+        ? await this.host.providerBreaker.claim(effective.tier, job.id)
+        : 'held';
+      if (admission === 'held') {
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        delete job.fell_back;
+        return false;
+      }
+      providerTrial = admission === 'trial';
       let created: Json;
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
       try {
         const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
         if (!response.ok) {
-          if (response.status >= 400 && response.status < 500 && response.status !== 408) outcome = 'client_error';
+          if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+            outcome = 'client_error';
+            definitiveProviderStartRejection = true;
+          }
           throw new Error('HTTP ' + response.status);
         }
         created = (await response.json()) as Json;
@@ -706,6 +736,10 @@ export class Scheduler {
         outcome = 'confirmed';
       } finally {
         metrics.inc('forgehands_openhands_start_requests_total', { kind: route.kind, outcome });
+      }
+      if (providerTrial) {
+        await this.host.providerBreaker.confirm(effective.tier, job.id, created.id);
+        providerConfirmed = true;
       }
       if (trial) {
         confirmed = await this.host.confirmCloneTrial(job.id, created.id);
@@ -751,11 +785,15 @@ export class Scheduler {
       delete job.nudge_gave_up;
       this.host.nudger.nudgeChecks.delete(job.id);
       delete job.tokens_seen;
+      delete job.tokens_observed;
       if (job.cost !== undefined) job.cost_seen = 0;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
     } catch (error) {
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
+      // An ambiguous POST can already have started the trial remotely; keep its lease until expiry.
+      if (providerTrial && !providerConfirmed && definitiveProviderStartRejection)
+        await this.host.providerBreaker.abandon(effective.tier, job.id);
       if (trial && !confirmed) await this.host.abandonCloneTrial(job.id);
       job.attempts += 1;
       job.error = error.message;

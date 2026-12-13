@@ -4,7 +4,7 @@ export type Json = any;
 
 import type { RiskPolicy } from './agent/risk-rules.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
-import type { HotfixWorkerBinding } from './release/hotfix-worker.ts';
+import type { HotfixWorkerBinding } from './release/hotfix/worker.ts';
 import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
@@ -881,9 +881,11 @@ export interface Job {
   handback_push?: boolean;
   /** The run delivered as a comment of the agent on this issue, which the run's issue blocks (its parent). */
   delivered_on?: number;
-  /** The tokens of the run's conversations so far, added up when each of them ended (see Dispatcher.countTokens). */
+  /** Observed token totals across this job's conversations. */
   tokens?: TokenTotals;
-  /** The tokens of the current conversation that are in `tokens` already: a continued run adds only what came after. */
+  /** Highest observed counts per field in the current conversation. */
+  tokens_observed?: TokenTotals;
+  /** Counts already checkpointed for Prometheus in the current conversation. */
   tokens_seen?: TokenTotals;
   /** Nudge (NUDGE_AT_PERCENT): the actions the run had used when it was nudged, once per conversation; kept on the job so a restart does not repeat it. */
   nudged?: number;

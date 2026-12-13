@@ -153,12 +153,15 @@ test('queue reports dry-run and release states without unsafe ticket URLs', asyn
     ...dispatcher.config.routes.get('ai:ready')!,
     kind: 'release',
   });
-  assert.equal(buildQueue(dispatcher, repository, clock()).waiting.find((row) => row.issue === 80)?.reason, 'release held');
+  assert.equal(
+    buildQueue(dispatcher, repository, clock()).waiting.find((row) => row.issue === 80)?.reason,
+    'release held',
+  );
 });
 
 test('a read-only queue projection does not normalize elapsed clone breaker state in the ledger', async () => {
   const { dispatcher, jobs } = await setup(extra, tickets, 'queue-breaker.json');
-  jobs.meta.clone_breaker = {
+  jobs.ledgerMeta.clone_breaker = {
     state: 'open',
     incident: 1,
     opened_at: 20,
@@ -170,7 +173,7 @@ test('a read-only queue projection does not normalize elapsed clone breaker stat
   assert.equal(buildQueue(dispatcher, repository, clock()).waiting[0].reason, 'clone breaker');
   const after = clock() + 1;
   assert.equal(buildQueue(dispatcher, repository, after).startable.length, 6);
-  assert.equal(jobs.meta.clone_breaker.state, 'open');
+  assert.equal(jobs.meta.clone_breaker?.state, 'open');
 });
 
 test('the queue reflects live control limits and reads expired limits without changing the audit record', async (t) => {
@@ -178,7 +181,7 @@ test('the queue reflects live control limits and reads expired limits without ch
   const [live] = jobs.list('queued');
   Object.assign(live, { status: 'running' });
   const now = Date.now();
-  jobs.meta.control_limits = {
+  jobs.ledgerMeta.control_limits = {
     action: 'set',
     at: now - 60_000,
     actor: 'CONTROL_TOKEN',
@@ -193,5 +196,5 @@ test('the queue reflects live control limits and reads expired limits without ch
   assert.equal(limited.waiting.length, 5);
   assert.ok(limited.waiting.every((row) => row.reason === 'global limit'));
   assert.equal(buildQueue(dispatcher, repository, now + 60_000).startable.length, 5);
-  assert.equal(jobs.meta.control_limits.action, 'set');
+  assert.equal(jobs.meta.control_limits?.action, 'set');
 });

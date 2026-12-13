@@ -150,15 +150,22 @@ export function parseRiskPolicy(
     if (minChangedFiles !== undefined) canonical.min_changed_files = minChangedFiles;
     if (requiredChecks !== undefined) canonical.required_checks = sortedUnique(requiredChecks);
     if (migrationProofChecks !== undefined) canonical.migration_proof_checks = sortedUnique(migrationProofChecks);
-    if (securityReview !== undefined) canonical.security_review = securityReview;
-    if (human !== undefined) canonical.human = human;
+    // A gate set to false is the same as an absent one, so only `true` counts toward the revision.
+    if (securityReview === true) canonical.security_review = true;
+    if (human === true) canonical.human = true;
     canonicalRules.push(canonical);
   }
   canonicalRules.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  const denyPairs = legacy.deny.map((pattern, i) => [pattern, legacy.reasons[i] ?? null] as [string, string | null]);
-  denyPairs.sort((a, b) =>
-    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : String(a[1]) < String(b[1]) ? -1 : String(a[1]) > String(b[1]) ? 1 : 0,
-  );
+  // Legacy deny matching is first match wins, so the order of overlapping patterns decides the reason: keep it, and drop only exact repeats.
+  const denyPairs: Array<[string, string | null]> = [];
+  const seenDeny = new Set<string>();
+  legacy.deny.forEach((pattern, i) => {
+    const pair: [string, string | null] = [pattern, legacy.reasons[i] ?? null];
+    const key = JSON.stringify(pair);
+    if (seenDeny.has(key)) return;
+    seenDeny.add(key);
+    denyPairs.push(pair);
+  });
   const canonicalObject = {
     mode,
     rules: canonicalRules,

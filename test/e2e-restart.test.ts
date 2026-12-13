@@ -24,7 +24,7 @@ test('changed repository cannot recover or replace a persisted checkpoint', asyn
     version: '1', repository: 'owner/original', trigger: 'manual' as const, started: Date.now(),
     firstTicket: 10, defaultBranch: 'main', startTree: 'a', scenario: 'revert-on-red',
   };
-  initial.meta.e2e = { running };
+  initial.ledgerMeta.e2e = { running };
   await initial.persist();
   const jobs = new JobStore(file);
   await jobs.load();
@@ -77,7 +77,7 @@ test('restart retries the original checkpoint after work stops but restoration f
     runId, version: '1', repository, trigger: 'manual' as const, started: Date.now(),
     firstTicket: ticket.number, defaultBranch: 'main', startTree: baseline, scenario: 'revert-on-red',
   };
-  initial.meta.e2e = { running };
+  initial.ledgerMeta.e2e = { running };
   const id = '11111111-1111-4111-8111-111111111111';
   for (const status of ['running', 'queued'] as const) initial.add({
     status, created: Date.now(), key: `${repository}#${ticket.number}:${status}`, label: 'ai:ready',

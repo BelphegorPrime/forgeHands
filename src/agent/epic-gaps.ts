@@ -51,7 +51,7 @@ export type EpicGapOutcome =
   | 'handed';
 // What a finished replan run (or the sweep for a stalled one) decided: nothing, the sub-issues it created wait, the epic is reviewed once more,
 // or the human was called.
-export type ReplanOutcome = 'skipped' | 'unreadable' | 'waiting' | 'rereviewed' | 'handed_no_plan';
+export type ReplanOutcome = 'skipped' | 'unreadable' | 'waiting' | 'filed_gaps' | 'rereviewed' | 'handed_no_plan';
 
 export interface FileResult {
   status: 'none' | 'filed' | 'partial';
@@ -59,6 +59,22 @@ export interface FileResult {
   remaining: number;
   failed: boolean;
   linked: boolean;
+}
+
+// These commands are data in the draft; the narrow grammar prevents an automatic route from acquiring
+// a remote installer, an inline script or a command with shell substitutions through a verdict comment.
+function safeGapAcceptance(body: string): boolean {
+  const match = /\n## Acceptance\n(`{3,})sh\n([^\r\n]+)\n\1\n\nPart of #\d+\s*$/.exec(body);
+  const command = match?.[2].trim();
+  if (!command) return false;
+  if (command === 'npm test' || command === 'npm run typecheck') return true;
+  const tokens = command.split(/ +/);
+  return (
+    tokens.length > 2 &&
+    tokens[0] === 'node' &&
+    tokens[1] === '--test' &&
+    tokens.slice(2).every((path) => /^test\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.test\.[cm]?[jt]s$/.test(path))
+  );
 }
 
 // Control characters out; the reviewer's text is data, it must not change the layout of the comment it is quoted in.
@@ -369,6 +385,46 @@ export class EpicGaps {
     if (!Array.isArray(dependencies)) return 'unreadable';
     if (this.hooks.created(planner, dependencies).some((issue) => issue?.state === 'open')) return 'waiting';
 
+    // Reuse the claimed, reviewed-head filing path only after the actual replanner produced no open work.
+    // Once linked jobs have been scheduled, let their existing close/review path settle them.
+    const head = record.drafts?.sha;
+    const claim = head ? this.jobs.epicGaps.get(key)?.claims?.[head] : undefined;
+    if (
+      claim?.labeled &&
+      dependencies.some(
+        (child) =>
+          child?.state === 'open' &&
+          claim.created.includes(child.number) &&
+          (child.dependencyRepository === undefined || child.dependencyRepository === repository.toLowerCase()),
+      )
+    )
+      return 'waiting';
+    const filed = await this.fileGaps(planner, record);
+    if (filed.status === 'filed') {
+      metrics.inc('forgehands_epic_gaps_total', { action: 'filed_gaps' });
+      return 'filed_gaps';
+    }
+    if (filed.status === 'partial' || filed.failed) {
+      // Preserve exact filing claims made by fileGaps even when a write was ambiguous or only part succeeded.
+      this.jobs.epicGaps.set(key, {
+        ...(this.jobs.epicGaps.get(key) ?? record),
+        human: true,
+        rereview: false,
+        reason: 'epic gap filing incomplete',
+      });
+      const created = filed.created.map((child) => '#' + child).join(', ');
+      await this.hooks.hand(
+        planner.event,
+        'ForgeHands: fallback ticket filing could not cover every verified gap of this epic. ' +
+          (created ? 'Created: ' + created + '. ' : '') +
+          'Check the review and the new dependencies before retrying.',
+        'epic_gaps',
+        { reason: 'epic gap filing incomplete' },
+      );
+      metrics.inc('forgehands_epic_gaps_total', { action: 'handed_no_plan' });
+      return 'handed_no_plan';
+    }
+
     if (dependencies.every((issue) => issue?.state !== 'open')) {
       let epic: Json;
       try {
@@ -499,7 +555,7 @@ export class EpicGaps {
       const last = runs.sort((a, b) => (a.finished ?? 0) - (b.finished ?? 0)).at(-1);
       if (!last || now - (last.finished ?? now) <= limit) continue;
       const outcome = await this.decideReplan(last, record, now);
-      if (outcome === 'rereviewed' || outcome === 'handed_no_plan') changed = true;
+      if (outcome === 'rereviewed' || outcome === 'handed_no_plan' || outcome === 'filed_gaps') changed = true;
     }
     return changed;
   }
@@ -570,7 +626,7 @@ export class EpicGaps {
     const epic = record.issue;
     const key = epicKey(repository, epic);
     const drafts = record.drafts;
-    if (isDry(this.config, repository)) return none;
+    if (isDry(this.config, repository) || !this.config.allowedRepos.has(repository.toLowerCase())) return none;
     if (!this.forge.createIssue) return none;
     if (!drafts || drafts.tickets.length === 0 || !drafts.sha) return none;
     const sha = drafts.sha;
@@ -608,8 +664,11 @@ export class EpicGaps {
         return none;
       }
       if (!worker) return none;
-      const n = Math.min(drafts.tickets.length, this.config.epicGapMaxTickets);
+      // A review can propose local checks, never arbitrary shell programs for a worker to run.
+      const supported = drafts.tickets.filter((ticket) => safeGapAcceptance(ticket.body));
+      const n = Math.min(supported.length, this.config.epicGapMaxTickets);
       const remaining = drafts.tickets.length - n + drafts.unresolved;
+      if (!n) return { ...none, remaining };
       const current = this.jobs.epicGaps.get(key);
       const base = current ?? record;
       const claim = { at: this.now(), created: [] as number[], labeled: false };
@@ -637,12 +696,32 @@ export class EpicGaps {
           this.logger.error('could not persist epic gap claim for #' + epic + ':', (error as Error).message);
         }
       };
+      const stillCurrent = async () => {
+        try {
+          const latest = await this.forge.getIssue(repository, epic);
+          return (
+            latest?.state === 'open' &&
+            !latest.labels?.some((label) => [this.config.holdLabel, this.config.blockedLabel].includes(label.name)) &&
+            (await this.forge.branchTip(repository, branch)) === sha
+          );
+        } catch {
+          return false;
+        }
+      };
+      if (!(await stillCurrent())) return { ...none, remaining: drafts.tickets.length + drafts.unresolved };
       let failed = false;
       const created: number[] = [];
       for (let i = 0; i < n; i++) {
-        const ticket = drafts.tickets[i]!;
+        const ticket = supported[i]!;
         try {
           const issue = await this.forge.createIssue!(repository, ticket.title, ticket.body);
+          if (
+            !Number.isSafeInteger(issue?.number) ||
+            issue.number <= 0 ||
+            issue.number === epic ||
+            created.includes(issue.number)
+          )
+            throw new Error('Unconfirmed created ticket');
           claim.created.push(issue.number);
           created.push(issue.number);
           await persistClaim();
@@ -669,7 +748,7 @@ export class EpicGaps {
         }
       }
       let labeled = false;
-      if (linked && created.length > 0) {
+      if (linked && created.length > 0 && (await stillCurrent())) {
         try {
           const label = await this.forge.findOrCreateLabel(repository, worker, '#0e8a16');
           for (const child of created) await this.forge.addLabels(repository, child, [label], 'issue');
@@ -730,6 +809,7 @@ export class EpicGaps {
 
   async workerLabel(repository: string, epic: number): Promise<string | null> {
     const names = ((await this.forge.labelsOf(repository, epic, 'issue')) || []).map((label) => label.name);
+    if (names.includes(this.config.holdLabel) || names.includes(this.config.blockedLabel)) return null;
     const workerRoute = (name: string) =>
       this.config.routes.get(name)?.kind === 'issue' &&
       !this.hooks.isPlanner(name) &&

@@ -136,13 +136,5 @@ export function runtimeLimitSnapshot(config: DirectConfig, jobs: JobStore, now: 
 }
 
 export async function persistRuntimeLimits(jobs: JobStore, next: RuntimeLimitRecord) {
-  const previous = jobs.meta.control_limits;
-  jobs.meta.control_limits = next;
-  try {
-    await jobs.persist(next.at);
-  } catch (error) {
-    if (previous) jobs.meta.control_limits = previous;
-    else delete jobs.meta.control_limits;
-    throw error;
-  }
+  await jobs.commitMeta('control_limits', () => next, next.at);
 }

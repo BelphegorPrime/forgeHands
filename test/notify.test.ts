@@ -1,18 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '../src/config.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { Merger } from '../src/agent/merge.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Notifier, RETRY_DELAYS_MS, mentionOf } from '../src/notify/index.ts';
-import { immediateMessage, digestMessage, cleanTitle } from '../src/notify/texts.ts';
-import { buildMessage } from '../src/notify/smtp.ts';
-import { buildStatus } from '../src/server/status.ts';
+import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
+import { collectDigest } from '../src/notify/digest.ts';
+import { mentionOf, Notifier, RETRY_DELAYS_MS } from '../src/notify/index.ts';
+import { buildMessage } from '../src/notify/smtp.ts';
+import { cleanTitle, digestMessage, immediateMessage } from '../src/notify/texts.ts';
+import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -713,6 +714,23 @@ test('the digest goes out once a day at the time of the time zone, and not befor
   assert.equal(channel.sent[0].kind, 'digest');
 });
 
+test('a digest whose date the ledger refuses is not sent again the same day', async () => {
+  const { dispatcher, jobs, channel } = await digestSetup();
+  addJob(jobs, 5, { blocked_at: clock - DAY });
+  const write = jobs.write.bind(jobs);
+  jobs.write = async (now) => {
+    if (jobs.meta.digest_sent) throw new Error('disk full');
+    return write(now);
+  };
+  clock = Date.parse('2026-11-17T07:00:00Z');
+  await dispatcher.tick();
+  await wait();
+  await dispatcher.tick();
+  await wait();
+  assert.equal(channel.sent.length, 1);
+  assert.equal(jobs.meta.digest_sent, undefined, 'the refused date is rolled back in the ledger');
+});
+
 test('a restart neither sends the digest twice nor skips the day', async () => {
   const first = await digestSetup();
   addJob(first.jobs, 5, { blocked_at: clock - DAY });
@@ -935,4 +953,69 @@ test('the digest does not list a ticket whose newest run is not a failure (split
   const [digest] = channel.sent;
   assert.match(digest.text, /Really failed/);
   assert.doesNotMatch(digest.text, /Split ticket|Retried ticket/);
+});
+
+test('operator inbox leads the daily digest with ordered, escaped issue links and shares the 15-row limit', async () => {
+  const { config, jobs } = await digestSetup();
+  const base = [
+    { repository: repo, issue: 3, since: clock - DAY, title: '<script> test title', reason: 'operator_question' },
+    { repository: repo, issue: 2, since: clock - DAY, title: 'Tied prerequisite', reason: 'operator_prerequisite' },
+    { repository: repo, issue: 7, since: clock - 3 * DAY, title: 'Oldest question', reason: 'operator_question' },
+  ];
+  const collected = collectDigest(config, jobs, [], new Map(), clock, base);
+  assert.deepEqual(
+    collected.operatorInbox.map(({ number }) => number),
+    [7, 2, 3],
+  );
+  const data = {
+    ...collected,
+    waiting: Array.from({ length: 14 }, (_, i) => ({ repository: repo, number: 20 + i, title: 'Legacy waiting' })),
+  };
+  const msg = digestMessage('en', data, false);
+  assert.match(msg.text, /^Operator inbox \(3\):\n#7 Oldest question \(Question/);
+  assert.match(msg.text, /#2 Tied prerequisite \(Operator prerequisite/);
+  assert.match(msg.text, /https:\/\/forge\.example\/owner\/hello\/issues\/7/);
+  assert.ok(msg.html.indexOf('/issues/7') < msg.html.indexOf('/issues/2'));
+  assert.ok(msg.html.indexOf('/issues/2') < msg.html.indexOf('/issues/3'));
+  assert.match(msg.html, /&lt;script&gt; test title/);
+  assert.doesNotMatch(msg.html, /<script/);
+  assert.match(msg.text, /and 2 more/);
+  assert.match(digestMessage('de', collected, false).text, /Operator-Posteingang \(3\):[\s\S]*Rückfrage/);
+});
+
+test('the inbox can trigger a digest with reminders off, and an answered question does not send again', async () => {
+  const { dispatcher, channel } = await digestSetup({ HUMAN_LOGIN: 'marcel' });
+  clock = Date.parse('2026-11-17T09:00:00Z');
+  let answered = false;
+  dispatcher.forgeLoginForToken = async () => 'openhands';
+  dispatcher.forge.listIssues = async () => [
+    { state: 'open', number: 17, title: 'Waiting on a decision', comments: 2, labels: [] },
+  ];
+  dispatcher.forge.listIssueCommentPage = async () => ({
+    hasMore: false,
+    comments: [
+      {
+        id: 1,
+        user: { login: 'openhands' },
+        created_at: new Date(clock - DAY).toISOString(),
+        body: 'Operator question:\nprivate content',
+      },
+      ...(answered
+        ? [{ id: 2, user: { login: 'marcel' }, created_at: new Date(clock).toISOString(), body: 'Answered' }]
+        : []),
+    ],
+  });
+  assert.equal(dispatcher.reminder.waiting.size, 0);
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(await dispatcher.sendDigest(clock), true);
+  await wait();
+  assert.equal(channel.sent.length, 1);
+  assert.match(channel.sent[0].text, /Waiting on a decision/);
+  assert.doesNotMatch(channel.sent[0].text, /private content/);
+  answered = true;
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(dispatcher.operatorInboxWaiting().length, 0);
+  assert.equal(await dispatcher.sendDigest(clock), false);
+  await wait();
+  assert.equal(channel.sent.length, 1);
 });

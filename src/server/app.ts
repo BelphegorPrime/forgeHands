@@ -16,7 +16,7 @@ import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
-import { withHotfixStageEvidence } from '../release/hotfix-stage-evidence.ts';
+import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
@@ -123,7 +123,17 @@ export function createApp(
       dispatcher!.jobs,
       dispatcher!.now(),
       dispatcher!.dry,
-      [...dispatcher!.reminder.waiting.values(), ...dispatcher!.operatorWaiting()],
+      [
+        ...dispatcher!.reminder.waiting.values(),
+        ...dispatcher!.operatorWaiting(),
+        ...dispatcher!
+          .operatorInboxWaiting()
+          .filter(
+            (entry) =>
+              entry.reason === 'operator_question' ||
+              !dispatcher!.jobs.operatorTickets.has(entry.repository.toLowerCase() + '#' + entry.issue),
+          ),
+      ],
       dispatcher!.workspace.state(),
       { all, idle: dispatcher!.idleState(), decisions: dispatcher!.merger.decisions, preflight: dispatcher!.preflight },
     ),

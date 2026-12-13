@@ -1,8 +1,9 @@
 // UPDATE_BRANCHES: when the default branch moves, the open agent pull requests are brought up to date (or a conflict round starts), once the
 // branch has been quiet for a while; a run that ends on a pull request has its branch looked at too.
-import { pullBranch } from './bot.ts';
+import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import type { ForgeEvent, Job, Json, PushEvent } from '../types.ts';
+import { pullBranch } from './bot.ts';
 import type { Dispatcher } from './dispatch.ts';
 
 // What BranchRefresher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
@@ -20,6 +21,11 @@ export type BranchRefresherHost = Pick<
   | 'roundsUsedUp'
   | 'tick'
 >;
+
+export type OrphanConflictOutcome = 'conflict' | 'branch_update' | 'handover' | 'deferred' | 'none';
+
+const validSha = (value: unknown): value is string =>
+  typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(value);
 
 const REFRESH_BRANCH = /^ai\/issue-(\d+)$/;
 
@@ -69,12 +75,111 @@ export class BranchRefresher {
     return changed;
   }
 
+  // The sweep cannot infer a conflict from WIP mergeability or from an unknown default-branch tip.
+  async recoverOrphanConflict(repository: string, pr: Json): Promise<OrphanConflictOutcome> {
+    const { forge, config, jobs } = this.host;
+    const repo = repository.toLowerCase();
+    if (!config.forgejo || !config.allowedRepos.has(repo) || isDry(config, repo)) return 'deferred';
+    const match = REFRESH_BRANCH.exec(pullBranch(pr));
+    const issue = Number(match?.[1]);
+    if (
+      !match ||
+      !Number.isSafeInteger(issue) ||
+      issue <= 0 ||
+      !Number.isSafeInteger(pr.number) ||
+      pr.number <= 0 ||
+      !validSha(pr.head?.sha)
+    )
+      return 'deferred';
+    try {
+      const current = await forge.getPull(repository, pr.number);
+      if (
+        current?.number !== pr.number ||
+        current.state !== 'open' ||
+        current.merged ||
+        current.head?.sha?.toLowerCase() !== pr.head.sha.toLowerCase() ||
+        current.head.ref !== pr.head.ref ||
+        current.head.repo?.full_name?.toLowerCase() !== repo ||
+        !Array.isArray(current.labels)
+      )
+        return 'deferred';
+      const wip = forge.isWip(current.title);
+      if ((current as typeof current & { draft?: boolean }).draft && !wip) return 'deferred';
+      const labels = current.labels.map((label) => label?.name);
+      if (
+        labels.some(
+          (label) =>
+            !label ||
+            config.routes.has(label) ||
+            [config.holdLabel, config.blockedLabel, config.approvedLabel, config.changesLabel, 'ai:escalate'].includes(
+              label,
+            ),
+        )
+      )
+        return 'deferred';
+      const issueKey = repo + '#' + issue;
+      if (
+        jobs.reviewRounds.get(jobs.reviewKey(repo, current.number))?.escalation ||
+        jobs
+          .list()
+          .some(
+            (job) =>
+              ['waiting', 'queued', 'running'].includes(job.status) &&
+              (job.key.split(':')[0] === issueKey ||
+                (job.event?.repository?.full_name.toLowerCase() === repo &&
+                  job.event.pull_request?.number === current.number)),
+          )
+      ) {
+        return 'deferred';
+      }
+      const main = (await forge.getRepository?.(repository))?.default_branch;
+      if (!main || !current.base?.ref) return 'deferred';
+      if (current.base.ref !== main) return 'none';
+      if (!validSha(current.merge_base)) return 'deferred';
+      const tip = await forge.branchTip(repository, main);
+      if (!validSha(tip)) return 'deferred';
+      if (tip.toLowerCase() === current.merge_base.toLowerCase()) return 'none';
+      const event: PushEvent = {
+        source: forge.kind,
+        type: 'push.default',
+        repository: { full_name: repository, default_branch: main, clone_url: null, html_url: null },
+        sender: { login: null },
+        after: tip,
+      };
+      if (wip) {
+        if (!config.updateBranches) return 'deferred';
+        const outcome = await this.refreshPull(event, current, tip, true);
+        return outcome.action ?? (outcome.updating ? 'branch_update' : outcome.deferred ? 'deferred' : 'none');
+      }
+      if (current.mergeable !== false) return current.mergeable === true ? 'none' : 'deferred';
+      return this.startConflictRoundOutcome(
+        {
+          ...event,
+          issue: {
+            number: issue,
+            title: current.title.slice(0, 1000),
+            body: current.body?.slice(0, 50000) ?? '',
+            html_url: null,
+            comments: 0,
+            labels: labels.filter((label): label is string => Boolean(label)),
+          },
+          pull_request: { number: current.number, head_ref: current.head.ref, html_url: current.html_url ?? null },
+        },
+        tip,
+      );
+    } catch {
+      this.host.logger.error('Orphan recovery: required forge evidence was unavailable');
+      return 'deferred';
+    }
+  }
+
   // One open pull request against the default branch at `tip`: bring it up to date, or start a conflict round when the rebase conflicts.
   async refreshPull(
     event: PushEvent,
     pr: Json,
     tip: string,
-  ): Promise<{ changed: boolean; deferred: boolean; updating?: boolean }> {
+    strict = false,
+  ): Promise<{ changed: boolean; deferred: boolean; updating?: boolean; action?: OrphanConflictOutcome }> {
     const none = { changed: false, deferred: false };
     const base = event.repository.full_name.toLowerCase() + '#';
     const match = REFRESH_BRANCH.exec(pullBranch(pr));
@@ -103,13 +208,18 @@ export class BranchRefresher {
       try {
         reviewed = (await this.host.merger.reviewOf(event.repository.full_name, pr.number, pr.head.sha)).ok;
       } catch {
+        if (strict) return { ...none, deferred: true };
         reviewed = false;
       }
     }
     if (reviewed) {
       if (pr.mergeable !== false || this.host.forge.isWip(String(pr.title || ''))) return none;
-    } else if (!(await this.touchesSameFiles(event, pr, tip))) return none;
-    const hold = await this.updateHold(event, pr);
+    } else {
+      const overlap = await this.touchesSameFiles(event, pr, tip, strict);
+      if (overlap === undefined) return { ...none, deferred: true };
+      if (!overlap) return none;
+    }
+    const hold = await this.updateHold(event, pr, strict);
     if (hold) {
       this.host.logger.error(event.repository.full_name + '#' + pr.number + ': update postponed (' + hold + ')');
       return { changed: false, deferred: true };
@@ -118,7 +228,8 @@ export class BranchRefresher {
     try {
       if ((await this.host.forge.updateBranch(event.repository.full_name, pr.number)) === 'conflict') {
         metrics.inc('forgehands_branch_conflicts_total');
-        return { ...none, changed: await this.startConflictRound(prEvent, tip) };
+        const action = await this.startConflictRoundOutcome(prEvent, tip);
+        return { ...none, changed: action === 'conflict', ...(strict ? { action } : {}) };
       }
       this.host.logger.error(
         event.repository.full_name + '#' + pr.number + ' brought up to date with the default branch',
@@ -128,7 +239,7 @@ export class BranchRefresher {
       return { ...none, updating: true };
     } catch (error) {
       this.host.logger.error('could not update #' + pr.number + ':', error.message);
-      return none;
+      return strict ? { ...none, deferred: true } : none;
     }
   }
 
@@ -179,7 +290,7 @@ export class BranchRefresher {
 
   // Can the rebase of this pull request conflict? Only if the default branch changed a file since the merge base that the pull request
   // changes too. Anything unclear (a failing call, a list that may be cut off) counts as yes.
-  async touchesSameFiles(event: PushEvent, pr: Json, tip: string): Promise<boolean> {
+  async touchesSameFiles(event: PushEvent, pr: Json, tip: string, strict = false): Promise<boolean | undefined> {
     try {
       const compare = await this.host.forge.compare(event.repository.full_name, pr.merge_base, tip);
       const ours = await this.host.forge.pullFiles(event.repository.full_name, pr.number, 100);
@@ -189,18 +300,18 @@ export class BranchRefresher {
         ours.length >= 100 ||
         ((compare.total_commits ?? 0) > 0 && compare.files.length === 0)
       )
-        return true;
+        return strict ? undefined : true;
       const names = (list: Json[]) => list.flatMap((file) => [file.filename, file.previous_filename]).filter(Boolean);
       const theirs = new Set(names(compare.files));
       return names(ours).some((name) => theirs.has(name));
     } catch (error) {
       this.host.logger.error('could not compare #' + pr.number + ' with the default branch:', error.message);
-      return true;
+      return strict ? undefined : true;
     }
   }
 
   // Why the update of this pull request has to wait, or null: CI still runs on its head commit, or its branch was updated recently.
-  async updateHold(event: PushEvent, pr: Json): Promise<string | null> {
+  async updateHold(event: PushEvent, pr: Json, strict = false): Promise<string | null> {
     const last = this.lastUpdate.get(event.repository.full_name.toLowerCase() + '#' + pr.number);
     if (last && this.host.now() - last < this.host.config.branchUpdateMinIntervalMs) return 'cooldown';
     try {
@@ -208,6 +319,7 @@ export class BranchRefresher {
       if (status?.state === 'pending' && status.total_count > 0) return 'CI is still running';
     } catch (error) {
       this.host.logger.error('could not read the status of #' + pr.number + ':', error.message);
+      if (strict) return 'CI status unavailable';
     }
     return null;
   }
@@ -215,6 +327,17 @@ export class BranchRefresher {
   // The branch of a pull request conflicts with the default branch: a round of the worker resolves it (rebase and one force push are
   // allowed in this round and only here). Counts against CONFLICT_ROUNDS, not MAX_ROUNDS; without a conflict route, or when those rounds are used up, a human is called.
   async startConflictRound(event: ForgeEvent, tip: string): Promise<boolean> {
+    return (await this.startConflictRoundOutcome(event, tip)) === 'conflict';
+  }
+
+  private async startConflictRoundOutcome(
+    event: ForgeEvent,
+    tip: string,
+  ): Promise<'conflict' | 'handover' | 'deferred'> {
+    let handed = false;
+    const marked = () => {
+      handed = true;
+    };
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'conflict')?.[0];
     const number = event.pull_request!.number;
     if (!route) {
@@ -224,14 +347,16 @@ export class BranchRefresher {
           (event.repository.default_branch || 'the default branch') +
           ' and no conflict round is configured. A human has to resolve it.',
         'conflict',
+        {},
+        marked,
       );
-      return false;
+      return handed ? 'handover' : 'deferred';
     }
     const key = this.host.issueKey(event) + ':' + route + ':' + tip.slice(0, 8);
-    if (this.host.jobs.list().some((job) => job.key === key)) return false;
+    if (this.host.jobs.list().some((job) => job.key === key)) return 'deferred';
     if (this.host.conflictRoundsOf(event) >= this.host.config.conflictRounds) {
-      await this.host.roundsUsedUp(event, 'CONFLICT_ROUNDS');
-      return false;
+      await this.host.roundsUsedUp(event, 'CONFLICT_ROUNDS', marked);
+      return handed ? 'handover' : 'deferred';
     }
     this.host.jobs.add({
       key,
@@ -247,6 +372,6 @@ export class BranchRefresher {
         number +
         ' conflicts with the default branch, conflict round queued',
     );
-    return true;
+    return 'conflict';
   }
 }

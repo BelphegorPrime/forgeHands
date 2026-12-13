@@ -14,6 +14,7 @@ const REASON_LABELS: Record<string, string> = {
 
 // A reason the dashboard does not know yet (the server may add more) is shown as its words, so nothing is hidden.
 export function reasonLabel(reason: string): string {
+  if (reason === 'operator_question') return 'Agent is waiting for your answer';
   return REASON_LABELS[reason] ?? reason.replace(/_/g, ' ');
 }
 
