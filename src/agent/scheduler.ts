@@ -10,7 +10,7 @@ import {
   hotfixWorkerRule,
   readHotfixWorker,
   storedHotfixForPull,
-} from '../release/hotfix-worker.ts';
+} from '../release/hotfix/worker.ts';
 import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts';
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
