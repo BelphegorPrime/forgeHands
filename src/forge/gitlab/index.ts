@@ -323,8 +323,8 @@ export class GitlabForge implements Forge {
   async getPull(repository: string, number: number): Promise<PullRequest> {
     return toPull(await this.call(repository, 'GET', '/merge_requests/' + number), repository);
   }
-  async listPulls(repository: string, { state, limit, sort }: ListPullsOptions): Promise<PullRequest[]> {
-    const order = '&order_by=updated_at&sort=desc&per_page=' + Math.min(limit, 100);
+  async listPulls(repository: string, { state, limit, sort, page }: ListPullsOptions): Promise<PullRequest[]> {
+    const order = '&order_by=updated_at&sort=desc&per_page=' + Math.min(limit, 100) + (page === undefined ? '' : '&page=' + page);
     // Forgejo's "closed" includes merged ones, GitLab keeps them apart.
     const states = state === 'open' ? ['opened'] : state === 'closed' ? ['closed', 'merged'] : ['all'];
     const lists = await Promise.all(
@@ -600,6 +600,22 @@ export class GitlabForge implements Forge {
       throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
     const size = Math.min(limit, 50);
     const path = '/issues/' + number + '/notes?sort=asc&order_by=created_at&per_page=' + size + '&page=' + page;
+    const notes = await this.call(repository, 'GET', path);
+    if (!Array.isArray(notes)) throw new Error('GET ' + path + ' did not answer with a list');
+    // Count the raw page before filtering: even a page of only system notes may have later comments.
+    return { comments: notes.filter((note: Json) => !note.system).map(commentOf), hasMore: notes.length >= size };
+  }
+  async listDiscussionPage(
+    repository: string,
+    number: number,
+    on: Subject,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0)
+      throw new Error('listDiscussionPage: limit and page must be positive safe integers');
+    const size = Math.min(limit, 50);
+    const path = this.base(number, on) + '/notes?sort=asc&order_by=created_at&per_page=' + size + '&page=' + page;
     const notes = await this.call(repository, 'GET', path);
     if (!Array.isArray(notes)) throw new Error('GET ' + path + ' did not answer with a list');
     // Count the raw page before filtering: even a page of only system notes may have later comments.

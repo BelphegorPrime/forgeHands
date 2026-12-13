@@ -463,6 +463,12 @@ test('listing merge requests maps the states, and closed includes merged, newest
   const open = recorder({});
   await new GitlabForge(open.call).listPulls(repo, { state: 'open', limit: 50 });
   assert.equal(open.calls[0][1], '/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=50');
+  const paged = recorder({});
+  await new GitlabForge(paged.call).listPulls(repo, { state: 'all', limit: 50, page: 2 });
+  assert.equal(
+    paged.calls[0][1],
+    '/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=50&page=2',
+  );
 });
 
 test('files of a merge request come from /diffs (renames with both names) and a compare from /repository/compare', async () => {
@@ -786,6 +792,64 @@ test('issue note pages reject non-list responses and propagate transport errors'
   );
   await assert.rejects(
     new GitlabForge(recorder({ ['GET ' + path]: transportError }).call).listIssueCommentPage(repo, 12, 2, 1),
+    (error) => error === transportError,
+  );
+});
+test('discussion pages read an issue and a merge request of the same number as their own kind', async () => {
+  const comment = { id: 21, created_at: 'a', body: 'one', author: { username: 'bot' }, system: false };
+  const { calls, call } = recorder({
+    'GET /issues/12/notes?sort=asc&order_by=created_at&per_page=50&page=1': [comment],
+    'GET /merge_requests/12/notes?sort=asc&order_by=created_at&per_page=50&page=1': [comment],
+  });
+  const gitlab = new GitlabForge(call);
+  const expected = { comments: [{ id: 21, created_at: 'a', body: 'one', user: { login: 'bot' } }], hasMore: false };
+  assert.deepEqual(await gitlab.listDiscussionPage(repo, 12, 'issue', 50, 1), expected);
+  assert.deepEqual(await gitlab.listDiscussionPage(repo, 12, 'pull', 50, 1), expected);
+  assert.deepEqual(calls, [
+    ['GET', '/issues/12/notes?sort=asc&order_by=created_at&per_page=50&page=1', undefined],
+    ['GET', '/merge_requests/12/notes?sort=asc&order_by=created_at&per_page=50&page=1', undefined],
+  ]);
+});
+test('a discussion page drops system notes but still counts them towards hasMore', async () => {
+  const path = issueNotesPath + '2&page=1';
+  const { call } = recorder({
+    ['GET ' + path]: [
+      { id: 22, created_at: 'b', body: 'added label', system: true },
+      { id: 23, created_at: 'c', body: 'two', author: { username: 'operator' } },
+    ],
+  });
+  assert.deepEqual(await new GitlabForge(call).listDiscussionPage(repo, 12, 'issue', 2, 1), {
+    comments: [{ id: 23, created_at: 'c', body: 'two', user: { login: 'operator' } }],
+    hasMore: true,
+  });
+});
+test('a discussion page caps the requested size at 50 and keeps 50 raw notes pageable', async () => {
+  const path = issueNotesPath + '50&page=1';
+  const { call, calls } = recorder({ ['GET ' + path]: Array.from({ length: 50 }, () => ({ system: true })) });
+  assert.deepEqual(await new GitlabForge(call).listDiscussionPage(repo, 12, 'issue', 75, 1), {
+    comments: [],
+    hasMore: true,
+  });
+  assert.deepEqual(calls, [['GET', path, undefined]]);
+});
+test('invalid discussion pagination never calls GitLab', async () => {
+  const { call, calls } = recorder();
+  const gitlab = new GitlabForge(call);
+  for (const invalid of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(gitlab.listDiscussionPage(repo, 12, 'issue', invalid, 1), /positive safe integers/);
+    await assert.rejects(gitlab.listDiscussionPage(repo, 12, 'pull', 1, invalid), /positive safe integers/);
+  }
+  assert.deepEqual(calls, []);
+});
+test('discussion pages reject non-list responses and propagate transport errors', async () => {
+  const path = '/merge_requests/12/notes?sort=asc&order_by=created_at&per_page=2&page=1';
+  const transportError = new Error('HTTP 503');
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: {} }).call).listDiscussionPage(repo, 12, 'pull', 2, 1),
+    /did not answer with a list/,
+  );
+  await assert.rejects(
+    new GitlabForge(recorder({ ['GET ' + path]: transportError }).call).listDiscussionPage(repo, 12, 'pull', 2, 1),
     (error) => error === transportError,
   );
 });
