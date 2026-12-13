@@ -232,5 +232,5 @@ review and isolated verification. Never run these production workflows as
 tests. The local test uses disposable Git and fixture HTTP responses:
 
 ```sh
-node --test test/release-hotfix-patch-from-git.test.ts test/release-hotfix-stage-native.test.ts
+node --test test/release/hotfix/patch-from-git.test.ts test/release/hotfix/stage-native.test.ts
 ```
