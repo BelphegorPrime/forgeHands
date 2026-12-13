@@ -68,6 +68,7 @@ import type { OperatorEntry } from './operator.ts';
 import { isOperatorTicket } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
+import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
 import { denyRelease, releaseDecision } from './release-admission.ts';
 import { Reminder } from './remind.ts';
@@ -139,6 +140,7 @@ export class Dispatcher {
   lastStart: number;
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
   cloneBreaker: CloneBreaker;
+  readonly providerBreaker: ProviderBreaker;
   cloneBreakerHydrated = false;
   private reviewMutations = new Map<string, Promise<string>>();
   private cloneBreakerMutations: Promise<void> = Promise.resolve();
@@ -181,6 +183,10 @@ export class Dispatcher {
       ...(config.runHistoryTicketSnapshot ? { ticketSource: () => this.forge } : {}),
     });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
+    this.providerBreaker = new ProviderBreaker(jobs, now, logger);
+    this.providerBreaker.onTransition((from, to, tier) =>
+      metrics.inc('forgehands_provider_breaker_transitions_total', { from, to, tier }),
+    );
     this.lastStart = now();
     this.dry = new DryLog(logger);
     this.transport = createTransport(config, send, this.dry);
@@ -1712,10 +1718,15 @@ export class Dispatcher {
   // "fallback_to" whose tier is free, the fallback route (profile and tier; the limits, branch, kind and prompt stay those of the own route).
   effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
     const base = this.escalationTarget(job) ?? this.route(job.label);
-    if (base.fallbackTo && (this.scheduler.cooldowns.get(base.tier) || 0) > now) {
+    const breakerHeld = !this.providerBreaker.canStart(base.tier);
+    if (base.fallbackTo && (breakerHeld || (this.scheduler.cooldowns.get(base.tier) || 0) > now)) {
       const fallback = this.config.routes.get(base.fallbackTo);
-      if (fallback && (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now) {
-        const providerFallback = this.scheduler.providerHoldActive(base.tier, now);
+      if (
+        fallback &&
+        this.providerBreaker.canStart(fallback.tier) &&
+        (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now
+      ) {
+        const providerFallback = breakerHeld || this.scheduler.providerHoldActive(base.tier, now);
         return providerFallback
           ? { route: fallback, fellBack: base.fallbackTo, providerFallback }
           : { route: fallback, fellBack: base.fallbackTo };
@@ -2637,6 +2648,7 @@ export class Dispatcher {
   }
 
   async pass(): Promise<void> {
+    await this.providerBreaker.advance();
     if (!this.cloneBreakerHydrated) {
       this.cloneBreakerHydrated = true;
       await this.cloneBreaker.hydrate();
