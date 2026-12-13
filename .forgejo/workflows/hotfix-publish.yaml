@@ -89,7 +89,7 @@ jobs:
           HOTFIX_CONFIRM: ${{ inputs.confirm_publish }}
         run: |
           set -euo pipefail
-          node tools/hotfix-publish.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          node tools/hotfix/publish.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
       - name: Record the stable patch only when both images match the merge
         env:
           FORGEJO_TOKEN: ${{ github.token }}
@@ -107,7 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           for _ in {1..20}; do
-            if result="$(node tools/hotfix-publish.ts --record "$HOTFIX_TAG" "$HOTFIX_MERGE_SHA")"; then
+            if result="$(node tools/hotfix/publish.ts --record "$HOTFIX_TAG" "$HOTFIX_MERGE_SHA")"; then
               printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
               exit 0
             fi
