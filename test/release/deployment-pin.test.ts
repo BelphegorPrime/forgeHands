@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { replaceDeploymentPin } from '../src/release/deployment-pin.ts';
+import { replaceDeploymentPin } from '../../src/release/deployment-pin.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';
 const old = image + ':1.0.0-rc.9';
