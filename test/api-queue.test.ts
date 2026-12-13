@@ -124,6 +124,38 @@ test('queue shows recorded waits, retry and scheduler holds without making up a 
   assert.deepEqual(start().startable, []);
 });
 
+test('queue reports dry-run and release states without unsafe ticket URLs', async () => {
+  const { dispatcher, jobs } = await setup(
+    {
+      ...extra,
+      DRY_RUN: '1',
+      DRY_RUN_REPOS: 'o/a',
+      LABEL_ROUTES: JSON.stringify({
+        'ai:ready': { profile: '11111111-1111-4111-8111-111111111111', tier: 'free' },
+      }),
+    },
+    tickets,
+    'queue-state-url.json',
+  );
+  const [first] = jobs.list('queued');
+  first.event.issue.html_url = 'https://forge.example/o/a/issues/5?token=private#fragment';
+  let view = buildQueue(dispatcher, repository, clock());
+  assert.equal(view.waiting.find((row) => row.issue === 5)?.reason, 'dry run');
+  assert.equal(view.waiting.find((row) => row.issue === 5)?.url, 'https://forge.example/o/a/issues/5');
+
+  first.event.issue.html_url = 'https://user:password@forge.example/o/a/issues/5';
+  view = buildQueue(dispatcher, repository, clock());
+  assert.equal(view.waiting.find((row) => row.issue === 5)?.url, null);
+
+  const release = jobs.list('queued').find((job) => job.event.issue.number === 80)!;
+  release.label = 'release';
+  dispatcher.config.routes.set('release', {
+    ...dispatcher.config.routes.get('ai:ready')!,
+    kind: 'release',
+  });
+  assert.equal(buildQueue(dispatcher, repository, clock()).waiting.find((row) => row.issue === 80)?.reason, 'release held');
+});
+
 test('a read-only queue projection does not normalize elapsed clone breaker state in the ledger', async () => {
   const { dispatcher, jobs } = await setup(extra, tickets, 'queue-breaker.json');
   jobs.meta.clone_breaker = {
