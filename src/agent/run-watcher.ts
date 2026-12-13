@@ -1,7 +1,8 @@
 // A run that is going: its conversation is polled, and when it ends it is continued (stuck, timeout, paused), escalated, retried after an
 // error or a quota, or reported, and the follow-up checks of what it left behind start.
-import { forgeTraits } from '../forge/traits.ts';
+
 import { isDry } from '../dry.ts';
+import { forgeTraits } from '../forge/traits.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
@@ -631,7 +632,7 @@ export class RunWatcher {
   async handlePlannerCompletion(
     job: Job,
     now: number,
-    finish: (reason: 'error' | 'no_delivery', infra: InfraKind | null) => void,
+    finish: (reason: 'finished' | 'error' | 'no_delivery', infra: InfraKind | null) => void,
   ): Promise<boolean> {
     const { config, forge, jobs } = this.host;
     const event = job.event;
@@ -711,6 +712,7 @@ export class RunWatcher {
     await this.settleTrial(job, 'finished');
     if (this.host.deliveryCheck.superseded(job)) return true;
     if (questionLabels) {
+      finish('finished', null);
       job.result = 'plan_question';
       // A newer webhook snapshot (received during the reads) must win over the live read above.
       if (jobs.getLabels(key) === previousLabels) jobs.setLabels(key, questionLabels, now);
@@ -718,7 +720,7 @@ export class RunWatcher {
       metrics.inc('forgehands_planner_outcomes_total', { outcome: 'question' });
       return true;
     }
-    if (handBack) return this.returnPlannerToWorker(job, previousLabels, now);
+    if (handBack) return this.returnPlannerToWorker(job, previousLabels, now, () => finish('finished', null));
     // Silence is now confirmed. Finish the original attempt before any requeue or terminal save.
     finish('no_delivery', null);
     if (!job.delivery_retry) {
@@ -746,7 +748,12 @@ export class RunWatcher {
   }
 
   // A positive no-split report is not silence. Re-read before swapping labels so an intervening hold or manual reroute wins.
-  async returnPlannerToWorker(job: Job, previousLabels: string[] | null, now: number): Promise<boolean> {
+  async returnPlannerToWorker(
+    job: Job,
+    previousLabels: string[] | null,
+    now: number,
+    finish: () => void,
+  ): Promise<boolean> {
     const { config, forge, jobs } = this.host;
     const event = job.event;
     const key = this.host.issueKey(event);
@@ -777,6 +784,8 @@ export class RunWatcher {
       }
       const worker = await forge.findOrCreateLabel(repository, target, '#0e8a16');
       if (!worker?.id || busy() || jobs.getLabels(key) !== previousLabels) return true;
+      // The worker trigger can immediately enqueue new work. Finish the planner attempt first.
+      finish();
       // Apply the worker trigger first: a failed label write must not leave the issue without a route.
       await forge.addLabels(repository, number, [worker], 'issue');
       await forge.removeLabel(repository, number, planner, 'issue');
