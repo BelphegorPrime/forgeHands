@@ -7,6 +7,8 @@ import { applyControl } from '../src/agent/control.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '../src/agent/run-watcher.ts';
 import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
+import { breakersSection } from '../src/server/status/breakers.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { ctx, env, event, FREE, fakeApi, fakeForgejo, falling, quiet, WORKER } from './helpers/direct.ts';
 
@@ -233,7 +235,13 @@ test('recording a hold preserves the continuous outage start and never welds an 
   });
 });
 
-test('real dispatcher polls provider failures, holds the tier durably and admits one recovery trial', async () => {
+test('real dispatcher publishes the durable provider outage and the exact recovery transitions', async () => {
+  metrics.reset();
+  const transitions = () =>
+    metrics.read('forgehands_provider_breaker_transitions_total').map(({ labels, value }) => ({ ...labels, value }));
+  const opened = { from: 'closed', to: 'open', tier: 'cheap', value: 1 };
+  const probing = { from: 'open', to: 'half_open', tier: 'cheap', value: 1 };
+  const recovered = { from: 'half_open', to: 'closed', tier: 'cheap', value: 1 };
   const { config, jobs, dispatcher } = await build({}, { fallback_to: undefined });
   const third = running(jobs, {
     key: 'owner/hello#28:ai:ready',
@@ -252,9 +260,19 @@ test('real dispatcher polls provider failures, holds the tier durably and admits
   const held = [first, second, third].find((item) => item.infra_retry === undefined);
   assert.ok(held, 'the threshold conversation did not consume an infrastructure retry');
   assert.equal(held.status, 'queued');
+  assert.deepEqual(transitions(), [opened]);
 
   const restored = new JobStore(jobs.file);
   await restored.load();
+  const outage = breakersSection(config, restored, ctx.clock).provider_breakers;
+  assert.deepEqual(outage.cheap, {
+    state: 'open',
+    since: new Date(ctx.clock).toISOString(),
+    retry_at: new Date(dispatcher.providerBreaker.snapshot('cheap').retry_at).toISOString(),
+    trial_until: null,
+  });
+  assert.equal(outage.free.state, 'closed');
+  assert.deepEqual(transitions(), [opened], 'hydration and the status projection emit no transition');
   const api = fakeApi();
   const forge = fakeForgejo({});
   const restarted = new Dispatcher(
@@ -272,7 +290,11 @@ test('real dispatcher polls provider failures, holds the tier durably and admits
   await restarted.tick();
   const [trial] = restored.list('running');
   assert.ok(trial?.conversation_id);
-  assert.equal(restarted.providerBreaker.snapshot('cheap').state, 'half_open');
+  const trialStatus = breakersSection(config, restored, ctx.clock).provider_breakers.cheap;
+  assert.equal(trialStatus.state, 'half_open');
+  assert.deepEqual(Object.keys(trialStatus).sort(), ['retry_at', 'since', 'state', 'trial_until']);
+  assert.ok(trialStatus.trial_until);
+  assert.deepEqual(transitions(), [opened, probing]);
   await restarted.tick();
   assert.equal(next.status, 'queued');
   assert.equal(restored.list('running').length, 1);
@@ -280,12 +302,19 @@ test('real dispatcher polls provider failures, holds the tier durably and admits
   await applyControl(restored, 'pause', { repository: 'owner/hello' }, 'operator hold', ctx.clock);
   ctx.states[trial.conversation_id] = 'finished';
   await restarted.tick();
-  assert.equal(restarted.providerBreaker.snapshot('cheap').state, 'closed');
+  assert.equal(breakersSection(config, restored, ctx.clock).provider_breakers.cheap.state, 'closed');
+  assert.deepEqual(transitions(), [opened, probing, recovered]);
   assert.equal(next.status, 'queued');
   assert.equal(restored.meta.control['repository:owner/hello'].action, 'pause');
   await applyControl(restored, 'resume', { repository: 'owner/hello' }, 'operator release', ctx.clock);
   await restarted.tick();
   assert.ok(restored.list('running').length > 0, 'removing the separate operator hold permits queued work');
+  assert.deepEqual(transitions(), [opened, probing, recovered], 'later ticks do not repeat transition metrics');
+  assert.deepEqual(
+    forge.wrote().filter((request) => /\/labels(?:\/|$)/.test(request)),
+    [],
+    'provider recovery does not rewrite forge labels',
+  );
 });
 
 test('an ambiguous trial start keeps its lease and a direct same-owner call cannot start again', async () => {
