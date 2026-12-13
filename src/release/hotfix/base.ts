@@ -1,4 +1,4 @@
-import { compareSemVer, formatSemVer, matchTag, parseSemVer } from './semver.ts';
+import { compareSemVer, formatSemVer, matchTag, parseSemVer } from '../semver.ts';
 
 const maintenanceBranch = /^release\/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const fullSha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
