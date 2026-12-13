@@ -54,6 +54,20 @@ function addJob(jobs, number, waiting_for = [], status = 'waiting', waiting_for_
     waiting_for_files,
   });
 }
+function addJobInRepo(jobs, repository, number, waiting_for = []) {
+  return jobs.add({
+    key: `${repository}#${number}:ai:ready`,
+    label: 'ai:ready',
+    event: {
+      ...event(number),
+      repository: { full_name: repository, clone_url: `https://forge.example/${repository}.git`, default_branch: 'main' },
+    },
+    status: 'waiting',
+    created: Date.now(),
+    attempts: 0,
+    waiting_for,
+  });
+}
 function host(jobs, humanRows, operatorRows = []) {
   return {
     config,
@@ -70,6 +84,10 @@ const row = (issue, reason = 'operator_hold', pr = null) => ({
   since: Date.now(),
   reason,
   title: `Held ${issue}`,
+});
+const rowInRepo = (repository, issue, reason = 'operator_hold', pr = null) => ({
+  ...row(issue, reason, pr),
+  repository,
 });
 afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
@@ -108,4 +126,44 @@ test('idle blockers ignore a self-wait', async () => {
   const { jobs } = await setup();
   addJob(jobs, 12, [12]);
   assert.deepEqual(await collectIdleBlockers(host(jobs, [row(12)])), []);
+});
+test('idle blockers cap sorted rows', async () => {
+  const { jobs } = await setup();
+  const alphaRepo = 'Owner/Alpha';
+  const betaRepo = 'OWNER/Beta';
+  const alphaIssues = [19, 10, 5, 2, 1, 7];
+  const betaIssues = [30, 20, 10, 2, 1];
+  addJobInRepo(jobs, alphaRepo, 100, alphaIssues);
+  addJobInRepo(jobs, betaRepo, 101, betaIssues);
+
+  // Reverse insertion makes the expected order depend on sorting, not fixture order.
+  const rows = [
+    ...betaIssues.slice().reverse().map((issue) => rowInRepo('owner/beta', issue)),
+    ...alphaIssues.slice().reverse().map((issue) => rowInRepo('owner/alpha', issue)),
+  ];
+  // A case-variant duplicate must not replace the first row indexed for this ticket.
+  rows.unshift(rowInRepo('oWnEr/aLpHa', 2, 'first duplicate wins', 202));
+  rows.push(rowInRepo('OWNER/ALPHA', 2, 'later duplicate loses', 203));
+
+  const result = await collectIdleBlockers(host(jobs, rows));
+  assert.deepEqual(
+    result.map(({ repository, issue }) => `${repository.toLowerCase()}#${issue}`),
+    [
+      'owner/alpha#1',
+      'owner/alpha#2',
+      'owner/alpha#5',
+      'owner/alpha#7',
+      'owner/alpha#10',
+      'owner/alpha#19',
+      'owner/beta#1',
+      'owner/beta#2',
+      'owner/beta#10',
+      'owner/beta#20',
+    ],
+  );
+  assert.equal(result.length, 10);
+  assert.deepEqual(
+    [result[1].repository, result[1].issue, result[1].reason, result[1].pr],
+    ['oWnEr/aLpHa', 2, 'first duplicate wins', 202],
+  );
 });
