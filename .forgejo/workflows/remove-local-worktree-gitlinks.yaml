@@ -10,7 +10,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    if: github.server_url == 'https://git.szb.marcel.codes' && github.ref == 'refs/heads/maintenance/prepare-worktree-index-repair' && github.actor == 'marcel'
     runs-on: docker
     timeout-minutes: 5
     container:
@@ -22,9 +21,11 @@ jobs:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && -n "$TOKEN" ]]
+          test "$EVENT_REF" = refs/heads/maintenance/prepare-worktree-index-repair
           base=378c96ff56faaae8c720ffaff1a3f26541133a8f
           ref=refs/heads/fix/master-ci-local-waits-and-worktrees
           apt-get update -qq
