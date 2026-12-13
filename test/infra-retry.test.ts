@@ -339,6 +339,33 @@ for (const [name, kind, age] of [
   });
 }
 
+
+test('a confirmed silent model uses the extended provider retry window', async (t) => {
+  const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }]);
+  run.job.infra_retry = INFRA_RETRY_DELAYS_MS.length;
+  run.job.infra_since = ctx.clock - 24 * 60 * 60_000;
+  confirmPause(run);
+  const { dispatcher, job, forgejo } = run;
+  const errorCalls = [];
+  t.mock.method(quiet, 'error', (...args) => errorCalls.push(args));
+  const rounds = dispatcher.rounds(job.event);
+  const failures = 'forgehands_infra_failures_total{kind="provider"}';
+  const before = metric(failures);
+
+  await dispatcher.tick();
+
+  assert.equal(job.status, 'queued');
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(job.next_try, ctx.clock + PROVIDER_RETRY_INTERVAL_MS);
+  assert.equal(dispatcher.rounds(job.event), rounds);
+  assert.deepEqual(forgejo.wrote(), []);
+  assert.equal(metric(failures) - before, 1);
+  const silentLogs = errorCalls.filter(
+    ([message]) => message === `${job.key}: model silent for 25 minutes, treated as a provider failure`,
+  );
+  assert.equal(silentLogs.length, 1);
+});
+
 test('silent model uses the fallback route when the route has one', async () => {
   const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }], false, {
     build: buildSilentFallback,
