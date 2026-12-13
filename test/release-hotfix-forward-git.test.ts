@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ForgejoForge, forgejoTransport } from '../src/forge/forgejo/index.ts';
 import { createForgejoHotfixForwardWriter } from '../src/release/hotfix-forward-forgejo.ts';
-import { createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
-import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
+import { createForgejoHotfixForwardGit, createLocalHotfixForwardGit } from '../src/release/hotfix-forward-git.ts';
 import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts';
+import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { createForgejoHotfixPublicationReader } from '../src/release/hotfix-publication-forgejo.ts';
 import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../src/release/hotfix-settlement.ts';
 import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
@@ -478,4 +478,39 @@ test('the exact patch tree on the wrong parent is not proof of the branch', asyn
   remote('update-ref', 'refs/heads/' + plan.branch, wrong, expected);
   await assert.rejects(writer.ensureBranch(repository, plan, false), /content unverified/);
   assert.equal(remote('rev-parse', 'refs/heads/' + plan.branch), wrong);
+});
+test('protected forward Git adapter accepts only ForgeHands, master and a new exact forward branch', async (t) => {
+  const { remote, remoteDirectory, verifiedMerge, plan } = fixture(t);
+  const repository = 'marcel/forgehands';
+  const options = { repository, token: 'forward-only-test', testLocalRemote: remoteDirectory };
+  assert.throws(() => createForgejoHotfixForwardGit({ ...options, repository: 'another/forgehands' }), /invalid/);
+  assert.throws(() => createForgejoHotfixForwardGit({ ...options, token: 'secret\nredirect' }), /invalid/);
+  assert.throws(() => createForgejoHotfixForwardGit({ ...options, testLocalRemote: 'relative' }), /invalid/);
+  remote('update-ref', 'refs/heads/master', verifiedMerge.defaultSha);
+  remote('tag', 'test-untouched', verifiedMerge.mergedSha);
+  const writer = createForgejoHotfixForwardGit(options);
+  await assert.rejects(writer.defaultTip('another/forgehands', 'master'), /repository mismatch/);
+  await assert.rejects(writer.defaultTip(repository, 'main'), /invalid forward-port destination/);
+  assert.equal(await writer.defaultTip(repository, 'master'), verifiedMerge.defaultSha);
+
+  const safe = { ...plan, destination: 'master' };
+  const branch = 'refs/heads/' + plan.branch;
+  const before = remote('show-ref');
+  await assert.rejects(writer.ensureBranch(repository, { ...safe, branch: 'release/1.2' }, true), /invalid/);
+  await assert.rejects(writer.ensureBranch(repository, { ...safe, destination: 'main' }, true), /invalid/);
+  await assert.rejects(writer.ensureBranch(repository, safe, false), /branch missing on replay/);
+  assert.equal(remote('show-ref'), before);
+
+  const sha = await writer.ensureBranch(repository, safe, true);
+  assert.equal(remote('rev-parse', branch), sha);
+  assert.equal(remote('rev-parse', sha + '^'), verifiedMerge.defaultSha);
+  assert.equal(remote('show', sha + ':main.txt'), remote('show', 'refs/heads/master:main.txt'));
+  assert.equal(await writer.ensureBranch(repository, safe, false), sha);
+  assert.equal(
+    remote('show-ref')
+      .split('\n')
+      .filter((entry) => !entry.endsWith(' ' + branch))
+      .join('\n'),
+    before,
+  );
 });
