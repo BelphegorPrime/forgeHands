@@ -4,3 +4,6 @@ node_modules/
 dist/
 coverage/
 *.log
+
+# Local agent worktrees must never be tracked.
+/.claude/worktrees/

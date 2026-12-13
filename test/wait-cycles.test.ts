@@ -59,7 +59,9 @@ function forge() {
       if (world.depsFail) return reply(500, {});
       return reply(
         200,
-        (world.deps[number] || []).map((n) => ({ number: n, state: 'open' })),
+        (world.deps[number] || []).map((n) =>
+          typeof n === 'number' ? { number: n, state: 'open', repository: { full_name: repo } } : n,
+        ),
       );
     }
     const issue = /\/issues\/(\d+)$/.exec(path);
@@ -122,7 +124,12 @@ async function setup(extra = {}) {
 }
 
 // A ticket in the ledger: its trigger label, its declared files and its waits.
-function addJob(t, number, status, { label = 'ai:ready', body = DOCS, waiting_for, waiting_for_files } = {}) {
+function addJob(
+  t,
+  number,
+  status,
+  { label = 'ai:ready', body = DOCS, waiting_for, waiting_for_local, waiting_for_files } = {},
+) {
   const event = {
     type: 'issues.labeled',
     label,
@@ -139,6 +146,7 @@ function addJob(t, number, status, { label = 'ai:ready', body = DOCS, waiting_fo
     created: clock + number,
     attempts: 0,
     ...(waiting_for ? { waiting_for } : {}),
+    ...(waiting_for_local ? { waiting_for_local } : {}),
     ...(waiting_for_files ? { waiting_for_files } : {}),
   });
 }
@@ -222,6 +230,21 @@ test('when the forge cannot say what the epic waits for, the same-files wait is 
   const child = addJob(t, 278, 'queued');
   await t.dispatcher.tick();
   assert.deepEqual(child.waiting_for_files, [235, 261], 'the edge to 235 is kept: its path is not known');
+  assert.equal(cycleLines('(cycle)').length, 0);
+});
+
+test('foreign and unknown forge rows never break a local same-files wait by number collision', async () => {
+  const t = await setup();
+  t.fg.deps[234] = [
+    { number: 278, state: 'open', repository: { full_name: 'homegraf/other' } },
+    { number: 278, state: 'open' },
+  ];
+  addJob(t, 234, 'done', { label: 'ai:plan', body: '' });
+  addJob(t, 235, 'waiting', { waiting_for: [234], waiting_for_local: [234] });
+  const child = addJob(t, 278, 'queued');
+  await t.dispatcher.tick();
+  assert.equal(child.status, 'waiting');
+  assert.deepEqual(child.waiting_for_files, [235]);
   assert.equal(cycleLines('(cycle)').length, 0);
 });
 

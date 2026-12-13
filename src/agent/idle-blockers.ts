@@ -56,7 +56,7 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
     const edges = new Set(graph.get(from));
     if (!explicit.has(from)) {
       try {
-        for (const edge of await host.waitKeeper.forgeEdges(from, true)) edges.add(edge);
+        for (const edge of await host.waitKeeper.forgeEdges(from)) edges.add(edge);
       } catch {
         // Keep verified ledger results if a downstream adapter or read fails.
       }
