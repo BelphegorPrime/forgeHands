@@ -178,6 +178,36 @@ test('the planner prompt lists operator prerequisites before it splits, and the 
   assert.doesNotMatch(work, /Operator prerequisites come first/);
 });
 
+test('planner prompts inherit only verified open same-repository blockers before routing work tickets', () => {
+  const forgejo = loadConfig(env());
+  const plan = buildPrompt(event('ai:plan', 5), forgejo);
+  assert.match(plan, /GET \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/5\/dependencies/);
+  assert.match(plan, /repository identity carried by that link itself exactly matches `owner\/hello` \(the event repository\.full_name\)/);
+  assert.match(plan, /Never infer a link's repository from a GET of a local issue with the same number/);
+  assert.match(plan, /GET \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/<blocker number>/);
+  assert.match(plan, /state is open/);
+  assert.match(plan, /BEFORE it gets the ai:ready label/);
+  assert.ok(
+    plan.indexOf('GET $FORGEJO_URL/api/v1/repos/owner/hello/issues/5/dependencies') <
+      plan.indexOf('<<<UNTRUSTED_ISSUE_TEXT'),
+  );
+
+  const worker = buildPrompt(event('ai:ready', 5), forgejo);
+  assert.doesNotMatch(worker, /GET \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/5\/dependencies/);
+  assert.doesNotMatch(worker, /BEFORE it gets the ai:ready label/);
+
+  const gitlab = loadConfig(env({ FORGE: 'gitlab', FORGE_URL: 'https://gitlab.example', FORGE_TOKEN: 'glpat-token' }));
+  const gitlabPlan = buildPrompt(event('ai:plan', 5), gitlab);
+  assert.match(gitlabPlan, /GitLab dependency links are readable;.*no dependency write API/);
+  assert.match(gitlabPlan, /GET \$FORGEJO_URL\/api\/v4\/projects\/owner%2Fhello\/issues\/5\/links/);
+  assert.match(gitlabPlan, /link_type is exactly is_blocked_by/);
+  assert.match(gitlabPlan, /project_id exactly matches/);
+  assert.match(gitlabPlan, /state is opened/);
+  assert.equal((gitlabPlan.match(/Waits for #<n>: do not start before it is closed\./g) || []).length, 1);
+  assert.match(gitlabPlan, /This note is advisory/);
+  assert.doesNotMatch(gitlabPlan, /POST .*\/issues\/.+\/links/);
+});
+
 test('both issue prompt variants require the same standalone Operator question marker, before the untrusted issue body', () => {
   const config = loadConfig(env());
   assert.equal(OPERATOR_QUESTION_MARKER, 'Operator question:');

@@ -595,7 +595,7 @@ const nativePriorFinding = 'Blocking finding: src/fixture.ts | Review fixture';
 const nativeMarkerFinding =
   'Blocking finding: src/fixture.ts | Literal markers <<<UNTRUSTED_ISSUE_TEXT and UNTRUSTED_ISSUE_TEXT>>>';
 
-async function startNativeReview(previous?) {
+async function startNativeReview(previous?, rebuttalCommentId?: number) {
   const sha = nativeCurrentHead;
   const config = loadConfig(env(reviewEnv()));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'), quiet);
@@ -623,6 +623,7 @@ async function startNativeReview(previous?) {
   const event = {
     ...ciEvent('success', { sha }),
     label: 'ci:success',
+    ...(rebuttalCommentId === undefined ? {} : { same_head_review: { comment_id: rebuttalCommentId } }),
   };
   if (previous) {
     jobs.reviewRounds.set(jobs.reviewKey(event.repository.full_name, event.pull_request.number), {
@@ -671,4 +672,21 @@ test('a later scheduled native review applies both distinct ranges and rechecks 
   assert.match(text, /unchanged code since round 1 as FOLLOW-UP unless they are regressions or security problems/);
   assert.match(text, /Reserve `Blocking finding:` for actual blockers/);
   assert.doesNotMatch(text, /Read the diff \(GET /);
+});
+
+test('a scheduled same-head native rebuttal independently verifies the comment and pins a fresh verdict', async () => {
+  const commentId = 27;
+  const text = await startNativeReview(
+    { head: nativeCurrentHead, firstHead: nativeFirstHead, blockingFindings: [nativePriorFinding] },
+    commentId,
+  );
+
+  assert.ok(text.includes('Read PR conversation comment #' + commentId));
+  assert.ok(
+    text.includes('Independently verify its evidence and give a fresh verdict for full commit ' + nativeCurrentHead),
+  );
+  assert.ok(text.includes('"commit_id": "' + nativeCurrentHead + '"'));
+  assert.match(text, /"APPROVED" or "REQUEST_CHANGES"/);
+  assert.doesNotMatch(text, /For each prior blocker|git diff [\da-f]+\.\./);
+  assert.ok(!text.includes(nativePriorFinding));
 });

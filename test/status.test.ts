@@ -271,7 +271,7 @@ async function serve(extra, withEmpty = false) {
   const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
-  return { base, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { base, jobs, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 function upgradeStatus(base, cookie = '', origin = base) {
@@ -740,4 +740,46 @@ test('humanWaitRows matches buildStatus waiting_for_human', () => {
     rows.map((row) => row.issue),
     [3, 4, 2, 9],
   );
+});
+
+test('status and metrics follow independent control scopes as the last active run finishes', async (t) => {
+  const control = 'separate-control-secret';
+  const { base, jobs, close } = await serve({ STATUS_TOKEN: TOKEN, CONTROL_TOKEN: control });
+  t.after(close);
+  const get = (path, token = TOKEN) => fetch(base + path, { headers: { authorization: 'Bearer ' + token } });
+  for (const path of ['/status', '/status.json', '/metrics']) assert.equal((await get(path, control)).status, 401);
+  const run = jobs.add({
+    key: repo + '#42:ai:ready',
+    label: 'ai:ready',
+    status: 'running',
+    created: NOW,
+    event: { repository: { full_name: repo }, issue: { number: 42, title: 'Active' } },
+  });
+  for (const [action, scope] of [['pause', { route: 'ai:ready' }], ['drain', { repository: repo }]]) {
+    const response = await fetch(base + '/api/control/' + action, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + control, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...scope, reason: '<maintenance>' }),
+    });
+    assert.equal(response.status, 200);
+  }
+  for (const [state, value] of [['draining', 1], ['drained', 2]]) {
+    const snapshot = (await (await get('/status.json')).json()).control;
+    assert.deepEqual(snapshot, await (await get('/api/control', control)).json());
+    assert.equal(snapshot.scopes[1].state, state);
+    assert.equal(snapshot.scopes[1].active_runs, value === 1 ? 1 : 0);
+    const html = await (await get('/status')).text();
+    assert.ok(html.includes('<td>' + state + '</td>'));
+    assert.match(html, /&lt;maintenance&gt;/);
+    assert.doesNotMatch(html, /<maintenance>/);
+    const metrics = await (await get('/metrics')).text();
+    assert.deepEqual(metrics.split('\n').filter((line) => line.startsWith('forgehands_control_state{')), [
+      'forgehands_control_state{scope="global"} 0',
+      'forgehands_control_state{scope="repository:owner/hello"} ' + value,
+      'forgehands_control_state{scope="route:ai:ready"} 3',
+    ]);
+    assert.doesNotMatch(metrics, /maintenance|CONTROL_TOKEN/);
+    for (const secret of [TOKEN, control]) assert.ok(!(html + metrics + JSON.stringify(snapshot)).includes(secret));
+    run.status = 'done';
+  }
 });

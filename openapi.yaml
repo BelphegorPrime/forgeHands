@@ -401,7 +401,10 @@ paths:
       security: *statusSecurity
       responses:
         "200":
-          description: Metrics in Prometheus text format, version 0.0.4.
+          description: >-
+            Metrics in Prometheus text format, version 0.0.4.
+            forgehands_control_state{scope} reports 0 running, 1 draining, 2 drained or 3 paused
+            for global, repository:owner/repo and route:label scopes. No actor, timestamp or reason labels.
           headers: *sessionHeader
           content:
             text/plain:
@@ -724,6 +727,7 @@ components:
       type: object
       required:
         [
+          control,
           generated,
           limits,
           clone_breaker,
@@ -739,6 +743,7 @@ components:
           expensive,
         ]
       properties:
+        control: { $ref: '#/components/schemas/ControlSnapshot' }
         generated: &statusGenerated { type: string }
         limits: &statusLimits
           type: object
