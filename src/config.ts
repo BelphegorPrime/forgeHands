@@ -11,8 +11,9 @@ import {
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { FORGES } from './forge/index.ts';
 import { parseNotify } from './notify/config.ts';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import { parseCommentTime } from './release/held-intent.ts';
+import { RELEASE_PLAN_AGENT_LABEL } from './release/plan-agent.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type {
   Config,
@@ -517,18 +518,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
-  const hotfixFrom = env.FORGEJO_HOTFIX_HOLD_FROM;
-  const hotfixHoldFrom = hotfixFrom ? parseCommentTime(hotfixFrom) : null;
+  // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
+  const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
+  const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
   if (
-    hotfixFrom &&
-    (hotfixHoldFrom === null ||
+    planFrom !== undefined &&
+    (releasePlanFrom === null ||
       !direct ||
       forge !== 'forgejo' ||
-      !humanLogin ||
+      !releaseAllowedSenders.size ||
       ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
   )
     throw new Error(
-      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
+      'FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo direct mode, and an authorized release scope',
+    );
+  const releasePlanProfile = env.FORGEJO_RELEASE_PLAN_PROFILE || null;
+  if (releasePlanProfile && (!UUID.test(releasePlanProfile) || releasePlanFrom === null || !forgeUrl || !forgeToken))
+    throw new Error(
+      'FORGEJO_RELEASE_PLAN_PROFILE needs a dedicated OpenHands profile UUID, FORGEJO_RELEASE_PLAN_FROM, and Forgejo access',
     );
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
@@ -580,7 +587,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
-    hotfixHoldFrom,
+    releasePlanFrom,
+    releasePlanProfile,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
@@ -632,6 +640,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     agentSecrets[name.replace(/^FORGE_/, 'FORGEJO_')] = value;
   }
   const routes = parseRoutes(env.LABEL_ROUTES || '');
+  if ([...routes.keys()].some((label) => label.toLowerCase() === RELEASE_PLAN_AGENT_LABEL))
+    throw new Error('The themed release-plan agent label is reserved for signed requests');
+  if (releasePlanProfile) {
+    if ([...routes.values()].some((route) => route.profile.toLowerCase() === releasePlanProfile.toLowerCase()))
+      throw new Error('FORGEJO_RELEASE_PLAN_PROFILE must not share a normal worker or reviewer profile');
+    routes.set(RELEASE_PLAN_AGENT_LABEL, {
+      profile: releasePlanProfile,
+      tier: 'default',
+      maxIterations: 8,
+      maxBudget: null,
+      maxConcurrent: 1,
+      kind: 'release_plan',
+      escalateTo: null,
+      fallbackTo: null,
+      forgejoTokenSecret: null,
+    });
+  }
+
   // A release route needs authorized senders, release settings and a forge transport; each check names that route kind.
   if ([...routes.values()].some((route) => route.kind === 'release')) {
     if (!releaseAllowedSenders.size)
