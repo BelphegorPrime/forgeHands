@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -12,7 +14,9 @@ import { forwardConfirmedHotfix } from '../src/release/hotfix-forward-handoff.ts
 import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
 import { createForgejoHotfixPublicationReader } from '../src/release/hotfix-publication-forgejo.ts';
 import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../src/release/hotfix-settlement.ts';
-import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
+import { createApp } from '../src/server/app.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import { signPayload } from '../src/webhook/security.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
 function fixture(t: { after: (callback: () => void) => void }) {
@@ -67,7 +71,7 @@ function fixture(t: { after: (callback: () => void) => void }) {
   };
 }
 
-test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads before proposing and replaying one draft', async (t) => {
+test('isolated hotfix flow binds a signed request through worker, approved patch evidence and one forward-port draft', async (t) => {
   const { git, remote, remoteDirectory, repository, verifiedMerge, plan, writer } = fixture(t);
   const exact = {
     repository,
@@ -191,30 +195,124 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   });
   const file = join(verifiedMerge.directory, 'jobs.json');
   const ledger = new JobStore(file);
-  const binding = {
+  // The trusted runner sees the stable release before the fix. Its real Git snapshot is separate
+  // from the post-merge fixture checkout and never points at a real server.
+  const snapshot = join(verifiedMerge.directory, 'before-hotfix');
+  git('clone', '--quiet', '--no-checkout', remoteDirectory, snapshot);
+  const localGit = (...args: string[]) =>
+    execFileSync('git', args, { cwd: snapshot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  localGit('update-ref', 'refs/remotes/origin/' + exact.releaseBranch, exact.releaseBaseSha);
+  localGit('tag', 'v1.2.3', exact.releaseBaseSha);
+  const now = Date.now();
+  const signingSecret = 'isolated-local-webhook-signature';
+  const config = loadConfig({
+    FORGE_WEBHOOK_SECRET: signingSecret,
+    FORGE_URL: 'http://forgejo.fixture.invalid',
+    FORGE_TOKEN: 'synthetic-forge-token',
+    OPENHANDS_API_URL: 'http://worker.fixture.invalid',
+    OPENHANDS_API_KEY: 'synthetic-worker-token',
+    ALLOWED_REPOS: repository,
+    ALLOWED_SENDERS: 'marcel',
+    HUMAN_LOGIN: 'marcel',
+    DATA_FILE: join(verifiedMerge.directory, 'deliveries.json'),
+    FORGEJO_HOTFIX_HOLD_FROM: new Date(now - 60_000).toISOString(),
+    RELEASE_REPOS: JSON.stringify({ [repository]: {} }),
+    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } }),
+  });
+  assert.equal(config.mode, 'direct');
+  mkdirSync(config.dataFile + '.hotfix-holds', { mode: 0o700 });
+  const workerCalls: string[] = [];
+  const dispatch = new Dispatcher(
+    config,
+    ledger,
+    async (target, request) => {
+      const url = new URL(String(target));
+      assert.equal(url.origin, 'http://worker.fixture.invalid');
+      assert.equal(url.pathname, '/api/conversations');
+      assert.equal(request?.method, 'POST');
+      const payload = JSON.parse(String(request?.body));
+      workerCalls.push(payload.initial_message.content[0].text);
+      return Response.json({ id: 'isolated-hotfix-conversation' }, { status: 201 });
+    },
+    { error() {}, log() {} },
+    () => now,
+  );
+  dispatch.forge.getIssue = async (target, number) => {
+    assert.equal(target, repository);
+    assert.equal(number, exact.issue);
+    return { number, title: 'Fix', body: 'Base: main is not trusted', state: 'open', labels: [] };
+  };
+  dispatch.forge.getRepository = async () => ({ default_branch: 'main' });
+  dispatch.forge.branchTip = async (target, ref) => {
+    assert.equal(target, repository);
+    assert.equal(ref, exact.releaseBranch);
+    return localGit('rev-parse', 'refs/remotes/origin/' + ref);
+  };
+  dispatch.openDependencies = async () => [];
+  const intake = createApp(
+    config,
+    new DeliveryStore(config.dataFile),
+    async () => assert.fail('unexpected intake transport'),
+    undefined,
+    dispatch,
+  );
+  await new Promise<void>((resolve) => intake.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve) => intake.close(() => resolve())));
+  const intakeAddress = intake.address();
+  assert.ok(intakeAddress && typeof intakeAddress !== 'string');
+  const input = {
     repository,
     issue: exact.issue,
     commentId: 31,
-    authorizedBy: 'marcel',
-    branch: exact.releaseBranch,
-    baseSha: exact.releaseBaseSha,
-    baseTag: 'v1.2.3',
-    nextVersion: '1.2.4',
+    evidence: {
+      repository,
+      directory: snapshot,
+      refsComplete: true,
+      releases: [{ tag: 'v1.2.3', commitSha: exact.releaseBaseSha, published: true }],
+    },
   };
-  const job = ledger.add({
-    key: repository + '#' + exact.issue + ':ai:ready',
-    label: 'ai:ready',
-    status: 'done',
-    created: Date.now(),
-    hotfixWorker: binding,
-    event: {
-      type: hotfixWorkerEvent,
-      source: 'forgejo',
-      repository: { full_name: repository, default_branch: 'main', html_url: null, clone_url: null },
-      sender: { login: 'marcel' },
-      issue: { number: exact.issue, title: 'Hotfix', body: 'not evidence', html_url: null, labels: [], comments: 0 },
+  assert.deepEqual(await dispatch.stageHeldHotfix(input, 'ai:ready'), { status: 'unverified' });
+  const signedBody = JSON.stringify({
+    action: 'created',
+    repository: { full_name: repository },
+    issue: { number: exact.issue, state: 'open', body: 'Base: main' },
+    sender: { login: 'marcel' },
+    comment: {
+      id: input.commentId,
+      body: '/forgehands hotfix ' + exact.releaseBranch,
+      created_at: new Date(now - 1000).toISOString(),
+      user: { login: 'marcel' },
     },
   });
+  const post = (signature: string, delivery: string) =>
+    fetch('http://127.0.0.1:' + intakeAddress.port + '/webhooks/forgejo', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-forgejo-event': 'issue_comment',
+        'x-forgejo-signature': signature,
+        'x-gitea-delivery': delivery,
+      },
+      body: signedBody,
+    });
+  assert.equal((await post('incorrect', 'bad-signature')).status, 401);
+  assert.deepEqual(ledger.list(), []);
+  const accepted = await post(signPayload(signingSecret, Buffer.from(signedBody)), 'hotfix-order');
+  assert.equal(accepted.status, 202);
+  assert.equal(((await accepted.json()) as { status: string }).status, 'held');
+  assert.deepEqual(ledger.list(), []);
+  assert.deepEqual(await dispatch.stageHeldHotfix(input, 'ai:ready'), { status: 'staged' });
+  assert.deepEqual(await dispatch.stageHeldHotfix(input, 'ai:ready'), { status: 'duplicate' });
+  assert.equal(workerCalls.length, 0);
+  const [job] = ledger.list();
+  assert.ok(job);
+  assert.equal(job.hotfixWorker?.nextVersion, '1.2.4');
+  assert.equal(await dispatch.scheduler.startJob(job, now), true);
+  assert.equal(workerCalls.length, 1);
+  assert.match(workerCalls[0], /release\/1\.2 at verified commit/);
+  assert.ok(workerCalls[0].includes(exact.releaseBaseSha));
+  // The provider and the human's maintenance-branch merge are fixture boundaries; no live writes.
+  job.status = 'done';
   await ledger.persist();
   const restartedLedger = new JobStore(file);
   await restartedLedger.load();
@@ -411,6 +509,8 @@ test('a confirmed hotfix uses durable worker evidence and fresh Forgejo reads be
   assert.equal(remote('show', '-s', '--format=%P', head), verifiedMerge.defaultSha);
   assert.equal(remote('rev-parse', head + ':bug.bin'), remote('rev-parse', verifiedMerge.mergedSha + ':bug.bin'));
   assert.equal(remote('show', head + ':main.txt'), 'independent main change');
+  assert.deepEqual(remote('diff', '--name-only', verifiedMerge.defaultSha, head).split('\n'), ['bug.bin']);
+  assert.throws(() => remote('show', verifiedMerge.mergedSha + ':main.txt'), /Command failed/);
   assert.deepEqual(await forwardRecordedHotfix(settlement), { status: 'already_proposed', pullNumber: 123 });
   const stored = pulls[0] as { state: string; draft: boolean; head: { repo: { full_name: string } } };
   stored.state = 'closed';
