@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { WORKER, env, repo } from './helpers/direct.ts';
+import { loadConfig } from '../../src/config.ts';
+import { env, repo, WORKER } from '../helpers/direct.ts';
 
 const releaseRoutes = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({
