@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { sanitizeAttempt } from '../src/store/attempts.ts';
-import { completedE2eRecord, JobStore } from '../src/store/jobs.ts';
+import { completedE2eRecord, JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
 import { prKey } from '../src/utils/keys.ts';
 
 const DAY = 86400000;
@@ -189,7 +189,7 @@ test('control keeps valid records and drops invalid siblings', async () => {
 test('a version 2 ledger without meta.provider_breakers stays without it', async () => {
   const ledger = fullLedger();
   const { store, saved } = await roundTrip(ledger);
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.equal(store.meta.provider_breakers, undefined);
   assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
   assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
@@ -233,7 +233,7 @@ test('provider breakers keep valid records and drop invalid siblings', async () 
 
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.deepEqual(Object.keys(saved.meta.provider_breakers), Object.keys(valid));
   assert.deepEqual(saved.meta.provider_breakers, valid);
   assert.equal({}.state, undefined);
@@ -262,7 +262,7 @@ test('an invalid meta.provider_breakers (not an object) is ignored without touch
 
 test('a version 2 ledger loads every collection, drops invalid and old entries, and is written back in the same shape', async () => {
   const { saved } = await roundTrip(fullLedger());
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.deepEqual(
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
@@ -352,7 +352,7 @@ test('a ledger file without a version is read as version 2, as before versions w
     saved.jobs.map((entry) => entry.id),
     ['a', 'active-old'],
   );
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
 });
 
 test('orphan_heads is optional and stores only the latest handled head per PR across restarts', async () => {
@@ -404,11 +404,11 @@ test('orphan_heads drops malformed stored values without dropping valid siblings
 
 test('a ledger written by a newer ForgeHands stops the start with a clear message and is left as it is', async () => {
   const file = join(dir, 'jobs.json');
-  const text = JSON.stringify({ ...fullLedger(), version: 5 });
+  const text = JSON.stringify({ ...fullLedger(), version: 6 });
   await writeFile(file, text);
   await assert.rejects(
     new JobStore(file).load(),
-    /written by a newer ForgeHands \(version 5, this one reads up to 4\)/,
+    /written by a newer ForgeHands \(version 6, this one reads up to 5\)/,
   );
   assert.equal(await readFile(file, 'utf8'), text, 'nothing is written');
   await writeFile(file, JSON.stringify({ ...fullLedger(), version: 'two' }));
@@ -440,10 +440,10 @@ test('every invalid entry dropped on load is logged with its collection and key'
   ]);
 });
 
-test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
+test('v2 and versionless ledgers migrate to the current version without attempts', async () => {
   for (const content of [fullLedger(), (({ version, ...rest }) => rest)(fullLedger())]) {
     const { store, saved } = await roundTrip(content);
-    assert.equal(saved.version, 4);
+    assert.equal(saved.version, 5);
     assert.deepEqual(saved.attempts, []);
     assert.equal(store.riskRecords.size, 0);
     assert.equal(Object.hasOwn(saved, 'risk_records'), false);
@@ -461,7 +461,7 @@ test('v2 and versionless ledgers migrate to v4 without attempts', async () => {
 test('a version 3 ledger keeps its attempts without inventing risk records on upgrade to version 4', async () => {
   const existingAttempt = attempt();
   const { store, saved } = await roundTrip({ ...fullLedger(), version: 3, attempts: [existingAttempt] });
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.deepEqual(saved.attempts, [existingAttempt]);
   assert.equal(store.riskRecords.size, 0);
   assert.equal(Object.hasOwn(saved, 'risk_records'), false);
@@ -581,7 +581,7 @@ test('checkpoint-only E2E running and interrupted records persist without invent
   const ledger = fullLedger();
   ledger.meta.e2e = { running, interrupted };
   const { store, saved } = await roundTrip(ledger);
-  assert.equal(saved.version, 4);
+  assert.equal(saved.version, 5);
   assert.deepEqual(store.meta.e2e, { running, interrupted });
   assert.deepEqual(saved.meta.e2e, { running, interrupted });
   assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
@@ -1283,4 +1283,27 @@ test('a malformed interrupted E2E checkpoint fails to load without rewriting the
   const bytes = await readFile(file);
   await assert.rejects(new JobStore(file).load(), /meta\.e2e\.interrupted is malformed/);
   assert.deepEqual(await readFile(file), bytes);
+});
+
+test('a version 4 ledger gets an empty waiting_for_local on a job that waits for bare numbers, and keeps one that has it', async () => {
+  const base = {
+    status: 'waiting',
+    label: 'ai:ready',
+    created: NOW - 10,
+    attempts: 0,
+    event: { repository: { full_name: 'owner/hello' }, issue: { number: 1, title: 't' } },
+  };
+  const { store, saved } = await roundTrip({
+    version: 4,
+    jobs: [
+      { ...base, id: 'a', key: 'owner/hello#1:ai:ready', waiting_for: [5] },
+      { ...base, id: 'b', key: 'owner/hello#2:ai:ready', waiting_for: [6], waiting_for_local: [6] },
+      { ...base, id: 'c', key: 'owner/hello#3:ai:ready' },
+    ],
+  });
+  const byKey = Object.fromEntries(store.list().map((entry) => [entry.key, entry]));
+  assert.deepEqual(byKey['owner/hello#1:ai:ready'].waiting_for_local, []);
+  assert.deepEqual(byKey['owner/hello#2:ai:ready'].waiting_for_local, [6]);
+  assert.equal(byKey['owner/hello#3:ai:ready'].waiting_for_local, undefined);
+  assert.equal(saved.version, LEDGER_VERSION);
 });

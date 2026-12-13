@@ -348,6 +348,7 @@ test('a waiting ticket behind a pending epic review says so, and the epic shows 
     status: 'waiting',
     created: clock,
     waiting_for: [10],
+    waiting_for_local: [10],
     event: { ...ticketEvent(12), label: 'ai:ready' },
   });
   const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });

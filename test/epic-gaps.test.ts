@@ -738,6 +738,7 @@ test('the status page shows the tickets that wait behind an epic with gaps, and 
       created: clock - 1000,
       attempts: 0,
       waiting_for: [on],
+      waiting_for_local: [on],
       event: {
         type: 'issues.labeled',
         label: 'ai:ready',
@@ -789,6 +790,7 @@ test('a replanned epic (not yet for the human) is not waiting for a human, but i
     created: clock - 1000,
     attempts: 0,
     waiting_for: [232],
+    waiting_for_local: [232],
     event: {
       type: 'issues.labeled',
       label: 'ai:ready',

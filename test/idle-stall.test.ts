@@ -166,7 +166,7 @@ test('the idle line is logged when the composition of a pass that starts nothing
 
 test('every wait the dispatcher decides is counted once: dependencies, files, quota, disk, the hourly and the concurrency limits', async () => {
   const t = await setup({ MAX_RUNS_PER_HOUR: '1' });
-  addJob(t, 'ai:ready', 60, { status: 'waiting', waiting_for: [5] });
+  addJob(t, 'ai:ready', 60, { status: 'waiting', waiting_for: [5], waiting_for_local: [5] });
   addJob(t, 'ai:ready', 61, { status: 'waiting', waiting_for_files: [3] });
   t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
@@ -354,7 +354,7 @@ test('a queued job with a retry timer is not one of the counted waits', async ()
 
 test('pure dependency waits do not raise the stall alert', async () => {
   const t = await setup({ STALL_ALERT_MINUTES: '1' });
-  addJob(t, 'ai:ready', 60, { status: 'waiting', waiting_for: [5] });
+  addJob(t, 'ai:ready', 60, { status: 'waiting', waiting_for: [5], waiting_for_local: [5] });
   addJob(t, 'ai:ready', 61, { status: 'waiting', waiting_for_files: [3] });
   clock += 2 * HOUR;
   await t.dispatcher.tick();
@@ -441,7 +441,7 @@ test('the status JSON carries the idle state only while work waits, with the tie
   const t = await setup();
   t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
-  addJob(t, 'ai:ready', 58, { status: 'waiting', waiting_for: [5] });
+  addJob(t, 'ai:ready', 58, { status: 'waiting', waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.tick();
   const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleState() });
   assert.deepEqual(status.idle, {

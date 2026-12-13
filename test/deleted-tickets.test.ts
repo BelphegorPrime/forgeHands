@@ -136,7 +136,7 @@ test('a waiting job of a deleted ticket is dropped at once, once, with one log l
   const t = await setup();
   t.fg.gone.add(20);
   t.fg.depsMissing.add(20);
-  const job = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const job = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.reminder.startForgotten();
   assert.equal(job.status, 'deleted');
   assert.equal(job.result, 'deleted');
@@ -167,7 +167,7 @@ test('a queued job of a deleted ticket never starts: the dependency read answers
 test('a 404 of the dependencies alone, on a ticket that exists, does not drop the job', async () => {
   const t = await setup();
   t.fg.depsMissing.add(20);
-  const job = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const job = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.reminder.startForgotten();
   assert.equal(job.status, 'waiting', 'the ticket is open: no dependencies is not a deletion');
   assert.equal(deletedLines().length, 0);
@@ -188,7 +188,7 @@ test('a running job of a deleted ticket is left alone; only its waiting and queu
     conversation_id: 'conv-x',
     attempts: 0,
   });
-  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.reminder.startForgotten();
   assert.equal(running.status, 'running');
   assert.equal(waiting.status, 'deleted');
@@ -198,7 +198,7 @@ test('a running job of a deleted ticket is left alone; only its waiting and queu
 test('the ledger sync reads waiting and queued tickets too: a 404 on the ticket drops them on the second pass, a running ticket is not read', async () => {
   const t = await setup();
   t.fg.gone.add(20);
-  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   const running = t.jobs.add({
     key: repo + '#21:ai:ready',
     label: 'ai:ready',
@@ -253,7 +253,7 @@ test('a waiting ticket is released when the issue it waits for is deleted in the
   t.fg.gone.add(5);
   t.fg.deps[20] = [{ number: 5, state: 'open' }];
   addJob(t, 5, 'done', { finished: clock, result: 'finished' });
-  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const waiting = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.ledgerSync.run();
   await t.dispatcher.ledgerSync.run();
   assert.equal(t.jobs.isDeletedInForge(repo + '#5'), true);
@@ -295,7 +295,8 @@ test('the ledger sync drops the queued jobs that name a deleted pull request, an
 
 test('the ledger sync budget holds for waiting tickets: at most LEDGER_SYNC_BUDGET reads a pass', async () => {
   const t = await setup();
-  for (let number = 100; number < 180; number += 1) addJob(t, number, 'waiting', { waiting_for: [5] });
+  for (let number = 100; number < 180; number += 1)
+    addJob(t, number, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   // Every read of a ticket goes through the forge fake: counted here, the answers are the usual ones.
   const answer = t.fg.send;
   const reads = [];
@@ -321,7 +322,7 @@ test('the status page shows a deleted ticket as deleted, in the closed list, and
   const t = await setup();
   t.fg.gone.add(20);
   t.fg.depsMissing.add(20);
-  addJob(t, 20, 'waiting', { waiting_for: [5] });
+  addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.reminder.startForgotten();
   const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const ticket = status.issues.find((issue) => issue.issue === repo + '#20');
@@ -335,7 +336,7 @@ test('the deleted ticket is not dropped in a dry run', async () => {
   const t = await setup({ DRY_RUN: '1' });
   t.fg.gone.add(20);
   t.fg.depsMissing.add(20);
-  const job = addJob(t, 20, 'waiting', { waiting_for: [5] });
+  const job = addJob(t, 20, 'waiting', { waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.reminder.startForgotten();
   assert.equal(job.status, 'waiting');
   assert.equal(droppedCount(), 0);

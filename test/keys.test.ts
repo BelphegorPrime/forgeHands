@@ -50,3 +50,17 @@ test('a ticket is closed when every job of it is archived, and a merged but arch
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import { localWaits, waitGraph } from '../src/agent/waits.ts';
+
+test('only verified same-repository numbers make an edge of the wait graph', () => {
+  const waiting = {
+    ...job('owner/hello#1:ai:ready'),
+    status: 'waiting',
+    waiting_for: [5, 6],
+    waiting_for_local: [5],
+  };
+  assert.deepEqual(localWaits(waiting), [5]);
+  assert.deepEqual([...(waitGraph([waiting], false).get('owner/hello#1') ?? [])], ['owner/hello#5']);
+  assert.deepEqual(localWaits({ ...waiting, waiting_for_local: undefined }), []);
+});

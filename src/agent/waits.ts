@@ -10,12 +10,18 @@ export function jobTicketKey(job: Job): string {
   return ticketKey(job.event.repository.full_name, job.event.issue.number);
 }
 
+// The numbers a job waits for that are verified to be issues of its own repository (`waiting_for_local`): the only ones that make an edge,
+// because `waiting_for` may also hold bare numbers of other repositories. Every reader of the dependency waits goes through here.
+export function localWaits(job: Job): number[] {
+  return job.waiting_for_local?.filter((number) => job.waiting_for?.includes(number)) ?? [];
+}
+
 // The waits of the waiting jobs: the explicit dependencies always, the same-files waits in force when `files` is set.
 export function waitGraph(jobs: Job[], files: boolean): WaitGraph {
   const graph: WaitGraph = new Map();
   for (const job of jobs) {
     if (job.status !== 'waiting' || job.waiting_for_run || job.event.bot || job.event.pull_request) continue;
-    const targets = [...(job.waiting_for ?? []), ...(files ? (job.waiting_for_files ?? []) : [])];
+    const targets = [...localWaits(job), ...(files ? (job.waiting_for_files ?? []) : [])];
     if (!targets.length) continue;
     const repository = job.event.repository.full_name;
     const from = jobTicketKey(job);

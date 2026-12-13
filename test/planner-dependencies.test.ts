@@ -1,28 +1,28 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose.
 import assert from 'node:assert/strict';
-import { beforeEach, test } from 'node:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import {
-  ctx,
-  PLANNER,
-  WORKER,
-  REVIEWER,
-  ESCALATE,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
   API,
+  closedEvent,
+  ctx,
+  ESCALATE,
+  env,
+  event,
+  fakeApi,
   fakeForgejo,
   issue,
-  closedEvent,
+  PLANNER,
+  quiet,
+  REVIEWER,
+  repo,
+  starts,
+  WORKER,
 } from './helpers/direct.ts';
 
 beforeEach(async () => {
@@ -119,6 +119,7 @@ test('closing last dependency starts waiting planner', async () => {
     event: { ...event('ai:plan', 4), label: 'ai:plan' },
     status: 'waiting',
     waiting_for: [1],
+    waiting_for_local: [1],
     created: ctx.clock,
   });
   dependencies = [issue(1, 'closed')];

@@ -195,6 +195,7 @@ test('a stall again after the restart calls the human: blocked label, mention, t
   const waiting = t.jobs.list().length;
   Object.assign(seed(t.jobs, { number: 27, label: 'ai:ready', status: 'waiting', minutesAgo: 1 }), {
     waiting_for: [26],
+    waiting_for_local: [26],
   });
   assert.equal(t.jobs.list().length, waiting + 1);
   clock += 1000;

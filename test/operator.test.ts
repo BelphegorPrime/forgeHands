@@ -435,6 +435,7 @@ test('the ticket watchdog leaves a ticket that waits for an open operator ticket
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [33],
+    waiting_for_local: [33],
     created: clock - 300 * 60000,
     attempts: 0,
     event: {

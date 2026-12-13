@@ -2,15 +2,15 @@
 // Waits that close a cycle: a same-files wait is not taken when the older ticket already waits for this one (explicit dependencies and the waits in
 // force); an explicit dependency cycle is reported, counted as idle and alerted, but not broken.
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { Notifier } from '../src/notify/index.ts';
 import { metrics } from '../src/metrics.ts';
+import { Notifier } from '../src/notify/index.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -164,7 +164,7 @@ test('example 1 (homegraf #234): the epic has a done job, its children are in th
   const t = await setup();
   t.fg.deps[234] = [278, 279, 280, 281, 282];
   addJob(t, 234, 'done', { label: 'ai:plan', body: '' });
-  addJob(t, 235, 'waiting', { waiting_for: [234] });
+  addJob(t, 235, 'waiting', { waiting_for: [234], waiting_for_local: [234] });
   // 261 is an older ticket with work in progress (an agent pull request in the forge would look the same): it is a blocker, not a waiter.
   const older = addJob(t, 261, 'running');
   const child278 = addJob(t, 278, 'queued');
@@ -201,7 +201,7 @@ test('example 2 (homegraf #232): the done epic with open children in the forge; 
   const t = await setup();
   t.fg.deps[232] = [269, 270, 271];
   addJob(t, 232, 'done', { label: 'ai:plan', body: '' });
-  addJob(t, 233, 'waiting', { waiting_for: [232] });
+  addJob(t, 233, 'waiting', { waiting_for: [232], waiting_for_local: [232] });
   const child = addJob(t, 269, 'queued');
   await t.dispatcher.tick();
   assert.equal(child.status, 'running', 'the same-files wait for 233 closes a cycle through the epic and is not taken');
@@ -217,7 +217,7 @@ test('when the forge cannot say what the epic waits for, the same-files wait is 
   t.fg.deps[234] = [278, 279];
   t.fg.depsFail = true;
   addJob(t, 234, 'done', { label: 'ai:plan', body: '' });
-  addJob(t, 235, 'waiting', { waiting_for: [234] });
+  addJob(t, 235, 'waiting', { waiting_for: [234], waiting_for_local: [234] });
   const older = addJob(t, 261, 'running');
   const child = addJob(t, 278, 'queued');
   await t.dispatcher.tick();
@@ -230,7 +230,7 @@ test('the forge reads of the wait graph: once per ticket per cache period, none 
   // 278 waits for 261 (a same-files wait in force); 261 waits for the done ticket 262, which the search has to read on every look.
   t.fg.deps[262] = [];
   addJob(t, 262, 'done', { body: '' });
-  addJob(t, 261, 'waiting', { waiting_for: [262] });
+  addJob(t, 261, 'waiting', { waiting_for: [262], waiting_for_local: [262] });
   addJob(t, 278, 'waiting', { waiting_for_files: [261] });
   await t.dispatcher.tick();
   assert.equal(t.fg.depReads[262], 1);
@@ -252,7 +252,7 @@ test('the wait graph reads at most 40 tickets a pass: beyond that the answer is 
     addJob(t, k, 'done', { body: '' });
   }
   t.fg.deps[559] = [600];
-  addJob(t, 499, 'waiting', { waiting_for: [500] });
+  addJob(t, 499, 'waiting', { waiting_for: [500], waiting_for_local: [500] });
   const newer = addJob(t, 600, 'queued');
   await t.dispatcher.tick();
   const reads = Object.entries(t.fg.depReads)
@@ -270,7 +270,7 @@ test('a short chain inside the budget is followed: the older ticket reaches the 
     addJob(t, k, 'done', { body: '' });
   }
   t.fg.deps[509] = [600];
-  addJob(t, 499, 'waiting', { waiting_for: [500] });
+  addJob(t, 499, 'waiting', { waiting_for: [500], waiting_for_local: [500] });
   const newer = addJob(t, 600, 'queued');
   await t.dispatcher.tick();
   assert.equal(newer.status, 'running');
@@ -280,8 +280,13 @@ test('a short chain inside the budget is followed: the older ticket reaches the 
 test('a same-files wait that closes a cycle created later is dropped by the pass, and the job starts', async () => {
   const t = await setup();
   const child = addJob(t, 269, 'waiting', { waiting_for_files: [233] });
-  addJob(t, 233, 'waiting', { waiting_for: [232] });
-  addJob(t, 232, 'waiting', { label: 'ai:plan', body: '', waiting_for: [269, 270, 271] });
+  addJob(t, 233, 'waiting', { waiting_for: [232], waiting_for_local: [232] });
+  addJob(t, 232, 'waiting', {
+    label: 'ai:plan',
+    body: '',
+    waiting_for: [269, 270, 271],
+    waiting_for_local: [269, 270, 271],
+  });
   await t.dispatcher.tick();
   assert.equal(child.status, 'running');
   assert.equal(child.waiting_for_files, undefined);
@@ -309,7 +314,7 @@ test('a plain same-files wait without a cycle is unchanged: the newer ticket wai
 test('the edge is skipped only when the older ticket really reaches this one', async () => {
   const t = await setup();
   // 298 is an older waiter on other files: it does not reach 300 and shares no files with it, so it is not a blocker.
-  addJob(t, 298, 'waiting', { waiting_for: [297], body: '## Exact files\n- `other.md`\n' });
+  addJob(t, 298, 'waiting', { waiting_for: [297], waiting_for_local: [297], body: '## Exact files\n- `other.md`\n' });
   addJob(t, 299, 'queued');
   const newer = addJob(t, 300, 'queued');
   await t.dispatcher.tick();
@@ -318,8 +323,8 @@ test('the edge is skipped only when the older ticket really reaches this one', a
 
 test('an explicit dependency cycle is detected, logged once, counted as idle and alerted, and not broken', async () => {
   const t = await setup({ STALL_ALERT_MINUTES: '1' });
-  const a = addJob(t, 10, 'waiting', { waiting_for: [11] });
-  const b = addJob(t, 11, 'waiting', { waiting_for: [10] });
+  const a = addJob(t, 10, 'waiting', { waiting_for: [11], waiting_for_local: [11] });
+  const b = addJob(t, 11, 'waiting', { waiting_for: [10], waiting_for_local: [10] });
   await t.dispatcher.tick();
   clock += 2 * MINUTE;
   await t.dispatcher.tick();
@@ -340,8 +345,8 @@ test('an explicit dependency cycle is detected, logged once, counted as idle and
 
 test('a plain dependency chain is not a cycle and does not alert', async () => {
   const t = await setup({ STALL_ALERT_MINUTES: '1' });
-  addJob(t, 20, 'waiting', { waiting_for: [21] });
-  addJob(t, 21, 'waiting', { waiting_for: [22] });
+  addJob(t, 20, 'waiting', { waiting_for: [21], waiting_for_local: [21] });
+  addJob(t, 21, 'waiting', { waiting_for: [22], waiting_for_local: [22] });
   addJob(t, 22, 'waiting');
   clock += 3 * 60 * MINUTE;
   await t.dispatcher.tick();
@@ -353,8 +358,8 @@ test('a plain dependency chain is not a cycle and does not alert', async () => {
 test('the cycle line is logged once across passes, and the same-files pair once too', async () => {
   const t = await setup();
   addJob(t, 278, 'queued');
-  addJob(t, 235, 'waiting', { waiting_for: [234] });
-  addJob(t, 234, 'waiting', { label: 'ai:plan', body: '', waiting_for: [278] });
+  addJob(t, 235, 'waiting', { waiting_for: [234], waiting_for_local: [234] });
+  addJob(t, 234, 'waiting', { label: 'ai:plan', body: '', waiting_for: [278], waiting_for_local: [278] });
   for (let i = 0; i < 4; i += 1) {
     clock += 5 * MINUTE;
     await t.dispatcher.tick();
@@ -367,7 +372,7 @@ test('a pass over waiting jobs only reads the forge for the epic it has not read
   const t = await setup();
   t.fg.deps[234] = [278];
   addJob(t, 234, 'done', { label: 'ai:plan', body: '' });
-  addJob(t, 235, 'waiting', { waiting_for: [234] });
+  addJob(t, 235, 'waiting', { waiting_for: [234], waiting_for_local: [234] });
   addJob(t, 278, 'waiting', { waiting_for_files: [235] });
   await t.dispatcher.tick(); // the first pass may read what the sweep of closed tickets needs
   const reads = t.fg.reads;

@@ -143,6 +143,7 @@ test('a green CI run starts the review when the only other job of the issue wait
     event: event('ai:ready', 26),
     status: 'waiting',
     waiting_for: [20],
+    waiting_for_local: [20],
     created: ctx.clock,
   });
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'queued');
@@ -175,6 +176,7 @@ test('a CI outcome kept earlier is released when the other job only waits on a d
     event: event('ai:ready', 26),
     status: 'waiting',
     waiting_for: [20],
+    waiting_for_local: [20],
     created: ctx.clock,
   });
   const kept = jobs.add({

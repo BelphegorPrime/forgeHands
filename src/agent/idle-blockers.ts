@@ -6,7 +6,7 @@ import { ticketKey } from '../utils/keys.ts';
 import type { OperatorEntry } from './operator.ts';
 import type { Reminder } from './remind.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
-import { jobTicketKey, waitGraph } from './waits.ts';
+import { jobTicketKey, localWaits, waitGraph } from './waits.ts';
 
 // What the blocker list reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
 export interface IdleBlockersHost {
@@ -28,9 +28,7 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
   );
   const graphJobs = live.map((job) => ({
     ...job,
-    waiting_for: job.waiting_for?.filter(
-      (number) => Number.isSafeInteger(number) && number > 0 && job.waiting_for_local?.includes(number),
-    ),
+    waiting_for: localWaits(job).filter((number) => Number.isSafeInteger(number) && number > 0),
     waiting_for_files: job.waiting_for_files?.filter((number) => Number.isSafeInteger(number) && number > 0),
   }));
   const indexed = new Map<string, Status['waiting_for_human'][number]>();

@@ -5,6 +5,7 @@ import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';
 import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
+import { localWaits } from './waits.ts';
 
 // What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls go through
 // the dispatcher, not the scheduler, so that a test that swaps the dispatcher's holdOf still changes the view.
@@ -42,10 +43,7 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
   if (job.status === 'waiting') {
     return (
       waitedFor(blockers.get(repository + '#' + job.event.issue.number), 'waiting behind blocked ticket') ??
-      waitedFor(
-        job.waiting_for_local?.filter((number) => job.waiting_for?.includes(number)),
-        'dependency',
-      ) ??
+      waitedFor(localWaits(job), 'dependency') ??
       (job.waiting_for?.length ? 'dependency (repository not verified)' : null) ??
       waitedFor(job.waiting_for_files, 'same files as') ??
       (job.waiting_for_run ? 'waiting for earlier run' : 'waiting for scheduler')
@@ -79,11 +77,7 @@ export function buildQueue(host: QueueHost, repository: string, now: number): Qu
   const blocked = blockedTickets(host.jobs.stuck);
   const blockers = blocked.size
     ? behindBlocked(
-        snapshot.map((job) =>
-          job.waiting_for
-            ? { ...job, waiting_for: job.waiting_for_local?.filter((number) => job.waiting_for?.includes(number)) }
-            : job,
-        ),
+        snapshot.map((job) => (job.waiting_for ? { ...job, waiting_for: localWaits(job) } : job)),
         blocked,
       )
     : new Map<string, number[]>();

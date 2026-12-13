@@ -642,11 +642,29 @@ export class JobStore {
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 4;
+export const LEDGER_VERSION = 5;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
-const MIGRATIONS: Record<number, (content: Json) => Json> = { 2: (content) => content, 3: (content) => content };
+const MIGRATIONS: Record<number, (content: Json) => Json> = {
+  2: (content) => content,
+  3: (content) => content,
+  // A job that waits for numbers and has no `waiting_for_local` is one from before the verified same-repository subset existed. Nothing of it is
+  // verified, so it gets the empty subset; the scheduler writes the real one the next time it reads the job's dependencies.
+  4: (content) => ({
+    ...content,
+    jobs: Array.isArray(content.jobs)
+      ? content.jobs.map((job: Json) =>
+          isObject(job) &&
+          Array.isArray(job.waiting_for) &&
+          job.waiting_for.length &&
+          job.waiting_for_local === undefined
+            ? { ...job, waiting_for_local: [] }
+            : job,
+        )
+      : content.jobs,
+  }),
+};
 
 // Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
 // was read before versions were checked, and then migrated. A file of a newer ForgeHands stops the start: reading it would drop what this version does not know,

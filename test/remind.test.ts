@@ -202,6 +202,7 @@ test('a waiting job whose dependencies are all closed is started instead of remi
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [5],
+    waiting_for_local: [5],
     created: clock - 9 * DAY,
     event: {
       type: 'issues.labeled',
@@ -222,6 +223,7 @@ test('a waiting job whose dependencies are all closed is started instead of remi
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [5],
+    waiting_for_local: [5],
     created: clock,
     event: {
       type: 'issues.labeled',

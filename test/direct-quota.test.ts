@@ -327,6 +327,7 @@ test('a restart releases jobs that waited for the model quota, and only those', 
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [1],
+    waiting_for_local: [1],
     created: ctx.clock,
     event: event('ai:ready', 28),
   });

@@ -120,6 +120,7 @@ test('the last dependency closing starts the waiting issue; another open one kee
     event: { ...event('ai:ready', 2), label: 'ai:ready' },
     status: 'waiting',
     waiting_for: [1, 3],
+    waiting_for_local: [1, 3],
     created: ctx.clock,
   });
   assert.equal(await dispatcher.onClosed(closedEvent(1)), 'nothing_ready');
@@ -206,6 +207,7 @@ test('the webhook turns a closed issue into the start of what waited for it', as
     event: { ...event('ai:ready', 2), label: 'ai:ready' },
     status: 'waiting',
     waiting_for: [1],
+    waiting_for_local: [1],
     created: ctx.clock,
   });
   const store = new DeliveryStore(config.dataFile);
@@ -255,7 +257,7 @@ test('the status says per issue what runs and what it waits for, without event t
     'owner/hello#2:ai:ready',
     'ai:ready',
     'waiting',
-    { waiting_for: [1] },
+    { waiting_for: [1], waiting_for_local: [1] },
     { issue: { number: 2, title: 'Second <b>', body: 'SECRET BODY', labels: [] } },
   );
   add('owner/hello#3:ai:ready', 'ai:ready', 'running', { started: ctx.clock, conversation_id: 'c3', cost: 0.12345 });

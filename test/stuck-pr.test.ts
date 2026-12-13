@@ -448,6 +448,7 @@ test('tickets that wait, directly or transitively, behind a blocked pull request
       created: clock - HOUR,
       attempts: 0,
       waiting_for: [on],
+      waiting_for_local: [on],
       event: {
         type: 'issues.labeled',
         label: 'ai:ready',
@@ -485,6 +486,7 @@ test('a blocked pull request that is closed leaves the chain', async () => {
     created: clock - HOUR,
     attempts: 0,
     waiting_for: [56],
+    waiting_for_local: [56],
     event: {
       type: 'issues.labeled',
       label: 'ai:ready',

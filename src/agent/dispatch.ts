@@ -1800,28 +1800,6 @@ export class Dispatcher {
     }
   }
 
-  // Legacy jobs only have numbers. Verify their repository before ranking without using the read to release or extend any waits.
-  private async refreshLegacyDependencyPriority(): Promise<boolean> {
-    if (!this.config.forgeAccess || !this.config.priorityInherit || !this.config.priorityLabels.size) return false;
-    let changed = false;
-    for (const job of this.jobs.list('waiting')) {
-      if (job.event.pull_request || !job.waiting_for?.length || job.waiting_for_local !== undefined) continue;
-      const repository = job.event.repository.full_name;
-      try {
-        const dependencies = await this.forge.dependencies(repository, job.event.issue.number);
-        if (job.status !== 'waiting' || !job.waiting_for?.length || job.waiting_for_local !== undefined) continue;
-        job.waiting_for_local = localDependencyNumbers(
-          repository,
-          dependencies.filter((issue) => issue.state === 'open' && job.waiting_for!.includes(issue.number)),
-        );
-        changed = true;
-      } catch (error) {
-        this.logger.error('could not verify dependency repositories for ' + job.key + ':', error.message);
-      }
-    }
-    return changed;
-  }
-
   private e2eQuiescing = false;
 
   // Only interrupted-fixture startup recovery calls this, before intake and before touching its branches.
@@ -2673,7 +2651,6 @@ export class Dispatcher {
     }
     this.waitKeeper.depReads = 0;
     if (await this.waitKeeper.breakWaitCycles()) changed = true;
-    if (await this.refreshLegacyDependencyPriority()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
     const tried = new Set<string>();
     let started = 0;

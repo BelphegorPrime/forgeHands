@@ -571,6 +571,7 @@ test('status.json gives the forge addresses of tickets, pull requests and the nu
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54, 55],
+    waiting_for_local: [54, 55],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -627,6 +628,7 @@ test('without a forge the status gives no addresses, and a state keeps its plain
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54],
+    waiting_for_local: [54],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -654,6 +656,7 @@ test('the server-rendered status links every issue and pull request number, stat
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54, 55],
+    waiting_for_local: [54, 55],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -694,6 +697,7 @@ test('the server-rendered status shows no links without a forge', () => {
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54],
+    waiting_for_local: [54],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
