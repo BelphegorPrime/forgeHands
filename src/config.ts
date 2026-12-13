@@ -11,8 +11,8 @@ import {
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { FORGES } from './forge/index.ts';
 import { parseNotify } from './notify/config.ts';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import { parseCommentTime } from './release/held-intent.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type {
   Config,
@@ -517,6 +517,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
+  const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
+  const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
+  if (
+    planFrom !== undefined &&
+    (releasePlanFrom === null ||
+      !direct ||
+      forge !== 'forgejo' ||
+      !releaseAllowedSenders.size ||
+      ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+  )
+    throw new Error(
+      'FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo direct mode, and an authorized release scope',
+    );
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -567,6 +581,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
+    releasePlanFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
