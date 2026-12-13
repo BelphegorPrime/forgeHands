@@ -32,30 +32,31 @@ paths:
               schema: { $ref: '#/components/schemas/ControlError' }
               example: { error: unauthorized }
         '404': { $ref: '#/components/responses/ControlDisabled' }
-  /api/control/priority:
-    get:
-      operationId: readQueuePriorityActions
-      summary: Read the enabled queue priority controls
-      description: Requires the dedicated control bearer and an enrolled Forgejo priority-control identity.
+  /api/control/limits:
+    post:
+      operationId: setRuntimeLimits
+      summary: Set temporary scheduler limits
+      description: Direct mode only, with CONTROL_TOKEN enabled. Replaces the previous override. Omitted values retain configured limits.
       security: [{ controlBearer: [] }]
-      responses:
-        "200":
-          description: The configured actions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeLimitRequest' }
+      responses: &runtimeLimitResponses
+        '200':
+          description: The durable limits change and its effective values.
           content:
             application/json:
-              schema:
-                type: object
-                required: [raise, lower, reset]
-                properties:
-                  raise: { type: boolean }
-                  lower: { type: boolean }
-                  reset: { type: boolean }
-        "401": { description: Invalid or missing control bearer. }
-        "404": { description: Priority controls disabled. }
-    post:
-      operationId: changeQueuePriority
-      summary: Set or reset an existing queue ticket's priority label
-      description: Writes only provisioned priority labels through the enrolled Forgejo identity, with an audit reason; does not launch a worker.
+              schema: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
+        '400': { description: Invalid JSON, reason, tier, limit, expiry, or unknown field. }
+        '401': { description: Missing or invalid control bearer. }
+        '404': { description: Direct control is disabled. }
+        '413': { description: Control request too large. }
+        '500': { description: The limits change could not be persisted. }
+    delete:
+      operationId: clearRuntimeLimits
+      summary: Restore the configured scheduler limits
       security: [{ controlBearer: [] }]
       requestBody:
         required: true
@@ -63,30 +64,11 @@ paths:
           application/json:
             schema:
               type: object
+              required: [reason]
               additionalProperties: false
-              required: [repository, issue, action, reason]
               properties:
-                repository: { type: string, example: owner/repo }
-                issue: { type: integer, minimum: 1 }
-                action: { type: string, enum: [raise, lower, reset] }
                 reason: { type: string, minLength: 1, maxLength: 500 }
-      responses:
-        "200":
-          description: Applied, unchanged, or dry run.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [result, label]
-                properties:
-                  result: { type: string, enum: [applied, unchanged, dry_run] }
-                  label: { type: [string, "null"] }
-        "400": { description: Invalid action, issue scope, reason or content type. }
-        "401": { description: Invalid or missing control bearer. }
-        "404": { description: Priority controls disabled or no eligible queue ticket. }
-        "409": { description: Priority direction, credential or label is not provisioned. }
-        "413": { description: Request body too large. }
-        "502": { description: Forgejo operation cannot be confirmed; inspect the ticket before retrying. }
+      responses: *runtimeLimitResponses
   /api/control/drain:
     post:
       operationId: controlDrain
@@ -430,27 +412,6 @@ paths:
         "200": { $ref: "#/components/responses/StatusHtml" }
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /api/queue:
-    get:
-      operationId: getRepositoryQueue
-      summary: Read the current queue for one allowed repository
-      description: *statusAccess
-      security: *statusSecurity
-      parameters:
-        - name: repository
-          in: query
-          required: true
-          description: The configured owner/repository identifier (case-insensitive).
-          schema: { type: string, example: owner/repo }
-      responses:
-        "200":
-          description: Current running, startable and waiting rows. Startable order is local to this repository.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/QueueView" }
-        "400": { description: A single repository parameter is required. }
-        "401": { $ref: "#/components/responses/StatusUnauthorized" }
-        "404": { description: Queue is unavailable or repository is not allowed. }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -719,35 +680,6 @@ components:
         text/html:
           schema: { type: string }
   schemas:
-    QueueEntry:
-      type: object
-      additionalProperties: false
-      required: [issue, title, url, kind, priority, priority_source, root, queued_since, reason]
-      properties:
-        issue: { type: integer }
-        title: { type: string }
-        url: { type: [string, "null"], format: uri }
-        kind: { type: string }
-        priority: { type: integer }
-        priority_source: { type: [string, "null"], description: Direct priority label when known. }
-        root: { type: integer }
-        queued_since: { type: string, format: date-time }
-        reason: { type: [string, "null"] }
-    QueueView:
-      type: object
-      additionalProperties: false
-      required: [repository, running, startable, waiting]
-      properties:
-        repository: { type: string }
-        running:
-          type: array
-          items: { $ref: "#/components/schemas/QueueEntry" }
-        startable:
-          type: array
-          items: { $ref: "#/components/schemas/QueueEntry" }
-        waiting:
-          type: array
-          items: { $ref: "#/components/schemas/QueueEntry" }
     ControlError:
       type: object
       required: [error]
@@ -768,10 +700,61 @@ components:
         route:
           type: string
           description: Exact label in `LABEL_ROUTES`. Omit both selectors to target global scope.
+    RuntimeLimitRequest:
+      type: object
+      required: [reason, expires_in_minutes]
+      additionalProperties: false
+      anyOf:
+        - required: [max_concurrent]
+        - required: [max_concurrent_per_tier]
+        - required: [max_runs_per_hour]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        expires_in_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        max_concurrent: { type: integer, minimum: 1, maximum: 100 }
+        max_concurrent_per_tier:
+          type: object
+          description: Override a known tier's ceiling without raising an explicit route maximum; unlisted tiers are unchanged.
+          minProperties: 1
+          maxProperties: 100
+          additionalProperties: { type: integer, minimum: 1, maximum: 100 }
+        max_runs_per_hour: { type: integer, minimum: 1, maximum: 10000 }
+    RuntimeLimitSnapshot:
+      type: object
+      required: [configured, effective, expires_at, last_change]
+      properties:
+        configured:
+          type: object
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer }
+            max_concurrent_per_tier: { type: integer }
+            max_runs_per_hour: { type: integer }
+        effective:
+          type: object
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer }
+            max_concurrent_per_tier:
+              type: object
+              additionalProperties: { type: integer }
+            max_runs_per_hour: { type: integer }
+        expires_at: { type: [string, 'null'], format: date-time }
+        last_change:
+          type: [object, 'null']
+          required: [action, at, actor, reason]
+          properties:
+            action: { enum: [set, clear, expire] }
+            at: { type: integer, minimum: 0 }
+            actor: { const: CONTROL_TOKEN }
+            reason: { type: string }
+            expires_at: { type: integer, minimum: 0 }
+            values: { type: object }
     ControlSnapshot:
       type: object
       required: [scopes]
       properties:
+        runtime_limits: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
         scopes:
           type: array
           items:
@@ -926,6 +909,7 @@ components:
       description: Fields consumed by the dashboard from the HTTP response and WebSocket messages. The server may also send StatusSnapshot fields.
       required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, waiting_for_human, factory, e2e]
       properties:
+        control: { $ref: '#/components/schemas/ControlSnapshot' }
         generated: *statusGenerated
         limits: *statusLimits
         clone_breaker: *statusBreaker
