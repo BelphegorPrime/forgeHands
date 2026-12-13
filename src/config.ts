@@ -560,6 +560,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  const proposalFrom = env.FORGEJO_RELEASE_PROPOSAL_FROM;
+  const releaseProposalFrom = proposalFrom ? parseCommentTime(proposalFrom) : null;
+  if (proposalFrom && (!releaseCommandRecord || releaseProposalFrom === null || releaseHoldFrom !== null))
+    throw new Error(
+      'FORGEJO_RELEASE_PROPOSAL_FROM needs an RFC3339 timestamp, FORGEJO_RELEASE_COMMAND_RECORD=1, and no held-intent cutoff',
+    );
   // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
   const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
   const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
@@ -659,6 +665,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
+    releaseProposalFrom,
     releasePlanFrom,
     releasePlanProfile,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),

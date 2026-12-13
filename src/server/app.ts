@@ -564,6 +564,48 @@ export function createApp(
         delivered('duplicate');
         return json(res, 200, { status: 'duplicate', delivery_id: id });
       }
+      if (config.releaseProposalFrom != null) {
+        try {
+          const createdAt = freshHeldComment(commentFields.created_at, config.releaseProposalFrom, Date.now());
+          if (createdAt === null) {
+            delivered('ignored');
+            return json(res, 202, { status: 'ignored' });
+          }
+          const branch = (await forge.getRepository?.(repository))?.default_branch;
+          if (!branch || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(branch) || !forge.dispatchReleaseProposal) {
+            delivered('failed');
+            return json(res, 503, { error: 'release_proposal_unavailable' });
+          }
+          // Keep the reservation even on an uncertain dispatch. Do not send a second external intent
+          // after a timeout or restart; the operator can inspect Forgejo before making a new request.
+          try {
+            await store.mark(key);
+          } catch {
+            store.records.delete(key);
+            delivered('failed');
+            return json(res, 503, { error: 'release_proposal_unavailable' });
+          }
+          try {
+            await forge.dispatchReleaseProposal(repository, branch, {
+              issue: issue.value,
+              commentId: commentId.value,
+              author,
+              createdAt,
+            });
+          } catch {
+            delivered('failed');
+            logger.error('Forgejo RC proposal dispatch was not confirmed');
+            return json(res, 503, { error: 'release_proposal_dispatch_unconfirmed' });
+          }
+          delivered('accepted');
+          return json(res, 202, { status: 'proposal_dispatched', delivery_id: id });
+        } catch {
+          delivered('failed');
+          return json(res, 503, { error: 'release_proposal_unavailable' });
+        } finally {
+          store.release(key);
+        }
+      }
       if (config.releaseHoldFrom != null) {
         try {
           const createdAt = freshHeldComment(commentFields.created_at, config.releaseHoldFrom, Date.now());
