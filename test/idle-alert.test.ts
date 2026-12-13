@@ -31,6 +31,14 @@ function add(jobs, number, patch = {}) {
 async function persisted(jobs) {
   return JSON.parse(await readFile(jobs.file, 'utf8')).meta.idle_alert;
 }
+async function ledgerText(jobs) {
+  try {
+    return await readFile(jobs.file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 test('dispatch resumes the same idle timer over restart, alerts once, and rearms only on an actual start', async () => {
   const first = await setup();
@@ -89,13 +97,62 @@ test('idle persists neither a timer nor a notification in dry or disabled mode',
     const t = await setup(extra);
     const before = t.jobs.meta.idle_alert;
     add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
+    const ledgerBefore = await ledgerText(t.jobs);
     await t.dispatcher.tick();
     ctx.clock += 3 * hour;
     await t.dispatcher.tick();
     assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
     assert.equal(t.jobs.meta.idle_alert, before);
+    assert.equal(await ledgerText(t.jobs), ledgerBefore, 'dry or disabled idle writes no alarm to the ledger');
     assert.deepEqual(t.sent, []);
   }
+});
+
+test('a changed idle composition does not rearm the period', async () => {
+  const t = await setup();
+  const initial = ctx.clock;
+  const first = add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
+  await t.dispatcher.tick();
+  assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
+
+  t.jobs.remove(first.id);
+  add(t.jobs, 13, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
+  ctx.clock += hour;
+  await t.dispatcher.tick();
+  assert.equal(t.dispatcher.idleState().since, initial);
+  assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
+
+  ctx.clock = initial + 2 * hour - 1;
+  await t.dispatcher.tick();
+  assert.equal(t.sent.length, 0);
+  ctx.clock += 1;
+  await t.dispatcher.tick();
+  assert.equal(t.sent.length, 1);
+  assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: true });
+});
+
+test('a direct and a transitive human blocker both appear in the sent message', async () => {
+  const t = await setup();
+  add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
+  add(t.jobs, 13, { status: 'waiting', waiting_for: [100], waiting_for_local: [100] });
+  add(t.jobs, 100, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
+  for (const issue of [99, 98]) {
+    t.dispatcher.reminder.waiting.set(repo + '#' + issue, {
+      repository: repo,
+      issue,
+      pr: null,
+      reason: 'needs_answer',
+      since: ctx.clock,
+      title: 'Human response',
+    });
+  }
+  await t.dispatcher.tick();
+  ctx.clock += 2 * hour;
+  await t.dispatcher.tick();
+  assert.equal(t.sent.length, 1);
+  assert.match(t.sent[0].text, /dependencies: 3/);
+  assert.match(t.sent[0].text, /owner\/hello#98: needs_answer/);
+  assert.match(t.sent[0].text, /owner\/hello#99: needs_answer/);
 });
 
 test('an unfinished idle timer clears when work disappears; a failed write cannot send a notification', async () => {
