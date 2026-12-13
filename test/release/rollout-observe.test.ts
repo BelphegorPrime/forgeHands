@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { isBoundRolloutObservation } from '../src/release/rollout-observation.ts';
-import { observeDeployedRc } from '../tools/rc-rollout-observe.ts';
+import { isBoundRolloutObservation } from '../../src/release/rollout-observation.ts';
+import { observeDeployedRc } from '../../tools/rc-rollout-observe.ts';
 
 const tag = 'v1.2.3-rc.2';
 const commitSha = 'a'.repeat(40);
