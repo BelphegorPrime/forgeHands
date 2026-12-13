@@ -8,6 +8,13 @@ import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import {
+  addReleasePlanAgentJob,
+  isReleasePlanAgentJob,
+  pollReleasePlanAgent,
+  RELEASE_PLAN_AGENT_LABEL,
+  startReleasePlanAgent,
+} from '../release/plan-agent.ts';
 import { prepareReleasePlanReview } from '../release/plan-completion.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
@@ -441,9 +448,27 @@ export class Dispatcher {
     });
   }
 
+  async enqueueReleasePlanAgent(repository: string, issue: number) {
+    const status = await this.exclusive(async () => {
+      const queued = addReleasePlanAgentJob(this, repository, issue);
+      if (queued.status !== 'queued') return queued.status;
+      try {
+        await this.jobs.persist(this.now());
+      } catch (error) {
+        this.jobs.remove(queued.job.id);
+        throw error;
+      }
+      return queued.status;
+    });
+    if (status === 'queued') this.tick().catch(() => this.logger.error('Release plan dispatch failed'));
+    return status;
+  }
+
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
   // the first one; the others are the same event under their own label.
   async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    if (input.type === 'release.plan.requested' || input.label?.toLowerCase() === RELEASE_PLAN_AGENT_LABEL)
+      return { status: 'ignored' };
     const { native_label_added: _proof, ...event } = input;
     // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
     if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
@@ -1166,6 +1191,7 @@ export class Dispatcher {
     if (!label) return { status: 'duplicate_job' };
     const route = this.config.routes.get(label);
     if (!route) throw new Error('no route for label ' + label);
+    if (route.kind === 'release_plan') return { status: 'ignored' };
     if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
     await this.humanTookOver(event);
     // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
@@ -2384,7 +2410,16 @@ export class Dispatcher {
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();
     for (const job of this.jobs.list('running')) {
-      if (await this.runWatcher.poll(job, now)) changed = true;
+      if (
+        isReleasePlanAgentJob(job) ? await pollReleasePlanAgent(this, job, now) : await this.runWatcher.poll(job, now)
+      )
+        changed = true;
+    }
+    for (const job of this.jobs.list('queued')) {
+      if (isReleasePlanAgentJob(job) && !this.config.routes.has(job.label)) {
+        Object.assign(job, { status: 'failed', result: 'release_plan_disabled', finished: now });
+        changed = true;
+      }
     }
     for (const job of this.jobs.list(true).filter((entry) => entry.status === 'waiting' && entry.waiting_for_run)) {
       if (await this.scheduler.releaseDeferred(job, now)) changed = true;
@@ -2605,6 +2640,7 @@ export class Dispatcher {
   }
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
     const start = async () => {
+      if (isReleasePlanAgentJob(job)) return startReleasePlanAgent(this, job, now);
       const route = this.config.routes.get(job.label);
       const secrets = this.config.agentSecrets;
       const hasWorkerToken = Boolean(
