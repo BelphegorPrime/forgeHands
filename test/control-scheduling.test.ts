@@ -1,15 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Control scheduling: a durable control hold keeps the matching jobs queued while unrelated work starts.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { ctx, quiet, env, fakeApi, event, starts } from './helpers/direct.ts';
+import { test } from 'node:test';
 import { applyControl } from '../src/agent/control.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { gaugeSamples } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
+import { ctx, env, event, fakeApi, quiet, starts } from './helpers/direct.ts';
 
 let logs = [];
 
@@ -238,4 +238,44 @@ test('resume clears the control hold in idle reporting and the next tick starts 
   assert.equal(starts().length, 1);
   assert.equal(job.status, 'running');
   assert.equal(dispatcher.idleState(), null);
+});
+
+test('temporary global, tier and hourly controls govern actual starts and expiry restores capacity', async () => {
+  const { config, jobs, dispatcher } = await setup();
+  const first = seed(jobs, 'ai:ready', 31);
+  const next = seed(jobs, 'ai:ready', 32);
+  const other = seed(jobs, 'ai:escalate', 33);
+  await dispatcher.changeRuntimeLimits(
+    {
+      values: { max_concurrent: 1, max_runs_per_hour: 1, max_concurrent_per_tier: { free: 1 } },
+      minutes: 1,
+    },
+    'short deployment hold',
+  );
+  await dispatcher.tick();
+  assert.equal(first.status, 'running');
+  assert.equal(starts().length, 1);
+  assert.deepEqual(dispatcher.scheduler.holdOf(next, ctx.clock), { reason: 'concurrency', scope: 'global' });
+
+  await dispatcher.changeRuntimeLimits(
+    {
+      values: { max_concurrent: 5, max_runs_per_hour: 1, max_concurrent_per_tier: { free: 1 } },
+      minutes: 1,
+    },
+    'check tier hold',
+  );
+  await dispatcher.tick();
+  assert.deepEqual(dispatcher.scheduler.holdOf(next, ctx.clock), {
+    reason: 'concurrency',
+    tier: 'free',
+    scope: 'tier',
+  });
+  assert.deepEqual(dispatcher.scheduler.holdOf(other, ctx.clock), { reason: 'hourly' });
+  assert.equal(starts().length, 1);
+
+  ctx.clock += 60000;
+  await dispatcher.tick();
+  assert.equal(starts().length, 3);
+  assert.equal(jobs.meta.control_limits?.action, 'expire');
+  assert.equal(buildStatus(config, jobs, ctx.clock).limits.max_runs_per_hour, 1000);
 });
