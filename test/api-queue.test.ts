@@ -140,3 +140,26 @@ test('a read-only queue projection does not normalize elapsed clone breaker stat
   assert.equal(buildQueue(dispatcher, repository, after).startable.length, 6);
   assert.equal(jobs.meta.clone_breaker.state, 'open');
 });
+
+test('the queue reflects live control limits and reads expired limits without changing the audit record', async (t) => {
+  const { get, dispatcher, jobs } = await serve(t, { ...extra, MAX_CONCURRENT: '4' }, 'queue-runtime-limits.json');
+  const [live] = jobs.list('queued');
+  Object.assign(live, { status: 'running' });
+  const now = Date.now();
+  jobs.meta.control_limits = {
+    action: 'set',
+    at: now - 60_000,
+    actor: 'CONTROL_TOKEN',
+    reason: 'exercise live limit',
+    expires_at: now + 60_000,
+    values: { max_concurrent: 1 },
+  };
+  const response = await get();
+  assert.equal(response.status, 200);
+  const limited = (await response.json()) as QueueView;
+  assert.equal(limited.startable.length, 0);
+  assert.equal(limited.waiting.length, 5);
+  assert.ok(limited.waiting.every((row) => row.reason === 'global limit'));
+  assert.equal(buildQueue(dispatcher, repository, now + 60_000).startable.length, 5);
+  assert.equal(jobs.meta.control_limits.action, 'set');
+});
