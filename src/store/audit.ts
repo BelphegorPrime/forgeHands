@@ -507,3 +507,190 @@ export function decodeAuditEvent(raw: unknown): AuditEvent | null {
     return null;
   }
 }
+
+export const AUDIT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const AUDIT_MAX_EVENTS = 10_000;
+export const AUDIT_MAX_BYTES = 8 * 1024 * 1024;
+export const AUDIT_MAX_GAPS = 256;
+
+const DERIVED_GAP_KINDS: readonly AuditGapKind[] = ['missing_sequence', 'unpaired_intent'];
+const EXTERNAL_SOURCES: readonly AuditSource[] = ['forgejo', 'openhands'];
+
+function copyGap(gap: AuditGap): AuditGap {
+  const copy: AuditGap = { kind: gap.kind };
+  if (gap.sequence !== undefined) copy.sequence = gap.sequence;
+  if (gap.time !== undefined) copy.time = gap.time;
+  if (gap.repository !== undefined) copy.repository = gap.repository;
+  if (gap.issue !== undefined) copy.issue = gap.issue;
+  if (gap.pullRequest !== undefined) copy.pullRequest = gap.pullRequest;
+  if (gap.correlationId !== undefined) copy.correlationId = gap.correlationId;
+  return copy;
+}
+
+function safeSequence(value: unknown): number | undefined {
+  return isPositiveInteger(value) ? value : undefined;
+}
+
+// The cap is on the serialized `audit` value, so it counts the whole object and real UTF-8 bytes rather than an estimate.
+function auditBytes(events: AuditEvent[], gaps: AuditGap[], retainedFromSequence: number, highWaterSequence: number): number {
+  return Buffer.byteLength(JSON.stringify({ events, gaps, retainedFromSequence, highWaterSequence }), 'utf8');
+}
+
+/**
+ * Keep only the newest audit evidence: records older than 30 days, then whole sequences until the count and serialized
+ * byte caps fit. High water never moves back, so a rotated prefix can never renumber later records.
+ */
+export function retainAudit(snapshot: AuditSnapshot, now: number): AuditSnapshot {
+  let highWater = Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0 ? snapshot.highWaterSequence : 0;
+  // Anything the snapshot ever held still raises the high water, even when the record that held it is about to rotate out.
+  for (const event of snapshot.events) if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
+  for (const gap of snapshot.gaps) {
+    const sequence = safeSequence(gap.sequence);
+    if (sequence !== undefined) highWater = Math.max(highWater, sequence);
+  }
+  let events = snapshot.events.slice();
+  let gaps = snapshot.gaps.map(copyGap);
+
+  const cutoff = now - AUDIT_RETENTION_MS;
+  let firstKept = 0;
+  for (let index = 0; index < events.length; index += 1) {
+    const occurredAt = Date.parse(events[index].occurredAt);
+    if (Number.isFinite(occurredAt) && occurredAt < cutoff) firstKept = index + 1;
+  }
+  events = events.slice(firstKept);
+  if (events.length > AUDIT_MAX_EVENTS) events = events.slice(events.length - AUDIT_MAX_EVENTS);
+  if (gaps.length > AUDIT_MAX_GAPS) gaps = gaps.slice(gaps.length - AUDIT_MAX_GAPS);
+
+  for (const event of events) highWater = Math.max(highWater, event.sequence);
+  for (const gap of gaps) if (gap.sequence !== undefined) highWater = Math.max(highWater, gap.sequence);
+
+  const low = (kept: AuditEvent[]): number => (kept.length > 0 ? kept[0].sequence : highWater + 1);
+
+  // Decide the event prefix against an empty gap list first, so small but useful gap markers never cost a recent event;
+  // only when the events alone exceed the cap does the prefix shrink further.
+  if (auditBytes(events, [], low(events), highWater) > AUDIT_MAX_BYTES) {
+    // Dropping more records can only shrink the value, so find the smallest prefix that fits instead of copying per record.
+    const fits = (drop: number): boolean => {
+      const kept = events.slice(drop);
+      return auditBytes(kept, [], low(kept), highWater) <= AUDIT_MAX_BYTES;
+    };
+    if (!fits(events.length)) {
+      events = [];
+    } else {
+      let begin = 0;
+      let end = events.length;
+      while (begin < end) {
+        const middle = Math.floor((begin + end) / 2);
+        if (fits(middle)) end = middle;
+        else begin = middle + 1;
+      }
+      events = events.slice(begin);
+    }
+  }
+
+  if (auditBytes(events, gaps, low(events), highWater) > AUDIT_MAX_BYTES) {
+    // Keep the newest gap metadata that still fits with the retained events.
+    const fits = (drop: number): boolean =>
+      auditBytes(events, gaps.slice(drop), low(events), highWater) <= AUDIT_MAX_BYTES;
+    let begin = 0;
+    let end = gaps.length;
+    while (begin < end) {
+      const middle = Math.floor((begin + end) / 2);
+      if (fits(middle)) end = middle;
+      else begin = middle + 1;
+    }
+    gaps = gaps.slice(begin);
+  }
+
+  return {
+    events,
+    gaps,
+    retainedFromSequence: low(events),
+    highWaterSequence: highWater,
+  };
+}
+
+function resolutionKey(causationId: string, type: AuditEventType, correlationId: string): string {
+  return causationId + '\u0000' + type + '\u0000' + correlationId;
+}
+
+/**
+ * Rebuild the markers that can be derived from retained evidence: forged sequence holes, dropped rows and external
+ * intents that never received a matching accepted or rejected outcome. Derived markers are discarded first, so a
+ * restart or retry cannot multiply them and a later durable resolution clears them.
+ */
+export function reconcileAudit(snapshot: AuditSnapshot): AuditSnapshot {
+  const events: AuditEvent[] = [];
+  const eventIds = new Set<string>();
+  const gaps: AuditGap[] = [];
+  for (const gap of snapshot.gaps) {
+    if (DERIVED_GAP_KINDS.includes(gap.kind)) continue;
+    gaps.push(copyGap(gap));
+  }
+
+  let lastSequence = 0;
+  for (const event of snapshot.events) {
+    // A duplicate identity or a row that moves backwards is corrupt evidence; keep the first copy and mark the sequence.
+    if (eventIds.has(event.eventId) || (events.length > 0 && event.sequence <= lastSequence)) {
+      gaps.push({ kind: 'corrupt_record', sequence: event.sequence });
+      continue;
+    }
+    eventIds.add(event.eventId);
+    events.push(event);
+    lastSequence = event.sequence;
+  }
+
+  let highWater = Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0 ? snapshot.highWaterSequence : 0;
+  // A dropped corrupt row still occupied its validated sequence, so the next write must not reuse that number.
+  for (const event of snapshot.events) if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
+  for (const gap of snapshot.gaps) {
+    const sequence = safeSequence(gap.sequence);
+    if (sequence !== undefined) highWater = Math.max(highWater, sequence);
+  }
+  const retainedFromSequence = events.length > 0 ? events[0].sequence : highWater + 1;
+
+  const occupied = new Set<number>();
+  for (const event of events) occupied.add(event.sequence);
+  for (const gap of gaps) {
+    const sequence = safeSequence(gap.sequence);
+    if (sequence !== undefined && sequence >= retainedFromSequence && sequence <= highWater) occupied.add(sequence);
+  }
+  const known = [...occupied].sort((left, right) => left - right);
+  let expected = retainedFromSequence;
+  for (const sequence of known) {
+    if (sequence < expected) continue;
+    if (sequence > expected) gaps.push({ kind: 'missing_sequence', sequence: expected });
+    expected = sequence + 1;
+    if (expected > highWater) break;
+  }
+  if (expected <= highWater) gaps.push({ kind: 'missing_sequence', sequence: expected });
+
+  const resolutions = new Map<string, number[]>();
+  for (const event of events) {
+    if ((event.outcome !== 'accepted' && event.outcome !== 'rejected') || event.causationId === undefined) continue;
+    const key = resolutionKey(event.causationId, event.type, event.correlationId);
+    const sequences = resolutions.get(key);
+    if (sequences) sequences.push(event.sequence);
+    else resolutions.set(key, [event.sequence]);
+  }
+  for (const event of events) {
+    if (event.outcome !== 'intent' || !EXTERNAL_SOURCES.includes(event.source)) continue;
+    const sequences = resolutions.get(resolutionKey(event.eventId, event.type, event.correlationId));
+    // An unknown or mismatched outcome does not resolve the intent, so only a later accepted or rejected event counts.
+    if (sequences?.some((sequence) => sequence > event.sequence)) continue;
+    const gap: AuditGap = { kind: 'unpaired_intent', sequence: event.sequence, time: event.occurredAt };
+    if (event.repository !== undefined) gap.repository = event.repository;
+    if (event.issue !== undefined) gap.issue = event.issue;
+    if (event.pullRequest !== undefined) gap.pullRequest = event.pullRequest;
+    gap.correlationId = event.correlationId;
+    gaps.push(gap);
+  }
+
+  const bounded = gaps.length > AUDIT_MAX_GAPS ? gaps.slice(gaps.length - AUDIT_MAX_GAPS) : gaps;
+  return {
+    events,
+    gaps: bounded,
+    retainedFromSequence,
+    highWaterSequence: highWater,
+  };
+}

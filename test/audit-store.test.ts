@@ -1,19 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   AUDIT_ACTORS,
   AUDIT_EVENT_TYPES,
   AUDIT_GAP_KINDS,
+  AUDIT_MAX_BYTES,
+  AUDIT_MAX_EVENTS,
+  AUDIT_MAX_GAPS,
   AUDIT_OUTCOMES,
   AUDIT_REASON_CODES,
+  AUDIT_RETENTION_MS,
   AUDIT_SOURCES,
   decodeAuditEvent,
   projectAudit,
+  reconcileAudit,
+  retainAudit,
   type AuditEvent,
   type AuditGap,
   type AuditInput,
   type AuditSnapshot,
 } from '../src/store/audit.ts';
+import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
+
+const DAY = 24 * 60 * 60 * 1000;
+const T0 = Date.UTC(2026, 0, 1);
 
 function baseInput(overrides: Partial<AuditInput> = {}): AuditInput {
   return {
@@ -43,6 +56,48 @@ function projected(overrides: Record<string, unknown> = {}, sequence = 1): Audit
 
 function roundTrip(event: AuditEvent): Record<string, unknown> {
   return JSON.parse(JSON.stringify(event));
+}
+
+// A unique identity per sequence keeps reconciliation tests free of accidental duplicates.
+function eventFor(sequence: number, overrides: Record<string, unknown> = {}): AuditEvent {
+  return projected(
+    { sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 100_000 + sequence }, ...overrides },
+    sequence,
+  );
+}
+
+function snapshotOf(events: AuditEvent[], gaps: AuditGap[] = [], highWaterSequence = events.at(-1)?.sequence ?? 0): AuditSnapshot {
+  return {
+    events,
+    gaps,
+    retainedFromSequence: events[0]?.sequence ?? highWaterSequence + 1,
+    highWaterSequence,
+  };
+}
+
+function auditStoreInput(overrides: Record<string, unknown> = {}): AuditInput {
+  return {
+    sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 34 },
+    correlationId: 'marcel/forgehands#pr12',
+    repository: 'marcel/forgehands',
+    pullRequest: 12,
+    actor: 'agent',
+    source: 'forgejo',
+    type: 'review',
+    outcome: 'observed',
+    reasonCode: 'observed',
+    occurredAt: T0,
+    ...overrides,
+  };
+}
+
+async function withStore(run: (store: JobStore, file: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'forgehands-audit-'));
+  try {
+    await run(new JobStore(join(dir, 'jobs.json'), { error() {} }), join(dir, 'jobs.json'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 test('audit enums are closed to the contract lists', () => {
@@ -375,4 +430,335 @@ test('a gap carries only its kind and optional scope metadata', () => {
   };
   assert.equal(snapshot.gaps[0]?.kind, 'missing_sequence');
   assert.equal(snapshot.events[0]?.eventId, event.eventId);
+});
+
+function attemptId(sequence: number): string {
+  return '00000000-0000-4000-8000-' + String(sequence).padStart(12, '0');
+}
+
+function intentFor(sequence: number, overrides: Record<string, unknown> = {}): AuditEvent {
+  return projected(
+    {
+      sourceKey: { producer: 'openhands', attemptId: attemptId(sequence) },
+      source: 'openhands',
+      type: 'dispatch',
+      outcome: 'intent',
+      reasonCode: 'requested',
+      ...overrides,
+    },
+    sequence,
+  );
+}
+
+function outcomeFor(sequence: number, intent: AuditEvent, overrides: Record<string, unknown> = {}): AuditEvent {
+  return projected(
+    {
+      sourceKey: { producer: 'forgehands', repository: 'marcel/forgehands', pullRequest: 90_000 + sequence },
+      source: 'forgehands',
+      type: intent.type,
+      outcome: 'accepted',
+      reasonCode: 'accepted',
+      correlationId: intent.correlationId,
+      causationId: intent.eventId,
+      ...overrides,
+    },
+    sequence,
+  );
+}
+
+test('retention trims whole sequences older than 30 days and keeps the watermarks', () => {
+  const now = T0 + 40 * DAY;
+  const events = [
+    eventFor(1, { occurredAt: now - AUDIT_RETENTION_MS - 1 }),
+    eventFor(2, { occurredAt: now - AUDIT_RETENTION_MS + 1 }),
+    eventFor(3, { occurredAt: now }),
+  ];
+
+  const result = retainAudit(snapshotOf(events), now);
+  assert.deepEqual(result.events.map((event) => event.sequence), [2, 3]);
+  assert.equal(result.retainedFromSequence, 2);
+  assert.equal(result.highWaterSequence, 3);
+
+  const expired = retainAudit(snapshotOf(events, [], 7), now + 40 * DAY);
+  assert.deepEqual(expired.events, []);
+  assert.equal(expired.retainedFromSequence, 8, 'an empty retained range starts at the high water plus one');
+  assert.equal(expired.highWaterSequence, 7, 'rotation never moves the high water back');
+});
+
+test('retention keeps at most 10,000 events, dropping the oldest sequences', () => {
+  const events = Array.from({ length: AUDIT_MAX_EVENTS + 3 }, (_, index) => eventFor(index + 1, { occurredAt: T0 }));
+  const result = retainAudit(snapshotOf(events), T0 + DAY);
+  assert.equal(result.events.length, AUDIT_MAX_EVENTS);
+  assert.equal(result.events[0].sequence, 4);
+  assert.equal(result.retainedFromSequence, 4);
+  assert.equal(result.highWaterSequence, AUDIT_MAX_EVENTS + 3);
+});
+
+test('retention bounds the serialized audit value by real bytes, not by event count alone', () => {
+  const evidence = Array.from({ length: 20 }, () => ({ kind: 'revision', sha: 'a'.repeat(64) }));
+  const events = Array.from({ length: 8_000 }, (_, index) => eventFor(index + 1, { occurredAt: T0, evidence }));
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshotOf(events)), 'utf8') > AUDIT_MAX_BYTES);
+
+  const result = retainAudit(snapshotOf(events), T0 + DAY);
+  assert.ok(result.events.length > 0);
+  assert.ok(result.events.length < events.length);
+  assert.equal(result.events.at(-1)?.sequence, 8_000);
+  assert.equal(result.retainedFromSequence, result.events[0].sequence);
+  assert.equal(result.highWaterSequence, 8_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), 'utf8') <= AUDIT_MAX_BYTES);
+});
+
+test('the byte cap counts UTF-8 bytes of the whole audit value', () => {
+  // A string below the cap in characters but above it in bytes reveals an implementation that measures length instead.
+  const wide = { ...eventFor(1), stage: 'é'.repeat(Math.floor(AUDIT_MAX_BYTES * 0.6)) } as AuditEvent;
+  const snapshot = snapshotOf([wide]);
+  assert.ok(JSON.stringify(snapshot).length < AUDIT_MAX_BYTES);
+  assert.ok(Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > AUDIT_MAX_BYTES);
+
+  const result = retainAudit(snapshot, T0 + DAY);
+  assert.deepEqual(result.events, []);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), 'utf8') <= AUDIT_MAX_BYTES);
+});
+
+test('retention bounds gap metadata to the newest entries and keeps them while events fit', () => {
+  const gaps = Array.from({ length: AUDIT_MAX_GAPS + 5 }, (_, index) => ({ kind: 'legacy' as const }));
+  const events = [eventFor(1, { occurredAt: T0 })];
+  const result = retainAudit(snapshotOf(events, gaps, 1), T0 + DAY);
+  assert.equal(result.gaps.length, AUDIT_MAX_GAPS);
+  assert.deepEqual(result.events.map((event) => event.sequence), [1]);
+  assert.deepEqual(result.gaps, gaps.slice(gaps.length - AUDIT_MAX_GAPS));
+});
+
+test('reconciliation marks holes once, never marks a rotated prefix and is idempotent', () => {
+  const result = reconcileAudit(snapshotOf([eventFor(1), eventFor(2), eventFor(5)], [], 5));
+  assert.deepEqual(result.events.map((event) => event.sequence), [1, 2, 5]);
+  assert.deepEqual(result.gaps, [{ kind: 'missing_sequence', sequence: 3 }]);
+  assert.deepEqual(reconcileAudit(result), result, 'a second reconciliation does not multiply markers');
+
+  const rotated = reconcileAudit(snapshotOf([eventFor(100), eventFor(101)], [], 105));
+  assert.equal(rotated.retainedFromSequence, 100);
+  assert.ok(rotated.gaps.every((gap) => gap.kind !== 'missing_sequence' || (gap.sequence ?? 0) >= 100));
+  assert.equal(rotated.gaps.filter((gap) => gap.kind === 'missing_sequence').length, 1);
+
+  const huge = reconcileAudit(snapshotOf([eventFor(1), eventFor(2)], [], Number.MAX_SAFE_INTEGER));
+  assert.deepEqual(huge.gaps, [{ kind: 'missing_sequence', sequence: 3 }], 'a huge watermark is not scanned sequence by sequence');
+
+  const empty = reconcileAudit(snapshotOf([], [], 42));
+  assert.equal(empty.retainedFromSequence, 43);
+  assert.deepEqual(empty.gaps, []);
+});
+
+test('reconciliation treats duplicate and backward records as corrupt without fabricating rows', () => {
+  const one = eventFor(1);
+  const two = eventFor(2);
+  const result = reconcileAudit(snapshotOf([one, two, eventFor(2), eventFor(1)], [], 2));
+  assert.deepEqual(result.events.map((event) => event.sequence), [1, 2]);
+  assert.deepEqual(
+    result.gaps.filter((gap) => gap.kind === 'corrupt_record').map((gap) => gap.sequence),
+    [2, 1],
+  );
+});
+
+test('an unmatched external intent is marked, while unknown and mismatched outcomes stay incomplete', () => {
+  const intent = intentFor(1);
+  const unmatched = reconcileAudit(snapshotOf([intent], [], 1)).gaps.filter((gap) => gap.kind === 'unpaired_intent');
+  assert.equal(unmatched.length, 1);
+  assert.equal(unmatched[0].sequence, 1);
+  assert.equal(unmatched[0].correlationId, intent.correlationId);
+  assert.equal(unmatched[0].time, intent.occurredAt);
+
+  const unknown = outcomeFor(2, intent, { outcome: 'unknown', reasonCode: 'unknown' });
+  const mismatchedType = outcomeFor(2, intent, { type: 'merge' });
+  const mismatchedCorrelation = outcomeFor(2, intent, { correlationId: 'marcel/forgehands#pr13' });
+  for (const outcome of [unknown, mismatchedType, mismatchedCorrelation]) {
+    assert.equal(
+      reconcileAudit(snapshotOf([intent, outcome], [], 2)).gaps.filter((gap) => gap.kind === 'unpaired_intent').length,
+      1,
+    );
+  }
+
+  // An outcome that points at the intent but came before it is not a later resolution.
+  const laterIntent = intentFor(2);
+  const before = outcomeFor(1, laterIntent);
+  assert.equal(
+    reconcileAudit(snapshotOf([before, laterIntent], [], 2)).gaps.filter((gap) => gap.kind === 'unpaired_intent').length,
+    1,
+  );
+});
+
+test('a matching later outcome resolves an intent, and recomputation clears the marker', () => {
+  const intent = intentFor(1);
+  const accepted = outcomeFor(2, intent);
+  const once = reconcileAudit(snapshotOf([intent, accepted], [], 2));
+  assert.deepEqual(once.gaps, []);
+
+  const stillMarked = snapshotOf([intent], [], 1);
+  const marked = reconcileAudit(stillMarked);
+  assert.equal(marked.gaps.filter((gap) => gap.kind === 'unpaired_intent').length, 1);
+  const cleared = reconcileAudit({ ...marked, events: [...marked.events, accepted], highWaterSequence: 2 });
+  assert.deepEqual(cleared.gaps, []);
+
+  const rejected = outcomeFor(2, intent, { outcome: 'rejected', reasonCode: 'rejected' });
+  assert.deepEqual(reconcileAudit(snapshotOf([intent, rejected], [], 2)).gaps, []);
+});
+
+test('a loaded snapshot is retained before it becomes the committed state', async () => {
+  await withStore(async (_store, file) => {
+    const one = eventFor(1, { occurredAt: T0 });
+    const two = eventFor(2, { occurredAt: T0 });
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: LEDGER_VERSION,
+        jobs: [],
+        audit: { events: [one, two], gaps: [], retainedFromSequence: 1, highWaterSequence: 2 },
+      }),
+    );
+    const loaded = new JobStore(file, { error() {} });
+    await loaded.load(T0 + AUDIT_RETENTION_MS + DAY);
+    assert.deepEqual(loaded.auditSnapshot(), {
+      events: [],
+      gaps: [],
+      retainedFromSequence: 3,
+      highWaterSequence: 2,
+    });
+  });
+});
+
+test('a loaded ledger reports unsupported rows separately and an explicit hole', async () => {
+  await withStore(async (_store, file) => {
+    const one = eventFor(1, { occurredAt: T0 });
+    const three = eventFor(3, { occurredAt: T0 });
+    await writeFile(
+      file,
+      JSON.stringify({
+        version: LEDGER_VERSION,
+        jobs: [],
+        audit: {
+          events: [one, three, { ...three, sequence: 4, schemaVersion: 2 }],
+          gaps: [],
+          retainedFromSequence: 1,
+          highWaterSequence: 4,
+        },
+      }),
+    );
+    const loaded = new JobStore(file, { error() {} });
+    await loaded.load(T0 + DAY);
+    const snapshot = loaded.auditSnapshot();
+    assert.deepEqual(snapshot.events.map((event) => event.sequence), [1, 3]);
+    assert.equal(snapshot.highWaterSequence, 4);
+    assert.equal(snapshot.gaps.filter((gap) => gap.kind === 'unsupported_record').length, 1);
+    assert.deepEqual(
+      snapshot.gaps.filter((gap) => gap.kind === 'missing_sequence').map((gap) => gap.sequence),
+      [2, 4],
+    );
+  });
+});
+
+test('a rotated record no longer dedupes after a restart', async () => {
+  await withStore(async (store, file) => {
+    const later = T0 + AUDIT_RETENTION_MS + DAY;
+    const first = store.recordAudit(auditStoreInput());
+    assert.ok(first);
+    assert.equal(first.sequence, 1);
+    await store.persist(T0);
+
+    const second = store.recordAudit(
+      auditStoreInput({
+        sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 35 },
+        occurredAt: later,
+      }),
+    );
+    assert.ok(second);
+    assert.equal(second.sequence, 2);
+    await store.persist(later);
+    assert.deepEqual(store.auditSnapshot().events.map((event) => event.sequence), [2]);
+
+    const reloaded = new JobStore(file, { error() {} });
+    await reloaded.load(later);
+    assert.deepEqual(reloaded.auditSnapshot().events.map((event) => event.sequence), [2]);
+    assert.equal(
+      reloaded.recordAudit(
+        auditStoreInput({
+          sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 35 },
+          occurredAt: later,
+        }),
+      ),
+      null,
+      'a retained id still dedupes',
+    );
+    const fresh = reloaded.recordAudit(auditStoreInput({ occurredAt: later }));
+    assert.ok(fresh, 'the rotated identity is free to be recorded again after a restart');
+    assert.equal(fresh.sequence, 3);
+  });
+});
+
+test('an unmatched durable intent survives a restart and a matching outcome clears it', async () => {
+  await withStore(async (store, file) => {
+    const intentInput = auditStoreInput({
+      sourceKey: { producer: 'openhands', attemptId: attemptId(1) },
+      source: 'openhands',
+      type: 'dispatch',
+      outcome: 'intent',
+      reasonCode: 'requested',
+    });
+    const intent = store.recordAudit(intentInput);
+    assert.ok(intent);
+    await store.persist(T0);
+
+    const first = new JobStore(file, { error() {} });
+    await first.load(T0 + DAY);
+    assert.equal(first.auditSnapshot().gaps.filter((gap) => gap.kind === 'unpaired_intent').length, 1);
+    const second = new JobStore(file, { error() {} });
+    await second.load(T0 + DAY);
+    assert.equal(
+      second.auditSnapshot().gaps.filter((gap) => gap.kind === 'unpaired_intent').length,
+      1,
+      'a restart does not multiply the marker',
+    );
+
+    const resolution = second.recordAudit(
+      auditStoreInput({
+        sourceKey: { producer: 'forgehands', repository: 'marcel/forgehands', pullRequest: 99 },
+        source: 'forgehands',
+        type: 'dispatch',
+        outcome: 'accepted',
+        reasonCode: 'accepted',
+        causationId: intent.eventId,
+      }),
+    );
+    assert.ok(resolution);
+    await second.persist(T0 + DAY);
+
+    const third = new JobStore(file, { error() {} });
+    await third.load(T0 + DAY);
+    assert.deepEqual(third.auditSnapshot().events.map((event) => event.sequence), [1, 2]);
+    assert.equal(third.auditSnapshot().gaps.filter((gap) => gap.kind === 'unpaired_intent').length, 0);
+  });
+});
+
+test('a failed rename keeps the previous retained audit state', async () => {
+  await withStore(async (store, file) => {
+    store.recordAudit(auditStoreInput());
+    await store.persist(T0);
+    assert.deepEqual(store.auditSnapshot().events.map((event) => event.sequence), [1]);
+
+    await rm(file);
+    await mkdir(file);
+    await assert.rejects(store.persist(T0 + AUDIT_RETENTION_MS + DAY));
+    assert.deepEqual(
+      store.auditSnapshot().events.map((event) => event.sequence),
+      [1],
+      'retention is not published before a successful rename',
+    );
+
+    await rm(file, { recursive: true });
+    await store.persist(T0 + AUDIT_RETENTION_MS + DAY);
+    assert.deepEqual(store.auditSnapshot().events, []);
+    assert.equal(store.auditSnapshot().highWaterSequence, 1);
+    assert.equal(store.auditSnapshot().retainedFromSequence, 2);
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(saved.audit.events, []);
+    assert.equal(saved.audit.highWaterSequence, 1);
+  });
 });
