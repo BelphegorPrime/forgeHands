@@ -1,8 +1,8 @@
 // @ts-nocheck -- text scan of sources, no server import
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import * as yaml from 'yaml';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -89,7 +89,7 @@ test('documented methods match the served routes', async () => {
     '/api/control/resume',
   ];
   for (const [path, methods] of Object.entries(documented)) {
-    const expected = postOnly.includes(path) ? ['post'] : ['get'];
+    const expected = path === '/api/control/priority' ? ['get', 'post'] : postOnly.includes(path) ? ['post'] : ['get'];
     assert.deepEqual([...methods].sort(), expected, `unexpected methods for ${path}: ${methods.join(', ')}`);
   }
 });
