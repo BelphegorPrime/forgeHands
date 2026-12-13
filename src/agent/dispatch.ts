@@ -23,7 +23,7 @@ import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
   BranchPushEvent,
-  CloneBreakerState,
+  BreakerState,
   ControlAction,
   ControlScope,
   DirectConfig,
@@ -1517,7 +1517,7 @@ export class Dispatcher {
     return result;
   }
 
-  private cloneTransition(from: CloneBreakerState, to: CloneBreakerState): void {
+  private cloneTransition(from: BreakerState, to: BreakerState): void {
     if (from === to) return;
     metrics.inc('forgehands_clone_breaker_transitions_total', {
       from: known(from, CLONE_BREAKER_STATES),

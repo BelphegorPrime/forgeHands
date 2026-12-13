@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore, META_UNCHANGED } from '../src/store/jobs.ts';
 
 const NOW = 1_700_000_000_000;
 let dir;
@@ -126,4 +126,19 @@ test('a record keyed by outside names keeps no prototype in the copy', async () 
     NOW,
   );
   assert.equal(Object.getPrototypeOf(copy), null);
+});
+
+test('a commit that changes nothing skips the write and leaves the value as it was', async () => {
+  await jobs.commitMeta('digest_sent', () => '2026-01-01', NOW);
+  let writes = 0;
+  const write = jobs.write.bind(jobs);
+  jobs.write = async (now) => {
+    writes++;
+    return write(now);
+  };
+  assert.equal(await jobs.commitMeta('digest_sent', () => META_UNCHANGED, NOW), false);
+  assert.equal(writes, 0);
+  assert.equal(jobs.meta.digest_sent, '2026-01-01');
+  assert.equal(await jobs.commitMeta('digest_sent', () => '2026-01-02', NOW), true);
+  assert.equal(writes, 1);
 });

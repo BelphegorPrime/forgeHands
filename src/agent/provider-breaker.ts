@@ -1,31 +1,44 @@
-import type { JobStore } from '../store/jobs.ts';
-import type { ProviderBreakerRecord, ProviderBreakerSnapshot, CloneBreakerState, Logger } from '../types.ts';
+import { META_UNCHANGED, type JobStore } from '../store/jobs.ts';
+import type { BreakerSnapshot, BreakerState, Logger, ProviderBreakerRecord } from '../types.ts';
+import * as machine from './breaker-machine.ts';
+import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
 
 export const PROVIDER_BREAKER_WINDOW_MS = 10 * 60_000;
 export const PROVIDER_BREAKER_HOLD_MS = 10 * 60_000;
 export const PROVIDER_BREAKER_TRIAL_MS = 10 * 60_000;
 export const PROVIDER_BREAKER_MIN_CONVERSATIONS = 3;
 
+const TIMING: machine.BreakerTiming = {
+  windowMs: PROVIDER_BREAKER_WINDOW_MS,
+  holdMs: PROVIDER_BREAKER_HOLD_MS,
+  trialMs: PROVIDER_BREAKER_TRIAL_MS,
+};
 const SAFE_TIER = /^[^\u0000-\u001f]{1,200}$/;
-const SAFE_CONVERSATION = /^[^\s\u0000-\u001f]{1,200}$/;
-/** The job key (`repo#issue`) that claims a trial: no whitespace, no control characters, 1 to 300 chars. */
-const SAFE_OWNER = /^[^\s\u0000-\u001f]{1,300}$/;
 const emptyRecord = (): ProviderBreakerRecord => ({ state: 'closed', opened_at: null, retry_at: null, trial: null, failures: [] });
 
+type Transition = [string, BreakerState, BreakerState];
+/** What one change to a tier decided: whether the record is written, what the caller gets, and what it gets if the ledger refuses the write. */
+interface Change<T> {
+  write: boolean;
+  result: T;
+  onRefused?: T;
+}
+
+// One breaker per provider tier. The lifecycle is breaker-machine.ts; this class decides what a failure means (three conversations in
+// the window), keeps a record per tier and tells listeners about transitions once the ledger holds them.
 export class ProviderBreaker {
-  private writes: Promise<void> = Promise.resolve();
   private jobs: JobStore;
   private now: () => number;
   private logger: Logger;
-  private listeners = new Set<(from: CloneBreakerState, to: CloneBreakerState, tier: string) => void>();
+  private listeners = new Set<(from: BreakerState, to: BreakerState, tier: string) => void>();
 
   constructor(jobs: JobStore, now: () => number = Date.now, logger: Logger = console) {
     this.jobs = jobs; this.now = now; this.logger = logger;
   }
 
-  snapshot(tier: string): ProviderBreakerSnapshot {
+  snapshot(tier: string): BreakerSnapshot {
     const record = this.read(tier);
-    this.normalize(record, this.now());
+    machine.normalize(record, this.now(), TIMING);
     return { state: record.state, since: record.opened_at, retry_at: record.retry_at, trial_until: record.trial?.deadline ?? null };
   }
 
@@ -34,223 +47,150 @@ export class ProviderBreaker {
     return snapshot.state === 'closed' || (snapshot.state === 'half_open' && snapshot.trial_until === null);
   }
 
-  onTransition(listener: (from: CloneBreakerState, to: CloneBreakerState, tier: string) => void): () => void {
+  onTransition(listener: (from: BreakerState, to: BreakerState, tier: string) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
 
-  advance(): Promise<void> {
-    return this.enqueue(async () => {
-      const records = this.jobs.meta.provider_breakers;
-      if (!records) return;
-      const now = this.now();
-      // Look on a copy first: a tick with nothing to move on must not write the ledger.
-      const advance = (all: Record<string, ProviderBreakerRecord>): [string, CloneBreakerState, CloneBreakerState][] | null => {
-        const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
+  /** Move every tier on in time (hold ended, trial expired). A tick with nothing to move on does not write the ledger. */
+  async advance(): Promise<void> {
+    const now = this.now();
+    const transitions: Transition[] = [];
+    try {
+      const written = await this.jobs.commitMeta('provider_breakers', (records) => {
+        if (!records) return META_UNCHANGED;
         let changed = false;
-        for (const tier of Object.keys(all)) {
+        for (const tier of Object.keys(records)) {
           if (!this.validTier(tier)) continue;
-          const record = all[tier]!;
+          const record = records[tier]!;
           const from = record.state;
-          changed = this.normalize(record, now) || changed;
+          changed = machine.normalize(record, now, TIMING) || changed;
           if (from !== record.state) transitions.push([tier, from, record.state]);
         }
-        return changed ? transitions : null;
-      };
-      if (!advance(structuredClone(records))) return;
-      let transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      try {
-        await this.jobs.commitMeta('provider_breakers', (draft) => {
-          if (draft) transitions = advance(draft) ?? [];
-          return draft;
-        }, now);
-      } catch (error) {
-        this.log(error);
-        return;
-      }
-      this.emit(transitions);
-    });
+        return changed ? records : META_UNCHANGED;
+      }, now);
+      if (written) this.emit(transitions);
+    } catch (error) {
+      this.log(error);
+    }
   }
 
   /** Claim the one half-open trial: `normal` when closed (start admitted), `held` when open or held by another, `trial` when this caller gets the reservation. */
   claim(tier: string, owner: string): Promise<'normal' | 'trial' | 'held'> {
     if (!SAFE_OWNER.test(owner)) return Promise.resolve('held');
     if (!this.validTier(tier)) return Promise.resolve('normal');
-    return this.enqueue(async () => {
-      const now = this.now();
-      const records = this.jobs.meta.provider_breakers;
-      const exists = !!records && Object.hasOwn(records, tier);
-      const backup = exists ? structuredClone(records![tier]!) : null;
-      const record = backup ? structuredClone(backup) : emptyRecord();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      const from = record.state;
-      const changed = this.normalize(record, now);
-      if (from !== record.state) transitions.push([tier, from, record.state]);
-
+    // A closed breaker admits every start and writes nothing, so it does not wait for the ledger queue.
+    if (this.snapshot(tier).state === 'closed') return Promise.resolve('normal');
+    return this.change<'normal' | 'trial' | 'held'>(tier, 'held', (record, now, transitions) => {
+      const changed = this.normalize(tier, record, now, transitions);
       if (record.state === 'closed') {
         // A closed claim is only an admission check; pruning its projection would write on a no-op.
-        return 'normal';
+        return { write: false, result: 'normal' };
       }
-      if (record.state === 'open') {
-        // The hold is still in force: no trial may be claimed.
-        if (changed) await this.commit(tier, record, now, transitions);
-        return 'held';
-      }
-      // half_open
+      if (record.state === 'open') return { write: changed, result: 'held' };
       const trial = record.trial;
-      if (trial && trial.owner === owner && trial.conversation === null) {
-        // The same owner resumes its unconfirmed claim after a restart.
-        if (changed) await this.commit(tier, record, now, transitions);
-        return 'trial';
-      }
-      if (trial) {
-        // A trial exists for another owner or is already confirmed: this start is held.
-        if (changed) await this.commit(tier, record, now, transitions);
-        return 'held';
-      }
-      // No trial: claim one only when the hold has passed.
-      if (record.retry_at !== null && now < record.retry_at) {
-        if (changed) await this.commit(tier, record, now, transitions);
-        return 'held';
-      }
-      record.trial = { owner, conversation: null, started: now, deadline: now + PROVIDER_BREAKER_TRIAL_MS };
-      const committed = await this.commit(tier, record, now, transitions);
-      return committed ? 'trial' : 'held';
+      // The same owner resumes its unconfirmed claim after a restart.
+      if (trial && trial.owner === owner && trial.conversation === null) return { write: changed, result: 'trial' };
+      // A trial exists for another owner or is already confirmed: this start is held.
+      if (trial) return { write: changed, result: 'held' };
+      if (!machine.claimTrial(record, owner, now, TIMING)) return { write: changed, result: 'held' };
+      return { write: true, result: 'trial', onRefused: 'held' };
     });
   }
 
   /** Bind the claimed trial to the conversation it created: only the owner may confirm, only while unconfirmed. */
   confirm(tier: string, owner: string, conversation: string): Promise<void> {
     if (!this.validTier(tier) || !SAFE_OWNER.test(owner) || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve();
-    return this.enqueue(async () => {
-      const now = this.now();
-      const records = this.jobs.meta.provider_breakers;
-      const exists = !!records && Object.hasOwn(records, tier);
-      const backup = exists ? structuredClone(records![tier]!) : null;
-      const record = backup ? structuredClone(backup) : emptyRecord();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      const from = record.state;
-      this.normalize(record, now);
-      if (from !== record.state) transitions.push([tier, from, record.state]);
-
-      if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
-        record.trial.conversation = conversation;
-        await this.commit(tier, record, now, transitions);
-      }
+    return this.change<void>(tier, undefined, (record, now, transitions) => {
+      this.normalize(tier, record, now, transitions);
+      // The trial is only ever the owner's unconfirmed claim; machine.confirmTrial also refuses past the deadline, which normalize has handled.
+      return { write: machine.confirmTrial(record, owner, conversation, now), result: undefined };
     });
   }
 
   /** Release an unconfirmed claim without counting a failure: a confirmed trial is never abandoned by this call. */
   abandon(tier: string, owner: string): Promise<void> {
     if (!this.validTier(tier) || !SAFE_OWNER.test(owner)) return Promise.resolve();
-    return this.enqueue(async () => {
-      const now = this.now();
-      const records = this.jobs.meta.provider_breakers;
-      const exists = !!records && Object.hasOwn(records, tier);
-      const backup = exists ? structuredClone(records![tier]!) : null;
-      const record = backup ? structuredClone(backup) : emptyRecord();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      const from = record.state;
-      this.normalize(record, now);
-      if (from !== record.state) transitions.push([tier, from, record.state]);
-
-      if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
-        record.trial = null;
-        // state stays half_open, retry_at unchanged: no failure recorded, no transition emitted.
-        await this.commit(tier, record, now, transitions);
-      }
+    return this.change<void>(tier, undefined, (record, now, transitions) => {
+      this.normalize(tier, record, now, transitions);
+      // The state stays half_open and retry_at unchanged: no failure recorded, no transition emitted.
+      return { write: machine.releaseClaim(record, owner), result: undefined };
     });
   }
 
   /** Only the confirmed trial conversation settles the trial: success closes and clears the window, failure reopens with a fresh hold. */
   settle(tier: string, conversation: string, successful: boolean): Promise<void> {
     if (!this.validTier(tier) || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve();
-    return this.enqueue(async () => {
-      const now = this.now();
-      const records = this.jobs.meta.provider_breakers;
-      const exists = !!records && Object.hasOwn(records, tier);
-      const backup = exists ? structuredClone(records![tier]!) : null;
-      const record = backup ? structuredClone(backup) : emptyRecord();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      const from = record.state;
-      this.normalize(record, now);
-      if (from !== record.state) transitions.push([tier, from, record.state]);
-
-      if (record.state === 'half_open' && record.trial && record.trial.conversation === conversation) {
-        if (successful) {
-          record.state = 'closed'; record.opened_at = null; record.retry_at = null; record.trial = null; record.failures = [];
-          transitions.push([tier, 'half_open', 'closed']);
-        } else {
-          record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS;
-          transitions.push([tier, 'half_open', 'open']);
-        }
-        await this.commit(tier, record, now, transitions);
-      }
+    return this.change<void>(tier, undefined, (record, now, transitions) => {
+      this.normalize(tier, record, now, transitions);
+      if (!machine.settleTrial(record, conversation, successful ? 'checkout' : 'failed', now, TIMING)) return { write: false, result: undefined };
+      transitions.push([tier, 'half_open', successful ? 'closed' : 'open']);
+      return { write: true, result: undefined };
     });
   }
 
   reportFailure(tier: string, conversation: string): Promise<boolean> {
     if (!this.validTier(tier) || typeof conversation !== 'string' || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve(false);
-    return this.enqueue(async () => {
-      const now = this.now();
-      const records = this.jobs.meta.provider_breakers;
-      const exists = !!records && Object.hasOwn(records, tier);
-      const backup = exists ? structuredClone(records![tier]!) : null;
-      const record = backup ? structuredClone(backup) : emptyRecord();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      const from = record.state;
-      const changed = this.normalize(record, now);
-      if (from !== record.state) transitions.push([tier, from, record.state]);
+    return this.change<boolean>(tier, false, (record, now, transitions) => {
+      const changed = this.normalize(tier, record, now, transitions);
       if (record.state === 'open') {
         // Open holds everything: no failure is recorded, nothing changes beyond normalize.
-        return !changed || this.commit(tier, record, now, transitions);
+        return { write: changed, result: true, onRefused: false };
       }
       if (record.state === 'half_open') {
-        // The admitted trial itself failed: reopen with a fresh hold.
+        // The admitted trial itself failed: reopen with a fresh hold. Any other conversation: an older in-flight run or an unconfirmed claim, no change.
         if (record.trial && record.trial.conversation === conversation) {
-          record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS;
+          machine.reopen(record, now, TIMING);
           transitions.push([tier, 'half_open', 'open']);
-          return await this.commit(tier, record, now, transitions);
+          return { write: true, result: true, onRefused: false };
         }
-        // Any other conversation while half_open: older in-flight run or unconfirmed claim, no change.
-        return !changed || this.commit(tier, record, now, transitions);
+        return { write: changed, result: true, onRefused: false };
       }
       // closed: count failures toward the threshold.
-      if (record.failures.some((entry) => entry.conversation === conversation)) {
-        if (changed) await this.commit(tier, record, now, transitions);
-        return false;
-      }
+      if (record.failures.some((entry) => entry.conversation === conversation)) return { write: changed, result: false };
       record.failures.push({ conversation, at: now });
       if (new Set(record.failures.map((entry) => entry.conversation)).size >= PROVIDER_BREAKER_MIN_CONVERSATIONS) {
-        record.state = 'open'; record.opened_at = now; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS; record.trial = null;
+        machine.trip(record, now, TIMING);
         transitions.push([tier, 'closed', 'open']);
+        return { write: true, result: true, onRefused: false };
       }
-      const committed = await this.commit(tier, record, now, transitions);
-      return committed && record.state === 'open';
+      return { write: true, result: false, onRefused: false };
     });
   }
 
-  private async commit(tier: string, record: ProviderBreakerRecord, now: number, transitions: [string, CloneBreakerState, CloneBreakerState][]): Promise<boolean> {
-    try {
-      await this.jobs.commitMeta('provider_breakers', (records = Object.create(null)) => { records[tier] = record; return records; }, now);
-    } catch (error) {
-      this.log(error);
-      return false;
-    }
-    this.emit(transitions);
-    return true;
+  // The shared lifecycle; a state change it makes on its own (a hold that ended, a trial that expired) is a transition too.
+  private normalize(tier: string, record: ProviderBreakerRecord, now: number, transitions: Transition[]): boolean {
+    const from = record.state;
+    const changed = machine.normalize(record, now, TIMING);
+    if (from !== record.state) transitions.push([tier, from, record.state]);
+    return changed;
   }
 
-  private normalize(record: ProviderBreakerRecord, now: number): boolean {
-    let changed = false;
-    if (record.state === 'half_open' && record.trial && record.trial.deadline <= now) {
-      record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS; changed = true;
-    } else if (record.state === 'open' && record.retry_at !== null && record.retry_at <= now) {
-      record.state = 'half_open'; changed = true;
+  // One change to one tier, made on the copy commitMeta hands over inside its queue, so two changes never start from the same old record.
+  // Transitions are told to listeners only once the ledger holds the change; a refused write is logged and gives `refused` (or `onRefused`).
+  private async change<T>(
+    tier: string,
+    refused: T,
+    apply: (record: ProviderBreakerRecord, now: number, transitions: Transition[]) => Change<T>,
+  ): Promise<T> {
+    const now = this.now();
+    const transitions: Transition[] = [];
+    let outcome: Change<T> | undefined;
+    try {
+      const written = await this.jobs.commitMeta('provider_breakers', (draft) => {
+        const records = draft ?? Object.create(null);
+        const record = Object.hasOwn(records, tier) ? records[tier] : emptyRecord();
+        outcome = apply(record, now, transitions);
+        if (!outcome.write) return META_UNCHANGED;
+        records[tier] = record;
+        return records;
+      }, now);
+      if (written) this.emit(transitions);
+      return outcome!.result;
+    } catch (error) {
+      this.log(error);
+      return outcome && 'onRefused' in outcome ? outcome.onRefused! : outcome ? outcome.result : refused;
     }
-    const failures = record.failures.filter((entry) => now - entry.at <= PROVIDER_BREAKER_WINDOW_MS);
-    if (failures.length !== record.failures.length) { record.failures = failures; changed = true; }
-    return changed;
   }
 
   private read(tier: string): ProviderBreakerRecord {
@@ -260,15 +200,10 @@ export class ProviderBreaker {
   }
 
   private validTier(tier: string): boolean { return typeof tier === 'string' && SAFE_TIER.test(tier); }
-  private emit(transitions: [string, CloneBreakerState, CloneBreakerState][]): void {
+  private emit(transitions: Transition[]): void {
     for (const [tier, from, to] of transitions) for (const listener of this.listeners) {
       try { listener(from, to, tier); } catch (error) { this.log(error); }
     }
   }
   private log(error: unknown): void { this.logger.error('provider breaker: the ledger could not be written:', (error as Error)?.message); }
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.writes.then(operation, operation);
-    this.writes = result.then(() => {}, () => {});
-    return result;
-  }
 }

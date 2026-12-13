@@ -4,11 +4,13 @@
 //
 // The durable record holds only the normalized failure class, the repository, the time and the conversation: never raw clone output, a clone
 // URL, or a secret. It lives in the ledger (meta.clone_breaker), so a restart keeps the hold, the single-trial claim and the one notification.
-import type { JobStore } from '../store/jobs.ts';
+import { META_UNCHANGED, type JobStore } from '../store/jobs.ts';
+import * as machine from './breaker-machine.ts';
+import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
 import type {
   CloneBreakerRecord,
-  CloneBreakerSnapshot,
-  CloneBreakerState,
+  BreakerSnapshot,
+  BreakerState,
   CloneFailureClass,
   CloneFailureRecord,
   Logger,
@@ -27,11 +29,14 @@ export const CLONE_BREAKER_MIN_REPOSITORIES = 2;
 /** What a caller may report: the time is taken from the injected clock, never from the forge comment. */
 export type CloneFailureReport = Omit<CloneFailureRecord, 'at'>;
 /** The outcome of the half-open trial: only `checkout` closes the breaker; `failed` and `inconclusive` reopen it. */
-export type CloneTrialOutcome = 'checkout' | 'failed' | 'inconclusive';
+export type CloneTrialOutcome = machine.TrialOutcome;
 
 const SAFE_REPOSITORY = /^[^\s@/:]+(?:\/[^\s@/:]+)+$/;
-const SAFE_CONVERSATION = /^[^\s\u0000-\u001f]{1,200}$/;
-const SAFE_OWNER = /^[^\s\u0000-\u001f]{1,300}$/;
+const TIMING: machine.BreakerTiming = {
+  windowMs: CLONE_BREAKER_WINDOW_MS,
+  holdMs: CLONE_BREAKER_HOLD_MS,
+  trialMs: CLONE_BREAKER_TRIAL_MS,
+};
 
 const emptyRecord = (): CloneBreakerRecord => ({
   state: 'closed',
@@ -61,12 +66,13 @@ export class CloneBreaker {
   // process, so it reopens (inconclusive) instead of holding a start that does not exist. Call once after JobStore.load.
   async hydrate(): Promise<boolean> {
     const now = this.now();
-    const record = this.draft();
-    const changed = this.normalize(now, record);
-    const orphaned = record.state === 'half_open' && record.trial !== null && record.trial.conversation === null;
-    if (orphaned) this.reopen(record, now);
-    if (changed || orphaned) await this.save(record, now);
-    return changed || orphaned;
+    const { result } = await this.change(now, (record) => {
+      const changed = this.normalize(record, now);
+      const orphaned = record.state === 'half_open' && record.trial !== null && record.trial.conversation === null;
+      if (orphaned) machine.reopen(record, now, TIMING);
+      return { write: changed || orphaned, result: changed || orphaned };
+    });
+    return result;
   }
 
   // Every new start waits while the breaker is not closed: open holds all, half_open holds all but the claimed trial.
@@ -88,7 +94,7 @@ export class CloneBreaker {
     const current = this.jobs.meta.clone_breaker;
     if (!current) return false;
     const projected = { ...current };
-    this.normalize(now, projected);
+    this.normalize(projected, now);
     return (
       projected.state !== 'closed' &&
       !(
@@ -103,46 +109,45 @@ export class CloneBreaker {
   // the ledger did not take is given back, so no start leaves on a reservation that a restart cannot see.
   async admitTrial(owner: string, now = this.now()): Promise<boolean> {
     if (!SAFE_OWNER.test(owner)) return false;
-    const record = this.draft();
-    this.normalize(now, record);
-    if (record.state !== 'half_open' || record.trial !== null || (record.retry_at !== null && now < record.retry_at))
-      return false;
-    record.trial = { owner, conversation: null, started: now, deadline: now + CLONE_BREAKER_TRIAL_MS };
-    return this.save(record, now);
+    const { ok, result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      const claimed = machine.claimTrial(record, owner, now, TIMING);
+      return { write: claimed, result: claimed };
+    });
+    return ok && result;
   }
 
   // The claimed start produced its conversation: only that conversation may settle the trial from now on.
   async confirmTrial(owner: string, conversation: string, now = this.now()): Promise<boolean> {
     if (!SAFE_OWNER.test(owner) || !SAFE_CONVERSATION.test(conversation)) return false;
-    const record = this.draft();
-    this.normalize(now, record);
-    const trial = record.trial;
-    if (!trial || trial.owner !== owner || trial.conversation !== null || now >= trial.deadline) return false;
-    trial.conversation = conversation;
-    await this.save(record, now);
-    return true;
+    const { result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      const confirmed = machine.confirmTrial(record, owner, conversation, now);
+      return { write: confirmed, result: confirmed };
+    });
+    return result;
   }
 
   // The claimed start failed or its outcome is unknown: release the reservation and reopen for another hold. No second trial is left behind.
   async abandonTrial(owner: string, now = this.now()): Promise<boolean> {
-    const record = this.draft();
-    this.normalize(now, record);
-    if (!record.trial || record.trial.owner !== owner) return false;
-    this.reopen(record, now);
-    await this.save(record, now);
-    return true;
+    const { result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      const abandoned = machine.abandonTrial(record, owner, now, TIMING);
+      return { write: abandoned, result: abandoned };
+    });
+    return result;
   }
 
   // Only the conversation of the admitted trial can settle it. Positive checkout evidence closes and clears the window; a failed or
   // inconclusive trial reopens for ten minutes in the same incident, so the notification is not sent again.
   async settleTrial(conversation: string, outcome: CloneTrialOutcome, now = this.now()): Promise<boolean> {
-    const record = this.draft();
-    this.normalize(now, record);
-    if (!record.trial || record.trial.conversation === null || record.trial.conversation !== conversation) return false;
-    if (outcome === 'checkout') this.close(record);
-    else this.reopen(record, now);
-    await this.save(record, now);
-    return true;
+    const { result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      const settled = machine.settleTrial(record, conversation, outcome, now, TIMING);
+      if (settled && outcome === 'checkout') record.notified = false;
+      return { write: settled, result: settled };
+    });
+    return result;
   }
 
   // Record one confirmed failure. A replay of a conversation already in the window is ignored; old records expire, so the ledger keeps no
@@ -150,38 +155,45 @@ export class CloneBreaker {
   async reportFailure(report: CloneFailureReport, now = this.now()): Promise<boolean> {
     const failure = this.cleanReport(report);
     if (!failure) return false;
-    const record = this.draft();
-    this.normalize(now, record);
-    const before = JSON.stringify(record);
-    if (record.failures.some((entry) => entry.conversation === failure.conversation)) return false;
-    record.failures.push({ ...failure, at: now });
-    if (record.state === 'closed') {
-      const conversations = new Set(record.failures.map((entry) => entry.conversation));
-      const repositories = new Set(record.failures.map((entry) => entry.repository));
-      if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES)
-        this.trip(record, now);
-    } else if (record.trial?.conversation === failure.conversation) {
-      // The admitted trial itself failed to clone: that is not positive evidence, so the hold starts again.
-      this.reopen(record, now);
-    }
-    if (JSON.stringify(record) === before) return false;
-    await this.save(record, now);
-    return true;
+    const { result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      const before = JSON.stringify(record);
+      if (record.failures.some((entry) => entry.conversation === failure.conversation))
+        return { write: false, result: false };
+      record.failures.push({ ...failure, at: now });
+      if (record.state === 'closed') {
+        const conversations = new Set(record.failures.map((entry) => entry.conversation));
+        const repositories = new Set(record.failures.map((entry) => entry.repository));
+        if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES) {
+          machine.trip(record, now, TIMING);
+          record.incident += 1;
+          record.notified = false;
+        }
+      } else if (record.trial?.conversation === failure.conversation) {
+        // The admitted trial itself failed to clone: that is not positive evidence, so the hold starts again.
+        machine.reopen(record, now, TIMING);
+      }
+      const changed = JSON.stringify(record) !== before;
+      return { write: changed, result: changed };
+    });
+    return result;
   }
 
   // The incident's one notification: claimed durably before it is sent. A reopen keeps the claim; only a new incident claims again.
-  // The claim counts only once the ledger holds it: on a failed write it is taken back, so a later call (after the ledger recovers)
+  // The claim counts only once the ledger holds it: on a failed write nothing is claimed, so a later call (after the ledger recovers)
   // can claim it, and a restart never finds an incident marked as told that was not.
   async claimNotification(now = this.now()): Promise<boolean> {
-    const record = this.draft();
-    this.normalize(now, record);
-    if (record.state === 'closed' || record.notified) return false;
-    record.notified = true;
-    return this.save(record, now);
+    const { ok, result } = await this.change(now, (record) => {
+      this.normalize(record, now);
+      if (record.state === 'closed' || record.notified) return { write: false, result: false };
+      record.notified = true;
+      return { write: true, result: true };
+    });
+    return ok && result;
   }
 
   // What the status views publish: state and timing only, never the evidence behind it.
-  snapshot(): CloneBreakerSnapshot {
+  snapshot(): BreakerSnapshot {
     const record = this.view(this.now());
     return {
       state: record.state,
@@ -191,104 +203,51 @@ export class CloneBreaker {
     };
   }
 
-  state(): CloneBreakerState {
+  state(): BreakerState {
     return this.view(this.now()).state;
-  }
-
-  // A copy of the durable record (or a closed one): changes are made on it and handed to save, so a refused write leaves the ledger as it was.
-  private draft(): CloneBreakerRecord {
-    const current = this.jobs.meta.clone_breaker;
-    return current ? structuredClone(current) : emptyRecord();
   }
 
   // What the record says at `now`. A read moves an elapsed hold or trial on in memory (never written by itself), so a time-based change keeps
   // the moment it was first seen; the next write carries it into the ledger.
   private view(now: number): CloneBreakerRecord {
     const record = this.jobs.meta.clone_breaker ?? emptyRecord();
-    this.normalize(now, record);
+    this.normalize(record, now);
     return record;
   }
 
-  // Drops what can no longer count or hold, and moves an elapsed hold to half_open. It never closes the breaker: only checkout evidence does.
-  private normalize(now: number, record: CloneBreakerRecord): boolean {
-    let changed = false;
-    const failures = record.failures.filter(
-      (entry) => Number.isFinite(entry.at) && entry.at <= now && now - entry.at <= CLONE_BREAKER_WINDOW_MS,
-    );
-    if (failures.length !== record.failures.length) {
-      record.failures = failures;
-      changed = true;
-    }
-    if (record.state === 'closed') {
-      // A closed breaker keeps the failures that are still counting toward its threshold; only stale incident fields go.
-      if (record.opened_at !== null || record.retry_at !== null || record.trial !== null || record.notified) {
-        record.opened_at = null;
-        record.retry_at = null;
-        record.trial = null;
-        record.notified = false;
-        changed = true;
-      }
-      return changed;
-    }
-    if (record.opened_at === null) {
-      record.opened_at = now;
-      changed = true;
-    }
-    if (record.state === 'open') {
-      if (record.trial !== null) {
-        record.trial = null;
-        changed = true;
-      }
-      if (record.retry_at === null) {
-        record.retry_at = record.opened_at + CLONE_BREAKER_HOLD_MS;
-        changed = true;
-      }
-      if (now >= record.retry_at) {
-        record.state = 'half_open';
-        changed = true;
-      }
-      return changed;
-    }
-    // half_open: an expired or incomplete trial is inconclusive and reopens; a trial never holds forever.
-    const trial = record.trial;
-    if (
-      trial &&
-      (trial.deadline <= now ||
-        trial.started > now ||
-        trial.deadline > trial.started + CLONE_BREAKER_TRIAL_MS ||
-        !SAFE_OWNER.test(trial.owner) ||
-        (trial.conversation !== null && !SAFE_CONVERSATION.test(trial.conversation)))
-    ) {
-      this.reopen(record, now);
+  // The shared lifecycle, plus this record's own field: the incident's notification claim only lives while the breaker is not closed.
+  private normalize(record: CloneBreakerRecord, now: number): boolean {
+    let changed = machine.normalize(record, now, TIMING);
+    if (record.state === 'closed' && record.notified) {
+      record.notified = false;
       changed = true;
     }
     return changed;
   }
 
-  private trip(record: CloneBreakerRecord, now: number): void {
-    record.state = 'open';
-    record.incident += 1;
-    record.opened_at = now;
-    record.retry_at = now + CLONE_BREAKER_HOLD_MS;
-    record.trial = null;
-    record.notified = false;
-  }
-
-  // A failed or inconclusive trial is the same incident: the failure window and the notification claim stay, the hold starts again.
-  private reopen(record: CloneBreakerRecord, now: number): void {
-    record.state = 'open';
-    record.trial = null;
-    record.opened_at ??= now;
-    record.retry_at = now + CLONE_BREAKER_HOLD_MS;
-  }
-
-  private close(record: CloneBreakerRecord): void {
-    record.state = 'closed';
-    record.opened_at = null;
-    record.retry_at = null;
-    record.trial = null;
-    record.notified = false;
-    record.failures = [];
+  // One change to the durable record, made on the copy commitMeta hands over inside its queue, so two changes never start from the same old
+  // record. `result` is what the change decided; `ok` is false when the ledger refused the write.
+  private async change<T>(
+    now: number,
+    apply: (record: CloneBreakerRecord) => { write: boolean; result: T },
+  ): Promise<{ ok: boolean; result: T }> {
+    let result: T | undefined;
+    try {
+      await this.jobs.commitMeta(
+        'clone_breaker',
+        (draft) => {
+          const record = draft ?? emptyRecord();
+          const outcome = apply(record);
+          result = outcome.result;
+          return outcome.write ? record : META_UNCHANGED;
+        },
+        now,
+      );
+      return { ok: true, result: result as T };
+    } catch (error) {
+      this.logger.error('clone breaker: the ledger could not be written:', (error as Error)?.message);
+      return { ok: false, result: result as T };
+    }
   }
 
   // A report is trusted only in its normalized form: a repository full name and a conversation id, no URL, whitespace or control character.
@@ -299,16 +258,5 @@ export class CloneBreaker {
     const conversation = report.conversation.trim();
     if (!SAFE_REPOSITORY.test(repository) || !SAFE_CONVERSATION.test(conversation)) return null;
     return { class: report.class, repository, conversation };
-  }
-
-  // True when the ledger was written.
-  private async save(record: CloneBreakerRecord, now: number): Promise<boolean> {
-    try {
-      await this.jobs.commitMeta('clone_breaker', () => record, now);
-      return true;
-    } catch (error) {
-      this.logger.error('clone breaker: the ledger could not be written:', (error as Error)?.message);
-      return false;
-    }
   }
 }

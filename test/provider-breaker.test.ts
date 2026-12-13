@@ -651,3 +651,24 @@ test('an old ledger without provider_breakers loads and keeps unrelated data', a
   assert.equal(saved.jobs[0].id, 'job-1');
   assert.deepEqual(Object.keys(saved.meta.provider_breakers!), ['tier-a']);
 });
+
+test('overlapping failures on two tiers are both kept', async () => {
+  await fresh();
+  await Promise.all([breaker.reportFailure('tier-a', 'conv-1'), breaker.reportFailure('tier-b', 'conv-2')]);
+  assert.equal(jobs.meta.provider_breakers?.['tier-a']?.failures.length, 1);
+  assert.equal(jobs.meta.provider_breakers?.['tier-b']?.failures.length, 1);
+});
+
+test('a provider trial that cannot be trusted reopens like a clone trial: its owner has whitespace or it started in the future', async () => {
+  await fresh();
+  await failures();
+  t += PROVIDER_BREAKER_HOLD_MS;
+  for (const bad of [{ owner: 'has space', started: t }, { owner: 'o/r#1:ai:ready', started: t + 1000 }]) {
+    await jobs.commitMeta('provider_breakers', (records) => {
+      records!['tier-a']!.state = 'half_open';
+      records!['tier-a']!.trial = { owner: bad.owner, conversation: null, started: bad.started, deadline: t + 1000 };
+      return records;
+    }, t);
+    assert.equal(breaker.snapshot('tier-a').state, 'open');
+  }
+});

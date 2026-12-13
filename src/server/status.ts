@@ -16,7 +16,7 @@ import type { E2eState } from '../e2e/controller.ts';
 import { notifyChannels } from '../notify/config.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type {
-  CloneBreakerState,
+  BreakerState,
   DirectConfig,
   EpicGapRecord,
   IdleCounts,
@@ -90,7 +90,7 @@ export interface TierTokens {
 }
 // The clone breaker as the views publish it (see agent/clone-breaker.ts): state and timing only, never the failures or the trial's owner.
 export interface CloneBreakerStatus {
-  state: CloneBreakerState;
+  state: BreakerState;
   since: string | null;
   retry_at: string | null;
   trial_until: string | null;

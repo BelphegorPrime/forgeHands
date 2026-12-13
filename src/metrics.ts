@@ -7,7 +7,7 @@ import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
 import type { JobStore } from './store/jobs.ts';
-import type { CloneBreakerState, DirectConfig, IdleState } from './types.ts';
+import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
 type Labels = Record<string, string>;
 interface Sample {
@@ -143,7 +143,7 @@ const IDLE_REASONS = [
   'cycle',
   'stuck',
 ] as const;
-const CLONE_BREAKER_VALUES: Record<CloneBreakerState, number> = { closed: 0, half_open: 1, open: 2 };
+const CLONE_BREAKER_VALUES: Record<BreakerState, number> = { closed: 0, half_open: 1, open: 2 };
 const HISTOGRAM = {
   name: 'forgehands_run_duration_seconds',
   help: 'Time from the start to the end of an agent run, by route kind.',
@@ -181,7 +181,7 @@ const KINDS = [
   'main_red',
 ];
 // The states the ledger accepts (src/store/jobs.ts keeps the same list): both labels of the transition counter are bounded to them.
-export const CLONE_BREAKER_STATES: readonly CloneBreakerState[] = ['closed', 'open', 'half_open'];
+export const CLONE_BREAKER_STATES: readonly BreakerState[] = ['closed', 'open', 'half_open'];
 
 const escapeLabel = (value: string): string => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 const escapeHelp = (value: string): string => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');

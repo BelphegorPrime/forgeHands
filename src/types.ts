@@ -374,7 +374,7 @@ export interface E2eConfig {
 export type Config = WebhookConfig | DirectConfig;
 
 /** The state of the clone breaker (see agent/clone-breaker.ts): `closed` starts work, `open` holds every new start, `half_open` may admit one trial. */
-export type CloneBreakerState = 'closed' | 'open' | 'half_open';
+export type BreakerState = 'closed' | 'open' | 'half_open';
 
 /** The normalized class of a confirmed clone failure. Raw clone output never gets here: only this class, the repository, the time and the conversation. */
 export const CLONE_FAILURE_CLASSES = [
@@ -397,7 +397,7 @@ export interface CloneFailureRecord {
 }
 
 /** The one half-open trial the breaker admits. The reservation is claimed before its conversation starts, and its claimant owns it. */
-export interface CloneBreakerTrial {
+export interface BreakerTrial {
   /** The job key (`repo#issue`) that claimed the trial. */
   owner: string;
   /** The conversation the start produced; null while the claim waits for the start. Only that conversation can settle the trial. */
@@ -409,21 +409,21 @@ export interface CloneBreakerTrial {
 
 /** The durable clone breaker, kept in the ledger as `meta.clone_breaker` (see agent/clone-breaker.ts). A ledger without it starts closed. */
 export interface CloneBreakerRecord {
-  state: CloneBreakerState;
+  state: BreakerState;
   /** Counts the incidents: the one notification claim and a reopen belong to the same incident. */
   incident: number;
   opened_at: number | null;
   /** When the hold ends and one half-open trial may be admitted. */
   retry_at: number | null;
-  trial: CloneBreakerTrial | null;
+  trial: BreakerTrial | null;
   /** The incident's one notification was claimed; a reopen keeps it, a recovery clears it. */
   notified: boolean;
   failures: CloneFailureRecord[];
 }
 
 /** What the status views may publish: only the state and its timing, never the evidence. */
-export interface CloneBreakerSnapshot {
-  state: CloneBreakerState;
+export interface BreakerSnapshot {
+  state: BreakerState;
   /** When the current incident opened (ms); null while closed. */
   since: number | null;
   /** When the hold ends and one half-open trial may be admitted; null while closed. */
@@ -440,15 +440,15 @@ export interface ProviderFailureRecord {
 
 /** Durable provider breaker state and its failure evidence. */
 export interface ProviderBreakerRecord {
-  state: CloneBreakerState;
+  state: BreakerState;
   opened_at: number | null;
   retry_at: number | null;
-  trial: CloneBreakerTrial | null;
+  trial: BreakerTrial | null;
   failures: ProviderFailureRecord[];
 }
 
 /** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
-export type ProviderBreakerSnapshot = CloneBreakerSnapshot;
+export type ProviderBreakerSnapshot = BreakerSnapshot;
 
 /** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {

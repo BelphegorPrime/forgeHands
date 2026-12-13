@@ -15,7 +15,7 @@ import {
 import type {
   AttemptRecord,
   CloneBreakerRecord,
-  CloneBreakerState,
+  BreakerState,
   ControlAction,
   ControlRecord,
   E2eInterruptedRecord,
@@ -117,6 +117,9 @@ export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | und
 export type DecisionResult =
   | { ok: true; record: DecisionRecord }
   | { ok: false; reason: 'invalid' | 'exists' | 'not_found' | 'stale_version'; current?: DecisionRecord };
+
+/** Returned by a `commitMeta` mutation that changed nothing: no value is assigned and the ledger is not written. */
+export const META_UNCHANGED: unique symbol = Symbol('meta unchanged');
 
 export type LedgerMeta = {
   digest_sent?: string;
@@ -561,19 +564,20 @@ export class JobStore {
   }
 
   /**
-   * Change one meta fact and write it: `mutate` gets a copy and returns the new value (undefined removes the key). A failed write brings the
-   * old value back (or deletes a new key) and throws; commits and their rollbacks share one queue, so they cannot undo each other.
+   * Change one meta fact and write it: `mutate` gets a copy and returns the new value (undefined removes the key, META_UNCHANGED skips the write
+   * and resolves false). A failed write brings the old value back (or deletes a new key) and throws; commits and rollbacks share one queue.
    */
   commitMeta<K extends keyof LedgerMeta>(
     key: K,
-    mutate: (draft: LedgerMeta[K] | undefined) => LedgerMeta[K] | undefined,
+    mutate: (draft: LedgerMeta[K] | undefined) => LedgerMeta[K] | undefined | typeof META_UNCHANGED,
     now = Date.now(),
-  ): Promise<void> {
+  ): Promise<boolean> {
     return this.transact(async () => {
       const meta = this.ledgerMeta;
       const existed = Object.hasOwn(meta, key);
       const previous = meta[key];
       const next = mutate(cloneMeta(previous));
+      if (next === META_UNCHANGED) return false;
       if (next === undefined) delete meta[key];
       else meta[key] = next;
       try {
@@ -583,6 +587,7 @@ export class JobStore {
         else delete meta[key];
         throw error;
       }
+      return true;
     });
   }
 
@@ -750,7 +755,7 @@ const number = (value: unknown): value is number => typeof value === 'number';
 const string = (value: unknown): value is string => typeof value === 'string';
 
 // The meta facts: each one is read only when it has its expected shape, anything else in the file is left out.
-const CLONE_BREAKER_STATES: CloneBreakerState[] = ['closed', 'open', 'half_open'];
+const CLONE_BREAKER_STATES: BreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
 const decodeE2eRunning: Decoder<E2eRunningRecord> = (value) => {
