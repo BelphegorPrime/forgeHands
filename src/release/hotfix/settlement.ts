@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { decodeRecord } from '../utils/decoder.ts';
-import { forwardConfirmedHotfix } from './hotfix-forward-handoff.ts';
-import { storedHotfixForPull } from './hotfix-worker.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { forwardConfirmedHotfix } from './forward-handoff.ts';
+import { storedHotfixForPull } from './worker.ts';
 
 type Handoff = Parameters<typeof forwardConfirmedHotfix>[0];
 type Evidence = Handoff['releaseEvidence'];
