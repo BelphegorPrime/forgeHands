@@ -11,11 +11,11 @@ import {
   UserRound,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Badge } from './ui/badge.tsx';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
-import { ForgeLink, LinkedText } from './forge-link.tsx';
 import { ageText, countRows, operatorRows, percent, reasonLabel, revertRows, scenarioText } from '../factory-view.ts';
 import type { DashboardStatus } from '../types.ts';
+import { ForgeLink, LinkedText } from './forge-link.tsx';
+import { Badge } from './ui/badge.tsx';
+import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
 
 const HANDBACK_TEXT: Record<string, string> = {
   retry: 'nothing pushed, run once more',
@@ -562,7 +562,11 @@ export function WaitingForHuman({ status, project }: { status: DashboardStatus; 
                     <LinkedText text={reasonLabel(entry.reason)} links={entry.reason_links} />
                   </p>
                 </div>
-                <span className="table-muted">since {entry.since}</span>
+                <span className="table-muted">
+                  {entry.reason === 'operator_question'
+                    ? 'waiting ' + ageText(entry.since, status.generated)
+                    : 'since ' + entry.since}
+                </span>
               </li>
             ))}
           </ul>
