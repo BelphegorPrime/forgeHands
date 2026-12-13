@@ -151,7 +151,7 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDela
 
 // The rules, read from a ticket body.
 
-test('rule 1 advises: a path named in Steps but not listed in Files does not block by default, and blocks when TICKET_PREFLIGHT_BLOCK lists 1', async () => {
+test('rule 1 always rejects a path named in Steps but not listed in Files, whatever TICKET_PREFLIGHT_BLOCK says', async () => {
   const body = [
     '## Steps',
     '1. Change `src/a.ts` and `src/b.ts`.',
@@ -166,7 +166,8 @@ test('rule 1 advises: a path named in Steps but not listed in Files does not blo
   assert.deepEqual(rulesOf(found), [1]);
   assert.match(found[0].text, /`src\/b\.ts` is named in Steps but not listed in Files/);
   assert.match(found[0].note, /the Steps name `src\/b\.ts`, which the Files list does not contain/);
-  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found), [1]);
+  assert.deepEqual(blockingRules(found, []), [1]);
   assert.deepEqual(blockingRules(found, [1, 2, 3]), [1]);
 });
 
@@ -215,7 +216,7 @@ test('rule 1 reports normalized occurrences in body order without consulting bra
   );
 });
 
-test('rule 1 and rule 5 both advise when Files is absent or empty', async () => {
+test('rule 1 and rule 5 both reject when Files is absent or empty, even with TICKET_PREFLIGHT_BLOCK=none', async () => {
   for (const files of [[], ['## Files', 'None yet.']]) {
     const body = ['## Steps', 'Edit `src/existing.ts`.', ...files, '## Acceptance', '~~~sh', 'npm test', '~~~'].join(
       '\n',
@@ -223,8 +224,9 @@ test('rule 1 and rule 5 both advise when Files is absent or empty', async () => 
     const found = await ticketViolations(body, async () => true);
     assert.deepEqual(rulesOf(found), [1, 5]);
     assert.equal(found[0].line, 2);
-    assert.deepEqual(blockingRules(found), []);
-    assert.deepEqual(blockingRules(found, [1, 2, 3]), [1]);
+    assert.deepEqual(blockingRules(found), [1, 5]);
+    assert.deepEqual(blockingRules(found, []), [1, 5]);
+    assert.deepEqual(blockingRules(found, [1, 2, 3]), [1, 5]);
   }
 });
 
@@ -275,7 +277,7 @@ test('a ticket without a Steps section has nothing for rule 1 to check', async (
   assert.deepEqual(await ticketViolations(body), []);
 });
 
-test('rule 5 advises when Files is absent (including a heading only inside a fence)', async () => {
+test('rule 5 always rejects when Files is absent (including a heading only inside a fence)', async () => {
   const body = ['```md', '## Files', '```', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
   const found = await ticketViolations(body);
   assert.deepEqual(found, [
@@ -287,7 +289,8 @@ test('rule 5 advises when Files is absent (including a heading only inside a fen
       note: 'the ticket does not list any files; add the paths to a Files section',
     },
   ]);
-  assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+  assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: found, advisory: [] });
+  assert.deepEqual(splitViolations(found, []), { blocking: found, advisory: [] });
 });
 
 test('rule 5 identifies the first empty Files section and retains its exact source line', async () => {
@@ -310,7 +313,8 @@ test('rule 5 identifies the first empty Files section and retains its exact sour
         note: 'the ticket does not list any files; add the paths to a Files section',
       },
     ]);
-    assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: [], advisory: found });
+    assert.deepEqual(splitViolations(found, loadConfig(env()).ticketPreflightBlock), { blocking: found, advisory: [] });
+    assert.deepEqual(splitViolations(found, []), { blocking: found, advisory: [] });
     assert.deepEqual(await ticketViolations(body.replace('## File list', '## File list\r\n- src/example.ts')), []);
   }
 });
@@ -446,9 +450,9 @@ test('the revision of a ticket is the hash of its title and body: an edit is a n
   assert.notEqual(ticketRevision('T', GOOD), ticketRevision('U', GOOD));
 });
 
-// The dispatcher: a worker run does not start, the ticket goes back, once per revision.
+// The dispatcher: a worker run does not start, the ticket gets its label, once per revision.
 
-test('a worker ticket that breaks a blocking rule starts no run, gets one comment and goes back to the planner', async () => {
+test('a worker ticket with a scope finding starts no run, gets one comment and the ai:escalate label', async () => {
   const broken = [
     '## Steps',
     '1. Change `src/b.ts`.',
@@ -459,7 +463,7 @@ test('a worker ticket that breaks a blocking rule starts no run, gets one commen
     'npm test',
     '```',
   ].join('\n');
-  // The fake reports only src/a.ts missing: an already existing src/b.ts still breaks blocking rule 1.
+  // The fake reports only src/a.ts missing: an already existing src/b.ts still breaks scope rule 1.
   const { dispatcher, forge } = await build(
     { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
     ['ai:ready'],
@@ -471,26 +475,92 @@ test('a worker ticket that breaks a blocking rule starts no run, gets one commen
   assert.equal(starts().length, 0);
   assert.equal(forge.comments.length, 1);
   assert.match(forge.comments[0].body, /rule 1: line 2: `src\/b\.ts`/);
-  assert.doesNotMatch(forge.comments[0].body, /@/); // the planner takes it: no mention of the human
+  assert.match(
+    forge.comments[0].body,
+    /The ticket gets the label ai:escalate and no worker starts on it\. This comment is written once per revision of the ticket\.$/,
+  );
+  assert.doesNotMatch(forge.comments[0].body, /@/); // ai:escalate takes it: no mention of the human
   assert.deepEqual(forge.removed, ['ai:ready']);
-  assert.deepEqual(forge.added, ['ai:plan']);
+  assert.deepEqual(forge.added, ['ai:escalate']);
   assert.deepEqual(forge.closed, []);
 });
 
-test('a rejected ticket is commented once per revision; the next label event routes it again without a second comment', async () => {
+test('a scope-rejected ticket is commented once per revision; the next trigger event routes it again without a second comment', async () => {
   const broken = ['## Steps', '1. Do it.'].join('\n');
   const { dispatcher, forge, jobs } = await build({ SPLIT_LABEL: 'ai:plan' });
   await dispatcher.enqueue(ticket('ai:ready', broken));
-  // The label is set again on the same ticket: the forge now shows the planner label, the worker label comes back.
+  // The worker label is set again on the same ticket while ai:escalate is still there.
   forge.labels = ['ai:ready'];
   const again = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(again.status, 'ticket_rejected');
   assert.equal(starts().length, 0);
   assert.equal(forge.comments.length, 1);
-  assert.deepEqual(forge.added, ['ai:plan', 'ai:plan']);
+  assert.deepEqual(forge.added, ['ai:escalate', 'ai:escalate']);
   assert.equal(jobs.noted('preflight:owner/hello#1:' + ticketRevision('T', broken)), true);
 });
+
+test('an ai:escalate replay of a scope rejection starts no worker and changes no label', async () => {
+  const broken = [
+    '## Steps',
+    '1. Change `src/b.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const routes = JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong' },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+    'ai:escalate': { profile: WORKER, tier: 'free' },
+  });
+  const { dispatcher, forge, jobs } = await build(
+    { SPLIT_LABEL: 'ai:plan', LABEL_ROUTES: routes },
+    ['ai:ready'],
+    ['src/a.ts'],
+  );
+  const first = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(first.status, 'ticket_rejected');
+  assert.deepEqual(forge.removed, ['ai:ready']);
+  assert.deepEqual(forge.added, ['ai:escalate']);
+  // ai:escalate is itself a WORKER route: its own event must neither start a run nor touch the labels again.
+  forge.labels = ['ai:escalate'];
+  const again = await dispatcher.enqueue(ticket('ai:escalate', broken));
+  assert.equal(again.status, 'ticket_rejected');
+  assert.equal(starts().length, 0);
+  assert.equal(forge.comments.length, 1);
+  assert.deepEqual(forge.removed, ['ai:ready']);
+  assert.deepEqual(forge.added, ['ai:escalate']);
+  assert.equal(jobs.noted('preflight:owner/hello#1:' + ticketRevision('T', broken)), true);
+});
+
+test('a scope rejection does not add ai:escalate when the ticket already has it', async () => {
+  const broken = ['## Steps', '1. Do it.'].join('\n');
+  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready', 'ai:escalate']);
+  const result = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(result.status, 'ticket_rejected');
+  assert.deepEqual(forge.removed, ['ai:ready']);
+  assert.deepEqual(forge.added, []);
+});
+
+test('a scope finding outranks a legacy one: ai:escalate, not the planner, and the comment names both', async () => {
+  // Rule 1 (scope) and rule 2 (legacy) both break, and rule 2 is listed for blocking.
+  const broken = ['## Steps', '1. Change `src/b.ts`.', '## Files', '- `src/a.ts`'].join('\n');
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3' },
+    ['ai:ready'],
+    ['src/a.ts'],
+  );
+  const result = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(result.status, 'ticket_rejected');
+  assert.deepEqual(forge.added, ['ai:escalate']);
+  assert.match(forge.comments[0].body, /- rule 1: /);
+  assert.match(forge.comments[0].body, /- rule 2: /);
+  assert.doesNotMatch(forge.comments[0].body, /planner/);
+});
+
 
 test('an edited ticket is a new revision and is commented again', async () => {
   const broken = ['## Steps', '1. Do it.'].join('\n');
@@ -500,8 +570,15 @@ test('an edited ticket is a new revision and is commented again', async () => {
   assert.equal(forge.comments.length, 2);
 });
 
-test('without SPLIT_LABEL a rejected ticket gets BLOCKED_LABEL and one comment that mentions the human', async () => {
-  const broken = ['## Steps', '1. Do it.'].join('\n');
+test('without SPLIT_LABEL a legacy rejection gets BLOCKED_LABEL and one comment that mentions the human', async () => {
+  const broken = [
+    '## Steps',
+    '1. Change `src/a.ts`.',
+    '## Files',
+    '- `src/a.ts`',
+    '## Acceptance',
+    'Run the tests and read the output.',
+  ].join('\n');
   const { dispatcher, forge, config } = await build({ HUMAN_LOGIN: 'marcel' });
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
@@ -509,6 +586,7 @@ test('without SPLIT_LABEL a rejected ticket gets BLOCKED_LABEL and one comment t
   assert.equal(starts().length, 0);
   assert.equal(forge.comments.length, 1);
   assert.match(forge.comments[0].body, /^@marcel ForgeHands: the ticket breaks the pre-flight/);
+  assert.match(forge.comments[0].body, /A human has to fix the ticket and set its label again\./);
   assert.deepEqual(forge.removed, ['ai:ready']);
   assert.deepEqual(forge.added, [config.blockedLabel]);
 });
@@ -675,18 +753,20 @@ const LEVEL_UP_76 = [
 ].join('\n');
 const nothingExists = async () => false;
 
-test('the openapi-generator#53 ticket is not blocked: the undeclared existing file and new test file are advisory by default', async () => {
+test('the openapi-generator#53 ticket is rejected for its undeclared file, while the created test file stays advisory', async () => {
   const found = await ticketViolations(OPENAPI_53, onOpenapi);
   assert.deepEqual(rulesOf(found), [1, 4]); // test/ts-models.test.ts: Steps create it, and it is not marked new
   assert.equal(found[0].line, 4);
   assert.match(found[1].note, /`test\/ts-models\.test\.ts` is listed in Files but does not exist/);
-  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found), [1]);
+  assert.deepEqual(blockingRules(found, []), [1]);
   assert.deepEqual(blockingRules(found, [1, 2, 3, 4]), [1]);
   // With or without a repository read src/models.ts is an undeclared file.
   const bare = await ticketViolations(OPENAPI_53);
   assert.deepEqual(rulesOf(bare), [1]);
   assert.match(bare[0].text, /`src\/models\.ts` is named in Steps but not listed in Files/);
-  assert.deepEqual(blockingRules(bare), []);
+  assert.deepEqual(blockingRules(bare), [1]);
+  assert.deepEqual(blockingRules(bare, []), [1]);
   assert.deepEqual(blockingRules(bare, [1]), [1]);
 });
 
@@ -821,6 +901,8 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   const duplicateFound = await ticketViolations(duplicates);
   assert.deepEqual(rulesOf(duplicateFound), [6, 6]);
   assert.deepEqual(duplicateFound.map((violation) => violation.line), [4, 5]);
+  // Rule 6 is a scope finding: it rejects even with TICKET_PREFLIGHT_BLOCK=none.
+  assert.deepEqual(blockingRules(duplicateFound, []), [6, 6]);
 });
 
 test('the levelUp#75 ticket, whose files are all created, has advisory rule 4 findings only, because Steps say that it creates them', async () => {
@@ -836,7 +918,7 @@ test('the levelUp#76 ticket breaks rule 4 for each file when no listed file exis
   assert.match(found[0].text, /`src\/checks\/level-up\.ts` is listed in Files but does not exist/);
 });
 
-test('the openapi-generator#53 ticket starts with its open pull request #85 and nothing is closed or commented; its advisory finding is counted', async () => {
+test('the openapi-generator#53 ticket is skipped with its open pull request #85: nothing is closed or commented and its scope finding rejects nothing', async () => {
   metrics.reset();
   const { dispatcher, forge } = await build(
     { SPLIT_LABEL: 'ai:plan' },
@@ -849,9 +931,9 @@ test('the openapi-generator#53 ticket starts with its open pull request #85 and 
   assert.deepEqual(forge.comments, []);
   assert.deepEqual(forge.closed, []);
   assert.deepEqual(forge.added, []);
-  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="4"}'), 1);
-  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="1"}'), 1);
-  assert.equal(metrics.counters.get('forgehands_preflight_total{result="ok",rule="none"}'), undefined);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="skipped",rule="none"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="1"}'), undefined);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="1"}'), undefined);
 });
 
 test('a rejected ticket with an open pull request is skipped: no comment, no label change, no close call', async () => {
@@ -912,20 +994,12 @@ test('when the open pull requests cannot be read, a ticket is not rejected', asy
 });
 
 test('a rejected ticket without a pull request is routed to the planner and no pull request is closed', async () => {
-  const broken = [
-    '## Steps',
-    '1. Change `src/b.ts`.',
-    '## Files',
-    '- `src/a.ts`',
-    '## Acceptance',
-    '```sh',
-    'npm test',
-    '```',
-  ].join('\n');
+  // A legacy finding (no Acceptance section), not a scope one: scope rejections go to ai:escalate instead.
+  const broken = ['## Steps', '1. Change `src/a.ts`.', '## Files', '- `src/a.ts`'].join('\n');
   const { dispatcher, forge } = await build(
-    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '1,2,3' },
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3' },
     ['ai:ready'],
-    ['src/b.ts'],
+    ['src/a.ts'],
   );
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'ticket_rejected');
@@ -966,12 +1040,13 @@ test('the pre-flight counts its results and the rules it rejects', async () => {
   await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.enqueue(ticket('ai:ready', GOOD, 2));
   assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="2"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="5"}'), 1);
   assert.equal(metrics.counters.get('forgehands_preflight_total{result="ok",rule="none"}'), 1);
   assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="1"}'), undefined);
 });
 
-// Advisory findings: rule 1 and the weaker rule 4. A worker can do these tickets. The names are what the planner writes about the output of a
-// generator, a helper script read for context, or a file that is read but not changed. None of them is on the default branch.
+// Advisory findings: the weaker form of rule 4. The scope rules 1, 5 and 6 always reject. The names below are what the planner writes about the
+// output of a generator, a helper script read for context, or a file that is read but not changed. None of them is on the default branch.
 
 // openapi-generator: the generator's Steps name the files it emits (commands.ts, models.ts, src/models.ts, dist/index.js, dist/index.d.ts) and a
 // helper script (scripts/update-golden.sh). The ticket changes only the template and the fixture, which are listed.
@@ -1034,39 +1109,43 @@ const LEVEL_UP_61 = [
   '```',
 ].join('\n');
 
-test('openapi-generator tickets: the names of the emitted files and of the helper script are advisory, and the ticket is not rejected', async () => {
+test('openapi-generator tickets: the names of the emitted files and of the helper script are scope findings and reject the ticket', async () => {
   const found = await ticketViolations(GENERATOR_TICKET, notOnBranch(EMITTED));
   assert.deepEqual(rulesOf(found), [1, 1, 1, 1, 1, 1]);
-  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found), [1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(blockingRules(found, []), [1, 1, 1, 1, 1, 1]);
   assert.deepEqual(blockingRules(found, [1, 2, 3]), [1, 1, 1, 1, 1, 1]);
 });
 
-test('homegraf#235: a helper script read for the output format is advisory, not a rejection', async () => {
+test('homegraf#235: a helper script read for the output format is a scope finding and rejects the ticket', async () => {
   const found = await ticketViolations(HOMEGRAF_235, notOnBranch(['factory_smoke.py']));
   assert.deepEqual(rulesOf(found), [1]);
   assert.match(found[0].note, /the Steps name `factory_smoke\.py`, which the Files list does not contain/);
-  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found), [1]);
+  assert.deepEqual(blockingRules(found, []), [1]);
 });
 
-test('levelUp#61: the CI file and the architecture note named in Steps are advisory, not a rejection', async () => {
+test('levelUp#61: the CI file and the architecture note named in Steps are scope findings and reject the ticket', async () => {
   const found = await ticketViolations(LEVEL_UP_61, notOnBranch(['ci.yaml', 'docs/architecture.md']));
   assert.deepEqual(rulesOf(found), [1, 1]);
-  assert.deepEqual(blockingRules(found), []);
+  assert.deepEqual(blockingRules(found), [1, 1]);
+  assert.deepEqual(blockingRules(found, []), [1, 1]);
 });
 
-test('an advisory finding goes into the worker prompt as one pre-flight note: the run starts, with no comment and no label change', async () => {
+test('a legacy advisory finding goes into the worker prompt as one pre-flight note: the run starts, with no comment and no label change', async () => {
   metrics.reset();
   const body = [
     '## Steps',
-    '1. Change `src/a.ts` and emit `commands.ts` from it.',
+    '1. Change `src/a.ts` and `src/gone.ts`.',
     '## Files',
     '- `src/a.ts`',
+    '- `src/gone.ts`',
     '## Acceptance',
     '```sh',
     'npm test',
     '```',
   ].join('\n');
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['commands.ts']);
+  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['src/gone.ts']);
   const result = await dispatcher.enqueue(ticket('ai:ready', body));
   await dispatcher.tick();
   assert.equal(result.status, 'queued');
@@ -1074,7 +1153,7 @@ test('an advisory finding goes into the worker prompt as one pre-flight note: th
   const text = starts()[0].body.initial_message.content[0].text;
   assert.ok(
     text.includes(
-      'Pre-flight notes, not blockers: the Steps name `commands.ts`, which the Files list does not contain. Stay within the Files list unless the step clearly needs it, and say so in the pull request.',
+      'Pre-flight notes, not blockers: `src/gone.ts` is listed in Files but does not exist on the default branch and is not marked new. Stay within the Files list unless the step clearly needs it, and say so in the pull request.',
     ),
     text,
   );
@@ -1085,11 +1164,11 @@ test('an advisory finding goes into the worker prompt as one pre-flight note: th
   assert.deepEqual(forge.comments, []);
   assert.deepEqual(forge.removed, []);
   assert.deepEqual(forge.added, []);
-  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="1"}'), 1);
-  assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="1"}'), undefined);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="advised",rule="4"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_preflight_total{result="rejected",rule="4"}'), undefined);
 });
 
-test('rule 1 advises by default on the same ticket as before: the run starts and the prompt names the file', async () => {
+test('rule 1 rejects by default, without listing it in TICKET_PREFLIGHT_BLOCK: no run starts and ai:escalate is set', async () => {
   const broken = [
     '## Steps',
     '1. Change `src/b.ts`.',
@@ -1103,13 +1182,11 @@ test('rule 1 advises by default on the same ticket as before: the run starts and
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['src/b.ts']);
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
-  assert.equal(result.status, 'queued');
-  assert.equal(starts().length, 1);
-  assert.match(
-    starts()[0].body.initial_message.content[0].text,
-    /Pre-flight notes, not blockers: the Steps name `src\/b\.ts`, which the Files list does not contain\./,
-  );
-  assert.deepEqual(forge.comments, []);
+  assert.equal(result.status, 'ticket_rejected');
+  assert.equal(starts().length, 0);
+  assert.equal(forge.comments.length, 1);
+  assert.match(forge.comments[0].body, /- rule 1: line 2: `src\/b\.ts`/);
+  assert.deepEqual(forge.added, ['ai:escalate']);
 });
 
 test('rule 4 in its strict form starts the run by default, with a note; the note names the missing file', async () => {
@@ -1124,10 +1201,10 @@ test('rule 4 in its strict form starts the run by default, with a note; the note
   assert.deepEqual(forge.comments, []);
 });
 
-test('rule 2 and rule 3 still block by default: no run starts, and the comment names only the blocking rule', async () => {
+test('rule 2 and rule 3 still block by default: no run starts, and the legacy rejection keeps its planner routing', async () => {
   const noCommand = [
     '## Steps',
-    '1. Change `src/a.ts` and emit `commands.ts`.',
+    '1. Change `src/a.ts`.',
     '## Files',
     '- `src/a.ts`',
     '## Acceptance',
@@ -1143,9 +1220,9 @@ test('rule 2 and rule 3 still block by default: no run starts, and the comment n
     '<command>',
     '```',
   ].join('\n');
-  assert.deepEqual(blockingRules(await ticketViolations(noCommand, notOnBranch(['commands.ts']))), [2]);
+  assert.deepEqual(blockingRules(await ticketViolations(noCommand)), [2]);
   assert.deepEqual(blockingRules(await ticketViolations(placeholder)), [3]);
-  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready'], ['commands.ts']);
+  const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready']);
   const result = await dispatcher.enqueue(ticket('ai:ready', noCommand));
   await dispatcher.tick();
   assert.equal(result.status, 'ticket_rejected');
@@ -1154,6 +1231,7 @@ test('rule 2 and rule 3 still block by default: no run starts, and the comment n
   assert.match(forge.comments[0].body, /- rule 2: the Acceptance section has no fenced command block/);
   assert.doesNotMatch(forge.comments[0].body, /rule 1/);
   assert.match(forge.comments[0].body, /rule 2/);
+  assert.deepEqual(forge.added, ['ai:plan']);
 });
 
 test('TICKET_PREFLIGHT_BLOCK is a comma list of rule numbers from 1 to 4 (default 2,3, or none); anything else is refused', () => {

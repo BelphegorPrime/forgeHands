@@ -18,9 +18,11 @@ import { agentBranch, pullBranch } from './bot.ts';
 //      ForgeHands does not have, so it is not done here);
 //   4. the files listed in Files exist on the default branch, unless the ticket says it creates them (a line says "new", or Steps has a
 //      creating verb, or one listed file exists). Only when none of them exists and nothing says they are created is the ticket broken.
-// Which rules reject is TICKET_PREFLIGHT_BLOCK (default 2,3). The other findings are advisory: they never reject, and their notes go into the
-// worker's prompt. Rule 1 may be made to reject; the weaker form of rule 4 (a listed file is missing, but another listed file exists or Steps
-// say that files are created) is advisory only.
+// Rules 2, 3 and the strict form of rule 4 reject when TICKET_PREFLIGHT_BLOCK lists them (default 2,3). Rules 1, 5 and 6 are scope findings and
+// always reject: they name a file or a section the worker's scope needs, so no configuration can wave them through. The other findings are
+// advisory: they never reject, and their notes go into the worker's prompt. The weaker form of rule 4 (a listed file is missing, but another
+// listed file exists or Steps say that files are created) is advisory only.
+// A scope rejection gets ESCALATE_LABEL (ai:escalate) and never the planner or BLOCKED_LABEL; a legacy rejection keeps its routing.
 // Headings are read: Steps, Files (or "Exact files", the heading of WAIT_FOR_SAME_FILES) and Acceptance. A forge that cannot read files
 // makes rule 4 unknown, and unknown counts as no violation.
 // The pre-flight is skipped for a ticket that was worked on before (an issue run in the ledger) or whose pull request branch (ai/issue-<n>)
@@ -40,17 +42,22 @@ export interface Violation {
   blockable: boolean;
 }
 
-/** The findings that reject a ticket under the rules of TICKET_PREFLIGHT_BLOCK, and the rest, which are advisory. */
+/** The findings that reject a ticket: a scope finding always, any other rule when TICKET_PREFLIGHT_BLOCK lists it. The rest are advisory. */
 export function splitViolations(
   violations: Violation[],
   block: readonly number[],
 ): { blocking: Violation[]; advisory: Violation[] } {
-  const blocking = violations.filter((violation) => violation.blockable && block.includes(violation.rule));
+  const blocking = violations.filter(
+    (violation) => violation.scope === true || (violation.blockable && block.includes(violation.rule)),
+  );
   return { blocking, advisory: violations.filter((violation) => !blocking.includes(violation)) };
 }
 
 /** The first words of the comment that rejects a ticket; the end-to-end suite looks for them to fail a scenario at once. */
 export const PREFLIGHT_REJECTION = 'ForgeHands: the ticket breaks the pre-flight';
+
+/** The label a scope rejection gets: the ticket needs a broader or clearer scope before any worker may start. */
+export const ESCALATE_LABEL = 'ai:escalate';
 
 /** Whether a path exists on the default branch: true, false, or null when the forge cannot say. */
 export type Exists = (path: string) => Promise<boolean | null>;
@@ -703,10 +710,12 @@ export class TicketPreflight {
       metrics.inc('forgehands_preflight_total', { result: 'advised', rule: String(rule) });
   }
 
-  // True when the run this event asks for must not start because the ticket breaks a blocking rule (TICKET_PREFLIGHT_BLOCK). A passing ticket,
-  // a ticket with advisory findings only, or TICKET_PREFLIGHT=0: false. A rejected ticket is commented once per revision; every time it is
-  // rejected, its trigger label goes and the planner (SPLIT_LABEL) or the human (BLOCKED_LABEL) gets it. In a dry run the once-per-revision
-  // mark is not kept, as nothing was written.
+  // True when the run this event asks for must not start because the ticket breaks a blocking rule (TICKET_PREFLIGHT_BLOCK, or a scope rule,
+  // which always blocks). A passing ticket, a ticket with advisory findings only, or TICKET_PREFLIGHT=0: false. A rejected ticket is commented
+  // once per revision. A scope rejection gets ESCALATE_LABEL and never the planner or BLOCKED_LABEL; any other rejection keeps its old routing:
+  // its trigger label goes and the planner (SPLIT_LABEL) or the human (BLOCKED_LABEL) gets it. In a dry run the once-per-revision mark is not
+  // kept, as nothing was written. An ai:escalate event only returns the verdict: the label was already set by the scope rejection, so a replay
+  // writes no label.
   async rejects(event: ForgeEvent, label: string): Promise<boolean> {
     if (!this.config.ticketPreflight) return false;
     const repository = event.repository.full_name;
@@ -719,6 +728,8 @@ export class TicketPreflight {
       return false;
     }
     const { blocking: violations, advisory } = splitViolations(found, this.config.ticketPreflightBlock);
+    // A scope finding outranks any legacy one: the ticket needs a clearer scope before the other rules matter.
+    const scopeRejection = violations.some((violation) => violation.scope === true);
     this.noteAdvisories(name, advisory);
     // Advisory findings alone never reject, and need no look at the open pull requests.
     if (!violations.length) {
@@ -761,14 +772,18 @@ export class TicketPreflight {
       const shown = violations.slice(0, LIST_LIMIT).map((v) => '- rule ' + v.rule + ': ' + v.text);
       if (violations.length > LIST_LIMIT) shown.push('- and ' + (violations.length - LIST_LIMIT) + ' more');
       const rules = shown.join('\n');
-      const next = split
-        ? 'It goes back to the planner (' + split + ') to be written again.'
-        : 'A human has to fix the ticket and set its label again.';
+      const next = scopeRejection
+        ? 'The ticket gets the label ' + ESCALATE_LABEL + ' and no worker starts on it.'
+        : split
+          ? 'It goes back to the planner (' + split + ') to be written again.'
+          : 'A human has to fix the ticket and set its label again.';
+      // A scope rejection is a hand-off to ai:escalate, not to the human of BLOCKED_LABEL, so it carries no mention.
+      const mention = scopeRejection || split ? '' : mentionOf(this.config);
       try {
         await this.forge.addComment(
           repository,
           number,
-          (split ? '' : mentionOf(this.config)) +
+          mention +
             PREFLIGHT_REJECTION +
             ', so no worker starts on it:\n' +
             rules +
@@ -784,13 +799,27 @@ export class TicketPreflight {
     }
 
     try {
-      const labels = await this.forge.labelsOf(repository, number, 'issue');
-      const trigger = (labels || []).find((entry) => entry.name === label);
-      if (trigger) await this.forge.removeLabel(repository, number, trigger, 'issue');
-      const target = split
-        ? await this.forge.findOrCreateLabel(repository, split, '#5319e7')
-        : await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
-      await this.forge.addLabels(repository, number, [target], 'issue');
+      if (scopeRejection) {
+        // An ai:escalate event replays the rejection of the label this routing already set: touch no label at all.
+        if (label !== ESCALATE_LABEL) {
+          const labels = await this.forge.labelsOf(repository, number, 'issue');
+          const list = labels || [];
+          const trigger = list.find((entry) => entry.name === label);
+          if (trigger) await this.forge.removeLabel(repository, number, trigger, 'issue');
+          if (!list.some((entry) => entry.name === ESCALATE_LABEL)) {
+            const target = await this.forge.findOrCreateLabel(repository, ESCALATE_LABEL, '#d93f0b');
+            await this.forge.addLabels(repository, number, [target], 'issue');
+          }
+        }
+      } else {
+        const labels = await this.forge.labelsOf(repository, number, 'issue');
+        const trigger = (labels || []).find((entry) => entry.name === label);
+        if (trigger) await this.forge.removeLabel(repository, number, trigger, 'issue');
+        const target = split
+          ? await this.forge.findOrCreateLabel(repository, split, '#5319e7')
+          : await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
+        await this.forge.addLabels(repository, number, [target], 'issue');
+      }
     } catch (error) {
       this.logger.error(
         repository + '#' + number + ': could not route the ticket after the pre-flight:',
@@ -798,7 +827,7 @@ export class TicketPreflight {
       );
     }
 
-    if (fresh && !split) this.tell('blocked', event, { why: 'ticket_preflight' });
+    if (fresh && !scopeRejection && !split) this.tell('blocked', event, { why: 'ticket_preflight' });
     if (fresh && !dry)
       await this.jobs.persist(now).catch((error) => this.logger.error('persist failed:', error.message));
     return true;
