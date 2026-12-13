@@ -5,10 +5,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { holdHotfixIntent } from '../src/release/held-intent.ts';
-import { hotfixWorkerEvent } from '../src/release/hotfix/worker.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { build, ctx, event, repo, starts, WORKER } from './helpers/direct.ts';
+import { holdHotfixIntent } from '../../../src/release/held-intent.ts';
+import { hotfixWorkerEvent } from '../../../src/release/hotfix/worker.ts';
+import { JobStore } from '../../../src/store/jobs.ts';
+import { build, ctx, event, repo, starts, WORKER } from '../../helpers/direct.ts';
 
 const sha = 'a'.repeat(40);
 const label = 'ai:ready';
