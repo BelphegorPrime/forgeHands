@@ -3,6 +3,7 @@
 // Callers use one-liners: metrics.inc('forgehands_merges_total', { repository }). Label values are limited to known sets (a repository of
 // ALLOWED_REPOS, a route kind, a tier, a fixed reason) and never carry issue or pull request numbers, so the number of series stays bounded.
 
+import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
@@ -129,6 +130,14 @@ const GAUGES: Record<string, string> = {
     'The global clone breaker at the scrape: 0 closed, 1 half open (one trial may start), 2 open (new starts are held).',
   forgehands_merges_reverted_ratio:
     'Share (0 to 1) of the merges ForgeHands made in the last 30 days whose revert was merged, by repository; absent without merges in the window.',
+  forgehands_attempt_samples:
+    'Terminal agent attempts in the last 30 days by configured route kind, from the ledger at the scrape.',
+  forgehands_attempt_success_ratio:
+    'Share (0 to 1) of the terminal attempts of a route kind whose terminal reason is finished; absent without terminal attempts.',
+  forgehands_attempt_known_cost_ratio:
+    'Share (0 to 1) of the terminal attempts of a route kind that reported a cost amount; absent without terminal attempts.',
+  forgehands_attempt_wall_seconds:
+    'Wall time in seconds from start to end of the terminal attempts of a route kind, at quantile 0.5 or 0.95; absent without a latency sample.',
 };
 // The reasons of forgehands_idle_jobs (`could_start` is not one: it is a job that should have started).
 const IDLE_REASONS = [
@@ -377,6 +386,34 @@ export function gaugeSamples(
     const rate = revertRate(jobs.merges, repo, now).ratio;
     if (rate !== null)
       samples.push({ name: 'forgehands_merges_reverted_ratio', labels: { repository: repo }, value: rate });
+  }
+  // Bounded attempt analytics: only the configured route kind, and a quantile only where a latency sample exists.
+  for (const attempt of attemptKindMetrics(jobs, now, config.allowedRepos)) {
+    samples.push({ name: 'forgehands_attempt_samples', labels: { kind: attempt.kind }, value: attempt.samples });
+    if (attempt.success_ratio !== null)
+      samples.push({
+        name: 'forgehands_attempt_success_ratio',
+        labels: { kind: attempt.kind },
+        value: attempt.success_ratio,
+      });
+    if (attempt.known_cost_ratio !== null)
+      samples.push({
+        name: 'forgehands_attempt_known_cost_ratio',
+        labels: { kind: attempt.kind },
+        value: attempt.known_cost_ratio,
+      });
+    if (attempt.wall_median !== null)
+      samples.push({
+        name: 'forgehands_attempt_wall_seconds',
+        labels: { kind: attempt.kind, quantile: '0.5' },
+        value: attempt.wall_median,
+      });
+    if (attempt.wall_p95 !== null)
+      samples.push({
+        name: 'forgehands_attempt_wall_seconds',
+        labels: { kind: attempt.kind, quantile: '0.95' },
+        value: attempt.wall_p95,
+      });
   }
   for (const tier of [...new Set([...config.routes.values()].map((route) => route.tier))].sort()) {
     samples.push({

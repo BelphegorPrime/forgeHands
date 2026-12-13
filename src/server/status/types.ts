@@ -1,3 +1,4 @@
+import type { AttemptAnalytics } from '../../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../../agent/control.ts';
 import { runtimeLimitSnapshot } from '../../agent/control-limits.ts';
 import type { RevertRate } from '../../agent/revert-rate.ts';
@@ -141,6 +142,9 @@ export interface Status {
     runs: Omit<Run, 'created' | 'infra_wait'>[];
     usage: IssueUsage;
   }[];
+  // Bounded, read-only analytics of the retained attempts (see agent/attempt-analytics.ts): separate groups by effective route,
+  // requested and actual model and configured task kind, the issue cohort, and spend per reported currency.
+  attempt_analytics: AttemptAnalytics;
   // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
   expensive: ExpensiveIssue[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.

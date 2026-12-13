@@ -42,6 +42,10 @@ test('every environment variable ForgeHands reads is documented in the README an
 // The metric names are part of the interface: dashboards and alerts are built on them.
 const METRICS = [
   'forgehands_blocks_total',
+  'forgehands_attempt_known_cost_ratio',
+  'forgehands_attempt_samples',
+  'forgehands_attempt_success_ratio',
+  'forgehands_attempt_wall_seconds',
   'forgehands_branch_conflicts_total',
   'forgehands_branch_updates_total',
   'forgehands_clone_breaker_state',

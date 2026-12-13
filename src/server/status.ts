@@ -1,3 +1,4 @@
+import { attemptAnalytics } from '../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../agent/control.ts';
 import { runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { notifyChannels } from '../notify/config.ts';
@@ -49,6 +50,7 @@ export function buildStatus(inputs: StatusInputs): Status {
     },
     ...breakersSection(config, jobs, now),
     summary: summarySection(config, jobs, now),
+    attempt_analytics: attemptAnalytics(jobs, now, config.allowedRepos),
     issues,
     expensive: expensiveIssues(issues),
     hidden,

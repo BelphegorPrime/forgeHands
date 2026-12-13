@@ -529,6 +529,10 @@ paths:
             Metrics in Prometheus text format, version 0.0.4.
             forgehands_control_state{scope} reports 0 running, 1 draining, 2 drained or 3 paused
             for global, repository:owner/repo and route:label scopes. No actor, timestamp or reason labels.
+            The attempt gauges are read from the ledger at the scrape: forgehands_attempt_samples{kind},
+            forgehands_attempt_success_ratio{kind}, forgehands_attempt_known_cost_ratio{kind} and
+            forgehands_attempt_wall_seconds{kind,quantile} (quantile 0.5 or 0.95). A ratio or quantile
+            without a sample is omitted; no model, provider or route name is used as a label.
           headers: *sessionHeader
           content:
             text/plain:
@@ -927,6 +931,95 @@ components:
           description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
           examples: [queued, dry_run, forwarded, recorded, proposal_dispatched]
         delivery_id: { $ref: "#/components/schemas/DeliveryId" }
+    AttemptLatency:
+      type: object
+      description: Duration samples of one dimension group; null quantiles when no sample had both timestamps.
+      required: [samples, median, p95]
+      properties:
+        samples: { type: integer, minimum: 0 }
+        median: { type: [number, "null"] }
+        p95: { type: [number, "null"] }
+    AttemptGroup:
+      type: object
+      description: >-
+        One bounded value of a dimension (route, requested or actual model, configured kind), or `unknown`/`other`.
+        Counts are attempts, not runs shared across models.
+      required: [value, samples, wall, queue, success, retries, rounds, reviews, tokens, cost]
+      properties:
+        value: { type: string }
+        samples: { type: integer, minimum: 0 }
+        wall: { $ref: "#/components/schemas/AttemptLatency" }
+        queue: { $ref: "#/components/schemas/AttemptLatency" }
+        success:
+          type: object
+          required: [count, rate]
+          properties:
+            count: { type: integer, minimum: 0 }
+            rate: { type: [number, "null"] }
+        retries: { type: integer, minimum: 0 }
+        rounds: { type: integer, minimum: 0 }
+        reviews:
+          type: object
+          required: [observed, approved, changes_requested, blocked, no_verdict]
+          properties:
+            observed: { type: integer, minimum: 0 }
+            approved: { type: integer, minimum: 0 }
+            changes_requested: { type: integer, minimum: 0 }
+            blocked: { type: integer, minimum: 0 }
+            no_verdict: { type: integer, minimum: 0 }
+        tokens:
+          type: object
+          required: [samples, coverage]
+          properties:
+            samples: { type: integer, minimum: 0 }
+            coverage: { type: [number, "null"] }
+        cost:
+          type: object
+          required: [samples, coverage]
+          properties:
+            samples: { type: integer, minimum: 0 }
+            coverage: { type: [number, "null"] }
+    AttemptCohort:
+      type: object
+      description: Issue-level delivery facts of the window, kept apart from per-attempt execution success.
+      required: [merges, reverts, reopens, verified_completions]
+      properties:
+        merges: { type: integer, minimum: 0 }
+        reverts: { type: integer, minimum: 0 }
+        reopens: { type: integer, minimum: 0 }
+        verified_completions: { type: integer, minimum: 0 }
+    AttemptCurrency:
+      type: object
+      description: >-
+        Observed spend on all in-scope terminal attempts in one reported currency, failed retries and reverted work included.
+        Currencies are never summed; spend per verified completion is null without a completion, never a division by attempts.
+      required: [currency, spend, samples, coverage, spend_per_verified_completion]
+      properties:
+        currency: { type: string }
+        spend: { type: number }
+        samples: { type: integer, minimum: 0 }
+        coverage: { type: [number, "null"] }
+        spend_per_verified_completion: { type: [number, "null"] }
+    AttemptAnalytics:
+      type: object
+      description: >-
+        Bounded, read-only analytics of the retained terminal attempts of the last 30 days, read from the ledger at the request.
+        Each dimension is grouped on its own (never a Cartesian product) and capped to the 20 most common values plus
+        `unknown` and `other`. No raw prompts, event bodies, credentials, personal data or issue/PR/job IDs are included.
+      required: [window_days, samples, dimensions, issue_cohort, currencies]
+      properties:
+        window_days: { type: integer, const: 30 }
+        samples: { type: integer, minimum: 0 }
+        dimensions:
+          type: object
+          required: [route, requested_model, actual_model, kind]
+          properties:
+            route: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
+            requested_model: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
+            actual_model: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
+            kind: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
+        issue_cohort: { $ref: "#/components/schemas/AttemptCohort" }
+        currencies: { type: array, items: { $ref: "#/components/schemas/AttemptCurrency" } }
     StatusSnapshot:
       type: object
       required:
@@ -939,6 +1032,7 @@ components:
           notify,
           dry_run,
           summary,
+          attempt_analytics,
           issues,
           hidden,
           waiting_for_human,
@@ -996,6 +1090,7 @@ components:
                     last_7_days: &tierWindow { $ref: "#/components/schemas/TierStats" }
                     last_30_days: *tierWindow
                     tokens: { $ref: "#/components/schemas/TierTokens" }
+        attempt_analytics: { $ref: "#/components/schemas/AttemptAnalytics" }
         issues: { type: array, items: { $ref: "#/components/schemas/StatusIssue" } }
         expensive:
           description: The ten open tickets that used the most tokens (prompt, completion and reasoning), most first.
