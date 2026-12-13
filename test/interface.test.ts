@@ -146,7 +146,7 @@ async function serveBreaker(record) {
     STATUS_PUBLIC: '1',
   });
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  jobs.meta.clone_breaker = record;
+  jobs.ledgerMeta.clone_breaker = record;
   const dispatcher = new Dispatcher(
     config,
     jobs,

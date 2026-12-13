@@ -19,7 +19,7 @@ import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
 import type { Notification } from '../src/notify/index.ts';
-import type { Fetch, Job } from '../src/types.ts';
+import type { CloneBreakerRecord, Fetch, Job } from '../src/types.ts';
 import { ctx, env, event, fakeApi, fakeForgejo, repo, starts } from './helpers/direct.ts';
 
 let dir: string;
@@ -330,12 +330,12 @@ test('a recovered incident needs a new trip before it notifies again', async () 
 test('a notification claim counts only when the ledger is written, and is retried after the ledger recovers', async () => {
   const { jobs, breaker } = await loaded();
   await trip(breaker);
-  const persist = jobs.persist.bind(jobs);
-  jobs.persist = async () => {
+  const write = jobs.write.bind(jobs);
+  jobs.write = async () => {
     throw new Error('disk full');
   };
   assert.equal(await breaker.claimNotification(), false, 'no claim while the ledger cannot be written');
-  jobs.persist = persist;
+  jobs.write = write;
   const restarted = (await loaded()).breaker;
   assert.equal(restarted.snapshot().state, 'open');
   assert.equal(await restarted.claimNotification(), true, 'the incident is still unclaimed after a restart');
@@ -415,7 +415,8 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
     return new Dispatcher(config, jobs, send, logger, () => clock, notifier);
   };
   let dispatcher = await restart();
-  const record = () => dispatcher.jobs.meta.clone_breaker!;
+  const record = () =>
+    dispatcher.jobs.meta.clone_breaker ?? ({ state: 'closed', failures: [] } as unknown as CloneBreakerRecord);
   const enqueue = async (number: number, repository = repo) => {
     const url = `https://forge.example/${repository}`;
     const accepted = await dispatcher.enqueue({

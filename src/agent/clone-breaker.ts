@@ -61,25 +61,23 @@ export class CloneBreaker {
   // process, so it reopens (inconclusive) instead of holding a start that does not exist. Call once after JobStore.load.
   async hydrate(): Promise<boolean> {
     const now = this.now();
-    const record = this.record();
-    const changed = this.normalize(now);
+    const record = this.draft();
+    const changed = this.normalize(now, record);
     const orphaned = record.state === 'half_open' && record.trial !== null && record.trial.conversation === null;
     if (orphaned) this.reopen(record, now);
-    if (changed || orphaned) await this.save(now);
+    if (changed || orphaned) await this.save(record, now);
     return changed || orphaned;
   }
 
   // Every new start waits while the breaker is not closed: open holds all, half_open holds all but the claimed trial.
   holds(): boolean {
-    this.normalize(this.now());
-    return this.record().state !== 'closed';
+    return this.view(this.now()).state !== 'closed';
   }
 
   // Is one half-open trial free to be claimed now (the hold has passed and no trial is running)?
   trialReady(): boolean {
     const now = this.now();
-    this.normalize(now);
-    const record = this.record();
+    const record = this.view(now);
     return (
       record.state === 'half_open' && record.trial === null && (record.retry_at === null || now >= record.retry_at)
     );
@@ -105,47 +103,45 @@ export class CloneBreaker {
   // the ledger did not take is given back, so no start leaves on a reservation that a restart cannot see.
   async admitTrial(owner: string, now = this.now()): Promise<boolean> {
     if (!SAFE_OWNER.test(owner)) return false;
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     if (record.state !== 'half_open' || record.trial !== null || (record.retry_at !== null && now < record.retry_at))
       return false;
     record.trial = { owner, conversation: null, started: now, deadline: now + CLONE_BREAKER_TRIAL_MS };
-    if (await this.save(now)) return true;
-    record.trial = null;
-    return false;
+    return this.save(record, now);
   }
 
   // The claimed start produced its conversation: only that conversation may settle the trial from now on.
   async confirmTrial(owner: string, conversation: string, now = this.now()): Promise<boolean> {
     if (!SAFE_OWNER.test(owner) || !SAFE_CONVERSATION.test(conversation)) return false;
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     const trial = record.trial;
     if (!trial || trial.owner !== owner || trial.conversation !== null || now >= trial.deadline) return false;
     trial.conversation = conversation;
-    await this.save(now);
+    await this.save(record, now);
     return true;
   }
 
   // The claimed start failed or its outcome is unknown: release the reservation and reopen for another hold. No second trial is left behind.
   async abandonTrial(owner: string, now = this.now()): Promise<boolean> {
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     if (!record.trial || record.trial.owner !== owner) return false;
     this.reopen(record, now);
-    await this.save(now);
+    await this.save(record, now);
     return true;
   }
 
   // Only the conversation of the admitted trial can settle it. Positive checkout evidence closes and clears the window; a failed or
   // inconclusive trial reopens for ten minutes in the same incident, so the notification is not sent again.
   async settleTrial(conversation: string, outcome: CloneTrialOutcome, now = this.now()): Promise<boolean> {
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     if (!record.trial || record.trial.conversation === null || record.trial.conversation !== conversation) return false;
     if (outcome === 'checkout') this.close(record);
     else this.reopen(record, now);
-    await this.save(now);
+    await this.save(record, now);
     return true;
   }
 
@@ -154,8 +150,8 @@ export class CloneBreaker {
   async reportFailure(report: CloneFailureReport, now = this.now()): Promise<boolean> {
     const failure = this.cleanReport(report);
     if (!failure) return false;
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     const before = JSON.stringify(record);
     if (record.failures.some((entry) => entry.conversation === failure.conversation)) return false;
     record.failures.push({ ...failure, at: now });
@@ -169,7 +165,7 @@ export class CloneBreaker {
       this.reopen(record, now);
     }
     if (JSON.stringify(record) === before) return false;
-    await this.save(now);
+    await this.save(record, now);
     return true;
   }
 
@@ -177,19 +173,16 @@ export class CloneBreaker {
   // The claim counts only once the ledger holds it: on a failed write it is taken back, so a later call (after the ledger recovers)
   // can claim it, and a restart never finds an incident marked as told that was not.
   async claimNotification(now = this.now()): Promise<boolean> {
-    this.normalize(now);
-    const record = this.record();
+    const record = this.draft();
+    this.normalize(now, record);
     if (record.state === 'closed' || record.notified) return false;
     record.notified = true;
-    if (await this.save(now)) return true;
-    record.notified = false;
-    return false;
+    return this.save(record, now);
   }
 
   // What the status views publish: state and timing only, never the evidence behind it.
   snapshot(): CloneBreakerSnapshot {
-    this.normalize(this.now());
-    const record = this.record();
+    const record = this.view(this.now());
     return {
       state: record.state,
       since: record.state === 'closed' ? null : record.opened_at,
@@ -199,21 +192,25 @@ export class CloneBreaker {
   }
 
   state(): CloneBreakerState {
-    this.normalize(this.now());
-    return this.record().state;
+    return this.view(this.now()).state;
   }
 
-  private record(): CloneBreakerRecord {
-    let record = this.jobs.meta.clone_breaker;
-    if (!record) {
-      record = emptyRecord();
-      this.jobs.meta.clone_breaker = record;
-    }
+  // A copy of the durable record (or a closed one): changes are made on it and handed to save, so a refused write leaves the ledger as it was.
+  private draft(): CloneBreakerRecord {
+    const current = this.jobs.meta.clone_breaker;
+    return current ? structuredClone(current) : emptyRecord();
+  }
+
+  // What the record says at `now`. A read moves an elapsed hold or trial on in memory (never written by itself), so a time-based change keeps
+  // the moment it was first seen; the next write carries it into the ledger.
+  private view(now: number): CloneBreakerRecord {
+    const record = this.jobs.meta.clone_breaker ?? emptyRecord();
+    this.normalize(now, record);
     return record;
   }
 
   // Drops what can no longer count or hold, and moves an elapsed hold to half_open. It never closes the breaker: only checkout evidence does.
-  private normalize(now: number, record = this.record()): boolean {
+  private normalize(now: number, record: CloneBreakerRecord): boolean {
     let changed = false;
     const failures = record.failures.filter(
       (entry) => Number.isFinite(entry.at) && entry.at <= now && now - entry.at <= CLONE_BREAKER_WINDOW_MS,
@@ -305,9 +302,9 @@ export class CloneBreaker {
   }
 
   // True when the ledger was written.
-  private async save(now: number): Promise<boolean> {
+  private async save(record: CloneBreakerRecord, now: number): Promise<boolean> {
     try {
-      await this.jobs.persist(now);
+      await this.jobs.commitMeta('clone_breaker', () => record, now);
       return true;
     } catch (error) {
       this.logger.error('clone breaker: the ledger could not be written:', (error as Error)?.message);

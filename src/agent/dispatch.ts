@@ -130,7 +130,7 @@ export class Dispatcher {
   sweep: ReviewSweep;
   /** RECURRING_REASON_MIN: counts the NOT OK points of the changes rounds and files a check ticket for a recurring one. See src/agent/recurring.ts. */
   recurring: RecurringFindings;
-  /** The digest of this local date is done (sent, or nothing to send) in a dry run, where the ledger is not written. */
+  /** The digest of this local date is done in memory only: in a dry run (the ledger is not written), or after the ledger refused the date. */
   digestDone: string | undefined;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
   e2eTickets = new Set<string>();
@@ -2412,12 +2412,12 @@ export class Dispatcher {
   }
 
   // Once a day, at NOTIFY_DIGEST in NOTIFY_TIMEZONE (the first pass after that time), one message with what is for the human; none when there is
-  // nothing. The date of the last one is kept in the ledger, so a restart neither repeats the day nor skips it. A dry run keeps it in memory only.
+  // nothing. The date of the last one is kept in the ledger, so a restart neither repeats the day nor skips it. A dry run, or a refused ledger write, keeps it in memory only.
   async sendDigest(now: number): Promise<boolean> {
     const { digest, timezone, language } = this.config.notify;
     if (!digest || !this.notifier.wants('digest')) return false;
     const dry = isDry(this.config);
-    const { due, date } = digestDue(digest, timezone, now, dry ? this.digestDone : this.jobs.meta.digest_sent);
+    const { due, date } = digestDue(digest, timezone, now, this.digestDone ?? this.jobs.meta.digest_sent);
     if (!due) return false;
     try {
       const data = collectDigest(
@@ -2439,7 +2439,13 @@ export class Dispatcher {
       this.digestDone = date;
       return false;
     }
-    this.jobs.meta.digest_sent = date;
+    // The message is out; if the ledger refuses the date, keep it in memory so this process does not send the day's digest twice.
+    try {
+      await this.jobs.commitMeta('digest_sent', () => date, now);
+    } catch (error) {
+      this.logger.error('persist failed:', error.message);
+      this.digestDone = date;
+    }
     return true;
   }
 

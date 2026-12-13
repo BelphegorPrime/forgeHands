@@ -44,22 +44,27 @@ export class ProviderBreaker {
       const records = this.jobs.meta.provider_breakers;
       if (!records) return;
       const now = this.now();
-      const backups = new Map<string, ProviderBreakerRecord>();
-      const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
-      let changed = false;
-      for (const tier of Object.keys(records)) {
-        if (!this.validTier(tier)) continue;
-        const before = structuredClone(records[tier]!);
-        backups.set(tier, before);
-        const record = records[tier]!;
-        const from = record.state;
-        changed = this.normalize(record, now) || changed;
-        if (from !== record.state) transitions.push([tier, from, record.state]);
-      }
-      if (!changed) return;
-      try { await this.jobs.persist(now); }
-      catch (error) {
-        for (const [tier, record] of backups) records[tier] = record;
+      // Look on a copy first: a tick with nothing to move on must not write the ledger.
+      const advance = (all: Record<string, ProviderBreakerRecord>): [string, CloneBreakerState, CloneBreakerState][] | null => {
+        const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
+        let changed = false;
+        for (const tier of Object.keys(all)) {
+          if (!this.validTier(tier)) continue;
+          const record = all[tier]!;
+          const from = record.state;
+          changed = this.normalize(record, now) || changed;
+          if (from !== record.state) transitions.push([tier, from, record.state]);
+        }
+        return changed ? transitions : null;
+      };
+      if (!advance(structuredClone(records))) return;
+      let transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
+      try {
+        await this.jobs.commitMeta('provider_breakers', (draft) => {
+          if (draft) transitions = advance(draft) ?? [];
+          return draft;
+        }, now);
+      } catch (error) {
         this.log(error);
         return;
       }
@@ -88,28 +93,28 @@ export class ProviderBreaker {
       }
       if (record.state === 'open') {
         // The hold is still in force: no trial may be claimed.
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, now, transitions);
         return 'held';
       }
       // half_open
       const trial = record.trial;
       if (trial && trial.owner === owner && trial.conversation === null) {
         // The same owner resumes its unconfirmed claim after a restart.
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, now, transitions);
         return 'trial';
       }
       if (trial) {
         // A trial exists for another owner or is already confirmed: this start is held.
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, now, transitions);
         return 'held';
       }
       // No trial: claim one only when the hold has passed.
       if (record.retry_at !== null && now < record.retry_at) {
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, now, transitions);
         return 'held';
       }
       record.trial = { owner, conversation: null, started: now, deadline: now + PROVIDER_BREAKER_TRIAL_MS };
-      const committed = await this.commit(tier, record, backup, now, transitions);
+      const committed = await this.commit(tier, record, now, transitions);
       return committed ? 'trial' : 'held';
     });
   }
@@ -130,7 +135,7 @@ export class ProviderBreaker {
 
       if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
         record.trial.conversation = conversation;
-        await this.commit(tier, record, backup, now, transitions);
+        await this.commit(tier, record, now, transitions);
       }
     });
   }
@@ -152,7 +157,7 @@ export class ProviderBreaker {
       if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
         record.trial = null;
         // state stays half_open, retry_at unchanged: no failure recorded, no transition emitted.
-        await this.commit(tier, record, backup, now, transitions);
+        await this.commit(tier, record, now, transitions);
       }
     });
   }
@@ -179,7 +184,7 @@ export class ProviderBreaker {
           record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS;
           transitions.push([tier, 'half_open', 'open']);
         }
-        await this.commit(tier, record, backup, now, transitions);
+        await this.commit(tier, record, now, transitions);
       }
     });
   }
@@ -198,21 +203,21 @@ export class ProviderBreaker {
       if (from !== record.state) transitions.push([tier, from, record.state]);
       if (record.state === 'open') {
         // Open holds everything: no failure is recorded, nothing changes beyond normalize.
-        return !changed || this.commit(tier, record, backup, now, transitions);
+        return !changed || this.commit(tier, record, now, transitions);
       }
       if (record.state === 'half_open') {
         // The admitted trial itself failed: reopen with a fresh hold.
         if (record.trial && record.trial.conversation === conversation) {
           record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS;
           transitions.push([tier, 'half_open', 'open']);
-          return await this.commit(tier, record, backup, now, transitions);
+          return await this.commit(tier, record, now, transitions);
         }
         // Any other conversation while half_open: older in-flight run or unconfirmed claim, no change.
-        return !changed || this.commit(tier, record, backup, now, transitions);
+        return !changed || this.commit(tier, record, now, transitions);
       }
       // closed: count failures toward the threshold.
       if (record.failures.some((entry) => entry.conversation === conversation)) {
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        if (changed) await this.commit(tier, record, now, transitions);
         return false;
       }
       record.failures.push({ conversation, at: now });
@@ -220,20 +225,15 @@ export class ProviderBreaker {
         record.state = 'open'; record.opened_at = now; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS; record.trial = null;
         transitions.push([tier, 'closed', 'open']);
       }
-      const committed = await this.commit(tier, record, backup, now, transitions);
+      const committed = await this.commit(tier, record, now, transitions);
       return committed && record.state === 'open';
     });
   }
 
-  private async commit(tier: string, record: ProviderBreakerRecord, backup: ProviderBreakerRecord | null, now: number, transitions: [string, CloneBreakerState, CloneBreakerState][]): Promise<boolean> {
-    const records = this.jobs.meta.provider_breakers ?? (this.jobs.meta.provider_breakers = Object.create(null));
-    if (!backup && !records[tier]) records[tier] = emptyRecord();
-    records[tier] = record;
-    try { await this.jobs.persist(now); }
-    catch (error) {
-      if (backup) records[tier] = backup;
-      else delete records[tier];
-      if (!Object.keys(records).length) delete this.jobs.meta.provider_breakers;
+  private async commit(tier: string, record: ProviderBreakerRecord, now: number, transitions: [string, CloneBreakerState, CloneBreakerState][]): Promise<boolean> {
+    try {
+      await this.jobs.commitMeta('provider_breakers', (records = Object.create(null)) => { records[tier] = record; return records; }, now);
+    } catch (error) {
       this.log(error);
       return false;
     }

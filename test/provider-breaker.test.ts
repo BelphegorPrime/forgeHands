@@ -17,9 +17,9 @@ const quiet = { error() {} };
 
 class CountedJobStore extends JobStore {
   persistCalls = 0;
-  override persist(now?: number): Promise<void> {
+  override write(now: number): Promise<void> {
     this.persistCalls++;
-    return super.persist(now);
+    return super.write(now);
   }
 }
 
@@ -58,9 +58,9 @@ test('a duplicate while closed persists expired evidence only once', async () =>
 
   let writes = 0;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return super.persist(now);
+      return super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -124,9 +124,9 @@ test('a held failure prunes expired entries even when the state stays open', asy
   let writes = 0;
   let fail = true;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return fail ? Promise.reject(new Error('disk')) : super.persist(now);
+      return fail ? Promise.reject(new Error('disk')) : super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -173,9 +173,9 @@ test('advance skips invalid persisted tier keys without writing or emitting', as
 
   let writes = 0;
   class ObservedStore extends JobStore {
-    override persist(now?: number): Promise<void> {
+    override write(now: number): Promise<void> {
       writes++;
-      return super.persist(now);
+      return super.write(now);
     }
   }
   const store = new ObservedStore(file, quiet);
@@ -195,7 +195,7 @@ test('advance skips invalid persisted tier keys without writing or emitting', as
 test('a failed ledger write rolls back and emits nothing', async () => {
   await fresh();
   // Force persistence failure to exercise rollback without altering the real ledger implementation.
-  class FailingStore extends JobStore { override persist(): Promise<void> { return Promise.reject(new Error('disk')); } }
+  class FailingStore extends JobStore { override write(): Promise<void> { return Promise.reject(new Error('disk')); } }
   const failing = new FailingStore(file, quiet); await failing.load();
   const b = new ProviderBreaker(failing, () => t, quiet);
   let emitted = false; b.onTransition(() => { emitted = true; });
@@ -211,7 +211,7 @@ test('a failure after the hold is not reported as held if the ledger write rolls
   assert.equal(before?.state, 'open');
 
   class FailingStore extends JobStore {
-    override persist(): Promise<void> {
+    override write(): Promise<void> {
       return Promise.reject(new Error('disk'));
     }
   }
@@ -456,7 +456,7 @@ test('a failed ledger write on claim returns held and leaves no trial', async ()
   await fresh(); await failures();
   t += PROVIDER_BREAKER_HOLD_MS;
   class FailingStore extends JobStore {
-    override persist(): Promise<void> { return Promise.reject(new Error('disk')); }
+    override write(): Promise<void> { return Promise.reject(new Error('disk')); }
   }
   const failing = new FailingStore(file, quiet); await failing.load();
   const b = new ProviderBreaker(failing, () => t, quiet);

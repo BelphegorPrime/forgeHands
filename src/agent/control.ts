@@ -17,18 +17,14 @@ export async function applyControl(
   now: number,
 ): Promise<void> {
   const key = controlKey(scope);
-  const existed = jobs.meta.control !== undefined;
-  const previous = jobs.meta.control?.[key];
-  if (!jobs.meta.control) jobs.meta.control = {};
-  jobs.meta.control[key] = { scope: key, action, since: new Date(now).toISOString(), actor: CONTROL_ACTOR, reason };
-  try {
-    await jobs.persist(now);
-  } catch (error) {
-    if (previous === undefined) delete jobs.meta.control[key];
-    else jobs.meta.control[key] = previous;
-    if (!existed) delete jobs.meta.control;
-    throw error;
-  }
+  await jobs.commitMeta(
+    'control',
+    (control = {}) => {
+      control[key] = { scope: key, action, since: new Date(now).toISOString(), actor: CONTROL_ACTOR, reason };
+      return control;
+    },
+    now,
+  );
 }
 
 function matches(scope: string, job: Job): boolean {

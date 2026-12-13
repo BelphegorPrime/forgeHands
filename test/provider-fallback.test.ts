@@ -185,7 +185,7 @@ test('an active retry or a higher-priority blocker gives no provider hold', asyn
   const retrying = queuedJob(jobs, 31, { next_try: ctx.clock + 60000, retry_at: ctx.clock + 60000 });
   assert.equal(dispatcher.providerHoldOf(retrying, ctx.clock), undefined, 'retry timer still running');
   const blocked = queuedJob(jobs, 32);
-  jobs.meta.control = {
+  jobs.ledgerMeta.control = {
     global: {
       scope: 'global',
       action: 'pause',

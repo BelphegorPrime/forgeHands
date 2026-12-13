@@ -88,8 +88,8 @@ test('a rejected control write keeps the prior state and the next write and pass
   const { jobs, dispatcher, seed } = await setup({ latchStarts: false });
   seed(1);
   await dispatcher.changeControl('pause', {}, 'first');
-  const persist = jobs.persist;
-  jobs.persist = async () => {
+  const write = jobs.write;
+  jobs.write = async () => {
     throw new Error('write failed');
   };
   try {
@@ -97,7 +97,7 @@ test('a rejected control write keeps the prior state and the next write and pass
     assert.equal(jobs.meta.control.global.action, 'pause');
     assert.equal(jobs.meta.control.global.reason, 'first');
   } finally {
-    jobs.persist = persist;
+    jobs.write = write;
   }
   await dispatcher.changeControl('resume', {}, 'third');
   await dispatcher.tick();
@@ -108,10 +108,10 @@ test('a failed write queued behind a start does not block later starts', async (
   const { jobs, dispatcher, arrived, release, seed } = await setup();
   const first = seed(1);
   const second = seed(2);
-  const persist = jobs.persist;
-  jobs.persist = async () => {
+  const write = jobs.write;
+  jobs.write = async (now) => {
     if (jobs.meta.control?.global?.action === 'pause') throw new Error('write failed');
-    await persist.call(jobs);
+    await write.call(jobs, now);
   };
   const unhandled = [];
   const onUnhandled = (reason) => unhandled.push(reason);
@@ -131,7 +131,7 @@ test('a failed write queued behind a start does not block later starts', async (
     assert.deepEqual(unhandled, []);
   } finally {
     release();
-    jobs.persist = persist;
+    jobs.write = write;
     process.off('unhandledRejection', onUnhandled);
   }
 });
@@ -184,10 +184,10 @@ test('pause, drain and a rejected resume do not request a dispatch pass', async 
   await dispatcher.changeControl('drain', {}, 'drain');
   assertNoWake();
 
-  const persist = jobs.persist.bind(jobs);
-  const failResume = t.mock.method(jobs, 'persist', async (now) => {
+  const write = jobs.write.bind(jobs);
+  const failResume = t.mock.method(jobs, 'write', async (now) => {
     if (jobs.meta.control.global.action === 'resume') throw new Error('resume write failed');
-    await persist(now);
+    await write(now);
   });
   try {
     await assert.rejects(dispatcher.changeControl('resume', {}, 'resume'), /resume write failed/);

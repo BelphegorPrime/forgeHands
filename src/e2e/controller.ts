@@ -224,14 +224,7 @@ export class E2eController {
 
   private async save(next: E2eLedger): Promise<void> {
     const { jobs } = this.deps;
-    const previous = jobs.meta.e2e;
-    jobs.meta.e2e = next;
-    try {
-      await jobs.persist(this.now());
-    } catch (error) {
-      jobs.meta.e2e = previous;
-      throw error;
-    }
+    await jobs.commitMeta('e2e', () => next, this.now());
   }
 
   // The run itself: scenario by scenario, a notification for each failure, then the record in the ledger.

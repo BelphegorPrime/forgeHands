@@ -713,6 +713,23 @@ test('the digest goes out once a day at the time of the time zone, and not befor
   assert.equal(channel.sent[0].kind, 'digest');
 });
 
+test('a digest whose date the ledger refuses is not sent again the same day', async () => {
+  const { dispatcher, jobs, channel } = await digestSetup();
+  addJob(jobs, 5, { blocked_at: clock - DAY });
+  const write = jobs.write.bind(jobs);
+  jobs.write = async (now) => {
+    if (jobs.meta.digest_sent) throw new Error('disk full');
+    return write(now);
+  };
+  clock = Date.parse('2026-11-17T07:00:00Z');
+  await dispatcher.tick();
+  await wait();
+  await dispatcher.tick();
+  await wait();
+  assert.equal(channel.sent.length, 1);
+  assert.equal(jobs.meta.digest_sent, undefined, 'the refused date is rolled back in the ledger');
+});
+
 test('a restart neither sends the digest twice nor skips the day', async () => {
   const first = await digestSetup();
   addJob(first.jobs, 5, { blocked_at: clock - DAY });

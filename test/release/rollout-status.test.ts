@@ -35,7 +35,7 @@ test('a healthy process and a successful same-version E2E result surviving resta
   const file = join(dir, 'jobs.json');
   const earlier = new JobStore(file);
   const started = Date.now() - 10_000;
-  earlier.meta.e2e = {
+  earlier.ledgerMeta.e2e = {
     version,
     trigger: 'manual',
     started,
@@ -98,7 +98,9 @@ test('a healthy process and a successful same-version E2E result surviving resta
     return response.json();
   };
   assert.deepEqual(await get('/healthz'), { status: 'ok' });
-  const { e2e } = (await get('/status.json')) as { e2e: { version: string; last: typeof earlier.meta.e2e } };
+  const { e2e } = (await get('/status.json')) as {
+    e2e: { version: string; last: NonNullable<typeof earlier.meta.e2e> };
+  };
   assert.equal(e2e.version, version);
   assert.equal(e2e.last.version, version);
   assert.ok(e2e.last.results?.length);
