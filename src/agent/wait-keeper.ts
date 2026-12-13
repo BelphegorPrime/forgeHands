@@ -113,7 +113,7 @@ export class WaitKeeper {
     if (cached && this.host.now() - cached.at < DEP_CACHE_MS)
       return verifiedLocalOnly ? cached.verifiedLocal : cached.open;
     const own = this.host.jobs.list().filter((job) => jobTicketKey(job) === node);
-    if (!this.host.config.forgeAccess || (own.length && own.every((job) => job.archived_view))) return [];
+    if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node)) return [];
     if (this.depReads >= DEP_READS_PER_PASS) return [];
     this.depReads += 1;
     const at = own[0]?.event.repository.full_name ?? repositoryOfKey(node);

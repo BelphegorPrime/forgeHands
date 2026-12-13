@@ -75,9 +75,9 @@ export function collectDigest(
   const all = jobs.list().filter((job) => job.status !== 'dry');
   const byTicket = new Map<string, Job[]>();
   for (const job of all) byTicket.set(job.key.split(':')[0], [...(byTicket.get(job.key.split(':')[0]) || []), job]);
-  const closed = (ticket: string): boolean =>
-    (byTicket.get(ticket) || []).every((job) => job.archived_view) ||
-    (byTicket.get(ticket) || []).some((job) => job.merged_at);
+  // A ticket without a job here has nothing to report either; the ledger decides whether the rest is closed.
+  const closedInLedger = jobs.closedTickets();
+  const closed = (ticket: string): boolean => !byTicket.has(ticket) || closedInLedger.has(ticket);
   const titleOf = (ticket: string, fallback = ''): string =>
     cleanTitle(
       (byTicket.get(ticket) || [])

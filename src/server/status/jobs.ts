@@ -192,23 +192,12 @@ export type HumanWaitInput = {
   title?: string;
 };
 
-function closedTickets(jobs: JobStore): Set<string> {
-  const byIssue = new Map<string, boolean>();
-  for (const job of jobs.list()) {
-    const colon = job.key.indexOf(':');
-    const key = colon === -1 ? job.key : job.key.slice(0, colon);
-    // A legacy bare key still creates a ticket, but does not match the key + ':' closure prefix.
-    byIssue.set(key, (byIssue.get(key) ?? true) && (colon === -1 || Boolean(job.archived_view)));
-  }
-  return new Set([...byIssue].filter(([, closed]) => closed).map(([key]) => key));
-}
-
 export function humanWaitRows(
   config: DirectConfig,
   jobs: JobStore,
   waiting: readonly HumanWaitInput[],
 ): Status['waiting_for_human'] {
-  const closed = closedTickets(jobs);
+  const closed = jobs.closedTickets();
   const latestIssueRun = new Map<string, Job>();
   for (const job of jobs.list()) {
     const base = job.key.split(':')[0];
@@ -369,7 +358,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
     byIssue.set(base, entry);
   }
   // An issue is closed when every job of it is marked (see JobStore.markClosed): a new run on a reopened issue shows it as open again.
-  const closed = closedTickets(jobs);
+  const closed = jobs.closedTickets();
   // A closed ticket whose last activity is older than STATUS_HIDE_DAYS is left out of the list (its counters stay in the summary); 0 hides nothing.
   const hideBefore = config.statusHideDays > 0 && !all ? now - config.statusHideDays * DAY_MS : null;
   // The chain of waits behind blocked pull requests (see stuck.ts): read from the ledger, once per request.

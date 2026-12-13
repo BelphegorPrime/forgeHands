@@ -277,6 +277,22 @@ export class JobStore {
     return true;
   }
 
+  // The tickets ("repo#n") every job of which is marked closed (see markClosed). This is the one definition of "closed": a reopened issue
+  // starts a new unmarked job and is open again. A legacy job with a bare key (no ":label") cannot be marked, so it does not keep a ticket open.
+  closedTickets(): Set<string> {
+    const closed = new Map<string, boolean>();
+    for (const job of this.list()) {
+      const colon = job.key.indexOf(':');
+      const key = colon === -1 ? job.key : job.key.slice(0, colon);
+      closed.set(key, (closed.get(key) ?? true) && (colon === -1 || Boolean(job.archived_view)));
+    }
+    return new Set([...closed].filter(([, isClosed]) => isClosed).map(([key]) => key));
+  }
+
+  isClosed(ticket: string): boolean {
+    return this.closedTickets().has(ticket);
+  }
+
   async load(): Promise<void> {
     let text: string;
     try {
