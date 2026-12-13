@@ -23,7 +23,14 @@ function wellFormedComplete(diff: unknown, head: string): boolean {
 }
 
 // The caller always gets a diff back: a provider that cannot prove completeness (or whose read throws) is an unknown, not a failure.
-export async function readRiskDiff(forge: Forge, repository: string, number: number, head: string): Promise<RiskDiff> {
+// `onReadFailure` reports a thrown read separately, so an advisory log can name the failure without treating it as evidence.
+export async function readRiskDiff(
+  forge: Forge,
+  repository: string,
+  number: number,
+  head: string,
+  onReadFailure?: () => void,
+): Promise<RiskDiff> {
   if (typeof forge.riskDiff !== 'function') return { status: 'unknown', reason: 'provider has no riskDiff' };
   try {
     const result = await forge.riskDiff(repository, number, head);
@@ -37,6 +44,7 @@ export async function readRiskDiff(forge: Forge, repository: string, number: num
     }
     return { status: 'unknown', reason: 'malformed diff' };
   } catch {
+    onReadFailure?.();
     // The reason must not carry an error message: it may carry a URL or other forge- or repository-specific text.
     return { status: 'unknown', reason: 'read failed' };
   }

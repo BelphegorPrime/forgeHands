@@ -180,6 +180,78 @@ test('a restart and a moved head recompute a fresh explanation instead of reusin
   assert.deepEqual(record.missingEvidence, ['diff_unknown']);
 });
 
+test('a throwing diff read is logged as a stable diagnostic and never changes the merge', async () => {
+  const plain = await mergerFor(routesFor());
+  const plainOutcome = await plain.merger.handle(approvedEvent());
+
+  const risked = await mergerFor(routesFor(), { MERGE_POLICY: JSON.stringify(policy()) });
+  const store = await ledger('diff-failure-ledger.json');
+  risked.merger.ledger = store;
+  const lines = capture(risked.merger);
+  risked.merger.forge.riskDiff = async () => {
+    throw new Error('SENSITIVE https://forge.example/private?token=SECRET');
+  };
+  const outcome = await risked.merger.handle(approvedEvent());
+
+  assert.equal(outcome, plainOutcome);
+  assert.equal(outcome, 'merged');
+  assert.deepEqual(risked.forgejo.wrote(), plain.forgejo.wrote());
+  assert.ok(lines.some((line) => line.includes('diff_read_failed')));
+  assert.ok(!lines.some((line) => line.includes('SENSITIVE')));
+  assert.deepEqual(store.riskRecords.get(prKey(repo, 34)).missingEvidence, ['diff_unknown']);
+});
+
+test('a throwing check read is logged as a stable diagnostic and the missing checks stay evidence', async () => {
+  const plain = await mergerFor(routesFor());
+  const plainOutcome = await plain.merger.handle(approvedEvent());
+
+  const risked = await mergerFor(routesFor(), { MERGE_POLICY: JSON.stringify(policy()) });
+  const store = await ledger('check-failure-ledger.json');
+  risked.merger.ledger = store;
+  const lines = capture(risked.merger);
+  risked.merger.forge.riskDiff = async (_repository, _number, head) => completeDiff(head);
+  risked.merger.forge.riskCommitStatus = async () => {
+    throw new Error('SENSITIVE https://forge.example/private?token=SECRET');
+  };
+  const outcome = await risked.merger.handle(approvedEvent());
+
+  assert.equal(outcome, plainOutcome);
+  assert.deepEqual(risked.forgejo.wrote(), plain.forgejo.wrote());
+  assert.ok(lines.some((line) => line.includes('checks_read_failed')));
+  assert.ok(!lines.some((line) => line.includes('SENSITIVE')));
+  assert.deepEqual(store.riskRecords.get(prKey(repo, 34)).missingEvidence, [
+    'check_missing:ci/schema',
+    'migration_proof_missing:ci/migrate',
+  ]);
+});
+
+test('a nullish persistence rejection is logged as a stable code and the merge continues', async () => {
+  const plain = await mergerFor(routesFor());
+  const plainOutcome = await plain.merger.handle(approvedEvent());
+
+  for (const rejection of [null, undefined]) {
+    const risked = await mergerFor(routesFor(), { MERGE_POLICY: JSON.stringify(policy()) });
+    const store = await ledger('persist-' + String(rejection) + '-ledger.json');
+    risked.merger.ledger = store;
+    const lines = capture(risked.merger);
+    risked.merger.forge.riskDiff = async (_repository, _number, head) => completeDiff(head);
+    risked.merger.forge.riskCommitStatus = async (_repository, sha) => ({ sha, total_count: 0, statuses: [] });
+    const persist = store.persist.bind(store);
+    let rejections = 0;
+    store.persist = async (now) => {
+      if (rejections++ === 0) throw rejection;
+      return persist(now);
+    };
+
+    assert.equal(await risked.merger.handle(approvedEvent()), plainOutcome);
+    assert.deepEqual(risked.forgejo.wrote(), plain.forgejo.wrote());
+    assert.ok(
+      lines.some((line) => line.includes('persist_failed')),
+      'the advisory failure is logged instead of escaping the handler',
+    );
+  }
+});
+
 const collisionPolicy = () => ({
   'owner/hello': {
     deny: ['compose.yaml', '.github/**', 'docs/**/*.secret'],

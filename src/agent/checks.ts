@@ -109,6 +109,7 @@ export async function readRiskChecks(
   sha: string,
   requiredNames: readonly string[],
   trustedPublishers: ReadonlySet<string>,
+  onReadFailure?: () => void,
 ): Promise<{ missing: string[] }> {
   const names = [...new Set(requiredNames)].sort();
   if (!names.length || !/^[a-f0-9]{40}$/i.test(sha) || !forge.riskCommitStatus) return { missing: names };
@@ -143,6 +144,7 @@ export async function readRiskChecks(
     }
     return { missing: names.filter((name) => byName.get(name)?.usable !== true) };
   } catch {
+    onReadFailure?.();
     return { missing: names };
   }
 }

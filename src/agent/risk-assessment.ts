@@ -12,6 +12,9 @@ const diffCode = 'diff_unknown';
 const checkCode = (name: string): string => 'check_missing:' + name;
 const migrationCode = (name: string): string => 'migration_proof_missing:' + name;
 
+// A read that threw is reported with a stable code, kept apart from the evidence so it can be logged without becoming a gate.
+export type RiskReadFailure = 'diff_read_failed' | 'checks_read_failed';
+
 // The gates are requirements (a human is wanted, a security review is wanted), never evidence that they passed.
 export async function evaluatePullRisk(
   forge: Forge,
@@ -19,9 +22,10 @@ export async function evaluatePullRisk(
   pr: PullRequest,
   policy: RiskPolicy,
   now: number,
+  onReadFailure: (code: RiskReadFailure) => void = () => {},
 ): Promise<RiskRecord> {
   const head = String(pr.head?.sha ?? '');
-  const diff = await readRiskDiff(forge, repository, pr.number, head);
+  const diff = await readRiskDiff(forge, repository, pr.number, head, () => onReadFailure('diff_read_failed'));
   const assessment = assessRisk(policy, diff);
   const required = assessment.gates.requiredChecks;
   const migration = assessment.gates.migrationProofChecks;
@@ -29,7 +33,9 @@ export async function evaluatePullRisk(
   const { missing } =
     names.length === 0
       ? { missing: [] as string[] }
-      : await readRiskChecks(forge, repository, head, names, new Set(policy.trustedCheckPublishers ?? []));
+      : await readRiskChecks(forge, repository, head, names, new Set(policy.trustedCheckPublishers ?? []), () =>
+          onReadFailure('checks_read_failed'),
+        );
   const missingNames = new Set(missing);
   const missingEvidence: string[] = [];
   if (diff.status !== 'complete') missingEvidence.push(diffCode);

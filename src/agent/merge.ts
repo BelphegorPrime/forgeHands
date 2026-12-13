@@ -427,19 +427,27 @@ export class Merger {
     const key = prKey(repository, number);
     const epoch = (this.riskEpoch.get(key) ?? 0) + 1;
     this.riskEpoch.set(key, epoch);
-    try {
-      const record = await evaluatePullRisk(this.forge, repository, pr, policy.risk, this.now());
-      // A newer look at the same pull request owns the snapshot; this slower one must not overwrite it or log it as current.
-      if (this.riskEpoch.get(key) !== epoch) return;
-      seen.risk = record;
-      if (!this.ledger) return;
-      this.ledger.setRiskRecord(record);
-      await this.ledger.persist(this.now());
-    } catch (error) {
+    // Only a stable code is logged: the thrown value may carry forge text and may not even be an Error.
+    const logFailure = (code: string): void =>
       this.logger.error(
-        'could not record the advisory risk of ' + repository + '#' + number + ' (the decision is unchanged):',
-        error.message,
+        'advisory risk of ' + repository + '#' + number + ' failed: ' + code + ' (the decision is unchanged)',
       );
+    let record: RiskRecord;
+    try {
+      record = await evaluatePullRisk(this.forge, repository, pr, policy.risk, this.now(), logFailure);
+    } catch {
+      logFailure('assessment_failed');
+      return;
+    }
+    // A newer look at the same pull request owns the snapshot; this slower one must not overwrite it or log it as current.
+    if (this.riskEpoch.get(key) !== epoch) return;
+    seen.risk = record;
+    if (!this.ledger) return;
+    this.ledger.setRiskRecord(record);
+    try {
+      await this.ledger.persist(this.now());
+    } catch {
+      logFailure('persist_failed');
     }
   }
 
