@@ -5,17 +5,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { confirmHotfixDispatch } from '../src/release/hotfix/dispatch-tag.ts';
-import { prepareVerifiedHotfixForwardPort } from '../src/release/hotfix/forward-port.ts';
-import { createHotfixMetadataCommit } from '../src/release/hotfix/metadata-commit.ts';
-import { planHotfixFromGit } from '../src/release/hotfix/patch-from-git.ts';
-import { verifyHotfixPublicationCandidate } from '../src/release/hotfix/publication-gate.ts';
-import { createHotfixStageGit } from '../src/release/hotfix/stage-git.ts';
-import { stageHotfixMetadata } from '../src/release/hotfix/stage-metadata.ts';
-import { encodeHotfixStageDispatch, readHotfixStageReceipt } from '../src/release/hotfix/stage-receipt.ts';
-import type { PullRequest } from '../src/types/forge.ts';
-import { anchorHotfixStage } from '../tools/hotfix/anchor-stage.ts';
-import { publishHotfix, recordHotfixImage } from '../tools/hotfix/publish.ts';
+import { confirmHotfixDispatch } from '../../../src/release/hotfix/dispatch-tag.ts';
+import { prepareVerifiedHotfixForwardPort } from '../../../src/release/hotfix/forward-port.ts';
+import { createHotfixMetadataCommit } from '../../../src/release/hotfix/metadata-commit.ts';
+import { planHotfixFromGit } from '../../../src/release/hotfix/patch-from-git.ts';
+import { verifyHotfixPublicationCandidate } from '../../../src/release/hotfix/publication-gate.ts';
+import { createHotfixStageGit } from '../../../src/release/hotfix/stage-git.ts';
+import { stageHotfixMetadata } from '../../../src/release/hotfix/stage-metadata.ts';
+import { encodeHotfixStageDispatch, readHotfixStageReceipt } from '../../../src/release/hotfix/stage-receipt.ts';
+import type { PullRequest } from '../../../src/types/forge.ts';
+import { anchorHotfixStage } from '../../../tools/hotfix/anchor-stage.ts';
+import { publishHotfix, recordHotfixImage } from '../../../tools/hotfix/publish.ts';
 
 test('render the exact stable patch, prove the reviewed metadata and forward only the bugfix through real Git', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-metadata-'));
