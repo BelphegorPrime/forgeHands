@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, normalize } from 'node:path';
+import { MAX_CONTROL_CONCURRENT, MAX_CONTROL_RUNS_PER_HOUR } from './agent/control-limits.ts';
 import { assertRiskStartup, parseRiskPolicy } from './agent/risk-config.ts';
 import {
   configNumber,
@@ -26,6 +27,7 @@ import type {
   ReleaseRepoSettings,
   Route,
   RouteKind,
+  TraceConfig,
 } from './types.ts';
 import { decodeRecord } from './utils/decoder.ts';
 import { globToRegExp } from './utils/glob.ts';
@@ -447,6 +449,46 @@ export const REMOVED: Record<string, string> = {
     'a run that hands its ticket back by a comment is always handled as a hand-back; remove the variable',
 };
 
+const TRACE_TIMEOUT_CAP_MS = 2000;
+
+function parseTracing(env: NodeJS.ProcessEnv): TraceConfig {
+  if (env.OTEL_SDK_DISABLED?.trim().toLowerCase() === 'true' || env.OTEL_TRACES_EXPORTER?.trim() === 'none')
+    return null;
+  const endpoint = env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?.trim();
+  const rawUrl = endpoint || env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
+  if (!rawUrl) return null;
+
+  const exporter = env.OTEL_TRACES_EXPORTER?.trim();
+  if (exporter && exporter !== 'otlp') throw new Error('OTEL_TRACES_EXPORTER must be otlp or none');
+  const protocol = env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL?.trim();
+  if ((protocol || env.OTEL_EXPORTER_OTLP_PROTOCOL?.trim() || 'http/protobuf') !== 'http/protobuf') {
+    const setting = protocol ? 'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL' : 'OTEL_EXPORTER_OTLP_PROTOCOL';
+    throw new Error(`${setting} must be http/protobuf`);
+  }
+
+  const url = URL.parse(rawUrl);
+  if (
+    !url ||
+    !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(rawUrl) ||
+    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.username ||
+    url.password ||
+    /[?#\\]/.test(rawUrl)
+  ) {
+    const setting = endpoint ? 'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT' : 'OTEL_EXPORTER_OTLP_ENDPOINT';
+    throw new Error(`${setting} must be an HTTP(S) URL without userinfo, query or fragment`);
+  }
+  if (!endpoint) url.pathname = `${url.pathname.replace(/\/$/, '')}/v1/traces`;
+
+  const specificTimeout = env.OTEL_EXPORTER_OTLP_TRACES_TIMEOUT?.trim();
+  const timeout = specificTimeout || env.OTEL_EXPORTER_OTLP_TIMEOUT?.trim();
+  if (timeout && !/^0*[1-9][0-9]*$/.test(timeout)) {
+    const setting = specificTimeout ? 'OTEL_EXPORTER_OTLP_TRACES_TIMEOUT' : 'OTEL_EXPORTER_OTLP_TIMEOUT';
+    throw new Error(`${setting} must be a positive integer in milliseconds`);
+  }
+  return { url: url.href, timeoutMs: timeout ? Math.min(Number(timeout), TRACE_TIMEOUT_CAP_MS) : TRACE_TIMEOUT_CAP_MS };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger = console): Config {
   for (const [name, instead] of Object.entries(REMOVED)) {
     if (env[name] !== undefined && env[name] !== '')
@@ -797,6 +839,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   return {
     ...common,
     mode: 'direct',
+    tracing: parseTracing(env),
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,
     routes,
@@ -815,11 +858,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // Disk guard, measured on the filesystem of WORKSPACE_CLEANUP_DIR: a warning notification at DISK_WARN_PERCENT, and no new run below DISK_MIN_FREE_GB.
     diskWarnPercent: diskPercentOf(env.DISK_WARN_PERCENT),
     diskMinFreeGb: diskFreeGbOf(env.DISK_MIN_FREE_GB),
-    maxConcurrent: positiveInt(env.MAX_CONCURRENT, 4, 'MAX_CONCURRENT', 100),
-    maxConcurrentPerTier: positiveInt(env.MAX_CONCURRENT_PER_TIER, 2, 'MAX_CONCURRENT_PER_TIER', 100),
+    maxConcurrent: positiveInt(env.MAX_CONCURRENT, 4, 'MAX_CONCURRENT', MAX_CONTROL_CONCURRENT),
+    maxConcurrentPerTier: positiveInt(
+      env.MAX_CONCURRENT_PER_TIER,
+      2,
+      'MAX_CONCURRENT_PER_TIER',
+      MAX_CONTROL_CONCURRENT,
+    ),
     // Which repository gets the next free slot: weights per repository (JSON object, default 1), see Dispatcher.pickNext.
     repoWeights: parseRepoWeights(env.REPO_WEIGHTS),
-    maxRunsPerHour: positiveInt(env.MAX_RUNS_PER_HOUR, 30, 'MAX_RUNS_PER_HOUR', 10000),
+    maxRunsPerHour: positiveInt(env.MAX_RUNS_PER_HOUR, 30, 'MAX_RUNS_PER_HOUR', MAX_CONTROL_RUNS_PER_HOUR),
     maxRunMs: positiveInt(env.MAX_RUN_MINUTES, 120, 'MAX_RUN_MINUTES', 1440) * 60000,
     // Follow-up runs (routes on pull requests) per issue before ForgeHands stops and asks a human.
     maxRounds,

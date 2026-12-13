@@ -171,6 +171,22 @@ export interface CloneBreakerStatus {
 }
 
 export interface DashboardStatus {
+  control?: {
+    scopes: {
+      scope: string;
+      state: 'running' | 'paused' | 'draining' | 'drained';
+      active_runs: number;
+      since: string | null;
+      reason: string | null;
+      actor: string | null;
+    }[];
+    runtime_limits?: {
+      configured: { max_concurrent: number; max_concurrent_per_tier: number; max_runs_per_hour: number };
+      effective: { max_concurrent: number; max_concurrent_per_tier: Record<string, number>; max_runs_per_hour: number };
+      expires_at: string | null;
+      last_change: { action: string; at: number; actor: string; reason: string } | null;
+    };
+  };
   generated: string;
   limits: {
     running: number;

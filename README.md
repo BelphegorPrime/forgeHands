@@ -96,6 +96,7 @@ In Direct Mode, ForgeHands records one attempt for each OpenHands conversation i
 | `GET /metrics`           | direct | `STATUS_TOKEN` | Prometheus text.                                                                                                                                              |
 | `GET /api/control`       | direct | `CONTROL_TOKEN` | Read dispatch control state. |
 | `POST /api/control/{drain,pause,resume}` | direct | `CONTROL_TOKEN` | Change dispatch control state. |
+| `POST, DELETE /api/control/limits` | direct | `CONTROL_TOKEN` | Set or clear temporary scheduler limits. |
 | `GET /openapi.yaml`      | direct | none           | The HTTP API as an OpenAPI 3.2 document (file openapi.yaml in the repository).                                                                                |
 
 See [Status page and metrics](#status-page-and-metrics) for what they show.
@@ -344,6 +345,25 @@ Route kinds, set by `"on"` (a route without it fires for a label on an issue):
 | `epic_done`                 | the last dependency of an epic closed: **epic review**                                                                                               |
 | `sensitive_review`          | a green commit that touches a protected path: advisory **security review**                                                                           |
 | `main_red`                  | a failed CI run of the default branch for a merge ForgeHands made: **revert** (optional, see [Safety nets](#safety-nets-for-merges-without-a-human)) |
+
+### Direct mode: OTLP traces (opt-in)
+
+Tracing is off by default. It requires a configured endpoint and uses OTLP over HTTP/protobuf. Trace-specific settings take precedence over their generic counterparts. A disabled override takes precedence over all exporter settings. Webhook mode ignores these settings.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `OTEL_SDK_DISABLED` | unset | `true` disables tracing even with an endpoint. |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` disables tracing; `otlp` is the only supported exporter. Selecting it does not enable tracing without an endpoint. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | Full trace endpoint URL, used as-is (no path appended). |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base endpoint URL; ForgeHands appends `/v1/traces` to its path. |
+| `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` | Only `http/protobuf` is supported. |
+| `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_TIMEOUT` | `2000` | Positive integer in milliseconds. Values above 2000 are clamped to 2000 ms. |
+
+Endpoint URLs must use HTTP or HTTPS and have no userinfo, query or fragment. Prefer HTTPS when sending traces off-host. Export is asynchronous and best effort: the queue holds at most 256 waiting spans, batches hold at most 32, and signal shutdown only waits up to the configured timeout. A failed collector does not stop ForgeHands. ForgeHands uses a fixed `service.name=forgehands` and only exports the allowed span names and `forgehands.result` values. Arbitrary resource attributes, custom exporter headers (including both OTLP headers variables), and environment-driven auto-instrumentation are unsupported. No trace is emitted at startup. This release provides the trace SDK wrapper; webhook and dispatch instrumentation is separate.
+
+**Collector smoke test.** After `npm ci`, run `bash scripts/otel-trace-smoke.sh`. It starts a disposable version-pinned Collector on loopback and uses its detailed debug output to verify the generated `openhands.start` span by trace ID and span ID. It fails if the export never reaches the Collector. With an already installed official Collector binary, set `OTELCOL_BIN=/absolute/path/to/otelcol` to run the same isolated smoke without Docker. The test does not send telemetry to your deployment.
+
+For a separately started disposable Collector with a detailed debug exporter, you can also run `OTEL_SMOKE_ENDPOINT=http://127.0.0.1:4318 node --test --test-name-pattern='real Collector' test/trace.test.ts`. Check the fresh Collector log for `openhands.start` to confirm delivery; the command alone only exercises the export. Set `OTEL_SMOKE_COLLECTOR_LOG` as well to require the exact trace and span IDs in that log.
 
 ### Merge, review and rounds
 
@@ -1033,6 +1053,42 @@ Both are direct mode only, read only and served by the same port as the webhook.
 **Authentication.** With `STATUS_TOKEN` set (at least 16 characters), `/`, `/api/dashboard`, `/dashboard/ws`, `/status`, `/status.json` and `/metrics` answer `401` (with `WWW-Authenticate: Basic`, no ledger data) unless the request carries `Authorization: Bearer <token>` or HTTP basic auth with any user name and the token as password. An authorized browser response receives a signed, `HttpOnly`, `SameSite=Strict` session cookie (8 hours) so its WebSocket can authenticate without putting the token in a URL or client bundle. The comparison is constant time. Basic auth sends the token in base64: keep it behind TLS. `/healthz` stays open. **Without `STATUS_TOKEN` the same endpoints are closed.** They answer `401` with `{"error": "status_closed"}` and a message that names both variables, and the WebSocket is refused too. Only `STATUS_PUBLIC=1` opens them to everybody who can reach the port, with a warning at start. Inside a container a request from the host does not come from loopback, so the token is the way to use the page. Either way keep these endpoints behind the same internal reverse proxy as the webhook.
 
 **Dispatch control.** The operator must stage a separate random `CONTROL_TOKEN` in deployment secret configuration before enabling the API. Use private TLS ingress. Control routes return `404` in bridge mode or when the token is unset, even with public status. Only `Authorization: Bearer <CONTROL_TOKEN>` is accepted; status remains read-only. `GET /api/control` reads the current scopes. POST `application/json` to `/api/control/drain`, `/api/control/pause` or `/api/control/resume` with a reason and optionally one `repository` or exact `route` label. Without selectors the action is global. Drain and pause prevent matching new starts without stopping active runs; drain becomes drained once matching runs finish. Resume releases that scope without clearing other holds. Writes persist across restarts and return the latest scope snapshot. Reasons are persisted and logged, so never put secrets in them.
+
+**Temporary scheduler limits.** POST JSON to `/api/control/limits` with a reason,
+`expires_in_minutes` (1–10,080), and one or more of `max_concurrent` (1–100),
+`max_concurrent_per_tier` (a map of configured tier names to 1–100), and
+`max_runs_per_hour` (1–10,000). Each POST replaces the previous override;
+omitted settings retain their configured values, and explicit route caps still
+apply. Limits affect new starts only, never running work. A DELETE with a JSON
+reason restores the configured values immediately. Unexpired limits survive a
+restart, and expiry restores the configured values without a restart.
+`/status.json` reports configured and effective values and expiry under
+`control.runtime_limits`. Policy, routes and credentials cannot be changed here.
+
+### Deploying without interrupting runs
+
+1. Set the private HTTPS origin in `FORGEHANDS_URL` and export the separate
+   `CONTROL_TOKEN`. Run `sh scripts/drain-and-wait.sh 300`. This asks the global
+   dispatcher to stop new starts, then waits for `GET /api/control` to report
+   `"scope":"global","state":"drained"`. While work is active it reports
+   `"state":"draining"` and the remaining `active_runs`.
+2. Deploy only after the script exits successfully and retain the same ledger
+   volume. A timeout or failed read exits non-zero and deliberately leaves the
+   hold in place. Check the current state before doing anything else.
+3. Verify the new instance is healthy, then resume explicitly:
+
+   ```sh
+   printf 'Authorization: Bearer %s\n' "$CONTROL_TOKEN" |
+     curl -q --fail --show-error --header @- --header 'Content-Type: application/json' \
+       --data '{"reason":"deployment verified"}' "$FORGEHANDS_URL/api/control/resume"
+   ```
+
+   The snapshot reports `"scope":"global","state":"running"`. Other holds are unchanged.
+
+On the dashboard, open **Factory health → Dispatch controls**. Dashboard readers
+see the current state. Unlock the forms with the separate control bearer, stored
+only in this tab's session storage and never in a URL. Every change needs a reason.
+Lock the panel to discard the local credential.
 
 **Control visibility.** Anyone with status access (including anonymous readers with `STATUS_PUBLIC=1`) can see the latest reason, actor name, timestamp, state and active run count in `/status` and `/status.json` under `control.scopes`. The list matches `GET /api/control`: `global` plus recorded `repository:owner/repo` (lowercase) and `route:label` (exact) scopes. Each scope reports its own state, so a running global scope can coexist with a paused route. Prometheus exposes only `forgehands_control_state{scope}` (0 running, 1 draining, 2 drained, 3 paused) for each scope.
 

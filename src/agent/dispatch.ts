@@ -49,6 +49,7 @@ import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
+import { persistRuntimeLimits, type RuntimeLimitValues } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
@@ -2403,6 +2404,25 @@ export class Dispatcher {
     if (action === 'resume') this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
   }
 
+  async changeRuntimeLimits(override: { values: RuntimeLimitValues; minutes: number } | null, reason: string) {
+    await this.exclusive(async () => {
+      const at = this.now();
+      const entry = override
+        ? {
+            action: 'set' as const,
+            at,
+            actor: 'CONTROL_TOKEN' as const,
+            reason,
+            expires_at: at + override.minutes * 60000,
+            values: override.values,
+          }
+        : { action: 'clear' as const, at, actor: 'CONTROL_TOKEN' as const, reason };
+      await persistRuntimeLimits(this.jobs, entry);
+      this.logger.log?.('Control limits changed', entry);
+    });
+    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+  }
+
   async pass(): Promise<void> {
     if (!this.cloneBreakerHydrated) {
       this.cloneBreakerHydrated = true;
@@ -2410,6 +2430,21 @@ export class Dispatcher {
     }
     let changed = false;
     const now = this.now();
+    const lastLimitOverride = this.jobs.meta.control_limits;
+    if (lastLimitOverride?.action === 'set' && lastLimitOverride.expires_at <= now) {
+      const expired = {
+        action: 'expire' as const,
+        at: now,
+        actor: lastLimitOverride.actor,
+        reason: lastLimitOverride.reason,
+      };
+      try {
+        await persistRuntimeLimits(this.jobs, expired);
+        this.logger.log?.('Control limits expired', expired);
+      } catch {
+        this.logger.error('Control limits expiry could not be saved');
+      }
+    }
     if (this.config.runHistory) void this.runHistory.prune(now, this.config.runHistoryDays);
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();
