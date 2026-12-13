@@ -157,6 +157,72 @@ test('legacy number-only snapshots cannot cause dependency writes', async () => 
   assert.deepEqual(calls, []);
 });
 
+test('failed dependency reads and invalid sub-issues are logged or ignored', async () => {
+  const failedParentRead = setup(new Map());
+  failedParentRead.inherit.forge.dependencies = async () => {
+    throw new Error('parent read failed');
+  };
+  assert.equal(await failedParentRead.inherit.afterPlanner(job), 0);
+  assert.ok(failedParentRead.messages.some((message) => message.includes('could not read the dependencies of #26')));
+
+  const messages = [];
+  const forge = {
+    async dependencies(_repo, number) {
+      if (number === 26) return [issue(1)];
+      if (number === 30) throw new Error('sub read failed');
+      if (number === 31) return [issue(30, 'open')];
+      if (number === 1) throw new Error('blocker read failed');
+      return [];
+    },
+    async addDependency() {},
+  };
+  const inherit = new InheritDeps(
+    { ...config },
+    forge,
+    { error: (...args) => messages.push(args.join(' ')) },
+    {
+      created: () => [
+        { number: 30, state: 'open', labels: [], dependencyRepository: 'owner/hello' },
+        { number: 31, state: 'closed', labels: [], dependencyRepository: 'owner/hello' },
+        { number: 32, state: 'open', labels: [], dependencyRepository: 'owner/other' },
+        { number: 33, state: 'open', labels: [], dependencyRepository: 'owner/hello' },
+        { number: -1, state: 'open', labels: [], dependencyRepository: 'owner/hello' },
+      ],
+      isPlanner: () => true,
+    },
+  );
+  assert.equal(await inherit.afterPlanner(job), 0);
+  assert.ok(messages.some((message) => message.includes('could not read the dependencies of #30')));
+});
+
+test('inheritance skips invalid parent dependencies and read failures for individual blockers', async () => {
+  const calls = [];
+  const messages = [];
+  const forge = {
+    async dependencies(_repo, number) {
+      if (number === 26) return [issue(1), issue(2), issue(30)];
+      if (number === 30) throw new Error('sub read failed');
+      if (number === 1) throw new Error('blocker read failed');
+      return [];
+    },
+    async addDependency(_repo, sub, dep) {
+      calls.push([sub, dep]);
+    },
+  };
+  const inherit = new InheritDeps(
+    { ...config },
+    forge,
+    { error: (...args) => messages.push(args.join(' ')) },
+    {
+      created: () => [{ number: 30, state: 'open', labels: [], dependencyRepository: 'owner/hello' }],
+      isPlanner: () => true,
+    },
+  );
+  assert.equal(await inherit.afterPlanner({ ...job, local_parent_deps: [0, -1, 1.5, 1, 2] }), 0);
+  assert.deepEqual(calls, []);
+  assert.ok(messages.some((message) => message.includes('could not read the dependencies of #30')));
+});
+
 test('a finished planner through the dispatcher tick copies only verified local blockers to its new local sub-issues', async () => {
   const local = (number) => forgeIssue(number, 'open', { repository: { full_name: repo } });
   const foreign = (number) => forgeIssue(number, 'open', { repository: { full_name: 'owner/other' } });
