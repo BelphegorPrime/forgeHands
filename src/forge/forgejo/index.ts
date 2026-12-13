@@ -38,6 +38,20 @@ import {
 } from '../knowledge.ts';
 import { readForgejoRiskDiff } from './risk-diff.ts';
 
+const isCommentPageEntry = (entry: Json): entry is Comment =>
+  entry !== null &&
+  typeof entry === 'object' &&
+  !Array.isArray(entry) &&
+  typeof entry.body === 'string' &&
+  typeof entry.created_at === 'string' &&
+  (entry.id === undefined || Number.isSafeInteger(entry.id)) &&
+  (entry.html_url === undefined || typeof entry.html_url === 'string') &&
+  (entry.user === undefined ||
+    (entry.user !== null &&
+      typeof entry.user === 'object' &&
+      !Array.isArray(entry.user) &&
+      (entry.user.login === undefined || typeof entry.user.login === 'string')));
+
 const decodeCountHeader: Decoder<number> = (header) => {
   if (typeof header !== 'string') return decodeIssue('invalid_type');
   if (!/^[0-9]+$/.test(header)) return decodeIssue('invalid_format');
@@ -423,6 +437,9 @@ export class ForgejoForge implements Forge {
     // page is cut here: one read, a bounded page, and pages that never overlap.
     const result = await this.call(repository, 'GET', '/issues/' + number + '/comments');
     if (!Array.isArray(result)) throw new Error('GET /issues/' + number + '/comments did not answer with a list');
+    // Never advance the inbox scan beyond a malformed comment: it could be the question or its answer.
+    if (!result.every(isCommentPageEntry))
+      throw new Error('GET /issues/' + number + '/comments returned a malformed comment');
     const start = (page - 1) * size;
     return { comments: result.slice(start, start + size), hasMore: result.length > start + size };
   }
