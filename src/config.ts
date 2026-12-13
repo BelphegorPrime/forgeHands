@@ -374,7 +374,7 @@ function releaseField(repository: string, field: string): ReleaseFieldContext {
 // RELEASE_REPOS: {"owner/repo": {"tag_pattern": "v{version}", "version_files": ["package.json"], "changelog_path": "CHANGELOG.md",
 // "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}}}. Opt-in only: a repository
 // without an entry gets no release settings, and loading them starts no route. Every error names the repository and field, never the value.
-function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
+export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
   const repos = new Map<string, ReleaseRepoSettings>();
   if (!raw || !raw.trim()) return repos;
   const decoded = decodeJsonConfigObject(raw);
