@@ -320,7 +320,7 @@ test('clearQuotaHolds with no argument uses the dispatcher clock, retains the ca
   const otherBefore = structuredClone(other);
   // Advance the fake clock part-way into the provider wait, then clear with no argument.
   (ctx as any).clock = clock + 120_000;
-  assert.equal(dispatcher.clearQuotaHolds(), 1);
+  assert.equal(dispatcher.scheduler.clearQuotaHolds(), 1);
   assert.deepEqual(
     held.provider_retry_wait,
     { from: clock, until: clock + 120_000 },

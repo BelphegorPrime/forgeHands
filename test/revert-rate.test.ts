@@ -184,7 +184,7 @@ test('no merges: the rate is null, the gauge is absent, nothing is alerted, and 
     ),
     false,
   );
-  assert.equal(await t.dispatcher.checkRevertRate(clock), false);
+  assert.equal(await t.dispatcher.revertKeeper.checkRevertRate(clock), false);
   assert.equal(buildStatus(t.config, t.jobs, clock).summary[repo].last_30_days.revert_rate.ratio, null);
 });
 
@@ -309,9 +309,9 @@ test('the alert: one failed notice a day per repository, once the rate is above 
   assert.match(channel.sent[0].subject, /\[hello\] revert rate 33\.3 % of the last 30 days/);
   await t.dispatcher.tick();
   await wait();
-  assert.equal(await t.dispatcher.checkRevertRate(clock + 3600000), false, 'the same day: not again');
+  assert.equal(await t.dispatcher.revertKeeper.checkRevertRate(clock + 3600000), false, 'the same day: not again');
   assert.equal(channel.sent.length, 1);
-  assert.equal(await t.dispatcher.checkRevertRate(clock + DAY), true, 'the next day it may alarm again');
+  assert.equal(await t.dispatcher.revertKeeper.checkRevertRate(clock + DAY), true, 'the next day it may alarm again');
   await wait();
   assert.equal(channel.sent.length, 2);
 });
@@ -363,7 +363,7 @@ test('the alert is off by default and at 0, however high the rate', async () => 
     mergedRevert(40, 27);
     await t.dispatcher.closeMergedTickets(pushDefault());
     assert.equal(revertRate(t.jobs.merges, repo, clock).ratio, 1);
-    assert.equal(await t.dispatcher.checkRevertRate(clock), false);
+    assert.equal(await t.dispatcher.revertKeeper.checkRevertRate(clock), false);
   }
   await wait();
   assert.equal(channel.sent.length, 0);

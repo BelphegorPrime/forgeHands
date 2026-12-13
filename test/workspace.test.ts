@@ -309,7 +309,7 @@ test('below DISK_MIN_FREE_GB no new run starts and the status says why; a cleanu
   await dispatcher.workspace.poll();
   await dispatcher.workspace.run();
   assert.equal(dispatcher.workspace.holding, true);
-  assert.equal(dispatcher.pickNext(NOW, new Set()), null);
+  assert.equal(dispatcher.scheduler.pickNext(NOW, new Set()), null);
   const status = buildStatus(s.config, s.jobs, NOW, undefined, [], dispatcher.workspace.state());
   const issue = status.issues.find((entry) => entry.issue.endsWith('#101'));
   assert.equal(issue.state, 'queued: low disk space (2 GB free)');

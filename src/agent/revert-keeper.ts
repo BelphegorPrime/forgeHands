@@ -2,32 +2,34 @@
 // the merge), and the revert rate is watched.
 import { isPullRef, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { redact } from '../utils/redact.ts';
+import type { Notifier } from '../notify/index.ts';
 import { mentionOf } from '../notify/index.ts';
+import type { Facts } from '../notify/texts.ts';
 import { immediateMessage } from '../notify/texts.ts';
 import { metrics } from '../metrics.ts';
-import type { ForgeEvent, Json, RerunRecord, RevertRecord } from '../types.ts';
-import type { CommitStatus } from '../types/forge.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, ForgeEvent, Json, Logger, RerunRecord, RevertRecord } from '../types.ts';
+import type { CommitStatus, Forge } from '../types/forge.ts';
 import { markReverted, revertRate } from './revert-rate.ts';
 import { RERUN_NOTE, RUN_UNFINISHED } from './run-states.ts';
 import type { PreExisting } from './run-states.ts';
-import type { Dispatcher } from './dispatch.ts';
 
-// What RevertKeeper reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RevertKeeperHost = Pick<
-  Dispatcher,
-  | 'commitRecovered'
-  | 'config'
-  | 'enqueueOne'
-  | 'forge'
-  | 'jobs'
-  | 'lastRunLabel'
-  | 'logger'
-  | 'notifier'
-  | 'now'
-  | 'secretValues'
-  | 'tell'
-  | 'tick'
->;
+// What RevertKeeper reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface RevertKeeperHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  forge: Forge;
+  logger: Logger;
+  now: () => number;
+  notifier: Pick<Notifier, 'notify' | 'wants'>;
+  commitRecovered(event: ForgeEvent): Promise<boolean>;
+  enqueueOne(event: ForgeEvent, options?: { wake?: boolean }): Promise<{ status: string }>;
+  lastRunLabel(repository: string, issue: number): string | undefined;
+  secretValues(): string[];
+  tell(kind: string, event: ForgeEvent, facts?: Partial<Facts>): void;
+  tick(): Promise<void>;
+}
 
 export class RevertKeeper {
   host: RevertKeeperHost;

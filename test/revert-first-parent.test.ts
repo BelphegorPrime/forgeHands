@@ -188,7 +188,7 @@ test('rerun green: the rerun passed, so no revert and no comment', async () => {
   await t.dispatcher.enqueue(red());
   world.run = { status: 'success' };
   world.statuses[SHA] = [combined('success', ['success'])];
-  assert.equal(await t.dispatcher.checkReruns(clock), true);
+  assert.equal(await t.dispatcher.revertKeeper.checkReruns(clock), true);
   assert.equal(rerunRecords(t)[0].state, 'green');
   assert.equal(revertRuns(t).length, 0, 'no revert');
   assert.equal(t.jobs.reverts.length, 0);
@@ -201,7 +201,7 @@ test('rerun red: the rerun failed too, so the merge is reverted and the comment 
   const t = await build();
   await t.dispatcher.enqueue(red());
   world.run = { status: 'failure' };
-  assert.equal(await t.dispatcher.checkReruns(clock), true);
+  assert.equal(await t.dispatcher.revertKeeper.checkReruns(clock), true);
   assert.equal(rerunRecords(t)[0].state, 'red');
   assert.equal(revertRuns(t).length, 1, 'one revert run');
   assert.equal(t.jobs.reverts.length, 1);
@@ -216,9 +216,9 @@ test('rerun red: the rerun failed too, so the merge is reverted and the comment 
 test('rerun still running past RERUN_TIMEOUT_MINUTES: it is given up and the merge is reverted, with a note', async () => {
   const t = await build();
   await t.dispatcher.enqueue(red());
-  assert.equal(await t.dispatcher.checkReruns(clock + 29 * MINUTE), false, 'still within the time');
+  assert.equal(await t.dispatcher.revertKeeper.checkReruns(clock + 29 * MINUTE), false, 'still within the time');
   assert.equal(revertRuns(t).length, 0);
-  assert.equal(await t.dispatcher.checkReruns(clock + 31 * MINUTE), true);
+  assert.equal(await t.dispatcher.revertKeeper.checkReruns(clock + 31 * MINUTE), true);
   assert.equal(rerunRecords(t)[0].state, 'timeout');
   assert.equal(revertRuns(t).length, 1);
   assert.match(comments()[0], /did not finish within RERUN_TIMEOUT_MINUTES/);
@@ -232,7 +232,7 @@ test('rerun unavailable (the forge refuses it): the merge is reverted at once, w
   assert.equal(revertRuns(t).length, 1, 'one revert run');
   assert.match(comments()[0], /No rerun of the failed run could be started\./);
   world.rerunFails = false;
-  await t.dispatcher.checkReruns(clock + 60 * MINUTE);
+  await t.dispatcher.revertKeeper.checkReruns(clock + 60 * MINUTE);
   assert.equal(rerunCalls(), 1, 'the forge was asked once');
 });
 
@@ -251,7 +251,7 @@ test('a redelivery does not rerun twice: while the rerun runs, after it went red
   assert.equal((await t.dispatcher.enqueue(red())).status, 'duplicate', 'a redelivery while the rerun runs');
   assert.equal(rerunCalls(), 1);
   world.run = { status: 'failure' };
-  await t.dispatcher.checkReruns(clock);
+  await t.dispatcher.revertKeeper.checkReruns(clock);
   assert.equal((await t.dispatcher.enqueue(red())).status, 'duplicate', 'a redelivery after the outcome');
   assert.equal(rerunCalls(), 1, 'still one rerun');
   assert.equal(revertRuns(t).length, 1, 'still one revert');

@@ -105,7 +105,7 @@ test('pickNext reads inherited priorities once for several eligible repositories
     if (status === 'waiting') waitingReads += 1;
     return original(status);
   };
-  const pick = dispatcher.pickNext(ctx.clock, new Set());
+  const pick = dispatcher.scheduler.pickNext(ctx.clock, new Set());
   assert.equal(waitingReads, 1, 'one pickNext pass reads the waiting ledger once, not once per repository');
   // The snapshot is really used: each repository head is its blocker #3, lent the waiting ticket's priority.
   assert.equal(pick.event.repository.full_name + '#' + pick.event.issue.number, 'o/a#3');
@@ -136,6 +136,6 @@ test('pickNext finds the first queued job without sorting all eligible jobs', as
     comparisons++;
     return before(...args);
   };
-  assert.equal(dispatcher.pickNext(ctx.clock, new Set())?.event.issue.number, 1);
+  assert.equal(dispatcher.scheduler.pickNext(ctx.clock, new Set())?.event.issue.number, 1);
   assert.equal(comparisons, length - 1, 'select one head with a single scan');
 });

@@ -2779,14 +2779,6 @@ export class Dispatcher {
     return this.waitKeeper.releaseFileWaits(...args);
   }
 
-  // Reached from other modules and from the tests; the work is done by RevertKeeper (revert-keeper.ts).
-  checkRevertRate(...args: Parameters<RevertKeeper['checkRevertRate']>): ReturnType<RevertKeeper['checkRevertRate']> {
-    return this.revertKeeper.checkRevertRate(...args);
-  }
-  checkReruns(...args: Parameters<RevertKeeper['checkReruns']>): ReturnType<RevertKeeper['checkReruns']> {
-    return this.revertKeeper.checkReruns(...args);
-  }
-
   // Reached from other modules and from the tests; the work is done by BranchRefresher (branch-refresh.ts).
   get lastUpdate(): BranchRefresher['lastUpdate'] {
     return this.branchRefresher.lastUpdate;
@@ -2854,9 +2846,6 @@ export class Dispatcher {
   get cooldowns(): Scheduler['cooldowns'] {
     return this.scheduler.cooldowns;
   }
-  pickNext(...args: Parameters<Scheduler['pickNext']>): ReturnType<Scheduler['pickNext']> {
-    return this.scheduler.pickNext(...args);
-  }
   orderQueued(...args: Parameters<Scheduler['orderQueued']>): ReturnType<Scheduler['orderQueued']> {
     return this.scheduler.orderQueued(...args);
   }
@@ -2894,9 +2883,6 @@ export class Dispatcher {
     };
     // Tick is already exclusive; outside callers still enter the same lock.
     return lock === DISPATCH_LOCK_HELD ? start() : this.exclusive(start);
-  }
-  clearQuotaHolds(...args: Parameters<Scheduler['clearQuotaHolds']>): ReturnType<Scheduler['clearQuotaHolds']> {
-    return this.scheduler.clearQuotaHolds(...args);
   }
 }
 

@@ -339,7 +339,7 @@ export interface DirectConfig extends BaseConfig {
   revertOnRed: boolean;
   /** REVERT_WINDOW_MINUTES: how long after a merge a red default branch still counts as this merge's doing. */
   revertWindowMinutes: number;
-  /** REVERT_RATE_ALERT (percent, 0 = off): a repository whose revert rate of 30 days is above it gets one `failed` notice a day. See Dispatcher.checkRevertRate. */
+  /** REVERT_RATE_ALERT (percent, 0 = off): a repository whose revert rate of 30 days is above it gets one `failed` notice a day. See RevertKeeper.checkRevertRate. */
   revertRateAlert: number;
   /** REVERT_RATE_MIN_MERGES: the revert rate alert waits until this many merges are in the 30-day window. */
   revertRateMinMerges: number;
@@ -660,7 +660,7 @@ export interface RerunRecord {
   at: number;
   /** running: the rerun was started; green or red: the run finished; timeout: it did not finish in time; unavailable: no rerun could be started. */
   state: 'running' | 'green' | 'red' | 'timeout' | 'unavailable';
-  /** The event that found the red branch: a finished rerun resumes it (Dispatcher.checkReruns). */
+  /** The event that found the red branch: a finished rerun resumes it (RevertKeeper.checkReruns). */
   event: ForgeEvent;
 }
 

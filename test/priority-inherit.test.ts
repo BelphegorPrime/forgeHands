@@ -171,7 +171,7 @@ test('legacy wait numbers are refreshed from the forge before they can lend prio
   queued(jobs, 3, ctx.clock + 1);
   queued(jobs, 4, ctx.clock + 2);
   waiting(jobs, 9, [3, 4], ctx.clock + 3, 'prio:urgent');
-  assert.equal(dispatcher.pickNext(ctx.clock, new Set()).event.issue.number, 1);
+  assert.equal(dispatcher.scheduler.pickNext(ctx.clock, new Set()).event.issue.number, 1);
   assert.deepEqual(await startOrder(dispatcher, jobs, 3), ['o/a#4', 'o/a#1', 'o/a#3']);
   assert.deepEqual(jobs.list('waiting')[0].waiting_for, [3, 4]);
 });

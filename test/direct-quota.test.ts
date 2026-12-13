@@ -330,7 +330,7 @@ test('a restart releases jobs that waited for the model quota, and only those', 
     created: ctx.clock,
     event: event('ai:ready', 28),
   });
-  assert.equal(dispatcher.clearQuotaHolds(), 1);
+  assert.equal(dispatcher.scheduler.clearQuotaHolds(), 1);
   assert.equal(held.next_try, undefined);
   assert.equal(held.retry_at, undefined);
   assert.equal(held.rate_limited, 2); // the counter stays: a model that is still out of quota cannot loop for ever

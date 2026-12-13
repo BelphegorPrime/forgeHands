@@ -11,60 +11,85 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
-import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type {
+  AttemptRecord,
+  DirectConfig,
+  ForgeEvent,
+  Job,
+  Json,
+  Logger,
+  NormalizedEvent,
+  ProviderWait,
+  Route,
+  RouteKind,
+} from '../types.ts';
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
+import type { CloneBreaker } from './clone-breaker.ts';
 import { controlBlocks } from './control.ts';
 import { activeRuntimeLimits } from './control-limits.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { DeliveryCheck } from './delivery.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
+import type { Merger } from './merge.ts';
+import type { Nudger } from './nudge.ts';
+import type { TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { buildPrompt, type LaterReviewContext } from './prompt.ts';
+import type { ProviderBreaker } from './provider-breaker.ts';
+import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
 import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
+import type { SecurityReview } from './security-review.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
+import type { Workspace } from './workspace.ts';
 
-// What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type SchedulerHost = Pick<
-  Dispatcher,
-  | 'abandonCloneTrial'
-  | 'admitCloneTrial'
-  | 'api'
-  | 'cloneBreaker'
-  | 'providerBreaker'
-  | 'commitGreen'
-  | 'commitRecovered'
-  | 'config'
-  | 'confirmCloneTrial'
-  | 'deliveryCheck'
-  | 'effectiveRoute'
-  | 'escalationTarget'
-  | 'forge'
-  | 'forgeLoginForToken'
-  | 'holdsCiOutcome'
-  | 'isPlannerLabel'
-  | 'isStale'
-  | 'jobs'
-  | 'limitFor'
-  | 'logger'
-  | 'merger'
-  | 'now'
-  | 'nudger'
-  | 'openDependencies'
-  | 'parallelReview'
-  | 'preflight'
-  | 'usedFor'
-  | 'roundsUsedUp'
-  | 'route'
-  | 'revertKeeper'
-  | 'secretValues'
-  | 'sameHeadReviewEligible'
-  | 'securityReview'
-  | 'tierOf'
-  | 'waitKeeper'
-  | 'workspace'
->;
+// What Scheduler reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface SchedulerHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  forge: Forge;
+  logger: Logger;
+  now: () => number;
+  // The collaborators of a start, each with only the calls this module makes.
+  cloneBreaker: Pick<CloneBreaker, 'holds' | 'trialReady' | 'wouldBlock'>;
+  providerBreaker: Pick<ProviderBreaker, 'abandon' | 'canStart' | 'claim' | 'confirm' | 'snapshot'>;
+  workspace: Pick<Workspace, 'holding'>;
+  merger: Pick<Merger, 'ciGreen' | 'clearApproval'>;
+  deliveryCheck: Pick<DeliveryCheck, 'readRoundHead' | 'roundFinding'>;
+  nudger: Pick<Nudger, 'nudgeChecks'>;
+  preflight: Pick<TicketPreflight, 'notesOf'>;
+  revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
+  securityReview: Pick<SecurityReview, 'startSecurityReview'>;
+  waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  abandonCloneTrial(owner: string): Promise<boolean>;
+  admitCloneTrial(owner: string): Promise<boolean>;
+  confirmCloneTrial(owner: string, conversation: string): Promise<boolean>;
+  commitGreen(event: ForgeEvent): Promise<boolean>;
+  commitRecovered(event: ForgeEvent): Promise<boolean>;
+  effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean };
+  escalationTarget(job: Job): Route | undefined;
+  forgeLoginForToken(
+    token: string | undefined,
+    options?: { fresh?: boolean; logFailure?: boolean },
+  ): Promise<string | undefined>;
+  holdsCiOutcome(job: Job, event: ForgeEvent): boolean;
+  isPlannerLabel(label: string): boolean;
+  isStale(event: ForgeEvent): Promise<boolean>;
+  limitFor(event: ForgeEvent, kind: RouteKind | undefined): number;
+  openDependencies(event: NormalizedEvent, number: number): Promise<number[] & { local?: number[] }>;
+  roundsUsedUp(event: ForgeEvent, limitName?: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS', onMarked?: () => void): Promise<void>;
+  route(label: string): Route;
+  sameHeadReviewEligible(event: ForgeEvent): Promise<boolean>;
+  secretValues(): string[];
+  tierOf(job: Job): string | undefined;
+  usedFor(event: ForgeEvent, kind: RouteKind | undefined): number;
+}
 
 export class Scheduler {
   host: SchedulerHost;
