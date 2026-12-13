@@ -1,16 +1,18 @@
 // What holds the work back while nothing starts: the idle line in the log, the idle state for the status page and the gauges, and the stall
 // alert (STALL_ALERT_MINUTES) when nothing has started for too long.
-import { stallMessage } from '../notify/texts.ts';
+import { isDry } from '../dry.ts';
+import { idleMessage, stallMessage } from '../notify/texts.ts';
 import type { IdleCounts, IdleState } from '../types.ts';
-import { cycleText, findCycles, ticketKey, waitGraph } from './waits.ts';
-import { behindBlocked, blockedTickets } from './stuck.ts';
-import { IDLE_LOG_EVERY_MS, STALL_REPEAT_MS, idleLine } from './run-states.ts';
 import type { Dispatcher } from './dispatch.ts';
+import { collectIdleBlockers } from './idle-blockers.ts';
+import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';
+import { behindBlocked, blockedTickets } from './stuck.ts';
+import { cycleText, findCycles, ticketKey, waitGraph } from './waits.ts';
 
 // What IdleReporter reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type IdleReporterHost = Pick<
   Dispatcher,
-  'config' | 'holdOf' | 'jobs' | 'lastStart' | 'logger' | 'notifier' | 'waitKeeper'
+  'config' | 'holdOf' | 'jobs' | 'lastStart' | 'logger' | 'notifier' | 'waitKeeper' | 'reminder' | 'operatorWaiting'
 >;
 
 export class IdleReporter {
@@ -95,6 +97,50 @@ export class IdleReporter {
 
   idleState(): IdleState | null {
     return this.idle;
+  }
+
+  // The dispatcher serializes this with changes to the queue. Persist the claim before enqueueing any notification.
+  async checkIdleAlert(now: number, started: number): Promise<void> {
+    const { config, jobs, logger, notifier } = this.host;
+    const hours = config.idleAlertHours;
+    if (isDry(config)) return;
+    const previous = jobs.meta.idle_alert;
+    let next = previous;
+    let notification: ReturnType<typeof idleMessage> | undefined;
+    if (started) {
+      next = undefined;
+    } else if (!hours) {
+      return;
+    } else if (!this.idle) {
+      if (previous?.since != null) next = previous.alerted ? { since: null, alerted: true } : undefined;
+    } else {
+      const current = this.idle;
+      const since = previous?.since ?? current.since;
+      current.since = since;
+      next = previous?.since === since ? previous : { since, alerted: previous?.alerted ?? false };
+      if (!next?.alerted && now - since >= hours * 3_600_000 && notifier.wants('idle')) {
+        try {
+          const blockers = await collectIdleBlockers(this.host);
+          notification = idleMessage(config.notify.language, { reasons: current.reasons, blockers });
+          next = { since, alerted: true };
+        } catch {
+          logger.error('idle alert: could not collect blockers; will retry on a later pass');
+        }
+      }
+    }
+
+    if (next === previous) return;
+    if (next) jobs.meta.idle_alert = next;
+    else delete jobs.meta.idle_alert;
+    try {
+      await jobs.persist(now);
+    } catch {
+      if (previous) jobs.meta.idle_alert = previous;
+      else delete jobs.meta.idle_alert;
+      logger.error('idle alert: could not persist idle state; notification not sent');
+      return;
+    }
+    if (notification) notifier.notify(notification);
   }
 
   // STALL_ALERT_MINUTES: work waits on a hold that is not a dependency (quota, disk, a limit, or a job that could start and did not), no run is running,

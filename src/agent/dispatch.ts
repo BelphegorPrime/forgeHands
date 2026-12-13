@@ -2440,6 +2440,7 @@ export class Dispatcher {
     if (started) this.lastStart = now;
     this.idleReporter.reportIdle(now, started);
     this.idleReporter.checkStall(now);
+    await this.idleReporter.checkIdleAlert(now, started);
     if (await this.branchRefresher.refreshMoved(now)) changed = true;
     // Two-key merges on hold (TWO_KEYS_HOLD_MINUTES): the due ones are looked at, the merge comes when the hold has ended.
     if (await this.merger.recheckHolds()) changed = true;
