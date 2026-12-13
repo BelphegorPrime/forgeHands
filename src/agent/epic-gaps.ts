@@ -8,12 +8,13 @@
 // or handed to the human at once. A replan that ended long ago (EPIC_GAP_STALL_MINUTES, also for records from before this check) is decided
 // by the sweep of the dispatcher's tick, so no epic waits for ever.
 import { isDry } from '../dry.ts';
-import { parseEpicGapTickets } from './epic-gap-tickets.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { Comment, Forge } from '../types/forge.ts';
+import { completeReleasePlanReview } from '../release/plan-completion.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Comment, Forge } from '../types/forge.ts';
 import type { DirectConfig, EpicGapRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import { parseEpicGapTickets } from './epic-gap-tickets.ts';
 
 // The reviewer's comment is read from the forge: only the newest comment written since the run started counts.
 const COMMENTS_READ = 30;
@@ -176,8 +177,23 @@ export class EpicGaps {
     }
     if (state !== 'open' && state !== 'closed') return 'unreadable';
     if (state === 'closed') {
+      if (!dry && event.epic?.release_plan_review) {
+        try {
+          const outcome = await completeReleasePlanReview(this.config, this.forge, job, this.now());
+          if (outcome.status === 'blocked') {
+            this.logger.error('Themed release ticket withheld: ' + outcome.reason);
+          }
+        } catch {
+          this.logger.error('Could not confirm themed release-plan completion');
+        }
+      }
       if (!dry) this.jobs.epicGaps.delete(key);
       return 'closed';
+    }
+    if (event.epic?.release_plan_review) {
+      // The selected scope is immutable; the ordinary gap planner can create new slices without that selection.
+      this.logger.error('Themed release plan is still open after review; no automatic replan or release ticket');
+      return 'not_checkable';
     }
     // The default branch's head is the decision's key: one decision per head, however often the review ends on it. A review that was started
     // once more after a replan (rereview) decides on any head: the replan may have changed nothing on the default branch.
@@ -524,7 +540,6 @@ export class EpicGaps {
         'The reviewer of the run could not be identified, so no comment counts as its review.',
       );
 
-
     const newest = (Array.isArray(comments) ? comments : [])
       .filter(
         (comment) =>
@@ -573,7 +588,10 @@ export class EpicGaps {
     try {
       tip = await this.forge.branchTip(repository, branch);
     } catch (error) {
-      this.logger.error('could not read head of ' + repository + ' ' + branch + ' before filing gaps:', (error as Error).message);
+      this.logger.error(
+        'could not read head of ' + repository + ' ' + branch + ' before filing gaps:',
+        (error as Error).message,
+      );
       return none;
     }
     if (tip !== sha) return none;
@@ -642,7 +660,10 @@ export class EpicGaps {
             await this.forge.addDependency(repository, epic, child);
           } catch (error) {
             linked = false;
-            this.logger.error('could not link gap ticket #' + child + ' to epic #' + epic + ':', (error as Error).message);
+            this.logger.error(
+              'could not link gap ticket #' + child + ' to epic #' + epic + ':',
+              (error as Error).message,
+            );
             break;
           }
         }
@@ -660,7 +681,11 @@ export class EpicGaps {
         }
       }
       const status: FileResult['status'] =
-        created.length === 0 ? 'none' : n === drafts.tickets.length && drafts.unresolved === 0 && !failed && linked && labeled ? 'filed' : 'partial';
+        created.length === 0
+          ? 'none'
+          : n === drafts.tickets.length && drafts.unresolved === 0 && !failed && linked && labeled
+            ? 'filed'
+            : 'partial';
       await persistClaim();
       return { status, created, remaining, failed, linked };
     } finally {

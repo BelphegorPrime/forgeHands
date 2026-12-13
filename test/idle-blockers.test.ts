@@ -1,0 +1,106 @@
+// @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, test } from 'node:test';
+import { collectIdleBlockers } from '../src/agent/idle-blockers.ts';
+import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
+
+const repo = 'owner/hello';
+const config = loadConfig({
+  FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
+  OPENHANDS_API_URL: 'http://openhands:8000/',
+  OPENHANDS_API_KEY: 'k'.repeat(24),
+  ALLOWED_REPOS: repo,
+  LABEL_ROUTES: JSON.stringify({
+    'ai:ready': { profile: '11111111-1111-4111-8111-111111111111', tier: 'free', max_iterations: 40 },
+  }),
+  AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
+  FORGE_TOKEN: 'test-token',
+  FORGE_URL: 'https://forge.example',
+});
+let dir;
+let n = 0;
+const event = (number) => ({
+  type: 'issues.labeled',
+  label: 'ai:ready',
+  repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
+  issue: {
+    number,
+    title: 'T' + number,
+    body: '',
+    html_url: `https://forge.example/owner/hello/issues/${number}`,
+    labels: ['ai:ready'],
+  },
+  sender: { login: 'marcel' },
+});
+async function setup() {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-idle-blockers-'));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
+  await jobs.load();
+  return { jobs };
+}
+function addJob(jobs, number, waiting_for = [], status = 'waiting') {
+  return jobs.add({
+    key: `${repo}#${number}:ai:ready`,
+    label: 'ai:ready',
+    event: event(number),
+    status,
+    created: Date.now(),
+    attempts: 0,
+    waiting_for,
+  });
+}
+function host(jobs, humanRows) {
+  return {
+    config,
+    jobs,
+    waitKeeper: { unused: true },
+    reminder: { waiting: new Map(humanRows.map((row) => [`${row.repository}#${row.issue}`, row])) },
+    operatorWaiting: () => [],
+  };
+}
+const row = (issue, reason = 'operator_hold') => ({
+  repository: repo,
+  issue,
+  pr: null,
+  since: Date.now(),
+  reason,
+  title: `Held ${issue}`,
+});
+afterEach(async () => {
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
+test('idle blockers follow direct and transitive waits', async () => {
+  const { jobs } = await setup();
+  addJob(jobs, 1, [2, 3]); // A -> B, C
+  addJob(jobs, 3, [4]); // C -> D
+  addJob(jobs, 5, [4]); // E -> D
+  addJob(jobs, 6, [7]); // P -> Q
+  addJob(jobs, 7, [6]); // Q -> P
+  addJob(jobs, 8, [9]); // archived ticket -> archived target
+  addJob(jobs, 9);
+  jobs.markClosed(`${repo}#9`);
+  addJob(jobs, 10); // unrelated Z
+  const rows = [row(2), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
+  const result = await collectIdleBlockers(host(jobs, rows));
+  assert.deepEqual(
+    result.map(({ issue }) => issue),
+    [2, 4, 7],
+  );
+  assert.deepEqual(
+    result.map(({ reason }) => reason),
+    ['operator_hold', 'needs_answer', 'operator_review'],
+  );
+  assert.deepEqual(
+    result.map(({ issue_url }) => issue_url),
+    [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
+  );
+});
+test('idle blockers ignore a self-wait', async () => {
+  const { jobs } = await setup();
+  addJob(jobs, 12, [12]);
+  assert.deepEqual(await collectIdleBlockers(host(jobs, [row(12)])), []);
+});
