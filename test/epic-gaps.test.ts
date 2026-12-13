@@ -943,6 +943,28 @@ test('a replan decision retains the previous draft snapshot and it survives ledg
   assert.deepEqual(reloaded.epicGaps.get('owner/hello#10').drafts, EPIC_DRAFT);
 });
 
+test('a sweep that updates the record without a fresh review retains the draft snapshot and it survives ledger reload', async () => {
+  const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
+  const key = 'owner/hello#10';
+  await reviewRun(t, { text: ACTIONABLE_REVIEW, id: 31 });
+  assert.deepEqual(t.jobs.epicGaps.get(key).drafts, EPIC_DRAFT);
+
+  // A re-review that did not decide: the sweep hands the epic to the human, so it changes the record without reading a new review.
+  t.jobs.epicGaps.set(key, { ...t.jobs.epicGaps.get(key), rereview: true, rereview_at: clock - 4 * 3600000 });
+  clock += 3600000;
+  assert.equal(await t.dispatcher.epicGaps.sweep(clock), true);
+  const record = t.jobs.epicGaps.get(key);
+  assert.equal(record.human, true);
+  assert.equal(record.rereview, false);
+  assert.deepEqual(record.drafts, EPIC_DRAFT);
+  assert.equal(handovers().length, 1);
+
+  await t.jobs.persist(clock);
+  const reloaded = new JobStore(join(dir, 'jobs.json'));
+  await reloaded.load();
+  assert.deepEqual(reloaded.epicGaps.get(key).drafts, EPIC_DRAFT);
+});
+
 test('a replan run without new sub-issues and all sub-issues closed: the epic review starts once more, and the epic still open after it goes to the human', async () => {
   const t = await build({}, { wants: (kind) => kind === 'handover', notify: (message) => notes.push(message) });
   await reviewRun(t);
