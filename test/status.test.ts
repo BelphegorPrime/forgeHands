@@ -1,17 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { connect } from 'node:net';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus, humanWaitRows, renderStatus } from '../src/server/status.ts';
-import { hasStatusSession, hasToken, statusSessionCookie } from '../src/server/auth.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { createApp } from '../src/server/app.ts';
+import { hasStatusSession, hasToken, statusSessionCookie } from '../src/server/auth.ts';
+import { buildStatus, humanWaitRows, renderStatus } from '../src/server/status.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'status-token-long-enough';
@@ -190,7 +190,10 @@ test('dashboard tickets link to issues and pull requests using safe forge URLs',
 test('dashboard status distinguishes queued and running workers', () => {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'queue-status.json'));
-  for (const [number, status] of [[7, 'queued'], [8, 'running']]) {
+  for (const [number, status] of [
+    [7, 'queued'],
+    [8, 'running'],
+  ]) {
     jobs.add({
       key: repo + '#' + number + ':ai:ready',
       label: 'ai:ready',
@@ -755,7 +758,10 @@ test('status and metrics follow independent control scopes as the last active ru
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 42, title: 'Active' } },
   });
-  for (const [action, scope] of [['pause', { route: 'ai:ready' }], ['drain', { repository: repo }]]) {
+  for (const [action, scope] of [
+    ['pause', { route: 'ai:ready' }],
+    ['drain', { repository: repo }],
+  ]) {
     const response = await fetch(base + '/api/control/' + action, {
       method: 'POST',
       headers: { authorization: 'Bearer ' + control, 'content-type': 'application/json' },
@@ -763,7 +769,10 @@ test('status and metrics follow independent control scopes as the last active ru
     });
     assert.equal(response.status, 200);
   }
-  for (const [state, value] of [['draining', 1], ['drained', 2]]) {
+  for (const [state, value] of [
+    ['draining', 1],
+    ['drained', 2],
+  ]) {
     const snapshot = (await (await get('/status.json')).json()).control;
     assert.deepEqual(snapshot, await (await get('/api/control', control)).json());
     assert.equal(snapshot.scopes[1].state, state);
@@ -773,13 +782,95 @@ test('status and metrics follow independent control scopes as the last active ru
     assert.match(html, /&lt;maintenance&gt;/);
     assert.doesNotMatch(html, /<maintenance>/);
     const metrics = await (await get('/metrics')).text();
-    assert.deepEqual(metrics.split('\n').filter((line) => line.startsWith('forgehands_control_state{')), [
-      'forgehands_control_state{scope="global"} 0',
-      'forgehands_control_state{scope="repository:owner/hello"} ' + value,
-      'forgehands_control_state{scope="route:ai:ready"} 3',
-    ]);
+    assert.deepEqual(
+      metrics.split('\n').filter((line) => line.startsWith('forgehands_control_state{')),
+      [
+        'forgehands_control_state{scope="global"} 0',
+        'forgehands_control_state{scope="repository:owner/hello"} ' + value,
+        'forgehands_control_state{scope="route:ai:ready"} 3',
+      ],
+    );
     assert.doesNotMatch(metrics, /maintenance|CONTROL_TOKEN/);
     for (const secret of [TOKEN, control]) assert.ok(!(html + metrics + JSON.stringify(snapshot)).includes(secret));
     run.status = 'done';
+  }
+});
+
+test('authenticated read-only inbox scan exposes exact question age and clears it after an operator reply', async () => {
+  const config = loadConfig(
+    env({
+      FORGE_URL: 'https://forge.example/',
+      FORGE_TOKEN: 'forge-token',
+      HUMAN_LOGIN: 'marcel',
+      STATUS_TOKEN: TOKEN,
+    }),
+  );
+  const time = new Date(NOW - 90_000).toISOString();
+  let answered = false;
+  const calls = [];
+  const jobs = new JobStore(join(dir, 'operator-inbox-status.json'));
+  const dispatcher = new Dispatcher(
+    config,
+    jobs,
+    async (url, init) => {
+      const target = new URL(url);
+      calls.push(target.pathname);
+      assert.equal(init?.method ?? 'GET', 'GET');
+      if (target.pathname === '/api/v1/user') return Response.json({ login: 'openhands' });
+      if (target.pathname.endsWith('/owner/hello/issues')) {
+        assert.equal(target.searchParams.get('type'), 'issues');
+        return Response.json([{ number: 7, state: 'open', title: 'Pinned issue title', comments: 2, labels: [] }]);
+      }
+      if (target.pathname.endsWith('/owner/quiet/issues')) return Response.json([]);
+      if (target.pathname.endsWith('/owner/hello/issues/7/comments')) {
+        return Response.json([
+          {
+            id: 20,
+            user: { login: 'openhands' },
+            created_at: time,
+            body: 'Operator question:\nprivate body never returned',
+          },
+          ...(answered
+            ? [{ id: 21, user: { login: 'marcel' }, created_at: new Date(NOW).toISOString(), body: 'Answered' }]
+            : []),
+        ]);
+      }
+      assert.fail('Unexpected request: ' + target.pathname);
+    },
+    quiet,
+    () => NOW,
+  );
+  const app = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + app.address().port;
+  const get = (path) => fetch(base + path, { headers: { authorization: 'Bearer ' + TOKEN } });
+  try {
+    await dispatcher.refreshOperatorInbox();
+    const before = calls.length;
+    const response = await get('/status.json');
+    assert.equal(response.status, 200);
+    const status = await response.json();
+    assert.equal(calls.length, before, 'status reads the snapshot without requesting Forgejo');
+    const row = status.waiting_for_human.find((value) => value.reason === 'operator_question');
+    assert.equal(row?.issue_url, 'https://forge.example/owner/hello/issues/7');
+    assert.equal(row?.since, time);
+    assert.equal(row?.pr_url, null);
+    assert.equal(row?.title, 'Pinned issue title');
+    assert.doesNotMatch(JSON.stringify(status), /private body never returned/);
+    const html = renderStatus(status);
+    assert.match(html, /Agent is waiting for your answer/);
+    assert.ok(html.includes('https://forge.example/owner/hello/issues/7'));
+    assert.ok(html.includes(time));
+    assert.match(html, /\(2 min\)/);
+    assert.equal(calls.filter((path) => path === '/api/v1/user').length, 1);
+    answered = true;
+    await dispatcher.refreshOperatorInbox();
+    const later = await (await get('/status.json')).json();
+    assert.equal(
+      later.waiting_for_human.some((value) => value.reason === 'operator_question'),
+      false,
+    );
+  } finally {
+    await new Promise((resolve) => app.close(resolve));
   }
 });
