@@ -4,7 +4,7 @@ export type Json = any;
 
 import type { RiskPolicy } from './agent/risk-rules.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
-import type { HotfixWorkerBinding } from './release/hotfix-worker.ts';
+import type { HotfixWorkerBinding } from './release/hotfix/worker.ts';
 import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
