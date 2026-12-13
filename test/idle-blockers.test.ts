@@ -156,7 +156,7 @@ test('idle blockers cap sorted rows', async () => {
 
 test('idle blockers follow direct and transitive waits', async () => {
   const { jobs } = await setup();
-  addJob(jobs, 1, [3, 9], 'waiting', repo, [3, 9], [2]); // A -> B by same-files, C and archived #9 by dependencies
+  addJob(jobs, 1, [3, 9, 20], 'waiting', repo, [3, 9, 20], [2]); // A -> B by same-files, C and archived #9; M=20 has no waiting job
   addJob(jobs, 3, [4]); // C -> D
   addJob(jobs, 5, [4]); // E -> D
   addJob(jobs, 6, [7]); // P -> Q
@@ -164,24 +164,49 @@ test('idle blockers follow direct and transitive waits', async () => {
   addJob(jobs, 9);
   jobs.markClosed(`${repo}#9`);
   addJob(jobs, 10); // unrelated Z
-  const rows = [row(2, 'needs_answer #4', 202), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
-  const result = await collectIdleBlockers(host(jobs, rows, undefined, [row(2, 'duplicate row must lose', 203)]));
+  const reads = [];
+  const rows = [
+    row(2, 'needs_answer #4', 202),
+    row(4, 'needs_answer'),
+    row(7, 'operator_review'),
+    row(9),
+    row(10),
+    row(21),
+  ];
+  const result = await collectIdleBlockers(
+    host(
+      jobs,
+      rows,
+      async (repository, number) => {
+        reads.push([repository, number]);
+        // M has no waiting job, so its open dependency comes only from the forge.
+        if (repository === repo && number === 20) return [{ number: 21, state: 'open', dependencyRepository: repo }];
+        return [];
+      },
+      [row(2, 'duplicate row must lose', 203)],
+    ),
+  );
   assert.deepEqual(
     result.map(({ issue }) => issue),
-    [2, 4, 7],
+    [2, 4, 7, 21],
+  );
+  assert.ok(
+    reads.some(([repository, number]) => repository === repo && number === 20),
+    'the fake forge was read for the intermediate ticket',
   );
   assert.deepEqual(
     result.map(({ reason }) => reason),
-    ['needs_answer #4', 'needs_answer', 'operator_review'],
+    ['needs_answer #4', 'needs_answer', 'operator_review', 'operator_hold'],
   );
   assert.deepEqual(
     result.map(({ issue_url }) => issue_url),
-    [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
+    [2, 4, 7, 21].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
   );
   assert.deepEqual(
     result.map(({ pr, pr_url }) => [pr, pr_url]),
     [
       [202, 'https://forge.example/owner/hello/pulls/202'],
+      [null, null],
       [null, null],
       [null, null],
     ],
@@ -248,15 +273,19 @@ test('reachable human blockers are unique and limited to ten, retaining same-num
   );
 });
 
-test('a thrown edge fetch retains verified ledger results', async () => {
+test('idle blockers survive a failed forge read', async () => {
   const { jobs } = await setup();
-  addJob(jobs, 1, [2]);
-  const h = host(jobs, [row(2), row(3)]);
-  h.waitKeeper.forgeEdges = async () => {
-    throw new Error('transport failed');
-  };
+  addJob(jobs, 1, [2, 20]);
+  let reads = 0;
+  const result = await collectIdleBlockers(
+    host(jobs, [row(2), row(3), row(21)], async () => {
+      reads += 1;
+      throw new Error('transport failed');
+    }),
+  );
+  assert.ok(reads > 0, 'the failed forge read was attempted');
   assert.deepEqual(
-    (await collectIdleBlockers(h)).map(({ issue }) => issue),
+    result.map(({ issue }) => issue),
     [2],
   );
 });

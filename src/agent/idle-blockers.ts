@@ -53,7 +53,7 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
   const reached = new Set<string>();
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
     const from = queue[cursor];
-    const edges = new Set(graph.get(from));
+    const edges = new Set(graph.get(from) ?? []);
     if (!explicit.has(from)) {
       try {
         for (const edge of await host.waitKeeper.forgeEdges(from)) edges.add(edge);
