@@ -165,6 +165,9 @@ const T = {
       'Follow-up fixes after automatic merges (7 days): ' + fixed + ' of ' + total + ' (' + pct + ' %)',
     fixPair: 'fixes',
     waiting: 'Waiting for you',
+    operatorInbox: 'Operator inbox',
+    operatorQuestion: 'Question',
+    operatorPrerequisite: 'Operator prerequisite',
     blockedList: 'Blocked',
     quota: 'Held back by a quota',
     failedList: 'Failed in the last 24 hours',
@@ -263,6 +266,9 @@ const T = {
       'Folgefixes nach automatischen Merges (7 Tage): ' + fixed + ' von ' + total + ' (' + pct + ' %)',
     fixPair: 'behebt',
     waiting: 'Wartet auf dich',
+    operatorInbox: 'Operator-Posteingang',
+    operatorQuestion: 'Rückfrage',
+    operatorPrerequisite: 'Voraussetzung für den Operator',
     blockedList: 'Blockiert',
     quota: 'Wegen Kontingent zurückgehalten',
     failedList: 'Gescheitert in den letzten 24 Stunden',
@@ -499,6 +505,7 @@ export interface FixQuote {
   pairs: FixPair[];
 }
 export interface DigestData {
+  operatorInbox?: (DigestItem & { reason: 'operator_question' | 'operator_prerequisite' })[];
   waiting: DigestItem[];
   blocked: DigestItem[];
   failed: DigestItem[];
@@ -510,7 +517,11 @@ export interface DigestData {
 }
 
 export const digestIsEmpty = (data: DigestData): boolean =>
-  !data.waiting.length && !data.blocked.length && !data.failed.length && !data.quota.length;
+  !data.operatorInbox?.length &&
+  !data.waiting.length &&
+  !data.blocked.length &&
+  !data.failed.length &&
+  !data.quota.length;
 
 // The daily digest as a mail with tables, one per section, each number a link; the plain text has the same items with the link below them.
 // At most 15 items in all, then "and N more". Null when there is nothing for the human.
@@ -533,6 +544,13 @@ export function digestMessage(
     line: ref(it) + ' ' + cleanTitle(it.title) + (extra ? ' (' + extra + ')' : ''),
   });
   const entries: Entry[] = [
+    ...(data.operatorInbox ?? []).map((it) =>
+      item(
+        t.operatorInbox,
+        it,
+        (it.reason === 'operator_question' ? t.operatorQuestion : t.operatorPrerequisite) + ' · ' + t.age(it.days ?? 0),
+      ),
+    ),
     ...data.waiting.map((it) => item(t.waiting, it, t.age(it.days ?? 0))),
     ...data.blocked.map((it) => item(t.blockedList, it, '')),
     ...data.quota.map((q) => ({
@@ -623,14 +641,20 @@ const reasonLabel = (language: NotifyLanguage, result: string): string =>
 
 export interface IdleFacts {
   reasons: IdleCounts;
-  blockers: readonly { repository: string; issue: number; issue_url: string | null; pr_url: string | null; reason: string }[];
+  blockers: readonly {
+    repository: string;
+    issue: number;
+    issue_url: string | null;
+    pr_url: string | null;
+    reason: string;
+  }[];
 }
 
 export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notification {
   const german = language === 'de';
   const subject = german ? 'ForgeHands: Leerlauf, Arbeit wartet' : 'ForgeHands: idle, work waits';
   const keys: (keyof IdleCounts)[] = [
-        'dependencies',
+    'dependencies',
     'files',
     'quota',
     'disk',
@@ -642,7 +666,12 @@ export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notific
     'cycle',
     'stuck',
   ];
-  const clean = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const clean = (value: unknown) =>
+    String(value ?? '')
+      .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
   const lines = keys.map((key) => key + ': ' + facts.reasons[key]);
   const blockers = facts.blockers.slice(0, 10).map((blocker) => {
     const url = safeUrl(blocker.issue_url ?? blocker.pr_url);
@@ -662,8 +691,7 @@ export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notific
           if (!blocker?.url) return esc(line);
           const suffix = ' - ' + blocker.url;
           return (
-            esc(line.slice(0, -suffix.length)) +
-            ' - <a href="' + esc(blocker.url) + '">' + esc(blocker.url) + '</a>'
+            esc(line.slice(0, -suffix.length)) + ' - <a href="' + esc(blocker.url) + '">' + esc(blocker.url) + '</a>'
           );
         })
         .join('<br>') +
