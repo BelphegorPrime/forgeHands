@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { prKey } from '../src/utils/keys.ts';
 
@@ -74,6 +75,25 @@ const pull = (number, head, over = {}) => ({
   created_at: new Date(clock - 2 * DAY).toISOString(),
   ...over,
 });
+// The same pull request in a second allowed repository (the orphan budget is global, not per repository).
+const REPO2 = 'owner/second';
+const pullIn = (name, number, head, over = {}) => {
+  const row = pull(number, head, over);
+  const html = 'https://forge.example/' + name;
+  return {
+    ...row,
+    html_url: html + '/pulls/' + number,
+    head: { ...row.head, repo: { full_name: name } },
+    base: { repo: { full_name: name, default_branch: 'main', clone_url: html + '.git', html_url: html } },
+  };
+};
+// The value of one orphan action counter (0 before the first increment).
+const actionCount = (action) => {
+  const found = new RegExp('^forgehands_orphan_sweep_actions_total\\{action="' + action + '"\\} (\\d+)$', 'm').exec(
+    metrics.render(),
+  );
+  return found ? Number(found[1]) : 0;
+};
 const answer = (value) =>
   value && value.__status ? { ok: false, status: value.__status } : { ok: true, status: 200, json: async () => value };
 
@@ -81,6 +101,7 @@ const answer = (value) =>
 function freshWorld() {
   return {
     pulls: [],
+    pullsByRepo: {},
     statuses: {},
     status: { state: 'pending', total_count: 0 },
     workflows: {},
@@ -89,6 +110,8 @@ function freshWorld() {
     routes: {},
   };
 }
+// The open pull requests the fake forge lists for a repository (only owner/hello has a default list).
+const pullsOf = (name) => (name === repo ? world.pulls : (world.pullsByRepo?.[name] ?? []));
 async function send(url, request) {
   const u = new URL(url);
   if (u.host !== 'forge.example') {
@@ -98,15 +121,17 @@ async function send(url, request) {
     }
     return { ok: true, status: 200, json: async () => ({ execution_status: 'running', metrics: null }) };
   }
-  const path = u.pathname.replace(API, '');
+  const prefix = /^\/api\/v1\/repos\/([^/]+\/[^/]+)(?=\/|$)/.exec(u.pathname);
+  const name = prefix ? prefix[1] : repo;
+  const path = prefix ? u.pathname.slice(prefix[0].length) : u.pathname;
   world.calls.push(request.method + ' ' + path);
   // Routes a test adds (the approval safety net reads the comments, the files and the commit time, and merges).
   const extra = world.routes?.[request.method + ' ' + path];
   if (extra) return answer(typeof extra === 'function' ? extra(request) : extra);
   if (request.method === 'GET') {
-    if (path === '/pulls') return world.pullsStatus ? { ok: false, status: world.pullsStatus } : answer(world.pulls);
+    if (path === '/pulls') return world.pullsStatus ? { ok: false, status: world.pullsStatus } : answer(pullsOf(name));
     const one = /^\/pulls\/(\d+)$/.exec(path);
-    if (one) return answer(world.pulls.find((entry) => entry.number === Number(one[1])) ?? { __status: 404 });
+    if (one) return answer(pullsOf(name).find((entry) => entry.number === Number(one[1])) ?? { __status: 404 });
     const status = /^\/commits\/([0-9a-f]+)\/status$/.exec(path);
     if (status) return answer(world.statuses[status[1]] || world.status);
     if (path.startsWith('/contents/'))
@@ -507,4 +532,403 @@ test('orphan NOT OK requires exact trusted evidence and labels the PR without re
   await dispatcher.sweep.run();
   assert.deepEqual(targets, [[repo, 34, [{ id: 1, name: 'ai:changes' }], 'pull']]);
   assert.deepEqual([...jobs.orphanHeads.values()], [NEW]);
+});
+
+test('the orphan sweep leaves pending, red and CI-less heads alone instead of sending them to ordinary review', async () => {
+  const before = actionCount('review');
+  for (const [why, state] of [
+    ['pending', 'pending'],
+    ['failed', 'failure'],
+    ['without CI', null],
+  ]) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [pull(34, NEW, { labels: [] })];
+    if (state) world.statuses[NEW] = { state, total_count: 1 };
+    let classified = 0;
+    t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => {
+      classified += 1;
+      return 'none';
+    };
+    t.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+    t.dispatcher.sweep.enqueue = async () => assert.fail('a head without green CI starts no review: ' + why);
+    assert.equal(await t.dispatcher.sweep.run(), 0, why);
+    assert.equal(classified, 1, 'the head was classified as an orphan, not as an ordinary candidate: ' + why);
+    assert.equal(t.jobs.orphanHeads.size, 0, why);
+    assert.equal(reviews().length, 0, why);
+  }
+  assert.equal(actionCount('review'), before);
+});
+
+test('the orphan sweep starts no review for a head that already has a review job and skips a pull request with active work', async () => {
+  for (const status of ['done', 'failed']) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [pull(34, NEW, { labels: [] })];
+    addJob(t.jobs, { label: 'ci:success', issue: 54, pr: 34, commit: NEW, status });
+    t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+    t.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+    t.dispatcher.sweep.enqueue = async () => assert.fail('an existing review job owns the head: ' + status);
+    assert.equal(await t.dispatcher.sweep.run(), 0, status);
+    assert.equal(t.jobs.orphanHeads.size, 0, status);
+  }
+  for (const status of ['running', 'queued', 'waiting']) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [pull(34, NEW, { labels: [] })];
+    addJob(t.jobs, { label: 'ai:ready', issue: 54, status });
+    t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => assert.fail('active work owns the pull request');
+    assert.equal(await t.dispatcher.sweep.run(), 0, status);
+    assert.equal(t.jobs.orphanHeads.size, 0, status);
+  }
+});
+
+test('orphan NOT OK labels only a current trusted verdict; a stale verdict or an active round writes nothing', async () => {
+  const before = actionCount('changes');
+  const stale = await build();
+  world = freshWorld();
+  world.pulls = [pull(34, NEW, { labels: [] })];
+  stale.dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+  stale.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'not_ok', evidence: { head: OLD } });
+  let writes = 0;
+  stale.dispatcher.forge.findOrCreateLabel = async (_repo, name) => {
+    writes += 1;
+    return { id: 1, name };
+  };
+  stale.dispatcher.forge.addLabels = async () => {
+    writes += 1;
+  };
+  await stale.dispatcher.sweep.run();
+  assert.equal(writes, 0, 'the verdict is about another head');
+  assert.equal(stale.jobs.orphanHeads.size, 0);
+
+  const active = await build();
+  world = freshWorld();
+  world.pulls = [pull(35, NEW, { labels: [] })];
+  active.jobs.reviewRounds.set(prKey(repo, 35), {
+    at: clock,
+    seen: [],
+    escalation: { text: 'escalated already', posted: true },
+  });
+  active.dispatcher.sweep.hooks.recoverOrphanConflict = async () =>
+    assert.fail('an escalating round owns the pull request');
+  active.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+  assert.equal(await active.dispatcher.sweep.run(), 0);
+  assert.equal(active.jobs.orphanHeads.size, 0);
+  assert.equal(writes, 0);
+
+  const requested = await build();
+  world = freshWorld();
+  world.pulls = [pull(36, NEW, { labels: [] })];
+  requested.dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+  requested.dispatcher.merger.reviewOf = async () => ({
+    ok: false,
+    reason: 'changes_requested',
+    evidence: { head: NEW },
+  });
+  requested.dispatcher.forge.findOrCreateLabel = async (_repo, name) => ({ id: 2, name });
+  const targets = [];
+  requested.dispatcher.forge.addLabels = async (...args) => {
+    targets.push(args);
+  };
+  requested.dispatcher.sweep.enqueue = async () => assert.fail('the verdict exists');
+  await requested.dispatcher.sweep.run();
+  assert.deepEqual(targets, [[repo, 36, [{ id: 2, name: 'ai:changes' }], 'pull']]);
+  assert.equal(requested.jobs.orphanHeads.get(prKey(repo, 36)), NEW);
+  assert.equal(actionCount('changes'), before + 1);
+});
+
+const TIP = sha('c0ffee12');
+const cleanConflicted = (number, over = {}) =>
+  pull(number, NEW, {
+    title: 'Fix it',
+    labels: [],
+    mergeable: false,
+    merge_base: OLD,
+    base: {
+      ref: 'main',
+      repo: {
+        full_name: repo,
+        default_branch: 'main',
+        clone_url: 'https://forge.example/owner/hello.git',
+        html_url: 'https://forge.example/owner/hello',
+      },
+    },
+    ...over,
+  });
+const defaultBranchRoutes = (tip = TIP) => ({
+  ['GET ']: { default_branch: 'main' },
+  ['GET /branches/main']: { commit: { id: tip } },
+});
+
+test('a confirmed conflict on a newer default tip wins over review and stamps the old head', async () => {
+  const before = actionCount('conflict');
+  const t = await build();
+  world.pulls = [cleanConflicted(40)];
+  world.routes = { ...defaultBranchRoutes() };
+  let reviewed = 0;
+  t.dispatcher.merger.reviewOf = async () => {
+    reviewed += 1;
+    return { ok: true };
+  };
+  t.dispatcher.sweep.enqueue = async () => assert.fail('a conflict is handled before a review');
+  assert.equal(await t.dispatcher.sweep.run(), 0);
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 40)), NEW);
+  assert.equal(t.jobs.list().filter((job) => job.label === 'pr:conflict').length, 1);
+  assert.equal(reviewed, 0);
+  assert.equal(actionCount('conflict'), before + 1);
+  assert.deepEqual(
+    world.calls.filter((call) => call === 'POST /pulls/40/update'),
+    [],
+    'a known conflict uses the conflict round, never an update probe',
+  );
+  await t.dispatcher.sweep.run();
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 40)), NEW);
+  assert.equal(t.jobs.list().filter((job) => job.label === 'pr:conflict').length, 1, 'no second round');
+  assert.equal(actionCount('conflict'), before + 1);
+});
+
+test('an equal tip, a non-default base and a WIP false-only flag do not queue a conflict round', async () => {
+  const before = actionCount('conflict');
+  const cases = [
+    ['equal tip', cleanConflicted(41, { merge_base: TIP }), {}],
+    [
+      'non-default base',
+      cleanConflicted(41, {
+        base: {
+          ref: 'stable',
+          repo: { full_name: repo, default_branch: 'main', clone_url: null, html_url: null },
+        },
+      }),
+      {},
+    ],
+    [
+      'WIP false only',
+      cleanConflicted(41, { title: 'WIP: Fix it' }),
+      {
+        ['GET /commits/' + NEW + '/status']: { state: 'success', total_count: 1 },
+        ['GET /compare/' + OLD + '...' + TIP]: { total_commits: 1, files: [{ filename: 'docs/b.md' }] },
+        ['GET /pulls/41/files']: [{ filename: 'src/a.ts' }],
+      },
+    ],
+  ];
+  for (const [why, row, extra] of cases) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [row];
+    world.routes = { ...defaultBranchRoutes(), ...extra };
+    t.dispatcher.merger.reviewOf = async () => ({ ok: true });
+    t.dispatcher.sweep.enqueue = async () => assert.fail('nothing is reviewed: ' + why);
+    assert.equal(await t.dispatcher.sweep.run(), 0, why);
+    assert.equal(t.jobs.list().filter((job) => job.label === 'pr:conflict').length, 0, why);
+    assert.equal(t.jobs.orphanHeads.size, 0, why);
+    assert.deepEqual(
+      world.calls.filter((call) => call.startsWith('POST ')),
+      [],
+      'no write for a head that is not a recovery: ' + why,
+    );
+  }
+  assert.equal(actionCount('conflict'), before);
+});
+
+const wipRoutes = (update) => ({
+  ...defaultBranchRoutes(),
+  ['GET /commits/' + NEW + '/status']: { state: 'success', total_count: 1 },
+  ['GET /compare/' + OLD + '...' + TIP]: { total_commits: 1, files: [{ filename: 'src/a.ts' }] },
+  ['GET /pulls/42/files']: [{ filename: 'src/a.ts' }],
+  ['POST /pulls/42/update']: update,
+});
+
+test('a guarded WIP conflict and a successful WIP branch update are distinct recovery actions', async () => {
+  const conflictBefore = actionCount('conflict');
+  const conflict = await build();
+  world.pulls = [cleanConflicted(42, { title: 'WIP: Fix it' })];
+  world.routes = wipRoutes({ __status: 409 });
+  conflict.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+  conflict.dispatcher.sweep.enqueue = async () => assert.fail('a conflict does not fall through to review');
+  assert.equal(await conflict.dispatcher.sweep.run(), 0);
+  assert.deepEqual(
+    world.calls.filter((call) => call === 'POST /pulls/42/update'),
+    ['POST /pulls/42/update'],
+    'the guarded probe wrote once',
+  );
+  assert.equal(conflict.jobs.list().filter((job) => job.label === 'pr:conflict').length, 1);
+  assert.equal(conflict.jobs.orphanHeads.get(prKey(repo, 42)), NEW);
+  assert.equal(actionCount('conflict'), conflictBefore + 1);
+
+  const updateBefore = actionCount('branch_update');
+  const updated = await build();
+  world = freshWorld();
+  world.pulls = [cleanConflicted(42, { title: 'WIP: Fix it' })];
+  world.routes = wipRoutes({});
+  updated.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+  updated.dispatcher.sweep.enqueue = async () => assert.fail('an update does not fall through to review');
+  assert.equal(await updated.dispatcher.sweep.run(), 0);
+  assert.deepEqual(
+    world.calls.filter((call) => call === 'POST /pulls/42/update'),
+    ['POST /pulls/42/update'],
+  );
+  assert.equal(updated.jobs.list().filter((job) => job.label === 'pr:conflict').length, 0);
+  assert.equal(updated.jobs.orphanHeads.get(prKey(repo, 42)), NEW);
+  assert.equal(actionCount('branch_update'), updateBefore + 1);
+});
+
+test('one five-action orphan budget spans repositories; the sixth head waits for the next pass', async () => {
+  const before = actionCount('handover');
+  const t = await build({ ALLOWED_REPOS: repo + ',' + REPO2 });
+  world.pulls = [34, 35, 36].map((number) => pull(number, NEW, { labels: [] }));
+  world.pullsByRepo[REPO2] = [50, 51, 52].map((number) => pullIn(REPO2, number, NEW, { labels: [] }));
+  const handled = [];
+  t.dispatcher.sweep.hooks.recoverOrphanConflict = async (repository, row) => {
+    handled.push(repository + '#' + row.number);
+    return 'handover';
+  };
+  t.dispatcher.sweep.enqueue = async () => assert.fail('handovers do not review');
+  assert.equal(await t.dispatcher.sweep.run(), 0);
+  assert.deepEqual(handled, [repo + '#34', repo + '#35', repo + '#36', REPO2 + '#50', REPO2 + '#51']);
+  assert.equal(t.jobs.orphanHeads.size, 5);
+  assert.equal(actionCount('handover'), before + 5);
+  await t.dispatcher.sweep.run();
+  assert.deepEqual(handled.slice(5), [REPO2 + '#52']);
+  assert.equal(t.jobs.orphanHeads.size, 6);
+  assert.equal(actionCount('handover'), before + 6);
+});
+
+test('orphan classification excludes route and status labels, forks and stale pull requests without falling through', async () => {
+  const labels = [
+    'ai:ready',
+    'ai:changes',
+    'pr:conflict',
+    'ci:success',
+    'ai:blocked',
+    'ai:hold',
+    'ai:approved',
+    'ai:escalate',
+  ];
+  for (const label of labels) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [pull(34, NEW, { labels: [{ name: label }] })];
+    let classified = 0;
+    t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => {
+      classified += 1;
+      return 'handover';
+    };
+    t.dispatcher.merger.ciGreen = async () => false;
+    assert.equal(await t.dispatcher.sweep.run(), 0, label);
+    assert.equal(classified, 0, label);
+    assert.equal(t.jobs.orphanHeads.size, 0, label);
+  }
+  for (const [why, row] of [
+    [
+      'fork',
+      pull(34, NEW, { labels: [], head: { ref: 'ai/issue-54', sha: NEW, repo: { full_name: 'someone/fork' } } }),
+    ],
+    ['stale', pull(34, NEW, { labels: [], created_at: new Date(clock - 40 * DAY).toISOString() })],
+  ]) {
+    const t = await build();
+    world = freshWorld();
+    world.pulls = [row];
+    let classified = 0;
+    t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => {
+      classified += 1;
+      return 'handover';
+    };
+    t.dispatcher.merger.ciGreen = async () => false;
+    assert.equal(await t.dispatcher.sweep.run(), 0, why);
+    assert.equal(classified, 0, why);
+    assert.equal(t.jobs.orphanHeads.size, 0, why);
+  }
+  const held = await build();
+  world = freshWorld();
+  world.pulls = [pull(34, NEW, { labels: [] })];
+  held.jobs.holds.set(prKey(repo, 34), {
+    repository: repo,
+    number: 34,
+    sha: NEW,
+    since: clock,
+    merge_after: clock + HOUR,
+  });
+  held.dispatcher.sweep.hooks.recoverOrphanConflict = async () => assert.fail('a ledger hold owns the head');
+  assert.equal(await held.dispatcher.sweep.run(), 0);
+  assert.equal(held.jobs.orphanHeads.size, 0);
+  const missing = await build();
+  world = freshWorld();
+  world.pulls = [pull(34, NEW, { labels: undefined })];
+  missing.dispatcher.sweep.hooks.recoverOrphanConflict = async () => assert.fail('unread labels are not permission');
+  assert.equal(await missing.dispatcher.sweep.run(), 0);
+  assert.equal(missing.jobs.orphanHeads.size, 0);
+});
+
+test('a failed forge read writes nothing and does not consume the orphan budget', async () => {
+  const before = actionCount('conflict');
+  const t = await build();
+  world.pulls = [cleanConflicted(40), cleanConflicted(41)];
+  world.routes = { ...defaultBranchRoutes(), ['GET /pulls/40']: { __status: 503 } };
+  t.dispatcher.merger.reviewOf = async () => ({ ok: true });
+  t.dispatcher.sweep.enqueue = async () => assert.fail('an unread conflict is not a review either');
+  assert.equal(await t.dispatcher.sweep.run(), 0);
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 40)), undefined, 'the unread head was not stamped');
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 41)), NEW, 'the next candidate was still handled');
+  assert.equal(t.jobs.list().filter((job) => job.label === 'pr:conflict').length, 1);
+  assert.equal(actionCount('conflict'), before + 1);
+});
+
+test('a dry run writes nothing, queues nothing and touches no orphan head', async () => {
+  const t = await build({ DRY_RUN: '1' });
+  world.pulls = [cleanConflicted(40)];
+  world.routes = defaultBranchRoutes();
+  let classified = 0;
+  t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => {
+    classified += 1;
+    return 'handover';
+  };
+  t.dispatcher.sweep.enqueue = async () => assert.fail('a dry run starts nothing');
+  assert.equal(await t.dispatcher.sweep.run(), 0);
+  assert.equal(classified, 0);
+  assert.equal(t.jobs.orphanHeads.size, 0);
+  assert.deepEqual(world.calls, []);
+});
+
+test('one failed label write consumes no budget and the next orphan is still recovered', async () => {
+  const before = actionCount('changes');
+  const t = await build();
+  world.pulls = [pull(34, NEW, { labels: [] }), pull(35, OLD, { labels: [] })];
+  t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+  t.dispatcher.merger.reviewOf = async (_repo, num) => ({
+    ok: false,
+    reason: 'not_ok',
+    evidence: { head: num === 34 ? NEW : OLD },
+  });
+  let labels = 0;
+  t.dispatcher.forge.findOrCreateLabel = async (_repo, name) => {
+    labels += 1;
+    if (labels === 1) throw new Error('HTTP 500');
+    return { id: 7, name };
+  };
+  const targets = [];
+  t.dispatcher.forge.addLabels = async (...args) => {
+    targets.push(args);
+  };
+  t.dispatcher.sweep.enqueue = async () => assert.fail('the verdicts exist');
+  await t.dispatcher.sweep.run();
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 34)), undefined);
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 35)), OLD);
+  assert.deepEqual(targets, [[repo, 35, [{ id: 7, name: 'ai:changes' }], 'pull']]);
+  assert.equal(actionCount('changes'), before + 1);
+});
+
+test('a deferred orphan review still counts as the recovery of that head', async () => {
+  const before = actionCount('review');
+  const t = await build();
+  world.pulls = [pull(34, NEW, { labels: [] })];
+  world.statuses[NEW] = { state: 'success', total_count: 1 };
+  t.dispatcher.sweep.hooks.recoverOrphanConflict = async () => 'none';
+  t.dispatcher.merger.reviewOf = async () => ({ ok: false, reason: 'none' });
+  t.dispatcher.sweep.enqueue = async () => ({ status: 'deferred' });
+  assert.equal(await t.dispatcher.sweep.run(), 1);
+  assert.equal(t.jobs.orphanHeads.get(prKey(repo, 34)), NEW);
+  assert.equal(actionCount('review'), before + 1);
+  await t.dispatcher.sweep.run();
+  assert.equal(actionCount('review'), before + 1, 'the same head is not recovered twice');
 });
