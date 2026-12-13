@@ -116,3 +116,30 @@ test('named risk checks never substitute the older provider aggregate', async ()
   } as unknown as Forge;
   assert.deepEqual(await readRiskChecks(forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
 });
+
+test('a green aggregate without the named check does not satisfy the gate', async () => {
+  const { forge } = fixture({ sha: SHA, state: 'success', total_count: 1, statuses: [row('unrelated')] });
+  assert.deepEqual(await readRiskChecks(forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
+});
+
+test('raw check names match exactly, not by the display text they sanitize to', async () => {
+  // A control character is removed from the reviewer's display, but the raw name is a different check.
+  const collision = fixture({ sha: SHA, total_count: 1, statuses: [row('build\u0000')] });
+  assert.deepEqual(await readRiskChecks(collision.forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
+
+  // The exact raw name still has its own success; the colliding raw name is not a competing entry of it.
+  const both = fixture({ sha: SHA, total_count: 2, statuses: [row('build'), row('build\u0000', 'failure')] });
+  assert.deepEqual(await readRiskChecks(both.forge, repo, SHA, ['build'], trusted), { missing: [] });
+});
+
+test('a listing at the accepted bound counts, and anything beyond it never does', async () => {
+  const atBound = Array.from({ length: 1000 }, (_, index) => row('check-' + index));
+  atBound[999] = row('build');
+  const ok = fixture({ sha: SHA, total_count: atBound.length, statuses: atBound });
+  assert.deepEqual(await readRiskChecks(ok.forge, repo, SHA, ['build'], trusted), { missing: [] });
+
+  const overBound = Array.from({ length: 1001 }, (_, index) => row('check-' + index));
+  overBound[1000] = row('build');
+  const truncated = fixture({ sha: SHA, total_count: overBound.length, statuses: overBound });
+  assert.deepEqual(await readRiskChecks(truncated.forge, repo, SHA, ['build'], trusted), { missing: ['build'] });
+});
