@@ -235,6 +235,24 @@ moved since confirmation, start a new confirmation on the current protected
 commit. RC releases do not use this input. Stable still requires its usual
 publish flags, a separate confirmation and green CI on the exact merge commit.
 
+### Verify a published npm artifact
+
+With an npm `artifact_check` enrolled in `RELEASE_REPOS`, an operator or a
+trusted job can run this read-only check. Provide the expected SHA-512 SRI
+from trusted build evidence, not from the registry response being checked.
+
+```sh
+node tools/verify-npm-release.ts "$REPOSITORY" "$VERSION" "$EXPECTED_INTEGRITY"
+```
+
+The check requires an exact SemVer, an HTTPS registry and a same-origin
+tarball below its configured registry path. It follows no redirects,
+sends no credentials, and verifies both metadata and archive bytes. A
+request is limited to 10 seconds, metadata to 256 KiB and archives to
+16 MiB. It neither unpacks nor installs the package. A verified receipt is
+returned as JSON only; publishing, retry scheduling, durable status and
+deployment integration are not enabled by this command.
+
 ## Protected hotfix publication (disabled by default)
 
 This follows the hotfix worker queue. It does not merge an open hotfix PR,
