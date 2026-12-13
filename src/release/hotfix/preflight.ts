@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { HotfixReleaseRef } from './hotfix-base.ts';
-import { inspectHotfixGit } from './hotfix-git.ts';
+import type { HotfixReleaseRef } from './base.ts';
+import { inspectHotfixGit } from './git.ts';
 
 interface HotfixPreflightInput {
   holdsDirectory: string;
