@@ -12,11 +12,12 @@ export async function collectIdleBlockers(
     ...host.reminder.waiting.values(),
     ...host.operatorWaiting(),
   ])) {
-    indexed.set(row.repository.toLowerCase() + '#' + row.issue, row);
+    const key = row.repository.toLowerCase() + '#' + row.issue;
+    if (!indexed.has(key)) indexed.set(key, row);
   }
 
   const graph = waitGraph(snapshot, true);
-  const queue = snapshot.filter((job) => job.status === 'waiting').map(ticketKey);
+  const queue = [...new Set(snapshot.filter((job) => job.status === 'waiting').map(ticketKey))];
   const queued = new Set(queue);
   const reached = new Set<string>();
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
