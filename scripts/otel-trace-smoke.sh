@@ -65,5 +65,21 @@ for _ in {1..100}; do
 done
 [[ "$ready" == 1 ]] || { echo 'Disposable Collector did not listen in time.' >&2; exit 1; }
 
+# The original standalone contract needs only an endpoint. This Collector starts
+# with an empty log, so receipt here cannot come from a previous test.
+env -u OTEL_SMOKE_COLLECTOR_LOG OTEL_SMOKE_ENDPOINT="http://$host_port" \
+  node --test --test-name-pattern='real Collector receives the exact trace span' test/trace.test.ts
+received=0
+for _ in {1..50}; do
+  if grep -Eq '^[[:space:]]*Name[[:space:]]*:[[:space:]]*openhands\.start[[:space:]]*$' "$tmp/collector.log"; then
+    received=1
+    break
+  fi
+  sleep 0.1
+done
+[[ "$received" == 1 ]] || { echo 'Endpoint-only smoke: disposable Collector did not receive openhands.start.' >&2; exit 1; }
+
+# Repeat with log verification enabled. This run must find its own fresh IDs,
+# not the previous span we just confirmed.
 OTEL_SMOKE_ENDPOINT="http://$host_port" OTEL_SMOKE_COLLECTOR_LOG="$tmp/collector.log" \
   node --test --test-name-pattern='real Collector receives the exact trace span' test/trace.test.ts
