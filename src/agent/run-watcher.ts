@@ -263,8 +263,7 @@ export class RunWatcher {
       return this.failed(job, job.resumed_from === 'paused' ? 'paused' : 'timeout', now);
     }
     let state: string | null = null;
-    let costChanged = false;
-    let usage: TokenTotals | null = null; // the tokens of the conversation as this read sees them (null: the read failed)
+    let usageChanged = false;
     let attemptUsage: AttemptUsage | null = null;
     try {
       const response = await this.host.api('GET', '/api/conversations/' + encodeURIComponent(job.conversation_id!));
@@ -277,9 +276,10 @@ export class RunWatcher {
         if (cost !== null && (cost > costSeen || (cost === 0 && job.cost === undefined && costSeen === 0))) {
           job.cost = (job.cost ?? 0) + (cost - costSeen);
           job.cost_seen = cost;
-          costChanged = true;
+          usageChanged = true;
         }
-        usage = tokenUsage(data);
+        const usage = tokenUsage(data);
+        if (usage && this.observeTokens(job, usage)) usageChanged = true;
         attemptUsage = parseAttemptUsage(data);
       }
     } catch (error) {
@@ -298,7 +298,7 @@ export class RunWatcher {
         if (now - since < this.host.config.quotaGiveUpMs) {
           const wait = Math.min(Math.max(error.waitMs ?? 15 * 60000, 60000), this.host.config.quotaHoldMaxMs);
           const until = now + wait;
-          this.countTokens(job, usage);
+          this.countTokens(job);
           await this.settleTrial(job, 'error');
           this.host.cooldowns.set(this.host.tierOf(job) ?? this.host.route(job.label).tier, until);
           this.host.logger.error(
@@ -329,7 +329,7 @@ export class RunWatcher {
       const clone = await detectCloneFailure(this.host, job);
       const infra = clone ? 'clone' : classifyProviderError(error?.code) ? 'provider' : null;
       if (infra) {
-        this.countTokens(job, usage);
+        this.countTokens(job);
         await this.settleTrial(job, 'error');
         await this.requeueInfra(job, infra, kind, attemptUsage, now);
         return true;
@@ -337,7 +337,7 @@ export class RunWatcher {
     }
     // An error ends a run for reasons that often pass (a failing model call, a restart of OpenHands): start it once more, after a pause.
     if (state === 'error' && (job.error_retry || 0) < this.host.config.errorRetries) {
-      this.countTokens(job, usage);
+      this.countTokens(job);
       await this.settleTrial(job, 'error');
       this.host.logger.error(job.key + ' ended with an error, running it once more');
       metrics.inc('forgehands_error_retries_total');
@@ -357,8 +357,8 @@ export class RunWatcher {
     }
     if (state !== null && TERMINAL.has(state)) {
       // A run continued a moment ago may still be reported in the state it stopped in: that is not news yet.
-      if (job.resumed_from === state && now - job.resumed_at! < RESUME_SETTLE_MS) return costChanged;
-      this.countTokens(job, usage);
+      if (job.resumed_from === state && now - job.resumed_at! < RESUME_SETTLE_MS) return usageChanged;
+      const countedTokens = this.countTokens(job);
       // A pause the operator wants is not resumed: the ticket is closed or its trigger label is gone (see pauseStop). Such a run ends as it is
       // (no split, no hand-over, no new branch update), and the operator's stop is the one thing ForgeHands does not fight.
       let stopped: string | null = null;
@@ -370,7 +370,7 @@ export class RunWatcher {
             'could not read ' + job.key + ' to see whether it was stopped, trying again:',
             error.message,
           );
-          return costChanged;
+          return usageChanged || countedTokens;
         }
       }
       if (stopped) {
@@ -454,7 +454,7 @@ export class RunWatcher {
     if (state === 'running') {
       const silent = await this.silentModel(job, now);
       if (silent !== null) {
-        this.countTokens(job, usage);
+        this.countTokens(job);
         await this.settleTrial(job, 'error');
         await this.requeueInfra(job, 'provider', kind, attemptUsage, now, silent);
         return true;
@@ -465,11 +465,11 @@ export class RunWatcher {
     // Free the slot of a run that never ends; the conversation itself is left alone unless the run is continued (see resume).
     // A continued run counts its timeout from the continuation.
     if (job.started && (job.resumed_at ?? job.started) + this.host.config.maxRunMs < now) {
-      this.countTokens(job, usage);
+      this.countTokens(job);
       if (await this.resume(job, 'timeout', now)) return true;
       return this.failed(job, 'timeout', now, attemptUsage);
     }
-    return costChanged;
+    return usageChanged;
   }
 
   private async requeueInfra(
@@ -816,23 +816,41 @@ export class RunWatcher {
     return true;
   }
 
-  // The tokens of a conversation are added to the job's totals and to the counter forgehands_tokens_total when its run ends: at a terminal state,
-  // when the conversation is dropped for a retry or a quota hold, or when a run times out. `tokens_seen` is what of the current conversation is
-  // counted already, so a continued run adds only what came after. A read that failed (no usage) adds nothing.
-  countTokens(job: Job, usage: TokenTotals | null): void {
-    if (!usage) return;
+  private observeTokens(job: Job, usage: TokenTotals): boolean {
+    const observed: TokenTotals = { ...(job.tokens_observed ?? job.tokens_seen) };
     const totals: TokenTotals = { ...job.tokens };
+    let changed = false;
+    for (const field of TOKEN_FIELDS) {
+      const value = usage[field];
+      const previous = observed[field];
+      if (value === undefined || (previous !== undefined && value <= previous)) continue;
+      observed[field] = value;
+      totals[field] = (totals[field] ?? 0) + (value - (previous ?? 0));
+      changed = true;
+    }
+    if (changed) {
+      job.tokens_observed = observed;
+      job.tokens = totals;
+    }
+    return changed;
+  }
+
+  // Count from the observed high-water marks even if the boundary poll omits usage or fails.
+  private countTokens(job: Job): boolean {
+    const observed = job.tokens_observed;
+    if (!observed) return false;
     const baseline: TokenTotals = { ...job.tokens_seen };
     const delta: TokenTotals = {};
+    let changed = false;
     for (const field of TOKEN_FIELDS) {
-      const observed = usage[field];
-      if (observed === undefined) continue;
-      const previous = baseline[field] ?? 0;
-      delta[field] = Math.max(0, observed - previous);
-      totals[field] = (totals[field] ?? 0) + delta[field];
-      baseline[field] = Math.max(previous, observed);
+      const value = observed[field];
+      const previous = baseline[field];
+      if (value === undefined || (previous !== undefined && value <= previous)) continue;
+      baseline[field] = value;
+      delta[field] = value - (previous ?? 0);
+      changed = true;
     }
-    job.tokens = totals;
+    if (!changed) return false;
     job.tokens_seen = baseline;
     const tiers = new Set([...this.host.config.routes.values()].map((route) => route.tier));
     const labels = {
@@ -842,6 +860,7 @@ export class RunWatcher {
     };
     for (const type of TOKEN_TYPES)
       if ((delta[type] ?? 0) > 0) metrics.inc('forgehands_tokens_total', { ...labels, type }, delta[type]);
+    return true;
   }
 
   // The run call of a continued conversation. 200 starts it, 409 says it runs already: both clear the pending call. 404 means the conversation is

@@ -79,6 +79,17 @@ curl -s -X POST -H "Authorization: Bearer $STATUS_TOKEN" http://forgehands.examp
 
 Watch the progress on `/status` (an "End-to-end" section) or `/status.json` (`e2e.running`, `e2e.last`).
 
+## Operator-run release candidate rollout check
+
+The operator starts this check, either by following the scenarios manually or by running the on-demand suite on the isolated RC instance. It does not run on install or start another deployment. Use only a dedicated `E2E_REPO`; the suite makes real test-repository changes and restores the test tree. Do not send the status token, forge credentials, or raw status logs with unrelated tickets in the review record.
+
+1. Start with the Forgejo prerelease for the RC. Record its tag, exact commit SHA, OCI index digest and the deployed platform. Resolve the matching platform config digest from that index, not from the value the running service reports.
+2. Before the run, check on the test host that the instance actually uses that immutable image. Record the running container ID, start time and image config digest. Target that same instance directly, not a load-balanced endpoint that can switch instances during the run.
+3. For the on-demand suite, record the previous `e2e.last.at` and the new request time, require `202`, and wait for an idle suite and a fresh `e2e.last` with `trigger: manual`, `error: null`, all expected scenarios present, `ok: true` and `cleanup: ok`. For a manual run, record the equivalent per-scenario checks and cleanup with fresh start and end times. A `409`, an older result, an inconclusive step, or failed cleanup is not a pass.
+4. Check the same container ID, start time and config digest again after the test. A restart, replacement or mismatched digest invalidates the run. Keep the outcome with the tag, commit, image digests, test-repository identity and times in the operator's release record.
+
+A successful image CI job proves the image worked in CI, not which image the test host ran. Likewise, `/status.json` can preserve a prior successful run after restart and is not sufficient by itself. This checklist does not grant Stable publication rights or automatically unlock Stable; the release gate still requires trusted rollout evidence bound to the exact RC.
+
 ## Scenarios
 
 | Name                 | Experimental | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -173,3 +184,53 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 - Experimental scenarios 3 to 5 are not verified against a live instance; see their preconditions.
 - A run of the suite is not a test of the agent's quality: the tickets are small, and a model that does not deliver fails scenario 1 for reasons that are not ForgeHands' bug. Read the reason before you blame the code.
 - The `main` restore commits trigger CI on the test repository each time: that is the price of the REST-only cleanup.
+
+### Confirm the RC rollout for a stable release
+
+After running the tests above, use Forgejo Actions → **Confirm RC rollout** on
+`master`. The repository variable `FORGEHANDS_RC_ROLLOUT_CONFIRMATION=1` enables
+this manually dispatched, read-only job; only `FORGEHANDS_RC_PUBLISH_APPROVER`
+can confirm. Enter the tested RC tag, Git commit and OCI index digest, and only
+check **I tested this RC** if the tests and cleanup passed on the same running
+container. The job compares your inputs to Git, the release record and the
+published image for both architectures. It does not contact the deployment.
+This is your attestation, not a second run of the deployment tests.
+
+For the next stable release, dispatch **Confirm ForgeHands release tag**
+separately and copy the successful confirmation's numeric `runId` from its job
+output into `rollout_run_id` (not the run number in the page URL). The publisher
+verifies the native Forgejo run and its successful first-attempt job, the
+operator, the exact RC identity, and a maximum age of 24 hours. If `master` has
+moved since confirmation, start a new confirmation on the current protected
+commit. RC releases do not use this input. Stable still requires its usual
+publish flags, a separate confirmation and green CI on the exact merge commit.
+
+## Protected hotfix publication (disabled by default)
+
+This follows the hotfix worker queue. It does not merge an open hotfix PR,
+create a maintenance branch, enable the automation, or start a backport.
+
+- **Confirm ForgeHands hotfix stage** verifies a staged metadata commit and
+  exact open PR on a stable maintenance line using the enrolled stage service.
+  The successful native Forgejo run binds the stage receipt and reviewed head.
+  A dispatched or queued job is not a successful stage. The source of that
+  receipt must be the verified staging helper, not a ticket body or worker
+  comment. Production wiring from the worker ledger to that helper remains separate.
+- After human merge, the allowed operator can choose **Publish approved ForgeHands
+  hotfix** on protected `master`. It must target the successful stage run, exact
+  reviewed head, next patch tag and the exact maintenance merge with green
+  Forgejo and GitHub image CI. The stage service and publishing operator cannot
+  be the same identity. A mismatched tag is never overwritten.
+- After the versioned images are available, the publication workflow checks
+  both platform configs against the exact commit and records the image digest
+  and Git commit in the stable Forgejo release. No automatic backport follows.
+
+The two workflows stay off unless `FORGEHANDS_HOTFIX_STAGE_ANCHOR` and
+`FORGEHANDS_HOTFIX_PUBLISH` are explicitly set to `1`. Set their separate
+stage and operator identities and narrowly scoped credentials only after
+review and isolated verification. Never run these production workflows as
+tests. The local test uses disposable Git and fixture HTTP responses:
+
+```sh
+node --test test/release/hotfix/patch-from-git.test.ts test/release/hotfix/stage-native.test.ts
+```

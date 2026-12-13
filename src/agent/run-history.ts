@@ -349,7 +349,7 @@ export class RunHistory {
         const path =
           '/api/conversations/' +
           encodeURIComponent(run.conversationId) +
-          '/events/search?limit=100&sort_order=TIMESTAMP_ASC' +
+          '/events/search?limit=100&sort_order=TIMESTAMP' +
           (cursor ? '&page_id=' + encodeURIComponent(cursor) : '');
         const response = await this.options.api('GET', path, undefined, run.repository);
         if (!response.ok) throw new Error('history event request failed');

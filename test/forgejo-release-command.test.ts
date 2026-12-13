@@ -351,6 +351,61 @@ test('freshness is independent of the cutoff and simultaneous comments compete f
   assert.deepEqual(ctx.calls, []);
 });
 
+test('a fresh signed release comment dispatches the proposal workflow once across restart without queuing an agent', async (t) => {
+  const calls = [];
+  const { start, jobs } = await fixture(
+    t,
+    { ...observation, FORGEJO_RELEASE_PROPOSAL_FROM: new Date(Date.now() - 60_000).toISOString() },
+    async (url, init) => {
+      const { pathname } = new URL(url);
+      calls.push({ pathname, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+      if (init.method === 'GET') return Response.json({ default_branch: 'master' });
+      return new Response(null, { status: 204 });
+    },
+  );
+  const first = await start();
+  const createdAt = new Date(Date.now() - 2_000).toISOString();
+  assert.equal((await first.post({ createdAt, signed: false })).code, 401);
+  assert.equal((await first.post({ createdAt: new Date(Date.now() - 70_000).toISOString() })).status, 'ignored');
+  assert.equal((await first.post({ createdAt, author: 'member', sender: 'member' })).status, 'ignored');
+  assert.deepEqual(calls, []);
+  assert.equal((await first.post({ createdAt })).status, 'proposal_dispatched');
+  const restarted = await start();
+  assert.equal((await restarted.post({ createdAt, delivery: 'new-envelope' })).status, 'duplicate');
+  assert.deepEqual(calls, [
+    { pathname: '/api/v1/repos/' + repo, method: 'GET', body: undefined },
+    {
+      pathname: '/api/v1/repos/' + repo + '/actions/workflows/rc-proposal.yaml/dispatches',
+      method: 'POST',
+      body: {
+        ref: 'master',
+        inputs: { issue: '12', comment_id: '51', requested_by: 'release-operator', requested_at: createdAt },
+      },
+    },
+  ]);
+  assert.deepEqual(jobs.list(), []);
+});
+
+test('an uncertain proposal dispatch requires operator reconciliation instead of silent replay', async (t) => {
+  let writes = 0;
+  const { start } = await fixture(
+    t,
+    { ...observation, FORGEJO_RELEASE_PROPOSAL_FROM: new Date(Date.now() - 60_000).toISOString() },
+    async (_url, init) => {
+      if (init.method === 'GET') return Response.json({ default_branch: 'master' });
+      writes++;
+      throw new Error('test connection lost');
+    },
+  );
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  assert.deepEqual(await (await start()).post({ createdAt }), {
+    code: 503,
+    error: 'release_proposal_dispatch_unconfirmed',
+  });
+  assert.equal((await (await start()).post({ createdAt, delivery: 'new-envelope' })).status, 'duplicate');
+  assert.equal(writes, 1);
+});
+
 test('signed release-plan comments bind one authoritative request across restarts without creating jobs', async (t) => {
   const cutoff = new Date(Date.now() - 60_000).toISOString();
   const createdAt = new Date().toISOString();
@@ -745,4 +800,55 @@ test('signed themed release runs from proposal through feature selection and Epi
   assert.deepEqual(allWrites, ['/issues/12/comments', '/milestones', '/issues', '/issues/12/dependencies', '/issues']);
   assert.deepEqual(jobs.list(true), []);
   assert.equal(planStarts, 1);
+});
+
+test('only a new signed human hotfix comment can hold the exact requested base across restart', async (t) => {
+  const cutoff = new Date(Date.now() - 20_000).toISOString();
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  const { start, jobs, directory } = await fixture(t, { FORGEJO_HOTFIX_HOLD_FROM: cutoff });
+  const hotfixDirectory = directory.replace(/\.release-holds$/, '.hotfix-holds');
+  await mkdir(hotfixDirectory, { mode: 0o700 });
+  const { post } = await start();
+  const text = '/forgehands hotfix release/1.2';
+  const base = { author: 'marcel', sender: 'marcel', createdAt, text, marker: { body: 'Base: master' } };
+  for (const change of [
+    { author: 'release-operator', sender: 'release-operator' },
+    { sender: 'member' },
+    { createdAt: cutoff },
+    { action: 'edited' },
+    { repository: 'owner/unconfigured' },
+    { text: '/forgehands hotfix master' },
+    { text: '/forgehands hotfix v1.2.3-rc.1' },
+    { marker: { pull_request: {} } },
+  ])
+    assert.equal((await post({ ...base, ...change })).status, 'ignored');
+  assert.equal((await post({ ...base, signed: false })).code, 401);
+  assert.deepEqual(await readdir(hotfixDirectory), []);
+  assert.equal((await post(base)).status, 'held');
+  const restarted = await start();
+  assert.equal((await restarted.post({ ...base, delivery: 'new-delivery' })).status, 'already_held');
+  assert.equal((await restarted.post({ ...base, text: '/forgehands hotfix release/2.0' })).code, 409);
+  const [file] = await readdir(hotfixDirectory);
+  const saved = JSON.parse(await readFile(join(hotfixDirectory, file), 'utf8'));
+  assert.equal(saved.base, 'release/1.2');
+  assert.equal(saved.kind, 'forgejo-comment-hotfix-hold');
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('the hotfix command is disabled by default and dry-run never stores a hotfix intent', async (t) => {
+  const cutoff = new Date(Date.now() - 20_000).toISOString();
+  const createdAt = new Date(Date.now() - 1_000).toISOString();
+  const input = {
+    createdAt,
+    author: 'marcel',
+    sender: 'marcel',
+    text: '/forgehands hotfix v1.2.3',
+  };
+  const disabled = await fixture(t);
+  const dry = await fixture(t, { FORGEJO_HOTFIX_HOLD_FROM: cutoff, DRY_RUN: '1' });
+  assert.equal((await (await disabled.start()).post(input)).status, 'ignored');
+  assert.equal((await (await dry.start()).post(input)).status, 'dry_run');
+  assert.deepEqual(disabled.jobs.list(), []);
+  assert.deepEqual(dry.jobs.list(), []);
 });

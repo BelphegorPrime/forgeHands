@@ -8,6 +8,8 @@ import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import { planHeldHotfix } from '../release/hotfix/preflight.ts';
+import { hotfixWorkerEvent, readHotfixWorker } from '../release/hotfix/worker.ts';
 import {
   addReleasePlanAgentJob,
   isReleasePlanAgentJob,
@@ -395,6 +397,118 @@ export class Dispatcher {
     } catch (error) {
       this.logger.error('could not lift the block of #' + event.pull_request.number + ':', error.message);
     }
+  }
+
+  /** Internal handoff for a trusted release-evidence adapter. This is not a webhook route and does not start a worker. */
+  async stageHeldHotfix(
+    input: Pick<Parameters<typeof planHeldHotfix>[0], 'repository' | 'issue' | 'commentId' | 'evidence'>,
+    label: string,
+  ) {
+    return this.exclusive(async () => {
+      const config = this.config;
+      const { repository, issue, commentId } = input;
+      if (
+        config.forge !== 'forgejo' ||
+        !config.forgejo ||
+        !config.humanLogin ||
+        config.hotfixHoldFrom == null ||
+        !config.allowedRepos.has(repository) ||
+        ![...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository) ||
+        config.routes.get(label)?.kind !== 'issue' ||
+        this.isPlannerLabel(label) ||
+        config.epicLabels.has(label) ||
+        (config.allowedSenders !== null && !config.allowedSenders.has(config.humanLogin.toLowerCase()))
+      )
+        return { status: 'ignored' } as const;
+
+      const plan = await planHeldHotfix({
+        ...input,
+        holdsDirectory: config.dataFile + '.hotfix-holds',
+        humanLogin: config.humanLogin,
+        enabledFrom: config.hotfixHoldFrom,
+        now: this.now(),
+      });
+      const binding = plan.status === 'planned' ? readHotfixWorker(plan) : null;
+      if (!binding || plan.status !== 'planned') return { status: 'unverified' } as const;
+      if (plan.createBranch) return { status: 'needs_release_branch' } as const;
+
+      let current: Issue;
+      let defaultBranch: string;
+      try {
+        const [ticket, repo, tip] = await Promise.all([
+          this.forge.getIssue(repository, issue),
+          this.forge.getRepository?.(repository),
+          this.forge.branchTip(repository, binding.branch),
+        ]);
+        if (
+          ticket?.number !== issue ||
+          ticket.state !== 'open' ||
+          ticket.pull_request != null ||
+          !Array.isArray(ticket.labels) ||
+          ticket.labels.some((entry) =>
+            [config.holdLabel, config.blockedLabel, config.operatorLabel].includes(entry?.name),
+          ) ||
+          !repo?.default_branch ||
+          repo.default_branch === binding.branch ||
+          tip !== binding.baseSha
+        )
+          return { status: 'unverified' } as const;
+        current = ticket;
+        defaultBranch = repo.default_branch;
+      } catch {
+        return { status: 'unverified' } as const;
+      }
+
+      if (isDry(config, repository)) return { status: 'dry_run' } as const;
+      const key = repository + '#' + issue + ':' + label;
+      if (
+        this.jobs
+          .list()
+          .some(
+            (job) =>
+              (job.hotfixWorker?.repository === repository && job.hotfixWorker.commentId === commentId) ||
+              (ACTIVE_STATUSES.has(job.status) &&
+                job.event.repository.full_name.toLowerCase() === repository &&
+                job.event.issue.number === issue),
+          )
+      )
+        return { status: 'duplicate' } as const;
+
+      const job = this.jobs.add({
+        key,
+        label,
+        hotfixWorker: binding,
+        status: 'queued',
+        created: this.now(),
+        event: {
+          type: hotfixWorkerEvent,
+          source: 'forgejo',
+          label,
+          repository: {
+            full_name: repository,
+            clone_url: config.forgejo.url + '/' + repository + '.git',
+            default_branch: defaultBranch,
+            html_url: null,
+          },
+          sender: { login: binding.authorizedBy },
+          issue: {
+            number: issue,
+            title: current.title ?? '',
+            body: current.body ?? '',
+            comments: current.comments ?? 0,
+            html_url: current.html_url ?? null,
+            labels: current.labels!.map((entry) => entry.name),
+          },
+        },
+      });
+      try {
+        await this.jobs.persist(this.now());
+      } catch (error) {
+        this.jobs.remove(job.id);
+        throw error;
+      }
+      return { status: 'staged' } as const;
+    });
   }
 
   // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
@@ -2393,6 +2507,10 @@ export class Dispatcher {
       () => {},
     );
     return result;
+  }
+  applyQueuePriority<T>(fn: () => Promise<T>): Promise<T> {
+    // Serialize the observed label update with scheduler work, but never start a pass here.
+    return this.exclusive(fn);
   }
   async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
     await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));

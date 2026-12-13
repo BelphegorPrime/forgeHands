@@ -1,0 +1,54 @@
+name: Prepare ForgeHands RC
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue: { required: true }
+      comment_id: { required: true }
+      requested_by: { required: true }
+      requested_at: { required: true }
+
+concurrency:
+  group: forgehands-rc-proposal
+  cancel-in-progress: false
+
+jobs:
+  proposal:
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_RC_PROPOSALS == '1' && github.actor == vars.FORGEHANDS_RC_PROPOSAL_ACTOR
+    runs-on: docker
+    timeout-minutes: 10
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch the trusted default branch and published tags
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          EXPECTED: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "${SERVER}/${REPO}.git"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$EXPECTED"
+          git checkout -q --detach "$EXPECTED"
+      - name: Open one RC draft without publishing
+        env:
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_PROPOSAL_TOKEN: ${{ secrets.FORGEHANDS_RC_PROPOSAL_TOKEN }}
+          ISSUE: ${{ inputs.issue }}
+          COMMENT: ${{ inputs.comment_id }}
+          REQUESTED_BY: ${{ inputs.requested_by }}
+          REQUESTED_AT: ${{ inputs.requested_at }}
+        run: |
+          set -euo pipefail
+          test -n "$RC_PROPOSAL_TOKEN"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $RC_PROPOSAL_TOKEN"
+          node tools/rc-open-proposal.ts "$ISSUE" "$COMMENT" "$REQUESTED_BY" "$REQUESTED_AT"

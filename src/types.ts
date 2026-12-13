@@ -4,6 +4,7 @@ export type Json = any;
 
 import type { RiskPolicy } from './agent/risk-rules.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
+import type { HotfixWorkerBinding } from './release/hotfix/worker.ts';
 import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
@@ -159,6 +160,8 @@ interface BaseConfig {
   allowedSenders: Set<string> | null;
   statusToken: string | null;
   controlToken: string | null;
+  /** Optional dedicated Forgejo service identity for operator-backed priority changes, never given to workers. */
+  priorityControl: { login: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
   dataFile: string;
@@ -177,8 +180,14 @@ interface BaseConfig {
   releaseCommandRecord: boolean;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
+  /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
+  releaseProposalFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
+  /** Optional cutoff for signed, non-executable hotfix holds. */
+  hotfixHoldFrom?: number | null;
+  hotfixStageRoute?: string | null;
+  hotfixStageFrom?: number | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
@@ -780,6 +789,8 @@ export interface ScopeRequestRecord {
 export interface Job {
   /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
   releaseAuthorization?: ReleaseAuthorization;
+  /** Internally staged; never supplied by a webhook or ticket. */
+  hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */
@@ -870,9 +881,11 @@ export interface Job {
   handback_push?: boolean;
   /** The run delivered as a comment of the agent on this issue, which the run's issue blocks (its parent). */
   delivered_on?: number;
-  /** The tokens of the run's conversations so far, added up when each of them ended (see Dispatcher.countTokens). */
+  /** Observed token totals across this job's conversations. */
   tokens?: TokenTotals;
-  /** The tokens of the current conversation that are in `tokens` already: a continued run adds only what came after. */
+  /** Highest observed counts per field in the current conversation. */
+  tokens_observed?: TokenTotals;
+  /** Counts already checkpointed for Prometheus in the current conversation. */
   tokens_seen?: TokenTotals;
   /** Nudge (NUDGE_AT_PERCENT): the actions the run had used when it was nudged, once per conversation; kept on the job so a restart does not repeat it. */
   nudged?: number;

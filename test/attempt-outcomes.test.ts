@@ -336,6 +336,112 @@ test('identical PR numbers in different repositories keep separate outcomes afte
   );
 });
 
+test('a confirmed revert of a human merge removes completion credit after a ledger restart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const humanJobKey = repo + '#8:ai:ready';
+  store.add(job({ key: humanJobKey, merged_at: NOW - 100 }));
+  store.recordAttempt(
+    attempt({ jobKey: humanJobKey, issue: 8, pullRequest: 80, conversationId: 'human-delivery' }),
+  );
+  store.reverts.push({
+    repository: repo,
+    number: 80,
+    issue: 8,
+    sha: 'human-merge-sha',
+    state: 'merged',
+    revert: 81,
+    at: NOW,
+  });
+
+  await store.persist(NOW);
+  const reloaded = new JobStore(join(dir, 'jobs.json'), { error() {} });
+  await reloaded.load();
+  const [outcome] = attemptOutcomes(reloaded, NOW);
+  assert.equal(outcome.key, repo + '#8');
+  assert.deepEqual(outcome.pullRequests, [80]);
+  assert.deepEqual(outcome.attemptIds, [humanJobKey + '|human-delivery']);
+  assert.equal(outcome.merged, true);
+  assert.equal(outcome.reverted, true);
+  assert.equal(outcome.verifiedCompletions, 0);
+
+  reloaded.merges.push(merge({ number: 90, branch: 'ai/issue-8', merged_at: NOW + 100 }));
+  const redelivered = attemptOutcomes(reloaded, NOW + 100)[0];
+  assert.equal(redelivered.reverted, null);
+  assert.equal(redelivered.verifiedCompletions, 1);
+});
+
+test('a revert of an older linked agent merge does not remove a later human merge credit', () => {
+  const humanJobKey = repo + '#8:ai:ready';
+  store.add(job({ key: humanJobKey, merged_at: NOW - 50 }));
+  store.merges.push(merge({ number: 80, branch: 'ai/issue-8', merged_at: NOW - 100 }));
+  store.reverts.push({
+    repository: repo,
+    number: 80,
+    issue: 8,
+    sha: 'older-agent-merge-sha',
+    state: 'merged',
+    revert: 81,
+    at: NOW,
+  });
+
+  const [outcome] = attemptOutcomes(store, NOW);
+  assert.equal(outcome.merged, true);
+  assert.equal(outcome.mergedAt, NOW - 50);
+  assert.equal(outcome.reverted, null);
+  assert.equal(outcome.verifiedCompletions, 1);
+});
+
+test('a confirmed agent revert at the human merge timestamp still removes completion credit', () => {
+  const humanJobKey = repo + '#8:ai:ready';
+  store.add(job({ key: humanJobKey, merged_at: NOW - 50 }));
+  store.merges.push(merge({ number: 80, branch: 'ai/issue-8', merged_at: NOW - 50, reverted_by: 81 }));
+
+  const [outcome] = attemptOutcomes(store, NOW);
+  assert.equal(outcome.reverted, true);
+  assert.equal(outcome.verifiedCompletions, 0);
+});
+
+test('ambiguous historic reverts do not override the human merge outcome', () => {
+  store.add(job({ key: repo + '#8:ai:ready', merged_at: NOW - 50 }));
+  for (const number of [80, 90]) {
+    store.reverts.push({
+      repository: repo,
+      number,
+      issue: 8,
+      sha: 'historic-' + number,
+      state: 'merged',
+      revert: number + 1,
+      at: NOW,
+    });
+  }
+
+  const [outcome] = attemptOutcomes(store, NOW);
+  assert.equal(outcome.reverted, null);
+  assert.equal(outcome.verifiedCompletions, 1);
+});
+
+test('a human record at the same timestamp preserves the latest known PR tie-breaker', () => {
+  const humanJobKey = repo + '#8:ai:ready';
+  store.add(job({ key: humanJobKey, merged_at: NOW - 50 }));
+  store.merges.push(
+    merge({ number: 80, branch: 'ai/issue-8', merged_at: NOW - 50 }),
+    merge({ number: 90, branch: 'ai/issue-8', merged_at: NOW - 50 }),
+  );
+  store.reverts.push({
+    repository: repo,
+    number: 80,
+    issue: 8,
+    sha: 'earlier-pr',
+    state: 'merged',
+    revert: 81,
+    at: NOW,
+  });
+
+  const [outcome] = attemptOutcomes(store, NOW);
+  assert.equal(outcome.reverted, null);
+  assert.equal(outcome.verifiedCompletions, 1);
+});
+
 test('same-timestamp merges use the higher PR number regardless of replay order', () => {
   const lower = merge({ number: 50, reverted_by: 52 });
   const higher = merge({ number: 51 });

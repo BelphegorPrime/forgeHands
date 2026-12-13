@@ -75,7 +75,7 @@ test('capture bounds paging, encodes the cursor and conversation, redacts, and a
     Array.from({ length: 5 }, (_, i) => ({
       method: 'GET',
       path:
-        '/api/conversations/original%2Fid/events/search?limit=100&sort_order=TIMESTAMP_ASC' +
+        '/api/conversations/original%2Fid/events/search?limit=100&sort_order=TIMESTAMP' +
         (i ? '&page_id=' + (i + 1) + '%2F%2B' : ''),
       body: undefined,
       repository: 'owner/hello',

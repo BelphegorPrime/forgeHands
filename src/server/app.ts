@@ -6,14 +6,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
 import { parseLimitRequest, runtimeLimitSnapshot } from '../agent/control-limits.ts';
+import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
+import { buildQueue } from '../agent/queue.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
-import { freshHeldComment, holdReleaseIntent } from '../release/held-intent.ts';
+import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
+import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
@@ -98,7 +101,9 @@ export function createApp(
   logger: Logger = console,
   dispatcher: Dispatcher | null = null,
   e2e: E2eController | null = null,
+  readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {
+  const stagingHotfixes = new Set<string>();
   if (config.mode === 'direct' && !dispatcher) throw new Error('direct mode needs a dispatcher');
   // The API description holds no data, so it is served without a token; reading it once here makes a missing file fail at start, not per request.
   let openapi: string;
@@ -159,11 +164,39 @@ export function createApp(
     }
     return true;
   };
+  const priorityOperator =
+    config.mode === 'direct' && dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') {
       return json(res, 200, { status: 'ok' });
     }
     const pathname = req.url?.split('?')[0];
+    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
+      if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      if (req.method === 'GET') return json(res, 200, priorityOperator.capability);
+      if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+        return json(res, 400, { error: 'expected_json' });
+      let raw: Buffer;
+      const limit = 8192;
+      if (Number(req.headers['content-length']) > limit) {
+        req.resume();
+        return json(res, 413, { error: 'invalid_body' });
+      }
+      try {
+        raw = await readBody(req, limit);
+      } catch (error) {
+        return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
+      }
+      const input = decodeJsonText(raw.toString('utf8'));
+      if (!input.ok) return json(res, 400, { error: 'invalid_priority_request' });
+      const result = await priorityOperator.change(input.value);
+      return json(res, result.status, result.body);
+    }
+
     const controlRead = req.method === 'GET' && pathname === '/api/control';
     const controlAction =
       req.method !== 'POST'
@@ -286,6 +319,15 @@ export function createApp(
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
     const statusPath = req.url?.split('?')[0];
     const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
+    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher && config.mode === 'direct') {
+      if (!authenticateStatus(req, res)) return;
+      const selection = new URLSearchParams(req.url?.split('?').slice(1).join('?')).getAll('repository');
+      if (selection.length !== 1 || !selection[0]) return json(res, 400, { error: 'repository_required' });
+      const repository = selection[0].toLowerCase();
+      if (!config.allowedRepos.has(repository)) return json(res, 404, { error: 'unknown_repository' });
+      return json(res, 200, buildQueue(dispatcher, repository, dispatcher.now()));
+    }
+
     if (
       req.method === 'GET' &&
       (statusPath === '/status' || statusPath === '/status.json' || req.url === '/metrics') &&
@@ -356,6 +398,22 @@ export function createApp(
     const body = decodedBody.value;
     const event = forge.eventName(req.headers);
     const direct = config.mode === 'direct';
+    // After HMAC verification, drop label and audit-comment echoes from the dedicated control identity before
+    // normal trigger discovery and label attribution. Its capability is not general event admission.
+    if (config.priorityControl && (event === 'issues' || event === 'issue_comment')) {
+      const row = recordFields(body);
+      const actor = recordFields(row.sender).login;
+      if (
+        typeof actor === 'string' &&
+        actor.toLowerCase() === config.priorityControl.login &&
+        (event === 'issue_comment' ||
+          ['label_updated', 'labeled', 'unlabeled', 'label_cleared'].includes(String(row.action)))
+      ) {
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+    }
+
     // Reserve this command before ordinary comment routing so it cannot restart an issue while the feature is off.
     const releasePayload = config.forge === 'forgejo' && event === 'issue_comment' ? recordFields(body) : {};
     const commentFields = recordFields(releasePayload.comment);
@@ -509,6 +567,48 @@ export function createApp(
         delivered('duplicate');
         return json(res, 200, { status: 'duplicate', delivery_id: id });
       }
+      if (config.releaseProposalFrom != null) {
+        try {
+          const createdAt = freshHeldComment(commentFields.created_at, config.releaseProposalFrom, Date.now());
+          if (createdAt === null) {
+            delivered('ignored');
+            return json(res, 202, { status: 'ignored' });
+          }
+          const branch = (await forge.getRepository?.(repository))?.default_branch;
+          if (!branch || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/.test(branch) || !forge.dispatchReleaseProposal) {
+            delivered('failed');
+            return json(res, 503, { error: 'release_proposal_unavailable' });
+          }
+          // Keep the reservation even on an uncertain dispatch. Do not send a second external intent
+          // after a timeout or restart; the operator can inspect Forgejo before making a new request.
+          try {
+            await store.mark(key);
+          } catch {
+            store.records.delete(key);
+            delivered('failed');
+            return json(res, 503, { error: 'release_proposal_unavailable' });
+          }
+          try {
+            await forge.dispatchReleaseProposal(repository, branch, {
+              issue: issue.value,
+              commentId: commentId.value,
+              author,
+              createdAt,
+            });
+          } catch {
+            delivered('failed');
+            logger.error('Forgejo RC proposal dispatch was not confirmed');
+            return json(res, 503, { error: 'release_proposal_dispatch_unconfirmed' });
+          }
+          delivered('accepted');
+          return json(res, 202, { status: 'proposal_dispatched', delivery_id: id });
+        } catch {
+          delivered('failed');
+          return json(res, 503, { error: 'release_proposal_unavailable' });
+        } finally {
+          store.release(key);
+        }
+      }
       if (config.releaseHoldFrom != null) {
         try {
           const createdAt = freshHeldComment(commentFields.created_at, config.releaseHoldFrom, Date.now());
@@ -547,6 +647,103 @@ export function createApp(
         return json(res, 500, { error: 'enqueue_failed' });
       } finally {
         store.release(key);
+      }
+    }
+    // A hotfix command must never fall through to ordinary issue restart, even when disabled or malformed.
+    if (typeof commandBody === 'string' && /^\/forgehands\s+hotfix\b/i.test(commandBody.trim())) {
+      const base = /^\/forgehands hotfix ((?:release\/\d+\.\d+|v\d+\.\d+\.\d+))$/.exec(commandBody)?.[1];
+      const repositoryName = recordFields(releasePayload.repository).full_name;
+      const repository = typeof repositoryName === 'string' ? repositoryName.toLowerCase() : '';
+      const issueFields = recordFields(releasePayload.issue);
+      const issue = decodePositiveForgeNumber(issueFields.number);
+      const commentId = decodePositiveForgeNumber(commentFields.id);
+      const authorLogin = recordFields(commentFields.user).login;
+      const senderLogin = recordFields(releasePayload.sender).login;
+      const human = direct ? config.humanLogin?.toLowerCase() : undefined;
+      const createdAt =
+        config.hotfixHoldFrom == null
+          ? null
+          : freshHeldComment(commentFields.created_at, config.hotfixHoldFrom, Date.now());
+      if (
+        !base ||
+        base.length > 64 ||
+        /(?:^|[/.v])0\d/.test(base) ||
+        createdAt === null ||
+        releasePayload.action !== 'created' ||
+        issueFields.state !== 'open' ||
+        issueFields.pull_request != null ||
+        releasePayload.pull_request != null ||
+        (releasePayload.is_pull !== undefined && releasePayload.is_pull !== false) ||
+        !issue.ok ||
+        !commentId.ok ||
+        !config.allowedRepos.has(repository) ||
+        ![...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository) ||
+        !human ||
+        typeof authorLogin !== 'string' ||
+        authorLogin.toLowerCase() !== human ||
+        typeof senderLogin !== 'string' ||
+        senderLogin.toLowerCase() !== human ||
+        (config.allowedSenders !== null && !config.allowedSenders.has(human))
+      ) {
+        delivered('ignored');
+        return json(res, 202, { status: 'ignored' });
+      }
+
+      const id = forge.deliveryId(req.headers, raw, event);
+      if (isDry(config, repository)) {
+        delivered('accepted');
+        return json(res, 202, { status: 'dry_run', delivery_id: id });
+      }
+
+      try {
+        const held = await holdHotfixIntent(
+          config.dataFile + '.hotfix-holds',
+          { repository, issue: issue.value, commentId: commentId.value, author: human, createdAt },
+          base,
+        );
+        let staging: string | undefined;
+        if (
+          direct &&
+          dispatcher &&
+          config.forgejo &&
+          held !== 'repository_has_hold' &&
+          config.hotfixStageRoute &&
+          config.hotfixStageFrom != null &&
+          createdAt > config.hotfixStageFrom
+        ) {
+          const label = config.hotfixStageRoute;
+          // Bound concurrent Git reads across repos; another delivery can only reconcile the same hold.
+          if (stagingHotfixes.has(repository) || stagingHotfixes.size >= 2) {
+            staging = 'busy';
+          } else {
+            stagingHotfixes.add(repository);
+            try {
+              const result = await readHotfixStageEvidence(
+                { origin: config.forgejo.url, token: config.forgejo.token, repository, base },
+                (evidence) =>
+                  dispatcher.stageHeldHotfix(
+                    { repository, issue: issue.value, commentId: commentId.value, evidence },
+                    label,
+                  ),
+              );
+              staging = result.status;
+            } catch {
+              staging = 'unverified';
+            } finally {
+              stagingHotfixes.delete(repository);
+            }
+          }
+        }
+        delivered(held === 'already_held' ? 'duplicate' : 'accepted');
+        return json(res, held === 'repository_has_hold' ? 409 : held === 'already_held' ? 200 : 202, {
+          status: held,
+          delivery_id: id,
+          ...(staging ? { staging } : {}),
+        });
+      } catch {
+        delivered('failed');
+        logger.error('Forgejo hotfix hold could not be saved');
+        return json(res, 503, { error: 'release_hold_unavailable' });
       }
     }
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).

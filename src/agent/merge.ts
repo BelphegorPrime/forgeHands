@@ -1,18 +1,18 @@
+import { DryLog, isDry } from '../dry.ts';
 import { createForge, createTransport } from '../forge/index.ts';
-import { DryLog } from '../dry.ts';
-import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { metrics } from '../metrics.ts';
-import { NO_NOTIFY, mentionOf, pullUrl } from '../notify/index.ts';
-import { immediateMessage } from '../notify/texts.ts';
 import { checksMessage } from '../notify/checks.ts';
+import type { Notify } from '../notify/index.ts';
+import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
+import type { Facts } from '../notify/texts.ts';
+import { immediateMessage } from '../notify/texts.ts';
+import { storedHotfixForPull } from '../release/hotfix/worker.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge, Transport } from '../types/forge.ts';
+import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
+import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
-import type { Facts } from '../notify/texts.ts';
-import type { Notify } from '../notify/index.ts';
-import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
-import type { Forge, Transport } from '../types/forge.ts';
-import type { JobStore } from '../store/jobs.ts';
-import { isDry } from '../dry.ts';
 
 const PAGE = 50;
 const MAX_FILES = 1000;
@@ -204,6 +204,12 @@ export class Merger {
     try {
       const pr = await this.forge.getPull(repository, number);
       if (!pr || pr.state !== 'open' || pr.merged) return 'not_open';
+      // Ordinary approval must not bypass the separate hotfix flow, even after a PR retarget.
+      if (
+        storedHotfixForPull(this.ledger?.list() ?? [], repository, pullBranch(pr)) !== undefined ||
+        storedHotfixForPull(this.ledger?.list() ?? [], repository, event.pull_request?.head_ref ?? '') !== undefined
+      )
+        return 'hotfix_requires_release_flow';
       // Judged from the pull request as Forgejo has it now, not from the event: an agent branch, or a pull request of a listed bot.
       const bot = isBotPull(
         { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos },

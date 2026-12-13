@@ -1,0 +1,170 @@
+import { replaceDeploymentPin } from './deployment-pin.ts';
+
+export interface VerifiedReleaseReceipt {
+  status: 'recorded' | 'already_recorded';
+  release: number;
+  tag: string;
+  commitSha: string;
+  image: string;
+  digest: string;
+}
+
+export interface DeploymentDraftPolicy {
+  enabled: boolean;
+  repository: string;
+  base: string;
+  path: string;
+  image: string;
+  previousPin: string;
+}
+
+interface BranchEvidence {
+  sha: string;
+  parent: string;
+  changes: readonly { path: string; content: string; mode: string }[];
+}
+
+interface DraftEvidence {
+  number: number;
+  head: string;
+  headSha: string;
+  base: string;
+  repository: string;
+  title: string;
+  body: string;
+  open: boolean;
+  draft: boolean;
+}
+
+/** Bound to a single configured infrastructure repository. Branch creation must refuse existing refs atomically. */
+export interface DeploymentDraftForge {
+  repository: string;
+  readTip(base: string): Promise<string>;
+  readFile(commit: string, path: string): Promise<{ mode: string; content: string }>;
+  inspectBranch(branch: string): Promise<BranchEvidence | null>;
+  createBranch(branch: string, parent: string, path: string, content: string): Promise<void>;
+  findPulls(head: string, base: string): Promise<readonly DraftEvidence[]>;
+  createDraft(input: { head: string; base: string; title: string; body: string }): Promise<void>;
+}
+
+const commit = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
+const block = (reason: string) => ({ status: 'blocked', reason }) as const;
+const safeSegment = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+
+/** This step can only propose an immutable pin. It cannot merge, deploy, roll back or update an existing draft. */
+export async function proposeDeploymentDraft(
+  receipt: VerifiedReleaseReceipt,
+  policy: DeploymentDraftPolicy,
+  forge: DeploymentDraftForge,
+) {
+  if (!policy.enabled) return { status: 'disabled' } as const;
+  if (
+    !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(policy.repository) ||
+    policy.repository !== forge.repository ||
+    policy.repository === 'marcel/forgehands' ||
+    !safeSegment.test(policy.base) ||
+    policy.base.includes('..') ||
+    policy.base.endsWith('.') ||
+    policy.base.endsWith('.lock') ||
+    !/\.ya?ml$/.test(policy.path) ||
+    !policy.path.split('/').every((segment) => safeSegment.test(segment))
+  )
+    return block('invalid_deployment_policy');
+  if (
+    !['recorded', 'already_recorded'].includes(receipt.status) ||
+    !Number.isSafeInteger(receipt.release) ||
+    receipt.release <= 0 ||
+    !/^v\d{1,9}\.\d{1,9}\.\d{1,9}(?:-rc\.[1-9]\d{0,8})?$/.test(receipt.tag) ||
+    !commit(receipt.commitSha) ||
+    receipt.image !== policy.image ||
+    !/^sha256:[a-f0-9]{64}$/.test(receipt.digest)
+  )
+    return block('invalid_deployment_release_receipt');
+
+  const branch = 'deploy/release/' + receipt.tag;
+  const title = 'WIP: Pin ' + receipt.image + ' for ' + receipt.tag;
+  const body =
+    'Verified release record: ' +
+    receipt.release +
+    '\n' +
+    'Release commit: ' +
+    receipt.commitSha +
+    '\n' +
+    'Verified image: ' +
+    receipt.image +
+    '@' +
+    receipt.digest +
+    '\n\n' +
+    'Review and merge separately. Rollback: restore the previous image pin: ' +
+    policy.previousPin;
+
+  try {
+    const source = await forge.readTip(policy.base);
+    if (!commit(source)) return block('invalid_deployment_base');
+    const original = await forge.readFile(source, policy.path);
+    if (original.mode !== '100644') return block('invalid_deployment_file');
+    const update = replaceDeploymentPin(original.content, {
+      image: receipt.image,
+      digest: receipt.digest,
+      previousPin: policy.previousPin,
+    });
+    if (update.status !== 'planned') return update;
+
+    const matchesBranch = (found: BranchEvidence | null): found is BranchEvidence =>
+      !!found &&
+      commit(found.sha) &&
+      found.sha !== source &&
+      found.parent === source &&
+      found.changes.length === 1 &&
+      found.changes[0].path === policy.path &&
+      found.changes[0].mode === original.mode &&
+      found.changes[0].content === update.file;
+    let observed = await forge.inspectBranch(branch);
+    if (observed && !matchesBranch(observed)) return block('deployment_branch_conflict');
+    if (!observed) {
+      if ((await forge.findPulls(branch, policy.base)).length) return block('deployment_draft_conflict');
+      if ((await forge.readTip(policy.base)) !== source) return block('deployment_base_moved');
+      try {
+        await forge.createBranch(branch, source, policy.path, update.file);
+      } catch {
+        // A lost response is ambiguous. Read back once; never try a second write.
+      }
+      observed = await forge.inspectBranch(branch);
+    }
+    if (!matchesBranch(observed)) return block('deployment_branch_unconfirmed');
+    const headSha = observed.sha;
+
+    const matchesDraft = (pr: DraftEvidence): boolean =>
+      Number.isSafeInteger(pr.number) &&
+      pr.number > 0 &&
+      pr.open &&
+      pr.draft &&
+      pr.head === branch &&
+      pr.headSha === headSha &&
+      pr.base === policy.base &&
+      pr.repository === policy.repository &&
+      pr.title === title &&
+      pr.body === body;
+    const existing = await forge.findPulls(branch, policy.base);
+    if (existing.length) {
+      return existing.length === 1 && matchesDraft(existing[0])
+        ? ({ status: 'already_open', pullRequest: existing[0].number, branch } as const)
+        : block('deployment_draft_conflict');
+    }
+    if ((await forge.readTip(policy.base)) !== source) return block('deployment_base_moved');
+    if ((await forge.inspectBranch(branch))?.sha !== headSha) return block('deployment_branch_moved');
+    let acknowledged = false;
+    try {
+      await forge.createDraft({ head: branch, base: policy.base, title, body });
+      acknowledged = true;
+    } catch {
+      // Do not create a second PR if the first request reached the forge.
+    }
+    const created = await forge.findPulls(branch, policy.base);
+    return created.length === 1 && matchesDraft(created[0])
+      ? ({ status: acknowledged ? 'opened' : 'already_open', pullRequest: created[0].number, branch } as const)
+      : block('deployment_draft_unconfirmed');
+  } catch {
+    return block('deployment_evidence_unavailable');
+  }
+}
