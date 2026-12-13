@@ -69,7 +69,9 @@ function openhands() {
         stats: { usage_to_metrics: world.usage[id] || {} },
       });
     }
-    if (action === 'events/search') return reply(200, { items: [] });
+    // A recent action is a live model, so the silence check does not take over the timeout cases in this file.
+    if (action === 'events/search')
+      return reply(200, { items: [{ kind: 'ActionEvent', timestamp: new Date(clock).toISOString() }] });
     return reply(200, {});
   };
   return world;
