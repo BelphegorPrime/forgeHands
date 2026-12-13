@@ -21,7 +21,6 @@ import { decodeJsonText } from '../../src/utils/json-decoder.ts';
 import { ControlPanel } from './components/control-panel.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
-import { QueuePanel } from './components/queue-view.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card.tsx';
@@ -34,7 +33,7 @@ import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from './type
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
-type Page = 'overview' | 'tickets' | 'waiting' | 'repositories' | 'health' | 'queue';
+type Page = 'overview' | 'tickets' | 'waiting' | 'repositories' | 'health';
 
 const pageNames: Record<Page, string> = {
   overview: 'Overview',
@@ -42,12 +41,11 @@ const pageNames: Record<Page, string> = {
   waiting: 'Waiting for human',
   repositories: 'Repositories',
   health: 'Factory health',
-  queue: 'Queue',
 };
 
 function hashPage(): Page {
-  const value = location.hash.replace(/^#\/?/, '').split('?')[0] ?? '';
-  return Object.hasOwn(pageNames, value) ? (value as Page) : 'overview';
+  const value = location.hash.replace(/^#\/?/, '');
+  return value in pageNames ? (value as Page) : 'overview';
 }
 
 const money = (amount: number) =>
@@ -311,9 +309,6 @@ function App() {
           <GitPullRequest size={17} /> Tickets{' '}
           <span>{status?.issues.filter((issue) => matchesProject(issue) && !issue.closed).length || 0}</span>
         </a>
-        <a className={'nav-item ' + (page === 'queue' ? 'active' : '')} href="#/queue">
-          <Clock3 size={17} /> Queue
-        </a>
         <a className={'nav-item ' + (page === 'waiting' ? 'active' : '')} href="#/waiting">
           <UserRound size={17} /> Waiting for human <span>{waitingForProject.length}</span>
         </a>
@@ -372,9 +367,7 @@ function App() {
                       ? 'Tickets handed to a human.'
                       : page === 'repositories'
                         ? 'Project outcomes and dispatcher capacity.'
-                        : page === 'queue'
-                          ? 'Running, startable and waiting work by repository.'
-                          : 'Watchdogs, merge decisions, and end-to-end checks.'}
+                        : 'Watchdogs, merge decisions, and end-to-end checks.'}
               </p>
             </div>
             {(page === 'overview' || page === 'repositories') && (
@@ -653,7 +646,6 @@ function App() {
               <FactoryHealth status={status} />
             </>
           )}
-          {page === 'queue' && <QueuePanel repositories={projects} generated={status?.generated} />}
 
           {page === 'tickets' && (
             <Card className="panel tickets-panel" id="tickets">
