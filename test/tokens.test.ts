@@ -468,11 +468,8 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
   assert.deepEqual(status.issues.find((issue) => issue.issue === repo + '#58').runs[0].tokens, {
     prompt: 50,
     completion: 5,
-    cache_read: 0,
-    cache_write: 0,
-    reasoning: 0,
   });
-  assert.equal(status.issues.find((issue) => issue.issue === repo + '#61').runs[0].tokens, null);
+  assert.equal(status.issues.find((issue) => issue.issue === repo + '#61').runs[0].tokens, undefined);
   assert.deepEqual(
     [...t.jobs.jobs.values()].find((job) => job.key === repo + '#58:ai:ready').tokens,
     { prompt: 50, completion: 5 },

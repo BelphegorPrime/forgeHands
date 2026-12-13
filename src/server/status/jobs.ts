@@ -4,14 +4,14 @@ import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
-import { addTokens, roundCost, sumTokens } from '../../utils/usage.ts';
+import { addTokens, roundCost } from '../../utils/usage.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
 import { DAY_MS } from './shared.ts';
-import type { ExpensiveIssue, IssueUsage, Run, Status, UsageSum } from './types.ts';
+import type { ExpensiveIssue, IssueUsage, Run, RunRole, Status, UsageSum } from './types.ts';
 
 const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
 
-function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null, cost: number | null): void {
+function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null | undefined, cost: number | null): void {
   sum.runs += 1;
   if (tokens) {
     const total = (sum.tokens ||= { prompt: 0, completion: 0, cache_read: 0, cache_write: 0, reasoning: 0 });
@@ -23,7 +23,7 @@ function addUsage(sum: UsageSum, tokens: Partial<TokenTotals> | null, cost: numb
 
 // The usage of one ticket from its runs (see IssueUsage).
 export function issueUsage(
-  runs: { kind: string; tokens: Partial<TokenTotals> | null; cost: number | null }[],
+  runs: { kind: string; tokens?: Partial<TokenTotals> | null; cost: number | null }[],
 ): IssueUsage {
   const usage: IssueUsage = { ...emptyUsage(), by_kind: {} };
   for (const run of runs) {
@@ -64,6 +64,17 @@ export function expensiveIssues(
 }
 
 export const FIX_ROUND_KINDS = new Set<string | undefined>(['pull_request', 'ci_failure']);
+
+// The role a run plays, from the route kind its label is actually configured with: an issue route is the planner only for SPLIT_LABEL or an
+// EPIC_LABEL (the same predicate as Dispatcher.isPlannerLabel), any other issue run there is a worker. Unknown and role-less routes get none.
+function roleOf(config: DirectConfig, label: string): RunRole | undefined {
+  const kind = config.routes.get(label)?.kind;
+  if (kind === 'issue') return label === config.splitLabel || config.epicLabels.has(label) ? 'planner' : 'worker';
+  if (kind === 'pull_request' || kind === 'conflict' || kind === 'ci_failure') return 'worker';
+  if (kind === 'ci_success' || kind === 'epic_done') return 'reviewer';
+  if (kind === 'sensitive_review') return 'security_review';
+  return undefined;
+}
 
 function webUrl(value: unknown): string | null {
   try {
@@ -294,9 +305,11 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
   for (const job of jobs.list()) {
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
+    const role = roleOf(config, job.label);
     const run: Run = {
       label: job.label,
       kind: route?.kind || 'issue',
+      ...(role ? { role } : {}),
       status: job.status,
       result: job.result && PUBLIC_RUN_RESULTS.has(job.result) ? job.result : undefined,
       conversation: null,
@@ -318,7 +331,7 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
           ? (job.resumes || 0) + (job.pause_resumes || 0)
           : undefined,
       escalated_after: job.escalated_after,
-      tokens: job.tokens ? sumTokens([job.tokens]) : null,
+      ...(job.tokens ? { tokens: job.tokens } : {}),
     };
     const pullTicket = base.includes('!pr');
     const entry = byIssue.get(base) || {
