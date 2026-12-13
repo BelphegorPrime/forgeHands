@@ -248,8 +248,15 @@ test('a fake forge drives the dispatcher: dependencies hold a job back, a closed
   assert.equal(jobs.list(true)[0].status, 'queued');
   // The start is a pass of the dispatcher, which runs in the background after onClosed: wait for it.
   await dispatcher.tick();
-  // The last read is the look the dispatcher takes before it starts a worker (dependencies added after queueing).
-  assert.deepEqual(forge.calls, ['dependencies(12)', 'blocks(11)', 'dependencies(12)', 'dependencies(12)']);
+  // The last two reads are the looks the dispatcher takes before it starts a worker: the early guard on the
+  // picked job and the late guard just before the conversation (both see dependencies added after queueing).
+  assert.deepEqual(forge.calls, [
+    'dependencies(12)',
+    'blocks(11)',
+    'dependencies(12)',
+    'dependencies(12)',
+    'dependencies(12)',
+  ]);
 });
 
 test('a fake forge drives the merger: review comment, status, files and merge go through the interface', async () => {
