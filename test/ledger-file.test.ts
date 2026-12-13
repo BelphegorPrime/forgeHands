@@ -1598,3 +1598,19 @@ test('repeated saves never duplicate a retained audit record', async () => {
   await reloaded.load();
   assert.deepEqual(reloaded.auditSnapshot().events.map((entry) => entry.sequence), [1]);
 });
+
+test('a large audit batch commits without exceeding the argument limit', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  // More gaps than a single `push(...items)` call can take as arguments.
+  const count = 150_000;
+  for (let index = 0; index < count; index++) store.noteAuditGap({ kind: 'legacy' });
+
+  await store.persist(NOW);
+
+  const snapshot = store.auditSnapshot();
+  assert.equal(snapshot.gaps.length, count);
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.audit.gaps.length, count);
+  assert.deepEqual(saved.audit.gaps, snapshot.gaps, 'disk and snapshot agree after a large commit');
+});

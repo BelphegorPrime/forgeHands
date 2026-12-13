@@ -909,9 +909,10 @@ export class JobStore {
         this.pendingAuditGaps.push({ kind: 'write_failed' });
       throw error;
     }
-    // Only a completed rename may publish the batch. Any additions made during I/O stay pending for the next write.
-    this.auditEvents.push(...batchEvents);
-    this.auditGaps.push(...batchGaps);
+    // Only a completed rename may publish the batch. The arrays prepared for serialization are the committed state now; assigning them keeps
+    // large batches off the `push(...items)` argument limit. Any additions made during I/O stay pending for the next write.
+    this.auditEvents = audit.events;
+    this.auditGaps = audit.gaps;
     this.pendingAuditEvents.splice(0, batchEvents.length);
     this.pendingAuditGaps.splice(0, batchGaps.length);
     this.auditHighWaterSequence = audit.highWaterSequence;
