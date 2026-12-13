@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hotfixApprovalTitle, readHotfixOperatorApproval } from '../src/release/hotfix/operator-approval.ts';
+import { hotfixApprovalTitle, readHotfixOperatorApproval } from '../../../src/release/hotfix/operator-approval.ts';
 
 const workflowSha = 'a'.repeat(40);
 const binding = {
