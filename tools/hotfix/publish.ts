@@ -1,15 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readCappedBody } from '../src/forge/knowledge.ts';
-import type { PipelineTags } from '../src/release/commit-tag.ts';
-import { confirmHotfixDispatch } from '../src/release/hotfix-dispatch-tag.ts';
-import { createHotfixMergeChecks } from '../src/release/hotfix-merge-checks.ts';
-import { hotfixApprovalTitle } from '../src/release/hotfix-operator-approval.ts';
-import { nativeHotfixStageRunId, readNativeHotfixStage } from '../src/release/hotfix-stage-native.ts';
-import type { PullRequest } from '../src/types/forge.ts';
-import { decodeRecord } from '../src/utils/decoder.ts';
-import { verifyPublishedRcImage } from './rc-image-check.ts';
-import { recordVerifiedPrerelease } from './rc-record-release.ts';
+import { readCappedBody } from '../../src/forge/knowledge.ts';
+import type { PipelineTags } from '../../src/release/commit-tag.ts';
+import { confirmHotfixDispatch } from '../../src/release/hotfix/dispatch-tag.ts';
+import { hotfixApprovalTitle } from '../../src/release/hotfix/operator-approval.ts';
+import { nativeHotfixStageRunId, readNativeHotfixStage } from '../../src/release/hotfix/stage-native.ts';
+import { createHotfixMergeChecks } from '../../src/release/hotfix-merge-checks.ts';
+import type { PullRequest } from '../../src/types/forge.ts';
+import { decodeRecord } from '../../src/utils/decoder.ts';
+import { verifyPublishedRcImage } from '../rc-image-check.ts';
+import { recordVerifiedPrerelease } from '../rc-record-release.ts';
 
 const server = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
