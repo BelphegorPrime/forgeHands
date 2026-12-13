@@ -403,6 +403,29 @@ export class Scheduler {
     return null;
   }
 
+  // Reads the dependencies fresh from the forge each call, so a later check sees edges added since an earlier one.
+  private async deferOnOpenDependencies(job: Job): Promise<'deleted' | 'waiting' | 'clear'> {
+    if (
+      this.host.config.routes.get(job.label)?.kind !== 'issue' ||
+      job.event.pull_request ||
+      !this.host.config.forgejo
+    ) {
+      return 'clear';
+    }
+    const open = await this.host.openDependencies(job.event, job.event.issue.number);
+    // The ticket was found deleted (and its jobs dropped): nothing starts for it.
+    if (job.status === 'deleted') return 'deleted';
+    if (!open.length) return 'clear';
+    Object.assign(job, { status: 'waiting', waiting_for: [...open], waiting_for_local: open.local ?? [] });
+    this.host.logger.error(
+      job.key +
+        ' waits for ' +
+        open.map((number) => '#' + number).join(', ') +
+        ' (dependencies added after it was queued)',
+    );
+    return 'waiting';
+  }
+
   async startJob(job: Job, now: number): Promise<boolean> {
     // Release starts stay held until the follow-up ticket validates and serializes them.
     if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
@@ -480,25 +503,7 @@ export class Scheduler {
     }
     // Dependencies are looked at when the job is queued, but an edge may be added afterwards (a ticket labelled before its dependencies were
     // set): look again before a worker starts, so that the order the edges give is kept.
-    if (
-      this.host.config.routes.get(job.label)?.kind === 'issue' &&
-      !job.event.pull_request &&
-      this.host.config.forgejo
-    ) {
-      const open = await this.host.openDependencies(job.event, job.event.issue.number);
-      // The ticket was found deleted (and its jobs dropped): nothing starts for it.
-      if (job.status === 'deleted') return true;
-      if (open.length) {
-        Object.assign(job, { status: 'waiting', waiting_for: [...open], waiting_for_local: open.local ?? [] });
-        this.host.logger.error(
-          job.key +
-            ' waits for ' +
-            open.map((number) => '#' + number).join(', ') +
-            ' (dependencies added after it was queued)',
-        );
-        return true;
-      }
-    }
+    if ((await this.deferOnOpenDependencies(job)) !== 'clear') return true;
     // WAIT_FOR_SAME_FILES: an older ticket or pull request that changes the same files goes first.
     if (
       this.host.config.waitForSameFiles &&
