@@ -8,6 +8,32 @@ function need(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }
 
+const releasePaths = ['CHANGELOG.md', 'openapi.yaml', 'package-lock.json', 'package.json'];
+
+function rolloutTicket(git: (...args: string[]) => string, commitSha: string, version: string) {
+  const oid = /^[0-9a-f]{40}$/;
+  const [commit, base, mergedProposal, ...otherParents] = git('rev-list', '--parents', '-n1', commitSha).split(' ');
+  if (commit !== commitSha || !oid.test(base ?? '') || otherParents.length) return null;
+  const proposal = mergedProposal ?? commit;
+  const [head, source, ...parents] = git('rev-list', '--parents', '-n1', proposal).split(' ');
+  if (head !== proposal || !oid.test(source ?? '') || parents.length) return null;
+
+  // Only an immutable proposal commit can supply the ticket hint. Never use editable PR metadata.
+  const message = git('show', '-s', '--format=%B', proposal);
+  const proof = /^Release intent: issue #([1-9][0-9]{0,8}), comment ([1-9][0-9]{0,15}); source ([0-9a-f]{40})\.$/;
+  const lines = message.split('\n');
+  const markerLines = lines.filter((line) => line.startsWith('Release intent:'));
+  const match = markerLines.length === 1 ? proof.exec(markerLines[0]) : null;
+  if (lines[0] !== 'chore: release ' + version || !match || match[3] !== source) return null;
+  const changes = (from: string, to: string) =>
+    git('diff', '--name-only', '--no-renames', '-z', from, to, '--').split('\0').filter(Boolean).sort().join('\0');
+  if (changes(source, proposal) !== releasePaths.join('\0') || changes(base, commit) !== releasePaths.join('\0')) {
+    return null;
+  }
+  if (mergedProposal && git('diff', '--name-only', proposal, commit, '--', ...releasePaths)) return null;
+  return { issue: Number(match[1]), proposal };
+}
+
 export async function validateRcRolloutDispatch(
   [tag, commitSha, digest, extra]: string[],
   env: NodeJS.ProcessEnv,
@@ -76,7 +102,27 @@ export async function validateRcRolloutDispatch(
       release.body.split('\n').includes('Verified image: ' + artifact.image + '@' + digest),
     'verified_rc_receipt_required',
   );
+  let target: ReturnType<typeof rolloutTicket> = null;
+  try {
+    target = rolloutTicket(git, commitSha, tag);
+  } catch {
+    // A missing advisory link must not invalidate an otherwise verified confirmation.
+  }
   return {
+    ...(target
+      ? {
+          ticketUpdate: {
+            issueUrl: FORGEJO_SERVER_URL + '/' + FORGEJO_REPOSITORY + '/issues/' + target.issue,
+            proposalCommit: target.proposal,
+            comment: [
+              'RC rollout confirmed by the operator for `' + tag + '`.',
+              'Git commit: `' + commitSha + '`',
+              'Verified image: `' + artifact.image + '@' + digest + '`',
+              'Forgejo confirmation run ID: `' + RC_ROLLOUT_RUN_ID + '`',
+            ].join('\n\n'),
+          },
+        }
+      : {}),
     status: 'confirmed',
     kind: 'operator-attestation',
     runId: RC_ROLLOUT_RUN_ID,
