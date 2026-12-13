@@ -1,5 +1,5 @@
-import { compareSemVer, formatSemVer, matchTag } from './semver.ts';
 import { decodeRecord } from '../utils/decoder.ts';
+import { compareSemVer, formatSemVer, matchTag } from './semver.ts';
 
 export interface RcSourceCommit {
   sha: string;
@@ -84,6 +84,16 @@ export function buildRcProposalFiles(input: ProposalInput) {
   )
     return fail('invalid_release_versions');
 
+  return renderVersionedReleaseFiles(input, formatSemVer(previous), formatSemVer(next));
+}
+
+type RenderInput = Pick<
+  ProposalInput,
+  'versionFiles' | 'changelogPath' | 'files' | 'commits' | 'releaseRelevantChanges'
+>;
+
+/** Mechanical rendering only. The matching workflow is responsible for authenticating the release policy and commit range. */
+export function renderVersionedReleaseFiles(input: RenderInput, oldVersion: string, newVersion: string) {
   const paths = [...input.versionFiles, input.changelogPath];
   if (paths.length < 2 || paths.length > 10 || new Set(paths).size !== paths.length || !paths.every(safePath))
     return fail('invalid_release_paths');
@@ -95,8 +105,6 @@ export function buildRcProposalFiles(input: ProposalInput) {
   )
     return fail('incomplete_release_range');
 
-  const oldVersion = formatSemVer(previous);
-  const newVersion = formatSemVer(next);
   const result = new Map<string, string>();
   for (const path of input.versionFiles) {
     const original = input.files.get(path);

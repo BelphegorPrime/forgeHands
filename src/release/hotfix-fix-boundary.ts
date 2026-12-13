@@ -17,7 +17,7 @@ interface HotfixFixBoundary {
 const sha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 const metadataPaths = new Set<string>(hotfixMetadataPaths);
-const protectedPath = (path: string) =>
+export const isProtectedHotfixPath = (path: string) =>
   metadataPaths.has(path) || /^(?:\.(?:forgejo|github|gitea)\/|\.gitlab-ci\.ya?ml$)/i.test(path);
 
 /** Prove the fix delta is separable from the deterministic metadata commit. Does not authorize a release. */
@@ -68,7 +68,7 @@ export function proveHotfixFixBoundary(input: HotfixFixBoundary) {
   // Inspect *every* commit, not only net changes: a workflow briefly added then removed would evade a net diff.
   const touched = names('log', '--format=', '--name-only', '--no-renames', '-z', baseSha + '..' + fixSha, '--');
   const shipped = names('diff', '--name-only', '--no-renames', '-z', baseSha, fixSha, '--');
-  if (!touched || !shipped?.length || [...touched, ...shipped].some(protectedPath))
+  if (!touched || !shipped?.length || [...touched, ...shipped].some(isProtectedHotfixPath))
     return blocked('hotfix_fix_touches_protected_paths_or_is_empty');
 
   const releasePaths = names('diff', '--name-only', '--no-renames', '-z', fixSha, reviewedSha, '--');
