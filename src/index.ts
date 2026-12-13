@@ -7,11 +7,13 @@ import { notifyChannels } from './notify/config.ts';
 import { createApp } from './server/app.ts';
 import { createForge, createTransport } from './forge/index.ts';
 import { E2eController } from './e2e/controller.ts';
+import { createTracing } from './trace.ts';
 
 // Keep the version with the result of a deliberate live E2E run.
 const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 const config = loadConfig();
+const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, console);
 if (config.dryRun)
   console.error(
     'WARNING: DRY RUN. Events are judged as usual, but nothing is written to Forgejo or OpenHands (' +
@@ -90,6 +92,7 @@ server.listen(config.port, config.host, () => {
 const shutdown = () => {
   dispatcher?.stop();
   server.close();
+  void tracing.shutdown();
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

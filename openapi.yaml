@@ -32,6 +32,43 @@ paths:
               schema: { $ref: '#/components/schemas/ControlError' }
               example: { error: unauthorized }
         '404': { $ref: '#/components/responses/ControlDisabled' }
+  /api/control/limits:
+    post:
+      operationId: setRuntimeLimits
+      summary: Set temporary scheduler limits
+      description: Direct mode only, with CONTROL_TOKEN enabled. Replaces the previous override. Omitted values retain configured limits.
+      security: [{ controlBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RuntimeLimitRequest' }
+      responses: &runtimeLimitResponses
+        '200':
+          description: The durable limits change and its effective values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
+        '400': { description: Invalid JSON, reason, tier, limit, expiry, or unknown field. }
+        '401': { description: Missing or invalid control bearer. }
+        '404': { description: Direct control is disabled. }
+        '413': { description: Control request too large. }
+        '500': { description: The limits change could not be persisted. }
+    delete:
+      operationId: clearRuntimeLimits
+      summary: Restore the configured scheduler limits
+      security: [{ controlBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses: *runtimeLimitResponses
   /api/control/drain:
     post:
       operationId: controlDrain
@@ -663,10 +700,61 @@ components:
         route:
           type: string
           description: Exact label in `LABEL_ROUTES`. Omit both selectors to target global scope.
+    RuntimeLimitRequest:
+      type: object
+      required: [reason, expires_in_minutes]
+      additionalProperties: false
+      anyOf:
+        - required: [max_concurrent]
+        - required: [max_concurrent_per_tier]
+        - required: [max_runs_per_hour]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        expires_in_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        max_concurrent: { type: integer, minimum: 1, maximum: 100 }
+        max_concurrent_per_tier:
+          type: object
+          description: Override a known tier's ceiling without raising an explicit route maximum; unlisted tiers are unchanged.
+          minProperties: 1
+          maxProperties: 100
+          additionalProperties: { type: integer, minimum: 1, maximum: 100 }
+        max_runs_per_hour: { type: integer, minimum: 1, maximum: 10000 }
+    RuntimeLimitSnapshot:
+      type: object
+      required: [configured, effective, expires_at, last_change]
+      properties:
+        configured:
+          type: object
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer }
+            max_concurrent_per_tier: { type: integer }
+            max_runs_per_hour: { type: integer }
+        effective:
+          type: object
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer }
+            max_concurrent_per_tier:
+              type: object
+              additionalProperties: { type: integer }
+            max_runs_per_hour: { type: integer }
+        expires_at: { type: [string, 'null'], format: date-time }
+        last_change:
+          type: [object, 'null']
+          required: [action, at, actor, reason]
+          properties:
+            action: { enum: [set, clear, expire] }
+            at: { type: integer, minimum: 0 }
+            actor: { const: CONTROL_TOKEN }
+            reason: { type: string }
+            expires_at: { type: integer, minimum: 0 }
+            values: { type: object }
     ControlSnapshot:
       type: object
       required: [scopes]
       properties:
+        runtime_limits: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
         scopes:
           type: array
           items:
@@ -821,6 +909,7 @@ components:
       description: Fields consumed by the dashboard from the HTTP response and WebSocket messages. The server may also send StatusSnapshot fields.
       required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, waiting_for_human, factory, e2e]
       properties:
+        control: { $ref: '#/components/schemas/ControlSnapshot' }
         generated: *statusGenerated
         limits: *statusLimits
         clone_breaker: *statusBreaker
