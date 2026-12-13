@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { holdHotfixIntent } from '../src/release/held-intent.ts';
-import { inspectHotfixGit } from '../src/release/hotfix-git.ts';
-import { planHeldHotfix } from '../src/release/hotfix-preflight.ts';
+import { inspectHotfixGit } from '../src/release/hotfix/git.ts';
+import { planHeldHotfix } from '../src/release/hotfix/preflight.ts';
 
 test('real Git proves the selected maintenance ancestry without inheriting an unrelated master feature', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-git-'));
