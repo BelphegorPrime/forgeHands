@@ -1,14 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test, beforeEach, afterEach } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
+import { loadConfig } from '../src/config.ts';
 import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -451,7 +451,7 @@ test('Forgejo listIssueCommentPage cuts bounded, distinct pages from the full li
 
 test('Forgejo listIssueCommentPage caps a page at 50 comments', async () => {
   const sent = [];
-  const all = Array.from({ length: 120 }, (_, index) => ({ id: index + 1 }));
+  const all = Array.from({ length: 120 }, (_, index) => ({ ...comment(1), id: index + 1 }));
   const forge = createForge({ forge: 'forgejo' }, async (repository, method, path) => {
     sent.push([repository, method, path]);
     return all;
@@ -469,6 +469,28 @@ test('Forgejo listIssueCommentPage rejects non-array answers', async () => {
   for (const answer of [{}, null]) {
     const forge = createForge({ forge: 'forgejo' }, async () => answer);
     await assert.rejects(forge.listIssueCommentPage(repo, 7, 2, 1), /did not answer with a list/);
+  }
+});
+
+test('Forgejo listIssueCommentPage rejects malformed entries before slicing and accepts absent optional fields', async () => {
+  const valid = { body: 'a comment without optional metadata', created_at: '2026-01-01T00:00:00Z' };
+  const clean = createForge({ forge: 'forgejo' }, async () => [valid]);
+  assert.deepEqual(await clean.listIssueCommentPage(repo, 7, 1, 1), { comments: [valid], hasMore: false });
+  for (const bad of [
+    null,
+    {},
+    [],
+    { ...valid, body: 1 },
+    { ...valid, created_at: 1 },
+    { ...valid, id: '1' },
+    { ...valid, id: 1.5 },
+    { ...valid, html_url: 1 },
+    { ...valid, user: null },
+    { ...valid, user: [] },
+    { ...valid, user: { login: 1 } },
+  ]) {
+    const forge = createForge({ forge: 'forgejo' }, async () => [valid, bad]);
+    await assert.rejects(forge.listIssueCommentPage(repo, 7, 1, 1), /returned a malformed comment/);
   }
 });
 

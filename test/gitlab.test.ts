@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { loadConfig } from '../src/config.ts';
+import { test } from 'node:test';
 import { buildPrompt } from '../src/agent/prompt.ts';
-import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
+import { loadConfig } from '../src/config.ts';
 import { GitlabForge } from '../src/forge/gitlab/index.ts';
+import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
 
 const repo = 'group/sub/hello';
 const allowed = new Set([repo]);
@@ -1177,6 +1177,19 @@ test('GitLab agentLogin does not cache a missing username', async () => {
     ['GET', '/user', undefined],
     ['GET', '/user', undefined],
   ]);
+});
+
+test('GitLab agentLogin retries after malformed identities and caches only a valid username', async () => {
+  const usernames = [123, { name: 'fake' }, '   ', ' AgentName '];
+  const { calls, call } = recorder({ 'GET /user': () => ({ username: usernames[calls.length - 1] }) });
+  const gitlab = new GitlabForge(async (repository, method, path, body) => {
+    assert.equal(repository, '', 'the user request is not project-scoped');
+    return call(repository, method, path, body);
+  });
+  for (let attempt = 0; attempt < 3; attempt++) assert.equal(await gitlab.agentLogin(), null);
+  assert.equal(await gitlab.agentLogin(), 'agentname');
+  assert.equal(await gitlab.agentLogin(), 'agentname');
+  assert.deepEqual(calls, Array(4).fill(['GET', '/user', undefined]));
 });
 
 test('GitLab transport: empty repository builds /api/v4/user, project calls keep /projects/<encoded path>', async () => {
