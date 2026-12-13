@@ -20,7 +20,7 @@ import {
   starts,
 } from './helpers/direct.ts';
 
-const config = { forgejo: true, dryRun: false, dryRunRepos: new Set(), operatorLabel: 'needs:operator' };
+const config = { forgeAccess: true, dryRun: false, dryRunRepos: new Set(), operatorLabel: 'needs:operator' };
 const hooks = {
   created: (job, deps) => deps.filter((d) => d.number >= 30),
   isPlanner: (label) => label === 'ai:plan',

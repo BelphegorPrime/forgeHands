@@ -50,7 +50,7 @@ test('FORGE defaults to forgejo, and an unsupported forge is refused with a clea
 test('FORGE_URL, FORGE_TOKEN and FORGE_WEBHOOK_SECRET configure the forge', () => {
   const config = loadConfig(env());
   assert.equal(config.forgejoSecret, 'forge-test-secret-long-enough');
-  assert.deepEqual(config.forgejo, { url: 'https://forge.example', token: 'tok-secret-value' });
+  assert.deepEqual(config.forgeAccess, { url: 'https://forge.example', token: 'tok-secret-value' });
 });
 
 test('the settings removed in 1.0.0 stop the start when they are still set, and say what to set instead', () => {

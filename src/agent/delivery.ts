@@ -1,5 +1,6 @@
 // What a run that ended left behind: a worker run must leave a pull request, a comment or a closed issue (else it runs once more, escalates or
 // goes to the human), and a review run must leave a verdict.
+import { forgeTraits } from '../forge/traits.ts';
 import { pullBranch } from './bot.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
 import { retryInfra } from './infra-failure.ts';
@@ -68,7 +69,7 @@ export class DeliveryCheck {
 
   async readRoundHead(job: Job): Promise<string | undefined> {
     const { repository, pull_request: pull } = job.event;
-    if (!pull || !this.host.config.forgejo) return undefined;
+    if (!pull || !this.host.config.forgeAccess) return undefined;
     try {
       const pr = await this.host.forge.getPull(repository.full_name, pull.number);
       if (pr?.state === 'open' && !pr.merged && typeof pr.head?.sha === 'string') return pr.head.sha || undefined;
@@ -97,7 +98,7 @@ export class DeliveryCheck {
   private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
     const { forge, config } = this.host;
     const repository = job.event.repository.full_name;
-    if (!config.forgejo || config.forge === 'gitlab' || !scopeRepo(repository) || !scopeNumber(job.event.issue.number))
+    if (!config.forgeAccess || !forgeTraits(config).scopeBaseline || !scopeRepo(repository) || !scopeNumber(job.event.issue.number))
       return;
     const branch = 'ai/issue-' + job.event.issue.number;
     try {
@@ -144,8 +145,8 @@ export class DeliveryCheck {
     const { repository, issue: ref, pull_request: eventPull } = job.event;
     if (
       !launch ||
-      !config.forgejo ||
-      config.forge === 'gitlab' ||
+      !config.forgeAccess ||
+      !forgeTraits(config).scopeBaseline ||
       !scopeRepo(repository.full_name) ||
       !scopeNumber(ref.number) ||
       !job.conversation_id ||
@@ -196,7 +197,7 @@ export class DeliveryCheck {
 
   async findScopeHandback(job: Job): Promise<string[] | null> {
     // Other forges do not yet provide the same completeness guarantees.
-    if (this.host.config.forge !== 'forgejo') return null;
+    if (!forgeTraits(this.host.config).scopeHandback) return null;
     return detectScopeHandback(job, this.host.now(), this.host.jobs, this.host.forge, (current) =>
       this.scopeDiscussion(current),
     );
@@ -245,7 +246,7 @@ export class DeliveryCheck {
     const { repository, pull_request: pull, review } = job.event;
     if (
       !pull ||
-      !config.forgejo ||
+      !config.forgeAccess ||
       review?.human ||
       (review?.commit && review.commit !== sha) ||
       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
@@ -255,7 +256,7 @@ export class DeliveryCheck {
     const identities = await Promise.all(
       routes.map(async ([label, route]) => ({
         label,
-        login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? 'FORGEJO_TOKEN']),
+        login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(config).tokenSecret]),
       })),
     );
     // An unresolved identity could be another route for the same reviewer. Never guess a route.
@@ -354,11 +355,11 @@ export class DeliveryCheck {
       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ||
       !job.started ||
       !job.finished ||
-      !config.forgejo
+      !config.forgeAccess
     )
       return;
     // The forge client can authenticate only its own token. Do not guess who used a route-specific token.
-    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets.FORGEJO_TOKEN !== config.forgejo.token)
+    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets[forgeTraits(config).tokenSecret] !== config.forgeAccess.token)
       return;
     try {
       const login = (await forge.agentLogin?.())?.toLowerCase();
@@ -421,7 +422,7 @@ export class DeliveryCheck {
   async trialOutcome(job: Job): Promise<CloneTrialOutcome> {
     if (job.result !== undefined && job.result !== 'finished') return 'failed';
     const event = job.event;
-    if (!this.host.config.forgejo || !event || !job.started) return 'inconclusive';
+    if (!this.host.config.forgeAccess || !event || !job.started) return 'inconclusive';
     const repository = event.repository.full_name;
     try {
       const login = (await this.host.forge.agentLogin?.())?.toLowerCase();
@@ -461,7 +462,7 @@ export class DeliveryCheck {
 
   private async judgeDelivery(job: Job): Promise<void> {
     const event = job.event;
-    if (!this.host.config.forgejo || !event || event.pull_request || event.type === 'epic.done' || !job.started) return;
+    if (!this.host.config.forgeAccess || !event || event.pull_request || event.type === 'epic.done' || !job.started) return;
     if (
       this.host.config.epicLabels.has(job.label) ||
       (event.issue.labels || []).some((name) => this.host.config.epicLabels.has(name))
@@ -582,7 +583,7 @@ export class DeliveryCheck {
   // back to the queue for a later attempt, without touching its attempts, escalation or labels; when nothing confirms, the ordinary flow runs.
   async cloneHandback(job: Job, delivery?: { pulls: PullRequest[]; reads: CommentReads }): Promise<boolean> {
     const event = job.event;
-    if (!this.host.config.forgejo || !event || !job.started) return false;
+    if (!this.host.config.forgeAccess || !event || !job.started) return false;
     const now = this.host.now();
     const runStarted = job.started;
     const repository = event.repository.full_name;
@@ -808,7 +809,7 @@ export class DeliveryCheck {
     const attemptKey = job.key;
     const attemptConversation = job.conversation_id;
     if (job.infra_kind === 'clone' && job.status === 'queued') return;
-    if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
+    if (!this.host.config.forgeAccess || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;

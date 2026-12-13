@@ -40,7 +40,7 @@ export class BranchRefresher {
 
   // The default branch of a repository moved. Remember the newest push and look at the pull requests once it has been quiet for a while.
   onMainMoved(event: PushEvent): string {
-    if (!this.host.config.updateBranches || !this.host.config.forgejo) return 'branch_updates_off';
+    if (!this.host.config.updateBranches || !this.host.config.forgeAccess) return 'branch_updates_off';
     this.mainMoved.set(event.repository.full_name.toLowerCase(), { at: this.host.now(), event });
     return 'scheduled';
   }
@@ -79,7 +79,7 @@ export class BranchRefresher {
   async recoverOrphanConflict(repository: string, pr: Json): Promise<OrphanConflictOutcome> {
     const { forge, config, jobs } = this.host;
     const repo = repository.toLowerCase();
-    if (!config.forgejo || !config.allowedRepos.has(repo) || isDry(config, repo)) return 'deferred';
+    if (!config.forgeAccess || !config.allowedRepos.has(repo) || isDry(config, repo)) return 'deferred';
     const match = REFRESH_BRANCH.exec(pullBranch(pr));
     const issue = Number(match?.[1]);
     if (
@@ -244,7 +244,7 @@ export class BranchRefresher {
   }
 
   async refreshMergeConflict(event: ForgeEvent, pr: Json): Promise<'updating' | 'handled' | 'unavailable'> {
-    if (!this.host.config.updateBranches || !this.host.config.forgejo || !event.repository.default_branch)
+    if (!this.host.config.updateBranches || !this.host.config.forgeAccess || !event.repository.default_branch)
       return 'unavailable';
     if (!REFRESH_BRANCH.test(pullBranch(pr))) return 'unavailable';
     const tip = await this.host.forge.branchTip(event.repository.full_name, event.repository.default_branch);
@@ -260,7 +260,7 @@ export class BranchRefresher {
   async checkBranchAfterRun(job: Job): Promise<void> {
     const event = job.event;
     // A dependency bot keeps its own branch current (Renovate rebases itself).
-    if (!this.host.config.updateBranches || !this.host.config.forgejo || !event?.pull_request || event.bot) return;
+    if (!this.host.config.updateBranches || !this.host.config.forgeAccess || !event?.pull_request || event.bot) return;
     const kind = this.host.config.routes.get(job.label)?.kind;
     if (kind === 'conflict' || kind === 'sensitive_review') return;
     try {

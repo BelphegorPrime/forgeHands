@@ -1,10 +1,12 @@
 // Tells the human what cannot be avoided, by a short message of ForgeHands' own (the forge's mail is too much and too loud). The Notifier owns
 // the channels, never throws and never blocks its caller: a send that fails is tried again after 1, 5 and 30 minutes (in memory only), then the
 // failure is logged and counted. A dry run only logs the subject.
-import { metrics, known } from '../metrics.ts';
-import { NOTIFY_KINDS } from '../types.ts';
-import type { DirectConfig, Fetch, Logger } from '../types.ts';
+
 import { isDry } from '../dry.ts';
+import { forgeTraits } from '../forge/traits.ts';
+import { known, metrics } from '../metrics.ts';
+import type { DirectConfig, Fetch, Logger } from '../types.ts';
+import { NOTIFY_KINDS } from '../types.ts';
 import type { Channel, Notification } from './channel.ts';
 import { SmtpChannel } from './smtp.ts';
 import { WebhookChannel } from './webhook.ts';
@@ -148,14 +150,12 @@ export function mentionOf(config: Pick<DirectConfig, 'humanLogin' | 'notify'>): 
 
 // Where to look at a pull request: the forge's own address when it gave one, else built from FORGE_URL.
 export function pullUrl(
-  config: Pick<DirectConfig, 'forgejo' | 'forge'>,
+  config: Pick<DirectConfig, 'forgeAccess' | 'forge'>,
   repository: string,
   number: number,
   htmlUrl?: unknown,
 ): string | undefined {
   if (typeof htmlUrl === 'string' && /^https?:\/\/[^\s\u0000-\u001f]+$/.test(htmlUrl)) return htmlUrl;
-  if (!config.forgejo) return undefined;
-  return (
-    config.forgejo.url + '/' + repository + (config.forge === 'gitlab' ? '/-/merge_requests/' : '/pulls/') + number
-  );
+  if (!config.forgeAccess) return undefined;
+  return config.forgeAccess.url + '/' + repository + forgeTraits(config).webSegment('pr') + number;
 }

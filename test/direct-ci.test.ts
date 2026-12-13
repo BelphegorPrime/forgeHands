@@ -114,7 +114,7 @@ test('no review while another workflow is pending or failed, on an unknown statu
     assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'ci_not_green');
   }
   const noAccess = await buildCi({ state: 'success', total_count: 1 });
-  noAccess.config.forgejo = null;
+  noAccess.config.forgeAccess = null;
   assert.equal((await noAccess.dispatcher.enqueue(ciEvent('success'))).status, 'ci_not_green');
   assert.equal(starts().length, 0);
 });

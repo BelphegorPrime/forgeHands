@@ -377,7 +377,7 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     forge: new ForgejoForge(
       forgejoTransport(
         {
-          forgejo: { url: 'http://127.0.0.1:' + address.port, token },
+          forgeAccess: { url: 'http://127.0.0.1:' + address.port, token },
           timeoutMs: 3000,
           dryRun: false,
           dryRunRepos: new Set(),

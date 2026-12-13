@@ -22,6 +22,7 @@ const asRecord = (value: unknown) => {
   const decoded = decodeRecord(value);
   return decoded.ok ? decoded.value : {};
 };
+// The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
 function enabled(config: DirectConfig, repository: string) {
   return (
     config.forge === 'forgejo' &&

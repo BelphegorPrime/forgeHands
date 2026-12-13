@@ -175,7 +175,7 @@ export async function detectCloneFailure(
   job: Job,
 ): Promise<boolean> {
   const { event, started: runStarted, conversation_id: conversation } = job;
-  if (!host.config.forgejo || !event || runStarted === undefined || !conversation) return false;
+  if (!host.config.forgeAccess || !event || runStarted === undefined || !conversation) return false;
   const repository = event.repository.full_name;
   const pull = event.pull_request;
   const issue = pull?.number ?? event.issue.number;

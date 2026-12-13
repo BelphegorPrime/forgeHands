@@ -86,7 +86,7 @@ test('Forgejo risk reads reject page-local counts without corroborating server c
       const paths: string[] = [];
       const config = {
         forge: kind,
-        forgejo: { url: 'https://forge.example', token: 'test-fixture' },
+        forgeAccess: { url: 'https://forge.example', token: 'test-fixture' },
         timeoutMs: 2000,
         dryRun: false,
         dryRunRepos: new Set<string>(),

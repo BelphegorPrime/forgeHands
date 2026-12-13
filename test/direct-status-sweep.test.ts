@@ -153,7 +153,7 @@ test('the sweep runs with the pass at start and does nothing without forge acces
   await dispatcher.tick();
   assert.equal(jobs.list()[0].archived_view, true);
   const offline = await closedSetup();
-  offline.dispatcher.config = { ...offline.config, forgejo: null };
+  offline.dispatcher.config = { ...offline.config, forgeAccess: null };
   offline.add(1, 'ai:ready', 'failed', { result: 'error' });
   assert.equal(await offline.dispatcher.sweepClosed(ctx.clock), false);
 });

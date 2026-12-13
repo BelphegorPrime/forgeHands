@@ -133,7 +133,7 @@ export class RecurringFindings {
 
   // RECURRING_REASON_MIN above 0 and a forge to read and write with. Off otherwise: nothing is read, counted or filed.
   get enabled(): boolean {
-    return this.config.recurringReasonMin > 0 && this.config.forgejo !== null;
+    return this.config.recurringReasonMin > 0 && this.config.forgeAccess !== null;
   }
 
   // Called when a changes round starts for a pull request (the ai:changes label): the latest NOT OK verdict of its head is read and each point of it

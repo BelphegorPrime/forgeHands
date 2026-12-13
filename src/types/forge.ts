@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { Json, NormalizedEvent } from '../types.ts';
 import type { RiskDiff } from '../agent/risk-rules.ts';
+import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions } from '../webhook/events.ts';
 
 /** The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). */
@@ -372,3 +372,26 @@ export type Transport = (
   maxBytes?: number,
   readTotalCount?: (header: string | null) => void,
 ) => Promise<Json>;
+
+/**
+ * What the core may ask of a forge instead of asking its name. It needs no connection, only the kind of forge (see forgeTraits in
+ * forge/traits.ts), so a prompt, a link or a gate can use it without a `Forge`. The ledger keeps `event.source` as it was written ('forgejo'
+ * for a Forgejo or Gitea event), so there is no migration.
+ */
+export interface ForgeTraits {
+  kind: ForgeKind;
+  /** The path segment between a repository and an issue or pull request number in the forge's web address ("/pulls/", "/-/merge_requests/"). */
+  webSegment(type: 'issue' | 'pr'): string;
+  /** The address `git clone` takes for a repository, given the forge's base address. */
+  cloneUrl(baseUrl: string, repository: string): string;
+  /** The AGENT_SECRETS name under which a conversation gets the forge token (the name predates other forges and stays). */
+  tokenSecret: string;
+  /** A link to a pull request can be built from the repository and its number alone (GitLab names it in its events instead). */
+  linkFromNumber: boolean;
+  /** The files a run changed on its branch can be read against the base, for the scope of a ticket (baseline before the run, check after). */
+  scopeBaseline: boolean;
+  /** A run's hand-back of a scope request can be detected completely (the discussion of the ticket and its pull request are read in full). */
+  scopeHandback: boolean;
+  /** The planner's answer on a ticket can be completed from the forge: the issues it created are read back and linked. */
+  plannerCompletion: boolean;
+}

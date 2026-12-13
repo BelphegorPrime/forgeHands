@@ -1,3 +1,4 @@
+import { forgeTraits } from '../forge/traits.ts';
 import type { DirectConfig } from '../types.ts';
 
 // The one place where status.json builds forge web addresses: an issue or a pull request of a repository, on the forge the config names
@@ -9,17 +10,9 @@ export function forgeItemUrl(
   type: 'issue' | 'pr',
   number: number,
 ): string | null {
-  if (!config.forgejo || !repository || !Number.isInteger(number) || number <= 0) return null;
+  if (!config.forgeAccess || !repository || !Number.isInteger(number) || number <= 0) return null;
   const path = repository.split('/').map(encodeURIComponent).join('/');
-  const suffix =
-    config.forge === 'gitlab'
-      ? type === 'issue'
-        ? '/-/issues/'
-        : '/-/merge_requests/'
-      : type === 'issue'
-        ? '/issues/'
-        : '/pulls/';
-  return config.forgejo.url.replace(/\/$/, '') + '/' + path + suffix + number;
+  return config.forgeAccess.url.replace(/\/$/, '') + '/' + path + forgeTraits(config).webSegment(type) + number;
 }
 
 // The '#n' numbers a free text names (a state line, a note, a reason): each number of the repository, mapped to its issue address.

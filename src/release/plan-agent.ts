@@ -26,6 +26,7 @@ async function wireRecord(response: Response, cap: number) {
   return asRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)));
 }
 
+// The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
 export function acceptsReleasePlanAgent(config: DirectConfig, repository: string) {
   return (
     !!config.releasePlanProfile &&

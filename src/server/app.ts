@@ -425,6 +425,7 @@ export function createApp(
     }
 
     // Reserve this command before ordinary comment routing so it cannot restart an issue while the feature is off.
+    // The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
     const releasePayload = config.forge === 'forgejo' && event === 'issue_comment' ? recordFields(body) : {};
     const commentFields = recordFields(releasePayload.comment);
     const commandBody = commentFields.body;
@@ -715,7 +716,7 @@ export function createApp(
         if (
           direct &&
           dispatcher &&
-          config.forgejo &&
+          config.forgeAccess &&
           held !== 'repository_has_hold' &&
           config.hotfixStageRoute &&
           config.hotfixStageFrom != null &&
@@ -729,7 +730,7 @@ export function createApp(
             stagingHotfixes.add(repository);
             try {
               const result = await readHotfixStageEvidence(
-                { origin: config.forgejo.url, token: config.forgejo.token, repository, base },
+                { origin: config.forgeAccess.url, token: config.forgeAccess.token, repository, base },
                 (evidence) =>
                   dispatcher.stageHeldHotfix(
                     { repository, issue: issue.value, commentId: commentId.value, evidence },
@@ -788,7 +789,7 @@ export function createApp(
         branchPushes:
           direct &&
           config.reviewWithoutCi &&
-          !!config.forgejo &&
+          !!config.forgeAccess &&
           [...config.routes.values()].some((route) => route.kind === 'ci_success'),
         reviews: direct && config.verdictSource !== 'comment',
         humanReviews:

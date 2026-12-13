@@ -43,7 +43,7 @@ export interface EpicGapHooks {
 
 export type EpicGapOutcome =
   | 'not_checkable'
-  | 'no_forgejo_access'
+  | 'no_forge_access'
   | 'closed'
   | 'unreadable'
   | 'same_sha'
@@ -175,7 +175,7 @@ export class EpicGaps {
   // review. A dry run writes nothing (the transport stops the writes) and keeps no record.
   async review(job: Job): Promise<EpicGapOutcome> {
     if (job.infra_kind === 'clone' && job.status === 'queued') return 'not_checkable';
-    if (!this.config.forgejo) return 'no_forgejo_access';
+    if (!this.config.forgeAccess) return 'no_forge_access';
     const event = job.event;
     const repository = event.repository.full_name;
     const number = event.issue.number;
@@ -351,7 +351,7 @@ export class EpicGaps {
   async afterReplan(job: Job, now: number): Promise<ReplanOutcome> {
     if (
       job.status !== 'done' ||
-      !this.config.forgejo ||
+      !this.config.forgeAccess ||
       !job.event?.issue ||
       job.event.pull_request ||
       !this.hooks.isPlanner(job.label)
@@ -485,7 +485,7 @@ export class EpicGaps {
   // started once more and never decided is handed to the human. Returns true when the ledger changed.
   async sweep(now: number): Promise<boolean> {
     const stall = this.config.epicGapStallMinutes;
-    if (!stall || !this.config.forgejo || now < this.nextSweep) return false;
+    if (!stall || !this.config.forgeAccess || now < this.nextSweep) return false;
     this.nextSweep = now + SWEEP_MS;
     const limit = stall * MINUTE_MS;
     let changed = false;

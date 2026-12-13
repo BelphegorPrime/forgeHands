@@ -10,7 +10,7 @@ const make = (job) => {
   const calls = [];
   const issue = { state: 'open' };
   const gaps = new EpicGaps(
-    { forgejo: true, routes: new Map(), epicGapReplan: 1 },
+    { forgeAccess: true, routes: new Map(), epicGapReplan: 1 },
     jobs,
     {
       getIssue: async () => {
@@ -55,7 +55,7 @@ const watcherFor = (t, job, { exhausted = false, cloneFailure = true } = {}) => 
         ? { ok: true, json: async () => ({ items: [] }) }
         : { ok: true, json: async () => ({ execution_status: cloneFailure ? 'error' : 'finished' }) },
     config: {
-      forgejo: true,
+      forgeAccess: true,
       routes: new Map([['epic_done', { kind: 'epic_done' }]]),
       allowedRepos: new Set(),
       epicGapStallMinutes: 1,

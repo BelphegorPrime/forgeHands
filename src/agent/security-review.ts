@@ -19,7 +19,7 @@ export class SecurityReview {
   // security review, once per commit, when a route of kind sensitive_review exists. It is advisory: no label, no round, no merge.
   async startSecurityReview(event: ForgeEvent): Promise<void> {
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'sensitive_review')?.[0];
-    if (!route || !event.pull_request || !event.ci || !this.host.config.forgejo) return;
+    if (!route || !event.pull_request || !event.ci || !this.host.config.forgeAccess) return;
     const key = this.host.issueKey(event) + ':' + route + ':' + event.ci.commit_sha.slice(0, 8);
     if (this.host.jobs.list().some((job) => job.key === key)) return;
     const policy = this.host.config.mergePolicy.get(event.repository.full_name.toLowerCase());
@@ -48,7 +48,7 @@ export class SecurityReview {
   async checkSecurityReview(job: Job): Promise<void> {
     const event = job.event;
     if (job.infra_kind === 'clone' && job.status === 'queued') return;
-    if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
+    if (!this.host.config.forgeAccess || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
@@ -89,7 +89,7 @@ export class SecurityReview {
   async handOverAfterSecurity(job: Job): Promise<void> {
     const event = job.event;
     if (job.infra_kind === 'clone' && job.status === 'queued') return;
-    if (!this.host.config.forgejo || !event?.pull_request || !event.ci) return;
+    if (!this.host.config.forgeAccess || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
       if (!pr || pr.state !== 'open' || pr.merged || pr.head?.sha !== event.ci.commit_sha) return;
