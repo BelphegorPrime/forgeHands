@@ -35,6 +35,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   const packageVersion = JSON.parse(readFileSync(join(work, 'package.json'), 'utf8')).version;
   git(work, 'add', '.');
   git(work, 'commit', '-qm', 'previous release');
+  const baseline = git(work, 'rev-parse', 'HEAD');
   git(work, 'tag', 'v' + packageVersion);
   writeFileSync(join(work, 'feature.ts'), 'export const feature = true;\n');
   git(work, 'add', 'feature.ts');
@@ -183,8 +184,19 @@ test('a signed release command opens one real Git proposal, checks a separately 
   assert.equal(posts, 1);
   assert.deepEqual(jobs.list(), []);
   assert.ok(observed);
-  const remotePr = observed as unknown as { head: { ref: string; sha: string }; number: number };
+  const remotePr = observed as unknown as { head: { ref: string; sha: string }; number: number; body: string };
   const { ref, sha } = remotePr.head;
+  const proposalBody = remotePr.body;
+  assert.ok(
+    proposalBody.includes(
+      '[Release commit range](' + primary + '/' + repo + '/compare/' + baseline + '...' + source + ')',
+    ),
+  );
+  assert.ok(proposalBody.includes('Exact proposal head: `' + sha + '`'));
+  assert.match(proposalBody, /- \[ \] Reconcile the changelog/);
+  assert.match(proposalBody, /breaking changes.*upgrade guidance/i);
+  assert.match(proposalBody, /package\.json.*package-lock\.json.*openapi\.yaml/);
+  assert.match(proposalBody, /separate operator approval/);
   assert.equal(git(bare, 'rev-parse', 'refs/heads/master'), source);
   assert.equal(git(bare, 'tag', '--list'), 'v' + packageVersion);
   assert.deepEqual(git(bare, 'diff', '--name-only', source, sha).split('\n').sort(), names.sort());
