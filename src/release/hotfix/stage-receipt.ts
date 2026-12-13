@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { decodeRecord } from '../utils/decoder.ts';
-import { type HotfixWorkerBinding, readHotfixWorker } from './hotfix-worker.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { type HotfixWorkerBinding, readHotfixWorker } from '../hotfix-worker.ts';
 
 const maxBytes = 4096;
 const positive = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
