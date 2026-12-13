@@ -1,8 +1,8 @@
 import type { PullRequest } from '../../types/forge.ts';
-import { hotfixPullMatches, readHotfixWorker } from '../hotfix-worker.ts';
 import { createHotfixMetadataCommit } from './metadata-commit.ts';
 import { dispatchVerifiedHotfixStage, type HotfixStageDispatch } from './stage-dispatch.ts';
 import { writeHotfixStageReceipt } from './stage-receipt.ts';
+import { hotfixPullMatches, readHotfixWorker } from './worker.ts';
 
 interface StageTransport {
   readPull(number: number): Promise<PullRequest | null>;
