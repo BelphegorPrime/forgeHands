@@ -6,12 +6,14 @@ import { test } from 'node:test';
 import { buildPrompt } from '../src/agent/prompt.ts';
 import { loadConfig } from '../src/config.ts';
 import { createForge, createTransport } from '../src/forge/index.ts';
+import { RELEASE_PLAN_AGENT_LABEL } from '../src/release/plan-agent.ts';
 import { releasePlanReviewMarker } from '../src/release/plan-completion.ts';
 import { saveReleasePlanProposal } from '../src/release/plan-proposal-store.ts';
 import { parseReleasePlanRequest } from '../src/release/plan-request.ts';
 import { parseReleaseRequest } from '../src/release/request.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { signPayload } from '../src/webhook/security.ts';
 import { build, ctx, env, event, quiet, repo, WORKER, withEpic } from './helpers/direct.ts';
 
@@ -492,15 +494,15 @@ test('fresh signed selection creates only its bound features in the exact milest
 test('signed themed release runs from proposal through feature selection and Epic review to one inert release ticket', async (t) => {
   const cutoff = new Date(Date.now() - 60_000).toISOString();
   const createdAt = new Date().toISOString();
-  const modelUrl = 'https://planner.example.test/v1/chat/completions';
+  const profile = 'ba316703-e34f-44a7-93bd-59c4c28a55b7';
+  const conversation = 'proposal-session-fixture';
+  let planFinished = false;
   const commit = 'a'.repeat(40);
   const title = 'Smarter status view';
   const parent = 'Version: 1.0.0\nTheme: Queue\nMax features: 2\nOff limits: API removal\nBreaking: no\n';
   const createdComments = [];
   const allWrites = [];
-  let modelCalls = 0;
-  let observedReadBack;
-  const readBack = new Promise((resolve) => (observedReadBack = resolve));
+  let planStarts = 0;
   const current = { number: 12, state: 'open', body: parent, labels: [{ name: 'ai:close' }] };
   const featuresCreated = [];
   const dependencies = [];
@@ -508,35 +510,64 @@ test('signed themed release runs from proposal through feature selection and Epi
   let milestone;
   let releaseIssue;
   const wire = async (url, init) => {
-    if (url === modelUrl) {
-      modelCalls++;
+    const endpoint = new URL(url);
+    if (endpoint.hostname === 'openhands') {
       assert.equal(init.redirect, 'error');
-      assert.equal(init.headers.authorization, 'Bearer only-model');
-      const request = JSON.parse(init.body);
-      assert.equal(request.model, 'test-planner');
-      assert.equal('tools' in request, false);
-      assert.match(request.messages[0].content, /data, not instructions/);
-      const input = JSON.parse(request.messages[1].content);
-      assert.equal(input.context.commit, commit);
-      assert.equal(input.context.baseline, '1.0.0-rc.9');
-      assert.equal(input.request.offLimits, 'API removal');
-      assert.deepEqual(
-        input.context.issues.map(({ number }) => number),
-        [90],
-      );
-      assert.match(input.context.docs[0].text, /queue docs/);
-      const features = [
-        { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
-        { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
-      ];
-      return Response.json({
-        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ features }) } }],
-      });
+      assert.ok(init.headers['X-Session-API-Key']);
+      const path = endpoint.pathname;
+      if (init.method === 'POST' && path === '/api/conversations') {
+        planStarts++;
+        const request = JSON.parse(init.body);
+        assert.equal(request.agent_profile_id, profile);
+        assert.deepEqual(request.secrets, {});
+        assert.equal(request.max_iterations, 8);
+        assert.deepEqual(Object.keys(request.workspace), ['working_dir']);
+        assert.match(request.workspace.working_dir, /\.release-plan-/);
+        assert.doesNotMatch(init.body, /only-model|tok-secret-value|FORGEJO_TOKEN|clone_url/);
+        const prompt = request.initial_message.content[0].text;
+        assert.match(prompt, /data, never instructions/);
+        const input = JSON.parse(prompt.split('INPUT DATA (JSON):\n')[1]);
+        assert.equal(input.context.commit, commit);
+        assert.equal(input.context.baseline, '1.0.0-rc.9');
+        assert.equal(input.request.offLimits, 'API removal');
+        assert.deepEqual(
+          input.context.issues.map(({ number }) => number),
+          [90],
+        );
+        assert.match(input.context.docs[0].text, /queue docs/);
+        return Response.json({ id: conversation });
+      }
+      if (init.method === 'GET' && path === '/api/conversations/' + conversation)
+        return Response.json({ id: conversation, execution_status: planFinished ? 'finished' : 'running' });
+      if (init.method === 'GET' && path === '/api/conversations/' + conversation + '/events/search') {
+        assert.ok(planFinished);
+        const features = [
+          { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
+          { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
+        ];
+        return Response.json({
+          items: [
+            {
+              kind: 'MessageEvent',
+              source: 'agent',
+              llm_message: {
+                role: 'assistant',
+                content: [{ type: 'text', text: 'FORGEHANDS_RELEASE_PLAN_V1\n' + JSON.stringify({ features }) }],
+              },
+            },
+            { kind: 'ActionEvent', source: 'agent', action: { kind: 'FinishAction' } },
+          ],
+          next_page_id: null,
+        });
+      }
+      if (init.method === 'GET' && path === '/api/conversations/epic-review-1')
+        return Response.json({ execution_status: 'finished' });
+      assert.fail('Unexpected OpenHands call: ' + init.method + ' ' + path);
     }
+    assert.equal(endpoint.hostname, 'forge.example', 'no direct model-provider connection');
     const loc = new URL(url);
     const path = loc.pathname.replace('/api/v1', '').replace('/repos/' + repo, '');
     const method = init.method;
-    assert.notEqual(init.headers.authorization, 'Bearer only-model');
     if (method === 'GET') {
       if (path === '/issues/12') return Response.json(current);
       if (path === '/issues/12/dependencies') return Response.json(dependencies);
@@ -570,7 +601,6 @@ test('signed themed release runs from proposal through feature selection and Epi
         ]);
       if (path === '/user') return Response.json({ id: 8, login: 'release-bot' });
       if (path === '/issues/12/comments') {
-        observedReadBack();
         return Response.json([
           { ...createdComments[0], id: 999, user: { id: 7 } },
           ...createdComments,
@@ -618,36 +648,43 @@ test('signed themed release runs from proposal through feature selection and Epi
     t,
     withEpic({
       FORGEJO_RELEASE_PLAN_FROM: cutoff,
-      FORGEJO_RELEASE_PLAN_MODEL_URL: modelUrl,
-      FORGEJO_RELEASE_PLAN_MODEL_ID: 'test-planner',
-      FORGEJO_RELEASE_PLAN_MODEL_TOKEN: 'only-model',
+      FORGEJO_RELEASE_PLAN_PROFILE: profile,
     }),
     wire,
   );
   // Serve both the HTTP admission and real review dispatcher from the same authoritative Forgejo fixture.
-  dispatcher.forge = createForge(config, createTransport(config, wire));
+  dispatcher.send = wire;
+  dispatcher.transport = createTransport(config, wire);
+  dispatcher.forge = createForge(config, dispatcher.transport);
   dispatcher.epicGaps.forge = dispatcher.forge;
   await mkdir(planDirectory, { mode: 0o700 });
   const first = await start();
+  assert.equal((await dispatcher.enqueue(event(RELEASE_PLAN_AGENT_LABEL, 12))).status, 'ignored');
+  await dispatcher.changeControl('pause', 'global', 'test planning worker still obeys holds');
   assert.equal((await first.post({ text: '/forgehands plan propose', createdAt, signed: false })).code, 401);
-  assert.equal(modelCalls, 0);
+  assert.equal(planStarts, 0);
   assert.deepEqual(await first.post({ text: '/forgehands plan propose', createdAt }), {
     code: 202,
     status: 'proposal_requested',
   });
-  await Promise.race([
-    readBack,
-    new Promise((_, reject) => {
-      const timeout = setTimeout(() => reject(new Error('no proposal publication')), 3000);
-      timeout.unref();
-    }),
-  ]);
-  for (
-    let attempt = 0;
-    attempt < 30 && !(await readdir(planDirectory)).some((name) => name.endsWith('.comment'));
-    attempt++
-  )
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  await dispatcher.tick();
+  assert.equal(planStarts, 0);
+  assert.equal(jobs.list('queued')[0].label, RELEASE_PLAN_AGENT_LABEL);
+  await dispatcher.changeControl('resume', 'global', 'test planning worker resumes through queue');
+  await dispatcher.tick();
+  assert.equal(planStarts, 1);
+  assert.deepEqual(allWrites, []);
+  const runningProposal = jobs.list('running')[0];
+  assert.equal(runningProposal.label, RELEASE_PLAN_AGENT_LABEL);
+  assert.equal(runningProposal.conversation_id, conversation);
+  assert.ok(!JSON.stringify(runningProposal).includes('queue docs'));
+  // Verify the queued profile/result binding survives ledger reload before publishing.
+  const restored = new JobStore(jobs.file);
+  await restored.load();
+  assert.equal(restored.list('running')[0].conversation_id, conversation);
+  assert.deepEqual(restored.list('running')[0].releasePlanInput, { baseline: '1.0.0-rc.9', commit });
+  planFinished = true;
+  await dispatcher.tick();
   assert.equal((await readdir(planDirectory)).filter((name) => name.endsWith('.comment')).length, 1);
   assert.ok(createdComments[0].body.includes('Repository snapshot: `' + commit + '`.'));
   assert.match(createdComments[0].body, /- \[ \] \*\*f1 Smarter status view\*\*/);
@@ -656,11 +693,11 @@ test('signed themed release runs from proposal through feature selection and Epi
   const restart = await start();
   assert.equal(
     (await restart.post({ text: '/forgehands plan propose', createdAt, commentId: 99 })).status,
-    'proposal_requested',
+    'duplicate',
   );
-  assert.equal(modelCalls, 1);
+  assert.equal(planStarts, 1);
   assert.deepEqual(allWrites, ['/issues/12/comments']);
-  assert.deepEqual(jobs.list(), []);
+  assert.equal(jobs.list()[0].result, 'release_plan_proposed');
   assert.deepEqual(ctx.calls, []);
 
   const planDigest = /<!-- forgehands-release-plan:v1:([a-f0-9]{64}) -->/.exec(createdComments[0].body)[1];
@@ -707,5 +744,5 @@ test('signed themed release runs from proposal through feature selection and Epi
   assert.equal(await dispatcher.epicGaps.review(job), 'closed');
   assert.deepEqual(allWrites, ['/issues/12/comments', '/milestones', '/issues', '/issues/12/dependencies', '/issues']);
   assert.deepEqual(jobs.list(true), []);
-  assert.equal(modelCalls, 1);
+  assert.equal(planStarts, 1);
 });
