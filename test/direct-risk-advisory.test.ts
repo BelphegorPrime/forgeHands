@@ -179,3 +179,46 @@ test('a restart and a moved head recompute a fresh explanation instead of reusin
   assert.equal(record.mergeBase, null);
   assert.deepEqual(record.missingEvidence, ['diff_unknown']);
 });
+
+const collisionPolicy = () => ({
+  'owner/hello': {
+    deny: ['compose.yaml', '.github/**', 'docs/**/*.secret'],
+    risk: {
+      mode: 'advisory',
+      rules: [
+        {
+          id: 'checks',
+          severity: 'high',
+          paths: ['db/migrations/**'],
+          required_checks: ['a', 'b', 'a,check_missing:b'],
+        },
+      ],
+      trusted_check_publishers: ['ci-bot'],
+    },
+  },
+});
+
+const statusOf = (names) => ({
+  sha: HEAD,
+  total_count: names.length,
+  statuses: names.map((context) => ({ context, state: 'success', creator: { login: 'ci-bot' } })),
+});
+
+test('different missing evidence on the same head is logged again instead of sharing a dedupe key', async () => {
+  const risked = await mergerFor(routesFor(HEAD, { ci: false }), {
+    MERGE_POLICY: JSON.stringify(collisionPolicy()),
+  });
+  const store = await ledger('evidence-ledger.json');
+  risked.merger.ledger = store;
+  const lines = capture(risked.merger);
+  risked.merger.forge.riskDiff = async (_repository, _number, head) => completeDiff(head);
+  let reads = 0;
+  risked.merger.forge.riskCommitStatus = async () =>
+    reads++ === 0 ? statusOf(['a,check_missing:b']) : statusOf(['a', 'b']);
+
+  assert.equal(await risked.merger.handle(approvedEvent()), 'ci_not_green');
+  assert.equal(await risked.merger.handle(approvedEvent()), 'ci_not_green');
+
+  const refusals = lines.filter((line) => line.includes('not merged: ci_not_green'));
+  assert.equal(refusals.length, 2, 'both evidence lists are logged for the same head and policy revision');
+});

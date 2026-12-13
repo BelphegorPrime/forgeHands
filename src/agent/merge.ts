@@ -55,15 +55,16 @@ const riskFields = (risk: RiskRecord): string =>
   ' missing ' +
   riskList(risk.missingEvidence);
 // The dedupe key includes the policy revision and the evidence, so a changed assessment of the same head is logged again.
+// Arrays are serialized as arrays, not joined, so two different evidence lists can never share a key.
 const riskSignature = (risk: RiskRecord): string =>
-  [
+  JSON.stringify([
     risk.severity,
     risk.policyRevision,
     risk.head,
     risk.mergeBase ?? '',
-    risk.matchedRuleIds.join(','),
-    risk.missingEvidence.join(','),
-  ].join('|');
+    risk.matchedRuleIds,
+    risk.missingEvidence,
+  ]);
 
 // Merges the pull request of an agent issue (or of a dependency bot, BOT_AUTHORS) once the reviewer approved it, CI is green and it touches no protected path.
 // What may merge is the operator's decision (MERGE_POLICY, per repository), never the repository's or the agent's.
