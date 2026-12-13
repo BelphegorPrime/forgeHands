@@ -445,6 +445,8 @@ export interface ProviderBreakerRecord {
   retry_at: number | null;
   trial: BreakerTrial | null;
   failures: ProviderFailureRecord[];
+  /** Persisted only when a confirmed half-open recovery trial succeeds. */
+  recovered_at?: number;
 }
 
 /** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
