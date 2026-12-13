@@ -1,6 +1,7 @@
 import { agentApi } from '../forge/index.ts';
 import { releasePlanReviewMarker } from '../release/plan-completion.ts';
 import type { DirectConfig, ForgeEvent } from '../types.ts';
+import { OPERATOR_QUESTION_MARKER } from '../utils/markers.ts';
 import type { CheckFacts } from './checks.ts';
 import { checkFactsLines } from './checks.ts';
 import { isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from './operator.ts';
@@ -783,7 +784,8 @@ export function preflightNoteLines(notes: string[]): string[] {
 
 // One unambiguous marker for a genuine question that needs an operator decision, shared by the planner and worker issue prompts and placed
 // before the untrusted issue body, so issue text cannot forge the instruction and ordinary handoffs are not mistaken for a question.
-export const OPERATOR_QUESTION_MARKER = 'Operator question:';
+export { OPERATOR_QUESTION_MARKER };
+
 const OPERATOR_QUESTION_LINES: string[] = [
   'Operator questions: when you post a genuine question that needs an operator decision on this issue (not in a pull request), put the next line on its own exact line after the AI disclosure:',
   OPERATOR_QUESTION_MARKER,

@@ -1,5 +1,5 @@
 import type { Comment, Forge, Issue } from '../types/forge.ts';
-import { OPERATOR_QUESTION_MARKER } from './prompt.ts';
+import { isOperatorQuestionLine } from '../utils/markers.ts';
 
 function hasQuestionMarker(body: string): boolean {
   let fence: { char: string; width: number } | undefined;
@@ -11,7 +11,7 @@ function hasQuestionMarker(body: string): boolean {
       }
     } else if (delimiter && (delimiter[1][0] !== '`' || !delimiter[2].includes('`'))) {
       fence = { char: delimiter[1][0], width: delimiter[1].length };
-    } else if (raw === OPERATOR_QUESTION_MARKER) {
+    } else if (isOperatorQuestionLine(raw)) {
       return true;
     }
   }

@@ -1,9 +1,9 @@
-import { forgeTraits } from '../forge/traits.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
+import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
@@ -47,6 +47,7 @@ import {
   REVIEW_FINDING_LIMIT,
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
+import { reviewEscalationMarker } from '../utils/markers.ts';
 import { isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
@@ -963,12 +964,18 @@ export class Dispatcher {
       escalation.id = randomUUID();
       await this.jobs.persist(this.now());
     }
-    const marker = '<!-- forgehands:review-escalation:' + escalation.id + ' -->';
+    const marker = reviewEscalationMarker.format(escalation.id);
+    const endsWithMarker = (body: string) => {
+      const lines = body.split('\n');
+      return (
+        lines.length > 2 && lines.at(-2) === '' && reviewEscalationMarker.read(lines.at(-1)!)?.[0] === escalation.id
+      );
+    };
     const login = retry ? await this.forge.agentLogin?.() : null;
     const posted =
       login &&
       (await this.forge.listComments(repository, number, 100)).some(
-        (comment) => comment.user?.login?.toLowerCase() === login && comment.body.endsWith('\n\n' + marker),
+        (comment) => comment.user?.login?.toLowerCase() === login && endsWithMarker(comment.body),
       );
     if (!posted) {
       await this.merger.remark(
@@ -1287,7 +1294,9 @@ export class Dispatcher {
     const route = label ? this.config.routes.get(label) : undefined;
     if (!label || route?.kind !== 'ci_success' || !sha || !job.event.pull_request || !job.round_finding?.reviewer)
       return false;
-    const login = await this.forgeLoginForToken(this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret]);
+    const login = await this.forgeLoginForToken(
+      this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret],
+    );
     if (!login || login !== job.round_finding?.reviewer) return false;
     const event: ForgeEvent = {
       ...job.event,
@@ -2857,7 +2866,8 @@ export class Dispatcher {
       const route = this.config.routes.get(job.label);
       const secrets = this.config.agentSecrets;
       const hasWorkerToken = Boolean(
-        secrets[forgeTraits(this.config).tokenSecret] || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+        secrets[forgeTraits(this.config).tokenSecret] ||
+          (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
       );
       const capture =
         job.status === 'queued' &&

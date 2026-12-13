@@ -4,6 +4,7 @@ import { isDry } from '../dry.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job } from '../types.ts';
 import { decodeRecord } from '../utils/decoder.ts';
+import { plannedReleaseMarker, planReviewMarker } from '../utils/markers.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readReleasePlanProposal } from './plan-proposal-store.ts';
 import { parseReleasePlanRequest } from './plan-request.ts';
@@ -132,7 +133,7 @@ export async function prepareReleasePlanReview(config: DirectConfig, forge: Forg
 export function releasePlanReviewMarker(binding: ReleasePlanReview, head: string) {
   if (!sha(head) || !digest(binding.digest) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(binding.nonce))
     return null;
-  return '<!-- forgehands-release-plan-review:v1:' + binding.digest + ':' + head + ':' + binding.nonce + ' -->';
+  return planReviewMarker.format(binding.digest, head, binding.nonce);
 }
 
 export async function completeReleasePlanReview(config: DirectConfig, forge: Forge, job: Job, now: number) {
@@ -207,7 +208,7 @@ export async function completeReleasePlanReview(config: DirectConfig, forge: For
   if (!forge.createIssue) return blocked('release_plan_ticket_api_unavailable');
 
   const key = planKey(repository, issue) + '.release-ticket';
-  const hint = '<!-- forgehands-planned-release:v1:' + selected.digest + ' -->';
+  const hint = plannedReleaseMarker.format(selected.digest);
   const title = 'Release ' + selected.request.version;
   const body = [
     'Release plan #' + issue + '.',

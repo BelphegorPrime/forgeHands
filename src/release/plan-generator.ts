@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { decodeBase64, decodeKnowledgeText } from '../forge/knowledge.ts';
 import type { Transport } from '../types/forge.ts';
 import { decodeRecord } from '../utils/decoder.ts';
+import { releasePlanMarker } from '../utils/markers.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { planRequestMatches, readReleasePlanProposal, saveReleasePlanProposal } from './plan-proposal-store.ts';
 import { checkReleasePlanVersion, parseReleasePlanRequest } from './plan-request.ts';
@@ -132,7 +133,7 @@ function commentFor(proposal: Bound) {
         (breaking ? '; breaking' : ''),
     ),
     '',
-    '<!-- forgehands-release-plan:v1:' + proposal.digest + ' -->',
+    releasePlanMarker.format(proposal.digest),
   ].join('\n');
 }
 

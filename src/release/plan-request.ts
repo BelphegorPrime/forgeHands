@@ -1,3 +1,4 @@
+import { htmlCommentCarry } from '../utils/markers.ts';
 import { compareSemVer, parseSemVer } from './semver.ts';
 
 const fields = ['version', 'theme', 'max features', 'off limits', 'breaking', 'target date'] as const;
@@ -22,11 +23,10 @@ export function parseReleasePlanRequest(body: string) {
       if (match && match[1][0] === fence.char && match[1].length >= fence.count) fence = null;
       continue;
     }
-    if (comment || raw.includes('<!--')) {
+    const carried = htmlCommentCarry(raw, comment);
+    if (carried !== null) {
       // Ignore the whole line when a comment opens/closes to prevent commented fields being read as policy.
-      const lastOpen = raw.lastIndexOf('<!--');
-      const lastClose = raw.lastIndexOf('-->');
-      if (lastOpen >= 0 || lastClose >= 0) comment = lastOpen > lastClose;
+      comment = carried;
       continue;
     }
     const start = /^ {0,3}(`{3,}|~{3,})/.exec(raw);

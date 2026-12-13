@@ -1,6 +1,6 @@
 import type { Comment } from '../types/forge.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
-import { OPERATOR_QUESTION_MARKER } from './prompt.ts';
+import { isOperatorQuestionLine } from '../utils/markers.ts';
 
 const decodePlannerCommentBody: Decoder<string[]> = (input) => {
   if (typeof input !== 'string') return decodeIssue('invalid_type');
@@ -50,7 +50,7 @@ export function finalPlannerComment(
 export function isPlannerQuestion(lines: string[]): boolean {
   // The prompt defines a standalone marker, followed by the actual question. Do not match examples,
   // quotes or indented code blocks, or allow an empty marker to move a job to the human queue.
-  if (lines[0].trimEnd() !== OPERATOR_QUESTION_MARKER) return false;
+  if (!isOperatorQuestionLine(lines[0].trimEnd())) return false;
   const question = lines.slice(1).find((line) => line.trim());
   return Boolean(question && !/^(?: {4}|\t|\s*(?:>|`{3}|~{3}))/.test(question));
 }
