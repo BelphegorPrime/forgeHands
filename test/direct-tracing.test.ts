@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
@@ -15,6 +16,7 @@ import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import type { Tracing, TraceName, TraceResult } from '../src/trace.ts';
+import type { TraceConfig } from '../src/types.ts';
 import { env, quiet, repo } from './helpers/direct.ts';
 
 interface Recorded {
@@ -149,6 +151,36 @@ async function setup(
 }
 
 const named = (tracing: RecordingTracing, name: TraceName) => tracing.spans.filter((span) => span.name === name);
+
+const traceConfig = (settings: NodeJS.ProcessEnv): NonNullable<TraceConfig> => {
+  const config = loadConfig(env(settings));
+  assert.equal(config.mode, 'direct');
+  assert.ok(config.tracing, 'tracing is configured');
+  return config.tracing;
+};
+
+interface CollectorSpan {
+  name: string;
+  traceId: string;
+  spanId: string;
+  parentId: string;
+}
+
+// The Collector debug exporter writes one `Span #n` block per span; parse those blocks so ancestry can be checked.
+const collectorSpans = (log: string): CollectorSpan[] =>
+  log.split(/^\s*Span #\d+\s*$/m).flatMap((record) => {
+    const field = (label: string) => record.match(new RegExp(`^\\s*${label}\\s*:\\s*(\\S+)\\s*$`, 'm'))?.[1];
+    const traceId = field('Trace ID');
+    const spanId = field('ID');
+    const name = field('Name');
+    if (!traceId || !spanId || !name) return [];
+    return [{ name, traceId, spanId, parentId: field('Parent ID') ?? '' }];
+  });
+
+const chainComplete = (spans: CollectorSpan[], traceId: string) =>
+  ['forgejo.webhook', 'dispatch.queue_wait', 'dispatch.job', 'openhands.start'].every((name) =>
+    spans.some((span) => span.traceId === traceId && span.name === name),
+  );
 
 test('two accepted deliveries keep separate traces across queue wait, dispatch and start', async (t) => {
   const clock = { at: 1_000_000 };
@@ -334,7 +366,7 @@ test(
   { skip: !process.env.OTEL_SMOKE_ENDPOINT },
   async (t) => {
     const { createTracing } = await import('../src/trace.ts');
-    const tracing = await createTracing({ url: process.env.OTEL_SMOKE_ENDPOINT!, timeoutMs: 2_000 });
+    const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
     assert.equal(tracing.enabled, true);
     const h = await setup(t, tracing);
     await h.dispatcher.changeControl('pause', {}, 'trace test');
@@ -342,10 +374,13 @@ test(
     await h.post(2, 'd2');
     await h.dispatcher.changeControl('resume', {}, 'trace test');
     await h.dispatcher.tick();
-    const traceIds = h.calls
+    const starts = h.calls
       .filter((call) => call.method === 'POST' && call.path === '/api/conversations')
-      .map((call) => call.headers.traceparent!.split('-')[1]);
-    assert.equal(new Set(traceIds).size, 2);
+      .map((call) => {
+        const [, traceId, spanId] = call.headers.traceparent!.split('-');
+        return { traceId, spanId };
+      });
+    assert.equal(new Set(starts.map((start) => start.traceId)).size, 2);
     await tracing.shutdown();
 
     const log = process.env.OTEL_SMOKE_COLLECTOR_LOG;
@@ -353,9 +388,32 @@ test(
       t.diagnostic('Export attempted; check the Collector debug log for receipt');
       return;
     }
-    const received = await readFile(log, 'utf8');
-    for (const traceId of traceIds) assert.match(received, new RegExp(traceId));
-    for (const name of ['forgejo.webhook', 'dispatch.queue_wait', 'dispatch.job', 'openhands.start'])
-      assert.match(received, new RegExp(`Name\\s*:\\s*${name.replace('.', '\\.')}`));
+
+    // Export is fire-and-forget, so wait a bounded time for both four-span chains instead of racing the log.
+    const deadline = performance.now() + 5_000;
+    let spans: CollectorSpan[] = [];
+    do {
+      spans = collectorSpans(await readFile(log, 'utf8'));
+      if (starts.every((start) => chainComplete(spans, start.traceId))) break;
+      await delay(50);
+    } while (performance.now() < deadline);
+
+    for (const { traceId, spanId } of starts) {
+      for (const name of ['forgejo.webhook', 'dispatch.queue_wait', 'dispatch.job', 'openhands.start'])
+        assert.ok(
+          spans.some((span) => span.traceId === traceId && span.name === name),
+          `Collector log has ${name} for trace ${traceId}`,
+        );
+      const own = spans.filter((span) => span.traceId === traceId);
+      const webhook = own.find((span) => span.name === 'forgejo.webhook')!;
+      const queue = own.find((span) => span.name === 'dispatch.queue_wait')!;
+      const dispatch = own.find((span) => span.name === 'dispatch.job')!;
+      const start = own.find((span) => span.name === 'openhands.start')!;
+      assert.match(webhook.parentId, /^0*$/, 'the webhook span is a trace root');
+      assert.equal(queue.parentId, webhook.spanId, 'queue wait is a child of the webhook');
+      assert.equal(dispatch.parentId, queue.spanId, 'dispatch is a child of the queue wait');
+      assert.equal(start.parentId, dispatch.spanId, 'start is a child of dispatch');
+      assert.equal(start.spanId, spanId, 'the exported start span is the outbound traceparent span');
+    }
   },
 );
