@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { decodeRuntimeLimitRecord, type RuntimeLimitRecord } from '../agent/control-limits.ts';
+import {
+  decodeLimitRecord,
+  decodeRuntimeLimitRecord,
+  type LimitRecord,
+  type RuntimeLimitRecord,
+} from '../agent/control-limits.ts';
 import {
   type DecisionContinuation,
   type DecisionRecord,
@@ -130,6 +135,7 @@ export type LedgerMeta = {
   control?: Record<string, ControlRecord>;
   idle_alert?: { since: number | null; alerted: boolean };
   control_limits?: RuntimeLimitRecord;
+  limit_override?: LimitRecord;
 };
 
 // A copy a commit may change freely. A record keyed by a name taken from outside stays prototype-less, so a name such as `__proto__` stays plain data.
@@ -927,6 +933,11 @@ const META: Collection = {
       const limits = decodeRuntimeLimitRecord(raw.control_limits);
       if (limits) store.ledgerMeta.control_limits = limits;
       else drop('meta.control_limits', 'control_limits');
+    }
+    if (raw.limit_override !== undefined) {
+      const override = decodeLimitRecord(raw.limit_override);
+      if (override.ok) store.ledgerMeta.limit_override = override.value;
+      else drop('meta.limit_override', 'limit_override');
     }
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
