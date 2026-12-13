@@ -518,6 +518,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
   if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
     throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  const hotfixFrom = env.FORGEJO_HOTFIX_HOLD_FROM;
+  const hotfixHoldFrom = hotfixFrom ? parseCommentTime(hotfixFrom) : null;
+  if (
+    hotfixFrom &&
+    (hotfixHoldFrom === null ||
+      !direct ||
+      forge !== 'forgejo' ||
+      !humanLogin ||
+      ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+  )
+    throw new Error(
+      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
+    );
   // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
   const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
   const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
@@ -587,6 +600,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseHoldFrom,
+    hotfixHoldFrom,
     releasePlanFrom,
     releasePlanProfile,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
