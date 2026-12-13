@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
-import { test, type TestContext } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
+import { type TestContext, test } from 'node:test';
+import { setTimeout as delay, setImmediate } from 'node:timers/promises';
 import { loadConfig } from '../src/config.ts';
 import type { TraceConfig } from '../src/types.ts';
 import { env } from './helpers/direct.ts';
@@ -286,10 +287,37 @@ for (const status of [500, undefined]) {
   });
 }
 
-test('real Collector receives production spans', { skip: !process.env.OTEL_SMOKE_ENDPOINT }, async () => {
+test('real Collector receives the exact trace span', { skip: !process.env.OTEL_SMOKE_ENDPOINT }, async (t) => {
+  const log = process.env.OTEL_SMOKE_COLLECTOR_LOG;
+  assert.ok(log, 'OTEL_SMOKE_COLLECTOR_LOG must point to the disposable Collector debug log');
   const { createTracing } = await import('../src/trace.ts');
   const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
   assert.equal(tracing.enabled, true);
-  tracing.start('openhands.start').end('started');
+  t.after(() => tracing.shutdown());
+  const span = tracing.start('openhands.start');
+  const header = span.traceparent();
+  assert.match(header ?? '', /^00-[a-f0-9]{32}-[a-f0-9]{16}-[a-f0-9]{2}$/);
+  const [, traceId, spanId] = header!.split('-');
+  span.end('started');
   await tracing.shutdown();
+
+  // The fail-open exporter cannot report unsuccessful delivery via shutdown. Require the exact new span on the collector side.
+  const deadline = performance.now() + 5_000;
+  do {
+    const received = await readFile(log, 'utf8');
+    const spans = received.split(/^\s*Span #\d+\s*$/m);
+    if (
+      spans.some(
+        (record) =>
+          new RegExp('^\\s*Trace ID\\s*:\\s*' + traceId + '\\s*$', 'm').test(record) &&
+          new RegExp('^\\s*ID\\s*:\\s*' + spanId + '\\s*$', 'm').test(record) &&
+          /^\s*Name\s*:\s*openhands\.start\s*$/m.test(record),
+      )
+    ) {
+      t.diagnostic('Collector received openhands.start for the exact generated trace and span IDs');
+      return;
+    }
+    await delay(50);
+  } while (performance.now() < deadline);
+  assert.fail('Collector debug log did not contain the exact generated openhands.start span');
 });
