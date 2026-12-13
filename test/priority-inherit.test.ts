@@ -33,13 +33,14 @@ function queued(jobs, number, created) {
   jobs.add({ key: 'o/a#' + number + ':ai:ready', label: 'ai:ready', event: ticket(number), status: 'queued', created });
 }
 // A ticket held back by its open dependencies, set by HUMAN_LOGIN with the given priority label.
-function waiting(jobs, number, waitingFor, created, label) {
+function waiting(jobs, number, waitingFor, created, label, verifiedLocal) {
   jobs.add({
     key: 'o/a#' + number + ':ai:ready',
     label: 'ai:ready',
     event: ticket(number),
     status: 'waiting',
     waiting_for: waitingFor,
+    waiting_for_local: verifiedLocal,
     created,
   });
   if (label) {
@@ -170,8 +171,9 @@ test('legacy wait numbers are refreshed from the forge before they can lend prio
   queued(jobs, 1, ctx.clock);
   queued(jobs, 3, ctx.clock + 1);
   queued(jobs, 4, ctx.clock + 2);
-  waiting(jobs, 9, [3, 4], ctx.clock + 3, 'prio:urgent');
+  waiting(jobs, 9, [3, 4], ctx.clock + 3, 'prio:urgent', []);
   assert.equal(dispatcher.scheduler.pickNext(ctx.clock, new Set()).event.issue.number, 1);
   assert.deepEqual(await startOrder(dispatcher, jobs, 3), ['o/a#4', 'o/a#1', 'o/a#3']);
   assert.deepEqual(jobs.list('waiting')[0].waiting_for, [3, 4]);
+  assert.deepEqual(jobs.list('waiting')[0].waiting_for_local, [4]);
 });

@@ -29,7 +29,7 @@ export class WaitKeeper {
   cyclePairs = new Set<string>();
   cyclesLogged = new Set<string>();
   // The open dependencies read from the forge for the wait graph: ticket key -> when read and what was open (a failed read is an empty answer).
-  depCache = new Map<string, { at: number; open: string[]; verifiedLocal: string[] }>();
+  depCache = new Map<string, { at: number; open: string[] }>();
   depReads = 0; // reads spent in the current pass
 
   constructor(host: WaitKeeperHost) {
@@ -108,10 +108,9 @@ export class WaitKeeper {
   // The open dependencies of a ticket, read from the forge. Cached per ticket for DEP_CACHE_MS; a failed read counts as none (cached too, so the
   // ticket is not read again in that time); past DEP_READS_PER_PASS reads in a pass the answer is none for now (not cached). A ticket whose jobs are
   // all archived (closed on the status page) is not read: its open dependencies do not hold anything back.
-  async forgeEdges(node: string, verifiedLocalOnly = false): Promise<string[]> {
+  async forgeEdges(node: string): Promise<string[]> {
     const cached = this.depCache.get(node);
-    if (cached && this.host.now() - cached.at < DEP_CACHE_MS)
-      return verifiedLocalOnly ? cached.verifiedLocal : cached.open;
+    if (cached && this.host.now() - cached.at < DEP_CACHE_MS) return cached.open;
     const own = this.host.jobs.list().filter((job) => jobTicketKey(job) === node);
     if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node)) return [];
     if (this.depReads >= DEP_READS_PER_PASS) return [];
@@ -119,14 +118,12 @@ export class WaitKeeper {
     const at = own[0]?.event.repository.full_name ?? repositoryOfKey(node);
     const number = issueOfKey(node);
     let open: string[] = [];
-    let verifiedLocal: string[] = [];
     try {
       const dependencies = await this.host.forge.dependencies(at, number);
       const source = repositoryOfKey(node);
       const active = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open');
-      open = active.map((issue) => source + '#' + issue.number);
-      // Diagnostic output must never mistake an unknown/foreign issue for a same-number local human blocker.
-      verifiedLocal = active
+      // A foreign or unknown ticket number never names a local wait edge.
+      open = active
         .filter(
           (issue) => issue.dependencyRepository === source && Number.isSafeInteger(issue.number) && issue.number > 0,
         )
@@ -137,8 +134,28 @@ export class WaitKeeper {
         error.message,
       );
     }
-    this.depCache.set(node, { at: this.host.now(), open, verifiedLocal });
-    return verifiedLocalOnly ? verifiedLocal : open;
+    this.depCache.set(node, { at: this.host.now(), open });
+    return open;
+  }
+
+  // Legacy bare waits and version-4 rows migrated with an empty local subset can recover
+  // priority only from current, repository-qualified Forge evidence. Share the wait graph's
+  // cache and per-pass read budget; never release or add actual waits during this refresh.
+  async refreshLocalPriorityWaits(): Promise<boolean> {
+    const { config, jobs } = this.host;
+    if (!config.forgeAccess || !config.priorityInherit || !config.priorityLabels.size) return false;
+    let changed = false;
+    for (const job of jobs.list('waiting')) {
+      if (job.event.bot || job.event.pull_request || job.waiting_for_run || !job.waiting_for?.length) continue;
+      if (job.waiting_for_local?.length) continue;
+      const verified = await this.forgeEdges(jobTicketKey(job));
+      if (job.status !== 'waiting' || !job.waiting_for?.length || job.waiting_for_local?.length) continue;
+      const local = [...new Set(verified.map(issueOfKey).filter((number) => job.waiting_for!.includes(number)))];
+      if (!local.length) continue;
+      job.waiting_for_local = local;
+      changed = true;
+    }
+    return changed;
   }
 
   // A same-files wait that closes a cycle is not taken: the older ticket already waits for this one, through explicit dependencies or other waits in
