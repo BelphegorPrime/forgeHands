@@ -21,12 +21,14 @@ export function bindReleasePlanProposal(input: {
   issue: number;
   request: PlanRequest;
   baseline: string;
+  sourceCommit?: string;
   features: unknown;
 }) {
-  const { repository, issue, request, baseline } = input;
+  const { repository, issue, request, baseline, sourceCommit } = input;
   if (
     !repoPattern.test(repository) ||
     !positive(issue) ||
+    (sourceCommit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceCommit)) ||
     !Number.isInteger(request.maxFeatures) ||
     request.maxFeatures < 1 ||
     request.maxFeatures > 20 ||
@@ -61,7 +63,14 @@ export function bindReleasePlanProposal(input: {
     breakingAllowed: request.breakingAllowed,
     targetDate: request.targetDate ?? null,
   };
-  const proposal = { repository, issue, baseline, request: normalized, features };
+  const proposal = {
+    repository,
+    issue,
+    baseline,
+    ...(sourceCommit ? { sourceCommit } : {}),
+    request: normalized,
+    features,
+  };
   return { status: 'proposed', proposal, digest: digestOf(proposal) } as const;
 }
 

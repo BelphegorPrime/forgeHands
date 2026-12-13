@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Issue } from '../types/forge.ts';
+import { decodeRecord } from '../utils/decoder.ts';
 import { parseReleasePlanRequest } from './plan-request.ts';
-import { reservePlanSlot } from './plan-slot.ts';
+import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
 export const proposeReleasePlan = '/forgehands plan propose';
 
@@ -50,6 +52,20 @@ export async function recordReleasePlanRequest(
     const slot = planKey(repository, issue) + '.request';
     const record = JSON.stringify({ version: 1, kind: 'release-plan-request', ...identity, plan: parsed.request });
     const result = await reservePlanSlot(directory, slot, record);
+    if (result === 'different') {
+      const current = await readSlot(join(directory, slot));
+      const saved = decodeRecord(current === null ? null : JSON.parse(current));
+      // A fresh authorized comment may retry a failed model call, but can never alter already pinned fields.
+      if (
+        saved.ok &&
+        saved.value.version === 1 &&
+        saved.value.kind === 'release-plan-request' &&
+        saved.value.repository === repository &&
+        saved.value.issue === issue &&
+        JSON.stringify(saved.value.plan) === JSON.stringify(parsed.request)
+      )
+        return { status: 'duplicate' } as const;
+    }
     return {
       status: result === 'won' ? 'recorded' : result === 'seen' ? 'duplicate' : 'request_already_bound',
     } as const;

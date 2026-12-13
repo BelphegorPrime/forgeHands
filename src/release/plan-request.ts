@@ -68,7 +68,7 @@ export function parseReleasePlanRequest(body: string) {
 export function checkReleasePlanVersion(baseline: string, target: string, hasBreakingChanges: boolean) {
   const prior = parseSemVer(baseline);
   const next = parseSemVer(target);
-  if (!prior || !next || prior.prerelease.length || next.prerelease.length || compareSemVer(next, prior) <= 0)
+  if (!prior || !next || next.prerelease.length || compareSemVer(next, prior) <= 0)
     return blocked('release_plan_invalid_version_range');
   if (hasBreakingChanges && next.major <= prior.major) return blocked('release_plan_breaking_requires_major');
   return { status: 'matched' } as const;

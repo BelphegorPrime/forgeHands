@@ -25,7 +25,10 @@ const pathForProposal = ({ repository, issue }: Plan) => planKey(repository, iss
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 
 /** A trusted proposal producer supplies candidate data, never an approval or runnable job. */
-export async function saveReleasePlanProposal(directory: string, plan: Plan & { baseline: string; features: unknown }) {
+export async function saveReleasePlanProposal(
+  directory: string,
+  plan: Plan & { baseline: string; sourceCommit?: string; features: unknown },
+) {
   return withPrivatePlanDirectory(directory, async () => {
     if (!(await planRequestMatches(directory, plan))) return blocked('release_plan_request_changed');
     const bound = bindReleasePlanProposal(plan);
@@ -33,6 +36,7 @@ export async function saveReleasePlanProposal(directory: string, plan: Plan & { 
     const serialized = JSON.stringify({
       version: 1,
       baseline: plan.baseline,
+      sourceCommit: plan.sourceCommit,
       features: bound.proposal.features,
       digest: bound.digest,
     });
@@ -51,8 +55,10 @@ export async function readReleasePlanProposal(directory: string, repository: str
     const decoded = decodeRecord(slot === null ? null : JSON.parse(slot));
     if (!decoded.ok || decoded.value.version !== 1 || typeof decoded.value.baseline !== 'string')
       return blocked('release_plan_proposal_missing');
-    const { baseline, features, digest } = decoded.value;
-    const bound = bindReleasePlanProposal({ ...plan, baseline, features });
+    const { baseline, features, digest, sourceCommit } = decoded.value;
+    if (sourceCommit !== undefined && typeof sourceCommit !== 'string')
+      return blocked('release_plan_proposal_mismatch');
+    const bound = bindReleasePlanProposal({ ...plan, baseline, sourceCommit, features });
     if (bound.status !== 'proposed' || bound.digest !== digest) return blocked('release_plan_proposal_mismatch');
     return bound;
   });
