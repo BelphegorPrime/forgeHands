@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { collectIdleBlockers } from '../src/agent/idle-blockers.ts';
 import { build, ctx, event, repo, starts } from './helpers/direct.ts';
 
 const hour = 3_600_000;
@@ -114,12 +115,13 @@ test('a changed idle composition does not rearm the period', async () => {
   const first = add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
   await t.dispatcher.tick();
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
+  assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
 
-  t.jobs.remove(first.id);
-  add(t.jobs, 13, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
   ctx.clock += hour;
+  add(t.jobs, 13, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
   await t.dispatcher.tick();
   assert.equal(t.dispatcher.idleState().since, initial);
+  assert.equal(t.dispatcher.idleState().reasons.dependencies, 2, 'the composition changed without a start');
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
 
   ctx.clock = initial + 2 * hour - 1;
@@ -128,6 +130,15 @@ test('a changed idle composition does not rearm the period', async () => {
   ctx.clock += 1;
   await t.dispatcher.tick();
   assert.equal(t.sent.length, 1);
+  assert.match(t.sent[0].text, /dependencies: 2/);
+  assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: true });
+
+  t.jobs.remove(first.id);
+  ctx.clock += 1;
+  await t.dispatcher.tick();
+  assert.equal(t.dispatcher.idleState().since, initial);
+  assert.equal(t.dispatcher.idleState().reasons.dependencies, 1, 'the composition changed again after the send');
+  assert.equal(t.sent.length, 1, 'a changed composition after the send does not enqueue a second alert');
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: true });
 });
 
