@@ -89,7 +89,7 @@ test('documented methods match the served routes', async () => {
     '/api/control/resume',
   ];
   for (const [path, methods] of Object.entries(documented)) {
-    const expected = path === '/api/control/priority' ? ['get', 'post'] : postOnly.includes(path) ? ['post'] : ['get'];
+    const expected = path === '/api/control/limits' ? ['delete', 'post'] : postOnly.includes(path) ? ['post'] : ['get'];
     assert.deepEqual([...methods].sort(), expected, `unexpected methods for ${path}: ${methods.join(', ')}`);
   }
 });
