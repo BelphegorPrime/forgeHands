@@ -8,10 +8,15 @@ import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts'
 import type { Dispatcher } from '../agent/dispatch.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
+import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdReleaseIntent } from '../release/held-intent.ts';
+import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
+import { materializeReleasePlan } from '../release/plan-materialize.ts';
+import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
+import { parseReleasePlanRequest } from '../release/plan-request.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
@@ -101,7 +106,9 @@ export function createApp(
     throw new Error(`cannot read ${openapiPath}: ${(error as Error).message}`);
   }
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
-  const forge = createForge(config, createTransport(config, send));
+  const transport = createTransport(config, send);
+  const forge = createForge(config, transport);
+  const planForge = createReleasePlanForge(transport);
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(
@@ -335,7 +342,13 @@ export function createApp(
     const releasePayload = config.forge === 'forgejo' && event === 'issue_comment' ? recordFields(body) : {};
     const commentFields = recordFields(releasePayload.comment);
     const commandBody = commentFields.body;
-    if (typeof commandBody === 'string' && commandBody.trim() === releaseCommand) {
+    const planCommand = typeof commandBody === 'string' && /^\/forgehands[ \t]+plan(?:\s|$)/.test(commandBody.trim());
+    const planSelection =
+      typeof commandBody === 'string' &&
+      /^\/forgehands plan select [a-f0-9]{64} f[1-9]\d?(?:,f[1-9]\d?)*$/.test(commandBody) &&
+      !/[\r\n]/.test(commandBody) &&
+      commandBody.length <= 200;
+    if (typeof commandBody === 'string' && (planCommand || commandBody.trim() === releaseCommand)) {
       const repositoryName = recordFields(releasePayload.repository).full_name;
       const repository = typeof repositoryName === 'string' ? repositoryName.toLowerCase() : '';
       const issueFields = recordFields(releasePayload.issue);
@@ -347,9 +360,9 @@ export function createApp(
       const sender = typeof senderLogin === 'string' ? senderLogin.toLowerCase() : '';
       if (
         !direct ||
-        !config.releaseCommandRecord ||
+        (planCommand ? config.releasePlanFrom == null : !config.releaseCommandRecord) ||
         releasePayload.action !== 'created' ||
-        commandBody !== releaseCommand ||
+        (planCommand ? commandBody !== proposeReleasePlan && !planSelection : commandBody !== releaseCommand) ||
         issueFields.state !== 'open' ||
         issueFields.pull_request != null ||
         releasePayload.pull_request != null ||
@@ -371,6 +384,83 @@ export function createApp(
       if (isDry(config, repository)) {
         delivered('accepted');
         return json(res, 202, { status: 'dry_run', delivery_id: id });
+      }
+
+      if (planCommand) {
+        const createdAt = freshHeldComment(commentFields.created_at, config.releasePlanFrom!, Date.now());
+        if (createdAt === null) {
+          delivered('ignored');
+          return json(res, 202, { status: 'ignored' });
+        }
+        try {
+          const directory = config.dataFile + '.release-plans';
+          if (planSelection) {
+            const parent = await forge.getIssue(repository, issue.value);
+            if (
+              parent?.number !== issue.value ||
+              parent.state !== 'open' ||
+              parent.pull_request != null ||
+              !parent.body
+            ) {
+              delivered('ignored');
+              return json(res, 409, { status: 'release_plan_parent_unverified' });
+            }
+            const request = parseReleasePlanRequest(parent.body);
+            if (request.status !== 'parsed') {
+              delivered('ignored');
+              return json(res, 409, request);
+            }
+            const proposal = await readReleasePlanProposal(directory, repository, issue.value, request.request);
+            if (proposal.status !== 'proposed') {
+              delivered('ignored');
+              return json(res, 409, proposal);
+            }
+            const result = await materializeReleasePlan({
+              directory,
+              enabled: true,
+              dryRun: false,
+              bound: proposal,
+              signedSelection: { repository, issue: issue.value, body: commandBody },
+              forge: {
+                ...planForge,
+                async readParent(repo, number) {
+                  const value = await forge.getIssue(repo, number);
+                  const fresh = typeof value?.body === 'string' && parseReleasePlanRequest(value.body);
+                  const unchanged =
+                    fresh &&
+                    fresh.status === 'parsed' &&
+                    JSON.stringify(fresh.request) === JSON.stringify(request.request);
+                  return {
+                    number: value?.number,
+                    state: unchanged && value?.state === 'open' ? 'open' : 'closed',
+                    pull_request: value?.pull_request,
+                  };
+                },
+                async dependencies(repo, number) {
+                  return (await forge.dependencies(repo, number))
+                    .filter((entry) => entry?.dependencyRepository === repo)
+                    .map((entry) => entry.number);
+                },
+                addDependency: (repo, number, dependency) => forge.addDependency(repo, number, dependency),
+              },
+            });
+            delivered(result.status === 'materialized' ? 'accepted' : 'ignored');
+            return json(res, result.status === 'materialized' ? 200 : 409, result);
+          }
+          const outcome = await recordReleasePlanRequest(
+            directory,
+            { repository, issue: issue.value, commentId: commentId.value, author, createdAt },
+            (repo, number) => forge.getIssue(repo, number),
+          );
+          delivered(
+            outcome.status === 'duplicate' ? 'duplicate' : outcome.status === 'recorded' ? 'accepted' : 'ignored',
+          );
+          return json(res, outcome.status === 'recorded' ? 202 : outcome.status === 'duplicate' ? 200 : 409, outcome);
+        } catch {
+          delivered('failed');
+          logger.error('Forgejo release plan request could not be verified and saved');
+          return json(res, 503, { error: 'release_plan_request_unavailable' });
+        }
       }
 
       // The signed comment identity, not a mutable delivery header, is the receipt key. No job consumes this marker.
