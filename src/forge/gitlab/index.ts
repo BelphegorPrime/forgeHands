@@ -47,7 +47,7 @@ export async function gitlabCall(
     return { id: 0, dry_run: true };
   }
   const { url, token } = config.forgejo as ForgejoAccess;
-  const response = await send(url + '/api/v4/projects/' + encodeURIComponent(repository) + path, {
+  const response = await send(url + '/api/v4' + (repository ? '/projects/' + encodeURIComponent(repository) : '') + path, {
     method,
     headers: { 'private-token': token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -247,6 +247,7 @@ export class GitlabForge implements Forge {
   maxPolls: number;
   now: () => number;
   projectIds = new Map<string, number>();
+  login: string | null = null;
 
   constructor(
     call: Transport,
@@ -266,6 +267,13 @@ export class GitlabForge implements Forge {
 
   agent(repository: string): AgentApi {
     return gitlabAgentApi(repository);
+  }
+  // The user of the token, read once from /user (not project-scoped). A failed read is not remembered, so the next check asks again.
+  async agentLogin(): Promise<string | null> {
+    if (this.login) return this.login;
+    const user = await this.call('', 'GET', '/user');
+    this.login = String(user?.username || '').trim().toLowerCase() || null;
+    return this.login;
   }
 
   // A secret of the form whsec_<base64> is GitLab's signing token (GitLab 19.0 on, Standard Webhooks): the delivery must carry a valid
