@@ -22,7 +22,7 @@ import {
   webhook,
 } from './helpers/direct.ts';
 
-async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
+async function startPlanner({ previousWorker = false, configExtra = {}, usageSample } = {}) {
   metrics.reset();
   let dependencies = [issue(25, 'closed')];
   let comments = [];
@@ -50,8 +50,14 @@ async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
     },
   });
   const api = fakeApi();
-  const send = (url, request) =>
-    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
+  const send = async (url, request) => {
+    if (String(url).startsWith('https://forge.example/')) return forge.send(url, request);
+    const response = await api(url, request);
+    const conversation = /^\/api\/conversations\/[^/]+$/.test(new URL(url).pathname);
+    if (!usageSample || request.method !== 'GET' || !conversation || !response.ok) return response;
+    const body = await response.json();
+    return { ...response, json: async () => ({ ...body, ...usageSample }) };
+  };
   const config = loadConfig(env({ HUMAN_LOGIN: 'marcel', ...configExtra }));
   const file = join(ctx.dir, 'jobs.json');
   let jobs = new JobStore(file);
@@ -205,6 +211,56 @@ const plannerComment = (body, login = 'openhands', at = ctx.clock, id = 1) => ({
 const operatorQuestion =
   '*This comment was created by an AI agent (OpenHands) on behalf of marcel.*\n\n' +
   'Operator question:\nWhich option do you want? My proposed default is A.';
+
+for (const [result, message] of [
+  ['plan_question', operatorQuestion],
+  ['plan_back_to_worker', 'No split needed.\nThis fits in one change.'],
+]) {
+  test('the first ' + result + ' save includes the original planner attempt and observed usage', async (t) => {
+    const run = await startPlanner({
+      usageSample: {
+        agent: { llm: { model: 'example/requested' } },
+        stats: {
+          usage_to_metrics: {
+            sample: {
+              accumulated_token_usage: {
+                prompt_tokens: 12,
+                completion_tokens: 4,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+              },
+              accumulated_cost: 0,
+            },
+          },
+        },
+      },
+    });
+    t.mock.timers.enable({ apis: ['Date'], now: ctx.clock });
+    const [original] = run.jobs.attempts;
+    assert.equal(original.finishedAt, null);
+    const readSnapshot = run.readFirstSaveOf((job) => job.key === original.jobKey && job.result === result);
+    const finishedAt = ctx.clock + 1000;
+    run.setComments([plannerComment(message)]);
+    await run.finish();
+
+    const snapshot = readSnapshot();
+    assert.ok(snapshot, 'the first planner outcome was persisted');
+    assert.equal(snapshot.list().find((job) => job.key === original.jobKey)?.result, result);
+    assert.equal(snapshot.attempts.length, 1);
+    const [attempt] = snapshot.attempts;
+    assert.equal(attempt.jobKey, original.jobKey);
+    assert.equal(attempt.conversationId, original.conversationId);
+    assert.equal(attempt.finishedAt, finishedAt);
+    assert.equal(attempt.terminalReason, 'finished');
+    assert.equal(attempt.requestedModel, 'example/requested');
+    assert.equal(attempt.actualModel, null);
+    assert.equal(attempt.actualProvider, null);
+    assert.deepEqual(attempt.tokens, { prompt: 12, completion: 4, cache_read: 0, cache_write: 0, reasoning: 0 });
+    assert.equal(attempt.costAmount, 0);
+    assert.equal(attempt.costCurrency, null);
+  });
+}
 
 test('a planner question survives a restart and only the operator can restart it', async () => {
   const run = await startPlanner();
