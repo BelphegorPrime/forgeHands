@@ -1,12 +1,11 @@
-import { DryLog } from '../dry.ts';
-import { isDry } from '../dry.ts';
+import { DryLog, isDry } from '../dry.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
 import { checksMessage } from '../notify/checks.ts';
-import { NO_NOTIFY, mentionOf, pullUrl } from '../notify/index.ts';
 import type { Notify } from '../notify/index.ts';
-import { immediateMessage } from '../notify/texts.ts';
+import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
+import { immediateMessage } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge, Transport } from '../types/forge.ts';
