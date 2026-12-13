@@ -3,16 +3,16 @@
 // (2) the stuck-PR watchdog of the review sweep (STUCK_PR_MINUTES) blocks an agent pull request that nothing moves on from, once per head;
 // (3) tickets that wait behind a blocked pull request are marked on the status page, in the idle summary and in the gauges.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { gaugeSamples, metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';
 const repo = 'owner/hello';
@@ -320,7 +320,7 @@ test('stuck by NOT OK and an unchanged head: blocked once, after STUCK_PR_MINUTE
 
 test('rounds used up, no run active and a verdict on the head: blocked by the watchdog', async () => {
   const t = await build();
-  world.pulls = [agentPull(NEW)];
+  world.pulls = [agentPull(NEW, ['ai:ready'])];
   world.comments[34] = [verdict(NOT_OK, clock - 2 * HOUR)];
   reviewed(t.jobs, NEW);
   for (const index of [1, 2, 3]) addJob(t.jobs, { label: 'ai:changes', index });
@@ -605,7 +605,7 @@ test('a revert pull request with no record in the revert ledger has no ticket: b
 
 test('a pull request with a merge conflict and no run queued or running is stuck (stuck_conflict) after the grace', async () => {
   const t = await build();
-  world.pulls = [agentPull(NEW, [], { mergeable: false })];
+  world.pulls = [agentPull(NEW, ['ai:ready'], { mergeable: false })];
   reviewed(t.jobs, NEW);
   await t.dispatcher.sweep.run();
   assert.ok(!names(34).includes('ai:blocked'), 'the first sighting only starts the clock');
@@ -636,7 +636,7 @@ test('a merge conflict with a conflict round queued or running is not stuck', as
 
 test('a conflict on a pull request whose verdict is OK is stuck too: the merger cannot merge it', async () => {
   const t = await build();
-  world.pulls = [agentPull(NEW, [], { mergeable: false })];
+  world.pulls = [agentPull(NEW, ['ai:ready'], { mergeable: false })];
   world.comments[34] = [verdict(OK, clock - 2 * HOUR)];
   reviewed(t.jobs, NEW);
   await t.dispatcher.sweep.run();
@@ -677,7 +677,7 @@ test('a WIP-titled pull request with mergeable false and no verdict is left alon
 
 test('a clean-titled pull request with mergeable false and no verdict is still a stuck_conflict', async () => {
   const t = await build();
-  world.pulls = [agentPull(NEW, [], { title: 'Fix it', mergeable: false })];
+  world.pulls = [agentPull(NEW, ['ai:ready'], { title: 'Fix it', mergeable: false })];
   reviewed(t.jobs, NEW);
   await t.dispatcher.sweep.run();
   clock += 95 * MINUTE;
