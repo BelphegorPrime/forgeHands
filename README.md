@@ -89,6 +89,7 @@ In Direct Mode, ForgeHands records one attempt for each OpenHands conversation i
 | `GET /healthz`           | both   | none           | `{"status":"ok"}`.                                                                                                                                            |
 | `GET /`                  | direct | `STATUS_TOKEN` | React operations dashboard with live updates.                                                                                                                 |
 | `GET /api/dashboard`     | direct | `STATUS_TOKEN` | Current read-only dashboard snapshot as JSON.                                                                                                                 |
+| `GET /api/queue?repository=owner/repo` | direct | `STATUS_TOKEN` | Read-only queue snapshot for a configured repository; waiting rows include reasons. |
 | `GET /dashboard/ws`      | direct | `STATUS_TOKEN` | WebSocket stream of dashboard snapshots.                                                                                                                      |
 | `GET /status`            | direct | `STATUS_TOKEN` | Legacy HTML status page, refreshes itself every 30 seconds.                                                                                                   |
 | `GET /status.json`       | direct | `STATUS_TOKEN` | The same as JSON.                                                                                                                                             |
@@ -835,6 +836,12 @@ Until its review starts, or while it cannot (a dry run, a human's label), `/stat
 The tickets that wait for the epic (an explicit dependency, directly or through other waiting tickets) show `waiting behind epic with gaps #<n>` on `/status` and `/status.json`, with `blocked_by_epic_gaps: [<n>]`; a ticket that waits behind a blocked pull request shows `waiting behind stuck` instead. The decisions are kept in the ledger (`epic_gaps` in `jobs.json`), and `forgehands_epic_gaps_total{action}` counts them (`replanned`, `handed`). When the reviewer wrote no comment, the planner is asked to check the criteria itself. A failed write on the planner's try hands the epic to the human instead, so the epic is not lost. `DRY_RUN` writes nothing and keeps no record: the would-be writes are logged, as for any other write.
 
 ### Scheduling
+
+The dashboard **Queue** tab shows running runs, startable jobs in scheduler order, and waiting jobs with their reason for one configured repository. Select a repository to keep it in the tab's URL; the view refreshes on the existing dashboard WebSocket updates. Tools can read the same snapshot at `GET /api/queue?repository=owner/repo` using the status authentication rules (`STATUS_TOKEN`, or public only when explicitly configured). The read endpoint does not change priorities or start jobs. Order is instantaneous, within the repository only; the worker's later dependency, CI and other pre-start checks still apply.
+
+**Optional priority controls.** In Forgejo direct mode, enroll `PRIORITY_CONTROL_LOGIN` and `PRIORITY_CONTROL_FORGE_TOKEN` for one dedicated service account and keep it out of `ALLOWED_SENDERS` (which must be set), `RELEASE_ALLOWED_SENDERS` and `HUMAN_LOGIN`. Keep that credential out of `AGENT_SECRETS` and give the account only the repository issue permissions it needs. Operators unlock the Queue controls with the separate `CONTROL_TOKEN`; it is not saved in browser storage or a URL. Raise and lower select the highest positive and lowest negative configured priority labels respectively; reset clears configured priority labels. Provision those labels in the forge first, and keep trigger, hold and merge-policy labels disjoint. A reason is recorded on the issue before any attempted change. A dry run changes nothing; an unverified response never grants priority provenance. No action starts a worker; no deployment enables this automatically.
+
+
 
 **Resuming a control hold.** Once an operator's resume is saved, ForgeHands requests a fresh dispatch pass and returns without waiting for queued work to start. Other holds still apply.
 
