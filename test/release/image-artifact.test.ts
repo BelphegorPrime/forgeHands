@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { verifyPublishedRcImage } from '../tools/rc-image-check.ts';
+import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
 
 const tag = 'v1.0.0-rc.9';
 const version = tag.slice(1);
