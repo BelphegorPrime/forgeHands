@@ -151,6 +151,8 @@ interface BaseConfig {
   priorityAgingHours: number;
   /** PRIORITY_INHERIT: whether dependencies inherit blocked-ticket priority. */
   priorityInherit: boolean;
+  /** SPLIT_DEPTH: cap on automatic exhaustion splits in direct mode (0 to 10); 0 means unlimited. */
+  splitDepth: number;
 
   /** FORGE: which forge ForgeHands talks to. */
   forge: ForgeKind;
@@ -270,7 +272,6 @@ export interface DirectConfig extends BaseConfig {
   quotaHoldMaxMs: number;
   quotaGiveUpMs: number;
   splitLabel: string | null;
-  splitDepth: number;
   /** TICKET_PREFLIGHT (on by default, 0 = off): a worker's ticket that breaks a rule of src/agent/preflight.ts starts no run. */
   ticketPreflight: boolean;
   /** TICKET_PREFLIGHT_BLOCK: the rule numbers (1 to 4) whose findings reject a ticket; the other findings are advisory. Default [2, 3]. */
