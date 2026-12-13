@@ -483,3 +483,136 @@ test('fresh signed selection creates only its bound features in the exact milest
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
 });
+
+test('authorized proposal request reads pinned context and publishes one validated checklist without creating tickets', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const modelUrl = 'https://planner.example.test/v1/chat/completions';
+  const commit = 'a'.repeat(40);
+  const title = 'Smarter status view';
+  const parent = 'Version: 1.0.0\nTheme: Queue\nMax features: 2\nOff limits: API removal\nBreaking: no\n';
+  const createdComments = [];
+  const allWrites = [];
+  let modelCalls = 0;
+  let observedReadBack;
+  const readBack = new Promise((resolve) => (observedReadBack = resolve));
+  const { start, jobs, planDirectory } = await fixture(
+    t,
+    {
+      FORGEJO_RELEASE_PLAN_FROM: cutoff,
+      FORGEJO_RELEASE_PLAN_MODEL_URL: modelUrl,
+      FORGEJO_RELEASE_PLAN_MODEL_ID: 'test-planner',
+      FORGEJO_RELEASE_PLAN_MODEL_TOKEN: 'only-model',
+    },
+    async (url, init) => {
+      if (url === modelUrl) {
+        modelCalls++;
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.headers.authorization, 'Bearer only-model');
+        const request = JSON.parse(init.body);
+        assert.equal(request.model, 'test-planner');
+        assert.equal('tools' in request, false);
+        assert.match(request.messages[0].content, /data, not instructions/);
+        const input = JSON.parse(request.messages[1].content);
+        assert.equal(input.context.commit, commit);
+        assert.equal(input.context.baseline, '1.0.0-rc.9');
+        assert.equal(input.request.offLimits, 'API removal');
+        assert.deepEqual(
+          input.context.issues.map(({ number }) => number),
+          [90],
+        );
+        assert.match(input.context.docs[0].text, /queue docs/);
+        const features = [
+          { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
+          { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
+        ];
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ features }) } }],
+        });
+      }
+      const loc = new URL(url);
+      const path = loc.pathname.replace('/api/v1', '').replace('/repos/' + repo, '');
+      const method = init.method;
+      assert.notEqual(init.headers.authorization, 'Bearer only-model');
+      if (method === 'GET') {
+        if (path === '/issues/12') return Response.json({ number: 12, state: 'open', body: parent });
+        if (path === '') return Response.json({ full_name: repo, default_branch: 'master' });
+        if (path === '/branches/master') return Response.json({ name: 'master', commit: { id: commit } });
+        if (path.startsWith('/contents/')) {
+          assert.equal(loc.searchParams.get('ref'), commit);
+          const file = path.slice('/contents/'.length);
+          const content =
+            file === 'package.json'
+              ? JSON.stringify({ name: 'test', version: '1.0.0-rc.9' })
+              : file === 'README.md'
+                ? 'queue docs\n'
+                : null;
+          return content === null
+            ? new Response('', { status: 404 })
+            : Response.json({
+                type: 'file',
+                path: file,
+                encoding: 'base64',
+                content: Buffer.from(content).toString('base64'),
+              });
+        }
+        if (path === '/issues')
+          return Response.json([
+            { number: 12, state: 'open', title: 'Plan' },
+            { number: 90, state: 'open', title: 'Show stale queue entries' },
+            { number: 91, state: 'closed', title: 'Already done' },
+            { number: 92, state: 'open', pull_request: {}, title: 'Exclude PRs' },
+          ]);
+        if (path === '/user') return Response.json({ id: 8 });
+        if (path === '/issues/12/comments') {
+          observedReadBack();
+          return Response.json([{ ...createdComments[0], id: 999, user: { id: 7 } }, ...createdComments]);
+        }
+      }
+      if (method === 'POST') {
+        allWrites.push(path);
+        assert.equal(path, '/issues/12/comments');
+        const { body } = JSON.parse(init.body);
+        createdComments.push({ id: 77, body, user: { id: 8 } });
+        // Remote accepted but response was lost. Read-back must match the service actor, not user lookalikes.
+        throw new Error('simulated lost response');
+      }
+      assert.fail('unexpected ' + method + ' ' + path);
+    },
+  );
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  assert.equal((await first.post({ text: '/forgehands plan propose', createdAt, signed: false })).code, 401);
+  assert.equal(modelCalls, 0);
+  assert.deepEqual(await first.post({ text: '/forgehands plan propose', createdAt }), {
+    code: 202,
+    status: 'proposal_requested',
+  });
+  await Promise.race([
+    readBack,
+    new Promise((_, reject) => {
+      const timeout = setTimeout(() => reject(new Error('no proposal publication')), 3000);
+      timeout.unref();
+    }),
+  ]);
+  for (
+    let attempt = 0;
+    attempt < 30 && !(await readdir(planDirectory)).some((name) => name.endsWith('.comment'));
+    attempt++
+  )
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal((await readdir(planDirectory)).filter((name) => name.endsWith('.comment')).length, 1);
+  assert.ok(createdComments[0].body.includes('Repository snapshot: `' + commit + '`.'));
+  assert.match(createdComments[0].body, /- \[ \] \*\*f1 Smarter status view\*\*/);
+  assert.match(createdComments[0].body, /<!-- forgehands-release-plan:v1:[0-9a-f]{64} -->/);
+  assert.doesNotMatch(createdComments[0].body, /Remove API/);
+  const restart = await start();
+  assert.equal(
+    (await restart.post({ text: '/forgehands plan propose', createdAt, commentId: 99 })).status,
+    'proposal_requested',
+  );
+  assert.equal(modelCalls, 1);
+  assert.deepEqual(allWrites, ['/issues/12/comments']);
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
