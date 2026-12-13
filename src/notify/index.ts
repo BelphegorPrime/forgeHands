@@ -3,8 +3,8 @@
 // failure is logged and counted. A dry run only logs the subject.
 
 import { isDry } from '../dry.ts';
-import { forgeTraits } from '../forge/traits.ts';
 import { known, metrics } from '../metrics.ts';
+import { forgeItemUrl } from '../server/forge-links.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { NOTIFY_KINDS } from '../types.ts';
 import type { Channel, Notification } from './channel.ts';
@@ -156,6 +156,5 @@ export function pullUrl(
   htmlUrl?: unknown,
 ): string | undefined {
   if (typeof htmlUrl === 'string' && /^https?:\/\/[^\s\u0000-\u001f]+$/.test(htmlUrl)) return htmlUrl;
-  if (!config.forgeAccess) return undefined;
-  return config.forgeAccess.url + '/' + repository + forgeTraits(config).webSegment('pr') + number;
+  return forgeItemUrl(config as DirectConfig, repository, 'pr', number) ?? undefined;
 }

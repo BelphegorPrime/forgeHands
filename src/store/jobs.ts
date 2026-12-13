@@ -14,8 +14,8 @@ import {
 } from '../types/decision.ts';
 import type {
   AttemptRecord,
-  CloneBreakerRecord,
   BreakerState,
+  CloneBreakerRecord,
   ControlAction,
   ControlRecord,
   E2eInterruptedRecord,
@@ -52,6 +52,7 @@ import {
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
 import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
@@ -101,7 +102,7 @@ function exhaustionSplitKey(repository: string, number: number): string | undefi
   if (parts.length !== 2) return undefined;
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return undefined;
   if (!Number.isSafeInteger(number) || number < 1) return undefined;
-  return `${repository.toLowerCase()}#${number}`;
+  return ticketKey(repository, number);
 }
 
 export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | undefined {
@@ -187,11 +188,8 @@ export class JobStore {
   reviewRounds = new Map<string, ReviewRoundRecord>();
   /** Validated scope hand-backs (lowercase repo#issue), retained independently of the job history. */
   scopeRequests = new Map<string, ScopeRequestRecord>();
-  /** Latest explanatory snapshot per PR, keyed by reviewKey(repository, number). */
+  /** Latest explanatory snapshot per PR, keyed by prKey(repository, number). */
   riskRecords = new Map<string, RiskRecord>();
-  reviewKey(repository: string, number: number): string {
-    return repository.toLowerCase() + '#pr' + number;
-  }
   orphanHeads = new Map<string, string>();
   /** Blocked agent pull requests ("repo#pr<n>"), see StuckRecord and stuck.ts. Kept until the pull request is closed or unblocked. */
   stuck = new Map<string, StuckRecord>();
@@ -243,7 +241,7 @@ export class JobStore {
       this.logger.error('ledger: refused an invalid risk record');
       return;
     }
-    this.riskRecords.set(this.reviewKey(sanitized.repository, sanitized.pullRequest), sanitized);
+    this.riskRecords.set(prKey(sanitized.repository, sanitized.pullRequest), sanitized);
   }
 
   setPrioritySetter(issueKey: string, label: string, by: string): boolean {
@@ -277,6 +275,22 @@ export class JobStore {
     delete setters[label];
     if (Object.keys(setters).length === 0) this.prioritySetters.delete(issueKey);
     return true;
+  }
+
+  // The tickets ("repo#n") every job of which is marked closed (see markClosed). This is the one definition of "closed": a reopened issue
+  // starts a new unmarked job and is open again. A legacy job with a bare key (no ":label") cannot be marked, so it does not keep a ticket open.
+  closedTickets(): Set<string> {
+    const closed = new Map<string, boolean>();
+    for (const job of this.list()) {
+      const colon = job.key.indexOf(':');
+      const key = colon === -1 ? job.key : job.key.slice(0, colon);
+      closed.set(key, (closed.get(key) ?? true) && (colon === -1 || Boolean(job.archived_view)));
+    }
+    return new Set([...closed].filter(([, isClosed]) => isClosed).map(([key]) => key));
+  }
+
+  isClosed(ticket: string): boolean {
+    return this.closedTickets().has(ticket);
   }
 
   async load(): Promise<void> {
@@ -395,8 +409,8 @@ export class JobStore {
   // status page, and the jobs that wait for it are released from it (a deleted issue cannot be waited for). Returns the number of jobs dropped.
   markDeletedInForge(ticket: string, now: number): number {
     const name = ticket.toLowerCase();
-    const number = Number(name.slice(name.lastIndexOf('#') + 1));
-    const repository = name.slice(0, name.lastIndexOf('#'));
+    const number = issueOfKey(name);
+    const repository = repositoryOfKey(name);
     this.deletedInForge.set(name, now);
     this.goneChecks.delete(name);
     let dropped = 0;
@@ -1019,7 +1033,7 @@ const SCOPE_REQUESTS: Collection = {
 function riskRecordAtKey(store: JobStore, key: string, value: unknown): RiskRecord | null {
   const record = sanitizeRiskRecord(value);
   if (!record) return null;
-  return key === store.reviewKey(record.repository, record.pullRequest) ? record : null;
+  return key === prKey(record.repository, record.pullRequest) ? record : null;
 }
 
 function cappedRiskRecords(records: [string, RiskRecord][]): Map<string, RiskRecord> {

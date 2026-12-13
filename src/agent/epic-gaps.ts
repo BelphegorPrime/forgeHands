@@ -14,6 +14,7 @@ import { completeReleasePlanReview } from '../release/plan-completion.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Comment, Forge } from '../types/forge.ts';
 import type { DirectConfig, EpicGapRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 import { parseEpicGapTickets } from './epic-gap-tickets.ts';
 
 // The reviewer's comment is read from the forge: only the newest comment written since the run started counts.
@@ -130,7 +131,6 @@ export function quoteBlock(text: string): string {
 }
 
 // The ledger key of an epic: "repo#n", lower case (the form the status page and the chain use).
-export const epicKey = (repository: string, number: number): string => repository.toLowerCase() + '#' + number;
 
 // What the reviewer's comment gave: the quote and the normalized gap lines, the link, whether it is a usable measure of the gaps (`gaps`), and
 // else why not.
@@ -179,7 +179,7 @@ export class EpicGaps {
     const event = job.event;
     const repository = event.repository.full_name;
     const number = event.issue.number;
-    const key = epicKey(repository, number);
+    const key = ticketKey(repository, number);
     const dry = isDry(this.config, repository);
     let state: string | undefined;
     try {
@@ -357,7 +357,7 @@ export class EpicGaps {
       !this.hooks.isPlanner(job.label)
     )
       return 'skipped';
-    const record = this.jobs.epicGaps.get(epicKey(job.event.repository.full_name, job.event.issue.number));
+    const record = this.jobs.epicGaps.get(ticketKey(job.event.repository.full_name, job.event.issue.number));
     if (!record || record.human || record.rereview || record.replans < 1 || job.created < record.at - COMMENT_SLACK_MS)
       return 'skipped';
     return this.decideReplan(job, record, now);
@@ -370,7 +370,7 @@ export class EpicGaps {
   async decideReplan(planner: Job, record: EpicGapRecord, now: number): Promise<ReplanOutcome> {
     const repository = planner.event.repository.full_name;
     const number = record.issue;
-    const key = epicKey(repository, number);
+    const key = ticketKey(repository, number);
     if (isDry(this.config, repository)) return 'skipped';
     let dependencies: Json;
     try {
@@ -497,8 +497,8 @@ export class EpicGaps {
           (job) =>
             job.event?.issue &&
             !job.event.pull_request &&
-            epicKey(job.event.repository.full_name, job.event.issue.number) ===
-              epicKey(record.repository, record.issue),
+            ticketKey(job.event.repository.full_name, job.event.issue.number) ===
+              ticketKey(record.repository, record.issue),
         );
       const reviews = epicJobs
         .filter((job) => this.config.routes.get(job.label)?.kind === 'epic_done')
@@ -624,7 +624,7 @@ export class EpicGaps {
     const none: FileResult = { status: 'none', created: [], remaining: 0, failed: false, linked: false };
     const repository = planner.event.repository.full_name;
     const epic = record.issue;
-    const key = epicKey(repository, epic);
+    const key = ticketKey(repository, epic);
     const drafts = record.drafts;
     if (isDry(this.config, repository) || !this.config.allowedRepos.has(repository.toLowerCase())) return none;
     if (!this.forge.createIssue) return none;

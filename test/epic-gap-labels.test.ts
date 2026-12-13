@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { test, beforeEach, afterEach } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { epicKey } from '../src/agent/epic-gaps.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { ticketKey } from '../src/utils/keys.ts';
 import { API, env, event, fakeForgejo, issue, quiet } from './helpers/direct.ts';
 
 const clock = 1_000_000;
 const repo = 'owner/hello';
 const number = 26;
-const key = epicKey(repo, number);
+const key = ticketKey(repo, number);
 const url = 'https://forge.example/owner/hello/issues/26#issuecomment-7';
 const quote = 'Not met:\n- The export is missing.';
 const setting = '  Prio:Urgent, , prio:HIGH, prio:urgent  ';

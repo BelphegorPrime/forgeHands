@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
 import { sanitizeRiskRecord } from '../src/store/risk-records.ts';
+import { prKey } from '../src/utils/keys.ts';
 
 const valid = {
   repository: 'marcel/forgehands',
@@ -279,7 +280,6 @@ for (const [name, set] of Object.entries(listLocations)) {
   });
 }
 
-
 test('matchedRuleIds duplicates collapse and order is kept', () => {
   const input = structuredClone(valid);
   input.matchedRuleIds = ['b', 'a', 'b', 'c', 'a'];
@@ -314,7 +314,7 @@ test('JobStore keeps only the last sanitized snapshot for each canonical PR', ()
     gates: { ...structuredClone(valid.gates), unknown: 'discard' },
   };
   const untouched = structuredClone(input);
-  const key = store.reviewKey(valid.repository, valid.pullRequest);
+  const key = prKey(valid.repository, valid.pullRequest);
   store.setRiskRecord(input);
   assert.deepEqual(input, untouched);
   assert.deepEqual(store.riskRecords.get(key), valid);
@@ -332,7 +332,7 @@ test('JobStore keeps only the last sanitized snapshot for each canonical PR', ()
     store.riskRecords,
     new Map([
       [key, changedPolicy],
-      [store.reviewKey(other.repository, other.pullRequest), other],
+      [prKey(other.repository, other.pullRequest), other],
     ]),
   );
 });
@@ -344,7 +344,7 @@ test('JobStore refuses invalid snapshots without replacing its last good record'
   store.setRiskRecord({ ...valid, head: 'not-a-sha' });
   store.setRiskRecord({ ...valid, repository: 42 });
   store.setRiskRecord(null);
-  assert.deepEqual(store.riskRecords, new Map([[store.reviewKey(valid.repository, valid.pullRequest), valid]]));
+  assert.deepEqual(store.riskRecords, new Map([[prKey(valid.repository, valid.pullRequest), valid]]));
   assert.deepEqual(lines, Array(3).fill('ledger: refused an invalid risk record'));
 });
 

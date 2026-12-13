@@ -2,6 +2,7 @@ import { INFRA_KINDS } from '../../agent/infra-failure.ts';
 import { revertRate } from '../../agent/revert-rate.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
+import { repositoryOfKey } from '../../utils/keys.ts';
 import { FIX_ROUND_KINDS } from './jobs.ts';
 import { DAY_MS, finiteOrZero } from './shared.ts';
 import type { Summary, TierStats, TierTokens } from './types.ts';
@@ -24,7 +25,7 @@ function summarize(
   const since = now - days * DAY_MS;
   const repos = new Map<string, Job[]>([...config.allowedRepos].map((repo): [string, Job[]] => [repo, []]));
   for (const job of jobs) {
-    const repo = String(job.event?.repository?.full_name || job.key.split('#')[0]).toLowerCase();
+    const repo = String(job.event?.repository?.full_name || repositoryOfKey(job.key)).toLowerCase();
     repos.set(repo, [...(repos.get(repo) || []), job]);
   }
   const result: Record<string, Summary> = {};
@@ -100,7 +101,7 @@ function tokenStats(
     if (!job.tokens || !job.started || job.started < since) continue;
     const tier = tierOfJob(config, job);
     if (!tier) continue;
-    const repo = String(job.event?.repository?.full_name || job.key.split('#')[0]).toLowerCase();
+    const repo = String(job.event?.repository?.full_name || repositoryOfKey(job.key)).toLowerCase();
     const entry = ((result[repo] ||= {})[tier] ||= emptyTokens());
     entry.prompt += finiteOrZero(job.tokens.prompt);
     entry.completion += finiteOrZero(job.tokens.completion);
@@ -125,7 +126,7 @@ function tierStats(
   const stats = (job: Job): TierStats | undefined => {
     const tier = tierOfJob(config, job);
     if (!tier) return undefined;
-    const repo = String(job.event?.repository?.full_name || job.key.split('#')[0]).toLowerCase();
+    const repo = String(job.event?.repository?.full_name || repositoryOfKey(job.key)).toLowerCase();
     return ((result[repo] ||= {})[tier] ||= {
       started: 0,
       finished: 0,

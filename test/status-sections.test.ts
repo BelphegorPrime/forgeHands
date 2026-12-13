@@ -10,7 +10,7 @@ import { e2eSection } from '../src/server/status/e2e.ts';
 import { issueRows } from '../src/server/status/jobs.ts';
 import { summarySection } from '../src/server/status/tiers.ts';
 import { workspaceSection } from '../src/server/status/workspace.ts';
-import { statusInputsOf } from '../src/server/status.ts';
+import { humanWaitRows, statusInputsOf } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -122,6 +122,38 @@ test('statusInputsOf shows an inbox question always, and other inbox entries onl
     );
     assert.equal(inputs.all, true);
     assert.equal(inputs.now, NOW);
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
+});
+
+test('an epic gap of a closed ticket is not listed as waiting for a human, whatever the spelling of the repository', async () => {
+  const t = await setup();
+  try {
+    // The ticket is closed when every job of it is archived; the gap record keeps the repository as it was written.
+    t.jobs.add({
+      key: 'owner/hello#9:ai:ready',
+      label: 'ai:ready',
+      status: 'done',
+      created: NOW - 5000,
+      finished: NOW - 4000,
+      archived_view: true,
+      event: { repository: { full_name: repo }, issue: { number: 9, title: 'Epic' } },
+    });
+    t.jobs.epicGaps.set('owner/hello#9', {
+      repository: 'Owner/Hello',
+      issue: 9,
+      sha: null,
+      at: NOW,
+      replans: 1,
+      human: true,
+      reason: 'open sub-issues',
+    });
+    const rows = humanWaitRows(t.config, t.jobs, []);
+    assert.deepEqual(
+      rows.filter((row) => row.issue === 9),
+      [],
+    );
   } finally {
     await rm(t.base, { recursive: true, force: true });
   }

@@ -1,21 +1,22 @@
 // What a run that ended left behind: a worker run must leave a pull request, a comment or a closed issue (else it runs once more, escalates or
 // goes to the human), and a review run must leave a verdict.
 import { forgeTraits } from '../forge/traits.ts';
-import { pullBranch } from './bot.ts';
-import { classifyCloneHandback } from './clone-handback.ts';
-import { retryInfra } from './infra-failure.ts';
-import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
-import { parseReviewEvidence } from './review-evidence.ts';
-import { detectScopeHandback } from './scope-handback.ts';
-import { extendScopeFiles } from './scope-request.ts';
 import { metrics } from '../metrics.ts';
-import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
-import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
-import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
+import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
+import { pullBranch } from './bot.ts';
+import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
+import { classifyCloneHandback } from './clone-handback.ts';
+import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
+import { retryInfra } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
 import type { RunWatcher } from './run-watcher.ts';
+import { detectScopeHandback } from './scope-handback.ts';
+import { extendScopeFiles } from './scope-request.ts';
 
 // What DeliveryCheck reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -110,7 +111,12 @@ export class DeliveryCheck {
   private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
     const { forge, config } = this.host;
     const repository = job.event.repository.full_name;
-    if (!config.forgeAccess || !forgeTraits(config).scopeBaseline || !scopeRepo(repository) || !scopeNumber(job.event.issue.number))
+    if (
+      !config.forgeAccess ||
+      !forgeTraits(config).scopeBaseline ||
+      !scopeRepo(repository) ||
+      !scopeNumber(job.event.issue.number)
+    )
       return;
     const branch = 'ai/issue-' + job.event.issue.number;
     try {
@@ -225,7 +231,7 @@ export class DeliveryCheck {
     if (!paths) return false;
     if (this.superseded(job)) return true;
 
-    const key = repository.full_name.toLowerCase() + '#' + issue.number;
+    const key = ticketKey(repository.full_name, issue.number);
     const prior = jobs.scopeRequests.get(key);
     const replay =
       prior &&
@@ -268,7 +274,9 @@ export class DeliveryCheck {
     const identities = await Promise.all(
       routes.map(async ([label, route]) => ({
         label,
-        login: await this.host.forgeLoginForToken(config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(config).tokenSecret]),
+        login: await this.host.forgeLoginForToken(
+          config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(config).tokenSecret],
+        ),
       })),
     );
     // An unresolved identity could be another route for the same reviewer. Never guess a route.
@@ -371,7 +379,10 @@ export class DeliveryCheck {
     )
       return;
     // The forge client can authenticate only its own token. Do not guess who used a route-specific token.
-    if (config.routes.get(job.label)?.forgejoTokenSecret || config.agentSecrets[forgeTraits(config).tokenSecret] !== config.forgeAccess.token)
+    if (
+      config.routes.get(job.label)?.forgejoTokenSecret ||
+      config.agentSecrets[forgeTraits(config).tokenSecret] !== config.forgeAccess.token
+    )
       return;
     try {
       const login = (await forge.agentLogin?.())?.toLowerCase();
@@ -474,7 +485,8 @@ export class DeliveryCheck {
 
   private async judgeDelivery(job: Job): Promise<void> {
     const event = job.event;
-    if (!this.host.config.forgeAccess || !event || event.pull_request || event.type === 'epic.done' || !job.started) return;
+    if (!this.host.config.forgeAccess || !event || event.pull_request || event.type === 'epic.done' || !job.started)
+      return;
     if (
       this.host.config.epicLabels.has(job.label) ||
       (event.issue.labels || []).some((name) => this.host.config.epicLabels.has(name))

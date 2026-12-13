@@ -1,14 +1,15 @@
-import { createForge, createTransport } from '../forge/index.ts';
-import { Merger } from './merge.ts';
-import { isBotPull, pullBranch } from './bot.ts';
 import { DryLog } from '../dry.ts';
-import { metrics } from '../metrics.ts';
-import { NO_NOTIFY, mentionOf, pullUrl } from '../notify/index.ts';
-import type { Notify } from '../notify/index.ts';
-import { immediateMessage } from '../notify/texts.ts';
-import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../forge/index.ts';
+import { createForge, createTransport } from '../forge/index.ts';
+import { metrics } from '../metrics.ts';
+import type { Notify } from '../notify/index.ts';
+import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
+import { immediateMessage } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
+import { isBotPull, pullBranch } from './bot.ts';
+import { Merger } from './merge.ts';
 
 const DAY_MS = 86400000;
 // Forgejo calls stay bounded: per pass this many agent pull requests are looked at (comments and more are read for each), this many
@@ -143,7 +144,7 @@ export class Reminder {
       }
     }
     const issue = Number(/^ai\/issue-(\d+)$/.exec(pullBranch(pr))![1]);
-    const base = repository.toLowerCase() + '#' + issue + ':';
+    const base = ticketKey(repository, issue) + ':';
     if (
       this.jobs
         .list(true)
@@ -198,7 +199,7 @@ export class Reminder {
         const streak = reminders.filter((comment) => at(comment) > human);
         const handover = newest(own.filter((comment) => !reminders.includes(comment)));
         const since = handover || (streak.length ? at(streak[0]) - days * DAY_MS : Date.parse(pr.updated_at) || now);
-        seen.set(repository.toLowerCase() + '#' + pr.number, {
+        seen.set(ticketKey(repository, pr.number), {
           repository,
           issue: match ? Number(match[1]) : pr.number,
           pr: pr.number,

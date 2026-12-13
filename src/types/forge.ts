@@ -386,8 +386,6 @@ export interface ForgeTraits {
   cloneUrl(baseUrl: string, repository: string): string;
   /** The AGENT_SECRETS name under which a conversation gets the forge token (the name predates other forges and stays). */
   tokenSecret: string;
-  /** A link to a pull request can be built from the repository and its number alone (GitLab names it in its events instead). */
-  linkFromNumber: boolean;
   /** The files a run changed on its branch can be read against the base, for the scope of a ticket (baseline before the run, check after). */
   scopeBaseline: boolean;
   /** A run's hand-back of a scope request can be detected completely (the discussion of the ticket and its pull request are read in full). */

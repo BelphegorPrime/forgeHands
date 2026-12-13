@@ -1,25 +1,16 @@
 import { pullBranch } from '../agent/bot.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
-import { forgeTraits } from '../forge/traits.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge, PullRequest } from '../types/forge.ts';
 // The daily digest: what is for the human right now, read from the ledger, the reminder's list of waiting pull requests and the quota holds.
 // No message when there is nothing (the operator wants no "all fine" mail).
 import type { DirectConfig, Job } from '../types.ts';
+import { botKey, ticketKey } from '../utils/keys.ts';
 import type { DigestData, DigestItem, FixPair, FixQuote } from './texts.ts';
 import { cleanTitle } from './texts.ts';
 
 const DAY_MS = 86400000;
-
-// A link to a pull request where only its number is known: the forge's own address, for Forgejo and Gitea (GitLab says it in the events).
-function pullLink(config: DirectConfig, repository: string, number: number): string | undefined {
-  const base = config.forgeAccess?.url;
-  const traits = forgeTraits(config);
-  return base && traits.linkFromNumber
-    ? base.replace(/\/$/, '') + '/' + repository + traits.webSegment('pr') + number
-    : undefined;
-}
 
 export interface WaitingPull {
   repository: string;
@@ -74,9 +65,9 @@ export function collectDigest(
   const all = jobs.list().filter((job) => job.status !== 'dry');
   const byTicket = new Map<string, Job[]>();
   for (const job of all) byTicket.set(job.key.split(':')[0], [...(byTicket.get(job.key.split(':')[0]) || []), job]);
-  const closed = (ticket: string): boolean =>
-    (byTicket.get(ticket) || []).every((job) => job.archived_view) ||
-    (byTicket.get(ticket) || []).some((job) => job.merged_at);
+  // A ticket without a job here has nothing to report either; the ledger decides whether the rest is closed.
+  const closedInLedger = jobs.closedTickets();
+  const closed = (ticket: string): boolean => !byTicket.has(ticket) || closedInLedger.has(ticket);
   const titleOf = (ticket: string, fallback = ''): string =>
     cleanTitle(
       (byTicket.get(ticket) || [])
@@ -108,7 +99,7 @@ export function collectDigest(
   const waitingItems: DigestItem[] = [];
   for (const entry of waiting) {
     const repo = entry.repository.toLowerCase();
-    const ticket = byTicket.has(repo + '#' + entry.issue) ? repo + '#' + entry.issue : repo + '!pr' + entry.pr;
+    const ticket = byTicket.has(ticketKey(repo, entry.issue)) ? ticketKey(repo, entry.issue) : botKey(repo, entry.pr);
     if (closed(ticket) || seen.has(ticket)) continue;
     seen.add(ticket);
     waitingItems.push({
@@ -116,7 +107,7 @@ export function collectDigest(
       number: entry.pr,
       title: titleOf(ticket),
       days: Math.floor((now - entry.since) / DAY_MS),
-      url: urlOf(ticket, pullLink(config, entry.repository, entry.pr)),
+      url: urlOf(ticket, forgeItemUrl(config, entry.repository, 'pr', entry.pr) ?? undefined),
     });
   }
 
@@ -283,9 +274,9 @@ export async function collectFixes(
           repository: name,
           number: pr.number,
           title: String(pr.title ?? ''),
-          url: pr.html_url || pullLink(config, name, pr.number),
+          url: (pr.html_url || forgeItemUrl(config, name, 'pr', pr.number)) ?? undefined,
           at,
-          key: name.toLowerCase() + '#' + pr.number,
+          key: ticketKey(name, pr.number),
           branch: pullBranch(pr),
           author: String(pr.user?.login ?? pr.user?.username ?? '').toLowerCase(),
         });

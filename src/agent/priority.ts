@@ -1,5 +1,6 @@
 import type { JobStore } from '../store/jobs.ts';
 import type { Config, Job, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 
 // The priority of a queued job from its issue's labels (PRIORITY_LABELS). A label counts only when HUMAN_LOGIN or the control API added it
 // (setters recorded by Dispatcher.recordLabels); the highest counting value wins, negative included; 0 when none counts or nothing is configured.
@@ -8,7 +9,7 @@ import type { Config, Job, Logger } from '../types.ts';
 function priorityLabel(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, report: boolean) {
   const configured = host.config.priorityLabels;
   if (configured.size === 0) return null;
-  const key = String(job.event.repository.full_name).toLowerCase() + '#' + job.event.issue.number;
+  const key = ticketKey(job.event.repository.full_name, job.event.issue.number);
   const current =
     host.jobs.getLabels(key) ??
     (Array.isArray(job.event.issue.labels)
@@ -97,12 +98,12 @@ export function inheritedPriorities(
     for (const job of waiting) {
       const own = Math.max(
         effectivePriority(job, host, now, report),
-        inherited.get(String(job.event.repository.full_name).toLowerCase() + '#' + job.event.issue.number) ?? -Infinity,
+        inherited.get(ticketKey(job.event.repository.full_name, job.event.issue.number)) ?? -Infinity,
       );
       if (!(own > 0)) continue;
       for (const number of job.waiting_for_local!) {
         if (!job.waiting_for!.includes(number)) continue;
-        const key = String(job.event.repository.full_name).toLowerCase() + '#' + number;
+        const key = ticketKey(job.event.repository.full_name, number);
         if ((inherited.get(key) ?? -Infinity) < own) {
           inherited.set(key, own);
           changed = true;

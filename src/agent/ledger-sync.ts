@@ -7,9 +7,10 @@
 // the jobs that waited for it are released. A pull request answering 404 drops its queued jobs at once (the `deleted` callback). Reads go to
 // the forge only, so a dry run reads, but marks nothing (markClosed does nothing in a dry run).
 import { isDry } from '../dry.ts';
+import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
-import { metrics } from '../metrics.ts';
+import { botKey, repositoryOfKey } from '../utils/keys.ts';
 
 const HOUR_MS = 3600000;
 const FIRST_PASS_MS = 60000;
@@ -108,7 +109,7 @@ export class LedgerSync {
     }
     return [...tickets]
       .filter(([ticket, list]) => {
-        const repository = ticket.split(/[#!]/)[0];
+        const repository = repositoryOfKey(ticket);
         if (!this.config.allowedRepos.has(repository) || isDry(this.config, repository)) return false;
         if (list.every((job) => job.archived_view) || this.jobs.isDeletedInForge(ticket)) return false;
         // A running ticket is left to its run, which decides when it ends. Waiting and queued jobs are read: a deleted ticket must leave the queue.
@@ -161,7 +162,7 @@ export class LedgerSync {
           try {
             await this.forge.getPull(repository, number);
           } catch (error) {
-            if (/HTTP 404\b/.test(errText(error)) && (await this.deleted(match[1] + '!pr' + number))) changed = true;
+            if (/HTTP 404\b/.test(errText(error)) && (await this.deleted(botKey(match[1], number)))) changed = true;
           }
         }
       }
