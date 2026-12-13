@@ -36,7 +36,7 @@ import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import type { CloneBreaker } from './clone-breaker.ts';
 import { controlBlocks } from './control.ts';
-import { activeRuntimeLimits } from './control-limits.ts';
+import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
@@ -506,6 +506,13 @@ export class Scheduler {
     return this.holdOf(job, now) === null;
   }
 
+  // The new limit record owns admission as soon as it exists; the legacy control record still applies until then.
+  private activeLimits(now: number): LimitOverrides | undefined {
+    if (Object.hasOwn(this.host.jobs.meta, 'limit_override'))
+      return activeLimitOverride(this.host.jobs, now)?.overrides;
+    return activeRuntimeLimits(this.host.jobs, now)?.values;
+  }
+
   // The limit that keeps a queued job from starting now, checked in this order, or null when it may start: a `pause` or `drain` control hold that matches the job, the clone breaker (no start while it
   // is open, and only the one half-open trial when its hold has passed), low disk space (DISK_MIN_FREE_GB, running jobs are not touched), the
   // global concurrency, the quota hold of its tier (`tier` is that tier), the concurrency of its tier, the hourly limit.
@@ -523,7 +530,7 @@ export class Scheduler {
     if (readOnly ? clone.wouldBlock(now) : clone.holds() && !clone.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    const limits = activeRuntimeLimits(this.host.jobs, now)?.values;
+    const limits = this.activeLimits(now);
     if (running.length >= (limits?.max_concurrent ?? this.host.config.maxConcurrent))
       return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;

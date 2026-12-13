@@ -58,7 +58,13 @@ import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
-import { persistRuntimeLimits, type RuntimeLimitValues } from './control-limits.ts';
+import {
+  type LimitOverrides,
+  type LimitRecord,
+  persistRuntimeLimits,
+  type RuntimeLimitValues,
+  writeLimitRecord,
+} from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
@@ -2713,6 +2719,26 @@ export class Dispatcher {
     this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
   }
 
+  // Set or clear the limit override. The HTTP caller validates the values; a null override clears and ignores the TTL.
+  async changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {
+    await this.exclusive(async () => {
+      const at = this.now();
+      const entry: LimitRecord = overrides
+        ? {
+            action: 'set',
+            overrides,
+            expiresAt: at + expiresInMinutes * 60000,
+            changedAt: at,
+            actor: 'CONTROL_TOKEN',
+            reason,
+          }
+        : { action: 'clear', changedAt: at, actor: 'CONTROL_TOKEN', reason };
+      await writeLimitRecord(this.jobs, entry, at);
+      this.logger.log?.('Control limits changed', entry);
+    });
+    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+  }
+
   async pass(): Promise<void> {
     await this.providerBreaker.advance();
     if (!this.cloneBreakerHydrated) {
@@ -2731,6 +2757,21 @@ export class Dispatcher {
       };
       try {
         await persistRuntimeLimits(this.jobs, expired);
+        this.logger.log?.('Control limits expired', expired);
+      } catch {
+        this.logger.error('Control limits expiry could not be saved');
+      }
+    }
+    const limitOverride = this.jobs.meta.limit_override;
+    if (limitOverride?.action === 'set' && limitOverride.expiresAt <= now) {
+      const expired: LimitRecord = {
+        action: 'expire',
+        changedAt: now,
+        actor: 'CONTROL_TOKEN',
+        reason: limitOverride.reason,
+      };
+      try {
+        await writeLimitRecord(this.jobs, expired, now);
         this.logger.log?.('Control limits expired', expired);
       } catch {
         this.logger.error('Control limits expiry could not be saved');

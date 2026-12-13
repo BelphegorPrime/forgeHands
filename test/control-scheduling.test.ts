@@ -9,17 +9,18 @@ import { loadConfig } from '../src/config.ts';
 import { gaugeSamples } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { ctx, env, event, fakeApi, quiet, starts } from './helpers/direct.ts';
+import { ctx, env, event, fakeApi, ESCALATE, starts, WORKER } from './helpers/direct.ts';
 
 let logs = [];
 
-async function setup() {
+async function setup(extra = {}) {
   const config = loadConfig(
     env({
       ALLOWED_REPOS: 'owner/hello,owner/other',
       MAX_CONCURRENT: '5',
       MAX_RUNS_PER_HOUR: '1000',
       STALL_ALERT_MINUTES: '1',
+      ...extra,
     }),
   );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
@@ -28,12 +29,16 @@ async function setup() {
     error(...args) {
       logs.push(args.join(' '));
     },
+    log(...args) {
+      logs.push(args.join(' '));
+    },
   };
   const dispatcher = new Dispatcher(config, jobs, fakeApi(), logger, () => ctx.clock);
   return { config, jobs, dispatcher, logger };
 }
 const idleLines = () => logs.filter((line) => line.startsWith('idle: '));
 const stallLines = () => logs.filter((line) => line.startsWith('stall alert'));
+const expiryLines = () => logs.filter((line) => line.startsWith('Control limits expired'));
 
 function seed(jobs, label, number, repository = 'owner/hello', created = ctx.clock) {
   const e = event(label, number, {
@@ -278,4 +283,127 @@ test('temporary global, tier and hourly controls govern actual starts and expiry
   assert.equal(starts().length, 3);
   assert.equal(jobs.meta.control_limits?.action, 'expire');
   assert.equal(buildStatus({ config, jobs, now: ctx.clock }).limits.max_runs_per_hour, 1000);
+});
+
+test('changeLimits applies global, per-tier and hourly caps and a replacement returns omitted fields to configured values', async () => {
+  logs = [];
+  const { jobs, dispatcher } = await setup();
+  const first = seed(jobs, 'ai:ready', 41);
+  const next = seed(jobs, 'ai:ready', 42);
+  const other = seed(jobs, 'ai:escalate', 43);
+  await dispatcher.changeLimits({ max_concurrent: 1 }, 60, 'global hold');
+  await dispatcher.tick();
+  assert.equal(first.status, 'running');
+  assert.equal(starts().length, 1);
+  assert.deepEqual(dispatcher.scheduler.holdOf(next, ctx.clock), { reason: 'concurrency', scope: 'global' });
+  assert.deepEqual(dispatcher.scheduler.holdOf(other, ctx.clock), { reason: 'concurrency', scope: 'global' });
+
+  // The replacement drops the global cap and adds only the free tier: an unnamed tier keeps its configured limit.
+  await dispatcher.changeLimits({ max_concurrent: 5, max_concurrent_per_tier: { free: 1 } }, 60, 'tier hold');
+  await dispatcher.tick();
+  assert.deepEqual(dispatcher.scheduler.holdOf(next, ctx.clock), {
+    reason: 'concurrency',
+    tier: 'free',
+    scope: 'tier',
+  });
+  assert.equal(other.status, 'running');
+  assert.equal(starts().length, 2);
+
+  await dispatcher.changeLimits({ max_runs_per_hour: 2 }, 60, 'hourly hold');
+  await dispatcher.tick();
+  assert.equal(starts().length, 2);
+  assert.deepEqual(dispatcher.scheduler.holdOf(next, ctx.clock), { reason: 'hourly' });
+});
+
+test('an explicit route cap bounds a named tier override and an unnamed tier keeps its configured limit', async () => {
+  const { jobs, dispatcher } = await setup({
+    LABEL_ROUTES: JSON.stringify({
+      'ai:ready': { profile: WORKER, tier: 'free', max_concurrent: 1 },
+      'ai:escalate': { profile: ESCALATE, tier: 'strong' },
+    }),
+  });
+  const freeOne = seed(jobs, 'ai:ready', 51);
+  const freeTwo = seed(jobs, 'ai:ready', 52);
+  await dispatcher.changeLimits({ max_concurrent: 5, max_concurrent_per_tier: { free: 3 } }, 60, 'named tier');
+  await dispatcher.tick();
+  assert.equal(freeOne.status, 'running');
+  assert.deepEqual(dispatcher.scheduler.holdOf(freeTwo, ctx.clock), {
+    reason: 'concurrency',
+    tier: 'free',
+    scope: 'tier',
+  });
+
+  // strong is not named by the override, so the configured per-tier limit of 2 applies.
+  const strongOne = seed(jobs, 'ai:escalate', 53);
+  const strongTwo = seed(jobs, 'ai:escalate', 54);
+  await dispatcher.tick();
+  assert.equal(strongOne.status, 'running');
+  assert.equal(strongTwo.status, 'running');
+  assert.equal(starts().length, 3);
+  assert.equal(freeTwo.status, 'queued');
+});
+
+test('expiry applies exactly at the boundary, logs once and is not replayed after restart', async () => {
+  logs = [];
+  const { config, jobs, dispatcher, logger } = await setup();
+  const first = seed(jobs, 'ai:ready', 61, 'owner/hello', ctx.clock);
+  await dispatcher.changeLimits({ max_runs_per_hour: 1 }, 1, 'one minute hold');
+  await dispatcher.tick();
+  assert.equal(first.status, 'running');
+  const expiresAt = ctx.clock + 60000;
+  assert.equal(jobs.meta.limit_override?.expiresAt, expiresAt);
+  const later = seed(jobs, 'ai:escalate', 62, 'owner/hello', ctx.clock + 1);
+
+  ctx.clock = expiresAt - 1;
+  await dispatcher.tick();
+  assert.equal(later.status, 'queued');
+  assert.deepEqual(dispatcher.scheduler.holdOf(later, ctx.clock), { reason: 'hourly' });
+  assert.equal(expiryLines().length, 0);
+  assert.equal(jobs.meta.limit_override?.action, 'set');
+
+  ctx.clock = expiresAt;
+  await dispatcher.tick();
+  assert.equal(later.status, 'running');
+  assert.equal(jobs.meta.limit_override?.action, 'expire');
+  assert.equal(jobs.meta.limit_override?.reason, 'one minute hold');
+  assert.equal(expiryLines().length, 1);
+
+  await dispatcher.tick();
+  await dispatcher.tick();
+  assert.equal(expiryLines().length, 1);
+
+  const reloaded = new JobStore(join(ctx.dir, 'jobs.json'));
+  await reloaded.load();
+  assert.equal(reloaded.meta.limit_override?.action, 'expire');
+  const restarted = new Dispatcher(config, reloaded, fakeApi(), logger, () => ctx.clock);
+  await restarted.tick();
+  assert.equal(expiryLines().length, 1);
+});
+
+test('lowering a limit leaves running conversations alone and clearing reopens capacity', async () => {
+  const { jobs, dispatcher } = await setup({ MAX_CONCURRENT_PER_TIER: '3' });
+  const one = seed(jobs, 'ai:ready', 71);
+  const two = seed(jobs, 'ai:ready', 72);
+  await dispatcher.tick();
+  assert.equal(one.status, 'running');
+  assert.equal(two.status, 'running');
+  const conversations = [one.conversation_id, two.conversation_id];
+  const startsBefore = starts().length;
+
+  await dispatcher.changeLimits({ max_concurrent: 1 }, 60, 'lower for deploy');
+  const three = seed(jobs, 'ai:ready', 73);
+  await dispatcher.tick();
+  assert.equal(one.status, 'running');
+  assert.equal(two.status, 'running');
+  assert.deepEqual([one.conversation_id, two.conversation_id], conversations);
+  assert.equal(starts().length, startsBefore);
+  assert.equal(three.status, 'queued');
+  assert.deepEqual(dispatcher.scheduler.holdOf(three, ctx.clock), { reason: 'concurrency', scope: 'global' });
+
+  await dispatcher.changeLimits(null, 1, 'deploy done');
+  assert.equal(jobs.meta.limit_override?.action, 'clear');
+  await dispatcher.tick();
+  assert.equal(three.status, 'running');
+  assert.equal(starts().length, startsBefore + 1);
+  assert.deepEqual([one.conversation_id, two.conversation_id], conversations);
 });
