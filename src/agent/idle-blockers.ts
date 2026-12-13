@@ -6,53 +6,24 @@ import { ticketKey, waitGraph } from './waits.ts';
 export async function collectIdleBlockers(
   host: Pick<Dispatcher, 'config' | 'jobs' | 'waitKeeper' | 'reminder' | 'operatorWaiting'>,
 ): Promise<Status['waiting_for_human']> {
-  // The legacy waiting_for list carries bare issue numbers, including numbers from other repositories.
-  // Only scheduler-verified local dependencies are authoritative; legacy/unknown edges need a bounded Forgejo read.
   const snapshot = host.jobs.list();
-  const live = snapshot.filter((job) => !job.archived_view);
-  const knownLive = new Set(live.map(ticketKey));
-  const archivedOnly = new Set(
-    snapshot.filter((job) => job.archived_view && !knownLive.has(ticketKey(job))).map(ticketKey),
-  );
-  const graphJobs = live.map((job) => ({
-    ...job,
-    waiting_for: job.waiting_for?.filter(
-      (number) => Number.isSafeInteger(number) && number > 0 && job.waiting_for_local?.includes(number),
-    ),
-    waiting_for_files: job.waiting_for_files?.filter((number) => Number.isSafeInteger(number) && number > 0),
-  }));
   const indexed = new Map<string, Status['waiting_for_human'][number]>();
   for (const row of humanWaitRows(host.config, host.jobs, [
     ...host.reminder.waiting.values(),
     ...host.operatorWaiting(),
   ])) {
-    indexed.set(row.repository.toLowerCase() + '#' + row.issue, row);
+    const key = row.repository.toLowerCase() + '#' + row.issue;
+    if (!indexed.has(key)) indexed.set(key, row);
   }
 
-  const graph = waitGraph(graphJobs, true);
-  const explicit = waitGraph(graphJobs, false);
-  const queue = [
-    ...new Set(
-      live
-        .filter((job) => job.status === 'waiting' && !job.waiting_for_run && !job.event.bot && !job.event.pull_request)
-        .map(ticketKey),
-    ),
-  ];
+  const graph = waitGraph(snapshot, true);
+  const queue = [...new Set(snapshot.filter((job) => job.status === 'waiting').map(ticketKey))];
   const queued = new Set(queue);
   const reached = new Set<string>();
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
     const from = queue[cursor];
-    const edges = new Set(graph.get(from));
-    if (!explicit.has(from)) {
-      try {
-        for (const edge of await host.waitKeeper.forgeEdges(from, true)) edges.add(edge);
-      } catch {
-        // Keep verified ledger results if a downstream adapter or read fails.
-      }
-    }
-    for (const target of edges) {
-      if (target === from || archivedOnly.has(target)) continue;
-      reached.add(target);
+    for (const target of graph.get(from) ?? []) {
+      if (target !== from) reached.add(target);
       if (!queued.has(target)) {
         queued.add(target);
         queue.push(target);
