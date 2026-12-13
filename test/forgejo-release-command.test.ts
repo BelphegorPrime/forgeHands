@@ -1,13 +1,15 @@
 // @ts-nocheck -- shares the deliberately loose direct-mode fixtures.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
+import { saveReleasePlanProposal } from '../src/release/plan-proposal-store.ts';
+import { parseReleasePlanRequest } from '../src/release/plan-request.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { signPayload } from '../src/webhook/security.ts';
-import { WORKER, build, ctx, env, event, quiet, repo } from './helpers/direct.ts';
+import { build, ctx, env, event, quiet, repo, WORKER } from './helpers/direct.ts';
 
 const command = '/forgehands release';
 const options = {
@@ -19,12 +21,12 @@ const options = {
   COMMENT_RESTARTS: '1',
 };
 
-async function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}, transport = async () => assert.fail('unexpected forge transport')) {
   const { config, dispatcher, jobs } = await build({ ...options, ...overrides });
   const start = async () => {
     const store = new DeliveryStore(config.dataFile);
     await store.load();
-    const server = createApp(config, store, async () => assert.fail('unexpected forge transport'), quiet, dispatcher);
+    const server = createApp(config, store, transport, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
     const post = async ({
@@ -69,7 +71,13 @@ async function fixture(t, overrides = {}) {
     };
     return { store, post };
   };
-  return { start, jobs, dispatcher, directory: config.dataFile + '.release-holds' };
+  return {
+    start,
+    jobs,
+    dispatcher,
+    directory: config.dataFile + '.release-holds',
+    planDirectory: config.dataFile + '.release-plans',
+  };
 }
 
 test('the Forgejo release command is off by default and does not fall into issue restart', async (t) => {
@@ -332,6 +340,146 @@ test('freshness is independent of the cutoff and simultaneous comments compete f
   const results = await Promise.all([post({ createdAt, commentId: 60 }), post({ createdAt, commentId: 61 })]);
   assert.deepEqual(results.map((result) => result.code).sort(), [202, 409]);
   assert.equal((await readdir(directory)).length, 1);
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('signed release-plan comments bind one authoritative request across restarts without creating jobs', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const text = '/forgehands plan propose';
+  let reads = 0;
+  let theme = 'Queue ergonomics';
+  const { start, jobs, planDirectory } = await fixture(t, { FORGEJO_RELEASE_PLAN_FROM: cutoff }, async (url, init) => {
+    assert.equal(init?.method, 'GET');
+    assert.match(new URL(url).pathname, /\/issues\/12$/);
+    reads++;
+    return Response.json({
+      number: 12,
+      state: 'open',
+      body: ['Version: 1.1.0', 'Theme: ' + theme, 'Max features: 3', 'Off limits: API removal', 'Breaking: no'].join(
+        '\n',
+      ),
+    });
+  });
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  for (const invalid of [
+    { createdAt: cutoff },
+    { createdAt, action: 'edited' },
+    { createdAt, author: 'member', sender: 'member' },
+    { createdAt, marker: { pull_request: {} } },
+    { createdAt, text: '/forgehands plan select bad' },
+  ])
+    assert.deepEqual(await first.post({ text, ...invalid }), { code: 202, status: 'ignored' });
+  assert.equal((await first.post({ text, createdAt, signed: false })).code, 401);
+  assert.equal(reads, 0);
+  assert.deepEqual(await first.post({ text, createdAt }), { code: 202, status: 'recorded' });
+  const next = await start();
+  assert.deepEqual(await next.post({ text, createdAt, delivery: 'new-header' }), { code: 200, status: 'duplicate' });
+  theme = 'Edited plan';
+  assert.deepEqual(await next.post({ text, createdAt, commentId: 52 }), { code: 409, status: 'request_already_bound' });
+  const slots = await readdir(planDirectory);
+  assert.equal(slots.length, 1);
+  const saved = JSON.parse(await readFile(join(planDirectory, slots[0]), 'utf8'));
+  assert.equal(saved.plan.theme, 'Queue ergonomics');
+  assert.equal(saved.commentId, 51);
+  assert.equal(reads, 3);
+  assert.deepEqual(jobs.list(), []);
+  assert.deepEqual(ctx.calls, []);
+});
+
+test('release-plan intake has no side effects without a separate opted-in cutoff', async (t) => {
+  const disabled = await fixture(t, { FORGEJO_RELEASE_COMMAND_RECORD: '1' });
+  assert.deepEqual(await (await disabled.start()).post({ text: '/forgehands plan propose' }), {
+    code: 202,
+    status: 'ignored',
+  });
+  assert.throws(() => loadConfig(env({ ...options, FORGEJO_RELEASE_PLAN_FROM: 'invalid' })), /RFC3339 cutoff/);
+});
+
+test('fresh signed selection creates only its bound features in the exact milestone and links them once', async (t) => {
+  const cutoff = new Date(Date.now() - 60_000).toISOString();
+  const createdAt = new Date().toISOString();
+  const original = 'Version: 1.1.0\nTheme: Queue\nMax features: 3\nOff limits: API removal\nBreaking: no\n';
+  let body = original;
+  let milestone = false;
+  const writes = [];
+  const deps = [{ number: 42, repository: { full_name: 'owner/other' } }];
+  const { start, jobs, planDirectory } = await fixture(t, { FORGEJO_RELEASE_PLAN_FROM: cutoff }, async (url, init) => {
+    const path = new URL(url).pathname.split('/repos/' + repo)[1];
+    const payload = init.body && JSON.parse(init.body);
+    const method = init.method;
+    if (method === 'GET') {
+      if (path === '/issues/12') return Response.json({ number: 12, state: 'open', body });
+      if (path === '/issues/12/dependencies') return Response.json(deps);
+      if (path === '/milestones/1.1.0')
+        return milestone ? Response.json({ id: 8, title: '1.1.0', state: 'open' }) : new Response('', { status: 404 });
+    }
+    if (method === 'POST') {
+      writes.push([path, payload]);
+      if (path === '/milestones') {
+        milestone = true;
+        return Response.json({ id: 8, title: '1.1.0', state: 'open' });
+      }
+      if (path === '/issues')
+        return Response.json({ number: 42, title: payload.title, state: 'open', milestone: { id: payload.milestone } });
+      if (path === '/issues/12/dependencies') {
+        deps.push({ number: payload.index, repository: { full_name: repo } });
+        return Response.json({});
+      }
+    }
+    assert.fail('unexpected wire call ' + method + ' ' + path);
+  });
+  await mkdir(planDirectory, { mode: 0o700 });
+  const first = await start();
+  assert.equal((await first.post({ text: '/forgehands plan propose', createdAt })).status, 'recorded');
+  const parsed = parseReleasePlanRequest(original);
+  assert.equal(parsed.status, 'parsed');
+  const plan = {
+    repository: repo,
+    issue: 12,
+    request: parsed.request,
+    baseline: '1.0.0',
+    features: [
+      { title: 'Retry view', reason: 'Shows retries', size: 'S', breaking: false },
+      { title: 'Status filters', reason: 'Filters only', size: 'M', breaking: false },
+    ],
+  };
+  const proposal = await saveReleasePlanProposal(planDirectory, plan);
+  assert.equal(proposal.status, 'proposed');
+  assert.equal(
+    (await saveReleasePlanProposal(planDirectory, { ...plan, features: plan.features.slice(0, 1) })).reason,
+    'release_plan_proposal_already_bound',
+  );
+  const text = '/forgehands plan select ' + proposal.digest + ' f2';
+  body = original.replace('Queue', 'Other theme');
+  assert.equal((await first.post({ text, createdAt, commentId: 52 })).reason, 'release_plan_request_changed');
+  body = original;
+  assert.equal(
+    (await first.post({ text: text.replace(' f2', ' f8'), createdAt, commentId: 53 })).reason,
+    'release_plan_selection_unknown_feature',
+  );
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await first.post({ text, createdAt, commentId: 54 }), {
+    code: 200,
+    status: 'materialized',
+    milestone: 8,
+    tickets: [42],
+  });
+  const restarted = await start();
+  assert.deepEqual(await restarted.post({ text, createdAt, commentId: 54, delivery: 'new-header' }), {
+    code: 200,
+    status: 'materialized',
+    milestone: 8,
+    tickets: [42],
+  });
+  assert.deepEqual(
+    writes.map(([path]) => path),
+    ['/milestones', '/issues', '/issues/12/dependencies'],
+  );
+  assert.equal(writes[1][1].title, 'Status filters');
+  assert.equal(writes[1][1].milestone, 8);
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
 });
