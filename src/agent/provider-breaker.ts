@@ -69,7 +69,8 @@ export class ProviderBreaker {
 
   /** Claim the one half-open trial: `normal` when closed (start admitted), `held` when open or held by another, `trial` when this caller gets the reservation. */
   claim(tier: string, owner: string): Promise<'normal' | 'trial' | 'held'> {
-    if (!this.validTier(tier) || !SAFE_OWNER.test(owner)) return Promise.resolve('held');
+    if (!SAFE_OWNER.test(owner)) return Promise.resolve('held');
+    if (!this.validTier(tier)) return Promise.resolve('normal');
     return this.enqueue(async () => {
       const now = this.now();
       const records = this.jobs.meta.provider_breakers;
@@ -82,8 +83,7 @@ export class ProviderBreaker {
       if (from !== record.state) transitions.push([tier, from, record.state]);
 
       if (record.state === 'closed') {
-        // A closed breaker admits a start with no trial to claim: nothing claim-related to persist.
-        if (changed) await this.commit(tier, record, backup, now, transitions);
+        // A closed claim is only an admission check; pruning its projection would write on a no-op.
         return 'normal';
       }
       if (record.state === 'open') {
@@ -125,13 +125,11 @@ export class ProviderBreaker {
       const record = backup ? structuredClone(backup) : emptyRecord();
       const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
       const from = record.state;
-      const changed = this.normalize(record, now);
+      this.normalize(record, now);
       if (from !== record.state) transitions.push([tier, from, record.state]);
 
       if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
         record.trial.conversation = conversation;
-        await this.commit(tier, record, backup, now, transitions);
-      } else if (changed) {
         await this.commit(tier, record, backup, now, transitions);
       }
     });
@@ -148,14 +146,12 @@ export class ProviderBreaker {
       const record = backup ? structuredClone(backup) : emptyRecord();
       const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
       const from = record.state;
-      const changed = this.normalize(record, now);
+      this.normalize(record, now);
       if (from !== record.state) transitions.push([tier, from, record.state]);
 
       if (record.state === 'half_open' && record.trial && record.trial.owner === owner && record.trial.conversation === null) {
         record.trial = null;
         // state stays half_open, retry_at unchanged: no failure recorded, no transition emitted.
-        await this.commit(tier, record, backup, now, transitions);
-      } else if (changed) {
         await this.commit(tier, record, backup, now, transitions);
       }
     });
@@ -172,7 +168,7 @@ export class ProviderBreaker {
       const record = backup ? structuredClone(backup) : emptyRecord();
       const transitions: [string, CloneBreakerState, CloneBreakerState][] = [];
       const from = record.state;
-      const changed = this.normalize(record, now);
+      this.normalize(record, now);
       if (from !== record.state) transitions.push([tier, from, record.state]);
 
       if (record.state === 'half_open' && record.trial && record.trial.conversation === conversation) {
@@ -183,8 +179,6 @@ export class ProviderBreaker {
           record.state = 'open'; record.trial = null; record.retry_at = now + PROVIDER_BREAKER_HOLD_MS;
           transitions.push([tier, 'half_open', 'open']);
         }
-        await this.commit(tier, record, backup, now, transitions);
-      } else if (changed) {
         await this.commit(tier, record, backup, now, transitions);
       }
     });

@@ -15,6 +15,14 @@ let jobs: JobStore;
 let breaker: ProviderBreaker;
 const quiet = { error() {} };
 
+class CountedJobStore extends JobStore {
+  persistCalls = 0;
+  override persist(now?: number): Promise<void> {
+    this.persistCalls++;
+    return super.persist(now);
+  }
+}
+
 before(async () => {});
 after(async () => { await Promise.all(dirs.map((path) => rm(path, { recursive: true, force: true }))); });
 async function fresh(): Promise<void> {
@@ -252,6 +260,56 @@ test('concurrent claims give one trial and the rest held', async () => {
   assert.equal(trials, 1);
   assert.equal(held, 2);
 });
+test('an invalid tier claim is admitted normally without writing', async () => {
+  await fresh();
+  const store = new CountedJobStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+
+  assert.equal(await b.claim('', 'owner'), 'normal');
+  assert.equal(store.persistCalls, 0);
+  assert.equal(store.meta.provider_breakers, undefined);
+});
+test('a closed claim does not persist normalization of expired failures', async () => {
+  await fresh();
+  await breaker.reportFailure('tier-a', 'expired');
+  t += PROVIDER_BREAKER_WINDOW_MS + 1;
+  const store = new CountedJobStore(file, quiet);
+  await store.load();
+  const b = new ProviderBreaker(store, () => t, quiet);
+  const disk = await readFile(file, 'utf8');
+
+  assert.equal(await b.claim('tier-a', 'owner'), 'normal');
+  assert.equal(store.persistCalls, 0);
+  assert.equal(await readFile(file, 'utf8'), disk);
+  assert.deepEqual(store.meta.provider_breakers?.['tier-a']?.failures, [{ conversation: 'expired', at: t - PROVIDER_BREAKER_WINDOW_MS - 1 }]);
+});
+test('rejected lifecycle calls do not persist or emit hold-boundary normalization', async () => {
+  const rejectedCalls: [string, (b: ProviderBreaker) => Promise<void>][] = [
+    ['confirm', (b) => b.confirm('tier-a', 'wrong-owner', 'conv')],
+    ['abandon', (b) => b.abandon('tier-a', 'wrong-owner')],
+    ['settle', (b) => b.settle('tier-a', 'wrong-conversation', true)],
+  ];
+
+  for (const [name, reject] of rejectedCalls) {
+    await fresh();
+    await failures();
+    t += PROVIDER_BREAKER_HOLD_MS;
+    const store = new CountedJobStore(file, quiet);
+    await store.load();
+    const b = new ProviderBreaker(store, () => t, quiet);
+    const transitions: unknown[] = [];
+    b.onTransition((...transition) => transitions.push(transition));
+    const disk = await readFile(file, 'utf8');
+
+    await reject(b);
+
+    assert.equal(store.persistCalls, 0, `${name} persisted a rejected normalization`);
+    assert.equal(await readFile(file, 'utf8'), disk, `${name} changed the ledger`);
+    assert.equal(store.meta.provider_breakers?.['tier-a']?.state, 'open');
+    assert.deepEqual(transitions, [], `${name} emitted an uncommitted transition`);
+  }
+});
 test('claim before the hold ends is held', async () => {
   await fresh(); await failures();
   t += PROVIDER_BREAKER_HOLD_MS - 1;
@@ -335,14 +393,40 @@ test('a failed settle or reportFailure of the trial reopens with a fresh hold', 
   assert.equal(await breaker.reportFailure('tier-a', 'conv-trial'), true);
   assert.equal(breaker.snapshot('tier-a').state, 'open');
 });
-test('an expired trial reopens with a fresh hold', async () => {
-  await fresh(); await failures();
-  t += PROVIDER_BREAKER_HOLD_MS;
-  assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
-  t += PROVIDER_BREAKER_TRIAL_MS + 1;
-  assert.equal(await breaker.claim('tier-a', 'owner-2'), 'held');
-  assert.equal(breaker.snapshot('tier-a').state, 'open');
-  assert.equal(breaker.snapshot('tier-a').retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+test('an expired trial reopens at the exact deadline through projection and committing paths', async () => {
+  const startTrial = async (): Promise<void> => {
+    await fresh(); await failures();
+    t += PROVIDER_BREAKER_HOLD_MS;
+    assert.equal(await breaker.claim('tier-a', 'owner-1'), 'trial');
+  };
+
+  await startTrial();
+  t += PROVIDER_BREAKER_TRIAL_MS;
+  const disk = await readFile(file, 'utf8');
+  const projected = breaker.snapshot('tier-a');
+  assert.equal(projected.state, 'open');
+  assert.equal(projected.retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+  assert.equal(breaker.canStart('tier-a'), false);
+  assert.equal(await readFile(file, 'utf8'), disk);
+  assert.equal(jobs.meta.provider_breakers?.['tier-a']?.state, 'half_open');
+
+  const commits: [string, (b: ProviderBreaker) => Promise<unknown>][] = [
+    ['claim', (b) => b.claim('tier-a', 'owner-2')],
+    ['advance', (b) => b.advance()],
+    ['reportFailure', (b) => b.reportFailure('tier-a', 'other-conversation')],
+  ];
+  for (const [name, commit] of commits) {
+    await startTrial();
+    t += PROVIDER_BREAKER_TRIAL_MS;
+    const transitions: [string, string, string][] = [];
+    breaker.onTransition((from, to, tier) => transitions.push([tier, from, to]));
+
+    await commit(breaker);
+
+    assert.equal(breaker.snapshot('tier-a').state, 'open', `${name} did not commit expiry`);
+    assert.equal(breaker.snapshot('tier-a').retry_at, t + PROVIDER_BREAKER_HOLD_MS);
+    assert.deepEqual(transitions, [['tier-a', 'half_open', 'open']], `${name} emitted the transition incorrectly`);
+  }
 });
 test('a duplicate settle after close changes nothing and emits nothing', async () => {
   await fresh(); await failures();
