@@ -123,7 +123,17 @@ export function createApp(
       dispatcher!.jobs,
       dispatcher!.now(),
       dispatcher!.dry,
-      [...dispatcher!.reminder.waiting.values(), ...dispatcher!.operatorWaiting()],
+      [
+        ...dispatcher!.reminder.waiting.values(),
+        ...dispatcher!.operatorWaiting(),
+        ...dispatcher!
+          .operatorInboxWaiting()
+          .filter(
+            (entry) =>
+              entry.reason === 'operator_question' ||
+              !dispatcher!.jobs.operatorTickets.has(entry.repository.toLowerCase() + '#' + entry.issue),
+          ),
+      ],
       dispatcher!.workspace.state(),
       { all, idle: dispatcher!.idleState(), decisions: dispatcher!.merger.decisions, preflight: dispatcher!.preflight },
     ),

@@ -594,7 +594,10 @@ export function humanWaitRows(
           repository: entry.repository,
           issue: entry.issue,
           pr: entry.pr,
-          since: new Date(entry.since).toISOString().slice(0, 10),
+          since:
+            entry.reason === 'operator_question'
+              ? new Date(entry.since).toISOString()
+              : new Date(entry.since).toISOString().slice(0, 10),
           reason: entry.reason,
           ...(entry.title ? { title: entry.title } : {}),
         }),
@@ -1177,9 +1180,18 @@ export function renderStatus(status: Status): string {
             linkTo(entry.issue_url, 'issue #' + entry.issue) +
             '): waiting for a human since ' +
             escape(entry.since) +
+            (entry.reason === 'operator_question'
+              ? ' (' +
+                Math.max(0, Math.round((Date.parse(status.generated) - Date.parse(entry.since)) / 60000)) +
+                ' min)'
+              : '') +
             ', ' +
             linkedText(
-              entry.reason === 'plan_question' ? 'Planner is waiting for your answer' : entry.reason,
+              entry.reason === 'plan_question'
+                ? 'Planner is waiting for your answer'
+                : entry.reason === 'operator_question'
+                  ? 'Agent is waiting for your answer'
+                  : entry.reason,
               entry.reason_links,
             ) +
             '</li>',
