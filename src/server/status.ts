@@ -1,22 +1,31 @@
-import { controlSnapshot } from '../agent/control.ts';
-import { isDry } from '../dry.ts';
-import type { DryLog, DryWrite } from '../dry.ts';
-import type { CloneBreakerState, DirectConfig, IdleCounts, IdleState, Job, TokenTotals } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
 import { CloneBreaker } from '../agent/clone-breaker.ts';
-import { INFRA_KINDS } from '../agent/infra-failure.ts';
-import { notifyChannels } from '../notify/config.ts';
-import type { WorkspaceState } from '../agent/workspace.ts';
-import type { E2eState } from '../e2e/controller.ts';
-import { holdKey } from '../agent/merge.ts';
-import { behindBlocked, blockedTickets, stalledTickets } from '../agent/stuck.ts';
-import { revertRate } from '../agent/revert-rate.ts';
+import { controlSnapshot } from '../agent/control.ts';
+import { runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { pendingEpics } from '../agent/epic-sweep.ts';
-import type { RevertRate } from '../agent/revert-rate.ts';
-import type { EpicGapRecord, MergeRecord } from '../types.ts';
+import { INFRA_KINDS } from '../agent/infra-failure.ts';
+import { holdKey } from '../agent/merge.ts';
 import type { TicketPreflight } from '../agent/preflight.ts';
-import { buildFactory } from './factory.ts';
+import type { RevertRate } from '../agent/revert-rate.ts';
+import { revertRate } from '../agent/revert-rate.ts';
+import { behindBlocked, blockedTickets, stalledTickets } from '../agent/stuck.ts';
+import type { WorkspaceState } from '../agent/workspace.ts';
+import type { DryLog, DryWrite } from '../dry.ts';
+import { isDry } from '../dry.ts';
+import type { E2eState } from '../e2e/controller.ts';
+import { notifyChannels } from '../notify/config.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type {
+  CloneBreakerState,
+  DirectConfig,
+  EpicGapRecord,
+  IdleCounts,
+  IdleState,
+  Job,
+  MergeRecord,
+  TokenTotals,
+} from '../types.ts';
 import type { Factory } from './factory.ts';
+import { buildFactory } from './factory.ts';
 import { forgeItemUrl, issueLinksIn } from './forge-links.ts';
 
 interface Run {
@@ -148,7 +157,7 @@ export interface Status {
   expensive: ExpensiveIssue[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
-  control: { scopes: ReturnType<typeof controlSnapshot> };
+  control: { scopes: ReturnType<typeof controlSnapshot>; runtime_limits?: ReturnType<typeof runtimeLimitSnapshot> };
   // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
   // issue_url / pr_url: the forge addresses of the ticket and its pull request (null without a forge); reason_links: as state_links.
   waiting_for_human: {
@@ -559,63 +568,62 @@ export function humanWaitRows(
     if (route?.kind === 'issue' && !job.event?.pull_request) latestIssueRun.set(base, job);
   }
   return [
-      ...[...latestIssueRun].flatMap(([key, job]) => {
-        if (job.result !== 'plan_question' || job.status !== 'done' || !job.finished || job.archived_view) return [];
-        const labels = jobs.getLabels(key);
-        if (
-          !labels?.includes(job.label) ||
-          [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
-        )
-          return [];
-        return [
-          waitingRow(config, {
-            repository: job.event.repository.full_name,
-            issue: job.event.issue.number,
-            pr: null,
-            since: new Date(job.finished).toISOString().slice(0, 10),
-            reason: 'plan_question',
-            title: job.event.issue.title,
-          }),
-        ];
-      }),
-      ...waiting
-        .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
-        .map((entry) =>
-          waitingRow(config, {
-            repository: entry.repository,
-            issue: entry.issue,
-            pr: entry.pr,
-            since: new Date(entry.since).toISOString().slice(0, 10),
-            reason: entry.reason,
-            ...(entry.title ? { title: entry.title } : {}),
-          }),
-        ),
-      ...[...jobs.stalled.values()]
-        .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
-        .map((record) =>
-          waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason: 'stalled_ticket',
-          }),
-        ),
-      ...[...jobs.epicGaps.values()]
-        .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
-        .map((record: EpicGapRecord) => {
-          const remaining = record.not_met?.length;
-          const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
-          const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
-          return waitingRow(config, {
-            repository: record.repository,
-            issue: record.issue,
-            pr: null,
-            since: new Date(record.at).toISOString().slice(0, 10),
-            reason,
-          });
+    ...[...latestIssueRun].flatMap(([key, job]) => {
+      if (job.result !== 'plan_question' || job.status !== 'done' || !job.finished || job.archived_view) return [];
+      const labels = jobs.getLabels(key);
+      if (
+        !labels?.includes(job.label) ||
+        [config.blockedLabel, config.holdLabel, config.operatorLabel].some((label) => labels.includes(label))
+      )
+        return [];
+      return [
+        waitingRow(config, {
+          repository: job.event.repository.full_name,
+          issue: job.event.issue.number,
+          pr: null,
+          since: new Date(job.finished).toISOString().slice(0, 10),
+          reason: 'plan_question',
+          title: job.event.issue.title,
         }),
-
+      ];
+    }),
+    ...waiting
+      .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
+      .map((entry) =>
+        waitingRow(config, {
+          repository: entry.repository,
+          issue: entry.issue,
+          pr: entry.pr,
+          since: new Date(entry.since).toISOString().slice(0, 10),
+          reason: entry.reason,
+          ...(entry.title ? { title: entry.title } : {}),
+        }),
+      ),
+    ...[...jobs.stalled.values()]
+      .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
+      .map((record) =>
+        waitingRow(config, {
+          repository: record.repository,
+          issue: record.issue,
+          pr: null,
+          since: new Date(record.at).toISOString().slice(0, 10),
+          reason: 'stalled_ticket',
+        }),
+      ),
+    ...[...jobs.epicGaps.values()]
+      .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
+      .map((record: EpicGapRecord) => {
+        const remaining = record.not_met?.length;
+        const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
+        const reason = `epic stays open after its review: ${record.reason} (replan ${record.replans} of ${config.epicGapReplan}${gaps})`;
+        return waitingRow(config, {
+          repository: record.repository,
+          issue: record.issue,
+          pr: null,
+          since: new Date(record.at).toISOString().slice(0, 10),
+          reason,
+        });
+      }),
   ];
 }
 
@@ -633,6 +641,7 @@ export function buildStatus(
     preflight?: TicketPreflight | null;
   } = {},
 ): Status {
+  const runtimeLimits = runtimeLimitSnapshot(config, jobs, now);
   const byIssue = new Map<
     string,
     {
@@ -836,9 +845,9 @@ export function buildStatus(
     },
     limits: {
       running,
-      max_concurrent: config.maxConcurrent,
+      max_concurrent: runtimeLimits.effective.max_concurrent,
       max_rounds: config.maxRounds,
-      max_runs_per_hour: config.maxRunsPerHour,
+      max_runs_per_hour: runtimeLimits.effective.max_runs_per_hour,
     },
     clone_breaker: cloneBreakerStatus(jobs, now),
     summary: Object.fromEntries(
@@ -867,7 +876,7 @@ export function buildStatus(
     issues,
     expensive: expensiveIssues(issues),
     hidden,
-    control: { scopes: controlSnapshot(jobs) },
+    control: { scopes: controlSnapshot(jobs), ...(config.controlToken ? { runtime_limits: runtimeLimits } : {}) },
     waiting_for_human: humanWaitRows(config, jobs, waiting),
     workspace,
     factory: buildFactory(config, jobs, issues, closed, options.preflight ?? null),
@@ -1042,9 +1051,15 @@ function renderE2e(status: Status): string {
     running +
     '</p>' +
     (e.interrupted
-      ? '<p>Interrupted suite: version ' + escape(e.interrupted.version) + ', trigger ' +
-        escape(e.interrupted.trigger) + ', scenario ' + escape(e.interrupted.scenario ?? 'not started') +
-        ', recovered at ' + escape(e.interrupted.at) + '.</p>'
+      ? '<p>Interrupted suite: version ' +
+        escape(e.interrupted.version) +
+        ', trigger ' +
+        escape(e.interrupted.trigger) +
+        ', scenario ' +
+        escape(e.interrupted.scenario ?? 'not started') +
+        ', recovered at ' +
+        escape(e.interrupted.at) +
+        '.</p>'
       : '') +
     last
   );
@@ -1191,9 +1206,14 @@ export function renderStatus(status: Status): string {
     escape(status.generated) +
     '. <a href="/status.json">JSON</a></p>' +
     '<h2>Dispatch control</h2><table><tr><th>Scope</th><th>State</th><th>Active runs</th><th>Since</th><th>Actor</th><th>Reason</th></tr>' +
-    status.control.scopes.map(({ scope, state, active_runs, since, actor, reason }) =>
-      '<tr>' + [scope, state, active_runs, since, actor, reason].map((cell) => '<td>' + escape(cell) + '</td>').join('') + '</tr>'
-    ).join('') +
+    status.control.scopes
+      .map(
+        ({ scope, state, active_runs, since, actor, reason }) =>
+          '<tr>' +
+          [scope, state, active_runs, since, actor, reason].map((cell) => '<td>' + escape(cell) + '</td>').join('') +
+          '</tr>',
+      )
+      .join('') +
     '</table>' +
     renderWorkspace(status) +
     waiting +

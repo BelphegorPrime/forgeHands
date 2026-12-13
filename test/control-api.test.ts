@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { type TestContext, test } from 'node:test';
+import type { runtimeLimitSnapshot } from '../src/agent/control-limits.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
@@ -23,7 +24,7 @@ const env = {
 };
 const bearer = { authorization: `Bearer ${token}` };
 
-async function serve(t: TestContext, extra: NodeJS.ProcessEnv) {
+async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
   const dir = await mkdtemp(join(tmpdir(), 'control-api-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const config = loadConfig({ ...env, ...extra, DATA_FILE: join(dir, 'deliveries.json') });
@@ -40,7 +41,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = config.mode === 'direct' ? new Dispatcher(config, jobs, upstream, logger) : undefined;
+  const dispatcher = config.mode === 'direct' ? new Dispatcher(config, jobs, upstream, logger, now) : undefined;
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -54,7 +55,9 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv) {
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
-  return { get, post, jobsDir, audit };
+  const control = (options?: RequestInit) => fetch(`http://127.0.0.1:${address.port}/api/control/limits`, options);
+  const status = () => fetch(`http://127.0.0.1:${address.port}/status.json`);
+  return { get, post, jobsDir, audit, dispatcher, control, status, config };
 }
 
 test('control token configuration rejects short, whitespace, shared and agent secret values', () => {
@@ -153,4 +156,83 @@ test('control is absent when unset (even with public status) and outside direct 
     assert.equal((await get('', bearer)).status, 404);
     for (const action of ['drain', 'pause', 'resume']) assert.equal((await post(action, null)).status, 404);
   }
+});
+
+test('temporary limits through HTTP persist, survive restart, expire once and can be restored early', async (t) => {
+  let now = Date.now();
+  const { config, get, post, control, status, jobsDir, audit, dispatcher } = await serve(
+    t,
+    { CONTROL_TOKEN: token, STATUS_PUBLIC: '1' },
+    () => now,
+  );
+  const proposed = {
+    reason: 'smaller deployment window',
+    expires_in_minutes: 1,
+    max_concurrent: 1,
+    max_concurrent_per_tier: { default: 1 },
+    max_runs_per_hour: 2,
+  };
+  assert.equal(await post('limits', proposed, {}).then((result) => result.status), 401);
+  for (const bad of [
+    { ...proposed, expires_in_minutes: 10081 },
+    { ...proposed, max_concurrent: '1' },
+    { ...proposed, max_concurrent: 101 },
+    { ...proposed, max_concurrent_per_tier: { nonexistent: 1 } },
+    { ...proposed, max_runs_per_hour: 10001 },
+    { ...proposed, merge_policy: 'always' },
+  ])
+    assert.equal((await post('limits', bad)).status, 400);
+
+  const set = await post('limits', proposed);
+  assert.equal(set.status, 200);
+  const snapshot = (await set.json()) as ReturnType<typeof runtimeLimitSnapshot>;
+  assert.deepEqual(snapshot.configured, { max_concurrent: 4, max_concurrent_per_tier: 2, max_runs_per_hour: 30 });
+  assert.deepEqual(snapshot.effective, {
+    max_concurrent: 1,
+    max_concurrent_per_tier: { default: 1 },
+    max_runs_per_hour: 2,
+  });
+  assert.equal(snapshot.expires_at, new Date(now + 60000).toISOString());
+
+  const fromStatus = (await (await status()).json()) as { control: { runtime_limits: typeof snapshot } };
+  assert.deepEqual(fromStatus.control.runtime_limits, snapshot);
+  assert.deepEqual(await (await get('', bearer)).json(), fromStatus.control);
+  // Real journal reload and dispatcher pass; upstream must not be needed when idle.
+  const resumedJobs = new JobStore(join(jobsDir, 'jobs.json'));
+  await resumedJobs.load();
+  assert.deepEqual(resumedJobs.meta.control_limits, snapshot.last_change);
+  if (config.mode !== 'direct') assert.fail('control test requires direct mode');
+  const resumed = new Dispatcher(
+    config,
+    resumedJobs,
+    async () => {
+      throw Error('unexpected upstream');
+    },
+    {
+      log(...args) {
+        audit.push(args);
+      },
+      error() {},
+    },
+    () => now,
+  );
+  await resumed.tick();
+  assert.equal(resumedJobs.meta.control_limits?.action, 'set');
+  now += 60000;
+  await resumed.tick();
+  await resumed.tick();
+  assert.equal(resumedJobs.meta.control_limits?.action, 'expire');
+  assert.equal(audit.filter((row) => row[0] === 'Control limits expired').length, 1);
+
+  const cleared = await control({
+    method: 'DELETE',
+    headers: { ...bearer, 'content-type': 'application/json' },
+    body: JSON.stringify({ reason: 'deployment complete' }),
+  });
+  assert.equal(cleared.status, 200);
+  const restored = (await cleared.json()) as ReturnType<typeof runtimeLimitSnapshot>;
+  assert.equal(restored.effective.max_concurrent, 4);
+  assert.equal(restored.expires_at, null);
+  assert.equal(dispatcher?.jobs.meta.control_limits?.action, 'clear');
+  assert.ok(!JSON.stringify(audit).includes(token));
 });

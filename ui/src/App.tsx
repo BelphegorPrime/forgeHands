@@ -7,17 +7,18 @@ import {
   Clock3,
   Coins,
   GitPullRequest,
+  HeartPulse,
   Layers3,
   Search,
   ShieldAlert,
   Sparkles,
+  UserRound,
   Wifi,
   WifiOff,
-  HeartPulse,
-  UserRound,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { decodeJsonText } from '../../src/utils/json-decoder.ts';
+import { ControlPanel } from './components/control-panel.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
 import { Badge } from './components/ui/badge.tsx';
@@ -639,7 +640,12 @@ function App() {
             </>
           )}
 
-          {page === 'health' && status && <FactoryHealth status={status} />}
+          {page === 'health' && status && (
+            <>
+              {status.control && <ControlPanel control={status.control} />}
+              <FactoryHealth status={status} />
+            </>
+          )}
 
           {page === 'tickets' && (
             <Card className="panel tickets-panel" id="tickets">

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
+import { parseLimitRequest, runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
@@ -174,14 +175,15 @@ export function createApp(
             : pathname === '/api/control/resume'
               ? 'resume'
               : null;
-    if (controlRead || controlAction) {
+    const limitsAction = pathname === '/api/control/limits' && (req.method === 'POST' || req.method === 'DELETE');
+    if (controlRead || controlAction || limitsAction) {
       if (config.mode !== 'direct' || !config.controlToken || !dispatcher)
         return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
         res.setHeader('WWW-Authenticate', 'Bearer');
         return json(res, 401, { error: 'unauthorized' });
       }
-      if (controlAction) {
+      if (controlAction || limitsAction) {
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
           return json(res, 400, { error: 'expected_json' });
         let raw: Buffer;
@@ -196,6 +198,18 @@ export function createApp(
         }
         const decoded = decodeJsonText(raw.toString('utf8'));
         const body = recordFields(decoded.ok ? decoded.value : null);
+        if (limitsAction) {
+          const change = parseLimitRequest(body, config, req.method === 'DELETE');
+          if (!change) return json(res, 400, { error: 'invalid_body' });
+          try {
+            await dispatcher.changeRuntimeLimits(change.override, change.reason);
+            return json(res, 200, runtimeLimitSnapshot(config, dispatcher.jobs, dispatcher.now()));
+          } catch {
+            logger.error('Control limits could not be saved');
+            return json(res, 500, { error: 'control_write_failed' });
+          }
+        }
+        if (!controlAction) return json(res, 404, { error: 'not_found' });
         const { reason, repository, route } = body;
         const trimmed = typeof reason === 'string' ? reason.trim() : '';
         if (
@@ -230,7 +244,10 @@ export function createApp(
           reason: trimmed,
         });
       }
-      return json(res, 200, { scopes: controlSnapshot(dispatcher.jobs) });
+      return json(res, 200, {
+        scopes: controlSnapshot(dispatcher.jobs),
+        runtime_limits: runtimeLimitSnapshot(config, dispatcher.jobs, dispatcher.now()),
+      });
     }
     if (req.method === 'GET' && pathname === '/openapi.yaml') {
       res.writeHead(200, {

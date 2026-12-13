@@ -197,7 +197,10 @@ export interface WebhookConfig extends BaseConfig {
   routes: Map<string, { kind?: RouteKind }>;
 }
 
+export type TraceConfig = null | { url: string; timeoutMs: number };
+
 export interface DirectConfig extends BaseConfig {
+  tracing: TraceConfig;
   mode: 'direct';
   apiUrl: string;
   apiKey: string;
