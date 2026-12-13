@@ -1,13 +1,13 @@
 // @ts-nocheck -- use the shared direct-mode forge and OpenHands doubles.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
+import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
-import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import {
   API,
   ctx,
@@ -107,6 +107,17 @@ async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
       ctx.clock += 1000;
       await finishAll(dispatcher, jobs);
     },
+    readFirstRetrySave() {
+      const persist = jobs.persist.bind(jobs);
+      let snapshot;
+      jobs.persist = async (...args) => {
+        await persist(...args);
+        if (snapshot || !jobs.list().some((job) => job.status === 'queued' && job.delivery_retry === 1)) return;
+        snapshot = new JobStore(file);
+        await snapshot.load();
+      };
+      return () => snapshot;
+    },
     async restart() {
       jobs = new JobStore(file);
       await jobs.load();
@@ -115,6 +126,36 @@ async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
     tick: () => dispatcher.tick(),
   };
 }
+
+test('the first saved planner retry also finishes the original attempt', async (t) => {
+  const run = await startPlanner();
+  t.mock.timers.enable({ apis: ['Date'], now: ctx.clock });
+  const original = run.jobs.attempts[0];
+  const conversationId = original.conversationId;
+  assert.equal(original.finishedAt, null);
+  ctx.costs[conversationId] = 0.125;
+  const readSnapshot = run.readFirstRetrySave();
+  const finishedAt = ctx.clock + 1000;
+
+  await run.finish();
+
+  const snapshot = readSnapshot();
+  assert.ok(snapshot, 'the first queued retry was persisted');
+  const queued = snapshot.list().find((job) => job.key === original.jobKey);
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.delivery_retry, 1);
+  assert.equal(queued.conversation_id, undefined);
+  assert.equal(snapshot.attempts.length, 1);
+  const [attempt] = snapshot.attempts;
+  assert.equal(attempt.jobKey, original.jobKey);
+  assert.equal(attempt.conversationId, conversationId);
+  assert.equal(attempt.finishedAt, finishedAt);
+  assert.equal(attempt.terminalReason, 'no_delivery');
+  assert.equal(attempt.costAmount, 0.125);
+  assert.equal(run.jobs.attempts.length, 2);
+  assert.notEqual(run.jobs.attempts[1].conversationId, conversationId);
+  assert.equal(run.jobs.attempts[1].finishedAt, null);
+});
 
 test('a silent planner retries once, then calls the human even after a restart', async () => {
   const run = await startPlanner();
