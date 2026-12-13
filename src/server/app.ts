@@ -16,6 +16,7 @@ import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
+import { withHotfixStageEvidence } from '../release/hotfix-stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
@@ -100,7 +101,9 @@ export function createApp(
   logger: Logger = console,
   dispatcher: Dispatcher | null = null,
   e2e: E2eController | null = null,
+  readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {
+  const stagingHotfixes = new Set<string>();
   if (config.mode === 'direct' && !dispatcher) throw new Error('direct mode needs a dispatcher');
   // The API description holds no data, so it is served without a token; reading it once here makes a missing file fail at start, not per request.
   let openapi: string;
@@ -698,10 +701,44 @@ export function createApp(
           { repository, issue: issue.value, commentId: commentId.value, author: human, createdAt },
           base,
         );
+        let staging: string | undefined;
+        if (
+          direct &&
+          dispatcher &&
+          config.forgejo &&
+          held !== 'repository_has_hold' &&
+          config.hotfixStageRoute &&
+          config.hotfixStageFrom != null &&
+          createdAt > config.hotfixStageFrom
+        ) {
+          const label = config.hotfixStageRoute;
+          // Bound concurrent Git reads across repos; another delivery can only reconcile the same hold.
+          if (stagingHotfixes.has(repository) || stagingHotfixes.size >= 2) {
+            staging = 'busy';
+          } else {
+            stagingHotfixes.add(repository);
+            try {
+              const result = await readHotfixStageEvidence(
+                { origin: config.forgejo.url, token: config.forgejo.token, repository, base },
+                (evidence) =>
+                  dispatcher.stageHeldHotfix(
+                    { repository, issue: issue.value, commentId: commentId.value, evidence },
+                    label,
+                  ),
+              );
+              staging = result.status;
+            } catch {
+              staging = 'unverified';
+            } finally {
+              stagingHotfixes.delete(repository);
+            }
+          }
+        }
         delivered(held === 'already_held' ? 'duplicate' : 'accepted');
         return json(res, held === 'repository_has_hold' ? 409 : held === 'already_held' ? 200 : 202, {
           status: held,
           delivery_id: id,
+          ...(staging ? { staging } : {}),
         });
       } catch {
         delivered('failed');
