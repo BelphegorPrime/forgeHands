@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
+import { CLONE_BREAKER_HOLD_MS } from '../src/agent/clone-breaker.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
@@ -315,6 +316,29 @@ for (const [label, configure] of [
     assert.doesNotMatch(JSON.stringify(tracing.spans), /provider-error-canary/);
   });
 }
+
+test('clone-trial confirmation failure ends dispatch as error after a successful start', async (t) => {
+  const tracing = new RecordingTracing(Date.now);
+  const h = await setup(t, tracing);
+  for (const [conversation, repository] of [
+    ['failure-1', 'owner/a'],
+    ['failure-2', 'owner/a'],
+    ['failure-3', 'owner/b'],
+  ]) {
+    await h.dispatcher.reportCloneFailure({ class: 'clone_failed', repository, conversation }, repository);
+  }
+  assert.equal(h.dispatcher.cloneBreaker.state(), 'open');
+  assert.equal((await h.post(1, 'd1')).code, 202);
+  h.clock.at += CLONE_BREAKER_HOLD_MS + 1;
+  const confirmation = t.mock.method(h.dispatcher, 'confirmCloneTrial', async () => {
+    throw new Error('clone-trial confirmation write failed');
+  });
+  await h.dispatcher.tick();
+  assert.equal(confirmation.mock.callCount(), 1);
+  assert.equal(h.jobs.list()[0]?.error, 'clone-trial confirmation write failed');
+  assert.equal(named(tracing, 'openhands.start')[0]?.result, 'started');
+  assert.equal(named(tracing, 'dispatch.job')[0]?.result, 'error');
+});
 
 async function hangingReceiver(t: TestContext) {
   const requests: Buffer[] = [];

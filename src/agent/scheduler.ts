@@ -805,7 +805,6 @@ export class Scheduler {
         await this.host.providerBreaker.confirm(effective.tier, job.id, created.id);
         providerConfirmed = true;
       }
-      jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
       if (trial) {
         confirmed = await this.host.confirmCloneTrial(job.id, created.id);
         if (!confirmed) await this.host.abandonCloneTrial(job.id);
@@ -857,7 +856,9 @@ export class Scheduler {
       if (job.cost !== undefined) job.cost_seen = 0;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
+      jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
     } catch (error) {
+      jobSpan?.end('error');
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
       // An ambiguous POST can already have started the trial remotely; keep its lease until expiry.
       if (providerTrial && !providerConfirmed && definitiveProviderStartRejection)
@@ -866,7 +867,6 @@ export class Scheduler {
       job.attempts += 1;
       job.error = error.message;
       this.host.logger.error('starting conversation for ' + job.key + ' failed:', error.message);
-      jobSpan?.end('error');
       if (job.attempts >= MAX_ATTEMPTS) Object.assign(job, { status: 'failed', finished: now });
       else job.next_try = now + RETRY_BASE_MS * job.attempts;
     }
