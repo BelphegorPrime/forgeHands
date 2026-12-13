@@ -5,7 +5,6 @@ export const forgejoTraits: ForgeTraits = {
   webSegment: (type) => (type === 'issue' ? '/issues/' : '/pulls/'),
   cloneUrl: (baseUrl, repository) => baseUrl.replace(/\/$/, '') + '/' + repository + '.git',
   tokenSecret: 'FORGEJO_TOKEN',
-  linkFromNumber: true,
   scopeBaseline: true,
   scopeHandback: true,
   plannerCompletion: true,
