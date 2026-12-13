@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { holdHotfixIntent } from '../src/release/held-intent.ts';
-import { hotfixWorkerEvent } from '../src/release/hotfix-worker.ts';
+import { hotfixWorkerEvent } from '../src/release/hotfix/worker.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { build, ctx, event, repo, starts, WORKER } from './helpers/direct.ts';
 
