@@ -153,6 +153,7 @@ export class JobStore {
     clone_breaker?: CloneBreakerRecord;
     provider_breakers?: Record<string, ProviderBreakerRecord>;
     control?: Record<string, ControlRecord>;
+    idle_alert?: { since: number | null; alerted: boolean };
     control_limits?: RuntimeLimitRecord;
   } = {};
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
@@ -803,6 +804,14 @@ const META: Collection = {
   load(store, raw, drop) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.meta.digest_sent = raw.digest_sent;
+    if (isObject(raw.idle_alert)) {
+      const { since, alerted } = raw.idle_alert;
+      if (
+        (since === null || (typeof since === 'number' && Number.isSafeInteger(since) && since >= 0)) &&
+        typeof alerted === 'boolean'
+      )
+        store.meta.idle_alert = { since, alerted };
+    }
     if (isObject(raw.e2e)) {
       const e2e: E2eLedger = {};
       if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
