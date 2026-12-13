@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { readCappedBody } from '../../src/forge/knowledge.ts';
+import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix/publication-forgejo.ts';
 import { verifyHotfixStageAnchor } from '../../src/release/hotfix/stage-anchor.ts';
 import { createHotfixStageGit } from '../../src/release/hotfix/stage-git.ts';
 import { decodeHotfixStageDispatch } from '../../src/release/hotfix/stage-receipt.ts';
-import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix-publication-forgejo.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
 import { decodeRecord } from '../../src/utils/decoder.ts';
 
