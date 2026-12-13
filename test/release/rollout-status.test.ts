@@ -3,14 +3,14 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { E2eController } from '../src/e2e/controller.ts';
-import { assessReleaseMerge } from '../src/release/merge-evidence.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { Forge } from '../src/types/forge.ts';
+import { Dispatcher } from '../../src/agent/dispatch.ts';
+import { loadConfig } from '../../src/config.ts';
+import { E2eController } from '../../src/e2e/controller.ts';
+import { assessReleaseMerge } from '../../src/release/merge-evidence.ts';
+import { createApp } from '../../src/server/app.ts';
+import { DeliveryStore } from '../../src/store/deliveries.ts';
+import { JobStore } from '../../src/store/jobs.ts';
+import type { Forge } from '../../src/types/forge.ts';
 
 test('a healthy process and a successful same-version E2E result surviving restart do not prove rollout identity', async (t) => {
   const repository = 'fixture/release';
