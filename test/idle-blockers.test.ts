@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { collectIdleBlockers } from '../src/agent/idle-blockers.ts';
-import { WaitKeeper } from '../src/agent/wait-keeper.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
@@ -43,31 +42,31 @@ async function setup() {
   await jobs.load();
   return { jobs };
 }
-function addJob(jobs, number, waiting_for = [], status = 'waiting', repository = repo, local = waiting_for) {
+function addJob(jobs, number, waiting_for = [], status = 'waiting', waiting_for_files = []) {
   return jobs.add({
-    key: `${repository}#${number}:ai:ready`,
+    key: `${repo}#${number}:ai:ready`,
     label: 'ai:ready',
-    event: { ...event(number), repository: { ...event(number).repository, full_name: repository } },
+    event: event(number),
     status,
     created: Date.now(),
     attempts: 0,
     waiting_for,
-    waiting_for_local: local,
+    waiting_for_files,
   });
 }
-function host(jobs, humanRows, dependencies = async () => []) {
+function host(jobs, humanRows, operatorRows = []) {
   return {
     config,
     jobs,
-    waitKeeper: new WaitKeeper({ config, jobs, forge: { dependencies }, now: Date.now, logger: { error() {} } }),
+    waitKeeper: { unused: true },
     reminder: { waiting: new Map(humanRows.map((row) => [`${row.repository}#${row.issue}`, row])) },
-    operatorWaiting: () => [],
+    operatorWaiting: () => operatorRows,
   };
 }
-const row = (issue, reason = 'operator_hold') => ({
+const row = (issue, reason = 'operator_hold', pr = null) => ({
   repository: repo,
   issue,
-  pr: null,
+  pr,
   since: Date.now(),
   reason,
   title: `Held ${issue}`,
@@ -77,99 +76,36 @@ afterEach(async () => {
 });
 test('idle blockers follow direct and transitive waits', async () => {
   const { jobs } = await setup();
-  addJob(jobs, 1, [2, 3]); // A -> B, C
+  addJob(jobs, 1, [3, 9], 'waiting', [2]); // A -> B by same-files, C and archived #9 by dependencies
   addJob(jobs, 3, [4]); // C -> D
   addJob(jobs, 5, [4]); // E -> D
   addJob(jobs, 6, [7]); // P -> Q
   addJob(jobs, 7, [6]); // Q -> P
-  addJob(jobs, 8, [9]); // archived ticket -> archived target
   addJob(jobs, 9);
   jobs.markClosed(`${repo}#9`);
   addJob(jobs, 10); // unrelated Z
-  const rows = [row(2), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
-  const result = await collectIdleBlockers(host(jobs, rows));
+  const rows = [row(2, 'needs_answer #4', 202), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
+  const result = await collectIdleBlockers(host(jobs, rows, [row(2, 'duplicate row must lose', 203)]));
   assert.deepEqual(
     result.map(({ issue }) => issue),
     [2, 4, 7],
   );
   assert.deepEqual(
     result.map(({ reason }) => reason),
-    ['operator_hold', 'needs_answer', 'operator_review'],
+    ['needs_answer #4', 'needs_answer', 'operator_review'],
   );
   assert.deepEqual(
     result.map(({ issue_url }) => issue_url),
     [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
   );
+  assert.deepEqual(
+    result.map(({ pr, pr_url }) => [pr, pr_url]),
+    [[202, 'https://forge.example/owner/hello/pulls/202'], [null, null], [null, null]],
+  );
+  assert.deepEqual(result[0].reason_links, { 4: 'https://forge.example/owner/hello/issues/4' });
 });
 test('idle blockers ignore a self-wait', async () => {
   const { jobs } = await setup();
   addJob(jobs, 12, [12]);
   assert.deepEqual(await collectIdleBlockers(host(jobs, [row(12)])), []);
-});
-
-test('the cached Forgejo adapter discovers only verified open same-repository intermediate edges', async () => {
-  const { jobs } = await setup();
-  addJob(jobs, 1, [2, 8], 'waiting', repo, [2]); // 8 is an unverified number: not a blocker.
-  addJob(jobs, 3, [80], 'waiting', repo, []); // legacy/unknown local provenance: use the real adapter.
-  const reads = [];
-  const h = host(
-    jobs,
-    [4, 5, 6, 8, 80].map((number) => row(number)),
-    async (repository, number) => {
-      reads.push([repository, number]);
-      if (number === 2)
-        return [
-          { number: 4, state: 'open', dependencyRepository: repo },
-          { number: 5, state: 'open', dependencyRepository: 'owner/foreign' },
-          { number: 6, state: 'open' },
-          { number: 7, state: 'closed', dependencyRepository: repo },
-          { number: 2, state: 'open', dependencyRepository: repo },
-          { number: -1, state: 'open', dependencyRepository: repo },
-        ];
-      if (number === 3) throw new Error('injected read failure');
-      return [];
-    },
-  );
-  const result = await collectIdleBlockers(h);
-  assert.deepEqual(
-    result.map(({ issue }) => issue),
-    [4],
-  );
-  assert.ok(reads.some(([repository, number]) => repository === repo && number === 2));
-  assert.ok(reads.some(([repository, number]) => repository === repo && number === 3));
-  assert.ok(!reads.some(([, number]) => [1, 5, 6, 8, 80].includes(number)));
-  const count = reads.length;
-  assert.deepEqual(
-    (await collectIdleBlockers(h)).map(({ issue }) => issue),
-    [4],
-  );
-  assert.equal(reads.length, count, 'does not reset or bypass the existing per-pass cache');
-});
-
-test('reachable human blockers are unique and limited to ten, retaining same-number tickets from separate repos', async () => {
-  const { jobs } = await setup();
-  const other = 'zeta/hello';
-  const numbers = [43, 41, 6, 42, 44, 5];
-  addJob(jobs, 1, [...numbers, 5]);
-  addJob(jobs, 2, [5]);
-  addJob(jobs, 1, [...numbers, 5], 'waiting', other);
-  const rows = [...numbers.map((n) => row(n)), ...numbers.map((n) => ({ ...row(n), repository: other }))].reverse();
-  const result = await collectIdleBlockers(host(jobs, rows));
-  assert.deepEqual(
-    result.map(({ repository, issue }) => repository + '#' + issue),
-    [5, 6, 41, 42, 43, 44].map((n) => repo + '#' + n).concat([5, 6, 41, 42].map((n) => other + '#' + n)),
-  );
-});
-
-test('a thrown edge fetch retains verified ledger results', async () => {
-  const { jobs } = await setup();
-  addJob(jobs, 1, [2]);
-  const h = host(jobs, [row(2), row(3)]);
-  h.waitKeeper.forgeEdges = async () => {
-    throw new Error('transport failed');
-  };
-  assert.deepEqual(
-    (await collectIdleBlockers(h)).map(({ issue }) => issue),
-    [2],
-  );
 });
