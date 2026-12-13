@@ -275,6 +275,21 @@ function parseEpicCloseHoldRepos(value: string | undefined, allowed: Set<string>
   return repos;
 }
 
+function parseEpicManagedRepos(value: string | undefined, allowed: Set<string>, forge: string): Set<string> {
+  const repos = new Set(
+    (value || '')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (repos.size && forge === 'gitlab')
+    throw new Error('EPIC_MANAGED_REPOS is supported only with FORGE=forgejo or FORGE=gitea');
+  for (const repo of repos) {
+    if (!allowed.has(repo)) throw new Error('EPIC_MANAGED_REPOS entry ' + repo + ' is not in ALLOWED_REPOS');
+  }
+  return repos;
+}
+
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
   const repos = new Set(
     (value || '')
@@ -508,6 +523,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       .filter(Boolean),
   );
   const epicCloseHoldRepos = parseEpicCloseHoldRepos(env.EPIC_CLOSE_HOLD_REPOS, allowedRepos, forge);
+  const epicManagedRepos = parseEpicManagedRepos(env.EPIC_MANAGED_REPOS, allowedRepos, forge);
   const direct = Boolean(env.OPENHANDS_API_URL);
   if (!direct && (env.E2E_REPO || '').trim())
     throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
@@ -1091,6 +1107,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
         ? 0
         : (positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number),
     epicCloseHoldRepos,
+    epicManagedRepos,
     epicLabels: new Set(
       (env.EPIC_LABEL || 'ai:plan,ai:close')
         .split(',')
