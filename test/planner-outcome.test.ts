@@ -107,12 +107,12 @@ async function startPlanner({ previousWorker = false, configExtra = {} } = {}) {
       ctx.clock += 1000;
       await finishAll(dispatcher, jobs);
     },
-    readFirstRetrySave() {
+    readFirstSaveOf(matches) {
       const persist = jobs.persist.bind(jobs);
       let snapshot;
       jobs.persist = async (...args) => {
         await persist(...args);
-        if (snapshot || !jobs.list().some((job) => job.status === 'queued' && job.delivery_retry === 1)) return;
+        if (snapshot || !jobs.list().some(matches)) return;
         snapshot = new JobStore(file);
         await snapshot.load();
       };
@@ -134,7 +134,7 @@ test('the first saved planner retry also finishes the original attempt', async (
   const conversationId = original.conversationId;
   assert.equal(original.finishedAt, null);
   ctx.costs[conversationId] = 0.125;
-  const readSnapshot = run.readFirstRetrySave();
+  const readSnapshot = run.readFirstSaveOf((job) => job.status === 'queued' && job.delivery_retry === 1);
   const finishedAt = ctx.clock + 1000;
 
   await run.finish();
@@ -267,25 +267,47 @@ for (const [kind, message] of [
   ['clone', cloneBlocker],
   ['provider', providerBlocker],
 ]) {
-  test('a finished planner retries a confirmed ' + kind + ' blocker with shared backoff', async () => {
-    const run = await startPlanner();
-    run.setComments([plannerComment(message)]);
-    await run.finish();
-    const [job] = run.jobs.list();
-    assert.equal(job.status, 'queued');
-    assert.equal(job.infra_kind, kind);
-    assert.equal(job.infra_retry, 1);
-    assert.equal(job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
-    assert.equal(job.delivery_retry, undefined);
-    assert.deepEqual(run.forge.wrote(), []);
-    assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [{ labels: { outcome: 'retry' }, value: 1 }]);
-    await run.restart();
-    ctx.clock += INFRA_RETRY_DELAYS_MS[0];
-    await run.tick();
-    assert.equal(starts().length, 2);
-    await run.finish();
-    assert.equal(run.jobs.list()[0].infra_retry, 1, 'a previous-run report must not spend another infra retry');
-  });
+  test(
+    'a finished planner retries a confirmed ' + kind + ' blocker with shared backoff and durable telemetry',
+    async (t) => {
+      const run = await startPlanner();
+      t.mock.timers.enable({ apis: ['Date'], now: ctx.clock });
+      const [original] = run.jobs.attempts;
+      ctx.costs[original.conversationId] = 0.125;
+      const readSnapshot = run.readFirstSaveOf((job) => job.status === 'queued' && job.infra_retry === 1);
+      const finishedAt = ctx.clock + 1000;
+      run.setComments([plannerComment(message)]);
+      await run.finish();
+      const snapshot = readSnapshot();
+      assert.ok(snapshot, 'the first infrastructure retry was persisted');
+      const [savedJob] = snapshot.list();
+      assert.equal(savedJob.conversation_id, undefined);
+      assert.equal(savedJob.infra_kind, kind);
+      assert.equal(snapshot.attempts.length, 1);
+      const [attempt] = snapshot.attempts;
+      assert.equal(attempt.jobKey, original.jobKey);
+      assert.equal(attempt.conversationId, original.conversationId);
+      assert.equal(attempt.finishedAt, finishedAt);
+      assert.equal(attempt.terminalReason, 'error');
+      assert.equal(attempt.infrastructureKind, kind);
+      assert.equal(attempt.costAmount, 0.125);
+      assert.equal(run.jobs.attempts[0].terminalReason, 'error', 'late finalization must not replace the error');
+      const [job] = run.jobs.list();
+      assert.equal(job.status, 'queued');
+      assert.equal(job.infra_kind, kind);
+      assert.equal(job.infra_retry, 1);
+      assert.equal(job.next_try, ctx.clock + INFRA_RETRY_DELAYS_MS[0]);
+      assert.equal(job.delivery_retry, undefined);
+      assert.deepEqual(run.forge.wrote(), []);
+      assert.deepEqual(metrics.read('forgehands_planner_outcomes_total'), [{ labels: { outcome: 'retry' }, value: 1 }]);
+      await run.restart();
+      ctx.clock += INFRA_RETRY_DELAYS_MS[0];
+      await run.tick();
+      assert.equal(starts().length, 2);
+      await run.finish();
+      assert.equal(run.jobs.list()[0].infra_retry, 1, 'a previous-run report must not spend another infra retry');
+    },
+  );
 }
 
 test('the last clone retry is not bypassed by successful conversation status', async () => {
