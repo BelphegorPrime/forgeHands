@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindRolloutObservation } from '../src/release/rollout-observation.ts';
+import { bindRolloutObservation } from '../../src/release/rollout-observation.ts';
 
 const expected = {
   tag: 'v1.0.0-rc.9',
