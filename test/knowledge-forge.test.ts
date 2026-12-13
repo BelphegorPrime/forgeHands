@@ -610,3 +610,54 @@ test('gitlab knowledge read never sends a request for a traversal path or a bran
   assert.equal(await forge.readKnowledgeFile('o/r', 'ok.md', 'main', 100), null);
   assert.equal(requests.length, 0);
 });
+
+// Live smoke checks against a real forge. They run only when KNOWLEDGE_SMOKE_FORGE is set, so `npm test` stays offline.
+//
+// Variables:
+//   KNOWLEDGE_SMOKE_FORGE  `forgejo`, `gitea` or `gitlab`; when unset the smoke test is skipped.
+//   FORGE_URL              base URL of the forge; falls back to FORGEJO_URL (the name an agent run has).
+//   FORGE_TOKEN            read-only token; falls back to FORGEJO_TOKEN. Nothing is created or changed.
+//   KNOWLEDGE_SMOKE_REPO   `owner/name` (GitLab: `group/project`) of a repository with an AGENTS.md in its root;
+//                          default `marcel/forgeHands` for forgejo, required for gitea and gitlab.
+const smokeForge = process.env.KNOWLEDGE_SMOKE_FORGE;
+const SMOKE_KINDS = ['forgejo', 'gitea', 'gitlab'] as const;
+
+test(
+  'live smoke: pinned AGENTS.md read succeeds, one byte limit is refused',
+  smokeForge === undefined ? { skip: 'KNOWLEDGE_SMOKE_FORGE is not set' } : {},
+  async () => {
+    assert.ok(
+      SMOKE_KINDS.includes(smokeForge),
+      'KNOWLEDGE_SMOKE_FORGE must be forgejo, gitea or gitlab (got ' + JSON.stringify(smokeForge) + ')',
+    );
+    const kind = smokeForge;
+    const url = process.env.FORGE_URL ?? process.env.FORGEJO_URL;
+    const token = process.env.FORGE_TOKEN ?? process.env.FORGEJO_TOKEN;
+    assert.ok(url, 'FORGE_URL or FORGEJO_URL is required when KNOWLEDGE_SMOKE_FORGE is set');
+    assert.ok(token, 'FORGE_TOKEN or FORGEJO_TOKEN is required when KNOWLEDGE_SMOKE_FORGE is set');
+    const repository = process.env.KNOWLEDGE_SMOKE_REPO ?? (kind === 'forgejo' ? 'marcel/forgeHands' : undefined);
+    assert.ok(repository, 'KNOWLEDGE_SMOKE_REPO (owner/name) is required for ' + kind);
+
+    const transport = createTransport(
+      { forge: kind, timeoutMs: 15000, dryRun: false, dryRunRepos: new Set(), forgeAccess: { url, token } },
+      fetch,
+    );
+    const forge = createForge({ forge: kind }, transport);
+
+    const info = await transport(repository, 'GET', '');
+    const branch = info?.default_branch;
+    assert.ok(typeof branch === 'string' && branch.length > 0, 'GET the repository did not return default_branch');
+    const tip = await forge.branchTip(repository, branch);
+    assert.match(
+      tip ?? '',
+      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/,
+      'branchTip(' + branch + ') did not return a full commit id',
+    );
+
+    const text = await forge.readKnowledgeFile(repository, 'AGENTS.md', tip, 262144);
+    assert.ok(typeof text === 'string' && text.length > 0, 'AGENTS.md at ' + tip + ' was not read');
+    assert.equal(await forge.readKnowledgeFile(repository, 'AGENTS.md', tip, 1), null);
+    assert.equal(await forge.readKnowledgeFile(repository, 'AGENTS.md', 'a'.repeat(40), 262144), null);
+    assert.equal(await forge.readKnowledgeFile(repository, 'does-not-exist.md', tip, 262144), null);
+  },
+);
