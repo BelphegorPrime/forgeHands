@@ -1436,6 +1436,58 @@ test('the replanner fallback files and links actionable gaps once while leaving 
   assert.equal(t.forgejo.writes().filter((call) => call.path === API + '/issues').length, 1);
 });
 
+test('a capped replan handover names existing tickets without asking for duplicates or exposing review text', async () => {
+  const t = await build({ EPIC_GAP_MAX_TICKETS: '2' });
+  await reviewRun(t, { text: fiveDraftReview, id: 11 });
+  fileRoutes(t, [21, 22]);
+  await plannerRun(t);
+  const text = comments(t).find((comment) => comment.includes('fallback ticket filing'));
+  assert.ok(text);
+  assert.match(text, /Confirmed created: #21, #22\. Do not recreate/);
+  assert.match(text, /Eligible gaps left out by EPIC_GAP_MAX_TICKETS: 3\./);
+  assert.doesNotMatch(text, /without a confirmed|Missing assertion|node --test/);
+  assert.equal(t.jobs.epicGaps.get('owner/hello#10').claims[EPIC_DRAFT.sha].labeled, true);
+});
+
+for (const stage of ['create', 'link', 'label']) {
+  test(
+    'a replan handover distinguishes unconfirmed ' + stage + ' writes without echoing raw error details',
+    async () => {
+      const t = await build({ EPIC_GAP_MAX_TICKETS: '2' });
+      await reviewRun(t, { text: fiveDraftReview, id: 11 });
+      fileRoutes(t, [21, 22]);
+      const path = {
+        create: '/issues',
+        link: '/issues/10/dependencies',
+        label: '/issues/22/labels',
+      }[stage];
+      const original = routes['POST ' + API + path];
+      let reads = 0;
+      routes['POST ' + API + path] = (...args) =>
+        stage === 'create' && reads++ === 0 ? original(...args) : { __status: 503, detail: 'private error text' };
+      await plannerRun(t);
+      const text = comments(t).find((comment) => comment.includes('fallback ticket filing'));
+      assert.ok(text);
+      assert.doesNotMatch(text, /private error text|Missing assertion|node --test/);
+      if (stage === 'create') {
+        assert.match(text, /Confirmed created: #21\. Do not recreate/);
+        assert.match(text, /Planned gaps without confirmed ticket creation: 1\./);
+      } else if (stage === 'link') {
+        assert.match(text, /Tickets without a confirmed dependency link: #21, #22\./);
+        assert.match(text, /Tickets without a confirmed worker label: #21, #22\./);
+        assert.equal(
+          t.forgejo.writes().some((call) => call.path === API + '/issues/21/labels'),
+          false,
+        );
+      } else {
+        assert.doesNotMatch(text, /without a confirmed dependency link/);
+        assert.match(text, /Tickets without a confirmed worker label: #22\./);
+      }
+      assert.equal(t.jobs.epicGaps.get('owner/hello#10').human, true);
+    },
+  );
+}
+
 test('untrusted verification text with shell composition cannot create another worker ticket', async () => {
   const t = await build();
   await reviewRun(t, {
