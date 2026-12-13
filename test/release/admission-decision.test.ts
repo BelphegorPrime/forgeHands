@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { denyRelease, releaseDecision } from '../src/agent/release-admission.ts';
-import { WORKER, env, repo } from './helpers/direct.ts';
+import { denyRelease, releaseDecision } from '../../src/agent/release-admission.ts';
+import { loadConfig } from '../../src/config.ts';
+import { env, repo, WORKER } from '../helpers/direct.ts';
 
 function directConfig(extra: Record<string, string | undefined> = {}) {
   const all = env({
@@ -49,13 +49,24 @@ test('releaseDecision authorizes only an explicitly allowed release sender', () 
 });
 
 type ForgeCall =
-  | { method: 'removeLabel'; repository: string; issue: number; label: { id: string | number; name: string }; on: string | undefined }
+  | {
+      method: 'removeLabel';
+      repository: string;
+      issue: number;
+      label: { id: string | number; name: string };
+      on: string | undefined;
+    }
   | { method: 'addComment'; repository: string; issue: number; body: string; on: string | undefined };
 
 function fakeForge(options: { failRemove?: boolean } = {}) {
   const calls: ForgeCall[] = [];
   const forge = {
-    removeLabel: async (repository: string, issue: number, label: { id: string | number; name: string }, on?: string) => {
+    removeLabel: async (
+      repository: string,
+      issue: number,
+      label: { id: string | number; name: string },
+      on?: string,
+    ) => {
       calls.push({ method: 'removeLabel', repository, issue, label, on });
       if (options.failRemove) throw new Error('remove failed');
     },
@@ -91,7 +102,10 @@ test('denyRelease removes only the release label and posts one denial comment', 
   });
   assert.equal(calls[1].method, 'addComment');
   if (calls[1].method === 'addComment') {
-    assert.match(calls[1].body, /^This comment was created by an AI agent \(ForgeHands\) on behalf of the repository operator\./);
+    assert.match(
+      calls[1].body,
+      /^This comment was created by an AI agent \(ForgeHands\) on behalf of the repository operator\./,
+    );
     assert.match(calls[1].body, /label .* removed.* not authorized/i);
     assert.match(calls[1].body, /RELEASE_ALLOWED_SENDERS/);
     assert.doesNotMatch(calls[1].body, /marcel/);
