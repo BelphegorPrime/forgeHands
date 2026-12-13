@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, normalize } from 'node:path';
+import { MAX_CONTROL_CONCURRENT, MAX_CONTROL_RUNS_PER_HOUR } from './agent/control-limits.ts';
 import { assertRiskStartup, parseRiskPolicy } from './agent/risk-config.ts';
 import {
   configNumber,
@@ -11,8 +12,8 @@ import {
 import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { FORGES } from './forge/index.ts';
 import { parseNotify } from './notify/config.ts';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import { parseCommentTime } from './release/held-intent.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type {
   Config,
@@ -744,11 +745,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // Disk guard, measured on the filesystem of WORKSPACE_CLEANUP_DIR: a warning notification at DISK_WARN_PERCENT, and no new run below DISK_MIN_FREE_GB.
     diskWarnPercent: diskPercentOf(env.DISK_WARN_PERCENT),
     diskMinFreeGb: diskFreeGbOf(env.DISK_MIN_FREE_GB),
-    maxConcurrent: positiveInt(env.MAX_CONCURRENT, 4, 'MAX_CONCURRENT', 100),
-    maxConcurrentPerTier: positiveInt(env.MAX_CONCURRENT_PER_TIER, 2, 'MAX_CONCURRENT_PER_TIER', 100),
+    maxConcurrent: positiveInt(env.MAX_CONCURRENT, 4, 'MAX_CONCURRENT', MAX_CONTROL_CONCURRENT),
+    maxConcurrentPerTier: positiveInt(
+      env.MAX_CONCURRENT_PER_TIER,
+      2,
+      'MAX_CONCURRENT_PER_TIER',
+      MAX_CONTROL_CONCURRENT,
+    ),
     // Which repository gets the next free slot: weights per repository (JSON object, default 1), see Dispatcher.pickNext.
     repoWeights: parseRepoWeights(env.REPO_WEIGHTS),
-    maxRunsPerHour: positiveInt(env.MAX_RUNS_PER_HOUR, 30, 'MAX_RUNS_PER_HOUR', 10000),
+    maxRunsPerHour: positiveInt(env.MAX_RUNS_PER_HOUR, 30, 'MAX_RUNS_PER_HOUR', MAX_CONTROL_RUNS_PER_HOUR),
     maxRunMs: positiveInt(env.MAX_RUN_MINUTES, 120, 'MAX_RUN_MINUTES', 1440) * 60000,
     // Follow-up runs (routes on pull requests) per issue before ForgeHands stops and asks a human.
     maxRounds,
