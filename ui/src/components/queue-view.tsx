@@ -25,6 +25,15 @@ function QueueGroup({
   operator?: Operator;
 }) {
   const Rows = ordered ? 'ol' : 'ul';
+  // The list position changes when an operator reprioritizes a ticket. Keep the row mounted
+  // so its confirmation and focus survive the refresh; only suffix actual duplicate identities.
+  const occurrences = new Map<string, number>();
+  const rows = entries.map((entry) => {
+    const identity = entry.issue + ':' + entry.kind + ':' + entry.queued_since;
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return { entry, key: identity + ':' + occurrence };
+  });
   return (
     <Card>
       <CardHeader>
@@ -37,8 +46,8 @@ function QueueGroup({
           <p>None.</p>
         ) : (
           <Rows className={'space-y-3 break-words ' + (ordered ? 'list-decimal pl-5' : '')}>
-            {entries.map((entry, index) => (
-              <li key={entry.issue + ':' + entry.kind + ':' + entry.queued_since + ':' + index}>
+            {rows.map(({ entry, key }) => (
+              <li key={key}>
                 {entry.url ? (
                   <a href={entry.url} className="font-medium underline">
                     #{entry.issue} {entry.title}
