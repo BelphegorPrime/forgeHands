@@ -424,14 +424,33 @@ export class ForgejoForge implements Forge {
       '/issues/' + number + '/comments?limit=' + limit + (page === undefined ? '' : '&page=' + page),
     );
   }
-  async listIssueCommentPage(
+  listIssueCommentPage(
     repository: string,
     number: number,
     limit: number,
     page: number,
   ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    return this.commentPage(repository, number, limit, page, 'listIssueCommentPage');
+  }
+  // Forgejo numbers issues and pull requests together, so a discussion read as either kind hits the same endpoint.
+  listDiscussionPage(
+    repository: string,
+    number: number,
+    _on: Subject,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    return this.commentPage(repository, number, limit, page, 'listDiscussionPage');
+  }
+  private async commentPage(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+    label: string,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
     if (!Number.isSafeInteger(limit) || limit <= 0 || !Number.isSafeInteger(page) || page <= 0)
-      throw new Error('listIssueCommentPage: limit and page must be positive safe integers');
+      throw new Error(label + ': limit and page must be positive safe integers');
     const size = Math.min(limit, 50);
     // Forgejo's issue comments endpoint ignores limit and page and answers with the whole ordered list (checked on Forgejo 17.0.2), so the
     // page is cut here: one read, a bounded page, and pages that never overlap.

@@ -333,6 +333,14 @@ export interface Forge {
     limit: number,
     page: number,
   ): Promise<{ comments: Comment[]; hasMore: boolean }>;
+  /** One page (1-based, at most 50) of the discussion of an issue or a pull request, read as that kind; `hasMore` is true when later comments exist. */
+  listDiscussionPage?(
+    repository: string,
+    number: number,
+    on: Subject,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }>;
   addComment(repository: string, number: number, body: string, on?: Subject): Promise<void>;
   /** The label of the repository with this name, created with this colour when it does not exist. */
   findOrCreateLabel(repository: string, name: string, color: string): Promise<Label>;
