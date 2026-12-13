@@ -66,6 +66,7 @@ import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import type { OperatorEntry } from './operator.ts';
 import { isOperatorTicket } from './operator.ts';
+import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
 import { RecurringFindings } from './recurring.ts';
 import { denyRelease, releaseDecision } from './release-admission.ts';
@@ -151,6 +152,11 @@ export class Dispatcher {
   ticketCleanup: TicketCleanup = new TicketCleanup(this);
   idleReporter: IdleReporter = new IdleReporter(this);
   readonly runHistory: RunHistory;
+  private readonly operatorInbox: OperatorInbox;
+  private inboxTimer?: NodeJS.Timeout;
+  private inboxRead?: Promise<void>;
+  private inboxLogins = new Map<string, { login: string; until: number }>();
+  private inboxIdentityCursor = 0;
   runWatcher: RunWatcher = new RunWatcher(this);
   scheduler: Scheduler = new Scheduler(this);
   constructor(
@@ -180,6 +186,14 @@ export class Dispatcher {
     this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
     );
+    this.operatorInbox = new OperatorInbox({
+      forge: this.forge,
+      allowedRepos: [...config.allowedRepos],
+      humanLogin: config.humanLogin ?? undefined,
+      operatorLabel: config.operatorLabel,
+      now,
+      logReadFailure: () => logger.error('Operator inbox: an upstream read failed'),
+    });
     this.merger = new Merger(config, send, logger, undefined, this.dry);
     this.merger.refreshConflict = (event, pr) => this.branchRefresher.refreshMergeConflict(event, pr);
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
@@ -1517,6 +1531,54 @@ export class Dispatcher {
     );
   }
 
+  operatorInboxWaiting() {
+    return this.operatorInbox.snapshot();
+  }
+
+  // Keep the scanner independent of queue locks and notifier settings. Resolve only configured account identities.
+  refreshOperatorInbox(): Promise<void> {
+    if (this.inboxRead) return this.inboxRead;
+    this.inboxRead = this.readOperatorInbox()
+      .catch(() => {
+        this.logger.error('Operator inbox: refresh failed');
+      })
+      .finally(() => {
+        this.inboxRead = undefined;
+      });
+    return this.inboxRead;
+  }
+
+  private async readOperatorInbox(): Promise<void> {
+    if (!this.config.forgejo || !this.forge.listIssues) return;
+    if (!this.config.humanLogin || !this.forge.listIssueCommentPage) {
+      return this.operatorInbox.refresh(undefined);
+    }
+    const tokens = [
+      ...new Set(
+        [
+          this.config.forgejo.token,
+          this.config.agentSecrets.FORGEJO_TOKEN,
+          ...[...this.config.routes.values()]
+            .filter((route) => route.kind === 'issue' && route.forgejoTokenSecret)
+            .map((route) => this.config.agentSecrets[route.forgejoTokenSecret!]),
+        ].filter((token): token is string => Boolean(token)),
+      ),
+    ];
+    const now = this.now();
+    const due = tokens.filter((token) => (this.inboxLogins.get(token)?.until ?? -Infinity) <= now);
+    const rotated = due.length ? this.inboxIdentityCursor % due.length : 0;
+    for (const token of [...due.slice(rotated), ...due.slice(0, rotated)].slice(0, 4)) {
+      const login = await this.forgeLoginForToken(token, { fresh: true, logFailure: false });
+      if (login) this.inboxLogins.set(token, { login, until: now + 15 * 60_000 });
+      else this.logger.error('Operator inbox: an agent identity could not be verified');
+    }
+    this.inboxIdentityCursor += 4;
+    const identities = tokens.map((token) => this.inboxLogins.get(token));
+    // An incomplete identity read is not proof that a formerly observed question disappeared.
+    const allKnown = identities.every((identity) => identity && identity.until > now);
+    return this.operatorInbox.refresh(allKnown ? identities.map((identity) => identity!.login) : undefined);
+  }
+
   // The operator tickets for /status (waiting_for_human): the ones not closed yet, with their titles.
   operatorWaiting(): OperatorEntry[] {
     return [...this.jobs.operatorTickets.values()].map((record) => ({
@@ -2453,10 +2515,17 @@ export class Dispatcher {
     this.workspace.start();
     this.ledgerSync.start();
     this.sweep.start();
+    if (this.config.forgejo && this.forge.listIssues && !this.inboxTimer) {
+      void this.refreshOperatorInbox();
+      this.inboxTimer = setInterval(() => void this.refreshOperatorInbox(), 60_000);
+      this.inboxTimer.unref?.();
+    }
     return this.tick();
   }
   stop(): void {
     clearInterval(this.timer);
+    clearInterval(this.inboxTimer);
+    this.inboxTimer = undefined;
     this.workspace.stop();
     this.ledgerSync.stop();
     this.sweep.stop();
