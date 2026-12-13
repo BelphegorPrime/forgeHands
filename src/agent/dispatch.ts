@@ -154,6 +154,7 @@ export class Dispatcher {
   readonly runHistory: RunHistory;
   private readonly operatorInbox: OperatorInbox;
   private inboxTimer?: NodeJS.Timeout;
+  private inboxStartedAt?: number;
   private inboxRead?: Promise<void>;
   private inboxLogins = new Map<string, { login: string; until: number }>();
   private inboxIdentityCursor = 0;
@@ -2488,7 +2489,17 @@ export class Dispatcher {
         [...this.reminder.waiting.values()],
         this.scheduler.cooldowns,
         now,
+        this.operatorInboxWaiting(),
       );
+      // A startup refresh is asynchronous. Do not mark an otherwise empty digest as done before the inbox
+      // has had a chance to discover work. Bound the delay so a permanently unavailable forge cannot hold it.
+      if (
+        digestIsEmpty(data) &&
+        this.inboxStartedAt !== undefined &&
+        now - this.inboxStartedAt < 30 * 60_000 &&
+        !this.operatorInbox.initialSnapshotReady()
+      )
+        return false;
       // The follow-up figure is read from the forge only when a digest goes out: it is shown in a digest and never sends one by itself.
       if (!digestIsEmpty(data)) data.fixes = await collectFixes(this.config, this.jobs, this.forge, now, this.logger);
       const message = digestMessage(language, data, this.config.allowedRepos.size > 1);
@@ -2516,6 +2527,7 @@ export class Dispatcher {
     this.ledgerSync.start();
     this.sweep.start();
     if (this.config.forgejo && this.forge.listIssues && !this.inboxTimer) {
+      this.inboxStartedAt = this.now();
       void this.refreshOperatorInbox();
       this.inboxTimer = setInterval(() => void this.refreshOperatorInbox(), 60_000);
       this.inboxTimer.unref?.();
@@ -2526,6 +2538,7 @@ export class Dispatcher {
     clearInterval(this.timer);
     clearInterval(this.inboxTimer);
     this.inboxTimer = undefined;
+    this.inboxStartedAt = undefined;
     this.workspace.stop();
     this.ledgerSync.stop();
     this.sweep.stop();

@@ -109,6 +109,7 @@ export class OperatorInbox {
   private scans = new Map<string, RepoScan>();
   private rows = new Map<string, Map<number, TicketRows>>();
   private repoCursor = 0;
+  private completedInventory = new Set<string>();
   private running = false;
 
   private readonly options: {
@@ -122,6 +123,10 @@ export class OperatorInbox {
 
   constructor(options: OperatorInbox['options']) {
     this.options = options;
+  }
+
+  initialSnapshotReady(): boolean {
+    return this.options.allowedRepos.every((repo) => this.completedInventory.has(repo.toLowerCase()));
   }
 
   snapshot(): OperatorInboxEntry[] {
@@ -246,6 +251,7 @@ export class OperatorInbox {
             const candidate = scan.absent[0];
             if (candidate === undefined) {
               this.scans.delete(repo);
+              this.completedInventory.add(repo);
               completed.add(repo);
               continue;
             }
