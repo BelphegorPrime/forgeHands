@@ -4,6 +4,12 @@ The dependency-free `DecisionClient` covers the shared text subset of [System On
 
 ## Future ForgeHands composition
 
-Use **ModelServices** as a working design name: one instance per application bootstrap, injected into consumers, not a process-wide singleton. It can expose separate decision and language-model capabilities later; do not make generation implement the decision interface. Keep account settings, credentials and model selection at that composition boundary. Validate evidence independently of confidence, minimize what is sent, and do not send private tickets to public services without authorization.
+Expose one typed `AiServices` instance per application bootstrap, injected into consumers, not a process-wide singleton. It can expose separate decision and language-model capabilities later; do not make generation implement the decision interface. Keep account settings, credentials and model selection at that composition boundary. Validate evidence independently of confidence, minimize what is sent, and do not send private tickets to public services without authorization.
 
 For the catalog, a provider-backed classification would be an advisory input, not a label, closure or worker trigger. Full catalog integration, OpenHands profiles, deployment and real requests are out of scope here.
+
+### AI service composition
+
+`createAiServices` creates a TSyringe child container per AI scope and exposes the typed Decision client. Register dependencies explicitly with factories at this boundary. Do not pass the container to feature code or register services globally. Configuration still selects the wire protocol. Future LLM capabilities can be added as separate typed services instead of expanding the Decision interface.
+
+Only the composition module loads the Reflect polyfill. The pilot uses no decorators, metadata emission, or TypeScript build step: Node runs the sources directly. ForgeHands does not import the composition module, read new environment variables, or make provider calls by default.
