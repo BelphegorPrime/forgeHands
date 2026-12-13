@@ -8,6 +8,7 @@ import type { Facts } from '../notify/texts.ts';
 import { immediateMessage } from '../notify/texts.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import { botKey, ticketKey } from '../utils/keys.ts';
 
 /** What a hand-over is about: a pull request, or an issue (an epic has no pull request, its issue gets the comment and the label). */
 export interface HandoverTarget {
@@ -45,10 +46,9 @@ export interface HandOverOptions {
 
 /** The ledger key of the work on an issue; a dependency bot's pull request has no issue and is kept per pull request ("repo!pr<n>"). */
 export function ticketKeyOf(event: ForgeEvent): string {
-  return (
-    event.repository.full_name.toLowerCase() +
-    (event.bot ? '!pr' + event.pull_request!.number : '#' + event.issue.number)
-  );
+  return event.bot
+    ? botKey(event.repository.full_name, event.pull_request!.number)
+    : ticketKey(event.repository.full_name, event.issue.number);
 }
 
 /** The pull request of an event, or without one its issue. */
@@ -115,7 +115,7 @@ export async function handOver(
   const { reason = 'other', facts = {}, onMarked, label, strict = false } = options;
   const target = asTarget(subject);
   metrics.inc('forgehands_blocks_total', { reason });
-  deps.note(target.ticket ?? target.repository.toLowerCase() + '#' + target.number, { blocked_at: deps.now() });
+  deps.note(target.ticket ?? ticketKey(target.repository, target.number), { blocked_at: deps.now() });
   tellHuman(deps, kindOf(reason), target, { why: reason, ...facts });
   if (!deps.config.forgeAccess) return false;
   const on = target.pullRequest ? undefined : 'issue';

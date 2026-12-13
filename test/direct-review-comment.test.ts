@@ -1,35 +1,36 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Comment mode: an approval needs a review comment with a verdict.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
+import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
+import { prKey } from '../src/utils/keys.ts';
 import {
-  env,
-  starts,
-  buildCiWithHead,
-  ctx,
-  event,
-  fakeForgejo,
-  fakeApi,
-  finishAll,
-  quiet,
-  sensitiveRoutes,
-  withCi,
-  ciEvent,
-  withMerge,
   API,
-  VERDICT_OK,
-  goodRoutes,
-  mergerFor,
   approvedEvent,
+  blockRoutes,
+  buildCiWithHead,
+  ciEvent,
   commentsOf,
   commentsRoute,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  fakeForgejo,
+  finishAll,
+  goodRoutes,
+  mergerFor,
+  quiet,
+  sensitiveRoutes,
+  starts,
+  VERDICT_OK,
   verdict,
-  blockRoutes,
+  withCi,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('an approval without a review comment is not trusted: nothing is merged, the label comes off, the human is called', async () => {
@@ -204,7 +205,7 @@ const legacyKeys = [
 async function startCommentReview(head, snapshot, fail = false) {
   const { dispatcher, jobs } = await buildCiWithHead(head);
   const event = ciEvent('success', { sha: head });
-  const key = jobs.reviewKey(event.repository.full_name, event.pull_request.number);
+  const key = prKey(event.repository.full_name, event.pull_request.number);
   if (snapshot) {
     jobs.reviewRounds.set(key, {
       at: ctx.clock,
@@ -293,7 +294,7 @@ test('comment verdict acceptance changes the next CI review from full to increme
     ).status,
     'queued',
   );
-  const accepted = jobs.reviewRounds.get(jobs.reviewKey('owner/hello', 34)).previous;
+  const accepted = jobs.reviewRounds.get(prKey('owner/hello', 34)).previous;
   assert.equal(accepted.head, previousHead);
   assert.deepEqual(accepted.blockingFindings, blockers);
   await dispatcher.tick();

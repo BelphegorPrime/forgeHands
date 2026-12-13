@@ -1,7 +1,8 @@
 import type { JobStore } from '../store/jobs.ts';
-import type { DirectConfig, Logger } from '../types.ts';
 import type { Forge, Issue } from '../types/forge.ts';
-import { epicKeyOf, ledgerEpics } from './epic-sweep.ts';
+import type { DirectConfig, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
+import { ledgerEpics } from './epic-sweep.ts';
 
 // These two internal merge-driven writes are guarded, not direct reviewer or forge-native closes.
 export async function holdEpicMergeClose(
@@ -17,7 +18,7 @@ export async function holdEpicMergeClose(
   try {
     if (
       jobs &&
-      (jobs.epicSweeps.has(epicKeyOf(repository, number)) || ledgerEpics(config, jobs, repository).numbers.has(number))
+      (jobs.epicSweeps.has(ticketKey(repository, number)) || ledgerEpics(config, jobs, repository).numbers.has(number))
     )
       return true;
     const issue = observed ?? (await forge.getIssue(repository, number));

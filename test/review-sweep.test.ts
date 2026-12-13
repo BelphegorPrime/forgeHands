@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { prKey } from '../src/utils/keys.ts';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';
 const repo = 'owner/hello';
@@ -463,7 +464,7 @@ test('orphan recovery uses confirmed green CI, stamps the exact head, and exclud
   };
   assert.equal(await dispatcher.sweep.run(), 1);
   assert.deepEqual(recovered, [34]);
-  const key = jobs.reviewKey(repo, 34);
+  const key = prKey(repo, 34);
   assert.equal(jobs.orphanHeads.get(key), NEW);
   const reopened = new JobStore(jobs.file);
   await reopened.load();

@@ -1,5 +1,6 @@
-import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 export interface IssueOutcome {
   key: string;
   repository: string;
@@ -20,7 +21,7 @@ export interface IssueOutcome {
 export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
   const outcomes = new Map<string, IssueOutcome>();
   const outcomeFor = (repository: string, issue: number): IssueOutcome => {
-    const key = repository.toLowerCase() + '#' + issue;
+    const key = ticketKey(repository, issue);
     let outcome = outcomes.get(key);
     if (!outcome) {
       outcome = {
@@ -47,14 +48,14 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
   // A replay pushes the same revert record twice; keep the one with the highest `at`.
   const revertIndex = new Map<string, RevertRecord>();
   for (const record of jobs.reverts) {
-    const dedupeKey = record.repository.toLowerCase() + '#' + record.number;
+    const dedupeKey = ticketKey(record.repository, record.number);
     const existing = revertIndex.get(dedupeKey);
     if (existing === undefined || record.at > existing.at) revertIndex.set(dedupeKey, record);
   }
   const seenMerges = new Set<string>();
   const latestMerge = new Map<string, MergeRecord>();
   for (const merge of jobs.merges) {
-    const dedupeKey = merge.repository.toLowerCase() + '#' + merge.number;
+    const dedupeKey = ticketKey(merge.repository, merge.number);
     if (seenMerges.has(dedupeKey)) continue;
     seenMerges.add(dedupeKey);
     if (/^ai\/revert-\d+$/.test(merge.branch)) continue;
@@ -89,7 +90,7 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
       if (typeof latest.reverted_by === 'number') {
         outcome.reverted = true;
       } else {
-        const revert = revertIndex.get(outcome.repository.toLowerCase() + '#' + latest.number);
+        const revert = revertIndex.get(ticketKey(outcome.repository, latest.number));
         if (
           revert !== undefined &&
           (revert.state === 'merged' || revert.state === 'handled') &&
@@ -132,8 +133,7 @@ export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
       // Do not transfer an older agent merge's revert to a later human merge.
       const linkedMerge = jobs.merges.find(
         (merge) =>
-          merge.repository.toLowerCase() === outcome.repository.toLowerCase() &&
-          merge.number === record.number,
+          merge.repository.toLowerCase() === outcome.repository.toLowerCase() && merge.number === record.number,
       );
       return linkedMerge === undefined || linkedMerge.merged_at >= mergedAt;
     });

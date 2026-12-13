@@ -10,7 +10,7 @@ import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';
 import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
-import { cycleText, findCycles, ticketKey, waitGraph } from './waits.ts';
+import { cycleText, findCycles, jobTicketKey, waitGraph } from './waits.ts';
 
 // What IdleReporter reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export interface IdleReporterHost extends IdleBlockersHost {
@@ -61,8 +61,8 @@ export class IdleReporter {
     const behind = behindBlocked(this.host.jobs.list(), blockedTickets(this.host.jobs.stuck));
     for (const job of this.host.jobs.list(true)) {
       if (job.status === 'waiting') {
-        if (job.waiting_for?.length && inCycle.has(ticketKey(job))) reasons.cycle += 1;
-        else if (!job.event.bot && !job.event.pull_request && behind.has(ticketKey(job))) reasons.stuck += 1;
+        if (job.waiting_for?.length && inCycle.has(jobTicketKey(job))) reasons.cycle += 1;
+        else if (!job.event.bot && !job.event.pull_request && behind.has(jobTicketKey(job))) reasons.stuck += 1;
         else if (job.waiting_for?.length || job.waiting_for_run) reasons.dependencies += 1;
         else if (job.waiting_for_files?.length) reasons.files += 1;
         continue;

@@ -5,6 +5,7 @@ import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
+import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 
 // What TicketCleanup reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
@@ -67,7 +68,7 @@ export class TicketCleanup {
   async dropDeleted(repository: string, number: number, pull: boolean): Promise<boolean> {
     if (isDry(this.host.config, repository)) return false;
     const name = repository.toLowerCase();
-    const ticket = name + '#' + number;
+    const ticket = ticketKey(name, number);
     const jobs = this.host.jobs
       .list(true)
       .filter(
@@ -86,7 +87,8 @@ export class TicketCleanup {
     if (!pull) this.host.jobs.markClosed(ticket);
     metrics.inc('forgehands_deleted_tickets_total');
     this.host.logger.error(
-      repository + (pull ? '!pr' : '#') + number + ': deleted in the forge, its waiting jobs are dropped',
+      (pull ? botKey(repository, number) : ticketKey(repository, number)) +
+        ': deleted in the forge, its waiting jobs are dropped',
     );
     await this.host.jobs.persist(now);
     return true;
@@ -97,7 +99,7 @@ export class TicketCleanup {
   // Returns how many were dropped.
   async dropQueuedOf(repository: string, number: number): Promise<number> {
     if (isDry(this.host.config, repository)) return 0;
-    const ticket = repository.toLowerCase() + '#' + number;
+    const ticket = ticketKey(repository, number);
     const jobs = this.host.jobs
       .list(true)
       .filter(
@@ -168,7 +170,7 @@ export class TicketCleanup {
 
   // The issue ("repo#number") is closed in the forge: its jobs leave the waiting and failed lists of the status page (see JobStore.markClosed).
   async markClosed(ticket: string): Promise<boolean> {
-    if (isDry(this.host.config, ticket.split('#')[0]) || !this.host.jobs.markClosed(ticket)) return false;
+    if (isDry(this.host.config, repositoryOfKey(ticket)) || !this.host.jobs.markClosed(ticket)) return false;
     await this.host.jobs
       .persist(this.host.now())
       .catch((error) => this.host.logger.error('persist failed:', error.message));
@@ -186,7 +188,7 @@ export class TicketCleanup {
         tickets.set(job.key.split(':')[0], [...(tickets.get(job.key.split(':')[0]) || []), job]);
     const candidates = [...tickets].filter(([ticket, list]) => {
       if (
-        isDry(this.host.config, ticket.split('#')[0]) ||
+        isDry(this.host.config, repositoryOfKey(ticket)) ||
         list.every((job) => job.archived_view) ||
         list.some((job) => job.status === 'running' || job.status === 'queued')
       )
@@ -207,7 +209,7 @@ export class TicketCleanup {
     this.nextClosedSweep = now + (candidates.length > 20 ? 3600000 : 86400000);
     let changed = false;
     for (const [ticket, list] of candidates.slice(0, 20)) {
-      const [repository, number] = [list[0].event.repository.full_name, Number(ticket.split('#')[1])];
+      const [repository, number] = [list[0].event.repository.full_name, issueOfKey(ticket)];
       try {
         const issue = await this.host.forge.getIssue(repository, number);
         if (!issue) continue;

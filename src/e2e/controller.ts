@@ -5,12 +5,13 @@ import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
 import { completedE2eRecord, type JobStore } from '../store/jobs.ts';
-import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 import type { Scenario } from './format.ts';
+import { type E2eForge, e2eForgeOf, type LedgerPort, type TicketRun } from './port.ts';
+import { recoverSuite, runSuite, type ScenarioResult, suiteIssues } from './runner.ts';
 import { selectScenarios } from './scenarios.ts';
-import { e2eForgeOf, type E2eForge, type LedgerPort, type TicketRun } from './port.ts';
-import { recoverSuite, runSuite, suiteIssues, type ScenarioResult } from './runner.ts';
 
 export interface E2eDeps {
   config: DirectConfig;
@@ -81,7 +82,7 @@ export function ledgerOf(
 ): LedgerPort {
   const isIssueRoute = (label: string): boolean => routes.get(label)?.kind === 'issue';
   const ticketJobs = (repository: string, issue: number) => {
-    const prefix = repository.toLowerCase() + '#' + issue + ':';
+    const prefix = ticketKey(repository, issue) + ':';
     return jobs.list().filter((job) => job.key.toLowerCase().startsWith(prefix));
   };
   const started = (status: JobStatus, startedAt?: number): boolean =>
@@ -200,8 +201,12 @@ export class E2eController {
     const { jobs, version } = this.deps;
     const interrupted = jobs.meta.e2e?.interrupted;
     const completed = completedE2eRecord(jobs.meta.e2e);
-    if (interrupted && interrupted.repository === this.repository &&
-      !(completed?.version === version && completed.finished >= interrupted.interrupted)) this.start('start');
+    if (
+      interrupted &&
+      interrupted.repository === this.repository &&
+      !(completed?.version === version && completed.finished >= interrupted.interrupted)
+    )
+      this.start('start');
   }
 
   async recoverInterrupted(): Promise<void> {
@@ -242,24 +247,38 @@ export class E2eController {
     if (!startTree) throw new Error('E2E suite default branch does not exist');
     const issues = await suiteIssues(forge, repository);
     const firstTicket = issues.reduce((next, issue) => Math.max(next, issue.number + 1), 1);
-    const running = { runId: randomUUID(), repository, version, trigger, started, firstTicket, defaultBranch, startTree, scenario: null };
+    const running = {
+      runId: randomUUID(),
+      repository,
+      version,
+      trigger,
+      started,
+      firstTicket,
+      defaultBranch,
+      startTree,
+      scenario: null,
+    };
     await this.save({ ...jobs.meta.e2e, running });
     let results: ScenarioResult[] = [];
     let error: string | null = null;
     try {
-      results = await runSuite(scenarios, {
-        runId: running.runId,
-        repository,
-        forge,
-        ledger,
-        timeoutMs: config.e2e.timeoutMinutes * 60000,
-        pollMs: this.deps.pollMs ?? 30000,
-        queueMs: config.e2e.queueMinutes * 60000,
-        now: this.deps.now,
-        sleep: this.deps.sleep,
-        onTicket: (number) => this.deps.exempt?.(repository, number),
-        log: (line) => logger.log?.('e2e: ' + line),
-      }, (scenario) => this.save({ ...jobs.meta.e2e, running: { ...running, scenario: scenario.name } }));
+      results = await runSuite(
+        scenarios,
+        {
+          runId: running.runId,
+          repository,
+          forge,
+          ledger,
+          timeoutMs: config.e2e.timeoutMinutes * 60000,
+          pollMs: this.deps.pollMs ?? 30000,
+          queueMs: config.e2e.queueMinutes * 60000,
+          now: this.deps.now,
+          sleep: this.deps.sleep,
+          onTicket: (number) => this.deps.exempt?.(repository, number),
+          log: (line) => logger.log?.('e2e: ' + line),
+        },
+        (scenario) => this.save({ ...jobs.meta.e2e, running: { ...running, scenario: scenario.name } }),
+      );
     } catch (caught) {
       error = String((caught as Error)?.message || caught).slice(0, 600);
       logger.error('e2e: the suite could not run:', error);
@@ -393,8 +412,14 @@ export class E2eController {
       scenarios: this.scenarios().map((scenario) => scenario.name),
       version,
       running: this.busy ? { trigger: this.busy.trigger, since: iso(this.busy.since) } : null,
-      interrupted: interrupted ? { version: interrupted.version, trigger: interrupted.trigger,
-        scenario: interrupted.scenario, at: iso(interrupted.interrupted) } : null,
+      interrupted: interrupted
+        ? {
+            version: interrupted.version,
+            trigger: interrupted.trigger,
+            scenario: interrupted.scenario,
+            at: iso(interrupted.interrupted),
+          }
+        : null,
       last: record
         ? {
             version: record.version,

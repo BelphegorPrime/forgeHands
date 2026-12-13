@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { holdKey } from '../src/agent/merge.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { prKey } from '../src/utils/keys.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -171,7 +171,7 @@ test('hold: both keys agreed, the merge waits for TWO_KEYS_HOLD_MINUTES, is comm
     /approved by both keys\. It merges at \d\d:\d\d UTC unless the label `ai:hold` is put on this pull request or a new commit arrives\./,
   );
   assert.match(holdComments(h)[0], /^@marcel /, 'HUMAN_MENTION applies, as for the other comments to the human');
-  const stored = h.jobs.holds.get(holdKey(repo, 34));
+  const stored = h.jobs.holds.get(prKey(repo, 34));
   assert.equal(stored.merge_after, clock + 30 * MINUTE);
   clock += 20 * MINUTE;
   await h.dispatcher.tick();
@@ -206,7 +206,7 @@ test('hold: HOLD_LABEL stops the merge for as long as it is on; taking it off st
   clock += 6 * MINUTE;
   await h.dispatcher.tick();
   assert.equal(holdComments(h).length, 1, 'a new hold period starts with its comment');
-  assert.equal(h.jobs.holds.get(holdKey(repo, 34)).merge_after, clock + 30 * MINUTE);
+  assert.equal(h.jobs.holds.get(prKey(repo, 34)).merge_after, clock + 30 * MINUTE);
   clock += 29 * MINUTE;
   await h.dispatcher.tick();
   assert.equal(merged(h), false, 'not before the full 30 minutes');
@@ -232,11 +232,11 @@ test('hold: a new commit clears the hold; the review of the new commit starts ov
 test('hold: the hold survives a restart: the ledger keeps the time, the timer merges after it', async () => {
   const h = harness({ TWO_KEYS_HOLD_MINUTES: '30' });
   await h.dispatcher.merger.handle(approved());
-  const until = h.jobs.holds.get(holdKey(repo, 34)).merge_after;
+  const until = h.jobs.holds.get(prKey(repo, 34)).merge_after;
   await h.jobs.persist(clock);
   const reloaded = new JobStore(join(dir, 'jobs.json'));
   await reloaded.load();
-  assert.equal(reloaded.holds.get(holdKey(repo, 34)).merge_after, until, 'the end of the hold comes back unchanged');
+  assert.equal(reloaded.holds.get(prKey(repo, 34)).merge_after, until, 'the end of the hold comes back unchanged');
   const dispatcher = new Dispatcher(h.config, reloaded, h.send, quiet, () => clock);
   clock += 10 * MINUTE;
   await dispatcher.tick();

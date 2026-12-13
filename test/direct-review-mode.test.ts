@@ -1,55 +1,56 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Review mode: native reviews as the verdict (VERDICT_SOURCE, REQUIRED_APPROVALS).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join, posix } from 'node:path';
 import { createHmac } from 'node:crypto';
+import { join, posix } from 'node:path';
+import { test } from 'node:test';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { buildPrompt } from '../src/agent/prompt.ts';
+import { loadConfig } from '../src/config.ts';
+import { normalizeGiteaEvent } from '../src/forge/gitea/webhook.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { prKey } from '../src/utils/keys.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
-import { normalizeGiteaEvent } from '../src/forge/gitea/webhook.ts';
 import {
-  ctx,
-  WORKER,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
-  webhook,
-  CHANGES,
-  REVIEWER,
-  ciEvent,
-  withMerge,
   API,
-  fakeForgejo,
-  goodRoutes,
-  mergerFor,
   approvedEvent,
-  issue,
-  buildVerdict,
-  reviewJob,
-  prWith,
-  verdict,
-  pull,
   BOT_RULES,
   botEvent,
-  RV2,
+  build,
+  buildVerdict,
+  CHANGES,
+  ciEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  fakeForgejo,
+  goodRoutes,
   HEAD,
-  reviewEnv,
+  issue,
+  mergerFor,
+  prWith,
+  pull,
+  quiet,
+  REVIEWER,
+  RV2,
+  repo,
   rev,
-  reviewsRoute,
-  unlabelled,
+  reviewApp,
+  reviewEnv,
+  reviewHook,
+  reviewJob,
   reviewMerger,
   reviewPayload,
-  reviewHook,
-  reviewApp,
-  build,
+  reviewsRoute,
+  starts,
+  unlabelled,
+  verdict,
+  WORKER,
+  webhook,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('review mode config: VERDICT_SOURCE, REQUIRED_APPROVALS and the reviewer token of a route are validated', () => {
@@ -626,7 +627,7 @@ async function startNativeReview(previous?, rebuttalCommentId?: number) {
     ...(rebuttalCommentId === undefined ? {} : { same_head_review: { comment_id: rebuttalCommentId } }),
   };
   if (previous) {
-    jobs.reviewRounds.set(jobs.reviewKey(event.repository.full_name, event.pull_request.number), {
+    jobs.reviewRounds.set(prKey(event.repository.full_name, event.pull_request.number), {
       at: ctx.clock,
       seen: ['review:1'],
       previous: { id: 'review:1', source: 'review', fingerprint: 'accepted', keys: [], ...previous },

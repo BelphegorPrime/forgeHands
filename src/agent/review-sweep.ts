@@ -4,13 +4,12 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
 import { REVIEW_ESCALATE_LABEL } from '../types.ts';
+import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import type { OrphanConflictOutcome } from './branch-refresh.ts';
 import type { EpicSweepHooks } from './epic-sweep.ts';
 import { sweepEpics } from './epic-sweep.ts';
 import type { Merger } from './merge.ts';
-import { holdKey } from './merge.ts';
-import { stuckKey } from './stuck.ts';
 
 const FIRST_PASS_MS = 90000;
 const MINUTE_MS = 60000;
@@ -262,11 +261,11 @@ export class ReviewSweep {
       listed.head?.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
     )
       return;
-    const key = this.jobs.reviewKey(repository, listed.number);
-    const issueKey = repository.toLowerCase() + '#' + candidate.issue;
+    const key = prKey(repository, listed.number);
+    const issueKey = ticketKey(repository, candidate.issue);
     if (
       this.jobs.orphanHeads.get(key) === sha ||
-      this.jobs.holds.has(holdKey(repository, listed.number)) ||
+      this.jobs.holds.has(prKey(repository, listed.number)) ||
       this.activeOn(repository, listed.number, issueKey)
     )
       return;
@@ -289,7 +288,7 @@ export class ReviewSweep {
         current.state !== 'open' ||
         current.merged ||
         this.jobs.reviewRounds.get(key)?.escalation ||
-        this.jobs.holds.has(holdKey(repository, listed.number)) ||
+        this.jobs.holds.has(prKey(repository, listed.number)) ||
         this.activeOn(repository, listed.number, issueKey)
       )
         return null;
@@ -361,7 +360,7 @@ export class ReviewSweep {
       pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase()
     )
       return null;
-    if (this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation) return null;
+    if (this.jobs.reviewRounds.get(prKey(repository, pr.number))?.escalation) return null;
     const labels = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
     if (
       [
@@ -404,7 +403,7 @@ export class ReviewSweep {
   busy(repository: string, number: number, candidate: { issue: number; bot: boolean }, sha: string): boolean {
     const name = repository.toLowerCase();
     // A bot or revert pull request has no ticket: its ledger key is "repo!pr<n>", an agent's is "repo#<issue>".
-    const issueKey = candidate.bot ? name + '!pr' + number : name + '#' + candidate.issue;
+    const issueKey = candidate.bot ? botKey(name, number) : ticketKey(name, candidate.issue);
     if (this.activeOn(repository, number, issueKey)) return true;
     return this.jobs.list().some((job: Job) => {
       const onPull =
@@ -501,7 +500,7 @@ export class ReviewSweep {
     // The cheap decisions come first (no forge read): what still needs a read is a candidate, and the candidates are read oldest finished run first.
     const candidates: { number: number; key: string; record: StalledRecord | undefined; own: Job[]; last: Job }[] = [];
     for (const number of [...numbers].sort((a, b) => a - b)) {
-      const key = name + '#' + number;
+      const key = ticketKey(name, number);
       const record = this.jobs.stalled.get(key);
       const own = runs.get(number) ?? [];
       if (exempt(number)) {
@@ -514,7 +513,9 @@ export class ReviewSweep {
       // A ticket that waits for an open operator ticket (OPERATOR_LABEL, see agent/operator.ts) is not stalled: a person has to do the operator's
       // part first, and the ticket starts when that is closed. Its record, if any, goes.
       if (
-        own.some((job) => (job.waiting_for ?? []).some((waited) => this.jobs.operatorTickets.has(name + '#' + waited)))
+        own.some((job) =>
+          (job.waiting_for ?? []).some((waited) => this.jobs.operatorTickets.has(ticketKey(name, waited))),
+        )
       ) {
         if (record) {
           this.jobs.stalled.delete(key);
@@ -722,17 +723,14 @@ export class ReviewSweep {
     const created = Date.parse(pr.created_at || '');
     if (!Number.isFinite(created) || now - created > MAX_AGE_MS) return false;
     const names = (Array.isArray(pr.labels) ? pr.labels : []).map((label: Json) => label?.name);
-    if (
-      names.includes(REVIEW_ESCALATE_LABEL) ||
-      this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, pr.number))?.escalation
-    )
+    if (names.includes(REVIEW_ESCALATE_LABEL) || this.jobs.reviewRounds.get(prKey(repository, pr.number))?.escalation)
       return false;
     // An approval or a hold is somebody's decision (the merger's, or the operator's): the watchdog keeps out of it.
     if ([this.config.approvedLabel, this.config.holdLabel].some((name) => names.includes(name))) return false;
     const issue = agent ? Number(agent[1]) : (this.revertTicket(repository, pr.number) ?? 0);
     const event = this.stuckEvent(repository, pr, issue, !agent);
     const sha = pr.head.sha.toLowerCase();
-    const key = stuckKey(repository, pr.number);
+    const key = prKey(repository, pr.number);
     let record = this.jobs.stuck.get(key);
     let changed = false;
     if (names.includes(this.config.blockedLabel)) {
@@ -814,7 +812,7 @@ export class ReviewSweep {
     sha: string,
   ): Promise<'stuck_rounds' | 'stuck_verdict' | 'stuck_conflict' | null> {
     const name = repository.toLowerCase();
-    const issueKey = event.bot ? name + '!pr' + pr.number : name + '#' + event.issue.number;
+    const issueKey = event.bot ? botKey(name, pr.number) : ticketKey(name, event.issue.number);
     if (this.activeOn(repository, pr.number, issueKey)) return null;
     const verdict = await this.merger.reviewOf(repository, pr.number, sha);
     const decided = !verdict.ok && !!verdict.reason && verdict.reason !== 'none';
@@ -898,7 +896,7 @@ export class ReviewSweep {
       if ((this.approvalCooldown.get(key) || 0) > now) continue;
       if (
         this.activeOn(repository, pr.number, ref.issueKey) ||
-        this.merger.ledger?.holds.has(holdKey(repository, pr.number))
+        this.merger.ledger?.holds.has(prKey(repository, pr.number))
       )
         continue;
       try {
@@ -959,14 +957,14 @@ export class ReviewSweep {
     const ref = pullBranch(pr);
     const agent = /^ai\/issue-(\d+)$/.exec(ref);
     const name = repository.toLowerCase();
-    if (agent) return { issue: Number(agent[1]), issueKey: name + '#' + Number(agent[1]) };
+    if (agent) return { issue: Number(agent[1]), issueKey: ticketKey(name, Number(agent[1])) };
     const bots = {
       authors: this.config.botAuthors,
       prefixes: this.config.botBranchPrefixes,
       repos: this.config.botRepos,
     };
     if (REVERT_BRANCH.test(ref) || isBotPull(bots, pr, repository))
-      return { issue: pr.number, issueKey: name + '!pr' + pr.number };
+      return { issue: pr.number, issueKey: botKey(name, pr.number) };
     return null;
   }
 

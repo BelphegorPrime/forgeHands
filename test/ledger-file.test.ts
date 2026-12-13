@@ -2,12 +2,13 @@
 // The ledger file: what JobStore reads, keeps, drops and writes. These tests pin the file format, so that a change to how the ledger is
 // loaded or saved shows here first.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, completedE2eRecord } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { sanitizeAttempt } from '../src/store/attempts.ts';
+import { completedE2eRecord, JobStore } from '../src/store/jobs.ts';
+import { prKey } from '../src/utils/keys.ts';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;
@@ -360,8 +361,8 @@ test('orphan_heads is optional and stores only the latest handled head per PR ac
   assert.equal(Object.hasOwn(saved, 'orphan_heads'), false);
 
   const file = join(dir, 'jobs.json');
-  const keyA = store.reviewKey(repo.toUpperCase(), 4);
-  const keyB = store.reviewKey(repo, 7);
+  const keyA = prKey(repo.toUpperCase(), 4);
+  const keyB = prKey(repo, 7);
   const first = 'a'.repeat(40);
   const next = 'b'.repeat(40);
   const other = 'c'.repeat(64);
@@ -376,7 +377,13 @@ test('orphan_heads is optional and stores only the latest handled head per PR ac
   await reloaded.persist(NOW);
   const latest = new JobStore(file, { error() {} });
   await latest.load();
-  assert.deepEqual(latest.orphanHeads, new Map([[keyA, next], [keyB, other]]));
+  assert.deepEqual(
+    latest.orphanHeads,
+    new Map([
+      [keyA, next],
+      [keyB, other],
+    ]),
+  );
 });
 
 test('orphan_heads drops malformed stored values without dropping valid siblings', async () => {
@@ -940,19 +947,26 @@ test('review round snapshot boundary values load fine', async () => {
 test('canonical exhaustion split markers persist through a real ledger file round trip', async () => {
   const file = join(dir, 'jobs.json');
   const errors: string[] = [];
-  await writeFile(file, JSON.stringify({ version: 2, jobs: [], exhaustion_splits: {
-    'owner/repo#7': true,
-    'Owner/repo#7': true,
-    'owner/repo#07': true,
-    'owner/repo#1e1': true,
-    'owner/repo#0': true,
-    'owner/repo#9007199254740992': true,
-    'owner//repo#7': true,
-    'owner/repo#7\n': true,
-    'owner/repo#8': false,
-    'owner/repo#9': 1,
-    'owner/repo#10': 'true',
-  } }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 2,
+      jobs: [],
+      exhaustion_splits: {
+        'owner/repo#7': true,
+        'Owner/repo#7': true,
+        'owner/repo#07': true,
+        'owner/repo#1e1': true,
+        'owner/repo#0': true,
+        'owner/repo#9007199254740992': true,
+        'owner//repo#7': true,
+        'owner/repo#7\n': true,
+        'owner/repo#8': false,
+        'owner/repo#9': 1,
+        'owner/repo#10': 'true',
+      },
+    }),
+  );
   const store = new JobStore(file, { error: (message) => errors.push(message) });
   await store.load();
   assert.equal(store.hasExhaustionSplit('OwNeR/RePo', 7), true);
@@ -979,7 +993,20 @@ test('canonical exhaustion split markers persist through a real ledger file roun
 
 test('recorded exhaustion split survives pruning an expired job and restart', async () => {
   const file = join(dir, 'jobs.json');
-  await writeFile(file, JSON.stringify({ version: 3, jobs: [job('expired', 7, { created: OLD, finished: OLD, repository: 'owner/hello', event: { ...event(7), repository: { full_name: 'owner/hello' } } })] }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 3,
+      jobs: [
+        job('expired', 7, {
+          created: OLD,
+          finished: OLD,
+          repository: 'owner/hello',
+          event: { ...event(7), repository: { full_name: 'owner/hello' } },
+        }),
+      ],
+    }),
+  );
   const store = new JobStore(file);
   await store.load();
   assert.equal(store.jobs.has('expired'), true);
@@ -994,14 +1021,16 @@ test('recorded exhaustion split survives pruning an expired job and restart', as
   await store.persist(NOW);
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(saved.exhaustion_splits, { 'owner/hello#7': true });
-  assert.equal(saved.jobs.some((entry) => entry.id === 'expired'), false);
+  assert.equal(
+    saved.jobs.some((entry) => entry.id === 'expired'),
+    false,
+  );
 
   const reloaded = new JobStore(file);
   await reloaded.load();
   assert.equal(reloaded.jobs.has('expired'), false);
   assert.equal(reloaded.hasExhaustionSplit('Owner/Hello', 7), true);
 });
-
 
 test('exhaustion split lookup matches canonical in-memory markers', () => {
   const store = new JobStore(join(dir, 'jobs.json'));

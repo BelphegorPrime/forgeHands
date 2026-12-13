@@ -8,9 +8,10 @@
 // Reads: the epic and its sub-issues, at most EPIC_READS_PER_PASS epics a pass, the ones looked at longest ago first.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { Forge, Issue } from '../types/forge.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, EpicSweepRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 
 export const EPIC_READS_PER_PASS = 20;
 // Epic reviews started per pass at most; the rest of the epics follow in the next pass.
@@ -24,7 +25,6 @@ export interface EpicSweepHooks {
 }
 
 // The ledger key of an epic: "repo#n", lower case (the form of the ledger and of the status page).
-export const epicKeyOf = (repository: string, number: number): string => repository.toLowerCase() + '#' + number;
 
 // The ledger key of the epic review runs of an epic: "repo#n:<route>".
 export function reviewRouteOf(config: DirectConfig): string | undefined {
@@ -62,7 +62,7 @@ function reviewRuns(config: DirectConfig, jobs: JobStore, key: string): Job[] {
 // such an epic as "epic review pending". A review that is queued or running, or that is done since the last close, is not pending; a failed one is.
 export function reviewPending(config: DirectConfig, jobs: JobStore, record: EpicSweepRecord | undefined): boolean {
   if (!record || record.deps === 0 || record.open.length) return false;
-  const runs = reviewRuns(config, jobs, epicKeyOf(record.repository, record.issue));
+  const runs = reviewRuns(config, jobs, ticketKey(record.repository, record.issue));
   if (runs.some((job) => ACTIVE.has(job.status))) return false;
   return !runs.some((job) => job.status === 'done' && (job.finished ?? 0) >= record.last_closed);
 }
@@ -105,7 +105,7 @@ export async function sweepEpics(
   // A ledger epic whose jobs are all marked closed (JobStore.markClosed) is not read again: a closed epic costs no read.
   const closedInLedger = new Set<number>();
   for (const number of known.numbers) {
-    const own = jobs.list().filter((job) => job.key.startsWith(epicKeyOf(repository, number) + ':'));
+    const own = jobs.list().filter((job) => job.key.startsWith(ticketKey(repository, number) + ':'));
     if (own.length && own.every((job) => job.archived_view)) closedInLedger.add(number);
   }
   const numbers = new Set([...listed, ...[...known.numbers].filter((number) => !closedInLedger.has(number))]);
@@ -120,14 +120,14 @@ export async function sweepEpics(
   // The oldest look first; an epic never looked at comes before all of them.
   const order = [...numbers].sort(
     (a, b) =>
-      (jobs.epicSweeps.get(epicKeyOf(repository, a))?.checked_at ?? 0) -
-      (jobs.epicSweeps.get(epicKeyOf(repository, b))?.checked_at ?? 0),
+      (jobs.epicSweeps.get(ticketKey(repository, a))?.checked_at ?? 0) -
+      (jobs.epicSweeps.get(ticketKey(repository, b))?.checked_at ?? 0),
   );
   let reads = 0;
   let starts = 0;
   for (const number of order) {
     if (reads >= EPIC_READS_PER_PASS || starts >= MAX_EPIC_STARTS) break;
-    const key = epicKeyOf(repository, number);
+    const key = ticketKey(repository, number);
     const previous = jobs.epicSweeps.get(key);
     let issue: Issue;
     let subs: Issue[];

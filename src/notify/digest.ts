@@ -7,6 +7,7 @@ import type { Forge, PullRequest } from '../types/forge.ts';
 // The daily digest: what is for the human right now, read from the ledger, the reminder's list of waiting pull requests and the quota holds.
 // No message when there is nothing (the operator wants no "all fine" mail).
 import type { DirectConfig, Job } from '../types.ts';
+import { botKey, ticketKey } from '../utils/keys.ts';
 import type { DigestData, DigestItem, FixPair, FixQuote } from './texts.ts';
 import { cleanTitle } from './texts.ts';
 
@@ -108,7 +109,7 @@ export function collectDigest(
   const waitingItems: DigestItem[] = [];
   for (const entry of waiting) {
     const repo = entry.repository.toLowerCase();
-    const ticket = byTicket.has(repo + '#' + entry.issue) ? repo + '#' + entry.issue : repo + '!pr' + entry.pr;
+    const ticket = byTicket.has(ticketKey(repo, entry.issue)) ? ticketKey(repo, entry.issue) : botKey(repo, entry.pr);
     if (closed(ticket) || seen.has(ticket)) continue;
     seen.add(ticket);
     waitingItems.push({
@@ -285,7 +286,7 @@ export async function collectFixes(
           title: String(pr.title ?? ''),
           url: pr.html_url || pullLink(config, name, pr.number),
           at,
-          key: name.toLowerCase() + '#' + pr.number,
+          key: ticketKey(name, pr.number),
           branch: pullBranch(pr),
           author: String(pr.user?.login ?? pr.user?.username ?? '').toLowerCase(),
         });

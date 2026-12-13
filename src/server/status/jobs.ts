@@ -1,9 +1,9 @@
 import { pendingEpics } from '../../agent/epic-sweep.ts';
-import { holdKey } from '../../agent/merge.ts';
 import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
+import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
 import { DAY_MS, finiteOrZero } from './shared.ts';
 import type { ExpensiveIssue, IssueUsage, Run, Status, UsageSum } from './types.ts';
@@ -123,7 +123,7 @@ const deletedTicket = (runs: Run[]): boolean =>
 
 // A two-key merge on hold shows as the state of its pull request (TWO_KEYS_HOLD_MINUTES, HOLD_LABEL); null when none is held.
 function holdState(config: DirectConfig, jobs: JobStore, key: string, pr: number | null): string | null {
-  const hold = pr ? jobs.holds.get(holdKey(key.split(/[#!]/)[0], pr)) : undefined;
+  const hold = pr ? jobs.holds.get(prKey(repositoryOfKey(key), pr)) : undefined;
   if (!hold) return null;
   return hold.merge_after === null
     ? 'held: label ' + config.holdLabel + ' is on'
@@ -236,7 +236,7 @@ export function humanWaitRows(
       ];
     }),
     ...waiting
-      .filter((entry) => !closed.has(entry.repository.toLowerCase() + '#' + entry.issue))
+      .filter((entry) => !closed.has(ticketKey(entry.repository, entry.issue)))
       .map((entry) =>
         waitingRow(config, {
           repository: entry.repository,
@@ -251,7 +251,7 @@ export function humanWaitRows(
         }),
       ),
     ...[...jobs.stalled.values()]
-      .filter((record) => record.human && !closed.has(record.repository.toLowerCase() + '#' + record.issue))
+      .filter((record) => record.human && !closed.has(ticketKey(record.repository, record.issue)))
       .map((record) =>
         waitingRow(config, {
           repository: record.repository,
@@ -262,7 +262,7 @@ export function humanWaitRows(
         }),
       ),
     ...[...jobs.epicGaps.values()]
-      .filter((record: EpicGapRecord) => record.human && !closed.has(record.repository + '#' + record.issue))
+      .filter((record: EpicGapRecord) => record.human && !closed.has(ticketKey(record.repository, record.issue)))
       .map((record: EpicGapRecord) => {
         const remaining = record.not_met?.length;
         const gaps = remaining === undefined ? '' : `, ${remaining} gap${remaining === 1 ? '' : 's'} left`;
@@ -388,13 +388,13 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       const rounds = entry.fixRounds;
       const conflictRounds = entry.conflictRounds;
       const pr = entry.runs.find((run) => run.pr)?.pr || null;
-      const issueNumber = entry.key.includes('#') ? Number(entry.key.slice(entry.key.lastIndexOf('#') + 1)) : 0;
+      const issueNumber = issueOfKey(entry.key);
       const chain = closed.has(entry.key) ? [] : (behind.get(entry.key) ?? []);
       const gaps = closed.has(entry.key) ? [] : (behindGaps.get(entry.key) ?? []);
       const stalled = closed.has(entry.key) ? [] : (behindStalled.get(entry.key) ?? []);
       // The last merge decision of an open pull request (the merger keeps it by "repo#<pr>"; a merged one leaves it).
       const decision =
-        pr && !closed.has(entry.key) ? decisions?.get(entry.key.split(/[#!]/)[0].toLowerCase() + '#' + pr) : undefined;
+        pr && !closed.has(entry.key) ? decisions?.get(ticketKey(repositoryOfKey(entry.key), pr)) : undefined;
       const epicPending =
         pending.has(entry.key) && !entry.runs.some((run) => run.status === 'running' || run.status === 'queued');
       const waitingPending = closed.has(entry.key) ? [] : (behindPending.get(entry.key) ?? []);
@@ -430,15 +430,13 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
         issue: entry.key,
         issue_url:
           entry.issueUrl ||
-          (issueNumber
-            ? forgeItemUrl(config, entry.key.slice(0, entry.key.lastIndexOf('#')), 'issue', issueNumber)
-            : null),
+          (issueNumber ? forgeItemUrl(config, repositoryOfKey(entry.key), 'issue', issueNumber) : null),
         title: entry.title,
         pr,
-        pr_url: entry.prUrl || (pr ? forgeItemUrl(config, entry.key.split(/[#!]/)[0], 'pr', pr) : null),
+        pr_url: entry.prUrl || (pr ? forgeItemUrl(config, repositoryOfKey(entry.key), 'pr', pr) : null),
         rounds,
         state,
-        state_links: issueLinksIn(config, entry.key.split(/[#!]/)[0] as string, state),
+        state_links: issueLinksIn(config, repositoryOfKey(entry.key), state),
         blocked_by_stuck: chain,
         blocked_by_epic_gaps: gaps,
         ...(decision ? { merge_decision: { reason: decision.reason, at: new Date(decision.at).toISOString() } } : {}),
