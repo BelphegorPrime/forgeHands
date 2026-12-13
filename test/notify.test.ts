@@ -564,8 +564,8 @@ test('rounds used up, a conflict without a route, a failed run on a pull request
   await dispatcher.roundsUsedUp(event);
   await dispatcher.markForHuman(event, 'ForgeHands: conflicts', 'conflict');
   await dispatcher.markForHuman(event, 'ForgeHands: no verdict', 'no_verdict');
-  await dispatcher.reportFailure({ label: 'ai:ready', key: 'owner/hello#26:ai:ready', event }, 'timeout');
-  await dispatcher.reportFailure(
+  await dispatcher.runWatcher.reportFailure({ label: 'ai:ready', key: 'owner/hello#26:ai:ready', event }, 'timeout');
+  await dispatcher.runWatcher.reportFailure(
     {
       label: 'ai:ready',
       key: 'owner/hello#27:ai:ready',
@@ -670,7 +670,7 @@ test('HUMAN_MENTION=0 writes the same comments without the @login and nothing el
     issue: { number: 26, title: 'T' },
     pull_request: { number: 34 },
   });
-  await d.dispatcher.reportFailure(
+  await d.dispatcher.runWatcher.reportFailure(
     { label: 'ai:ready', key: 'k', event: { repository: { full_name: repo }, issue: { number: 27, title: 'T' } } },
     'stuck',
   );

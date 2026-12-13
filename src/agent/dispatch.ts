@@ -2835,12 +2835,6 @@ export class Dispatcher {
   failed(...args: Parameters<RunWatcher['failed']>): ReturnType<RunWatcher['failed']> {
     return this.runWatcher.failed(...args);
   }
-  reportFailure(...args: Parameters<RunWatcher['reportFailure']>): ReturnType<RunWatcher['reportFailure']> {
-    return this.runWatcher.reportFailure(...args);
-  }
-  tierRunEnded(...args: Parameters<RunWatcher['tierRunEnded']>): ReturnType<RunWatcher['tierRunEnded']> {
-    return this.runWatcher.tierRunEnded(...args);
-  }
 
   // Reached from other modules and from the tests; the work is done by Scheduler (scheduler.ts).
   get cooldowns(): Scheduler['cooldowns'] {

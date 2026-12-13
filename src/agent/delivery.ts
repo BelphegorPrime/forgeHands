@@ -3,36 +3,48 @@
 import { pullBranch } from './bot.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
 import { retryInfra } from './infra-failure.ts';
-import { classifyHandback, handbackOf } from './handback.ts';
+import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
 import { detectScopeHandback } from './scope-handback.ts';
 import { extendScopeFiles } from './scope-request.ts';
 import { metrics } from '../metrics.ts';
-import type { AttemptRecord, ForgeEvent, Job, Json } from '../types.ts';
-import type { Comment, Issue, PullRequest } from '../types/forge.ts';
-import type { CloneTrialOutcome } from './clone-breaker.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
+import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
+import type { Facts } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Merger } from './merge.ts';
+import type { RunWatcher } from './run-watcher.ts';
 
-// What DeliveryCheck reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type DeliveryCheckHost = Pick<
-  Dispatcher,
-  | 'config'
-  | 'forge'
-  | 'forgeLoginForToken'
-  | 'handback'
-  | 'isPlannerLabel'
-  | 'jobs'
-  | 'logger'
-  | 'markForHuman'
-  | 'merger'
-  | 'now'
-  | 'operatorDependencies'
-  | 'reportCloneFailure'
-  | 'reportFailure'
-  | 'settleCloneTrial'
-  | 'tierRunEnded'
-  | 'waitForOperator'
->;
+// What DeliveryCheck reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface DeliveryCheckHost {
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobStore;
+  logger: Logger;
+  now: () => number;
+  forgeLoginForToken(
+    token: string | undefined,
+    options?: { fresh?: boolean; logFailure?: boolean },
+  ): Promise<string | undefined>;
+  isPlannerLabel(label: string): boolean;
+  markForHuman(
+    event: ForgeEvent,
+    text: string,
+    reason?: string,
+    facts?: Partial<Facts>,
+    onMarked?: () => void,
+  ): Promise<void>;
+  operatorDependencies(repository: string, number: number): Promise<Issue[]>;
+  waitForOperator(job: Job, prerequisites: Issue[]): Promise<void>;
+  reportCloneFailure(report: CloneFailureReport, repository: string): Promise<boolean>;
+  settleCloneTrial(conversation: string, outcome: CloneTrialOutcome): Promise<boolean>;
+  // The collaborators, each with only the calls this module makes.
+  handback: Pick<HandbackRouter, 'handle'>;
+  merger: Pick<Merger, 'nativeReviews'>;
+  runWatcher: Pick<RunWatcher, 'reportFailure' | 'tierRunEnded'>;
+}
 
 // A pull request found by its branch name counts only when its head is in this repository: a fork can carry the same branch name.
 // As evidence of a delivery, missing head data is accepted (it can only stop a report). As a source of clone failure reports it is not:
@@ -553,8 +565,8 @@ export class DeliveryCheck {
       }
       if (this.escalateDelivery(job)) return;
       Object.assign(job, { status: 'failed', result: 'no_delivery' });
-      this.host.tierRunEnded(job, 'no_delivery');
-      await this.host.reportFailure(job, 'no_delivery');
+      this.host.runWatcher.tierRunEnded(job, 'no_delivery');
+      await this.host.runWatcher.reportFailure(job, 'no_delivery');
     } catch (error) {
       this.host.logger.error('could not check what ' + job.key + ' delivered:', error.message);
     }
