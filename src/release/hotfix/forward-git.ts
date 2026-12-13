@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import type { proposeHotfixForwardPort } from './hotfix-forward-pr.ts';
+import type { proposeHotfixForwardPort } from './forward-pr.ts';
 
 type Writer = Parameters<typeof proposeHotfixForwardPort>[0]['writer'];
 const sha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
