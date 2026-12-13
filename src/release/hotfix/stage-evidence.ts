@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
-import { type HotfixReleaseRef, planHotfixBase } from './hotfix-base.ts';
-import { createForgejoHotfixPublicationReader } from './hotfix-publication-forgejo.ts';
-import { matchTag } from './semver.ts';
+import { matchTag } from '../semver.ts';
+import { type HotfixReleaseRef, planHotfixBase } from './base.ts';
+import { createForgejoHotfixPublicationReader } from './publication-forgejo.ts';
 
 const exec = promisify(execFile);
 const sha = /^(?!0{40}$)[a-f0-9]{40}$/;
