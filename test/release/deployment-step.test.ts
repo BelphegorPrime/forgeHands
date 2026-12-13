@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { runDeploymentStep } from '../tools/rc-propose-deployment.ts';
+import { runDeploymentStep } from '../../tools/rc-propose-deployment.ts';
 
 const receipt = {
   status: 'recorded',
@@ -59,7 +59,7 @@ test('deployment step consumes only the verified receipt for this authorized con
 });
 
 test('release workflow places the optional deployment draft after the verified receipt', () => {
-  const workflow = parse(readFileSync(new URL('../.forgejo/workflows/rc-publish.yaml', import.meta.url), 'utf8'));
+  const workflow = parse(readFileSync(new URL('../../.forgejo/workflows/rc-publish.yaml', import.meta.url), 'utf8'));
   const steps = workflow.jobs.tag.steps as Array<{
     id?: string;
     run: string;
