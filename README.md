@@ -362,6 +362,8 @@ Endpoint URLs must use HTTP or HTTPS and have no userinfo, query or fragment. Pr
 
 **Collector smoke test.** After `npm ci`, run `bash scripts/otel-trace-smoke.sh`. It starts a disposable version-pinned Collector on loopback and uses its detailed debug output to verify the generated `openhands.start` span by trace ID and span ID. It fails if the export never reaches the Collector. With an already installed official Collector binary, set `OTELCOL_BIN=/absolute/path/to/otelcol` to run the same isolated smoke without Docker. The test does not send telemetry to your deployment.
 
+For a separately started disposable Collector with a detailed debug exporter, you can also run `OTEL_SMOKE_ENDPOINT=http://127.0.0.1:4318 node --test --test-name-pattern='real Collector' test/trace.test.ts`. Check the fresh Collector log for `openhands.start` to confirm delivery; the command alone only exercises the export. Set `OTEL_SMOKE_COLLECTOR_LOG` as well to require the exact trace and span IDs in that log.
+
 ### Merge, review and rounds
 
 | Variable                          | Default                     | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
