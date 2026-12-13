@@ -1,7 +1,7 @@
 import { decodeRecord } from '../../utils/decoder.ts';
 import { commitReleaseTag, type PipelineTags } from '../commit-tag.ts';
-import { readHotfixWorker } from '../hotfix-worker.ts';
 import { verifyHotfixPublicationCandidate } from './publication-gate.ts';
+import { readHotfixWorker } from './worker.ts';
 
 type Candidate = Parameters<typeof verifyHotfixPublicationCandidate>[0];
 
