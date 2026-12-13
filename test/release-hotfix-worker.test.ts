@@ -1,8 +1,9 @@
 // @ts-nocheck -- shares the deliberately loose direct-mode fixtures.
+
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import assert from 'node:assert/strict';
 import test from 'node:test';
 import { holdHotfixIntent } from '../src/release/held-intent.ts';
 import { hotfixWorkerEvent } from '../src/release/hotfix/worker.ts';
