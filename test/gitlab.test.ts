@@ -1244,16 +1244,16 @@ test('GitLab agentLogin does not cache a missing username', async () => {
 });
 
 test('GitLab agentLogin retries after malformed identities and caches only a valid username', async () => {
-  const usernames = [123, { name: 'fake' }, '   ', ' AgentName '];
+  const usernames = [123, { name: 'fake' }, '   ', null, true, [], ' AgentName '];
   const { calls, call } = recorder({ 'GET /user': () => ({ username: usernames[calls.length - 1] }) });
   const gitlab = new GitlabForge(async (repository, method, path, body) => {
     assert.equal(repository, '', 'the user request is not project-scoped');
     return call(repository, method, path, body);
   });
-  for (let attempt = 0; attempt < 3; attempt++) assert.equal(await gitlab.agentLogin(), null);
+  for (let attempt = 0; attempt < 6; attempt++) assert.equal(await gitlab.agentLogin(), null);
   assert.equal(await gitlab.agentLogin(), 'agentname');
   assert.equal(await gitlab.agentLogin(), 'agentname');
-  assert.deepEqual(calls, Array(4).fill(['GET', '/user', undefined]));
+  assert.deepEqual(calls, Array(7).fill(['GET', '/user', undefined]));
 });
 
 test('GitLab transport: empty repository builds /api/v4/user, project calls keep /projects/<encoded path>', async () => {
