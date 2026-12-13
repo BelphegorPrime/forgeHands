@@ -3,15 +3,15 @@ import { createForge, createTransport } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
 import { checksMessage } from '../notify/checks.ts';
 import type { Notify } from '../notify/index.ts';
-import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
+import { mentionOf, NO_NOTIFY } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import { immediateMessage } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
+import { type HandoverTarget, tellHuman } from './handover.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 
 const PAGE = 50;
@@ -40,6 +40,14 @@ export interface VerdictEvidence {
 }
 
 type ReviewResult = { ok: boolean; reason?: string; evidence?: VerdictEvidence; trustedApproval?: boolean };
+
+// The pull request a message of the merger is about; its title comes with the facts.
+const pullTarget = (repository: string, number: number, url?: unknown): HandoverTarget => ({
+  repository,
+  number,
+  pullRequest: true,
+  url,
+});
 
 export class Merger {
   refreshConflict?: (event: ForgeEvent, pr: Json) => Promise<'updating' | 'handled' | 'unavailable'>;
@@ -146,20 +154,6 @@ export class Merger {
       if (retryable) throw error;
       this.logger.error('could not comment on #' + number + ':', error.message);
     }
-  }
-
-  // The message for the human about this pull request (kind: handover, blocked, conflict, failed); nothing is built when the kind is not wanted.
-  tell(kind: string, repository: string, number: number, facts: Partial<Facts>, htmlUrl?: unknown): void {
-    if (!this.notifier.wants(kind)) return;
-    this.notifier.notify(
-      immediateMessage(this.config.notify.language, kind, {
-        repository,
-        number,
-        link: pullUrl(this.config, repository, number, htmlUrl),
-        ...facts,
-      }),
-      repository,
-    );
   }
 
   // Returns the outcome as a status string; nothing here throws. Every outcome is reported (see report): a merge, or the reason it did not merge.
@@ -300,7 +294,7 @@ export class Merger {
           'approved and green, but the pull request does not merge cleanly (conflict). A human has to look at it.',
           true,
         );
-        this.tell('conflict', repository, number, { title: current?.title }, current?.html_url);
+        tellHuman(this, 'conflict', pullTarget(repository, number, current?.html_url), { title: current?.title });
         return metrics.refused('not_mergeable');
       }
       // The two keys have agreed and everything else holds: the daily limit (TWO_KEYS_DAILY_LIMIT) and a hold (TWO_KEYS_HOLD_MINUTES) come before the merge.
@@ -365,7 +359,7 @@ export class Merger {
           '). A human has to look at this pull request.',
         true,
       );
-      this.tell('failed', repository, number, { why: 'merge_failed' });
+      tellHuman(this, 'failed', pullTarget(repository, number), { why: 'merge_failed' });
       return metrics.refused('merge_failed');
     }
   }
@@ -647,13 +641,12 @@ export class Merger {
         const verdict = await this.securityReview(repository, number, sha).catch(() => null);
         security = verdict === 'OK' ? 'ok' : verdict === 'CONCERNS' ? 'concerns' : 'none';
       }
-      this.tell(
-        'handover',
-        repository,
-        number,
-        { title: pr?.title, files: unique.length, reason: reasons.join('; '), security },
-        pr?.html_url,
-      );
+      tellHuman(this, 'handover', pullTarget(repository, number, pr?.html_url), {
+        title: pr?.title,
+        files: unique.length,
+        reason: reasons.join('; '),
+        security,
+      });
     } catch (error) {
       this.logger.error('could not build the notification of #' + number + ':', error.message);
     }
@@ -954,7 +947,7 @@ export class Merger {
         '. The approval is not trusted and was taken off. A human has to look at this pull request, or push a commit to run the review again.',
       true,
     );
-    this.tell('blocked', repository, number, { why: 'approval_not_trusted', title: pr?.title }, pr?.html_url);
+    tellHuman(this, 'blocked', pullTarget(repository, number, pr?.html_url), { why: 'approval_not_trusted', title: pr?.title });
     try {
       const label = await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
       await this.forge.addLabels(repository, number, [label]);

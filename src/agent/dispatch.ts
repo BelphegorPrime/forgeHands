@@ -57,6 +57,7 @@ import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
+import { type HandoverDeps, handOver, targetOf, tellHuman, ticketKeyOf } from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import { InheritDeps } from './inherit-deps.ts';
@@ -270,7 +271,7 @@ export class Dispatcher {
       forge: this.forge,
       logger,
       now,
-      tell: (kind, event, facts) => this.tell(kind, event, facts),
+      handOver: (event, text, options) => handOver(this.handoverDeps(), event, text, options),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
     });
@@ -296,10 +297,7 @@ export class Dispatcher {
 
   // The ledger key of the work on an issue; a dependency bot's pull request has no issue and is kept per pull request ("repo!pr<n>").
   issueKey(event: ForgeEvent): string {
-    return (
-      event.repository.full_name.toLowerCase() +
-      (event.bot ? '!pr' + event.pull_request!.number : '#' + event.issue.number)
-    );
+    return ticketKeyOf(event);
   }
 
   // Follow-up rounds allowed on the work of this event: MAX_ROUNDS per issue, BOT_FIX_ROUNDS per bot pull request.
@@ -1247,21 +1245,17 @@ export class Dispatcher {
 
   // The notice that COMMENT_RESTARTS is used up: one comment on the issue, with the hand-over mention rules (HUMAN_MENTION) and a notification.
   async commentLimit(event: ForgeEvent, label: string, restarts: number): Promise<void> {
-    metrics.inc('forgehands_blocks_total', { reason: 'comment_restarts' });
-    this.noteTicket(this.issueKey(event), { blocked_at: this.now() });
-    this.tell('blocked', event, { why: 'comment_restarts' });
-    await this.forge.addComment(
-      event.repository.full_name,
-      event.issue.number,
-      mentionOf(this.config) +
-        'ForgeHands: ' +
+    await handOver(
+      this.handoverDeps(),
+      { ...targetOf(event), number: event.issue.number, pullRequest: false },
+      'ForgeHands: ' +
         label +
         ' was started again by comments ' +
         restarts +
         ' times already (COMMENT_RESTARTS=' +
         this.config.commentRestarts +
         '). Comments start no more runs of it; a human has to look at this issue.',
-      'issue',
+      { reason: 'comment_restarts', label: false, strict: true },
     );
   }
 
@@ -2446,7 +2440,7 @@ export class Dispatcher {
     );
   }
 
-  // Say why on the pull request (or, for an epic, on its issue) and label it for a human. Best effort, a failure is only logged.
+  // Say why on the pull request (or, for an epic, on its issue) and label it for a human: handOver (handover.ts). Best effort.
   async markForHuman(
     event: ForgeEvent,
     text: string,
@@ -2454,52 +2448,23 @@ export class Dispatcher {
     facts: Partial<Facts> = {},
     onMarked?: () => void,
   ): Promise<void> {
-    metrics.inc('forgehands_blocks_total', { reason });
-    this.noteTicket(this.issueKey(event), { blocked_at: this.now() });
-    this.tell(
-      reason === 'conflict'
-        ? 'conflict'
-        : reason === 'failed_run'
-          ? 'failed'
-          : reason === 'epic_gaps'
-            ? 'handover'
-            : 'blocked',
-      event,
-      { why: reason, ...facts },
-    );
-    if (!this.config.forgejo) return;
-    // An epic has no pull request: its issue gets the comment and the label (the same number on Forgejo).
-    const number = event.pull_request?.number ?? event.issue.number;
-    const on = event.pull_request ? undefined : 'issue';
-    const repository = event.repository.full_name;
-    try {
-      await this.forge.addComment(repository, number, mentionOf(this.config) + text, on);
-      const label = await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
-      await this.forge.addLabels(repository, number, [label], on);
-      onMarked?.();
-    } catch (error) {
-      this.logger.error('could not mark the pull request:', error.message);
-    }
+    await handOver(this.handoverDeps(), event, text, { reason, facts, onMarked });
   }
 
   // A message for the human about the pull request (or, without one, the issue) of this event: kind handover, blocked, conflict or failed.
   tell(kind: string, event: ForgeEvent, facts: Partial<Facts> = {}): void {
-    if (!this.notifier.wants(kind)) return;
-    const repository = event.repository.full_name;
-    const number = event.pull_request?.number ?? event.issue.number;
-    const link = event.pull_request
-      ? pullUrl(this.config, repository, number, event.pull_request.html_url)
-      : event.issue.html_url;
-    this.notifier.notify(
-      immediateMessage(this.config.notify.language, kind, {
-        repository,
-        number,
-        title: event.issue.title,
-        link: link ?? undefined,
-        ...facts,
-      }),
-      repository,
-    );
+    tellHuman(this, kind, event, facts);
+  }
+
+  private handoverDeps(): HandoverDeps {
+    return {
+      config: this.config,
+      forge: this.forge,
+      notifier: this.notifier,
+      logger: this.logger,
+      note: (ticket, patch) => this.noteTicket(ticket, patch),
+      now: this.now,
+    };
   }
 
   // Once a day, at NOTIFY_DIGEST in NOTIFY_TIMEZONE (the first pass after that time), one message with what is for the human; none when there is

@@ -56,7 +56,7 @@ The gate sits in the transport (`src/forge/index.ts`, `src/dry.ts`), below the f
 | `nudge.ts`           | `NUDGE_AT_PERCENT`                                                                             |
 | `run-states.ts`      | the run states and limits these modules share                                                  |
 
-The older collaborators (`review-sweep.ts`, `epic-gaps.ts`, `preflight.ts`, `handback.ts`, `ledger-sync.ts`, `remind.ts`, `workspace.ts`, `merge.ts`) take their dependencies one by one. Hand-overs to a human still go through `markForHuman` (dispatcher) and `remark` (`merge.ts`). New behaviour goes into the module of its concern, or into a new one built the same way.
+The older collaborators (`review-sweep.ts`, `epic-gaps.ts`, `preflight.ts`, `handback.ts`, `ledger-sync.ts`, `remind.ts`, `workspace.ts`, `merge.ts`) take their dependencies one by one. Hand-overs to a human go through `handOver` (`handover.ts`; the dispatcher's `markForHuman` calls it) and `remark` (`merge.ts`). New behaviour goes into the module of its concern, or into a new one built the same way.
 
 ## Replay tests
 

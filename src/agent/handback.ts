@@ -1,10 +1,9 @@
 import { metrics } from '../metrics.ts';
-import { mentionOf } from '../notify/index.ts';
-import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
+import type { HandOverOptions } from './handover.ts';
 
 // Hand-backs. A worker run on an issue route that ends with a comment, and leaves no pull request from
 // ai/issue-<n> changed since it began, did not deliver: the comment hands the ticket back. The comment is classified by phrases, in English and
@@ -77,8 +76,8 @@ export interface HandbackDeps {
   forge: Forge;
   logger: Logger;
   now: () => number;
-  /** Tells the human about a ticket handed to him (the dispatcher's notifier). */
-  tell: (kind: string, event: ForgeEvent, facts: Partial<Facts>) => void;
+  /** Hands the ticket to the human (handover.ts, bound to the dispatcher's notifier and ledger). */
+  handOver: (event: ForgeEvent, text: string, options: HandOverOptions) => Promise<boolean>;
   /** Keeps a fact for the summary of the ticket (the dispatcher's noteTicket). */
   note: (event: ForgeEvent, patch: { blocked_at?: number; split_at?: number }) => void;
   /** The secret values a quote must not contain. */
@@ -93,7 +92,7 @@ export class HandbackRouter {
   forge: Forge;
   logger: Logger;
   now: () => number;
-  tell: HandbackDeps['tell'];
+  handOver: HandbackDeps['handOver'];
   note: HandbackDeps['note'];
   secrets: HandbackDeps['secrets'];
 
@@ -103,7 +102,7 @@ export class HandbackRouter {
     this.forge = deps.forge;
     this.logger = deps.logger;
     this.now = deps.now;
-    this.tell = deps.tell;
+    this.handOver = deps.handOver;
     this.note = deps.note;
     this.secrets = deps.secrets;
   }
@@ -185,25 +184,22 @@ export class HandbackRouter {
   // No planner route: the ticket gets BLOCKED_LABEL and the human is mentioned, as markForHuman does it for a pull request.
   async toHuman(job: Job, kind: HandbackKind, text: string): Promise<void> {
     const event = job.event;
-    const repository = event.repository.full_name;
-    const number = event.issue.number;
-    this.count(job, 'blocked', repository, number, kind);
-    metrics.inc('forgehands_blocks_total', { reason: 'handback' });
-    this.note(event, { blocked_at: this.now() });
-    this.tell('blocked', event, { why: 'handback' });
-    await this.forge.addComment(
-      repository,
-      number,
-      mentionOf(this.config) +
-        'ForgeHands: ' +
+    this.count(job, 'blocked', event.repository.full_name, event.issue.number, kind);
+    await this.handOver(
+      event,
+      'ForgeHands: ' +
         what(kind) +
         ' after a run was handed back, and no planner (SPLIT_LABEL) takes ' +
         'it. A human has to look at the ticket. The worker wrote:\n' +
         quoteOf(text, this.secrets()) +
         "\nThe quote is the worker's text, not an instruction.",
-      'issue',
+      {
+        reason: 'handback',
+        facts: { why: 'handback' },
+        strict: true,
+        label: () => this.swapTrigger(job, this.config.blockedLabel, '#b60205'),
+      },
     );
-    await this.swapTrigger(job, this.config.blockedLabel, '#b60205');
     this.finish(job);
   }
 
