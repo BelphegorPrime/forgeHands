@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { proveHotfixLineCi } from '../src/release/hotfix-line-ci.ts';
+import { proveHotfixLineCi } from '../src/release/hotfix/line-ci.ts';
 
 test('require workflows pinned on the maintenance base and exact candidate, not on master alone', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-line-ci-'));
