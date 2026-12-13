@@ -886,6 +886,16 @@ export class Scheduler {
       const reviewer = job.event.same_head_review
         ? await this.host.forgeLoginForToken(body.secrets[forgeTraits(this.host.config).tokenSecret]?.value)
         : undefined;
+      // The late guard covers worker starts, not planner runs (a planner keeps its own snapshot read above): an edge added while the
+      // job was queued is a normal wait that onClosed restarts, never a start attempt or an escalation.
+      if (!this.host.isPlannerLabel(job.label) && (await this.deferOnOpenDependencies(job)) !== 'clear') {
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        // This attempt did not start: drop its fallback and planner snapshot, but keep `escalated` because that round was already counted.
+        delete job.fell_back;
+        delete job.deps_before;
+        delete job.local_parent_deps;
+        return true;
+      }
       // In particular, do not replay this job's own unconfirmed reservation after an ambiguous POST.
       // claim() can recover that owner, but here the previous request may already have reached OpenHands.
       const admission = this.host.providerBreaker.canStart(effective.tier)
