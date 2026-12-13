@@ -1,15 +1,16 @@
-import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
-import { stuckKey } from './stuck.ts';
-import { sweepEpics } from './epic-sweep.ts';
-import type { EpicSweepHooks } from './epic-sweep.ts';
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import { holdKey } from './merge.ts';
-import type { Merger } from './merge.ts';
-import type { Forge } from '../types/forge.ts';
-import { REVIEW_ESCALATE_LABEL } from '../types.ts';
-import type { DirectConfig, ForgeEvent, Json, Job, Logger, StalledRecord } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
+import { REVIEW_ESCALATE_LABEL } from '../types.ts';
+import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
+import type { OrphanConflictOutcome } from './branch-refresh.ts';
+import type { EpicSweepHooks } from './epic-sweep.ts';
+import { sweepEpics } from './epic-sweep.ts';
+import type { Merger } from './merge.ts';
+import { holdKey } from './merge.ts';
+import { stuckKey } from './stuck.ts';
 
 const FIRST_PASS_MS = 90000;
 const MINUTE_MS = 60000;
@@ -49,6 +50,7 @@ export interface StuckHooks {
   rounds: (event: ForgeEvent) => number;
   // A ticket the end-to-end suite created (src/e2e): the ticket watchdog leaves it alone, because the suite judges its outcome itself.
   exempt?: (repository: string, number: number) => boolean;
+  recoverOrphanConflict?: (repository: string, pr: Json) => Promise<OrphanConflictOutcome>;
 }
 
 // The reconciler of REVIEW_SWEEP_MINUTES. A review is started by a green commit (webhook) or by a finished round; when an event is lost or
@@ -72,6 +74,7 @@ export class ReviewSweep {
   approvalCooldown = new Map<string, number>(); // repository#pr@sha -> until when the approval is not handed to the merger again
   timer: NodeJS.Timeout | undefined;
   firstTimer: NodeJS.Timeout | undefined;
+  private orphanLedgerDirty = false;
 
   constructor(
     config: DirectConfig,
@@ -145,6 +148,7 @@ export class ReviewSweep {
     const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
     if (!label) return 0;
     let starts = 0;
+    let orphanActions = 0;
     for (const repository of this.config.allowedRepos) {
       if (isDry(this.config, repository)) continue; // a dry run starts nothing, and blocks nothing
       let pulls: Json[];
@@ -155,11 +159,23 @@ export class ReviewSweep {
         continue;
       }
       if (!Array.isArray(pulls)) continue;
-      if (this.config.stuckPrMinutes) await this.watchStuck(repository, pulls, now);
+      const ordinary = [];
+      for (const pr of pulls) {
+        if (!this.isOrphanLane(repository, pr)) {
+          ordinary.push(pr);
+          continue;
+        }
+        if (orphanActions >= MAX_STARTS) continue;
+        const action = await this.recoverOrphan(repository, pr, label, starts < MAX_STARTS);
+        if (!action) continue;
+        orphanActions++;
+        if (action === 'review') starts++;
+      }
+      if (this.config.stuckPrMinutes) await this.watchStuck(repository, ordinary, now);
       if (this.config.ticketStallMinutes) await this.watchStalled(repository, pulls, now);
       await this.sweepEpicReviews(repository, now);
-      await this.sweepApproved(repository, pulls, now);
-      for (const pr of pulls) {
+      await this.sweepApproved(repository, ordinary, now);
+      for (const pr of ordinary) {
         if (starts >= MAX_STARTS) break;
         const candidate = this.candidate(repository, pr);
         if (!candidate) continue;
@@ -202,7 +218,114 @@ export class ReviewSweep {
         }
       }
     }
+    if (this.orphanLedgerDirty) {
+      try {
+        await this.jobs.persist(now);
+        this.orphanLedgerDirty = false;
+      } catch {
+        this.logger.error('Orphan recovery: could not persist handled heads');
+      }
+    }
     return starts;
+  }
+
+  // Even an orphan that is not ready must stay out of the ordinary review and stuck-watchdog lanes.
+  private isOrphanLane(repository: string, pr: Json): boolean {
+    if (!this.hooks.recoverOrphanConflict || !/^ai\/issue-\d+$/.test(pullBranch(pr))) return false;
+    const owner = pr.head?.repo?.full_name;
+    if (typeof owner === 'string' && owner.toLowerCase() !== repository.toLowerCase()) return false;
+    if (!Array.isArray(pr.labels)) return true;
+    const names = pr.labels.map((label: Json) => label?.name);
+    return !names.some(
+      (name: string) =>
+        this.config.routes.has(name) ||
+        [
+          this.config.approvedLabel,
+          this.config.changesLabel,
+          this.config.blockedLabel,
+          this.config.holdLabel,
+          REVIEW_ESCALATE_LABEL,
+        ].includes(name),
+    );
+  }
+
+  private async recoverOrphan(repository: string, listed: Json, label: string, canStart: boolean) {
+    const candidate = this.candidate(repository, listed);
+    const sha = typeof listed.head?.sha === 'string' ? listed.head.sha.toLowerCase() : '';
+    if (
+      !candidate ||
+      candidate.bot ||
+      !Number.isSafeInteger(candidate.issue) ||
+      candidate.issue <= 0 ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha) ||
+      !Array.isArray(listed.labels) ||
+      listed.head?.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
+    )
+      return;
+    const key = this.jobs.reviewKey(repository, listed.number);
+    const issueKey = repository.toLowerCase() + '#' + candidate.issue;
+    if (
+      this.jobs.orphanHeads.get(key) === sha ||
+      this.jobs.holds.has(holdKey(repository, listed.number)) ||
+      this.activeOn(repository, listed.number, issueKey)
+    )
+      return;
+    const acknowledge = (action: 'review' | 'changes' | 'conflict' | 'branch_update' | 'handover') => {
+      this.jobs.orphanHeads.set(key, sha);
+      this.orphanLedgerDirty = true;
+      metrics.inc('forgehands_orphan_sweep_actions_total', { action });
+      return action;
+    };
+    const exact = async () => {
+      const current = await this.forge.getPull(repository, listed.number);
+      if (
+        current?.number !== listed.number ||
+        current.head?.sha?.toLowerCase() !== sha ||
+        current.head.ref !== listed.head.ref ||
+        current.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase() ||
+        !Array.isArray(current.labels) ||
+        !this.isOrphanLane(repository, current) ||
+        this.isDraft(current) ||
+        current.state !== 'open' ||
+        current.merged ||
+        this.jobs.reviewRounds.get(key)?.escalation ||
+        this.jobs.holds.has(holdKey(repository, listed.number)) ||
+        this.activeOn(repository, listed.number, issueKey)
+      )
+        return null;
+      return current;
+    };
+    try {
+      const conflict = await this.hooks.recoverOrphanConflict!(repository, listed);
+      if (conflict === 'deferred') return;
+      if (conflict !== 'none') return acknowledge(conflict);
+      const review = await this.merger.reviewOf(repository, listed.number, sha, true, true);
+      if (review.ok) return;
+      if (review.reason === 'not_ok' || review.reason === 'changes_requested') {
+        if (review.evidence?.head !== sha || !this.config.routes.has(this.config.changesLabel) || !(await exact()))
+          return;
+        const changes = await this.forge.findOrCreateLabel(repository, this.config.changesLabel, '#d4c5f9');
+        if (changes?.name !== this.config.changesLabel || !(await exact())) return;
+        await this.forge.addLabels(repository, listed.number, [changes], 'pull');
+        return acknowledge('changes');
+      }
+      if (
+        review.reason !== 'none' ||
+        !canStart ||
+        this.busy(repository, listed.number, candidate, sha) ||
+        (await this.merger.ciGreen(repository, sha)) !== 'green'
+      )
+        return;
+      const current = await exact();
+      if (!current) return;
+      const result = await this.enqueue(this.eventOf(repository, listed, candidate, sha, label, 'green'));
+      if (result.status === 'queued') {
+        metrics.inc('forgehands_review_sweep_starts_total');
+        return acknowledge('review');
+      }
+    } catch {
+      this.logger.error('Orphan recovery: could not verify or complete a guarded action');
+    }
   }
 
   // The epic sweep (see epic-sweep.ts): the epic review of an epic whose sub-issues are all closed and that had no review since, once per head.

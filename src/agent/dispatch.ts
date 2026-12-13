@@ -239,6 +239,7 @@ export class Dispatcher {
         block: (event, text, why) => this.markForHuman(event, text, why),
         rounds: (event) => this.rounds(event),
         exempt: (repository, number) => this.e2eTickets.has(repository.toLowerCase() + '#' + number),
+        recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
       {
         startReview: (event, epic) => this.startEpicReview(event, epic),
@@ -1532,6 +1533,10 @@ export class Dispatcher {
     );
   }
 
+  recoverOrphanConflict(repository: string, pr: Json) {
+    return this.exclusive(() => this.branchRefresher.recoverOrphanConflict(repository, pr));
+  }
+
   operatorInboxWaiting() {
     return this.operatorInbox.snapshot();
   }
@@ -2399,7 +2404,11 @@ export class Dispatcher {
   }
 
   // The rounds are used up: say so on the pull request and mark it for a human. Best effort, a failure is only logged.
-  async roundsUsedUp(event: ForgeEvent, limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS'): Promise<void> {
+  async roundsUsedUp(
+    event: ForgeEvent,
+    limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS',
+    onMarked?: () => void,
+  ): Promise<void> {
     if (limitName === 'CONFLICT_ROUNDS') {
       const limit = this.config.conflictRounds;
       const reason = limitName + '=' + limit;
@@ -2409,6 +2418,7 @@ export class Dispatcher {
         'ForgeHands: ' + reason + ' is used up. A human has to resolve the conflict on this pull request now.',
         'rounds_used_up',
         { reason, of: limit },
+        onMarked,
       );
       return;
     }
@@ -2426,7 +2436,13 @@ export class Dispatcher {
   }
 
   // Say why on the pull request (or, for an epic, on its issue) and label it for a human. Best effort, a failure is only logged.
-  async markForHuman(event: ForgeEvent, text: string, reason = 'other', facts: Partial<Facts> = {}): Promise<void> {
+  async markForHuman(
+    event: ForgeEvent,
+    text: string,
+    reason = 'other',
+    facts: Partial<Facts> = {},
+    onMarked?: () => void,
+  ): Promise<void> {
     metrics.inc('forgehands_blocks_total', { reason });
     this.noteTicket(this.issueKey(event), { blocked_at: this.now() });
     this.tell(
@@ -2449,6 +2465,7 @@ export class Dispatcher {
       await this.forge.addComment(repository, number, mentionOf(this.config) + text, on);
       const label = await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
       await this.forge.addLabels(repository, number, [label], on);
+      onMarked?.();
     } catch (error) {
       this.logger.error('could not mark the pull request:', error.message);
     }
