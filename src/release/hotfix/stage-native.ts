@@ -1,6 +1,6 @@
-import { readCappedBody } from '../forge/knowledge.ts';
-import { decodeRecord } from '../utils/decoder.ts';
-import { decodeHotfixStageDispatch } from './hotfix-stage-receipt.ts';
+import { readCappedBody } from '../../forge/knowledge.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { decodeHotfixStageDispatch } from './stage-receipt.ts';
 
 const origin = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
