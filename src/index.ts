@@ -1,3 +1,4 @@
+import './ai/reflect.ts';
 import { readFileSync } from 'node:fs';
 import { loadConfig } from './config.ts';
 import { DeliveryStore } from './store/deliveries.ts';
