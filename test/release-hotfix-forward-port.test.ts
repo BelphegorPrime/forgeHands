@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { prepareHotfixForwardPort } from '../src/release/hotfix-forward-port.ts';
+import { prepareHotfixForwardPort } from '../src/release/hotfix/forward-port.ts';
 
-import { proposeHotfixForwardPort } from '../src/release/hotfix-forward-pr.ts';
+import { proposeHotfixForwardPort } from '../src/release/hotfix/forward-pr.ts';
 
 test('forward-port prepares just the verified merge delta and never touches either source ref', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-test-forward-'));
