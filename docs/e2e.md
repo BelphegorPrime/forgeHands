@@ -185,6 +185,30 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 - A run of the suite is not a test of the agent's quality: the tickets are small, and a model that does not deliver fails scenario 1 for reasons that are not ForgeHands' bug. Read the reason before you blame the code.
 - The `main` restore commits trigger CI on the test repository each time: that is the price of the REST-only cleanup.
 
+### Run the RC rollout E2E from the test host
+
+For the automated option, run this from a ForgeHands checkout on the Docker test
+host, against an **already running isolated test container** pinned to the OCI
+index digest. Use Node 26, the full container ID, and the dedicated test
+repository as the instance's only `ALLOWED_REPOS` entry. Both default scenarios
+(`normal-delivery`, `revert-on-red`) must be configured. Do not start another
+test in the same instance while this command is running.
+
+```sh
+node tools/rc-rollout-e2e.ts --isolated-test-container \
+  "$CONTAINER_ID" "$TEST_REPO" "$RC_TAG" "$RC_COMMIT" "$OCI_INDEX_DIGEST" amd64
+```
+
+Use `arm64` for an ARM64 instance. The command verifies the published OCI index
+and platform config, inspects the exact container before and after the test, and
+starts one suite via loopback inside that container. It uses the instance's
+existing status bearer without printing it. Both scenarios must pass with
+successful cleanup; an old result, a restart, or a busy response is not a pass.
+Observation is bounded to 30 minutes. On failure, check whether the suite is
+still running before retrying. It does not deploy, restart, tag, or publish.
+Keep the successful JSON with the release record; it is **not** a Forgejo
+confirmation and cannot authorize publication. The confirmation below is separate.
+
 ### Confirm the RC rollout for a stable release
 
 After running the tests above, use Forgejo Actions → **Confirm RC rollout** on
