@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveReleaseVersion, type ResolveInput } from '../../src/release/version.ts';
+import { type ResolveInput, resolveReleaseVersion } from '../../src/release/version.ts';
 
 function resolve(title: string, tags: string[] = [], overrides: Partial<ResolveInput> = {}) {
   return resolveReleaseVersion({
