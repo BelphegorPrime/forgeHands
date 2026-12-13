@@ -1,7 +1,7 @@
 import { readCappedBody } from '../../forge/knowledge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
-import { readHotfixWorker } from '../hotfix-worker.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
+import { readHotfixWorker } from './worker.ts';
 
 const project = 'marcel/forgehands';
 const origin = 'https://git.szb.marcel.codes';
