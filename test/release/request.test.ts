@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseReleaseRequest } from '../src/release/request.ts';
+import { parseReleaseRequest } from '../../src/release/request.ts';
 
 function ok(result: unknown): result is { ok: true } {
   return (result as { ok?: boolean }).ok === true;
