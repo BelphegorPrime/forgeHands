@@ -1,7 +1,7 @@
-import { confirmHotfixTag } from './hotfix-confirm-tag.ts';
-import { readHotfixOperatorApproval } from './hotfix-operator-approval.ts';
-import { readNativeHotfixStage } from './hotfix-stage-native.ts';
-import { readHotfixStageReceipt } from './hotfix-stage-receipt.ts';
+import { confirmHotfixTag } from './confirm-tag.ts';
+import { readHotfixOperatorApproval } from './operator-approval.ts';
+import { readNativeHotfixStage } from './stage-native.ts';
+import { readHotfixStageReceipt } from './stage-receipt.ts';
 
 type Candidate = Parameters<typeof confirmHotfixTag>[0];
 type TagRuntime = Parameters<typeof confirmHotfixTag>[1];
