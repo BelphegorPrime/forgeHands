@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { decodeRuntimeLimitRecord, type RuntimeLimitRecord } from '../agent/control-limits.ts';
 import {
   type DecisionContinuation,
   type DecisionRecord,
@@ -152,6 +153,7 @@ export class JobStore {
     clone_breaker?: CloneBreakerRecord;
     provider_breakers?: Record<string, ProviderBreakerRecord>;
     control?: Record<string, ControlRecord>;
+    control_limits?: RuntimeLimitRecord;
   } = {};
   /** Keys of things already done, kept 30 days: a human comment that restarted a run (`comment:<repo>#<n>#<id>`), a notice sent once (`limit:<repo>#<n>:<label>`). */
   dedupe = new Map<string, number>();
@@ -826,6 +828,11 @@ const META: Collection = {
         else drop('meta.provider_breakers', tier);
       }
       if (Object.keys(breakers).length) store.meta.provider_breakers = breakers;
+    }
+    if (raw.control_limits !== undefined) {
+      const limits = decodeRuntimeLimitRecord(raw.control_limits);
+      if (limits) store.meta.control_limits = limits;
+      else drop('meta.control_limits', 'control_limits');
     }
     if (isObject(raw.control)) {
       const control: Record<string, ControlRecord> = {};
