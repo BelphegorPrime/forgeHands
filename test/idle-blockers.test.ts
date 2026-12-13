@@ -54,20 +54,6 @@ function addJob(jobs, number, waiting_for = [], status = 'waiting', waiting_for_
     waiting_for_files,
   });
 }
-function addJobInRepo(jobs, repository, number, waiting_for = []) {
-  return jobs.add({
-    key: `${repository}#${number}:ai:ready`,
-    label: 'ai:ready',
-    event: {
-      ...event(number),
-      repository: { full_name: repository, clone_url: `https://forge.example/${repository}.git`, default_branch: 'main' },
-    },
-    status: 'waiting',
-    created: Date.now(),
-    attempts: 0,
-    waiting_for,
-  });
-}
 function host(jobs, humanRows, operatorRows = []) {
   return {
     config,
@@ -85,49 +71,33 @@ const row = (issue, reason = 'operator_hold', pr = null) => ({
   reason,
   title: `Held ${issue}`,
 });
-const rowInRepo = (repository, issue, reason = 'operator_hold', pr = null) => ({
-  ...row(issue, reason, pr),
-  repository,
-});
 afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
-test('idle blockers follow direct and transitive waits', async () => {
-  const { jobs } = await setup();
-  addJob(jobs, 1, [3, 9], 'waiting', [2]); // A -> B by same-files, C and archived #9 by dependencies
-  addJob(jobs, 3, [4]); // C -> D
-  addJob(jobs, 5, [4]); // E -> D
-  addJob(jobs, 6, [7]); // P -> Q
-  addJob(jobs, 7, [6]); // Q -> P
-  addJob(jobs, 9);
-  jobs.markClosed(`${repo}#9`);
-  addJob(jobs, 10); // unrelated Z
-  const rows = [row(2, 'needs_answer #4', 202), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
-  const result = await collectIdleBlockers(host(jobs, rows, [row(2, 'duplicate row must lose', 203)]));
-  assert.deepEqual(
-    result.map(({ issue }) => issue),
-    [2, 4, 7],
-  );
-  assert.deepEqual(
-    result.map(({ reason }) => reason),
-    ['needs_answer #4', 'needs_answer', 'operator_review'],
-  );
-  assert.deepEqual(
-    result.map(({ issue_url }) => issue_url),
-    [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
-  );
-  assert.deepEqual(
-    result.map(({ pr, pr_url }) => [pr, pr_url]),
-    [[202, 'https://forge.example/owner/hello/pulls/202'], [null, null], [null, null]],
-  );
-  assert.deepEqual(result[0].reason_links, { 4: 'https://forge.example/owner/hello/issues/4' });
-});
-test('idle blockers ignore a self-wait', async () => {
-  const { jobs } = await setup();
-  addJob(jobs, 12, [12]);
-  assert.deepEqual(await collectIdleBlockers(host(jobs, [row(12)])), []);
-});
 test('idle blockers cap sorted rows', async () => {
+  function addJobInRepo(jobs, repository, number, waiting_for = []) {
+    return jobs.add({
+      key: `${repository}#${number}:ai:ready`,
+      label: 'ai:ready',
+      event: {
+        ...event(number),
+        repository: {
+          full_name: repository,
+          clone_url: `https://forge.example/${repository}.git`,
+          default_branch: 'main',
+        },
+      },
+      status: 'waiting',
+      created: Date.now(),
+      attempts: 0,
+      waiting_for,
+      waiting_for_local: waiting_for,
+    });
+  }
+  const rowInRepo = (repository, issue, reason = 'operator_hold', pr = null) => ({
+    ...row(issue, reason, pr),
+    repository,
+  });
   const { jobs } = await setup();
   const alphaRepo = 'Owner/Alpha';
   const betaRepo = 'OWNER/Beta';
@@ -138,8 +108,14 @@ test('idle blockers cap sorted rows', async () => {
 
   // Reverse insertion makes the expected order depend on sorting, not fixture order.
   const rows = [
-    ...betaIssues.slice().reverse().map((issue) => rowInRepo('owner/beta', issue)),
-    ...alphaIssues.slice().reverse().map((issue) => rowInRepo('owner/alpha', issue)),
+    ...betaIssues
+      .slice()
+      .reverse()
+      .map((issue) => rowInRepo('owner/beta', issue)),
+    ...alphaIssues
+      .slice()
+      .reverse()
+      .map((issue) => rowInRepo('owner/alpha', issue)),
   ];
   // A case-variant duplicate must not replace the first row indexed for this ticket.
   rows.unshift(rowInRepo('oWnEr/aLpHa', 2, 'first duplicate wins', 202));
@@ -166,4 +142,44 @@ test('idle blockers cap sorted rows', async () => {
     [result[1].repository, result[1].issue, result[1].reason, result[1].pr],
     ['oWnEr/aLpHa', 2, 'first duplicate wins', 202],
   );
+});
+
+test('idle blockers follow direct and transitive waits', async () => {
+  const { jobs } = await setup();
+  addJob(jobs, 1, [3, 9], 'waiting', [2]); // A -> B by same-files, C and archived #9 by dependencies
+  addJob(jobs, 3, [4]); // C -> D
+  addJob(jobs, 5, [4]); // E -> D
+  addJob(jobs, 6, [7]); // P -> Q
+  addJob(jobs, 7, [6]); // Q -> P
+  addJob(jobs, 9);
+  jobs.markClosed(`${repo}#9`);
+  addJob(jobs, 10); // unrelated Z
+  const rows = [row(2, 'needs_answer #4', 202), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
+  const result = await collectIdleBlockers(host(jobs, rows, [row(2, 'duplicate row must lose', 203)]));
+  assert.deepEqual(
+    result.map(({ issue }) => issue),
+    [2, 4, 7],
+  );
+  assert.deepEqual(
+    result.map(({ reason }) => reason),
+    ['needs_answer #4', 'needs_answer', 'operator_review'],
+  );
+  assert.deepEqual(
+    result.map(({ issue_url }) => issue_url),
+    [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
+  );
+  assert.deepEqual(
+    result.map(({ pr, pr_url }) => [pr, pr_url]),
+    [
+      [202, 'https://forge.example/owner/hello/pulls/202'],
+      [null, null],
+      [null, null],
+    ],
+  );
+  assert.deepEqual(result[0].reason_links, { 4: 'https://forge.example/owner/hello/issues/4' });
+});
+test('idle blockers ignore a self-wait', async () => {
+  const { jobs } = await setup();
+  addJob(jobs, 12, [12]);
+  assert.deepEqual(await collectIdleBlockers(host(jobs, [row(12)])), []);
 });
