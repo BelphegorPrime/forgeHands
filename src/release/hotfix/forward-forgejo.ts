@@ -1,5 +1,5 @@
-import { decodeRecord } from '../utils/decoder.ts';
-import type { proposeHotfixForwardPort } from './hotfix-forward-pr.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import type { proposeHotfixForwardPort } from './forward-pr.ts';
 
 type Writer = Parameters<typeof proposeHotfixForwardPort>[0]['writer'];
 const maxBody = 1024 * 1024;
