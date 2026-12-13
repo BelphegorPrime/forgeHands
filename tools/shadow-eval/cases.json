@@ -1,0 +1,128 @@
+[
+  {
+    "id": "direct-dry-run-export",
+    "title": "Add a dry-run flag to the archive export command",
+    "body": "The `archive export` command always writes files. Add a `--dry-run` flag that prints the paths it would write, one per line, and exits 0 without touching the filesystem.\n\nAcceptance:\n- `archive export --dry-run --out ./tmp` prints the planned paths and creates no files.\n- `archive export --out ./tmp` keeps its current behaviour.\n- The command help text documents the new flag.",
+    "expected": "direct",
+    "rationale": "One command, one flag, explicit acceptance, and no other subsystem needs to change. A single pull request can deliver and verify the whole result."
+  },
+  {
+    "id": "direct-sliding-window-limiter",
+    "title": "Replace the fixed-window request limiter with a sliding window",
+    "body": "The limiter in `src/net/limiter.ts` counts requests in fixed one-minute buckets, so a client can burst twice the limit around a boundary. Replace the bucket with a sliding window keyed by timestamp.\n\nRequirements:\n- Keep the public `allow(key)` signature so callers do not change.\n- Track timestamps in a bounded structure; prune entries older than the window on every call.\n- Emit the existing `limiter.rejected` counter when a request is refused.\n- Cover the boundary case in the limiter unit tests: at 59 seconds and 61 seconds the admitted count must never exceed the configured limit.\n- Document the algorithm change in the module comment.\n\nAcceptance: the limiter tests pass, no caller compiles differently, and a load script with a 10 requests/minute limit admits at most 10 in any rolling 60-second interval.",
+    "expected": "direct",
+    "rationale": "The body is long, but every requirement is confined to the limiter module and its own tests while the caller contract stays fixed. One pull request can deliver a coherent, verifiable result."
+  },
+  {
+    "id": "direct-cursor-last-page",
+    "title": "Fix cursor pagination dropping the final item on an exact page boundary",
+    "body": "`GET /items?cursor=` skips the last item when the total count is an exact multiple of the page size. The query advances by `pageSize` and then applies a strict `>` comparison on the cursor value.\n\nAcceptance:\n- A dataset of 20 items read with page size 10 returns all 20 items over two pages.\n- A dataset of 21 items returns all 21 items over three pages.\n- An empty dataset returns an empty list and a null next cursor.\n- Regression tests cover each boundary.",
+    "expected": "direct",
+    "rationale": "A single read path, a clear defect, and concrete acceptance cases. One pull request can fix and prove it."
+  },
+  {
+    "id": "direct-retention-config-validation",
+    "title": "Reject a malformed RETENTION_DAYS value at startup",
+    "body": "`RETENTION_DAYS` is currently parsed with `Number()`; a value like `30d` becomes `NaN` and silently disables pruning. Validate it in the config loader.\n\nAcceptance:\n- A missing value keeps the documented default.\n- A positive integer is accepted.\n- Zero, negatives, non-numeric strings, and empty strings stop startup with an error naming `RETENTION_DAYS`.\n- Config loader tests cover accepted and rejected values.",
+    "expected": "direct",
+    "rationale": "A contained config change with explicit accepted and rejected inputs. One pull request delivers the whole acceptance result."
+  },
+  {
+    "id": "direct-health-state-alias",
+    "title": "Expose a state alias on the health endpoint without breaking clients",
+    "body": "`GET /health` returns a `status` field. Clients want to standardise on `state`. Add `state` to the response and keep `status` for one deprecation window.\n\nAcceptance:\n- Both fields carry the same value.\n- The OpenAPI document describes both, marking `status` as deprecated.\n- An existing client test that reads only `status` still passes.\n- A new test asserts that `state` and `status` match.",
+    "expected": "direct",
+    "rationale": "One endpoint, one additive response change, with a backward-compatibility requirement that one pull request can satisfy completely."
+  },
+  {
+    "id": "direct-skip-log-line",
+    "title": "Log a structured warning when an export is skipped",
+    "body": "When a scheduled export finds no rows it returns quietly, which makes empty runs indistinguishable from missing runs. Emit one structured log line instead.\n\nAcceptance:\n- A skipped run emits `export.skipped` with the export name and reason at warning level.\n- A run with rows emits no skip line.\n- The scheduler test asserts the line is emitted exactly once per skipped export.",
+    "expected": "direct",
+    "rationale": "A narrow observability change in one scheduler path. One pull request can implement it and assert the exact log event."
+  },
+  {
+    "id": "direct-audit-field-length",
+    "title": "Raise the audit actor field limit from 64 to 255 characters",
+    "body": "Service principals with long path-style identities are truncated at 64 characters in the audit store, which makes records ambiguous.\n\nAcceptance:\n- The audit store accepts actor values up to 255 characters and rejects longer ones with a validation error.\n- The reader returns the full stored value.\n- A migration raises the column limit on existing databases without rewriting rows.\n- Tests cover exactly 64, 255, and 256 characters.",
+    "expected": "direct",
+    "rationale": "The change is limited to the audit store, its validation, and one migration. It has explicit boundary acceptance and fits one pull request."
+  },
+  {
+    "id": "epic-workspace-rename",
+    "title": "Rename workspace to project everywhere",
+    "body": "The product now calls a workspace a project. Rename the concept across the database schema, API paths and payload fields, permission scopes, CLI commands, background job names, the web UI, and user documentation.\n\nAcceptance:\n- No user-visible or API surface still says workspace, except a documented compatibility alias for one release.\n- Existing data is migrated without loss.\n- All clients in the repository use the new names.\n- The migration and rollback procedures are documented and exercised in staging.",
+    "expected": "epic",
+    "rationale": "The wording change is small but cross-cutting: schema, migrations, API, CLI, jobs, UI, and docs each need coordinated changes and verification. One pull request cannot deliver a coherent acceptance result without becoming unreviewable."
+  },
+  {
+    "id": "epic-tenant-isolation",
+    "title": "Add hard tenant isolation across the platform",
+    "body": "Every record must belong to exactly one tenant, and no request may read or write another tenant's data.\n\nAcceptance:\n- All tables gain a non-null tenant identifier with supporting indexes.\n- Authentication resolves a tenant on every request and rejects mismatches.\n- Storage queries require a tenant scope at the type level.\n- Cross-tenant access attempts return 404 and are audited.\n- A migration backfills existing rows and a staged test proves isolation for each resource.",
+    "expected": "epic",
+    "rationale": "The change spans authentication, storage, migrations, every resource handler, and audit. Each layer needs its own review and release step, so no single pull request can produce a coherent end-to-end acceptance."
+  },
+  {
+    "id": "epic-broker-migration",
+    "title": "Move background jobs from the in-process queue to a broker",
+    "body": "Replace the in-process job queue with a durable broker so jobs survive deploys and can scale across replicas.\n\nAcceptance:\n- Producers publish to the broker and workers consume with at-least-once delivery.\n- Job retries, dead-lettering, and visibility timeouts are configured and tested.\n- The deployment manifests gain broker credentials and health checks.\n- Metrics cover queue depth, age, retries, and dead letters.\n- A rollout plan drains the old queue before the switch.",
+    "expected": "epic",
+    "rationale": "The migration touches producers, workers, deployment configuration, observability, and the rollout plan. The acceptance can only be met as a coordinated sequence of changes, not in one pull request."
+  },
+  {
+    "id": "epic-audit-all-writes",
+    "title": "Record an immutable audit entry for every write in the system",
+    "body": "Compliance requires an append-only audit trail for every create, update, and delete performed through any interface.\n\nAcceptance:\n- Each write path emits an audit record with actor, tenant, resource, action, before and after values, and request identifier.\n- Records are append-only and retained per policy.\n- Reads and exports of audit data are themselves audited.\n- Coverage tests prove that every registered write endpoint produces a record.\n- The audit store scales with production write volume.",
+    "expected": "epic",
+    "rationale": "Coverage must be proven across all write endpoints and storage, with retention and performance work as well. The result is a programme of coordinated pull requests, so one pull request cannot deliver the acceptance."
+  },
+  {
+    "id": "epic-sso-account-linking",
+    "title": "Support SSO with two identity providers and account linking",
+    "body": "Add sign-in through two external identity providers, including account linking for users who already have local accounts and role mapping from provider groups.\n\nAcceptance:\n- Both providers complete the authorization code flow with state and nonce checks.\n- Existing users link accounts after proving control of the local address.\n- Group claims map to application roles through configuration.\n- Unlinking and provider outage fallbacks are defined.\n- Security tests cover forged callbacks, replayed nonces, and role escalation.",
+    "expected": "epic",
+    "rationale": "This combines protocol integration for two providers, account linking, role mapping, and security review. Each part carries independent acceptance and review needs, so one pull request cannot deliver the whole result."
+  },
+  {
+    "id": "epic-test-framework-migration",
+    "title": "Migrate the entire test suite from Mocha to node:test",
+    "body": "Move every test file to `node:test` and remove the Mocha, Chai, and Sinon toolchain.\n\nAcceptance:\n- All test files run under `node --test`.\n- Assertions use `node:assert/strict` and doubles use the repository's own helpers.\n- Coverage thresholds still pass.\n- CI configuration no longer installs or invokes Mocha.\n- The contributor guide describes the new test layout.",
+    "expected": "epic",
+    "rationale": "The suite has hundreds of files and shared helpers, and the CI and contributor documentation must change with it. This is a multi-pull-request migration, not one coherent change."
+  },
+  {
+    "id": "epic-offline-sync-mode",
+    "title": "Give the mobile client a full offline mode",
+    "body": "Users must be able to read and edit notes without a network connection and sync when connectivity returns.\n\nAcceptance:\n- Notes and edits are cached locally and survive a restart.\n- Offline edits queue and replay in order when the connection returns.\n- Conflicts are detected and resolved through a documented strategy.\n- Background sync respects platform limits and battery policy.\n- The UI always shows sync state and offers a manual retry.\n- Tests cover offline start, reconnect, conflict, and partial failure.",
+    "expected": "epic",
+    "rationale": "This touches local storage, sync protocol, conflict resolution, background execution, and UI state. The acceptance spans platform-specific work and cannot be delivered coherently in a single pull request."
+  },
+  {
+    "id": "ambiguous-dashboard-performance",
+    "title": "Improve dashboard performance",
+    "body": "The dashboard feels slow. Make it faster.\n\nThere is no stated metric, dataset size, endpoint, or acceptance threshold. The work could be a single missing index, a caching layer, a query rewrite, or a frontend re-render fix.",
+    "expected": "ambiguous",
+    "rationale": "There is no way to adjudicate whether one pull request delivers the result because there is no measurable target or identified bottleneck. The same title could describe a one-line index or a multi-week caching project."
+  },
+  {
+    "id": "ambiguous-notification-cleanup",
+    "title": "Clean up the notification service",
+    "body": "Fix the duplicate email that is sent when a digest is retried, and redesign the notification templates so every channel shares one visual language. Also remove the legacy SMS path and review the retry policy.\n\nAcceptance: duplicate retries should send once.",
+    "expected": "ambiguous",
+    "rationale": "The body mixes a bounded bug fix with open-ended template redesign and retry-policy review. The only explicit acceptance covers the duplicate email, so the scope has no single clear verdict: one pull request could satisfy the stated acceptance while leaving the redesign and legacy removal undone."
+  },
+  {
+    "id": "ambiguous-search-filters",
+    "title": "Add filters to ticket search",
+    "body": "Add assignee, label, and state filters to ticket search. Search should feel instant across all workspaces, support saved views, and stay relevant as the corpus grows.\n\nAcceptance: the three filters return the expected tickets.",
+    "expected": "ambiguous",
+    "rationale": "The explicit acceptance is a contained three-filter change, but the surrounding sentences add cross-workspace performance, saved views, and relevance work with no thresholds. The reader cannot tell whether the ticket is the filter PR or a search platform programme."
+  },
+  {
+    "id": "ambiguous-duplicate-webhooks",
+    "title": "Handle duplicate webhook deliveries",
+    "body": "Deduplicate webhook deliveries with an idempotency key. Ideally every consumer should be exactly-once, all historical events should be backfilled, and the retry window should be reconsidered. The current incident was one payment applied twice.",
+    "expected": "ambiguous",
+    "rationale": "The concrete incident suggests a bounded deduplication fix, while the asked-for exactly-once guarantee, history backfill, and retry-window review are broad platform changes with no acceptance. There is no clear boundary and no testable definition of done, so the ticket cannot be adjudicated as one coherent pull request or as a well-scoped epic."
+  }
+]
