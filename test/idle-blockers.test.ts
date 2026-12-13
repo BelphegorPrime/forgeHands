@@ -42,7 +42,7 @@ async function setup() {
   await jobs.load();
   return { jobs };
 }
-function addJob(jobs, number, waiting_for = [], status = 'waiting') {
+function addJob(jobs, number, waiting_for = [], status = 'waiting', waiting_for_files = []) {
   return jobs.add({
     key: `${repo}#${number}:ai:ready`,
     label: 'ai:ready',
@@ -51,21 +51,22 @@ function addJob(jobs, number, waiting_for = [], status = 'waiting') {
     created: Date.now(),
     attempts: 0,
     waiting_for,
+    waiting_for_files,
   });
 }
-function host(jobs, humanRows) {
+function host(jobs, humanRows, operatorRows = []) {
   return {
     config,
     jobs,
     waitKeeper: { unused: true },
     reminder: { waiting: new Map(humanRows.map((row) => [`${row.repository}#${row.issue}`, row])) },
-    operatorWaiting: () => [],
+    operatorWaiting: () => operatorRows,
   };
 }
-const row = (issue, reason = 'operator_hold') => ({
+const row = (issue, reason = 'operator_hold', pr = null) => ({
   repository: repo,
   issue,
-  pr: null,
+  pr,
   since: Date.now(),
   reason,
   title: `Held ${issue}`,
@@ -75,29 +76,33 @@ afterEach(async () => {
 });
 test('idle blockers follow direct and transitive waits', async () => {
   const { jobs } = await setup();
-  addJob(jobs, 1, [2, 3]); // A -> B, C
+  addJob(jobs, 1, [3, 9], 'waiting', [2]); // A -> B by same-files, C and archived #9 by dependencies
   addJob(jobs, 3, [4]); // C -> D
   addJob(jobs, 5, [4]); // E -> D
   addJob(jobs, 6, [7]); // P -> Q
   addJob(jobs, 7, [6]); // Q -> P
-  addJob(jobs, 8, [9]); // archived ticket -> archived target
   addJob(jobs, 9);
   jobs.markClosed(`${repo}#9`);
   addJob(jobs, 10); // unrelated Z
-  const rows = [row(2), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
-  const result = await collectIdleBlockers(host(jobs, rows));
+  const rows = [row(2, 'needs_answer #4', 202), row(4, 'needs_answer'), row(7, 'operator_review'), row(9), row(10)];
+  const result = await collectIdleBlockers(host(jobs, rows, [row(2, 'duplicate row must lose', 203)]));
   assert.deepEqual(
     result.map(({ issue }) => issue),
     [2, 4, 7],
   );
   assert.deepEqual(
     result.map(({ reason }) => reason),
-    ['operator_hold', 'needs_answer', 'operator_review'],
+    ['needs_answer #4', 'needs_answer', 'operator_review'],
   );
   assert.deepEqual(
     result.map(({ issue_url }) => issue_url),
     [2, 4, 7].map((issue) => `https://forge.example/owner/hello/issues/${issue}`),
   );
+  assert.deepEqual(
+    result.map(({ pr, pr_url }) => [pr, pr_url]),
+    [[202, 'https://forge.example/owner/hello/pulls/202'], [null, null], [null, null]],
+  );
+  assert.deepEqual(result[0].reason_links, { 4: 'https://forge.example/owner/hello/issues/4' });
 });
 test('idle blockers ignore a self-wait', async () => {
   const { jobs } = await setup();
