@@ -219,6 +219,12 @@ check **I tested this RC** if the tests and cleanup passed on the same running
 container. The job compares your inputs to Git, the release record and the
 published image for both architectures. It does not contact the deployment.
 This is your attestation, not a second run of the deployment tests.
+When the exact RC still carries an unambiguous release-ticket reference in its
+Git proposal commit, the confirmation output includes a `ticketUpdate` with
+the ticket URL and a comment you can review and paste. Check that the ticket is
+the original release request. The workflow never posts or closes an issue.
+A rejected confirmation or ambiguous ticket reference produces no suggested
+comment. Older RCs may not carry the proposal metadata and still work normally.
 
 For the next stable release, dispatch **Confirm ForgeHands release tag**
 separately and copy the successful confirmation's numeric `runId` from its job
