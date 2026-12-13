@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildHotfixPatchFiles } from '../src/release/hotfix-patch-files.ts';
+import { buildHotfixPatchFiles } from '../src/release/hotfix/patch-files.ts';
 
 const binding = {
   repository: 'marcel/forgehands',
