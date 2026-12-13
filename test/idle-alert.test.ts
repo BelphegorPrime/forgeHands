@@ -146,7 +146,10 @@ test('a direct and a transitive human blocker both appear in the sent message', 
   const t = await setup();
   add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
   add(t.jobs, 13, { status: 'waiting', waiting_for: [100], waiting_for_local: [100] });
-  add(t.jobs, 100, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
+  // A pull-request job is not a traversal seed, so #98 is reached only through #13 -> #100 and the forge read for #100.
+  add(t.jobs, 100, { status: 'waiting', event: event('ai:ready', 100, { pull_request: { number: 100 } }) });
+  t.dispatcher.forge.dependencies = async (repository, number) =>
+    repository === repo && number === 100 ? [{ number: 98, state: 'open', dependencyRepository: repo }] : [];
   for (const issue of [99, 98]) {
     t.dispatcher.reminder.waiting.set(repo + '#' + issue, {
       repository: repo,
@@ -161,9 +164,17 @@ test('a direct and a transitive human blocker both appear in the sent message', 
   ctx.clock += 2 * hour;
   await t.dispatcher.tick();
   assert.equal(t.sent.length, 1);
-  assert.match(t.sent[0].text, /dependencies: 3/);
+  assert.match(t.sent[0].text, /dependencies: 2/);
   assert.match(t.sent[0].text, /owner\/hello#98: needs_answer/);
   assert.match(t.sent[0].text, /owner\/hello#99: needs_answer/);
+
+  // Without the #13 -> #100 link, #100 is unreachable and only the direct #99 blocker remains.
+  const link = t.jobs.list().find((job) => job.event.issue.number === 13);
+  t.jobs.remove(link.id);
+  assert.deepEqual(
+    (await collectIdleBlockers(t.dispatcher)).map(({ issue }) => issue),
+    [99],
+  );
 });
 
 test('an unfinished idle timer clears when work disappears; a failed write cannot send a notification', async () => {
