@@ -420,7 +420,7 @@ export class RunWatcher {
       Object.assign(job, { status: state === 'finished' ? 'done' : 'failed', result: state, finished: now });
       const conversationId = job.conversation_id;
       const deliveryRetry = job.delivery_retry;
-      let plannerNoDeliveryFinalized = false;
+      let plannerAttemptFinalized = false;
       let infrastructureKind: string | null = null;
       // Enrichment can record the dispatcher outcome, but the provider's terminal metadata must be durable first.
       let setOutcome: ((value: string | undefined) => void) | undefined;
@@ -456,9 +456,10 @@ export class RunWatcher {
           if (!(await this.escalateFailure(job, state))) await this.reportFailure(job, state);
         } else if (done === 'issue') {
           if (
-            await this.handlePlannerCompletion(job, now, () => {
-              this.finishAttempt(job, 'no_delivery', now, attemptUsage, null, conversationId);
-              plannerNoDeliveryFinalized = true;
+            await this.handlePlannerCompletion(job, now, (reason, infra) => {
+              infrastructureKind = infra;
+              this.finishAttempt(job, reason, now, attemptUsage, infra, conversationId);
+              plannerAttemptFinalized = true;
             })
           )
             return true;
@@ -481,7 +482,7 @@ export class RunWatcher {
                 ? 'handback'
                 : undefined,
         );
-        if (!plannerNoDeliveryFinalized)
+        if (!plannerAttemptFinalized)
           this.finishAttempt(
             job,
             noDelivery ? 'no_delivery' : state,
@@ -626,7 +627,11 @@ export class RunWatcher {
 
   // A finished planner can have handed back an infrastructure blocker or left nothing at all. The ordinary planner uses shared infra
   // retries for the former and one delivery retry for the latter. An existing epic replan keeps its own recovery policy.
-  async handlePlannerCompletion(job: Job, now: number, finishNoDelivery: () => void): Promise<boolean> {
+  async handlePlannerCompletion(
+    job: Job,
+    now: number,
+    finish: (reason: 'error' | 'no_delivery', infra: InfraKind | null) => void,
+  ): Promise<boolean> {
     const { config, forge, jobs } = this.host;
     const event = job.event;
     if (
@@ -686,6 +691,7 @@ export class RunWatcher {
 
     if (infra) {
       if (this.host.deliveryCheck.superseded(job)) return true;
+      finish('error', infra);
       await this.settleTrial(job, 'error');
       if (await retryInfra(this.host, job, infra, now)) {
         metrics.inc('forgehands_planner_outcomes_total', { outcome: 'retry' });
@@ -713,7 +719,7 @@ export class RunWatcher {
     }
     if (handBack) return this.returnPlannerToWorker(job, previousLabels, now);
     // Silence is now confirmed. Finish the original attempt before any requeue or terminal save.
-    finishNoDelivery();
+    finish('no_delivery', null);
     if (!job.delivery_retry) {
       Object.assign(job, {
         status: 'queued',
