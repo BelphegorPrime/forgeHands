@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '../../src/config.ts';
 
 const base = {
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
