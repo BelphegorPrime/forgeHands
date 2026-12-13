@@ -13,7 +13,7 @@ import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdReleaseIntent } from '../release/held-intent.ts';
-import { createReleasePlanGenerator, publishedReleasePlan } from '../release/plan-generator.ts';
+import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
 import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
@@ -110,9 +110,6 @@ export function createApp(
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
   const planForge = createReleasePlanForge(transport);
-  const generatePlan = config.releasePlanModel
-    ? createReleasePlanGenerator(transport, send, config.releasePlanModel)
-    : null;
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(
@@ -419,7 +416,10 @@ export function createApp(
               delivered('ignored');
               return json(res, 409, proposal);
             }
-            if (generatePlan && !(await publishedReleasePlan(directory, repository, issue.value, proposal.digest))) {
+            if (
+              config.releasePlanProfile &&
+              !(await publishedReleasePlan(directory, repository, issue.value, proposal.digest))
+            ) {
               delivered('ignored');
               return json(res, 409, { status: 'release_plan_proposal_not_published' });
             }
@@ -460,15 +460,16 @@ export function createApp(
             { repository, issue: issue.value, commentId: commentId.value, author, createdAt },
             (repo, number) => forge.getIssue(repo, number),
           );
-          if (generatePlan && (outcome.status === 'recorded' || outcome.status === 'duplicate')) {
-            // A Forgejo webhook must not wait for inference. A new signed same-request comment can recover a lost run.
-            void generatePlan(directory, repository, issue.value)
-              .then((result) => {
-                if (result.status === 'blocked') logger.error('Release plan suggestion withheld: ' + result.reason);
-              })
-              .catch(() => logger.error('Release plan suggestion unavailable'));
-            delivered('accepted');
-            return json(res, 202, { status: 'proposal_requested' });
+          if (
+            config.releasePlanProfile &&
+            dispatcher &&
+            (outcome.status === 'recorded' || outcome.status === 'duplicate')
+          ) {
+            const queued = await dispatcher.enqueueReleasePlanAgent(repository, issue.value);
+            delivered(queued === 'queued' ? 'accepted' : 'duplicate');
+            return json(res, queued === 'queued' ? 202 : 200, {
+              status: queued === 'queued' ? 'proposal_requested' : queued,
+            });
           }
           delivered(
             outcome.status === 'duplicate' ? 'duplicate' : outcome.status === 'recorded' ? 'accepted' : 'ignored',
