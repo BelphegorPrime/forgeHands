@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import { hotfixMetadataPaths, isProtectedHotfixPath, proveHotfixFixBoundary } from './hotfix-fix-boundary.ts';
-import { buildHotfixPatchFiles } from './hotfix-patch-files.ts';
-import { readHotfixWorker } from './hotfix-worker.ts';
+import { hotfixMetadataPaths, isProtectedHotfixPath, proveHotfixFixBoundary } from '../hotfix-fix-boundary.ts';
+import { readHotfixWorker } from '../hotfix-worker.ts';
+import { buildHotfixPatchFiles } from './patch-files.ts';
 
 const isSha = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
