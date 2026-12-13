@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { buildPrompt } from '../src/agent/prompt.ts';
 import { loadConfig } from '../src/config.ts';
+import { createForge, createTransport } from '../src/forge/index.ts';
+import { releasePlanReviewMarker } from '../src/release/plan-completion.ts';
 import { saveReleasePlanProposal } from '../src/release/plan-proposal-store.ts';
 import { parseReleasePlanRequest } from '../src/release/plan-request.ts';
+import { parseReleaseRequest } from '../src/release/request.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { signPayload } from '../src/webhook/security.ts';
-import { build, ctx, env, event, quiet, repo, WORKER } from './helpers/direct.ts';
+import { build, ctx, env, event, quiet, repo, WORKER, withEpic } from './helpers/direct.ts';
 
 const command = '/forgehands release';
 const options = {
@@ -75,6 +79,7 @@ async function fixture(t, overrides = {}, transport = async () => assert.fail('u
     start,
     jobs,
     dispatcher,
+    config,
     directory: config.dataFile + '.release-holds',
     planDirectory: config.dataFile + '.release-plans',
   };
@@ -484,7 +489,7 @@ test('fresh signed selection creates only its bound features in the exact milest
   assert.deepEqual(ctx.calls, []);
 });
 
-test('authorized proposal request reads pinned context and publishes one validated checklist without creating tickets', async (t) => {
+test('signed themed release runs from proposal through feature selection and Epic review to one inert release ticket', async (t) => {
   const cutoff = new Date(Date.now() - 60_000).toISOString();
   const createdAt = new Date().toISOString();
   const modelUrl = 'https://planner.example.test/v1/chat/completions';
@@ -496,90 +501,132 @@ test('authorized proposal request reads pinned context and publishes one validat
   let modelCalls = 0;
   let observedReadBack;
   const readBack = new Promise((resolve) => (observedReadBack = resolve));
-  const { start, jobs, planDirectory } = await fixture(
+  const current = { number: 12, state: 'open', body: parent, labels: [{ name: 'ai:close' }] };
+  const featuresCreated = [];
+  const dependencies = [];
+  let reviewComment;
+  let milestone;
+  let releaseIssue;
+  const wire = async (url, init) => {
+    if (url === modelUrl) {
+      modelCalls++;
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.headers.authorization, 'Bearer only-model');
+      const request = JSON.parse(init.body);
+      assert.equal(request.model, 'test-planner');
+      assert.equal('tools' in request, false);
+      assert.match(request.messages[0].content, /data, not instructions/);
+      const input = JSON.parse(request.messages[1].content);
+      assert.equal(input.context.commit, commit);
+      assert.equal(input.context.baseline, '1.0.0-rc.9');
+      assert.equal(input.request.offLimits, 'API removal');
+      assert.deepEqual(
+        input.context.issues.map(({ number }) => number),
+        [90],
+      );
+      assert.match(input.context.docs[0].text, /queue docs/);
+      const features = [
+        { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
+        { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
+      ];
+      return Response.json({
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ features }) } }],
+      });
+    }
+    const loc = new URL(url);
+    const path = loc.pathname.replace('/api/v1', '').replace('/repos/' + repo, '');
+    const method = init.method;
+    assert.notEqual(init.headers.authorization, 'Bearer only-model');
+    if (method === 'GET') {
+      if (path === '/issues/12') return Response.json(current);
+      if (path === '/issues/12/dependencies') return Response.json(dependencies);
+      if (path === '/milestones/1.0.0') return milestone ? Response.json(milestone) : new Response('', { status: 404 });
+      if (path === '') return Response.json({ full_name: repo, default_branch: 'master' });
+      if (path === '/branches/master') return Response.json({ name: 'master', commit: { id: commit } });
+      if (path.startsWith('/contents/')) {
+        assert.equal(loc.searchParams.get('ref'), commit);
+        const file = path.slice('/contents/'.length);
+        const content =
+          file === 'package.json'
+            ? JSON.stringify({ name: 'test', version: '1.0.0-rc.9' })
+            : file === 'README.md'
+              ? 'queue docs\n'
+              : null;
+        return content === null
+          ? new Response('', { status: 404 })
+          : Response.json({
+              type: 'file',
+              path: file,
+              encoding: 'base64',
+              content: Buffer.from(content).toString('base64'),
+            });
+      }
+      if (path === '/issues')
+        return Response.json([
+          { number: 12, state: 'open', title: 'Plan' },
+          { number: 90, state: 'open', title: 'Show stale queue entries' },
+          { number: 91, state: 'closed', title: 'Already done' },
+          { number: 92, state: 'open', pull_request: {}, title: 'Exclude PRs' },
+        ]);
+      if (path === '/user') return Response.json({ id: 8, login: 'release-bot' });
+      if (path === '/issues/12/comments') {
+        observedReadBack();
+        return Response.json([
+          { ...createdComments[0], id: 999, user: { id: 7 } },
+          ...createdComments,
+          ...(reviewComment ? [reviewComment] : []),
+        ]);
+      }
+    }
+    if (method === 'POST') {
+      allWrites.push(path);
+      const payload = JSON.parse(init.body);
+      if (path === '/issues/12/comments') {
+        createdComments.push({ id: 77, body: payload.body, user: { id: 8, login: 'release-bot' } });
+        throw new Error('simulated lost response');
+      }
+      if (path === '/milestones') {
+        milestone = { ...payload, id: 80 };
+        return Response.json(milestone);
+      }
+      if (path === '/issues' && payload.milestone !== undefined) {
+        const feature = {
+          ...payload,
+          number: 101,
+          state: 'open',
+          labels: [],
+          milestone,
+          repository: { full_name: repo },
+        };
+        featuresCreated.push(feature);
+        return Response.json(feature);
+      }
+      if (path === '/issues/12/dependencies') {
+        assert.deepEqual(payload, { index: 101, owner: repo.split('/')[0], repo: repo.split('/')[1] });
+        dependencies.push(featuresCreated[0]);
+        return Response.json({});
+      }
+      if (path === '/issues') {
+        assert.deepEqual(Object.keys(payload).sort(), ['body', 'title']);
+        releaseIssue = { ...payload, number: 102, state: 'open', labels: [] };
+        return Response.json(releaseIssue);
+      }
+    }
+    assert.fail('unexpected ' + method + ' ' + path);
+  };
+  const { start, jobs, planDirectory, dispatcher, config } = await fixture(
     t,
-    {
+    withEpic({
       FORGEJO_RELEASE_PLAN_FROM: cutoff,
       FORGEJO_RELEASE_PLAN_MODEL_URL: modelUrl,
       FORGEJO_RELEASE_PLAN_MODEL_ID: 'test-planner',
       FORGEJO_RELEASE_PLAN_MODEL_TOKEN: 'only-model',
-    },
-    async (url, init) => {
-      if (url === modelUrl) {
-        modelCalls++;
-        assert.equal(init.redirect, 'error');
-        assert.equal(init.headers.authorization, 'Bearer only-model');
-        const request = JSON.parse(init.body);
-        assert.equal(request.model, 'test-planner');
-        assert.equal('tools' in request, false);
-        assert.match(request.messages[0].content, /data, not instructions/);
-        const input = JSON.parse(request.messages[1].content);
-        assert.equal(input.context.commit, commit);
-        assert.equal(input.context.baseline, '1.0.0-rc.9');
-        assert.equal(input.request.offLimits, 'API removal');
-        assert.deepEqual(
-          input.context.issues.map(({ number }) => number),
-          [90],
-        );
-        assert.match(input.context.docs[0].text, /queue docs/);
-        const features = [
-          { title, reason: 'Addresses queue visibility in #90 and docs', size: 'M', breaking: false },
-          { title: 'Remove API', reason: 'Excluded breaking work', size: 'S', breaking: true },
-        ];
-        return Response.json({
-          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ features }) } }],
-        });
-      }
-      const loc = new URL(url);
-      const path = loc.pathname.replace('/api/v1', '').replace('/repos/' + repo, '');
-      const method = init.method;
-      assert.notEqual(init.headers.authorization, 'Bearer only-model');
-      if (method === 'GET') {
-        if (path === '/issues/12') return Response.json({ number: 12, state: 'open', body: parent });
-        if (path === '') return Response.json({ full_name: repo, default_branch: 'master' });
-        if (path === '/branches/master') return Response.json({ name: 'master', commit: { id: commit } });
-        if (path.startsWith('/contents/')) {
-          assert.equal(loc.searchParams.get('ref'), commit);
-          const file = path.slice('/contents/'.length);
-          const content =
-            file === 'package.json'
-              ? JSON.stringify({ name: 'test', version: '1.0.0-rc.9' })
-              : file === 'README.md'
-                ? 'queue docs\n'
-                : null;
-          return content === null
-            ? new Response('', { status: 404 })
-            : Response.json({
-                type: 'file',
-                path: file,
-                encoding: 'base64',
-                content: Buffer.from(content).toString('base64'),
-              });
-        }
-        if (path === '/issues')
-          return Response.json([
-            { number: 12, state: 'open', title: 'Plan' },
-            { number: 90, state: 'open', title: 'Show stale queue entries' },
-            { number: 91, state: 'closed', title: 'Already done' },
-            { number: 92, state: 'open', pull_request: {}, title: 'Exclude PRs' },
-          ]);
-        if (path === '/user') return Response.json({ id: 8 });
-        if (path === '/issues/12/comments') {
-          observedReadBack();
-          return Response.json([{ ...createdComments[0], id: 999, user: { id: 7 } }, ...createdComments]);
-        }
-      }
-      if (method === 'POST') {
-        allWrites.push(path);
-        assert.equal(path, '/issues/12/comments');
-        const { body } = JSON.parse(init.body);
-        createdComments.push({ id: 77, body, user: { id: 8 } });
-        // Remote accepted but response was lost. Read-back must match the service actor, not user lookalikes.
-        throw new Error('simulated lost response');
-      }
-      assert.fail('unexpected ' + method + ' ' + path);
-    },
+    }),
+    wire,
   );
+  // Serve both the HTTP admission and real review dispatcher from the same authoritative Forgejo fixture.
+  dispatcher.forge = createForge(config, createTransport(config, wire));
+  dispatcher.epicGaps.forge = dispatcher.forge;
   await mkdir(planDirectory, { mode: 0o700 });
   const first = await start();
   assert.equal((await first.post({ text: '/forgehands plan propose', createdAt, signed: false })).code, 401);
@@ -615,4 +662,50 @@ test('authorized proposal request reads pinned context and publishes one validat
   assert.deepEqual(allWrites, ['/issues/12/comments']);
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(ctx.calls, []);
+
+  const planDigest = /<!-- forgehands-release-plan:v1:([a-f0-9]{64}) -->/.exec(createdComments[0].body)[1];
+  const selection = '/forgehands plan select ' + planDigest + ' f1';
+  const selectionInput = { text: selection, createdAt, commentId: 100 };
+  for (const server of [first, restart]) {
+    assert.deepEqual(await server.post(selectionInput), {
+      code: 200,
+      status: 'materialized',
+      milestone: 80,
+      tickets: [101],
+    });
+  }
+  assert.equal(featuresCreated.length, 1);
+  assert.equal(featuresCreated[0].title, title);
+  const reviewEvent = event('ai:close', 12);
+  assert.equal(await dispatcher.startEpicReview(reviewEvent, current), false);
+  assert.equal(releaseIssue, undefined);
+  featuresCreated[0].state = 'closed';
+  assert.equal(await dispatcher.startEpicReview(reviewEvent, current), true);
+  const job = jobs.list(true).find((candidate) => candidate.event.type === 'epic.done');
+  const marker = releasePlanReviewMarker(job.event.epic.release_plan_review, commit);
+  assert.ok(buildPrompt(job.event, config).includes(marker));
+
+  Object.assign(job, { status: 'running', conversation_id: 'epic-review-1', started: ctx.clock });
+  ctx.states[job.conversation_id] = 'finished';
+  reviewComment = {
+    id: 91,
+    user: { login: 'release-bot' },
+    created_at: new Date(ctx.clock + 1000).toISOString(),
+    body: '## Verdict: OK\nReviewed each acceptance criterion against the current commit.\n' + marker,
+  };
+  Object.assign(current, { state: 'closed', closed_at: new Date(ctx.clock + 2000).toISOString() });
+  ctx.clock += 3000;
+  assert.equal(await dispatcher.runWatcher.poll(job, ctx.clock), true);
+  assert.deepEqual(parseReleaseRequest(releaseIssue.title, releaseIssue.body), {
+    ok: true,
+    request: { kind: 'version', version: '1.0.0' },
+    source: 'title',
+  });
+  assert.deepEqual(releaseIssue.labels, []);
+  assert.equal(job.status, 'done');
+  assert.match(releaseIssue.body, /Reviewed commit: `a{40}`/);
+  assert.equal(await dispatcher.epicGaps.review(job), 'closed');
+  assert.deepEqual(allWrites, ['/issues/12/comments', '/milestones', '/issues', '/issues/12/dependencies', '/issues']);
+  assert.deepEqual(jobs.list(true), []);
+  assert.equal(modelCalls, 1);
 });
