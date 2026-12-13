@@ -3,9 +3,15 @@
 import { isDry } from '../dry.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
-import type { Job, Json, TokenTotals } from '../types.ts';
+import type { Facts } from '../notify/texts.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Json, Logger, Route, TokenTotals } from '../types.ts';
 import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
-import type { Dispatcher } from './dispatch.ts';
+import type { BranchRefresher } from './branch-refresh.ts';
+import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
+import type { DeliveryCheck } from './delivery.ts';
+import type { EpicGaps } from './epic-gaps.ts';
 import {
   classifyPlannerInfraComment,
   classifyProviderError,
@@ -17,8 +23,12 @@ import {
   retryInfra,
   silentModelMinutes,
 } from './infra-failure.ts';
+import type { InheritDeps } from './inherit-deps.ts';
+import type { Nudger } from './nudge.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
+import type { ProviderBreaker } from './provider-breaker.ts';
 import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
+import type { RunHistory } from './run-history.ts';
 import {
   conversationCost,
   ERROR_RETRY_DELAY_MS,
@@ -33,6 +43,9 @@ import {
   TOKEN_TYPES,
   tokenUsage,
 } from './run-states.ts';
+import type { Scheduler } from './scheduler.ts';
+import type { SecurityReview } from './security-review.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
 
 // How long a tier whose provider failed is held back when its route has a fallback_to: its jobs start on the fallback route meanwhile, then
 // the own tier is tried again (and held again if it still fails).
@@ -40,44 +53,61 @@ export const PROVIDER_FALLBACK_HOLD_MS = 15 * 60000;
 // At most this many such moves per job; then the infrastructure retries apply (each of which starts on the own route and may fall back again).
 export const PROVIDER_FALLBACK_LIMIT = 8;
 
-// What RunWatcher reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
-export type RunWatcherHost = Pick<
-  Dispatcher,
-  | 'api'
-  | 'branchRefresher'
-  | 'checkRoundsAfterRun'
-  | 'config'
-  | 'cooldowns'
-  | 'deliveryCheck'
-  | 'earliestStart'
-  | 'escalationTarget'
-  | 'enqueue'
-  | 'enqueueSameHeadReview'
-  | 'epicGaps'
-  | 'forge'
-  | 'inheritDeps'
-  | 'isPlannerLabel'
-  | 'issueKey'
-  | 'jobs'
-  | 'logger'
-  | 'markForHuman'
-  | 'noteTicket'
-  | 'plannerReturnedToWorker'
-  | 'plannerWorkerLabel'
-  | 'now'
-  | 'nudger'
-  | 'recordProviderHold'
-  | 'route'
-  | 'runHistory'
-  | 'reportCloneFailure'
-  | 'securityReview'
-  | 'sendMessage'
-  | 'settleCloneTrial'
-  | 'providerBreaker'
-  | 'tell'
-  | 'tierOf'
-  | 'waitKeeper'
->;
+// What RunWatcher reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
+// so that a test that swaps the config or a fake keeps working.
+export interface RunWatcherHost {
+  config: DirectConfig;
+  jobs: JobStore;
+  forge: Forge;
+  logger: Logger;
+  now: () => number;
+  cooldowns: Scheduler['cooldowns'];
+  runHistory: Pick<RunHistory, 'capture'>;
+  providerBreaker: Pick<ProviderBreaker, 'canStart' | 'reportFailure' | 'settle'>;
+  // The collaborators of a run that ends, each with only the calls this module makes.
+  scheduler: Pick<Scheduler, 'earliestStart' | 'recordProviderHold'>;
+  branchRefresher: Pick<BranchRefresher, 'checkBranchAfterRun'>;
+  deliveryCheck: Pick<
+    DeliveryCheck,
+    | 'checkDelivery'
+    | 'checkVerdict'
+    | 'cloneHandback'
+    | 'handleScopeHandback'
+    | 'judgeRoundHead'
+    | 'roundRebuttal'
+    | 'runsTrial'
+    | 'superseded'
+    | 'trialOutcome'
+  >;
+  epicGaps: Pick<EpicGaps, 'afterReplan' | 'review'>;
+  inheritDeps: Pick<InheritDeps, 'afterPlanner'>;
+  nudger: Pick<Nudger, 'nudgeIfNoBranch'>;
+  securityReview: Pick<SecurityReview, 'checkSecurityReview' | 'handOverAfterSecurity'>;
+  waitKeeper: Pick<WaitKeeper, 'releaseFileWaits'>;
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  sendMessage(job: Job, text: string, timeoutMs?: number): Promise<void>;
+  enqueue(input: ForgeEvent, options?: { wake?: boolean }): Promise<{ status: string }>;
+  enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean>;
+  checkRoundsAfterRun(job: Job): Promise<void>;
+  reportCloneFailure(report: CloneFailureReport, repository: string): Promise<boolean>;
+  settleCloneTrial(conversation: string, outcome: CloneTrialOutcome): Promise<boolean>;
+  markForHuman(
+    event: ForgeEvent,
+    text: string,
+    reason?: string,
+    facts?: Partial<Facts>,
+    onMarked?: () => void,
+  ): Promise<void>;
+  tell(kind: string, event: ForgeEvent, facts?: Partial<Facts>): void;
+  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void;
+  issueKey(event: ForgeEvent): string;
+  route(label: string): Route;
+  tierOf(job: Job): string | undefined;
+  escalationTarget(job: Job): Route | undefined;
+  isPlannerLabel(label: string): boolean;
+  plannerWorkerLabel(planner: Job): string | undefined;
+  plannerReturnedToWorker(job: Job): boolean;
+}
 
 export class RunWatcher {
   host: RunWatcherHost;
@@ -306,7 +336,7 @@ export class RunWatcher {
             'model quota used up for ' + job.key + ', trying again after ' + new Date(until).toISOString(),
           );
           // The job may start again as soon as one of the routes it can run on is free: its own (or escalated) route, or that route's fallback.
-          const next = this.host.earliestStart(job, now);
+          const next = this.host.scheduler.earliestStart(job, now);
           await this.captureHistory(job, state, now, Promise.resolve('rate_limited'));
           this.finishAttempt(job, 'rate_limited', now, attemptUsage);
           Object.assign(job, {
@@ -534,7 +564,7 @@ export class RunWatcher {
       (this.host.cooldowns.get(fallback.tier) || 0) <= now
     ) {
       const until = now + PROVIDER_FALLBACK_HOLD_MS;
-      this.host.recordProviderHold(base.tier, now, until);
+      this.host.scheduler.recordProviderHold(base.tier, now, until);
       this.host.cooldowns.set(base.tier, Math.max(this.host.cooldowns.get(base.tier) || 0, until));
       this.host.logger.error(
         job.key +

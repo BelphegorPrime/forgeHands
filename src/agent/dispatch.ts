@@ -2863,16 +2863,8 @@ export class Dispatcher {
   holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> {
     return this.scheduler.holdOf(...args);
   }
-  recordProviderHold(
-    ...args: Parameters<Scheduler['recordProviderHold']>
-  ): ReturnType<Scheduler['recordProviderHold']> {
-    return this.scheduler.recordProviderHold(...args);
-  }
   providerHoldOf(...args: Parameters<Scheduler['providerHoldOf']>): ReturnType<Scheduler['providerHoldOf']> {
     return this.scheduler.providerHoldOf(...args);
-  }
-  earliestStart(...args: Parameters<Scheduler['earliestStart']>): ReturnType<Scheduler['earliestStart']> {
-    return this.scheduler.earliestStart(...args);
   }
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
     const start = async () => {
