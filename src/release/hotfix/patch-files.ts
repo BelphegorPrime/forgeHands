@@ -1,6 +1,6 @@
-import { hotfixMetadataPaths } from './hotfix-fix-boundary.ts';
-import { readHotfixWorker } from './hotfix-worker.ts';
-import { type RcSourceCommit, renderVersionedReleaseFiles } from './rc-proposal-files.ts';
+import { hotfixMetadataPaths } from '../hotfix-fix-boundary.ts';
+import { readHotfixWorker } from '../hotfix-worker.ts';
+import { type RcSourceCommit, renderVersionedReleaseFiles } from '../rc-proposal-files.ts';
 
 type MetadataPath = (typeof hotfixMetadataPaths)[number];
 
