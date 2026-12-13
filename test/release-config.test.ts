@@ -254,3 +254,37 @@ test('deployment diagnostics name the field and never echo the repository key', 
   );
   assert.ok(!message.includes('secret-8'));
 });
+
+test('RC proposal and hotfix intake retain independent opt-in cutoffs', () => {
+  const rc = '2026-01-02T03:04:05.000Z';
+  const hotfix = '2026-02-03T04:05:06.000Z';
+  const shared = {
+    ...direct,
+    HUMAN_LOGIN: 'operator',
+    RELEASE_REPOS: release({ 'team/app': {} }),
+    FORGEJO_RELEASE_COMMAND_RECORD: '1',
+  };
+  const withoutOptIn = loadConfig(shared);
+  assert.equal(withoutOptIn.hotfixHoldFrom, null);
+  assert.equal(withoutOptIn.releaseProposalFrom, null);
+
+  const withBoth = loadConfig({
+    ...shared,
+    FORGEJO_RELEASE_PROPOSAL_FROM: rc,
+    FORGEJO_HOTFIX_HOLD_FROM: hotfix,
+  });
+  assert.equal(withBoth.releaseProposalFrom, Date.parse(rc));
+  assert.equal(withBoth.hotfixHoldFrom, Date.parse(hotfix));
+  assert.equal(withBoth.releaseHoldFrom, null);
+
+  assert.throws(
+    () =>
+      loadConfig({
+        ...shared,
+        FORGEJO_RELEASE_PROPOSAL_FROM: rc,
+        FORGEJO_HOTFIX_HOLD_FROM: hotfix,
+        FORGEJO_RELEASE_HOLD_FROM: rc,
+      }),
+    /FORGEJO_RELEASE_PROPOSAL_FROM/,
+  );
+});
