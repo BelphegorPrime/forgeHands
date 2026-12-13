@@ -1,7 +1,7 @@
 import type { PullRequest } from '../../types/forge.ts';
-import { hotfixPullMatches } from '../hotfix-worker.ts';
 import { planHotfixFromGit } from './patch-from-git.ts';
 import type { HotfixStageReceipt } from './stage-receipt.ts';
+import { hotfixPullMatches } from './worker.ts';
 
 type Observation = {
   repository: string;
