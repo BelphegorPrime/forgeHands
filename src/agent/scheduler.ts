@@ -2,20 +2,21 @@
 // and the start of a conversation.
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { REVERT_BRANCH } from './bot.ts';
-import { buildPrompt, type LaterReviewContext } from './prompt.ts';
-import { parentHistoryContext } from './run-history-parent.ts';
-import { checkFacts } from './checks.ts';
 import { isDry } from '../dry.ts';
-import { stallLine } from './review-sweep.ts';
-import { handbackLine } from './handback.ts';
 import { metrics } from '../metrics.ts';
 import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts';
-import { RETRY_BASE_MS, MAX_ATTEMPTS, ROUND_KINDS, RECENT_STARTS } from './run-states.ts';
-import type { Dispatcher } from './dispatch.ts';
-import { effectivePriority, inheritedPriorities } from './priority.ts';
+import { REVERT_BRANCH } from './bot.ts';
+import { checkFacts } from './checks.ts';
 import { controlBlocks } from './control.ts';
+import { activeRuntimeLimits } from './control-limits.ts';
+import type { Dispatcher } from './dispatch.ts';
+import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
+import { effectivePriority, inheritedPriorities } from './priority.ts';
+import { buildPrompt, type LaterReviewContext } from './prompt.ts';
+import { stallLine } from './review-sweep.ts';
+import { parentHistoryContext } from './run-history-parent.ts';
+import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
 
 // What Scheduler reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export type SchedulerHost = Pick<
@@ -359,17 +360,24 @@ export class Scheduler {
     if (this.host.cloneBreaker.holds() && !this.host.cloneBreaker.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency', scope: 'global' };
+    const limits = activeRuntimeLimits(this.host.jobs, now)?.values;
+    if (running.length >= (limits?.max_concurrent ?? this.host.config.maxConcurrent))
+      return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
-    const tierLimit = effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier;
+    const tierLimits = limits?.max_concurrent_per_tier;
+    const tierOverride = tierLimits && Object.hasOwn(tierLimits, tier) ? tierLimits[tier] : undefined;
+    const tierLimit =
+      tierOverride !== undefined && effective.maxConcurrent !== null
+        ? Math.min(tierOverride, effective.maxConcurrent)
+        : (tierOverride ?? effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier);
     if (running.filter((other) => this.host.tierOf(other) === tier).length >= tierLimit)
       return { reason: 'concurrency', tier, scope: 'tier' };
     const startedLastHour = this.host.jobs
       .list()
       .filter((other) => other.started && other.started > now - 3600000).length;
-    if (startedLastHour >= this.host.config.maxRunsPerHour) return { reason: 'hourly' };
+    if (startedLastHour >= (limits?.max_runs_per_hour ?? this.host.config.maxRunsPerHour)) return { reason: 'hourly' };
     return null;
   }
 
