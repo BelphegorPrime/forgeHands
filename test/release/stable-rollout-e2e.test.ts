@@ -33,7 +33,10 @@ const env = {
   FORGEJO_TOKEN: 'local-fixture',
 };
 
-function setup(t: { after: (fn: () => void) => void }) {
+function setup(
+  t: { after: (fn: () => void) => void },
+  proposalMode?: 'valid' | 'duplicate' | 'wrong-source' | 'merge',
+) {
   const cwd = mkdtempSync(join(tmpdir(), 'stable-rollout-e2e-'));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -47,9 +50,34 @@ function setup(t: { after: (fn: () => void) => void }) {
   git('init', '-q', '--initial-branch=master');
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
-  versions(rcVersion);
-  git('add', '.');
-  git('commit', '-qm', 'published RC');
+  if (proposalMode) {
+    versions('1.0.0-rc.1');
+    git('add', '.');
+    git('commit', '-qm', 'prior release');
+    const source = git('rev-parse', 'HEAD');
+    if (proposalMode === 'merge') git('switch', '-qc', 'proposed-rc');
+    versions(rcVersion);
+    const marker =
+      'Release intent: issue #27, comment 923; source ' +
+      (proposalMode === 'wrong-source' ? 'f'.repeat(40) : source) +
+      '.';
+    git(
+      'commit',
+      '-qa',
+      '-m',
+      'chore: release v' + rcVersion,
+      '-m',
+      proposalMode === 'duplicate' ? marker + '\n' + marker : marker,
+    );
+    if (proposalMode === 'merge') {
+      git('switch', '-q', 'master');
+      git('merge', '--no-ff', '-qm', 'Merge RC draft', 'proposed-rc');
+    }
+  } else {
+    versions(rcVersion);
+    git('add', '.');
+    git('commit', '-qm', 'published RC');
+  }
   const rc = git('rev-parse', 'HEAD');
   git('tag', 'v' + rcVersion, rc);
   versions(stableVersion);
@@ -332,5 +360,29 @@ test('Stable rejects expired, mismatched, skipped, replayed and changing native 
       { status: 'blocked', reason: 'stable_post_rollout_e2e_missing' },
       mode,
     );
+  }
+});
+
+test('the verified rollout proposes a manual ticket comment for both fast-forward and merge commits', async (t) => {
+  for (const mode of ['valid', 'merge'] as const) {
+    const { attest, rc, indexDigest } = setup(t, mode);
+    const result = await attest();
+    const update = result.ticketUpdate;
+    assert.equal(result.status, 'confirmed');
+    assert.equal(update?.issueUrl, 'https://git.szb.marcel.codes/' + repo.full_name + '/issues/27');
+    assert.match(update?.comment ?? '', new RegExp(rc));
+    assert.match(update?.comment ?? '', new RegExp(indexDigest));
+    assert.match(update?.comment ?? '', /run ID: `42`/);
+    if (mode === 'merge') assert.notEqual(update?.proposalCommit, rc);
+    else assert.equal(update?.proposalCommit, rc);
+  }
+});
+
+test('ambiguous or wrong-source Git evidence never proposes a ticket update', async (t) => {
+  for (const mode of ['duplicate', 'wrong-source'] as const) {
+    const { attest } = setup(t, mode);
+    const result = await attest();
+    assert.equal(result.status, 'confirmed');
+    assert.equal(result.ticketUpdate, undefined);
   }
 });
