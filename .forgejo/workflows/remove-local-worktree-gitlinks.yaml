@@ -1,0 +1,66 @@
+name: Prepare one-time worktree index repair
+on:
+  push:
+    branches:
+      - maintenance/prepare-worktree-index-repair
+    paths:
+      - '.forgejo/workflows/remove-local-worktree-gitlinks.yaml'
+concurrency:
+  group: prepare-worktree-index-repair
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.server_url == 'https://git.szb.marcel.codes' && github.ref == 'refs/heads/maintenance/prepare-worktree-index-repair' && github.actor == 'marcel'
+    runs-on: docker
+    timeout-minutes: 5
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Create a clean repair branch without checking out or deleting worktrees
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && -n "$TOKEN" ]]
+          base=378c96ff56faaae8c720ffaff1a3f26541133a8f
+          ref=refs/heads/fix/master-ci-local-waits-and-worktrees
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git config core.hooksPath /dev/null
+          git remote add origin "${SERVER}/${REPO}.git"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TOKEN"
+          git fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          git fetch -q --no-tags origin refs/heads/maintenance/prepare-worktree-index-repair:refs/remotes/origin/repair
+          test "$(git rev-parse refs/remotes/origin/master)" = "$base"
+          test "$(git rev-parse refs/remotes/origin/repair)" = "$WORKFLOW_SHA"
+          git merge-base --is-ancestor "$base" "$WORKFLOW_SHA"
+          workflow_path=.forgejo/workflows/remove-local-worktree-gitlinks.yaml
+          expected="$(printf '%s\n' "$workflow_path" \
+            src/agent/dispatch.ts src/agent/idle-blockers.ts src/agent/wait-keeper.ts \
+            test/priority-inherit.test.ts test/provider-breaker.test.ts test/risk-ledger.test.ts test/wait-cycles.test.ts |
+            LC_ALL=C sort)"
+          test "$(git diff --name-only "$base" "$WORKFLOW_SHA" | LC_ALL=C sort)" = "$expected"
+          test -z "$(git ls-remote --heads origin "$ref")"
+          git read-tree "$WORKFLOW_SHA"
+          git update-index --force-remove -- "$workflow_path"
+          mapfile -t links < <(git ls-files -s -- .claude/worktrees/)
+          test "${#links[@]}" -eq 6
+          for entry in "${links[@]}"; do
+            [[ "$entry" =~ ^160000\ [0-9a-f]{40}\ 0$'\t'\.claude/worktrees/agent-[0-9a-f]+$ ]]
+            git update-index --force-remove -- "${entry#*$'\t'}"
+          done
+          ignore="$( { git show "$base:.gitignore"; printf '\n# Local agent worktrees must never be tracked.\n/.claude/worktrees/\n'; } | git hash-object -w --stdin)"
+          git update-index --add --cacheinfo "100644,$ignore,.gitignore"
+          tree="$(git write-tree)"
+          commit="$(printf 'fix: restore master CI after local waits migration\n' |
+            git -c user.name='ForgeHands CI' -c user.email='forgehands-ci@example.invalid' commit-tree "$tree" -p "$base")"
+          test -z "$(git ls-tree -r "$commit" -- .claude/worktrees/)"
+          git diff-tree --no-commit-id --name-status -r "$base" "$commit"
+          git push origin "$commit:$ref"
+          test "$(git ls-remote --heads origin "$ref" | cut -f1)" = "$commit"
