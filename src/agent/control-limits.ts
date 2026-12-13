@@ -1,5 +1,7 @@
+import { configNumber } from '../config-decoders.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
+import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 
 export const MAX_CONTROL_CONCURRENT = 100;
 export const MAX_CONTROL_RUNS_PER_HOUR = 10000;
@@ -137,4 +139,132 @@ export function runtimeLimitSnapshot(config: DirectConfig, jobs: JobStore, now: 
 
 export async function persistRuntimeLimits(jobs: JobStore, next: RuntimeLimitRecord) {
   await jobs.commitMeta('control_limits', () => next, next.at);
+}
+
+/** The limits a control caller may override; a field that is omitted keeps its configured value. */
+export type LimitOverrides = RuntimeLimitValues;
+
+export type LimitRecord =
+  | {
+      action: 'set';
+      overrides: LimitOverrides;
+      expiresAt: number;
+      changedAt: number;
+      actor: 'CONTROL_TOKEN';
+      reason: string;
+    }
+  | { action: 'clear' | 'expire'; changedAt: number; actor: 'CONTROL_TOKEN'; reason: string };
+
+export interface LimitsSnapshot {
+  configured: { max_concurrent: number; max_concurrent_per_tier: Record<string, number>; max_runs_per_hour: number };
+  effective: { max_concurrent: number; max_concurrent_per_tier: Record<string, number>; max_runs_per_hour: number };
+  expires_at: string | null;
+}
+
+const RESERVED_TIERS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function limitNumber(value: unknown, max: number, message: string): number {
+  // The environment decoder accepts Number coercion; a JSON override must be a real number.
+  if (typeof value !== 'number' || !configNumber(1, max)(value).ok) throw Error(message);
+  return value;
+}
+
+function readTierOverrides(value: unknown, config: DirectConfig): Record<string, number> {
+  const byTier = record(value);
+  const message = 'MAX_CONCURRENT_PER_TIER must be an integer between 1 and ' + MAX_CONTROL_CONCURRENT;
+  if (!byTier || Object.keys(byTier).length === 0) throw Error(message);
+  const known = new Set([...config.routes.values()].map(({ tier }) => tier));
+  const tiers: [string, number][] = [];
+  for (const [tier, limit] of Object.entries(byTier)) {
+    if (!known.has(tier) || RESERVED_TIERS.has(tier)) throw Error(message);
+    tiers.push([tier, limitNumber(limit, MAX_CONTROL_CONCURRENT, message)]);
+  }
+  return Object.fromEntries(tiers);
+}
+
+/** Read the limit fields of a control request; omitted fields stay configured and a request without a limit is rejected. */
+export function readLimitOverrides(body: Record<string, unknown>, config: DirectConfig): LimitOverrides {
+  const source = record(body);
+  if (!source) throw Error('a limits body must be a JSON object');
+  const overrides: LimitOverrides = {};
+  if (Object.hasOwn(source, 'max_concurrent'))
+    overrides.max_concurrent = limitNumber(
+      source.max_concurrent,
+      MAX_CONTROL_CONCURRENT,
+      'MAX_CONCURRENT must be an integer between 1 and ' + MAX_CONTROL_CONCURRENT,
+    );
+  if (Object.hasOwn(source, 'max_concurrent_per_tier'))
+    overrides.max_concurrent_per_tier = readTierOverrides(source.max_concurrent_per_tier, config);
+  if (Object.hasOwn(source, 'max_runs_per_hour'))
+    overrides.max_runs_per_hour = limitNumber(
+      source.max_runs_per_hour,
+      MAX_CONTROL_RUNS_PER_HOUR,
+      'MAX_RUNS_PER_HOUR must be an integer between 1 and ' + MAX_CONTROL_RUNS_PER_HOUR,
+    );
+  if (Object.keys(overrides).length === 0) throw Error('at least one limit must be specified');
+  return overrides;
+}
+
+export const decodeLimitRecord: Decoder<LimitRecord> = (input) => {
+  const raw = decodeRecord(input);
+  if (!raw.ok) return raw;
+  const source = raw.value;
+  if (source.action !== 'set' && source.action !== 'clear' && source.action !== 'expire')
+    return decodeIssue('unexpected_value', ['action']);
+  if (source.actor !== 'CONTROL_TOKEN') return decodeIssue('unexpected_value', ['actor']);
+  if (typeof source.reason !== 'string' || controlReason(source.reason) !== source.reason)
+    return decodeIssue('invalid_format', ['reason']);
+  if (typeof source.changedAt !== 'number' || !Number.isSafeInteger(source.changedAt) || source.changedAt < 0)
+    return decodeIssue('invalid_format', ['changedAt']);
+  const changedAt = source.changedAt;
+  const reason = source.reason;
+  if (source.action === 'clear' || source.action === 'expire') {
+    if (Object.keys(source).length !== 4) return decodeIssue('invalid_type');
+    return { ok: true, value: { action: source.action, changedAt, actor: 'CONTROL_TOKEN', reason } };
+  }
+  if (Object.keys(source).length !== 6) return decodeIssue('invalid_type');
+  if (typeof source.expiresAt !== 'number' || !Number.isSafeInteger(source.expiresAt) || source.expiresAt <= changedAt)
+    return decodeIssue('invalid_format', ['expiresAt']);
+  const overrides = parseLimitValues(source.overrides);
+  if (!overrides) return decodeIssue('invalid_type', ['overrides']);
+  return {
+    ok: true,
+    value: { action: 'set', overrides, expiresAt: source.expiresAt, changedAt, actor: 'CONTROL_TOKEN', reason },
+  };
+};
+
+/** The override that still applies at `now`; an expired record resolves to the configured limits before any cleanup runs. */
+export function activeLimitOverride(jobs: JobStore, now: number): Extract<LimitRecord, { action: 'set' }> | null {
+  const record = jobs.meta.limit_override;
+  return record?.action === 'set' && record.expiresAt > now ? record : null;
+}
+
+function configuredTiers(config: DirectConfig): Record<string, number> {
+  const tiers = new Set([...config.routes.values()].map(({ tier }) => tier));
+  return Object.fromEntries([...tiers].sort().map((tier) => [tier, config.maxConcurrentPerTier]));
+}
+
+/** Configured and effective limits, with the override's tiers replacing only the tiers it names. */
+export function limitsSnapshot(config: DirectConfig, jobs: JobStore, now: number): LimitsSnapshot {
+  const tiers = configuredTiers(config);
+  const configured = {
+    max_concurrent: config.maxConcurrent,
+    max_concurrent_per_tier: tiers,
+    max_runs_per_hour: config.maxRunsPerHour,
+  };
+  const active = activeLimitOverride(jobs, now);
+  return {
+    configured,
+    effective: {
+      max_concurrent: active?.overrides.max_concurrent ?? configured.max_concurrent,
+      max_concurrent_per_tier: { ...tiers, ...(active?.overrides.max_concurrent_per_tier ?? {}) },
+      max_runs_per_hour: active?.overrides.max_runs_per_hour ?? configured.max_runs_per_hour,
+    },
+    expires_at: active ? new Date(active.expiresAt).toISOString() : null,
+  };
+}
+
+/** Store the latest override or its clear/expiry audit record; `commitMeta` restores the old value when the write fails. */
+export async function writeLimitRecord(jobs: JobStore, record: LimitRecord, now: number): Promise<void> {
+  await jobs.commitMeta('limit_override', () => record, now);
 }
