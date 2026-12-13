@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { proveHotfixFixBoundary } from './hotfix-fix-boundary.ts';
+import { proveHotfixFixBoundary } from './fix-boundary.ts';
 
 interface ForwardPortInput {
   /** Trusted, freshly fetched Git snapshot. Never a path supplied in a ticket. */
