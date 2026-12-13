@@ -8,14 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { commitReleaseTag } from '../src/release/commit-tag.ts';
-import { assessReleaseMerge } from '../src/release/merge-evidence.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { signPayload } from '../src/webhook/security.ts';
-import { pipelineGitTags } from '../tools/rc-git-tags.ts';
-import { verifyPublishedRcImage } from '../tools/rc-image-check.ts';
-import { build, quiet } from './helpers/direct.ts';
+import { commitReleaseTag } from '../../src/release/commit-tag.ts';
+import { assessReleaseMerge } from '../../src/release/merge-evidence.ts';
+import { createApp } from '../../src/server/app.ts';
+import { DeliveryStore } from '../../src/store/deliveries.ts';
+import { signPayload } from '../../src/webhook/security.ts';
+import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
+import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
+import { build, quiet } from '../helpers/direct.ts';
 
 test('a signed release command opens one real Git proposal, checks a separately confirmed merge, and verifies the published image', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'release-proposal-pipeline-'));
@@ -31,7 +31,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   git(work, 'config', 'user.email', 'fixture@example.com');
   git(work, 'remote', 'add', 'origin', bare);
   const names = ['package.json', 'package-lock.json', 'openapi.yaml', 'CHANGELOG.md'];
-  for (const name of names) writeFileSync(join(work, name), readFileSync(new URL('../' + name, import.meta.url)));
+  for (const name of names) writeFileSync(join(work, name), readFileSync(new URL('../../' + name, import.meta.url)));
   const packageVersion = JSON.parse(readFileSync(join(work, 'package.json'), 'utf8')).version;
   git(work, 'add', '.');
   git(work, 'commit', '-qm', 'previous release');
@@ -101,7 +101,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   const addr = forge.address();
   assert.ok(addr && typeof addr !== 'string');
   const primary = 'http://127.0.0.1:' + addr.port;
-  const script = new URL('../tools/rc-open-proposal.ts', import.meta.url).href;
+  const script = new URL('../../tools/rc-open-proposal.ts', import.meta.url).href;
   runProposal = async (date: string) => {
     const source = `import { openProposal } from ${JSON.stringify(script)};
       try { console.log(JSON.stringify(await openProposal(process.argv.slice(1), ${JSON.stringify({ primary, repository: 'fixture/project', origin: bare })}))); }
