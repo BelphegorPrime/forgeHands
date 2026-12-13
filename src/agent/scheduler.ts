@@ -1,3 +1,4 @@
+import type { TraceSpan, Tracing } from '../trace.ts';
 // Which queued job starts next, and starting it: the order of the queue, the limits per tier, repository and hour, quota and disk holds,
 // and the start of a conversation.
 
@@ -69,7 +70,9 @@ export interface SchedulerHost {
   revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
   securityReview: Pick<SecurityReview, 'startSecurityReview'>;
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
-  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
+  tracing: Tracing;
+  takeJobOrigin(job: Job): { context: TraceSpan['context']; enqueuedAt: number } | undefined;
+  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number, traceparent?: string): Promise<Response>;
   abandonCloneTrial(owner: string): Promise<boolean>;
   admitCloneTrial(owner: string): Promise<boolean>;
   confirmCloneTrial(owner: string, conversation: string): Promise<boolean>;
@@ -453,6 +456,8 @@ export class Scheduler {
   }
 
   async startJob(job: Job, now: number): Promise<boolean> {
+    // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
+    const candidateAt = this.host.now();
     // Release starts stay held until the follow-up ticket validates and serializes them.
     if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
     // A direct call must not bypass a control hold.
@@ -716,6 +721,15 @@ export class Scheduler {
     body.secrets = Object.fromEntries(
       secrets.map(([name, value]) => [name, { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' }]),
     );
+    const traceAttempt = () => {
+      const origin = this.host.takeJobOrigin(job);
+      const queueWait = origin?.context
+        ? this.host.tracing.start('dispatch.queue_wait', origin.context, origin.enqueuedAt)
+        : undefined;
+      const jobSpan = this.host.tracing.start('dispatch.job', queueWait?.context, candidateAt);
+      if (origin) queueWait?.end('dequeued', Math.max(candidateAt, origin.enqueuedAt));
+      return { origin, jobSpan };
+    };
     // Evidence belongs only to a successful conversation from this attempt.
     delete job.scope_launch;
     // A dry run judges and schedules as usual, but starts nothing: the job ends as `dry` with the message the agent would have got.
@@ -731,8 +745,10 @@ export class Scheduler {
       this.host.logger.error(
         'DRY RUN, not started: ' + job.key + ' (' + effective.profile + ', tier ' + effective.tier + ')',
       );
+      traceAttempt().jobSpan.end('dry_run');
       return true;
     }
+    let jobSpan: TraceSpan | undefined;
     let providerTrial = false;
     let providerConfirmed = false;
     let definitiveProviderStartRejection = false;
@@ -754,10 +770,20 @@ export class Scheduler {
         return false;
       }
       providerTrial = admission === 'trial';
+      const attempt = traceAttempt();
+      jobSpan = attempt.jobSpan;
       let created: Json;
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
+      const startSpan = this.host.tracing.start('openhands.start', jobSpan.context, this.host.now());
       try {
-        const response = await this.host.api('POST', '/api/conversations', body, job.event.repository.full_name);
+        const response = await this.host.api(
+          'POST',
+          '/api/conversations',
+          body,
+          job.event.repository.full_name,
+          undefined,
+          startSpan.traceparent(),
+        );
         if (!response.ok) {
           if (response.status >= 400 && response.status < 500 && response.status !== 408) {
             outcome = 'client_error';
@@ -767,7 +793,11 @@ export class Scheduler {
         }
         created = (await response.json()) as Json;
         if (!created?.id) throw new Error('response without conversation id');
+        startSpan.end('started');
         outcome = 'confirmed';
+      } catch (error) {
+        startSpan.end('error');
+        throw error;
       } finally {
         metrics.inc('forgehands_openhands_start_requests_total', { kind: route.kind, outcome });
       }
@@ -826,7 +856,9 @@ export class Scheduler {
       if (job.cost !== undefined) job.cost_seen = 0;
       this.host.jobs.recordAttempt(this.attemptOf(job, route, effective, fellBack, target, created.id, now));
       metrics.inc('forgehands_runs_started_total', { kind: this.host.route(job.label).kind });
+      jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
     } catch (error) {
+      jobSpan?.end('error');
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
       // An ambiguous POST can already have started the trial remotely; keep its lease until expiry.
       if (providerTrial && !providerConfirmed && definitiveProviderStartRejection)
