@@ -6,9 +6,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { proposeDeploymentDraft } from '../src/release/deployment-draft.ts';
-import { forgejoDeploymentDraft } from '../tools/rc-deployment-forgejo.ts';
-import { gitDeploymentDraft } from '../tools/rc-deployment-git.ts';
+import { proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { forgejoDeploymentDraft } from '../../tools/rc-deployment-forgejo.ts';
+import { gitDeploymentDraft } from '../../tools/rc-deployment-git.ts';
 
 const repository = 'marcel/infrastructure';
 const image = 'ghcr.io/belphegorprime/forgehands';
