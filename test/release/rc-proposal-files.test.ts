@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildRcProposalFiles } from '../src/release/rc-proposal-files.ts';
+import { buildRcProposalFiles } from '../../src/release/rc-proposal-files.ts';
 
 const versionFiles = ['package.json', 'package-lock.json', 'openapi.yaml'];
 const changelogPath = 'CHANGELOG.md';
 const files = new Map(
-  [...versionFiles, changelogPath].map((path) => [path, readFileSync(new URL('../' + path, import.meta.url), 'utf8')]),
+  [...versionFiles, changelogPath].map((path) => [
+    path,
+    readFileSync(new URL('../../' + path, import.meta.url), 'utf8'),
+  ]),
 );
 const ver = JSON.parse(files.get('package.json') ?? '').version as string;
 const next = ver.replace(/\.\d+$/, (n) => '.' + (Number(n.slice(1)) + 1));
@@ -83,7 +86,7 @@ test('a published version cannot overwrite unrecognized, stale or unsafe release
 test('the proposal CLI reads actual pinned Git refs and ignores uncommitted changes', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'release-proposal-'));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
-  const cli = fileURLToPath(new URL('../tools/rc-proposal-files.ts', import.meta.url));
+  const cli = fileURLToPath(new URL('../../tools/rc-proposal-files.ts', import.meta.url));
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
   const run = (source: string, baseline: string) => {
     const child = spawnSync(process.execPath, [cli, source, baseline, 'v' + ver], {
