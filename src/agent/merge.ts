@@ -6,14 +6,16 @@ import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
-import type { JobStore } from '../store/jobs.ts';
-import type { Forge, Transport } from '../types/forge.ts';
+import type { JobStore, RiskRecord } from '../store/jobs.ts';
+import type { Forge, PullRequest, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
+import { evaluatePullRisk } from './risk-assessment.ts';
+import type { RiskPolicy } from './risk-rules.ts';
 
 const PAGE = 50;
 const MAX_FILES = 1000;
@@ -26,6 +28,42 @@ const MERGEABLE_WAIT_MS = 2000;
 // A 'not merged' line is written once per pull request, head commit and reason in this span (a hold or a wait is looked at again every few minutes).
 const DECISION_LOG_MS = 60 * 60000;
 const DECISION_KEEP_MS = 7 * DAY_MS;
+// The advisory part of a decision line stays one bounded line: it carries policy names and ids, never forge text.
+const RISK_ITEMS = 5;
+const RISK_REVISION_MAX = 12;
+const RISK_HEAD_MAX = 12;
+const RISK_ITEM_MAX = 60;
+
+const riskText = (value: string, max = RISK_ITEM_MAX): string => {
+  const clean = value.replace(/[\u0000-\u001f\u007f\s]+/g, '_').slice(0, max);
+  return clean || '-';
+};
+const riskList = (values: string[]): string =>
+  values.length === 0
+    ? 'none'
+    : values.slice(0, RISK_ITEMS).map((value) => riskText(value)).join(',') +
+      (values.length > RISK_ITEMS ? ',+' + (values.length - RISK_ITEMS) : '');
+const riskFields = (risk: RiskRecord): string =>
+  'risk ' +
+  risk.severity +
+  ' policy ' +
+  riskText(risk.policyRevision, RISK_REVISION_MAX) +
+  ' head ' +
+  riskText(risk.head, RISK_HEAD_MAX) +
+  ' rules ' +
+  riskList(risk.matchedRuleIds) +
+  ' missing ' +
+  riskList(risk.missingEvidence);
+// The dedupe key includes the policy revision and the evidence, so a changed assessment of the same head is logged again.
+const riskSignature = (risk: RiskRecord): string =>
+  [
+    risk.severity,
+    risk.policyRevision,
+    risk.head,
+    risk.mergeBase ?? '',
+    risk.matchedRuleIds.join(','),
+    risk.missingEvidence.join(','),
+  ].join('|');
 
 // Merges the pull request of an agent issue (or of a dependency bot, BOT_AUTHORS) once the reviewer approved it, CI is green and it touches no protected path.
 // What may merge is the operator's decision (MERGE_POLICY, per repository), never the repository's or the agent's.
@@ -61,6 +99,8 @@ export class Merger {
   decisions = new Map<string, { reason: string; at: number }>();
   // When a 'not merged' line was last written, per "repo#<pr>@<sha>:<reason>" (see report).
   decisionLogged = new Map<string, number>();
+  // Which risk assessment started last per pull request: a slower, older read must not replace a newer snapshot.
+  riskEpoch = new Map<string, number>();
   // Set by the dispatcher: is a security review of this commit still queued or running? Then the hand-over waits for it.
   securityPending: (repository: string, number: number, sha: string) => boolean = () => false;
   // Tells the ledger that ForgeHands merged a ticket or handed it to a human (ticket: "repo#issue" or "repo!pr<n>"); the dispatcher sets it, see Dispatcher.noteTicket.
@@ -156,39 +196,47 @@ export class Merger {
 
   // Returns the outcome as a status string; nothing here throws. Every outcome is reported (see report): a merge, or the reason it did not merge.
   async handle(event: ForgeEvent, regraced = false): Promise<string> {
-    const seen: { sha: string | null } = { sha: null };
+    const seen: { sha: string | null; risk?: RiskRecord } = { sha: null };
     const outcome = await this.decide(event, regraced, seen);
-    this.report(event.repository.full_name, event.pull_request?.number ?? 0, outcome, seen.sha);
+    this.report(event.repository.full_name, event.pull_request?.number ?? 0, outcome, seen.sha, seen.risk);
     return outcome;
   }
 
   // Writes the decision of a pull request that had an approval signal: one line for a merge, one for a refusal (`not merged: <reason>`, at most
   // once per head commit and reason per hour), a counter for both, and the last decision for the status page. Called by handle, and by the
   // dispatcher for an approval that never reached handle (see Dispatcher.approve, enqueue). Never throws.
-  report(repository: string, number: number, outcome: string, sha: string | null): void {
+  report(repository: string, number: number, outcome: string, sha: string | null, risk?: RiskRecord): void {
     const name = ticketKey(repository, number);
     const now = this.now();
     if (outcome === 'merged') {
       this.decisions.delete(name);
       metrics.inc('forgehands_merge_decisions_total', { result: 'merged', reason: 'merged' });
-      this.logger.error(repository + '#' + number + ': merged (' + String(sha || '').slice(0, 7) + ')');
+      this.logger.error(
+        repository +
+          '#' +
+          number +
+          ': merged (' +
+          String(sha || '').slice(0, 7) +
+          ')' +
+          (risk ? ' [' + riskFields(risk) + ']' : ''),
+      );
       return;
     }
     metrics.inc('forgehands_merge_decisions_total', { result: 'not_merged', reason: outcome });
     this.decisions.set(name, { reason: outcome, at: now });
     for (const [key, entry] of [...this.decisions]) if (now - entry.at > DECISION_KEEP_MS) this.decisions.delete(key);
-    const logKey = name + '@' + String(sha || '') + ':' + outcome;
+    const logKey = name + '@' + String(sha || '') + ':' + outcome + (risk ? '|' + riskSignature(risk) : '');
     const last = this.decisionLogged.get(logKey);
     if (last !== undefined && now - last < DECISION_LOG_MS) return;
     this.decisionLogged.set(logKey, now);
     if (this.decisionLogged.size > 1000)
       for (const [key, at] of [...this.decisionLogged])
         if (now - at >= DECISION_LOG_MS) this.decisionLogged.delete(key);
-    this.logger.error(repository + '#' + number + ': not merged: ' + outcome);
+    this.logger.error(repository + '#' + number + ': not merged: ' + outcome + (risk ? ' [' + riskFields(risk) + ']' : ''));
   }
 
   // The decision of handle, without the report. `seen.sha` is set once the head commit is known.
-  async decide(event: ForgeEvent, regraced: boolean, seen: { sha: string | null }): Promise<string> {
+  async decide(event: ForgeEvent, regraced: boolean, seen: { sha: string | null; risk?: RiskRecord }): Promise<string> {
     const repository = event.repository.full_name;
     const policy = this.config.mergePolicy.get(repository.toLowerCase());
     if (!policy || !this.config.forgeAccess) return 'no_merge_policy';
@@ -211,6 +259,9 @@ export class Merger {
       if (!bot && issueOfBranch(pullBranch(pr)) === null) return 'not_an_agent_branch';
       const sha = pr.head.sha;
       seen.sha = sha;
+      // Advisory only, and read before the verdict and CI so a refusal also carries the snapshot. It is recomputed on every look,
+      // so a sweep or a replay after a restart can never inherit an earlier assessment.
+      await this.recordRisk(repository, number, pr, policy, seen);
       // A revert pull request (REVERT_ON_RED) is an agent pull request as any other, but skips the hold and the daily limit.
       const revert = REVERT_BRANCH.test(pullBranch(pr));
       const labels = (pr.labels || []).map((label: Json) => label.name);
@@ -359,6 +410,35 @@ export class Merger {
       );
       tellHuman(this, 'failed', pullTarget(repository, number), { why: 'merge_failed' });
       return metrics.refused('merge_failed');
+    }
+  }
+
+  // The advisory risk record of this head: explanatory data for the decision log and the ledger, never a gate. A read, a failed
+  // assessment or a failed write is logged and the merge goes on exactly as without a risk policy.
+  async recordRisk(
+    repository: string,
+    number: number,
+    pr: PullRequest,
+    policy: { risk?: RiskPolicy },
+    seen: { risk?: RiskRecord },
+  ): Promise<void> {
+    if (!policy.risk) return;
+    const key = prKey(repository, number);
+    const epoch = (this.riskEpoch.get(key) ?? 0) + 1;
+    this.riskEpoch.set(key, epoch);
+    try {
+      const record = await evaluatePullRisk(this.forge, repository, pr, policy.risk, this.now());
+      // A newer look at the same pull request owns the snapshot; this slower one must not overwrite it or log it as current.
+      if (this.riskEpoch.get(key) !== epoch) return;
+      seen.risk = record;
+      if (!this.ledger) return;
+      this.ledger.setRiskRecord(record);
+      await this.ledger.persist(this.now());
+    } catch (error) {
+      this.logger.error(
+        'could not record the advisory risk of ' + repository + '#' + number + ' (the decision is unchanged):',
+        error.message,
+      );
     }
   }
 
