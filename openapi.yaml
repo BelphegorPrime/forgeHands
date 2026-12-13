@@ -14,24 +14,24 @@ paths:
       security:
         - controlBearer: []
       responses:
-        '200':
+        "200":
           description: Latest control snapshot
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              schema: { $ref: "#/components/schemas/ControlSnapshot" }
               example:
                 scopes:
                   - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
-        '401':
+        "401":
           description: Missing or invalid control bearer
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
-        '404': { $ref: '#/components/responses/ControlDisabled' }
+        "404": { $ref: "#/components/responses/ControlDisabled" }
   /api/control/limits:
     post:
       operationId: setRuntimeLimits
@@ -42,18 +42,18 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RuntimeLimitRequest' }
+            schema: { $ref: "#/components/schemas/RuntimeLimitRequest" }
       responses: &runtimeLimitResponses
-        '200':
+        "200":
           description: The durable limits change and its effective values.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
-        '400': { description: Invalid JSON, reason, tier, limit, expiry, or unknown field. }
-        '401': { description: Missing or invalid control bearer. }
-        '404': { description: Direct control is disabled. }
-        '413': { description: Control request too large. }
-        '500': { description: The limits change could not be persisted. }
+              schema: { $ref: "#/components/schemas/RuntimeLimitSnapshot" }
+        "400": { description: Invalid JSON, reason, tier, limit, expiry, or unknown field. }
+        "401": { description: Missing or invalid control bearer. }
+        "404": { description: Direct control is disabled. }
+        "413": { description: Control request too large. }
+        "500": { description: The limits change could not be persisted. }
     delete:
       operationId: clearRuntimeLimits
       summary: Restore the configured scheduler limits
@@ -135,44 +135,44 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ControlRequest' }
-            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+            schema: { $ref: "#/components/schemas/ControlRequest" }
+            example: { reason: "Scheduled maintenance", repository: owner/repo }
       responses:
-        '200':
+        "200":
           description: Latest control snapshot
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              schema: { $ref: "#/components/schemas/ControlSnapshot" }
               example:
                 scopes:
                   - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
-        '401':
+        "401":
           description: Missing or invalid control bearer
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
-        '404': { $ref: '#/components/responses/ControlDisabled' }
-        '400':
+        "404": { $ref: "#/components/responses/ControlDisabled" }
+        "400":
           description: Invalid content type, body or scope
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '413':
+        "413":
           description: Request body too large
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '500':
+        "500":
           description: Control change could not be saved
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: control_write_failed }
   /api/control/pause:
     post:
@@ -185,44 +185,44 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ControlRequest' }
-            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+            schema: { $ref: "#/components/schemas/ControlRequest" }
+            example: { reason: "Scheduled maintenance", repository: owner/repo }
       responses:
-        '200':
+        "200":
           description: Latest control snapshot
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              schema: { $ref: "#/components/schemas/ControlSnapshot" }
               example:
                 scopes:
                   - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
-        '401':
+        "401":
           description: Missing or invalid control bearer
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
-        '404': { $ref: '#/components/responses/ControlDisabled' }
-        '400':
+        "404": { $ref: "#/components/responses/ControlDisabled" }
+        "400":
           description: Invalid content type, body or scope
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '413':
+        "413":
           description: Request body too large
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '500':
+        "500":
           description: Control change could not be saved
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: control_write_failed }
   /api/control/resume:
     post:
@@ -235,44 +235,44 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ControlRequest' }
-            example: { reason: 'Scheduled maintenance', repository: owner/repo }
+            schema: { $ref: "#/components/schemas/ControlRequest" }
+            example: { reason: "Scheduled maintenance", repository: owner/repo }
       responses:
-        '200':
+        "200":
           description: Latest control snapshot
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlSnapshot' }
+              schema: { $ref: "#/components/schemas/ControlSnapshot" }
               example:
                 scopes:
                   - { scope: global, state: running, active_runs: 0, since: null, actor: null, reason: null }
-        '401':
+        "401":
           description: Missing or invalid control bearer
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
-        '404': { $ref: '#/components/responses/ControlDisabled' }
-        '400':
+        "404": { $ref: "#/components/responses/ControlDisabled" }
+        "400":
           description: Invalid content type, body or scope
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '413':
+        "413":
           description: Request body too large
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: invalid_body }
-        '500':
+        "500":
           description: Control change could not be saved
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ControlError' }
+              schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: control_write_failed }
   /webhooks/forgejo:
     post:
@@ -355,7 +355,18 @@ paths:
           description: Another request is processing this delivery, or the Forgejo RC proposal handoff is unavailable or unconfirmed.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { enum: [delivery_in_progress, release_proposal_unavailable, release_proposal_dispatch_unconfirmed] } } }
+              schema:
+                {
+                  $ref: "#/components/schemas/Error",
+                  properties:
+                    {
+                      error:
+                        {
+                          enum:
+                            [delivery_in_progress, release_proposal_unavailable, release_proposal_dispatch_unconfirmed],
+                        },
+                    },
+                }
   /webhooks/gitea:
     post:
       operationId: receiveGiteaWebhook
@@ -732,7 +743,7 @@ components:
       description: Control API is disabled
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ControlError' }
+          schema: { $ref: "#/components/schemas/ControlError" }
           example: { error: not_found }
     NotFound:
       description: No matching route or resource is available.
@@ -844,9 +855,9 @@ components:
               type: object
               additionalProperties: { type: integer }
             max_runs_per_hour: { type: integer }
-        expires_at: { type: [string, 'null'], format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
         last_change:
-          type: [object, 'null']
+          type: [object, "null"]
           required: [action, at, actor, reason]
           properties:
             action: { enum: [set, clear, expire] }
@@ -859,19 +870,19 @@ components:
       type: object
       required: [scopes]
       properties:
-        runtime_limits: { $ref: '#/components/schemas/RuntimeLimitSnapshot' }
+        runtime_limits: { $ref: "#/components/schemas/RuntimeLimitSnapshot" }
         scopes:
           type: array
           items:
             type: object
             required: [scope, state, active_runs, since, actor, reason]
             properties:
-              scope: { type: string, examples: [global, 'repository:owner/repo', 'route:ai:ready'] }
+              scope: { type: string, examples: [global, "repository:owner/repo", "route:ai:ready"] }
               state: { type: string, enum: [running, paused, draining, drained] }
               active_runs: { type: integer, minimum: 0 }
-              since: { type: [string, 'null'], format: date-time }
-              actor: { type: [string, 'null'], enum: [CONTROL_TOKEN, null] }
-              reason: { type: [string, 'null'] }
+              since: { type: [string, "null"], format: date-time }
+              actor: { type: [string, "null"], enum: [CONTROL_TOKEN, null] }
+              reason: { type: [string, "null"] }
     Error:
       type: object
       required: [error]
@@ -924,6 +935,7 @@ components:
           generated,
           limits,
           clone_breaker,
+          provider_breakers,
           notify,
           dry_run,
           summary,
@@ -936,7 +948,7 @@ components:
           expensive,
         ]
       properties:
-        control: { $ref: '#/components/schemas/ControlSnapshot' }
+        control: { $ref: "#/components/schemas/ControlSnapshot" }
         generated: &statusGenerated { type: string }
         limits: &statusLimits
           type: object
@@ -947,6 +959,10 @@ components:
             max_rounds: { type: number }
             max_runs_per_hour: { type: number }
         clone_breaker: &statusBreaker { $ref: "#/components/schemas/CloneBreakerStatus" }
+        provider_breakers: &statusProviderBreakers
+          type: object
+          description: Durable breaker state and trial timing keyed by configured provider tier.
+          additionalProperties: { $ref: "#/components/schemas/CloneBreakerStatus" }
         notify: &statusNotify
           type: object
           required: [channels, immediate, digest]
@@ -1012,12 +1028,25 @@ components:
     DashboardStatus:
       type: object
       description: Fields consumed by the dashboard from the HTTP response and WebSocket messages. The server may also send StatusSnapshot fields.
-      required: [generated, limits, clone_breaker, notify, dry_run, summary, issues, waiting_for_human, factory, e2e]
+      required:
+        [
+          generated,
+          limits,
+          clone_breaker,
+          notify,
+          dry_run,
+          summary,
+          issues,
+          waiting_for_human,
+          factory,
+          e2e,
+        ]
       properties:
-        control: { $ref: '#/components/schemas/ControlSnapshot' }
+        control: { $ref: "#/components/schemas/ControlSnapshot" }
         generated: *statusGenerated
         limits: *statusLimits
         clone_breaker: *statusBreaker
+        provider_breakers: *statusProviderBreakers
         notify: *statusNotify
         dry_run:
           type: [object, "null"]
@@ -1230,7 +1259,11 @@ components:
         pr: { type: [number, "null"] }
         pr_url: { type: [string, "null"] }
         since: { type: string }
-        reason: { type: string, description: "Includes operator_question for a verified unanswered agent comment; since is its exact timestamp." }
+        reason:
+          {
+            type: string,
+            description: "Includes operator_question for a verified unanswered agent comment; since is its exact timestamp.",
+          }
         reason_links: { type: object, additionalProperties: { type: string } }
     WorkspaceState:
       type: object
