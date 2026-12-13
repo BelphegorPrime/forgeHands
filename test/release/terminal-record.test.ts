@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recordVerifiedPrerelease } from '../tools/rc-record-release.ts';
+import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
 
 const input = {
   api: new URL('https://forge.example/api/v1/repos/example/repo/'),
