@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { redact } from '../utils/redact.ts';
@@ -327,6 +327,42 @@ async function syncDirectory(path: string): Promise<void> {
   }
 }
 
+const WORKSPACE_DIGESTS = 20;
+
+// The workspace copy holds only the most recent digests; an entry whose stamp cannot be read sorts oldest.
+async function newestDigests(source: string): Promise<string[]> {
+  const names = await readdir(source).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return [];
+    throw error;
+  });
+  const dated: { name: string; finished: number }[] = [];
+  for (const name of names) {
+    if (!STABLE_DIGEST.test(name) && !LEGACY_DIGEST.test(name)) continue;
+    const path = join(source, name);
+    const info = await lstat(path).catch(() => undefined);
+    // A symlink in the store must not be followed out of it, so only plain files are candidates.
+    if (!info?.isFile()) continue;
+    dated.push({ name, finished: await digestFinished(path) });
+  }
+  const stamp = (value: number): number => (Number.isFinite(value) ? value : -Infinity);
+  dated.sort((a, b) => {
+    const left = stamp(a.finished);
+    const right = stamp(b.finished);
+    return left === right ? a.name.localeCompare(b.name) : left < right ? 1 : -1;
+  });
+  return dated.slice(0, WORKSPACE_DIGESTS).map((digest) => digest.name);
+}
+
+async function copyPlainFile(from: string, to: string): Promise<boolean> {
+  const info = await lstat(from).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (!info?.isFile()) return false;
+  await copyFile(from, to);
+  return true;
+}
+
 export class RunHistory {
   readonly root: string;
   private readonly options: HistoryOptions;
@@ -458,6 +494,47 @@ export class RunHistory {
       return path;
     } finally {
       await rm(temp, { force: true });
+    }
+  }
+
+  // A workspace copy is a convenience for the agent, so it is rebuilt beside the live directory and swapped in whole.
+  async publish(target: { workspaceRoot: string; repository: string; issue: number; root?: number }): Promise<void> {
+    const { workspaceRoot, repository, issue } = target;
+    const rootIssue = target.root;
+    if (
+      !Number.isSafeInteger(issue) ||
+      issue < 1 ||
+      (rootIssue !== undefined && (!Number.isSafeInteger(rootIssue) || rootIssue < 1))
+    )
+      throw new Error('invalid history target');
+    const historyDirectory = historyRepositoryDir(repository);
+    const source = join(this.root, historyDirectory);
+    const destination = join(workspaceRoot, '.forgehands', 'history', historyDirectory, String(issue));
+    const temp = join(dirname(destination), `${issue}.tmp-${randomUUID()}`);
+    try {
+      await mkdir(temp, { recursive: true });
+      const issueSource = join(source, String(issue));
+      for (const name of await newestDigests(issueSource)) await copyFile(join(issueSource, name), join(temp, name));
+      await copyPlainFile(join(issueSource, 'ticket.json'), join(temp, 'ticket.json'));
+      if (rootIssue !== undefined && rootIssue !== issue) {
+        const rootSource = join(source, String(rootIssue));
+        const rootDestination = join(temp, 'root');
+        await mkdir(rootDestination, { recursive: true });
+        for (const name of await newestDigests(rootSource))
+          await copyFile(join(rootSource, name), join(rootDestination, name));
+        await copyPlainFile(join(rootSource, 'ticket.json'), join(rootDestination, 'ticket.json'));
+      }
+      const previous = join(dirname(destination), `${issue}.old-${randomUUID()}`);
+      const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (existing) await rename(destination, previous);
+      await rename(temp, destination);
+      if (existing) await rm(previous, { recursive: true, force: true });
+    } catch (error) {
+      await rm(temp, { recursive: true, force: true });
+      throw error;
     }
   }
 
