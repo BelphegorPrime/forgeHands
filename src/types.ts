@@ -1,9 +1,9 @@
 // Shared shapes. The Forgejo and OpenHands payloads are untrusted JSON: they are read as `Json` and narrowed in the normalizers.
 export type Json = any;
 
-import type { ForgeKind } from './types/forge.ts';
-import type { ScenarioResult } from './e2e/runner.ts';
 import type { RiskPolicy } from './agent/risk-rules.ts';
+import type { ScenarioResult } from './e2e/runner.ts';
+import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
 
@@ -157,6 +157,8 @@ interface BaseConfig {
   allowedSenders: Set<string> | null;
   statusToken: string | null;
   controlToken: string | null;
+  /** Optional dedicated Forgejo service identity for operator-backed priority changes, never given to workers. */
+  priorityControl: { login: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
   dataFile: string;
