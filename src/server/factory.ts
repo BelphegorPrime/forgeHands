@@ -2,11 +2,13 @@
 // decisions, the hand-backs, the ticket pre-flight, the epics with gaps and the deleted tickets. The lists come from the ledger and the
 // notes the pre-flight keeps; the counts by action, kind, reason or result are the counters of /metrics, so they count from `since`
 // (the start of the process), as the counters do.
-import type { DirectConfig, EpicGapRecord, StalledRecord, StuckRecord } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
+
+import { reviewPending } from '../agent/epic-sweep.ts';
 import type { TicketPreflight } from '../agent/preflight.ts';
 import { metrics } from '../metrics.ts';
-import { reviewPending } from '../agent/epic-sweep.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, EpicGapRecord, StalledRecord, StuckRecord } from '../types.ts';
+import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { forgeItemUrl, issueLinksIn } from './forge-links.ts';
 
 // The part of a ticket row that the health section uses (see status.ts, Status.issues).
@@ -128,11 +130,11 @@ export function buildFactory(
   closed: Set<string>,
   preflight: TicketPreflight | null,
 ): Factory {
-  const open = (repository: string, number: number): boolean => !closed.has(repository.toLowerCase() + '#' + number);
+  const open = (repository: string, number: number): boolean => !closed.has(ticketKey(repository, number));
   const issueUrl = (cfg: DirectConfig, repository: string, number: number): string | null =>
     forgeItemUrl(cfg, repository, 'issue', number);
   const keyUrl = (cfg: DirectConfig, key: string): string | null =>
-    issueUrl(cfg, repositoryOf(key), issueNumberOf(key));
+    issueUrl(cfg, repositoryOfKey(key), issueNumberOf(key));
 
   // Stalled tickets: the records the watchdog keeps until the ticket is closed or the human takes its label off.
   const stalled = [...jobs.stalled.values()].filter((record: StalledRecord) => open(record.repository, record.issue));
@@ -203,7 +205,7 @@ export function buildFactory(
       issue: name,
       issue_url: keyUrl(config, name),
       notes: entry.notes,
-      notes_links: issueLinksIn(config, repositoryOf(name), entry.notes.join(' ')),
+      notes_links: issueLinksIn(config, repositoryOfKey(name), entry.notes.join(' ')),
       at: iso(entry.at),
       order: entry.at,
     }))
@@ -245,10 +247,7 @@ export function buildFactory(
 // The epics whose review is pending now: the sweep's record says every sub-issue is closed and no epic review ran since the last close.
 function epicReviews(config: DirectConfig, jobs: JobStore, closed: Set<string>): Factory['epic_reviews'] {
   const list = [...jobs.epicSweeps.values()]
-    .filter(
-      (record) =>
-        !closed.has(record.repository.toLowerCase() + '#' + record.issue) && reviewPending(config, jobs, record),
-    )
+    .filter((record) => !closed.has(ticketKey(record.repository, record.issue)) && reviewPending(config, jobs, record))
     .sort((a, b) => ascending(a.last_closed, b.last_closed))
     .map((record) => ({
       issue: record.repository + '#' + record.issue,
@@ -262,7 +261,7 @@ function epicReviews(config: DirectConfig, jobs: JobStore, closed: Set<string>):
 // The operator tickets ForgeHands has seen and that are not closed yet (the ledger drops one when it is closed), oldest first.
 function operatorTickets(config: DirectConfig, jobs: JobStore, closed: Set<string>): Factory['operator_tickets'] {
   const list = [...jobs.operatorTickets.values()]
-    .filter((record) => !closed.has(record.repository.toLowerCase() + '#' + record.issue))
+    .filter((record) => !closed.has(ticketKey(record.repository, record.issue)))
     .sort((a, b) => ascending(a.at, b.at))
     .map((record) => ({
       issue: record.repository + '#' + record.issue,
@@ -289,5 +288,4 @@ function openDecisions(issues: FactoryIssue[]): Factory['merge_decisions']['open
 }
 
 // The repository and the number of a ticket key (repo#n, or repo#n:label, repo#n!pr...).
-const repositoryOf = (key: string): string => key.split(/[#!]/)[0] as string;
 const issueNumberOf = (key: string): number => Number(key.split(/[#!:]/)[1] ?? 0);

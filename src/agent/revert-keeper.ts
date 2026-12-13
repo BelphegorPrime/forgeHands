@@ -9,6 +9,7 @@ import { immediateMessage } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { CommitStatus, Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, RerunRecord, RevertRecord } from '../types.ts';
+import { botKey, ticketKey } from '../utils/keys.ts';
 import { redact } from '../utils/redact.ts';
 import { isPullRef, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { markReverted, revertRate } from './revert-rate.ts';
@@ -167,7 +168,7 @@ export class RevertKeeper {
   // recorded a step: the first one in flight does the work, a second one for the same merge returns at once (false), and a step that failed is
   // left for a later push, as before.
   async revertMerged(repository: string, revert: Json, number: number): Promise<boolean> {
-    const key = repository.toLowerCase() + '#' + number;
+    const key = ticketKey(repository, number);
     if (this.revertsInFlight.has(key)) return false;
     this.revertsInFlight.add(key);
     try {
@@ -496,7 +497,7 @@ export class RevertKeeper {
       this.host.jobs.reverts.push(record);
     }
     const job = this.host.jobs.add({
-      key: repository.toLowerCase() + '!pr' + number + ':' + route + ':' + short,
+      key: botKey(repository, number) + ':' + route + ':' + short,
       label: route,
       status: 'queued',
       created: this.host.now(),

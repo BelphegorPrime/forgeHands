@@ -6,6 +6,7 @@ import type { Workspace, WorkspaceState } from '../../agent/workspace.ts';
 import type { DryLog } from '../../dry.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, IdleState } from '../../types.ts';
+import { ticketKey } from '../../utils/keys.ts';
 import type { HumanWaitInput } from './jobs.ts';
 import { workspaceSection } from './workspace.ts';
 
@@ -53,7 +54,7 @@ export function statusInputsOf(host: StatusHost, config: DirectConfig, all = fal
         .filter(
           (entry) =>
             entry.reason === 'operator_question' ||
-            !host.jobs.operatorTickets.has(entry.repository.toLowerCase() + '#' + entry.issue),
+            !host.jobs.operatorTickets.has(ticketKey(entry.repository, entry.issue)),
         ),
     ],
     workspace: workspaceSection(host.workspace),

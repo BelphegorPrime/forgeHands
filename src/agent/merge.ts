@@ -9,6 +9,7 @@ import { storedHotfixForPull } from '../release/hotfix/worker.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
+import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
@@ -25,9 +26,6 @@ const MERGEABLE_WAIT_MS = 2000;
 // A 'not merged' line is written once per pull request, head commit and reason in this span (a hold or a wait is looked at again every few minutes).
 const DECISION_LOG_MS = 60 * 60000;
 const DECISION_KEEP_MS = 7 * DAY_MS;
-
-// The ledger key of a pull request's hold: "repo#pr<n>" (lower case), the same form as the ledger keys of bot pull requests.
-export const holdKey = (repository: string, number: number): string => repository.toLowerCase() + '#pr' + number;
 
 // Merges the pull request of an agent issue (or of a dependency bot, BOT_AUTHORS) once the reviewer approved it, CI is green and it touches no protected path.
 // What may merge is the operator's decision (MERGE_POLICY, per repository), never the repository's or the agent's.
@@ -168,7 +166,7 @@ export class Merger {
   // once per head commit and reason per hour), a counter for both, and the last decision for the status page. Called by handle, and by the
   // dispatcher for an approval that never reached handle (see Dispatcher.approve, enqueue). Never throws.
   report(repository: string, number: number, outcome: string, sha: string | null): void {
-    const name = repository.toLowerCase() + '#' + number;
+    const name = ticketKey(repository, number);
     const now = this.now();
     if (outcome === 'merged') {
       this.decisions.delete(name);
@@ -417,7 +415,7 @@ export class Merger {
   ): Promise<'go' | 'held' | 'held_label'> {
     const store = this.ledger;
     if (!store || !this.config.twoKeysHoldMinutes) return 'go';
-    const key = holdKey(repository, number);
+    const key = prKey(repository, number);
     const now = this.now();
     let hold = store.holds.get(key);
     if (hold && hold.sha !== sha) {
@@ -675,7 +673,7 @@ export class Merger {
     withEvidence = false,
     strict = false,
   ): Promise<ReviewResult> {
-    const record = this.ledger?.reviewRounds.get(this.ledger.reviewKey(repository, number));
+    const record = this.ledger?.reviewRounds.get(prKey(repository, number));
     const result = await this.selectVerdict(
       repository,
       number,
@@ -907,7 +905,7 @@ export class Merger {
   // An approval without a review behind it: take it off, say so, hand the pull request to a human. Best effort.
   // The ledger's name of a ticket: "repo#issue" for an agent branch (ai/issue-<n>), "repo!pr<n>" for a bot's pull request (no branch given).
   ticketOf(repository: string, number: number, agentBranch: string | null): string {
-    return repository.toLowerCase() + (agentBranch === null ? '!pr' + number : '#' + issueOfBranch(agentBranch)!);
+    return agentBranch === null ? botKey(repository, number) : ticketKey(repository, issueOfBranch(agentBranch)!);
   }
 
   async rejectApproval(repository: string, number: number, sha: string, reason?: string, pr?: Json): Promise<void> {

@@ -1,9 +1,10 @@
 // Which queued job starts next, and starting it: the order of the queue, the limits per tier, repository and hour, quota and disk holds,
 // and the start of a conversation.
-import { forgeTraits } from '../forge/traits.ts';
+
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { isDry } from '../dry.ts';
+import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import {
   hotfixPullMatches,
@@ -26,6 +27,7 @@ import type {
   Route,
   RouteKind,
 } from '../types.ts';
+import { prKey, ticketKey } from '../utils/keys.ts';
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import type { CloneBreaker } from './clone-breaker.ts';
@@ -100,9 +102,7 @@ export class Scheduler {
   private laterReviewContext(event: Job['event']): LaterReviewContext | undefined {
     if (event.type !== 'ci.success' || !event.pull_request || event.bot || event.same_head_review) return;
     const jobs = this.host.jobs;
-    const previous = jobs.reviewRounds.get(
-      jobs.reviewKey(event.repository.full_name, event.pull_request.number),
-    )?.previous;
+    const previous = jobs.reviewRounds.get(prKey(event.repository.full_name, event.pull_request.number))?.previous;
     const current = event.ci?.commit_sha;
     const firstHead = previous?.firstHead ?? previous?.head;
     const objectId = (id: string | undefined): id is string =>
@@ -377,7 +377,7 @@ export class Scheduler {
     const priority = (job: Job) =>
       Math.max(
         effectivePriority(job, this.host, now, report),
-        inherited.get(job.event.repository.full_name.toLowerCase() + '#' + job.event.issue.number) ?? -Infinity,
+        inherited.get(ticketKey(job.event.repository.full_name, job.event.issue.number)) ?? -Infinity,
       );
     if (priority(a) !== priority(b)) return priority(a) > priority(b);
     const root = (job: Job) => job.root ?? job.event.issue.number;
@@ -796,10 +796,13 @@ export class Scheduler {
           (job.event.pull_request && route.kind === 'pull_request'))
       ) {
         // Use the secret in the actual payload, not a reconstruction from the tier or the forge account.
-        const login = await this.host.forgeLoginForToken(body.secrets[forgeTraits(this.host.config).tokenSecret]?.value, {
-          fresh: true,
-          logFailure: false,
-        });
+        const login = await this.host.forgeLoginForToken(
+          body.secrets[forgeTraits(this.host.config).tokenSecret]?.value,
+          {
+            fresh: true,
+            logFailure: false,
+          },
+        );
         if (login && /^[a-z0-9][a-z0-9_.-]{0,254}$/.test(login)) job.scope_launch = { login };
       }
       // Sticky attribution: only a successful provider-attributed fallback start sets it, and a later start never clears it.

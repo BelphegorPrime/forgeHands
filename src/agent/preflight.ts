@@ -7,6 +7,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { ticketKey } from '../utils/keys.ts';
 import { agentBranch, pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
@@ -624,7 +625,7 @@ export class TicketPreflight {
   // ledger), or its pull request branch ai/issue-<n> is open. When the forge cannot say whether a pull request is open, the ticket is not
   // rejected (the rejection sends it to the planner, whose route closes an open pull request).
   async skipReason(repository: string, number: number): Promise<string | null> {
-    const ticket = repository.toLowerCase() + '#' + number + ':';
+    const ticket = ticketKey(repository, number) + ':';
     const worked = this.jobs
       .list()
       .some(
@@ -711,7 +712,7 @@ export class TicketPreflight {
     const repository = event.repository.full_name;
     const number = event.issue.number;
     const found = await this.violationsOf(event);
-    const name = repository.toLowerCase() + '#' + number;
+    const name = ticketKey(repository, number);
     if (!found.length) {
       this.advisories.delete(name);
       metrics.inc('forgehands_preflight_total', { result: 'ok', rule: 'none' });

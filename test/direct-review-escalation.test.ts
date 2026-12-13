@@ -1,27 +1,28 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; src/ is checked strictly.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
+import { createApp } from '../src/server/app.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { prKey } from '../src/utils/keys.ts';
 import {
   API,
-  HEAD,
-  VERDICT_OK,
   commentsOf,
   ctx,
   env,
   event,
   fakeForgejo,
   goodRoutes,
+  HEAD,
   prPayload,
   quiet,
   rev,
   reviewEnv,
+  VERDICT_OK,
   verdict,
 } from './helpers/direct.ts';
 
@@ -305,7 +306,7 @@ test('lost comment acknowledgement does not duplicate escalation after restart',
   assert.equal(f.rounds, 0);
 });
 
-const snapshot = (f) => structuredClone(f.jobs.reviewRounds.get(f.jobs.reviewKey('owner/hello', 34))?.previous);
+const snapshot = (f) => structuredClone(f.jobs.reviewRounds.get(prKey('owner/hello', 34))?.previous);
 const lines = (...items) => negative(items.map((item) => 'Blocking finding: ' + item).join('\n'));
 const nextHead = (f, sha) => {
   f.pr.head = { ...f.pr.head, sha };
@@ -354,7 +355,7 @@ test('a legacy previous without firstHead makes its head the baseline', async ()
   f.comment(1, finding('src/a.ts', 'Old problem'));
   assert.equal(await f.round(), 'queued');
   await f.finishRound();
-  const record = f.jobs.reviewRounds.get(f.jobs.reviewKey('owner/hello', 34));
+  const record = f.jobs.reviewRounds.get(prKey('owner/hello', 34));
   delete record.previous.firstHead;
   delete record.previous.blockingFindings;
   await f.jobs.persist(ctx.clock);

@@ -5,11 +5,12 @@ import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
+import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { anyOverlap } from '../utils/path-overlap.ts';
 import { issueOfBranch, pullBranch } from './bot.ts';
 import { parseDeclaredFiles } from './files.ts';
 import { ACTIVE_STATUSES, DEP_CACHE_MS, DEP_READS_PER_PASS, FILE_PULLS_LOOKED_AT } from './run-states.ts';
-import { ticketKey, waitGraph } from './waits.ts';
+import { jobTicketKey, waitGraph } from './waits.ts';
 
 // What WaitKeeper reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -72,10 +73,10 @@ export class WaitKeeper {
       return [];
     }
     // A blocker that already waits for this ticket (explicit dependencies and the waits in force) would make a cycle: it is not waited for.
-    const me = repository.toLowerCase() + '#' + number;
+    const me = ticketKey(repository, number);
     const kept: number[] = [];
     for (const other of [...blockers].sort((a, b) => a - b)) {
-      const key = repository.toLowerCase() + '#' + other;
+      const key = ticketKey(repository, other);
       if (!(await this.waitReaches(key, me, true))) kept.push(other);
       else this.noteCycle(me, key);
     }
@@ -111,17 +112,17 @@ export class WaitKeeper {
     const cached = this.depCache.get(node);
     if (cached && this.host.now() - cached.at < DEP_CACHE_MS)
       return verifiedLocalOnly ? cached.verifiedLocal : cached.open;
-    const own = this.host.jobs.list().filter((job) => ticketKey(job) === node);
-    if (!this.host.config.forgeAccess || (own.length && own.every((job) => job.archived_view))) return [];
+    const own = this.host.jobs.list().filter((job) => jobTicketKey(job) === node);
+    if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node)) return [];
     if (this.depReads >= DEP_READS_PER_PASS) return [];
     this.depReads += 1;
-    const at = own[0]?.event.repository.full_name ?? node.split('#')[0];
-    const number = Number(node.split('#')[1]);
+    const at = own[0]?.event.repository.full_name ?? repositoryOfKey(node);
+    const number = issueOfKey(node);
     let open: string[] = [];
     let verifiedLocal: string[] = [];
     try {
       const dependencies = await this.host.forge.dependencies(at, number);
-      const source = node.split('#')[0];
+      const source = repositoryOfKey(node);
       const active = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open');
       open = active.map((issue) => source + '#' + issue.number);
       // Diagnostic output must never mistake an unknown/foreign issue for a same-number local human blocker.
@@ -147,7 +148,7 @@ export class WaitKeeper {
     if (this.cyclePairs.has(pair)) return;
     this.cyclePairs.add(pair);
     metrics.inc('forgehands_wait_cycles_broken_total');
-    const number = other.split('#')[1];
+    const number = issueOfKey(other);
     this.host.logger.error(
       waiting + ': not waiting for #' + number + ' (same files): #' + number + ' is blocked by this ticket (cycle)',
     );
@@ -167,7 +168,7 @@ export class WaitKeeper {
         job.event.pull_request
       )
         continue;
-      const me = ticketKey(job);
+      const me = jobTicketKey(job);
       const repository = job.event.repository.full_name.toLowerCase();
       const kept: number[] = [];
       for (const number of job.waiting_for_files) {

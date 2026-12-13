@@ -2,10 +2,11 @@ import type { Status } from '../server/status.ts';
 import { humanWaitRows } from '../server/status.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 import type { OperatorEntry } from './operator.ts';
 import type { Reminder } from './remind.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
-import { ticketKey, waitGraph } from './waits.ts';
+import { jobTicketKey, waitGraph } from './waits.ts';
 
 // What the blocker list reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
 export interface IdleBlockersHost {
@@ -21,9 +22,9 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
   // Only scheduler-verified local dependencies are authoritative; legacy/unknown edges need a bounded Forgejo read.
   const snapshot = host.jobs.list();
   const live = snapshot.filter((job) => !job.archived_view);
-  const knownLive = new Set(live.map(ticketKey));
+  const knownLive = new Set(live.map(jobTicketKey));
   const archivedOnly = new Set(
-    snapshot.filter((job) => job.archived_view && !knownLive.has(ticketKey(job))).map(ticketKey),
+    snapshot.filter((job) => job.archived_view && !knownLive.has(jobTicketKey(job))).map(jobTicketKey),
   );
   const graphJobs = live.map((job) => ({
     ...job,
@@ -37,7 +38,7 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
     ...host.reminder.waiting.values(),
     ...host.operatorWaiting(),
   ])) {
-    const key = row.repository.toLowerCase() + '#' + row.issue;
+    const key = ticketKey(row.repository, row.issue);
     if (!indexed.has(key)) indexed.set(key, row);
   }
 
@@ -47,7 +48,7 @@ export async function collectIdleBlockers(host: IdleBlockersHost): Promise<Statu
     ...new Set(
       live
         .filter((job) => job.status === 'waiting' && !job.waiting_for_run && !job.event.bot && !job.event.pull_request)
-        .map(ticketKey),
+        .map(jobTicketKey),
     ),
   ];
   const queued = new Set(queue);

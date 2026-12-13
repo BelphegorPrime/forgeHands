@@ -47,6 +47,7 @@ import {
   REVIEW_FINDING_LIMIT,
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
+import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
@@ -246,7 +247,7 @@ export class Dispatcher {
       {
         block: (event, text, why) => this.markForHuman(event, text, why),
         rounds: (event) => this.rounds(event),
-        exempt: (repository, number) => this.e2eTickets.has(repository.toLowerCase() + '#' + number),
+        exempt: (repository, number) => this.e2eTickets.has(ticketKey(repository, number)),
         recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
       {
@@ -291,7 +292,7 @@ export class Dispatcher {
 
   // Facts for the summary on the status page (merged, handed to a human, split), kept on the ticket's newest job. Best effort.
   noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void {
-    if (isDry(this.config, ticket.split(/[#!]/)[0])) return; // nothing really happened in a dry run
+    if (isDry(this.config, repositoryOfKey(ticket))) return; // nothing really happened in a dry run
     if (this.jobs.noteTicket(ticket, patch))
       this.jobs.persist(this.now()).catch((error) => this.logger.error('persist failed:', error.message));
   }
@@ -323,7 +324,7 @@ export class Dispatcher {
     if (typeof name !== 'string' || !allowedRepos.has(name.toLowerCase()) || !Number.isSafeInteger(number)) return null;
     if (!Array.isArray(subject.labels)) return null;
     return {
-      key: name.toLowerCase() + (pull ? '#pr' : '#') + number,
+      key: pull ? prKey(name, number) : ticketKey(name, number),
       labels: subject.labels
         .map((entry: Json) => (typeof entry === 'string' ? entry : entry?.name))
         .filter((value: unknown): value is string => typeof value === 'string'),
@@ -392,9 +393,7 @@ export class Dispatcher {
         (job) =>
           job.key.startsWith(base) && !job.round_reset && ROUND_KINDS.has(this.config.routes.get(job.label)?.kind),
       );
-    const review = this.jobs.reviewRounds.get(
-      this.jobs.reviewKey(event.repository.full_name, event.pull_request.number),
-    );
+    const review = this.jobs.reviewRounds.get(prKey(event.repository.full_name, event.pull_request.number));
     const resetReview = Boolean(review?.previous || review?.escalation);
     if (review) {
       delete review.previous;
@@ -626,7 +625,7 @@ export class Dispatcher {
         if (
           !label &&
           human &&
-          this.jobs.reviewRounds.has(this.jobs.reviewKey(event.repository.full_name, event.pull_request.number))
+          this.jobs.reviewRounds.has(prKey(event.repository.full_name, event.pull_request.number))
         ) {
           await this.humanTookOver(event);
         }
@@ -692,7 +691,7 @@ export class Dispatcher {
     const sha: string = pr.head.sha;
     if (typeof sha !== 'string' || sha.toLowerCase() !== event.after.toLowerCase()) return 'stale_push';
     const issue = ticket;
-    if (this.sweep.activeOn(repository, number, repository.toLowerCase() + '#' + issue)) return 'review_active';
+    if (this.sweep.activeOn(repository, number, ticketKey(repository, issue))) return 'review_active';
     const verdict = await this.merger.reviewOf(repository, number, sha, true);
     if (verdict.ok || verdict.reason !== 'not_ok') return 'not_not_ok';
     const evidence = verdict.evidence;
@@ -702,7 +701,7 @@ export class Dispatcher {
       !namesOnlyBody(evidence.body.split('\n'), sha)
     )
       return 'not_body_only';
-    const mark = 'bodyrereview:' + repository.toLowerCase() + '#' + number + '@' + sha;
+    const mark = 'bodyrereview:' + ticketKey(repository, number) + '@' + sha;
     if (this.jobs.noted(mark)) return 'rereview_used';
     // Reserve before awaiting CI so concurrent deliveries cannot start another review.
     this.jobs.note(mark);
@@ -818,7 +817,7 @@ export class Dispatcher {
   // Serialize distinct deliveries for the same PR: neither a replay nor a mirrored verdict may spend a round twice.
   async startChangesRound(event: ForgeEvent): Promise<string> {
     if (!event.pull_request || event.bot || this.isHumanReviewAction(event)) return this.changesRound(event);
-    const key = this.jobs.reviewKey(event.repository.full_name, event.pull_request.number);
+    const key = prKey(event.repository.full_name, event.pull_request.number);
     const active = this.reviewMutations.get(key);
     const next = (active ? active.catch(() => {}) : Promise.resolve()).then(() => this.changesRound(event));
     this.reviewMutations.set(key, next);
@@ -851,7 +850,7 @@ export class Dispatcher {
       }
     }
     if (compare && number) {
-      const key = this.jobs.reviewKey(repository, number);
+      const key = prKey(repository, number);
       const record = this.jobs.reviewRounds.get(key);
       if (record?.escalation) {
         if (!record.escalation.posted && pr?.state === 'open' && !pr.merged)
@@ -887,7 +886,7 @@ export class Dispatcher {
     number: number,
     verdict: VerdictEvidence,
   ): Promise<string | undefined> {
-    const key = this.jobs.reviewKey(repository, number);
+    const key = prKey(repository, number);
     const record = this.jobs.reviewRounds.get(key) ?? { at: this.now(), seen: [] };
     const previous = record.previous;
     const parsed = parseReviewEvidence(verdict.body);
@@ -1447,7 +1446,7 @@ export class Dispatcher {
 
   // Keeps an operator ticket in the ledger until it is closed. True when it was not known before (the human is told then).
   noteOperator(repository: string, number: number, title: string): boolean {
-    const key = repository.toLowerCase() + '#' + number;
+    const key = ticketKey(repository, number);
     if (this.jobs.operatorTickets.has(key)) return false;
     this.jobs.operatorTickets.set(key, {
       repository,
@@ -1756,7 +1755,7 @@ export class Dispatcher {
     }
     const repository = event.repository.full_name;
     const number = event.pull_request?.number;
-    if (number && this.jobs.reviewRounds.get(this.jobs.reviewKey(repository, number))?.previous) {
+    if (number && this.jobs.reviewRounds.get(prKey(repository, number))?.previous) {
       // A verdict can end the streak even when merge policy or a label prevents the merge check.
       try {
         const pr = await this.forge.getPull(repository, number);
@@ -1929,7 +1928,7 @@ export class Dispatcher {
   // A ticket the end-to-end suite created is left to the suite: the ticket watchdog does not restart or block it (src/e2e, ReviewSweep.watchStalled).
   // It is kept for the life of the process; a closed ticket is no candidate of the watchdog anyway.
   exemptE2eTicket(repository: string, number: number): void {
-    this.e2eTickets.add(repository.toLowerCase() + '#' + number);
+    this.e2eTickets.add(ticketKey(repository, number));
   }
 
   // An epic: an issue with an epic label, or one the ledger knows as an epic (it had a run of an epic label or of the epic review, see epic-sweep.ts).
@@ -1941,7 +1940,7 @@ export class Dispatcher {
 
   // An issue closed: what depended on it may start now (a waiting job), and an epic whose last dependency this was is reviewed.
   async onClosed(event: ForgeEvent): Promise<string> {
-    const ticket = event.repository.full_name.toLowerCase() + '#' + event.issue.number;
+    const ticket = ticketKey(event.repository.full_name, event.issue.number);
     if (this.jobs.operatorTickets.delete(ticket)) await this.jobs.persist(this.now());
     await this.ticketCleanup.markClosed(ticket);
     this.noteTicket(ticket, { closed_seen_at: this.now() });
@@ -1959,7 +1958,7 @@ export class Dispatcher {
     for (const target of Array.isArray(blocked) ? blocked : []) {
       if (target.state !== 'open') continue;
       if ((await this.openDependencies(event, target.number)).length) continue;
-      const base = event.repository.full_name.toLowerCase() + '#' + target.number + ':';
+      const base = ticketKey(event.repository.full_name, target.number) + ':';
       const waiting = this.jobs.list(true).filter((job) => job.status === 'waiting' && job.key.startsWith(base));
       if (waiting.length) {
         for (const job of waiting) {
@@ -2022,18 +2021,17 @@ export class Dispatcher {
           return null;
         });
         if (issue && issue.state === 'closed' && !issue.pull_request) {
-          await this.ticketCleanup.markClosed(repository.toLowerCase() + '#' + number);
-          this.noteTicket(repository.toLowerCase() + '#' + number, { closed_seen_at: this.now() });
+          await this.ticketCleanup.markClosed(ticketKey(repository, number));
+          this.noteTicket(ticketKey(repository, number), { closed_seen_at: this.now() });
         }
         if (!issue || issue.state !== 'open' || issue.pull_request) continue;
         if (await holdEpicMergeClose(this.config, this.forge, this.jobs, repository, number, this.logger, issue))
           continue;
         // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
-        if (this.closedSinceMerge(repository.toLowerCase() + '#' + number, Date.parse(pr.merged_at as string)))
-          continue;
+        if (this.closedSinceMerge(ticketKey(repository, number), Date.parse(pr.merged_at as string))) continue;
         // A forge may refuse to close the ticket (Forgejo answers 412 while issues it depends on are open). That must neither stop the other
         // tickets of this pass nor repeat every push (and comment every time): the refusal is remembered for six hours.
-        const ticket = repository.toLowerCase() + '#' + number;
+        const ticket = ticketKey(repository, number);
         if ((this.ticketCleanup.closeRefused.get(ticket) || 0) > this.now()) continue;
         try {
           await this.forge.closeIssue(repository, number);
@@ -2213,7 +2211,7 @@ export class Dispatcher {
     return [...this.config.routes].find(([, entry]) => entry.kind === 'epic_done')?.[0];
   }
   private epicReviewActive(repository: string, number: number): boolean {
-    const ticket = repository.toLowerCase() + '#' + number + ':';
+    const ticket = ticketKey(repository, number) + ':';
     return this.jobs
       .list(true)
       .some(
@@ -2230,7 +2228,7 @@ export class Dispatcher {
     const route = this.epicReviewRoute();
     if (!route) return false;
     const repository = event.repository.full_name;
-    const key = repository.toLowerCase() + '#' + epic.number + ':' + route;
+    const key = ticketKey(repository, epic.number) + ':' + route;
     if (this.epicReviewActive(repository, epic.number)) return false;
     let planReview: Awaited<ReturnType<typeof prepareReleasePlanReview>>;
     try {

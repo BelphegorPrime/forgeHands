@@ -6,6 +6,7 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
 import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 import { agentBranch, pullBranch } from './bot.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
@@ -230,7 +231,7 @@ export class DeliveryCheck {
     if (!paths) return false;
     if (this.superseded(job)) return true;
 
-    const key = repository.full_name.toLowerCase() + '#' + issue.number;
+    const key = ticketKey(repository.full_name, issue.number);
     const prior = jobs.scopeRequests.get(key);
     const replay =
       prior &&

@@ -6,6 +6,7 @@ import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, PushEvent } from '../types.ts';
+import { prKey, ticketKey } from '../utils/keys.ts';
 import { issueOfBranch, pullBranch } from './bot.ts';
 import type { Merger } from './merge.ts';
 
@@ -125,7 +126,7 @@ export class BranchRefresher {
         return 'deferred';
       const issueKey = repo + '#' + issue;
       if (
-        jobs.reviewRounds.get(jobs.reviewKey(repo, current.number))?.escalation ||
+        jobs.reviewRounds.get(prKey(repo, current.number))?.escalation ||
         jobs
           .list()
           .some(
@@ -317,7 +318,7 @@ export class BranchRefresher {
 
   // Why the update of this pull request has to wait, or null: CI still runs on its head commit, or its branch was updated recently.
   async updateHold(event: PushEvent, pr: Json, strict = false): Promise<string | null> {
-    const last = this.lastUpdate.get(event.repository.full_name.toLowerCase() + '#' + pr.number);
+    const last = this.lastUpdate.get(ticketKey(event.repository.full_name, pr.number));
     if (last && this.host.now() - last < this.host.config.branchUpdateMinIntervalMs) return 'cooldown';
     try {
       const status = await this.host.forge.commitStatus(event.repository.full_name, pr.head.sha);

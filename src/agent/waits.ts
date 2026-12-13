@@ -1,12 +1,13 @@
 // The waits of the ledger as a graph of tickets: a ticket that waits for another (an explicit dependency, or a same-files wait in force) is an edge.
 // Nodes are "repo#n" (the repository in lower case). Only waiting jobs have edges, so the graph is read from the ledger: no forge read.
 import type { Job } from '../types.ts';
+import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 
 export type WaitGraph = Map<string, Set<string>>;
 
 // The ticket of a job: its repository and issue number.
-export function ticketKey(job: Job): string {
-  return job.event.repository.full_name.toLowerCase() + '#' + job.event.issue.number;
+export function jobTicketKey(job: Job): string {
+  return ticketKey(job.event.repository.full_name, job.event.issue.number);
 }
 
 // The waits of the waiting jobs: the explicit dependencies always, the same-files waits in force when `files` is set.
@@ -16,10 +17,10 @@ export function waitGraph(jobs: Job[], files: boolean): WaitGraph {
     if (job.status !== 'waiting' || job.waiting_for_run || job.event.bot || job.event.pull_request) continue;
     const targets = [...(job.waiting_for ?? []), ...(files ? (job.waiting_for_files ?? []) : [])];
     if (!targets.length) continue;
-    const repository = job.event.repository.full_name.toLowerCase();
-    const from = ticketKey(job);
+    const repository = job.event.repository.full_name;
+    const from = jobTicketKey(job);
     const edges = graph.get(from) ?? new Set<string>();
-    for (const number of targets) edges.add(repository + '#' + number);
+    for (const number of targets) edges.add(ticketKey(repository, number));
     graph.set(from, edges);
   }
   return graph;
@@ -93,6 +94,6 @@ function walkIn(graph: WaitGraph, component: string[]): string[] {
 
 // The line about a cycle: "dependency cycle: #a -> #b -> #a (owner/hello)".
 export function cycleText(walk: string[]): string {
-  const repository = walk[0].split('#')[0];
-  return 'dependency cycle: ' + walk.map((key) => '#' + key.split('#')[1]).join(' -> ') + ' (' + repository + ')';
+  const repository = repositoryOfKey(walk[0]);
+  return 'dependency cycle: ' + walk.map((key) => '#' + issueOfKey(key)).join(' -> ') + ' (' + repository + ')';
 }

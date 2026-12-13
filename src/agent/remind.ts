@@ -7,6 +7,7 @@ import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
 import { immediateMessage } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { Merger } from './merge.ts';
 
@@ -143,7 +144,7 @@ export class Reminder {
       }
     }
     const issue = issueOfBranch(pullBranch(pr))!;
-    const base = repository.toLowerCase() + '#' + issue + ':';
+    const base = ticketKey(repository, issue) + ':';
     if (
       this.jobs
         .list(true)
@@ -198,7 +199,7 @@ export class Reminder {
         const streak = reminders.filter((comment) => at(comment) > human);
         const handover = newest(own.filter((comment) => !reminders.includes(comment)));
         const since = handover || (streak.length ? at(streak[0]) - days * DAY_MS : Date.parse(pr.updated_at) || now);
-        seen.set(repository.toLowerCase() + '#' + pr.number, {
+        seen.set(ticketKey(repository, pr.number), {
           repository,
           issue: ticket ?? pr.number,
           pr: pr.number,
