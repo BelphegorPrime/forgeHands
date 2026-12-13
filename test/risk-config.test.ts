@@ -222,3 +222,32 @@ test('risk startup: enforced is never active, even with no gates or all prerequi
     { message: inactive },
   );
 });
+
+test('MERGE_POLICY risk: revision ignores false gates and repeated deny entries, but follows deny precedence', () => {
+  const rule = { id: 'r', severity: 'low', paths: ['docs/**'] };
+  const plain = parseRiskPolicy('owner/hello', { rules: [rule] }, legacy);
+  const falseGates = parseRiskPolicy(
+    'owner/hello',
+    { rules: [{ ...rule, security_review: false, human: false }] },
+    legacy,
+  );
+  assert.equal(falseGates.revision, plain.revision);
+  const withGate = parseRiskPolicy('owner/hello', { rules: [{ ...rule, human: true }] }, legacy);
+  assert.notEqual(withGate.revision, plain.revision);
+
+  const once = { deny: ['infra/**', 'infra/prod/**'], reasons: ['general', 'production'], twoKeys: [] };
+  const repeated = {
+    deny: ['infra/**', 'infra/prod/**', 'infra/**'],
+    reasons: ['general', 'production', 'general'],
+    twoKeys: [],
+  };
+  assert.equal(
+    parseRiskPolicy('owner/hello', { rules: [rule] }, repeated).revision,
+    parseRiskPolicy('owner/hello', { rules: [rule] }, once).revision,
+  );
+  const reversed = { deny: ['infra/prod/**', 'infra/**'], reasons: ['production', 'general'], twoKeys: [] };
+  assert.notEqual(
+    parseRiskPolicy('owner/hello', { rules: [rule] }, reversed).revision,
+    parseRiskPolicy('owner/hello', { rules: [rule] }, once).revision,
+  );
+});
