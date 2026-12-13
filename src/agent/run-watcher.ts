@@ -265,21 +265,9 @@ export class RunWatcher {
           !Number.isFinite(Date.parse(items[0].timestamp)))
       )
         return null;
-      const silent = silentModelMinutes(items, start, now);
-      if (silent === null) return null;
-      const pause = await this.host.api('POST', path + '/pause', undefined, repository);
-      // A replacement may start right away on a fallback tier; do not queue it if the old run may still be active.
-      if (!pause.ok) {
-        this.host.logger.error(job.key + ': could not pause silent conversation: HTTP ' + pause.status);
-        return null;
-      }
-      const current = await this.host.api('GET', path, undefined, repository);
-      if (!current.ok) return null;
-      const state = (await current.json()) as Json;
-      if ((state?.execution_status ?? state?.status) !== 'paused') return null;
-      return silent;
+      return silentModelMinutes(items, start, now);
     } catch (error) {
-      this.host.logger.error(job.key + ': could not check or pause silent conversation:', error.message);
+      this.host.logger.error(job.key + ': could not read the events of a possibly silent model:', error.message);
       return null;
     }
   }
@@ -500,6 +488,17 @@ export class RunWatcher {
     if (state === 'running') {
       const silent = await this.silentModel(job, now);
       if (silent !== null) {
+        // Pausing is best effort: a provider retry is more useful than a conversation that may still spend the slot.
+        try {
+          await this.host.api(
+            'POST',
+            '/api/conversations/' + encodeURIComponent(job.conversation_id!) + '/pause',
+            undefined,
+            job.event.repository.full_name,
+          );
+        } catch (error) {
+          this.host.logger.error('could not pause silent ' + job.key + ':', error.message);
+        }
         this.countTokens(job);
         await this.settleTrial(job, 'error');
         await this.requeueInfra(job, 'provider', kind, attemptUsage, now, silent);

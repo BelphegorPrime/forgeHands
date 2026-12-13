@@ -14,7 +14,18 @@ import {
   silentModelMinutes,
 } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
-import { buildQuota, ctx, env, event, fakeApi, fakeForgejo, falling, quiet, reviewJob } from './helpers/direct.ts';
+import {
+  buildQuota,
+  commentsOf,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  fakeForgejo,
+  falling,
+  quiet,
+  reviewJob,
+} from './helpers/direct.ts';
 
 const worker = () => ({
   ...reviewJob(),
@@ -222,19 +233,10 @@ async function runningWorker(events, resumed = false, { minutes = 30, build = bu
   return { ...t, job, pausePath: '/api/conversations/' + job.conversation_id + '/pause' };
 }
 
-function confirmPause({ dispatcher, job, pausePath }) {
-  const api = dispatcher.api.bind(dispatcher);
-  dispatcher.api = async (...args) => {
-    const response = await api(...args);
-    if (args[0] === 'POST' && args[1] === pausePath && response.ok) ctx.states[job.conversation_id] = 'paused';
-    return response;
-  };
-}
-
-test('a silent model is paused and sent through the provider retry path', async () => {
-  const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }]);
-  confirmPause(run);
-  const { dispatcher, job, forgejo, pausePath } = run;
+test('model silent after an LLM call is requeued as a provider retry', async () => {
+  const { dispatcher, job, forgejo, pausePath } = await runningWorker([
+    { kind: 'ObservationEvent', timestamp: minutesAgo(25) },
+  ]);
   const rounds = dispatcher.rounds(job.event);
   const failures = 'forgehands_infra_failures_total{kind="provider"}';
   const before = metric(failures);
@@ -246,6 +248,7 @@ test('a silent model is paused and sent through the provider retry path', async 
   assert.equal(job.infra_failures.provider, 1);
   assert.equal(dispatcher.rounds(job.event), rounds);
   assert.equal(metric(failures) - before, 1);
+  assert.deepEqual(commentsOf(forgejo), []);
   assert.deepEqual(forgejo.wrote(), []);
 });
 
@@ -280,7 +283,7 @@ test('failed or malformed event reads never count as silence', async () => {
   }
 });
 
-test('a failed pause does not release a live worker or spend a provider retry', async () => {
+test('a failed pause still requeues the silent model as a provider retry', async () => {
   const { dispatcher, job, pausePath } = await runningWorker([]);
   const api = dispatcher.api.bind(dispatcher);
   let attempts = 0;
@@ -291,28 +294,38 @@ test('a failed pause does not release a live worker or spend a provider retry', 
     }
     return api(...args);
   };
-  const id = job.conversation_id;
   await dispatcher.tick();
   assert.equal(attempts, 1);
-  assert.equal(job.conversation_id, id);
-  assert.equal(job.status, 'running');
-  assert.equal(job.infra_failures, undefined);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.conversation_id, undefined);
+  assert.equal(job.infra_failures.provider, 1);
 });
 
-test('an accepted pause that still shows a running conversation does not queue a duplicate', async () => {
+test('a pause that throws is logged and still requeues the silent model', async (t) => {
   const { dispatcher, job, pausePath } = await runningWorker([]);
-  const id = job.conversation_id;
+  const api = dispatcher.api.bind(dispatcher);
+  const errorCalls = [];
+  t.mock.method(quiet, 'error', (...args) => errorCalls.push(args));
+  dispatcher.api = async (...args) => {
+    if (args[0] === 'POST' && args[1] === pausePath) throw new Error('connection reset');
+    return api(...args);
+  };
+  await dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.infra_failures.provider, 1);
+  assert.ok(errorCalls.some(([message]) => message.startsWith('could not pause silent ')));
+});
+
+test('a pause that is accepted while the conversation still runs does not block the provider retry', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker([]);
   await dispatcher.tick();
   assert.ok(ctx.calls.some(({ method, path }) => method === 'POST' && path === pausePath));
-  assert.equal(job.conversation_id, id);
-  assert.equal(job.status, 'running');
-  assert.equal(job.infra_failures, undefined);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.infra_failures.provider, 1);
 });
 
 test('run with no event 25 minutes after its start is requeued as a provider retry', async () => {
-  const run = await runningWorker([], false, { minutes: 25 });
-  confirmPause(run);
-  const { dispatcher, job, pausePath } = run;
+  const { dispatcher, job, pausePath } = await runningWorker([], false, { minutes: 25 });
   await dispatcher.tick();
   assert.equal(ctx.calls.filter(({ method, path }) => method === 'POST' && path === pausePath).length, 1);
   assert.equal(job.status, 'queued');
@@ -338,13 +351,22 @@ for (const [name, kind, age] of [
     assert.equal(job.infra_failures, undefined);
   });
 }
+test('a failed event read keeps an old running job out of the silence branch', async () => {
+  const { dispatcher, job, pausePath } = await runningWorker(null);
+  await dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.ok(job.conversation_id);
+  assert.equal(
+    ctx.calls.some(({ path }) => path === pausePath),
+    false,
+  );
+  assert.equal(job.infra_failures, undefined);
+});
 
-
-test('a confirmed silent model uses the extended provider retry window', async (t) => {
+test('a silent model uses the extended provider retry window', async (t) => {
   const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }]);
   run.job.infra_retry = INFRA_RETRY_DELAYS_MS.length;
   run.job.infra_since = ctx.clock - 24 * 60 * 60_000;
-  confirmPause(run);
   const { dispatcher, job, forgejo } = run;
   const errorCalls = [];
   t.mock.method(quiet, 'error', (...args) => errorCalls.push(args));
@@ -370,7 +392,6 @@ test('silent model uses the fallback route when the route has one', async () => 
   const run = await runningWorker([{ kind: 'ObservationEvent', timestamp: minutesAgo(25) }], false, {
     build: buildSilentFallback,
   });
-  confirmPause(run);
   const { dispatcher, job, pausePath } = run;
   const api = dispatcher.api.bind(dispatcher);
   let beforeLaunch;
