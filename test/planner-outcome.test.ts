@@ -80,7 +80,7 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
   assert.equal(starts().length, 1);
   return {
     forge,
-    status: () => buildStatus(config, jobs, ctx.clock),
+    status: () => buildStatus({ config, jobs, now: ctx.clock }),
     trigger: (label) => dispatcher.enqueue(event(label, 26)),
     labelWebhook: async () => {
       const current = labels.map((label) => label.name);

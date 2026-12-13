@@ -1,31 +1,31 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // escalate_to and fallback_to: escalated rounds and quota fallbacks.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import {
-  ctx,
-  WORKER,
-  ESCALATE,
-  quiet,
-  env,
-  fakeApi,
   build,
-  event,
-  starts,
   CHANGES,
-  withChanges,
-  prEvent,
-  issue,
-  rateLimitError,
+  ctx,
+  ESCALATE,
+  env,
   escalating,
-  runRounds,
+  event,
   FREE,
+  fakeApi,
   falling,
+  issue,
+  prEvent,
+  quiet,
+  rateLimitError,
+  runRounds,
+  starts,
+  WORKER,
+  withChanges,
 } from './helpers/direct.ts';
 
 test('escalate_to has to name another configured route, on a round route', () => {
@@ -161,7 +161,7 @@ test('/status says that a round was escalated', async () => {
   const { config, jobs, dispatcher } = await build(escalating({ MAX_ROUNDS: '1' }));
   await dispatcher.enqueue(prEvent());
   await dispatcher.tick();
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   assert.equal(status.issues[0].runs[0].escalated, 'ai:escalate');
   assert.match(status.issues[0].state, /escalated to ai:escalate/);
 });
@@ -185,7 +185,7 @@ test('a job whose tier is on hold starts with the profile and tier of the fallba
   assert.equal(starts()[0].body.max_iterations, 70, 'the limits of the own route stay');
   assert.equal(job.fell_back, 'ai:ready-free');
   assert.equal(dispatcher.tierOf(job), 'free');
-  const status = buildStatus(dispatcher.config, jobs, ctx.clock);
+  const status = buildStatus({ config: dispatcher.config, jobs, now: ctx.clock });
   assert.equal(status.issues[0].runs[0].fell_back, 'ai:ready-free');
   assert.match(status.issues[0].state, /fallback to ai:ready-free/);
 });

@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test, beforeEach, afterEach } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '../src/config.ts';
 import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const DAY = 86400000;
@@ -241,7 +241,7 @@ test('/status shows what waits for a human since when', async () => {
   pulls = [pull(101, ['ai:blocked'])];
   comments[101] = [comment('@marcel ForgeHands: handed over', clock - 4 * DAY)];
   await dispatcher.tick();
-  const status = buildStatus(config, jobs, clock, undefined, [...dispatcher.reminder.waiting.values()]);
+  const status = buildStatus({ config, jobs, now: clock, waiting: [...dispatcher.reminder.waiting.values()] });
   assert.deepEqual(status.waiting_for_human, [
     {
       repository: repo,

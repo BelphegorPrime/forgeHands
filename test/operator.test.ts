@@ -2,22 +2,17 @@
 // Operator prerequisites (OPERATOR_LABEL): the planner's prompt, an operator ticket that starts no run and is told once, and a worker whose ticket
 // waits for the operator ticket it made, which is not a failed delivery.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
+import { isOperatorTicket, isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from '../src/agent/operator.ts';
 import { buildPrompt, OPERATOR_QUESTION_MARKER } from '../src/agent/prompt.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
-import {
-  isOperatorTicket,
-  isPlannerRoute,
-  operatorPlannerLines,
-  operatorWorkerLines,
-} from '../src/agent/operator.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -162,10 +157,7 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDela
 test('operator prompt helpers cover route, issue and dependency variants', () => {
   const config = loadConfig(env());
   assert.equal(isOperatorTicket(event('needs:operator', 31), config), true);
-  assert.equal(
-    isOperatorTicket({ ...event('needs:operator', 31), pull_request: { number: 31 } }, config),
-    false,
-  );
+  assert.equal(isOperatorTicket({ ...event('needs:operator', 31), pull_request: { number: 31 } }, config), false);
   assert.equal(isOperatorTicket({ ...event('needs:operator', 31), ci: { commit_sha: 'a'.repeat(40) } }, config), false);
   assert.equal(isOperatorTicket({ ...event('needs:operator', 31), type: 'pull_request.closed' }, config), false);
   assert.equal(isPlannerRoute(config, 'ai:plan'), true);
@@ -230,7 +222,10 @@ test('planner prompts inherit only verified open same-repository blockers before
   const forgejo = loadConfig(env());
   const plan = buildPrompt(event('ai:plan', 5), forgejo);
   assert.match(plan, /GET \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/5\/dependencies/);
-  assert.match(plan, /repository identity carried by that link itself exactly matches `owner\/hello` \(the event repository\.full_name\)/);
+  assert.match(
+    plan,
+    /repository identity carried by that link itself exactly matches `owner\/hello` \(the event repository\.full_name\)/,
+  );
   assert.match(plan, /Never infer a link's repository from a GET of a local issue with the same number/);
   assert.match(plan, /GET \$FORGEJO_URL\/api\/v1\/repos\/owner\/hello\/issues\/<blocker number>/);
   assert.match(plan, /state is open/);
@@ -333,7 +328,7 @@ test('an operator ticket starts no run, even with a route label, is listed for t
   assert.match(sent[0].subject, /needs an operator/);
   assert.match(sent[0].text, /Operator: npm publish token/);
   // The operator ticket shows on /status as waiting for a human, with its title and the reason.
-  const status = buildStatus(t.config, t.jobs, clock, undefined, t.dispatcher.operatorWaiting());
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock, waiting: t.dispatcher.operatorWaiting() });
   const entry = status.waiting_for_human.find((item) => item.issue === 31);
   assert.deepEqual(
     { reason: entry.reason, title: entry.title, pr: entry.pr, repository: entry.repository },

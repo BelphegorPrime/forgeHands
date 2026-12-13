@@ -1,15 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Safety nets for merges without a human: the hold of two-key merges (TWO_KEYS_HOLD_MINUTES, HOLD_LABEL), the daily limit and revert on red.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { metrics } from '../src/metrics.ts';
 import { holdKey } from '../src/agent/merge.ts';
 import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
+import { buildStatus } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
 
@@ -675,13 +675,11 @@ test('decisions: the counter counts every decision by result and reason; the sta
       sender: { login: 'marcel' },
     },
   });
-  const status = buildStatus(h.config, h.jobs, clock, undefined, [], null, {
-    decisions: h.dispatcher.merger.decisions,
-  });
+  const status = buildStatus({ config: h.config, jobs: h.jobs, now: clock, decisions: h.dispatcher.merger.decisions });
   const issue = status.issues.find((entry) => entry.issue === 'owner/hello#26');
   assert.equal(issue.pr, 34);
   assert.deepEqual(issue.merge_decision, { reason: 'no_valid_review', at: new Date(clock).toISOString() });
-  const merged34Status = buildStatus(h.config, h.jobs, clock, undefined, [], null, { decisions: new Map() });
+  const merged34Status = buildStatus({ config: h.config, jobs: h.jobs, now: clock, decisions: new Map() });
   assert.equal(merged34Status.issues.find((entry) => entry.issue === 'owner/hello#26').merge_decision, undefined);
 });
 

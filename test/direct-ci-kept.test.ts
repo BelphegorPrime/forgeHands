@@ -2,22 +2,22 @@
 // CI outcomes that are not acted on at once: cancelled, recovered, stale or kept while an agent works.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeEvent } from '../src/webhook/events.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { normalizeEvent } from '../src/webhook/events.ts';
 import {
-  ctx,
-  repo,
-  event,
-  starts,
-  prEvent,
-  REVIEWER,
-  CI_ROUTES,
-  runPayload,
-  ciEvent,
   buildCi,
   buildCiWithHead,
+  CI_ROUTES,
+  ciEvent,
+  ctx,
+  event,
   issue,
+  prEvent,
   pull,
+  REVIEWER,
+  repo,
+  runPayload,
+  starts,
 } from './helpers/direct.ts';
 
 // ---- CI outcomes that must not start anything
@@ -80,7 +80,7 @@ test('a CI outcome that arrives while an agent works on the issue is kept and ac
   assert.equal((await dispatcher.enqueue(ciEvent('success'))).status, 'deferred');
   assert.equal(starts().length, 1);
   assert.equal(jobs.list().find((job) => job.waiting_for_run).status, 'waiting');
-  assert.equal(buildStatus(dispatcher.config, jobs, ctx.clock).issues[0].state, 'worker running');
+  assert.equal(buildStatus({ config: dispatcher.config, jobs, now: ctx.clock }).issues[0].state, 'worker running');
   ctx.states[jobs.list()[0].conversation_id] = 'finished';
   await dispatcher.tick();
   assert.equal(starts().length, 2);

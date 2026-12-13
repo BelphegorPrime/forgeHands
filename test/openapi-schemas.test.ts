@@ -32,7 +32,7 @@ function interfaceMembers(source: string) {
 
 const { schemas } = (await loadOpenapi()).components;
 for (const [file, names] of [
-  ['src/server/status.ts', ['Status', 'Summary', 'TierStats', 'TierTokens', 'CloneBreakerStatus']],
+  ['src/server/status/types.ts', ['Status', 'Summary', 'TierStats', 'TierTokens', 'CloneBreakerStatus']],
   [
     'ui/src/types.ts',
     [

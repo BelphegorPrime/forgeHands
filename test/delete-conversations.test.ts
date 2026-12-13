@@ -1,14 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // DELETE_AFTER_DAYS: the OpenHands conversation of an archived run goes after the limit; the ledger keeps the run.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -234,7 +234,7 @@ test('the status page shows no conversation link for a deleted conversation, and
   });
   addJob(t.jobs, 2, { ago: 0.2, conv: 'status-kept' });
   await t.dispatcher.deleteOld(clock);
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const runs = status.issues.flatMap((issue) => issue.runs);
   assert.equal(
     runs.find((run) => run.conversation === null && run.label === 'ai:ready' && run.cost === 0.42).conversation,

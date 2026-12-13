@@ -250,10 +250,14 @@ test('/status.json says which channels, kinds and digest time are set, and has n
     env({ ...SMTP, SMTP_USER: 'u', SMTP_PASSWORD: 'pw-secret', NOTIFY_IMMEDIATE: 'blocked', NOTIFY_DIGEST: '07:30' }),
   );
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const status = buildStatus(config, jobs, clock);
+  const status = buildStatus({ config, jobs, now: clock });
   assert.deepEqual(status.notify, { channels: ['smtp'], immediate: ['blocked'], digest: '07:30' });
   assert.ok(!JSON.stringify(status).includes('pw-secret'));
-  assert.deepEqual(buildStatus(loadConfig(env()), jobs, clock).notify, { channels: [], immediate: [], digest: null });
+  assert.deepEqual(buildStatus({ config: loadConfig(env()), jobs, now: clock }).notify, {
+    channels: [],
+    immediate: [],
+    digest: null,
+  });
 });
 
 // ---- the notifier

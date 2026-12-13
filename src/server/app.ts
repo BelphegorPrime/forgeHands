@@ -29,7 +29,8 @@ import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { signPayload } from '../webhook/security.ts';
 import { hasBearerToken, hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
-import { buildStatus, renderStatus } from './status.ts';
+import { e2eSection } from './status/e2e.ts';
+import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { attachWebSocket } from './websocket.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
@@ -118,26 +119,8 @@ export function createApp(
   const planForge = createReleasePlanForge(transport);
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
-    ...buildStatus(
-      config as DirectConfig,
-      dispatcher!.jobs,
-      dispatcher!.now(),
-      dispatcher!.dry,
-      [
-        ...dispatcher!.reminder.waiting.values(),
-        ...dispatcher!.operatorWaiting(),
-        ...dispatcher!
-          .operatorInboxWaiting()
-          .filter(
-            (entry) =>
-              entry.reason === 'operator_question' ||
-              !dispatcher!.jobs.operatorTickets.has(entry.repository.toLowerCase() + '#' + entry.issue),
-          ),
-      ],
-      dispatcher!.workspace.state(),
-      { all, idle: dispatcher!.idleState(), decisions: dispatcher!.merger.decisions, preflight: dispatcher!.preflight },
-    ),
-    e2e: e2e?.state() ?? null,
+    ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
+    e2e: e2eSection(e2e),
   });
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
     // Without STATUS_TOKEN the page and the metrics are closed, unless STATUS_PUBLIC=1 opens them on purpose: they show ticket titles, pull

@@ -1,17 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { Merger } from '../src/agent/merge.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
 import { loadConfig } from '../src/config.ts';
+import { createApp } from '../src/server/app.ts';
+import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const live = 'owner/live';
@@ -136,7 +136,7 @@ test('dry run: a job is judged and scheduled, ends as dry with its prompt, and n
   assert.equal(job.conversation_id, undefined);
   assert.deepEqual(dry.writes(), []);
   assert.deepEqual(jobs.list(true), [], 'a dry job is not active: no slot, no block');
-  const status = buildStatus(config, jobs, clock, dispatcher.dry);
+  const status = buildStatus({ config, jobs, now: clock, dry: dispatcher.dry });
   assert.equal(status.limits.running, 0);
   assert.match(status.issues[0].state, /would start \(dry run\)/);
   assert.equal(status.dry_run.repositories, 'all');
@@ -185,7 +185,7 @@ test('DRY_RUN_REPOS: the listed repository is dry, the other runs live', async (
     both.writes().map((call) => call.method + ' ' + call.path),
     ['POST /api/conversations'],
   );
-  assert.deepEqual(buildStatus(config, jobs, clock, dispatcher.dry).dry_run.repositories, [dryRepo]);
+  assert.deepEqual(buildStatus({ config, jobs, now: clock, dry: dispatcher.dry }).dry_run.repositories, [dryRepo]);
 });
 
 test('dry run in webhook mode: the forward is logged, not sent', async () => {

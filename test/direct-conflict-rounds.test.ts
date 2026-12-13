@@ -1,12 +1,13 @@
 // @ts-nocheck
 // The conflict round limit CONFLICT_ROUNDS: config, default and validation.
-import { test } from 'node:test';
+
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { buildStatus } from '../src/server/status.ts';
 import {
-  afterDelay,
   API,
+  afterDelay,
   build,
   buildBranches,
   commentsOf,
@@ -170,7 +171,7 @@ test('status distinguishes fix exhaustion from conflict exhaustion without count
     add(issue, 'pr:conflict', 3);
   }
 
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   const row = (issue) => status.issues.find((entry) => entry.issue === 'owner/hello#' + issue);
   assert.equal(row(1).rounds, 1);
   assert.equal(row(1).state, 'rounds used up (1/1)');
@@ -198,7 +199,7 @@ test('status shows conflict exhaustion after a started conflict run fails', asyn
     started: ctx.clock,
     event: event('pr:conflict', 3),
   });
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   const row = status.issues.find((entry) => entry.issue === 'owner/hello#3');
   assert.equal(row.state, 'conflict rounds used up (2/2)');
 });
@@ -213,7 +214,7 @@ test('status preserves a failed fix run at the fix limit when conflict rounds re
     started: ctx.clock,
     event: event('ai:changes', 4),
   });
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   const row = status.issues.find((entry) => entry.issue === 'owner/hello#4');
   assert.equal(row.rounds, 1);
   assert.equal(row.state, 'follow-up round failed');
@@ -233,7 +234,7 @@ test('a reset fix run stays in the status history but does not spend the display
       ...(i === 0 ? { round_reset: true } : {}),
     });
   }
-  const row = buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === issue);
+  const row = buildStatus({ config, jobs, now: ctx.clock }).issues.find((entry) => entry.issue === issue);
   assert.equal(row.rounds, 1);
   assert.equal(row.state, 'fix after red CI done, waiting for the next event');
   assert.deepEqual(
@@ -246,7 +247,9 @@ test('a reset fix run stays in the status history but does not spend the display
 test('status resets both fix and conflict budgets on human takeover without losing run history', async () => {
   const { config, dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1', HUMAN_LOGIN: 'marcel' }));
   const find = () =>
-    buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === dispatcher.issueKey(prEvent()));
+    buildStatus({ config, jobs, now: ctx.clock }).issues.find(
+      (entry) => entry.issue === dispatcher.issueKey(prEvent()),
+    );
   await finishRound(dispatcher, jobs, conflictEvent());
   ctx.clock += 1000;
   await finishRound(dispatcher, jobs, conflictEvent());
@@ -274,7 +277,9 @@ test('status resets the fix budget on human takeover without losing run history'
   const { config, dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1', HUMAN_LOGIN: 'marcel' }));
   await finishRound(dispatcher, jobs, prEvent());
   const find = () =>
-    buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === dispatcher.issueKey(prEvent()));
+    buildStatus({ config, jobs, now: ctx.clock }).issues.find(
+      (entry) => entry.issue === dispatcher.issueKey(prEvent()),
+    );
   const before = find();
   assert.ok(before);
   assert.deepEqual(
@@ -296,7 +301,8 @@ test('status retains a scope hand-back in history without charging the fix budge
   const { config, dispatcher, jobs } = await build(withBranches({ MAX_ROUNDS: '1' }));
   const pr = prEvent();
   await finishRound(dispatcher, jobs, pr);
-  const find = () => buildStatus(config, jobs, ctx.clock).issues.find((entry) => entry.issue === dispatcher.issueKey(pr));
+  const find = () =>
+    buildStatus({ config, jobs, now: ctx.clock }).issues.find((entry) => entry.issue === dispatcher.issueKey(pr));
   const before = find();
   assert.ok(before);
   assert.equal(before.rounds, 1);

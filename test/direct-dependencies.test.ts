@@ -1,36 +1,36 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Paused runs, issue dependencies, the epic review and the status page per issue.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { createApp } from '../src/server/app.ts';
 import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
+import { normalizeEvent } from '../src/webhook/events.ts';
 import {
-  ctx,
-  WORKER,
-  repo,
-  quiet,
-  env,
-  fakeApi,
+  API,
   build,
+  buildEpic,
+  closedEvent,
+  ctx,
+  env,
   event,
+  fakeApi,
+  issue,
+  prEvent,
+  quiet,
+  REVIEWER,
+  repo,
   starts,
+  ticket,
+  WORKER,
   webhook,
   withChanges,
-  prEvent,
-  REVIEWER,
-  API,
   withEpic,
-  buildEpic,
-  issue,
-  closedEvent,
-  ticket,
 } from './helpers/direct.ts';
 
 test('a paused conversation is resumed on its conversation and keeps its slot until the run ends', async () => {
@@ -261,7 +261,7 @@ test('the status says per issue what runs and what it waits for, without event t
   add('owner/hello#3:ai:ready', 'ai:ready', 'running', { started: ctx.clock, conversation_id: 'c3', cost: 0.12345 });
   add('owner/hello#4:ai:ready', 'ai:ready', 'done', { started: ctx.clock, finished: ctx.clock });
   add('owner/hello#5:ai:ready', 'ai:ready', 'failed', { result: 'timeout', started: ctx.clock });
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   const byIssue = Object.fromEntries(status.issues.map((issue) => [issue.issue, issue]));
   assert.equal(byIssue['owner/hello#2'].state, 'waiting for #1');
   assert.equal(byIssue['owner/hello#3'].state, 'worker running');
@@ -288,7 +288,7 @@ test('rounds are counted per issue and shown as used up', async () => {
       event: { ...prEvent(), label },
     });
   }
-  const [issue] = buildStatus(config, jobs, ctx.clock).issues;
+  const [issue] = buildStatus({ config, jobs, now: ctx.clock }).issues;
   assert.equal(issue.rounds, 2);
   assert.equal(issue.pr, 34);
   assert.equal(issue.state, 'rounds used up (2/2)');

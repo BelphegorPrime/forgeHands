@@ -50,7 +50,7 @@ test('closed tickets older than STATUS_HIDE_DAYS are left out of the status, rec
   const t = await setup();
   try {
     assert.equal(t.config.statusHideDays, 7);
-    const status = buildStatus(t.config, t.jobs, NOW);
+    const status = buildStatus({ config: t.config, jobs: t.jobs, now: NOW });
     assert.deepEqual(status.issues.map((issue) => issue.issue).sort(), [repo + '#2', repo + '#3'].sort());
     assert.equal(status.hidden, 2);
     const page = renderStatus(status);
@@ -63,12 +63,12 @@ test('closed tickets older than STATUS_HIDE_DAYS are left out of the status, rec
 test('?all=1 (buildStatus with all) lists everything, and STATUS_HIDE_DAYS=0 hides nothing', async () => {
   const t = await setup();
   try {
-    const all = buildStatus(t.config, t.jobs, NOW, undefined, [], null, { all: true });
+    const all = buildStatus({ config: t.config, jobs: t.jobs, now: NOW, all: true });
     assert.equal(all.issues.length, 4);
     assert.equal(all.hidden, 0);
     const off = await setup({ STATUS_HIDE_DAYS: '0' });
     try {
-      const status = buildStatus(off.config, off.jobs, NOW);
+      const status = buildStatus({ config: off.config, jobs: off.jobs, now: NOW });
       assert.equal(status.issues.length, 4);
       assert.equal(status.hidden, 0);
     } finally {
@@ -82,8 +82,8 @@ test('?all=1 (buildStatus with all) lists everything, and STATUS_HIDE_DAYS=0 hid
 test('the summary counters are not affected by hiding', async () => {
   const t = await setup();
   try {
-    const shown = buildStatus(t.config, t.jobs, NOW, undefined, [], null, { all: true });
-    const hiding = buildStatus(t.config, t.jobs, NOW);
+    const shown = buildStatus({ config: t.config, jobs: t.jobs, now: NOW, all: true });
+    const hiding = buildStatus({ config: t.config, jobs: t.jobs, now: NOW });
     assert.deepEqual(hiding.summary, shown.summary);
     assert.deepEqual(hiding.limits, shown.limits);
   } finally {

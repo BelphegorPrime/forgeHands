@@ -2,16 +2,16 @@
 // The ticket watchdog (TICKET_STALL_MINUTES, ReviewSweep.watchStalled): an open ticket whose last run ended without a delivery is started once more,
 // the second time the human is called; the parent-comment hand-back itself is covered in direct.test.ts.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { stallLine } from '../src/agent/review-sweep.ts';
 import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { buildStatus } from '../src/server/status.ts';
 import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';
@@ -205,7 +205,7 @@ test('a stall again after the restart calls the human: blocked label, mention, t
     t.comments().at(-1),
     /^@marcel ForgeHands: issue #26 is stalled: its last run ended without a pull request, without a comment and with the ticket still open, and the run started once more ended the same way\./,
   );
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   assert.deepEqual(
     status.waiting_for_human.filter((entry) => entry.issue === 26).map((entry) => entry.reason),
     ['stalled_ticket'],

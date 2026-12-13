@@ -1,14 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { TicketPreflight } from '../src/agent/preflight.ts';
+import { loadConfig } from '../src/config.ts';
+import { metrics } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { TicketPreflight } from '../src/agent/preflight.ts';
-import { metrics } from '../src/metrics.ts';
-import { loadConfig } from '../src/config.ts';
 
 const repo = 'owner/hello';
 const HOUR = 3600000;
@@ -128,7 +128,7 @@ test('factory health lists the stalled, stuck and epic records that are still op
   metrics.inc('forgehands_stuck_pr_blocks_total', { reason: 'stuck_verdict' });
   metrics.inc('forgehands_epic_gaps_total', { action: 'handed' });
   const jobs = ledger();
-  const { factory } = buildStatus(loadConfig(env()), jobs, NOW);
+  const { factory } = buildStatus({ config: loadConfig(env()), jobs, now: NOW });
 
   assert.equal(factory.since, metrics.startedAt);
   assert.equal(factory.stalled_tickets.count, 1); // #2 is handed to the human; #5 is closed and left out
@@ -188,7 +188,7 @@ test("merge decisions give the last refusal of each open ticket's pull request a
   metrics.inc('forgehands_merge_decisions_total', { result: 'not_merged', reason: 'ci_not_green' });
   metrics.inc('forgehands_merge_decisions_total', { result: 'merged', reason: 'merged' });
   const decisions = new Map([[repo + '#10', { reason: 'ci_not_green', at: NOW - HOUR }]]);
-  const { factory } = buildStatus(loadConfig(env()), ledger(), NOW, undefined, [], null, { decisions });
+  const { factory } = buildStatus({ config: loadConfig(env()), jobs: ledger(), now: NOW, decisions });
 
   assert.deepEqual(factory.merge_decisions.open, [
     {
@@ -219,7 +219,7 @@ test('hand-backs, pre-flight results, advisory notes and deleted tickets are cou
   });
   preflight.noteAdvisories(repo + '#2', [{ rule: 4, blockable: false, text: 'x', note: 'the Files list is empty' }]);
   preflight.noteAdvisories('owner/quiet#5', [{ rule: 4, blockable: false, text: 'x', note: 'closed ticket' }]);
-  const { factory } = buildStatus(loadConfig(env()), jobs, NOW, undefined, [], null, { preflight });
+  const { factory } = buildStatus({ config: loadConfig(env()), jobs, now: NOW, preflight });
 
   assert.equal(factory.handbacks.retry, 1);
   assert.equal(factory.handbacks.blocked, 0);
@@ -242,13 +242,13 @@ test('hand-backs, pre-flight results, advisory notes and deleted tickets are cou
 });
 
 test('the revert alert threshold is in the factory section when REVERT_RATE_ALERT is set', () => {
-  const { factory } = buildStatus(loadConfig(env({ REVERT_RATE_ALERT: '20' })), ledger(), NOW);
+  const { factory } = buildStatus({ config: loadConfig(env({ REVERT_RATE_ALERT: '20' })), jobs: ledger(), now: NOW });
   assert.equal(factory.revert_rate.alert_percent, 20);
 });
 
 test('with nothing recorded every list is empty and every count is zero', () => {
   const jobs = new JobStore(join(dir, 'empty.json'));
-  const { factory } = buildStatus(loadConfig(env()), jobs, NOW);
+  const { factory } = buildStatus({ config: loadConfig(env()), jobs, now: NOW });
   assert.deepEqual(factory.stalled_tickets, { count: 0, actions: { restart: 0, human: 0 }, list: [] });
   assert.deepEqual(factory.stuck_pull_requests, { count: 0, blocks: {}, list: [] });
   assert.deepEqual(factory.merge_decisions, { open: [], counts: { merged: 0, not_merged: {} } });

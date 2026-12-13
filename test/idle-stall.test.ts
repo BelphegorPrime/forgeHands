@@ -1,17 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The idle line of a dispatch pass that starts nothing, the stall alert (STALL_ALERT_MINUTES) and the idle numbers on /status.json and the gauge.
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
+import { idleLine } from '../src/agent/run-states.ts';
 import { loadConfig } from '../src/config.ts';
+import { gaugeSamples, metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus } from '../src/server/status.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { idleLine } from '../src/agent/run-states.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -443,7 +443,7 @@ test('the status JSON carries the idle state only while work waits, with the tie
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:ready', 58, { status: 'waiting', waiting_for: [5] });
   await t.dispatcher.tick();
-  const status = buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() });
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleState() });
   assert.deepEqual(status.idle, {
     since: new Date(clock).toISOString(),
     reasons: {
@@ -462,13 +462,13 @@ test('the status JSON carries the idle state only while work waits, with the tie
     quota_tiers: ['free'],
     cycles: [],
   });
-  assert.equal('idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, {}), false);
+  assert.equal('idle' in buildStatus({ config: t.config, jobs: t.jobs, now: clock }), false);
   t.dispatcher.cooldowns.clear();
   t.jobs.remove(t.jobs.list('queued')[0].id);
   t.jobs.remove(t.jobs.list('waiting')[0].id);
   await t.dispatcher.tick();
   assert.equal(
-    'idle' in buildStatus(t.config, t.jobs, clock, undefined, [], null, { idle: t.dispatcher.idleState() }),
+    'idle' in buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleState() }),
     false,
   );
 });

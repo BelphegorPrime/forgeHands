@@ -173,7 +173,7 @@ test('two queued jobs held by a repository pause are reported as control in idle
   const last = idleLines().at(-1);
   assert.ok(last, 'idle line logged');
   assert.ok(last.endsWith(', 2 held (control)'), last);
-  const status = buildStatus(config, jobs, ctx.clock, undefined, [], null, { idle: dispatcher.idleState() });
+  const status = buildStatus({ config, jobs, now: ctx.clock, idle: dispatcher.idleState() });
   assert.equal(status.idle.reasons.control, 2);
   assert.deepEqual(status.idle.reasons, idle.reasons);
 });
@@ -277,5 +277,5 @@ test('temporary global, tier and hourly controls govern actual starts and expiry
   await dispatcher.tick();
   assert.equal(starts().length, 3);
   assert.equal(jobs.meta.control_limits?.action, 'expire');
-  assert.equal(buildStatus(config, jobs, ctx.clock).limits.max_runs_per_hour, 1000);
+  assert.equal(buildStatus({ config, jobs, now: ctx.clock }).limits.max_runs_per_hour, 1000);
 });

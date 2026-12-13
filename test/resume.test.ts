@@ -1,14 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
 
 // Stage A (resume the conversation), stage B (escalate a round) and stage C (the human), with a fake OpenHands and a fake Forgejo.
@@ -819,13 +819,13 @@ test('the metrics count the resume and the escalation, and the status page says 
   const job = await startRound(t);
   t.oh.states['conv-1'] = 'stuck';
   await t.dispatcher.tick();
-  const during = buildStatus(t.config, t.jobs, clock).issues[0].state;
+  const during = buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues[0].state;
   assert.match(during, /follow-up round running \(resumed\)/);
   clock += 61000;
   t.oh.states['conv-1'] = 'stuck';
   await t.dispatcher.tick();
   await t.dispatcher.tick();
-  const after = buildStatus(t.config, t.jobs, clock).issues[0].state;
+  const after = buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues[0].state;
   assert.match(after, /follow-up round running \(escalated after stuck\)/);
   const text = metrics.render();
   assert.match(text, /^forgehands_resumes_total\{kind="pull_request",state="stuck"\} 1$/m);

@@ -3,17 +3,17 @@
 // the last close gets its epic_done review, once per default-branch head. Also: the closed event of any sender (HUMAN_LOGIN included) and the
 // epic that carries another label (ai:changes) start it, and /status shows such an epic as "epic review pending".
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { createApp } from '../src/server/app.ts';
-import { buildStatus } from '../src/server/status.ts';
 import { buildFactory } from '../src/server/factory.ts';
+import { buildStatus } from '../src/server/status.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { normalizeEvent } from '../src/webhook/events.ts';
@@ -207,7 +207,7 @@ test('the review already ran on the same head after the last close: nothing star
   assert.equal(reviews(t).length, 1);
   assert.equal(t.jobs.epicSweeps.get(KEY).sha, null);
   // The status: the epic has nothing pending.
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   assert.equal(
     status.issues.find((issue) => issue.issue === KEY).state,
     'epic review done, waiting for the next event',
@@ -229,7 +229,7 @@ test('one sub-issue still open: nothing starts, and the epic is recorded as wait
   await pass(t);
   assert.equal(reviews(t).length, 0);
   assert.deepEqual(t.jobs.epicSweeps.get(KEY).open, [12]);
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   assert.equal(status.issues.find((issue) => issue.issue === KEY).state, 'worker done, waiting for the next event');
 });
 
@@ -350,7 +350,7 @@ test('a waiting ticket behind a pending epic review says so, and the epic shows 
     waiting_for: [10],
     event: { ...ticketEvent(12), label: 'ai:ready' },
   });
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const epic = status.issues.find((issue) => issue.issue === KEY);
   assert.equal(epic.state, 'epic review pending');
   assert.equal(

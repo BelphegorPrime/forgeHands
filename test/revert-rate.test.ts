@@ -1,17 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The revert rate (src/agent/revert-rate.ts): reverted merges over merges of 30 days, the gauge, the status page and REVERT_RATE_ALERT.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { markReverted, revertRate } from '../src/agent/revert-rate.ts';
 import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { gaugeSamples, metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
 import { buildStatus, renderStatus } from '../src/server/status.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const REVERTER = '55555555-5555-4555-8555-555555555555';
@@ -185,7 +185,10 @@ test('no merges: the rate is null, the gauge is absent, nothing is alerted, and 
     false,
   );
   assert.equal(await t.dispatcher.revertKeeper.checkRevertRate(clock), false);
-  assert.equal(buildStatus(t.config, t.jobs, clock).summary[repo].last_30_days.revert_rate.ratio, null);
+  assert.equal(
+    buildStatus({ config: t.config, jobs: t.jobs, now: clock }).summary[repo].last_30_days.revert_rate.ratio,
+    null,
+  );
 });
 
 test('a reverted merge counts once, however many merged revert pull requests name it; the rate, gauge, status and counter agree', async () => {
@@ -202,9 +205,9 @@ test('a reverted merge counts once, however many merged revert pull requests nam
     (entry) => entry.name === 'forgehands_merges_reverted_ratio',
   );
   assert.deepEqual([sample.labels, sample.value], [{ repository: repo }, 1]);
-  const month = buildStatus(t.config, t.jobs, clock).summary[repo].last_30_days;
+  const month = buildStatus({ config: t.config, jobs: t.jobs, now: clock }).summary[repo].last_30_days;
   assert.deepEqual(month.revert_rate, { merges: 1, reverted: 1, needed_human: 0, ratio: 1 });
-  assert.match(renderStatus(buildStatus(t.config, t.jobs, clock)), /<th>Reverted merges<\/th>/);
+  assert.match(renderStatus(buildStatus({ config: t.config, jobs: t.jobs, now: clock })), /<th>Reverted merges<\/th>/);
 });
 
 test('a revert of a revert does not count a second time, and merges of revert pull requests are not merges', async () => {
@@ -270,7 +273,7 @@ test('the window is 30 days: an older merge leaves the rate, a merge exactly 30 
     1,
     'the 7-day window of the status page is its own',
   );
-  const status = buildStatus(t.config, t.jobs, clock).summary[repo];
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock }).summary[repo];
   assert.deepEqual([status.last_30_days.revert_rate.merges, status.last_7_days.revert_rate.merges], [3, 1]);
 });
 

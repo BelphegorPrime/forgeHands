@@ -1,43 +1,43 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Pull requests of dependency bots (BOT_AUTHORS, BOT_BRANCH_PREFIXES, BOT_FIX_ROUNDS).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
+import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { createApp } from '../src/server/app.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { DeliveryStore } from '../src/store/deliveries.ts';
+import { normalizeEvent } from '../src/webhook/events.ts';
 import {
+  API,
+  BOT,
+  BOT_RULES,
+  botApproved,
+  botEvent,
+  botMerge,
+  botPull,
+  botRun,
+  buildCi,
+  buildVerdict,
+  ciEvent,
   ctx,
-  repo,
-  quiet,
   env,
   event,
-  starts,
-  webhook,
-  prPayload,
-  withCi,
-  ciEvent,
-  buildCi,
-  API,
   goodRoutes,
-  mergerFor,
   issue,
-  buildVerdict,
-  reviewJob,
+  mergerFor,
+  prPayload,
   prWith,
-  verdict,
   pull,
-  updates,
-  BOT,
-  botRun,
-  BOT_RULES,
-  botEvent,
-  botPull,
-  botMerge,
-  botApproved,
+  quiet,
+  repo,
+  reviewJob,
+  starts,
   ticket,
+  updates,
+  verdict,
+  webhook,
+  withCi,
 } from './helpers/direct.ts';
 
 test('BOT_AUTHORS, BOT_BRANCH_PREFIXES and BOT_FIX_ROUNDS are read and validated', () => {
@@ -109,7 +109,7 @@ test('a bot pull request that is not green gets no review, and the status shows 
   assert.equal(starts().length, 0);
   const { dispatcher, jobs, config } = await buildCi({ state: 'success', total_count: 1 }, BOT);
   await dispatcher.enqueue(botEvent('success'));
-  const status = buildStatus(config, jobs, ctx.clock);
+  const status = buildStatus({ config, jobs, now: ctx.clock });
   assert.equal(status.issues[0].issue, 'owner/hello!pr34');
   assert.equal(status.issues[0].pr, 34);
   assert.match(status.issues[0].title, /Update dependency lodash/);

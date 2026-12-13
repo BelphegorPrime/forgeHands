@@ -4,16 +4,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildStatus } from '../src/server/status.ts';
 import {
+  buildQuota,
+  ciEvent,
   ctx,
   event,
-  starts,
-  ciEvent,
   issue,
-  reviewJob,
-  rateLimitError,
-  buildQuota,
-  verdict,
   pull,
+  rateLimitError,
+  reviewJob,
+  starts,
+  verdict,
 } from './helpers/direct.ts';
 
 test('a run that ends with a rate limit is queued again after the reset, the tier waits, nobody is called', async () => {
@@ -29,7 +29,7 @@ test('a run that ends with a rate limit is queued again after the reset, the tie
   assert.equal(job.conversation_id, undefined);
   assert.deepEqual(forgejo.wrote(), []); // no "ended without a verdict", no label, no mention
   assert.match(
-    buildStatus(dispatcher.config, jobs, ctx.clock).issues[0].state,
+    buildStatus({ config: dispatcher.config, jobs, now: ctx.clock }).issues[0].state,
     /^model quota used up, review tries again after \d\d:\d\d UTC$/,
   );
   await dispatcher.tick();

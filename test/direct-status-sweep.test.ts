@@ -2,22 +2,22 @@
 // The summary per tier, closed issues on the status page and the closed-ticket sweep.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
 import { metrics as tierMetrics } from '../src/metrics.ts';
+import { buildStatus, renderStatus } from '../src/server/status.ts';
 import {
-  ctx,
-  repo,
-  build,
-  event,
   API,
-  issue,
-  closedEvent,
-  tierEnv,
-  TIER_DAY,
-  tierJob,
-  closedSetup,
+  build,
   buildBranches,
+  closedEvent,
+  closedSetup,
+  ctx,
+  event,
+  issue,
   prEvent,
+  repo,
+  TIER_DAY,
+  tierEnv,
+  tierJob,
 } from './helpers/direct.ts';
 
 test('the summary counts runs per repository, tier, reason and window, on the tier a run really ran on', async () => {
@@ -35,7 +35,7 @@ test('the summary counts runs per repository, tier, reason and window, on the ti
   tierJob(jobs, 7, 'ai:ready', 'done', { result: 'finished', fell_back: 'ai:strong' }); // ran on the strong tier
   tierJob(jobs, 8, 'ai:changes', 'done', { result: 'finished', escalated: true }); // a follow-up round, escalated to the strong tier
   tierJob(jobs, 9, 'ai:ready', 'failed', { result: 'timeout', split_at: ctx.clock });
-  const { tiers } = buildStatus(config, jobs, ctx.clock).summary[repo];
+  const { tiers } = buildStatus({ config, jobs, now: ctx.clock }).summary[repo];
   assert.deepEqual(Object.keys(tiers).sort(), ['cheap', 'strong']);
   const week = tiers.cheap.last_7_days;
   assert.equal(week.started, 6);
@@ -52,7 +52,7 @@ test('the summary counts runs per repository, tier, reason and window, on the ti
   assert.equal(tiers.strong.last_7_days.escalated, 1);
   assert.equal(tiers.cheap.last_7_days.fell_back, 0);
   assert.equal(
-    buildStatus(config, jobs, ctx.clock).summary[repo].last_7_days.merged,
+    buildStatus({ config, jobs, now: ctx.clock }).summary[repo].last_7_days.merged,
     1,
     'the existing fields stay as they were',
   );
@@ -60,12 +60,12 @@ test('the summary counts runs per repository, tier, reason and window, on the ti
 
 test('the status page shows the tier table; an empty ledger shows none and breaks nothing', async () => {
   const { config, jobs } = await build(tierEnv());
-  const empty = buildStatus(config, jobs, ctx.clock);
+  const empty = buildStatus({ config, jobs, now: ctx.clock });
   assert.deepEqual(empty.summary[repo].tiers, {});
   assert.doesNotMatch(renderStatus(empty), /Runs per tier/);
   tierJob(jobs, 1, 'ai:ready', 'failed', { result: 'max_iterations' });
   tierJob(jobs, 2, 'ai:ready', 'done', { result: 'finished', merged_at: ctx.clock });
-  const html = renderStatus(buildStatus(config, jobs, ctx.clock));
+  const html = renderStatus(buildStatus({ config, jobs, now: ctx.clock }));
   assert.match(html, /<h2>Runs per tier<\/h2>/);
   assert.match(html, /<td>cheap<\/td><td>last 7 days<\/td><td>2<\/td><td>1<\/td><td>1<\/td>/);
   assert.match(html, /100% \(1\/1\)/);
@@ -89,11 +89,11 @@ test('a closed event marks the issue; the page and the json show it as closed, n
   add(1, 'ai:ready', 'failed', { result: 'error' });
   add(2, 'ai:ready', 'failed', { result: 'error' });
   const waitingEntry = (issue) => ({ repository: repo, issue, pr: 30 + issue, since: ctx.clock, reason: 'approved' });
-  const before = buildStatus(config, jobs, ctx.clock, undefined, [waitingEntry(1), waitingEntry(2)]);
+  const before = buildStatus({ config, jobs, now: ctx.clock, waiting: [waitingEntry(1), waitingEntry(2)] });
   assert.equal(before.waiting_for_human.length, 2);
   await dispatcher.onClosed(closedEvent(1));
   assert.equal(jobs.list().find((job) => job.key.startsWith('owner/hello#1:')).archived_view, true);
-  const status = buildStatus(config, jobs, ctx.clock, undefined, [waitingEntry(1), waitingEntry(2)]);
+  const status = buildStatus({ config, jobs, now: ctx.clock, waiting: [waitingEntry(1), waitingEntry(2)] });
   const one = status.issues.find((entry) => entry.issue === 'owner/hello#1');
   assert.equal(one.closed, true);
   assert.equal(one.state, 'closed');
@@ -117,7 +117,7 @@ test('a running job keeps its issue open on the page when the issue is closed', 
   const { config, jobs, dispatcher, add } = await closedSetup();
   add(1, 'ai:ready', 'running', { conversation_id: 'c1' });
   await dispatcher.onClosed(closedEvent(1));
-  assert.equal(buildStatus(config, jobs, ctx.clock).issues[0].closed, undefined);
+  assert.equal(buildStatus({ config, jobs, now: ctx.clock }).issues[0].closed, undefined);
 });
 
 test('the sweep marks tickets the forge reports closed, leaves open ones, and a forge error changes nothing', async () => {

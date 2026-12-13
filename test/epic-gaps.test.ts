@@ -760,7 +760,7 @@ test('the status page shows the tickets that wait behind an epic with gaps, and 
     not_met: ['x', 'y'],
     reviews: ['review-1'],
   });
-  const status = buildStatus(config, jobs, clock);
+  const status = buildStatus({ config, jobs, now: clock });
   const row = (issue) => status.issues.find((entry) => entry.issue === repo + '#' + issue);
   assert.equal(row(233).state, 'waiting behind epic with gaps #232');
   assert.deepEqual(row(233).blocked_by_epic_gaps, [232]);
@@ -806,7 +806,7 @@ test('a replanned epic (not yet for the human) is not waiting for a human, but i
     human: false,
     reason: 'x',
   });
-  const status = buildStatus(config, jobs, clock);
+  const status = buildStatus({ config, jobs, now: clock });
   assert.equal(status.waiting_for_human.length, 0);
   assert.equal(
     status.issues.find((entry) => entry.issue === repo + '#233').state,

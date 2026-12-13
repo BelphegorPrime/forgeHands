@@ -1,0 +1,170 @@
+import { controlSnapshot } from '../../agent/control.ts';
+import { runtimeLimitSnapshot } from '../../agent/control-limits.ts';
+import type { RevertRate } from '../../agent/revert-rate.ts';
+import type { WorkspaceState } from '../../agent/workspace.ts';
+import type { DryWrite } from '../../dry.ts';
+import type { E2eState } from '../../e2e/controller.ts';
+import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
+import type { Factory } from '../factory.ts';
+
+// A type alias, not an interface: it carries the internal fields `created` and `infra_wait`, which buildStatus strips, so it is not the published Run schema.
+export type Run = {
+  label: string;
+  kind: string;
+  status: string;
+  result: string | undefined;
+  conversation: null;
+  infra_wait: boolean;
+  pr: number | null;
+  started: string | null;
+  finished: string | null;
+  cost: number | null;
+  retry_at: number | undefined;
+  waiting_for: number[] | undefined;
+  waiting_for_files: number[] | undefined;
+  waiting_for_run: true | undefined;
+  escalated: string | undefined;
+  fell_back: string | undefined;
+  delivered_on: number | undefined;
+  created: number;
+  resumes: number | undefined;
+  escalated_after: string | undefined;
+  // The run's tokens as OpenHands reported them when its conversations ended (see Dispatcher.countTokens); null when none were reported.
+  tokens: TokenTotals | null;
+};
+
+export interface Summary {
+  merged: number;
+  merged_without_human: number;
+  blocked: number;
+  split: number;
+  // The merges ForgeHands made in the window and how many of them a merged revert undid (see revert-rate.ts); ratio is 0 to 1, null without merges.
+  revert_rate: RevertRate;
+  merge_seconds: { median: number | null; p90: number | null };
+  rounds_per_merged: number | null;
+  rounds_without_commit: number;
+  review_retries: number;
+  error_retries: number;
+  infra_failures: number;
+  infra_by_kind: Record<string, number>;
+  cost: number;
+}
+
+// Runs of one tier in a window, counted from the ledger. `failed` has one entry per reason; `merged_share` is the share of the finished
+// worker runs (kind issue) whose ticket has a merged pull request so far, null without such a run.
+export interface TierStats {
+  started: number;
+  finished: number;
+  failed: Record<string, number>;
+  split: number;
+  fell_back: number;
+  escalated: number;
+  worker_runs_finished: number;
+  worker_runs_merged: number;
+  merged_share: number | null;
+}
+
+// The tokens of the runs of one tier that started in the last 7 days (the sums of the runs' totals, see Dispatcher.countTokens).
+export interface TierTokens {
+  prompt: number;
+  completion: number;
+  cache_read: number;
+}
+
+// The clone breaker as the views publish it (see agent/clone-breaker.ts): state and timing only, never the failures or the trial's owner.
+export interface CloneBreakerStatus {
+  state: BreakerState;
+  since: string | null;
+  retry_at: string | null;
+  trial_until: string | null;
+}
+
+// What the runs of one ticket used: tokens and cost summed over the runs that reported them, in total and per run kind (worker, review, ...).
+// A sum is null when no run reported it (older conversations, a provider without a price), never 0; `runs` counts all runs of the kind,
+// `reported` those with tokens, so a partial sum is visible as such.
+export interface UsageSum {
+  tokens: Required<TokenTotals> | null;
+  cost: number | null;
+  runs: number;
+  reported: number;
+}
+
+export interface IssueUsage extends UsageSum {
+  by_kind: Record<string, UsageSum>;
+}
+
+// One of the most expensive open tickets (by prompt + completion + reasoning tokens).
+export interface ExpensiveIssue {
+  issue: string;
+  issue_url: string | null;
+  title: string;
+  rounds: number;
+  tokens: number;
+  cost: number | null;
+  runs: number;
+}
+
+export interface Status {
+  generated: string;
+  limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
+  // The durable clone breaker at this request (see agent/clone-breaker.ts): open holds every new start, half_open admits one trial.
+  clone_breaker: CloneBreakerStatus;
+  provider_breakers: Record<string, CloneBreakerStatus>;
+  // Where the human is told (no secrets): the channels, the immediate kinds and the time of the digest.
+  notify: { channels: string[]; immediate: string[]; digest: string | null };
+  dry_run: { repositories: string[] | 'all'; would_write: DryWrite[] } | null;
+  summary: Record<
+    string,
+    {
+      last_7_days: Summary;
+      last_30_days: Summary;
+      tiers: Record<string, { last_7_days: TierStats; last_30_days: TierStats; tokens: TierTokens }>;
+    }
+  >;
+  // blocked_by_stuck: the issues of the blocked pull requests this ticket waits behind (directly or through other tickets); state says so too.
+  // blocked_by_epic_gaps: the same for the epics the epic review found open (see epic-gaps.ts).
+  // merge_decision: on an open pull request, the last decision of the merger on it (why an approved pull request waits; see Merger.report).
+  // state_links: the '#n' numbers of the state line mapped to their issue addresses (the same repository); the dashboard links them.
+  issues: {
+    issue: string;
+    issue_url: string | null;
+    title: string;
+    pr: number | null;
+    pr_url: string | null;
+    rounds: number;
+    state: string;
+    state_links: Record<string, string>;
+    blocked_by_stuck: number[];
+    blocked_by_epic_gaps: number[];
+    merge_decision?: { reason: string; at: string };
+    closed?: true;
+    runs: Omit<Run, 'created' | 'infra_wait'>[];
+    usage: IssueUsage;
+  }[];
+  // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
+  expensive: ExpensiveIssue[];
+  // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
+  hidden: number;
+  control: { scopes: ReturnType<typeof controlSnapshot>; runtime_limits?: ReturnType<typeof runtimeLimitSnapshot> };
+  // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
+  // issue_url / pr_url: the forge addresses of the ticket and its pull request (null without a forge); reason_links: as state_links.
+  waiting_for_human: {
+    repository: string;
+    issue: number;
+    issue_url: string | null;
+    pr: number | null;
+    pr_url: string | null;
+    since: string;
+    reason: string;
+    reason_links: Record<string, string>;
+    title?: string;
+  }[];
+  // The workspace cleanup (WORKSPACE_CLEANUP_DIR): the last pass, what it cleaned, the disk usage and a hold; null when it is off.
+  workspace: WorkspaceState | null;
+  // Only while work waits and nothing could start (the last dispatch pass): since when, what holds it back, and the tiers of the quota holds.
+  idle?: { since: string; reasons: IdleCounts; quota_tiers: string[]; cycles: string[] };
+  // The end-to-end suite (E2E_REPO): null while it is off. Added by the server, which owns the controller (see app.ts).
+  e2e?: E2eState | null;
+  // The factory health section: what the dashboard shows about the watchdogs, merge decisions, hand-backs, pre-flight, epic review and deletions (see factory.ts).
+  factory: Factory;
+}

@@ -459,7 +459,7 @@ test('/status.json adds the tokens of the last 7 days per repository and tier, a
     tokens: { prompt: 7, completion: 1, cache_read: 2, cache_write: 0, reasoning: 0 },
     attempts: 0,
   });
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const tiers = status.summary[repo].tiers;
   assert.deepEqual(tiers.free.tokens, { prompt: 150, completion: 15, cache_read: 5 });
   assert.deepEqual(tiers.cheap.tokens, { prompt: 7, completion: 1, cache_read: 2 });

@@ -112,7 +112,7 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
 
 test('the summary counts a fixed ledger per repository for 7 and 30 days', () => {
-  const { summary } = buildStatus(loadConfig(env()), ledger(true), NOW);
+  const { summary } = buildStatus({ config: loadConfig(env()), jobs: ledger(true), now: NOW });
   const week = summary[repo].last_7_days;
   assert.deepEqual(week, {
     merged: 1,
@@ -143,7 +143,7 @@ test('the summary counts a fixed ledger per repository for 7 and 30 days', () =>
 });
 
 test('a repository without work shows zeros and no times', () => {
-  const { summary } = buildStatus(loadConfig(env()), ledger(), NOW);
+  const { summary } = buildStatus({ config: loadConfig(env()), jobs: ledger(), now: NOW });
   assert.deepEqual(summary['owner/quiet'].last_30_days, {
     merged: 0,
     merged_without_human: 0,
@@ -182,7 +182,7 @@ test('dashboard tickets link to issues and pull requests using safe forge URLs',
     },
   });
 
-  const ticket = buildStatus(config, jobs, NOW).issues[0];
+  const ticket = buildStatus({ config, jobs, now: NOW }).issues[0];
   assert.equal(ticket.issue_url, 'https://forge.example/owner/hello/issues/7');
   assert.equal(ticket.pr_url, 'https://forge.example/owner/hello/pulls/77');
 });
@@ -203,7 +203,7 @@ test('dashboard status distinguishes queued and running workers', () => {
     });
   }
 
-  const { issues } = buildStatus(config, jobs, NOW);
+  const { issues } = buildStatus({ config, jobs, now: NOW });
   assert.equal(issues.find((issue) => issue.issue === repo + '#7')?.state, 'queued: worker');
   assert.equal(issues.find((issue) => issue.issue === repo + '#8')?.state, 'worker running');
 });
@@ -220,7 +220,7 @@ test('the page refreshes itself, shows the summary and escapes titles', () => {
       issue: { number: 7, title: '<script>alert(1)</script> & "x"' },
     },
   });
-  const html = renderStatus(buildStatus(loadConfig(env()), jobs, NOW));
+  const html = renderStatus(buildStatus({ config: loadConfig(env()), jobs, now: NOW }));
   assert.match(html, /<meta http-equiv="refresh" content="\d+">/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; &quot;x&quot;/);
@@ -501,7 +501,7 @@ test('dashboard session cookies expire and reject tampering', () => {
 test('dry-run jobs stay out of the summary, a bot pull request counts as a ticket', () => {
   const config = loadConfig(env());
   const jobs = ledger();
-  const before = buildStatus(config, jobs, NOW).summary[repo].last_7_days;
+  const before = buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days;
   jobs.add({
     key: repo + '#8:ai:ready',
     label: 'ai:ready',
@@ -515,7 +515,7 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
       issue: { number: 8, title: 'dry' },
     },
   });
-  assert.deepEqual(buildStatus(config, jobs, NOW).summary[repo].last_7_days, before);
+  assert.deepEqual(buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days, before);
   jobs.add({
     key: repo + '!pr9:ai:ready',
     label: 'ai:ready',
@@ -535,7 +535,7 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
     }),
     true,
   );
-  const week = buildStatus(config, jobs, NOW).summary[repo].last_7_days;
+  const week = buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days;
   assert.deepEqual([week.merged, week.merged_without_human, week.cost], [2, 2, 2.25]);
 });
 
@@ -558,7 +558,7 @@ test('ForgeHands notes merges, blocks and splits on the ticket; a human merge do
   dispatcher.noteTicket(repo + '#5', { merged_at: 1, merged_by: 'human' });
   assert.equal(five.merged_by, 'agent');
   assert.equal(jobs.noteTicket(repo + '#99', { split_at: NOW }), false);
-  const week = buildStatus(config, jobs, NOW).summary[repo].last_7_days;
+  const week = buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days;
   assert.deepEqual([week.merged, week.merged_without_human], [2, 1]); // #5 was blocked on the way
 });
 
@@ -597,9 +597,12 @@ test('status.json gives the forge addresses of tickets, pull requests and the nu
     [forgejo, 'https://forge.example/owner/hello', '/issues/', '/pulls/'],
     [gitlab, 'https://gitlab.example/owner/hello', '/-/issues/', '/-/merge_requests/'],
   ]) {
-    const status = buildStatus(config, jobs, NOW, undefined, [
-      { repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'label' },
-    ]);
+    const status = buildStatus({
+      config,
+      jobs,
+      now: NOW,
+      waiting: [{ repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'label' }],
+    });
     const ticket = status.issues.find((row) => row.issue === repo + '#7');
     assert.equal(ticket.state, 'waiting for #54, #55');
     assert.deepEqual(ticket.state_links, { 54: base + issues + '54', 55: base + issues + '55' });
@@ -627,9 +630,14 @@ test('without a forge the status gives no addresses, and a state keeps its plain
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
-  const status = buildStatus(loadConfig(env()), jobs, NOW, undefined, [
-    { repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'epic stays open after its review: #9 open' },
-  ]);
+  const status = buildStatus({
+    config: loadConfig(env()),
+    jobs,
+    now: NOW,
+    waiting: [
+      { repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'epic stays open after its review: #9 open' },
+    ],
+  });
   const ticket = status.issues[0];
   assert.equal(ticket.state, 'waiting for #54');
   assert.equal(ticket.issue_url, null);
@@ -657,9 +665,12 @@ test('the server-rendered status links every issue and pull request number, stat
     event: { repository: { full_name: repo }, issue: { number: 8, title: 'Ticket 8' }, pull_request: { number: 80 } },
   });
   const html = renderStatus(
-    buildStatus(config, jobs, NOW, undefined, [
-      { repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'label' },
-    ]),
+    buildStatus({
+      config,
+      jobs,
+      now: NOW,
+      waiting: [{ repository: repo, issue: 7, pr: 70, since: NOW - HOUR, reason: 'label' }],
+    }),
   );
   const link = (url, text) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + text + '</a>';
   assert.ok(html.includes(link('https://forge.example/owner/hello/issues/7', 'owner/hello#7')), 'ticket link');
@@ -686,7 +697,7 @@ test('the server-rendered status shows no links without a forge', () => {
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
-  const html = renderStatus(buildStatus(loadConfig(env()), jobs, NOW));
+  const html = renderStatus(buildStatus({ config: loadConfig(env()), jobs, now: NOW }));
   assert.doesNotMatch(html, /<a href="https?:/);
   assert.match(html, /waiting for #54/);
 });
@@ -700,7 +711,7 @@ test('the operator tickets reach status.json with their forge addresses', () => 
     title: 'Set up the Postgres backup',
     at: NOW - HOUR,
   });
-  const list = buildStatus(config, jobs, NOW).factory.operator_tickets.list;
+  const list = buildStatus({ config, jobs, now: NOW }).factory.operator_tickets.list;
   assert.deepEqual(list, [
     {
       issue: repo + '#7',
@@ -737,7 +748,7 @@ test('humanWaitRows matches buildStatus waiting_for_human', () => {
   ];
 
   const rows = humanWaitRows(config, jobs, waiting);
-  assert.deepEqual(rows, buildStatus(config, jobs, NOW, undefined, waiting).waiting_for_human);
+  assert.deepEqual(rows, buildStatus({ config, jobs, now: NOW, waiting }).waiting_for_human);
   assert.equal(rows.length, 4);
   assert.deepEqual(
     rows.map((row) => row.issue),

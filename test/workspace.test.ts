@@ -1,17 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, rm, symlink, utimes } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { Workspace, nodeFs } from '../src/agent/workspace.ts';
 import { buildPrompt, workspaceName, workspacePath } from '../src/agent/prompt.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { buildStatus } from '../src/server/status.ts';
+import { nodeFs, Workspace } from '../src/agent/workspace.ts';
+import { loadConfig } from '../src/config.ts';
 import { gaugeSamples, metrics } from '../src/metrics.ts';
+import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -310,7 +310,7 @@ test('below DISK_MIN_FREE_GB no new run starts and the status says why; a cleanu
   await dispatcher.workspace.run();
   assert.equal(dispatcher.workspace.holding, true);
   assert.equal(dispatcher.scheduler.pickNext(NOW, new Set()), null);
-  const status = buildStatus(s.config, s.jobs, NOW, undefined, [], dispatcher.workspace.state());
+  const status = buildStatus({ config: s.config, jobs: s.jobs, now: NOW, workspace: dispatcher.workspace.state() });
   const issue = status.issues.find((entry) => entry.issue.endsWith('#101'));
   assert.equal(issue.state, 'queued: low disk space (2 GB free)');
   assert.equal(status.workspace.hold, 'low disk space (2 GB free)');

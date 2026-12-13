@@ -2,15 +2,15 @@
 // Tickets and pull requests deleted in the forge: a 404 of the ticket's own read drops its waiting and queued jobs (status `deleted`, once, one log
 // line); a 404 of the dependencies alone does not; running jobs are left alone; the ledger sync reads waiting and queued tickets as well.
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { buildStatus } from '../src/server/status.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -227,12 +227,15 @@ test('a ticket the forge deleted with only finished jobs (a ghost) leaves the op
   t.fg.gone.add(30);
   await t.dispatcher.ledgerSync.run();
   assert.notEqual(
-    buildStatus(t.config, t.jobs, clock).issues.find((issue) => issue.issue === repo + '#30').state,
+    buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues.find((issue) => issue.issue === repo + '#30')
+      .state,
     'deleted in the forge',
     'one 404: not yet',
   );
   await t.dispatcher.ledgerSync.run();
-  const ticket = buildStatus(t.config, t.jobs, clock).issues.find((issue) => issue.issue === repo + '#30');
+  const ticket = buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues.find(
+    (issue) => issue.issue === repo + '#30',
+  );
   assert.equal(ticket.state, 'deleted in the forge');
   assert.equal(ticket.closed, true, 'out of the open list, in the closed list');
   assert.equal(done.archived_view, true);
@@ -320,7 +323,7 @@ test('the status page shows a deleted ticket as deleted, in the closed list, and
   t.fg.depsMissing.add(20);
   addJob(t, 20, 'waiting', { waiting_for: [5] });
   await t.dispatcher.reminder.startForgotten();
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const ticket = status.issues.find((issue) => issue.issue === repo + '#20');
   assert.equal(ticket.state, 'deleted');
   assert.equal(ticket.closed, true);

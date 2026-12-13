@@ -459,7 +459,7 @@ test('tickets that wait, directly or transitively, behind a blocked pull request
   waiting(60, 56);
   waiting(61, 60);
   waiting(62, 99);
-  const status = buildStatus(t.config, t.jobs, clock);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const row = (issue) => status.issues.find((entry) => entry.issue === repo + '#' + issue);
   assert.deepEqual(row(60).blocked_by_stuck, [56]);
   assert.equal(row(60).state, 'waiting behind stuck #56');
@@ -495,13 +495,15 @@ test('a blocked pull request that is closed leaves the chain', async () => {
   });
   await t.dispatcher.sweep.run();
   assert.deepEqual(
-    buildStatus(t.config, t.jobs, clock).issues.find((entry) => entry.issue === repo + '#60').blocked_by_stuck,
+    buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues.find((entry) => entry.issue === repo + '#60')
+      .blocked_by_stuck,
     [56],
   );
   world.pulls[0].state = 'closed';
   await t.dispatcher.sweep.run();
   assert.deepEqual(
-    buildStatus(t.config, t.jobs, clock).issues.find((entry) => entry.issue === repo + '#60').blocked_by_stuck,
+    buildStatus({ config: t.config, jobs: t.jobs, now: clock }).issues.find((entry) => entry.issue === repo + '#60')
+      .blocked_by_stuck,
     [],
   );
 });
