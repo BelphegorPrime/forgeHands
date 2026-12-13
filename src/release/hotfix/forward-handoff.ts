@@ -1,7 +1,7 @@
-import type { JobStore } from '../store/jobs.ts';
-import type { Forge } from '../types/forge.ts';
-import { proposeHotfixForwardPort } from './hotfix-forward-pr.ts';
-import { storedHotfixForPull } from './hotfix-worker.ts';
+import type { JobStore } from '../../store/jobs.ts';
+import type { Forge } from '../../types/forge.ts';
+import { proposeHotfixForwardPort } from './forward-pr.ts';
+import { storedHotfixForPull } from './worker.ts';
 
 type Proposal = Parameters<typeof proposeHotfixForwardPort>[0];
 type Evidence = Proposal['evidence'];
