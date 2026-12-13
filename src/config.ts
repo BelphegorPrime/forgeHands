@@ -12,6 +12,7 @@ import { SCENARIO_NAMES } from './e2e/scenarios.ts';
 import { FORGES } from './forge/index.ts';
 import { parseNotify } from './notify/config.ts';
 import { parseCommentTime } from './release/held-intent.ts';
+import { parseReleasePlanModel } from './release/plan-generator.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from './release-config.ts';
 import type { ForgeKind } from './types/forge.ts';
 import type {
@@ -531,6 +532,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     throw new Error(
       'FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo direct mode, and an authorized release scope',
     );
+  const releasePlanModel = parseReleasePlanModel(
+    env.FORGEJO_RELEASE_PLAN_MODEL_URL,
+    env.FORGEJO_RELEASE_PLAN_MODEL_ID,
+    env.FORGEJO_RELEASE_PLAN_MODEL_TOKEN,
+  );
+  if (releasePlanModel && releasePlanFrom === null)
+    throw new Error('release plan model requires FORGEJO_RELEASE_PLAN_FROM');
+  if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'FORGEJO_RELEASE_PLAN_MODEL_TOKEN'))
+    throw new Error('FORGEJO_RELEASE_PLAN_MODEL_TOKEN must not be listed in AGENT_SECRETS');
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -582,6 +592,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseCommandRecord,
     releaseHoldFrom,
     releasePlanFrom,
+    releasePlanModel,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),

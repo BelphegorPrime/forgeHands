@@ -1,3 +1,4 @@
+import type { ReleasePlanModel } from './release/plan-generator.ts';
 // Shared shapes. The Forgejo and OpenHands payloads are untrusted JSON: they are read as `Json` and narrowed in the normalizers.
 export type Json = any;
 
@@ -176,6 +177,7 @@ interface BaseConfig {
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
   releasePlanFrom?: number | null;
+  releasePlanModel?: ReleasePlanModel | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
