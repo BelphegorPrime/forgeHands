@@ -28,9 +28,10 @@ import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { signPayload } from '../webhook/security.ts';
-import { hasBearerToken, hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
+import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
 import { e2eSection } from './status/e2e.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
+import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
@@ -123,38 +124,17 @@ export function createApp(
     e2e: e2eSection(e2e),
   });
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
-    // Without STATUS_TOKEN the page and the metrics are closed, unless STATUS_PUBLIC=1 opens them on purpose: they show ticket titles, pull
-    // requests and costs, and an open default was too easy to leave exposed.
-    if (!config.statusToken) {
-      if (config.statusPublic) return true;
-      res.writeHead(401, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(
-        JSON.stringify({
-          error: 'status_closed',
-          message:
-            'Set STATUS_TOKEN to protect the status page, or STATUS_PUBLIC=1 to open it to everybody who can reach this port.',
-        }),
-      );
+    const decision = decideStatusAccess(config, {
+      authorization: req.headers.authorization,
+      cookie: req.headers.cookie,
+      forwardedProto: req.headers['x-forwarded-proto'],
+    });
+    if (!decision.allowed) {
+      res.writeHead(decision.status, decision.headers);
+      res.end(JSON.stringify(decision.body));
       return false;
     }
-    const authorized = hasToken(req.headers.authorization, config.statusToken);
-    if (!authorized && !hasStatusSession(req.headers.cookie, config.statusToken)) {
-      res.writeHead(401, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'www-authenticate': 'Basic realm="ForgeHands", charset="UTF-8"',
-      });
-      res.end(JSON.stringify({ error: 'unauthorized' }));
-      return false;
-    }
-    if (authorized) {
-      const secure =
-        String(req.headers['x-forwarded-proto'] || '')
-          .split(',')[0]
-          .trim()
-          .toLowerCase() === 'https';
-      res.setHeader('set-cookie', statusSessionCookie(config.statusToken, Date.now(), secure));
-    }
+    if (decision.setCookie) res.setHeader('set-cookie', decision.setCookie);
     return true;
   };
   const priorityOperator =
