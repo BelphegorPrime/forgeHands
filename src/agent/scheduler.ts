@@ -8,6 +8,7 @@ import type { AttemptRecord, Job, Json, ProviderWait, Route } from '../types.ts'
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { controlBlocks } from './control.ts';
+import { activeRuntimeLimits } from './control-limits.ts';
 import type { Dispatcher } from './dispatch.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
@@ -361,17 +362,24 @@ export class Scheduler {
     if (readOnly ? clone.wouldBlock(now) : clone.holds() && !clone.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
     const running = this.host.jobs.list('running');
-    if (running.length >= this.host.config.maxConcurrent) return { reason: 'concurrency', scope: 'global' };
+    const limits = activeRuntimeLimits(this.host.jobs, now)?.values;
+    if (running.length >= (limits?.max_concurrent ?? this.host.config.maxConcurrent))
+      return { reason: 'concurrency', scope: 'global' };
     const effective = this.host.effectiveRoute(job, now).route;
     const tier = effective.tier;
     if ((this.cooldowns.get(tier) || 0) > now) return { reason: 'quota', tier };
-    const tierLimit = effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier;
+    const tierLimits = limits?.max_concurrent_per_tier;
+    const tierOverride = tierLimits && Object.hasOwn(tierLimits, tier) ? tierLimits[tier] : undefined;
+    const tierLimit =
+      tierOverride !== undefined && effective.maxConcurrent !== null
+        ? Math.min(tierOverride, effective.maxConcurrent)
+        : (tierOverride ?? effective.maxConcurrent ?? this.host.config.maxConcurrentPerTier);
     if (running.filter((other) => this.host.tierOf(other) === tier).length >= tierLimit)
       return { reason: 'concurrency', tier, scope: 'tier' };
     const startedLastHour = this.host.jobs
       .list()
       .filter((other) => other.started && other.started > now - 3600000).length;
-    if (startedLastHour >= this.host.config.maxRunsPerHour) return { reason: 'hourly' };
+    if (startedLastHour >= (limits?.max_runs_per_hour ?? this.host.config.maxRunsPerHour)) return { reason: 'hourly' };
     return null;
   }
 
