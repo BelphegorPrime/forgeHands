@@ -585,6 +585,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     throw new Error(
       'FORGEJO_RELEASE_PLAN_PROFILE needs a dedicated OpenHands profile UUID, FORGEJO_RELEASE_PLAN_FROM, and Forgejo access',
     );
+  const hotfixFrom = env.FORGEJO_HOTFIX_HOLD_FROM;
+  const hotfixHoldFrom = hotfixFrom ? parseCommentTime(hotfixFrom) : null;
+  if (
+    hotfixFrom &&
+    (hotfixHoldFrom === null ||
+      !direct ||
+      forge !== 'forgejo' ||
+      !humanLogin ||
+      ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+  )
+    throw new Error(
+      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
+    );
   // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
@@ -668,6 +681,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     releaseProposalFrom,
     releasePlanFrom,
     releasePlanProfile,
+    hotfixHoldFrom,
     priorityLabels: parsePriorityLabels(env.PRIORITY_LABELS),
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),

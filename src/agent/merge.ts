@@ -1,3 +1,4 @@
+import { storedHotfixForPull } from '../release/hotfix-worker.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { DryLog } from '../dry.ts';
 import { isBotPull, pullBranch, REVERT_BRANCH } from './bot.ts';
@@ -204,6 +205,12 @@ export class Merger {
     try {
       const pr = await this.forge.getPull(repository, number);
       if (!pr || pr.state !== 'open' || pr.merged) return 'not_open';
+      // Ordinary approval must not bypass the separate hotfix flow, even after a PR retarget.
+      if (
+        storedHotfixForPull(this.ledger?.list() ?? [], repository, pullBranch(pr)) !== undefined ||
+        storedHotfixForPull(this.ledger?.list() ?? [], repository, event.pull_request?.head_ref ?? '') !== undefined
+      )
+        return 'hotfix_requires_release_flow';
       // Judged from the pull request as Forgejo has it now, not from the event: an agent branch, or a pull request of a listed bot.
       const bot = isBotPull(
         { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos },

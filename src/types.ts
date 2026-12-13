@@ -4,6 +4,7 @@ export type Json = any;
 
 import type { RiskPolicy } from './agent/risk-rules.ts';
 import type { ScenarioResult } from './e2e/runner.ts';
+import type { HotfixWorkerBinding } from './release/hotfix-worker.ts';
 import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
@@ -183,6 +184,8 @@ interface BaseConfig {
   releaseProposalFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
+  /** Optional cutoff for signed, non-executable hotfix holds. */
+  hotfixHoldFrom?: number | null;
 }
 
 // Release admission evidence is passed across webhook admission steps so the decision and its denial side effects operate on one stable sender and label.
@@ -784,6 +787,8 @@ export interface ScopeRequestRecord {
 export interface Job {
   /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
   releaseAuthorization?: ReleaseAuthorization;
+  /** Internally staged; never supplied by a webhook or ticket. */
+  hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
   id: string;
   /** repo#issue:label[:commit] */

@@ -42,17 +42,26 @@ export async function holdReleaseIntent(
   directory: string,
   identity: CommentIdentity,
 ): Promise<'held' | 'already_held' | 'repository_has_hold'> {
+  return holdIntent(directory, identity);
+}
+
+export async function holdHotfixIntent(directory: string, identity: CommentIdentity, base: string) {
+  return holdIntent(directory, identity, base);
+}
+
+async function holdIntent(directory: string, identity: CommentIdentity, hotfixBase?: string) {
   const { repository, issue, commentId, author, createdAt } = identity;
   const body =
     JSON.stringify({
       version: 1,
-      kind: 'forgejo-comment-release-hold',
+      kind: hotfixBase === undefined ? 'forgejo-comment-release-hold' : 'forgejo-comment-hotfix-hold',
       status: 'held',
       repository,
       issue,
       commentId,
       author,
       createdAt,
+      ...(hotfixBase === undefined ? {} : { base: hotfixBase }),
     }) + '\n';
   if (Buffer.byteLength(body) > maxRecordBytes) throw new Error('release hold too large');
   const slot = join(directory, createHash('sha256').update(repository).digest('hex') + '.json');
