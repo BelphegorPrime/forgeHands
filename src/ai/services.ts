@@ -1,7 +1,5 @@
-import 'reflect-metadata';
-
 import { container, instanceCachingFactory } from 'tsyringe';
-import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../decision-client.ts';
+import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from './decision-client.ts';
 
 const decisionClient = Symbol('ai.decision-client');
 
