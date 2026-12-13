@@ -1,4 +1,4 @@
-import { matchTag } from './semver.ts';
+import { matchTag } from '../semver.ts';
 
 export const hotfixWorkerEvent = 'issue.hotfix-worker';
 
@@ -69,7 +69,7 @@ export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {
 
 /** Undefined is unrelated; null is a recognized hotfix with invalid or ambiguous persisted evidence. */
 export function storedHotfixForPull(
-  jobs: readonly import('../types.ts').Job[],
+  jobs: readonly import('../../types.ts').Job[],
   repository: string,
   headRef: string,
 ): HotfixWorkerBinding | null | undefined {
@@ -90,7 +90,7 @@ export function storedHotfixForPull(
 
 export function hotfixPullMatches(
   binding: HotfixWorkerBinding,
-  pull: import('../types/forge.ts').PullRequest,
+  pull: import('../../types/forge.ts').PullRequest,
   number: number,
   sha: string,
 ): boolean {
