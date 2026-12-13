@@ -60,6 +60,34 @@ export interface FileResult {
   remaining: number;
   failed: boolean;
   linked: boolean;
+  incomplete?: {
+    notConfirmedCreated: number;
+    notConfirmedLinked: number[];
+    notConfirmedLabeled: number[];
+    capped: number;
+    ineligible: number;
+  };
+}
+
+// A failed response is not proof that the forge did not apply a write. Report only acknowledged progress.
+function incompleteFilingSummary(result: FileResult): string {
+  const ids = (numbers: number[]) => numbers.map((number) => '#' + number).join(', ');
+  const parts = ['ForgeHands: fallback ticket filing could not cover every verified gap of this epic.'];
+  if (result.created.length)
+    parts.push('Confirmed created: ' + ids(result.created) + '. Do not recreate these tickets.');
+  const incomplete = result.incomplete;
+  if (incomplete) {
+    if (incomplete.notConfirmedCreated)
+      parts.push('Planned gaps without confirmed ticket creation: ' + incomplete.notConfirmedCreated + '.');
+    if (incomplete.notConfirmedLinked.length)
+      parts.push('Tickets without a confirmed dependency link: ' + ids(incomplete.notConfirmedLinked) + '.');
+    if (incomplete.notConfirmedLabeled.length)
+      parts.push('Tickets without a confirmed worker label: ' + ids(incomplete.notConfirmedLabeled) + '.');
+    if (incomplete.capped) parts.push('Eligible gaps left out by EPIC_GAP_MAX_TICKETS: ' + incomplete.capped + '.');
+    if (incomplete.ineligible) parts.push('Gaps without eligible filing evidence: ' + incomplete.ineligible + '.');
+  }
+  parts.push('Check the review and reconcile existing tickets, links and labels before retrying.');
+  return parts.join(' ');
 }
 
 // These commands are data in the draft; the narrow grammar prevents an automatic route from acquiring
@@ -412,15 +440,9 @@ export class EpicGaps {
         rereview: false,
         reason: 'epic gap filing incomplete',
       });
-      const created = filed.created.map((child) => '#' + child).join(', ');
-      await this.hooks.hand(
-        planner.event,
-        'ForgeHands: fallback ticket filing could not cover every verified gap of this epic. ' +
-          (created ? 'Created: ' + created + '. ' : '') +
-          'Check the review and the new dependencies before retrying.',
-        'epic_gaps',
-        { reason: 'epic gap filing incomplete' },
-      );
+      await this.hooks.hand(planner.event, incompleteFilingSummary(filed), 'epic_gaps', {
+        reason: 'epic gap filing incomplete',
+      });
       metrics.inc('forgehands_epic_gaps_total', { action: 'handed_no_plan' });
       return 'handed_no_plan';
     }
@@ -732,11 +754,13 @@ export class EpicGaps {
         }
       }
       let linked = false;
+      let confirmedLinks = 0;
       if (created.length > 0) {
         linked = true;
         for (const child of created) {
           try {
             await this.forge.addDependency(repository, epic, child);
+            confirmedLinks++;
           } catch (error) {
             linked = false;
             this.logger.error(
@@ -748,10 +772,14 @@ export class EpicGaps {
         }
       }
       let labeled = false;
+      let confirmedLabels = 0;
       if (linked && created.length > 0 && (await stillCurrent())) {
         try {
           const label = await this.forge.findOrCreateLabel(repository, worker, '#0e8a16');
-          for (const child of created) await this.forge.addLabels(repository, child, [label], 'issue');
+          for (const child of created) {
+            await this.forge.addLabels(repository, child, [label], 'issue');
+            confirmedLabels++;
+          }
           claim.labeled = true;
           labeled = true;
           await persistClaim();
@@ -766,7 +794,17 @@ export class EpicGaps {
             ? 'filed'
             : 'partial';
       await persistClaim();
-      return { status, created, remaining, failed, linked };
+      const result: FileResult = { status, created, remaining, failed, linked };
+      if (status === 'partial' || failed) {
+        result.incomplete = {
+          notConfirmedCreated: n - created.length,
+          notConfirmedLinked: created.slice(confirmedLinks),
+          notConfirmedLabeled: created.slice(confirmedLabels),
+          capped: supported.length - n,
+          ineligible: drafts.tickets.length - supported.length + drafts.unresolved,
+        };
+      }
+      return result;
     } finally {
       this.filing.delete(filingKey);
     }
