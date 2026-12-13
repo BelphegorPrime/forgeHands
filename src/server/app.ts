@@ -6,9 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
 import { parseLimitRequest, runtimeLimitSnapshot } from '../agent/control-limits.ts';
-import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
-import { buildQueue } from '../agent/queue.ts';
 import { DryLog, isDry } from '../dry.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
@@ -161,39 +159,11 @@ export function createApp(
     }
     return true;
   };
-  const priorityOperator =
-    config.mode === 'direct' && dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') {
       return json(res, 200, { status: 'ok' });
     }
     const pathname = req.url?.split('?')[0];
-    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
-      if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
-      if (req.method === 'GET') return json(res, 200, priorityOperator.capability);
-      if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
-        return json(res, 400, { error: 'expected_json' });
-      let raw: Buffer;
-      const limit = 8192;
-      if (Number(req.headers['content-length']) > limit) {
-        req.resume();
-        return json(res, 413, { error: 'invalid_body' });
-      }
-      try {
-        raw = await readBody(req, limit);
-      } catch (error) {
-        return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
-      }
-      const input = decodeJsonText(raw.toString('utf8'));
-      if (!input.ok) return json(res, 400, { error: 'invalid_priority_request' });
-      const result = await priorityOperator.change(input.value);
-      return json(res, result.status, result.body);
-    }
-
     const controlRead = req.method === 'GET' && pathname === '/api/control';
     const controlAction =
       req.method !== 'POST'
@@ -316,15 +286,6 @@ export function createApp(
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
     const statusPath = req.url?.split('?')[0];
     const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
-    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher && config.mode === 'direct') {
-      if (!authenticateStatus(req, res)) return;
-      const selection = new URLSearchParams(req.url?.split('?').slice(1).join('?')).getAll('repository');
-      if (selection.length !== 1 || !selection[0]) return json(res, 400, { error: 'repository_required' });
-      const repository = selection[0].toLowerCase();
-      if (!config.allowedRepos.has(repository)) return json(res, 404, { error: 'unknown_repository' });
-      return json(res, 200, buildQueue(dispatcher, repository, dispatcher.now()));
-    }
-
     if (
       req.method === 'GET' &&
       (statusPath === '/status' || statusPath === '/status.json' || req.url === '/metrics') &&
@@ -395,22 +356,6 @@ export function createApp(
     const body = decodedBody.value;
     const event = forge.eventName(req.headers);
     const direct = config.mode === 'direct';
-    // After HMAC verification, drop label and audit-comment echoes from the dedicated control identity before
-    // normal trigger discovery and label attribution. Its capability is not general event admission.
-    if (config.priorityControl && (event === 'issues' || event === 'issue_comment')) {
-      const row = recordFields(body);
-      const actor = recordFields(row.sender).login;
-      if (
-        typeof actor === 'string' &&
-        actor.toLowerCase() === config.priorityControl.login &&
-        (event === 'issue_comment' ||
-          ['label_updated', 'labeled', 'unlabeled', 'label_cleared'].includes(String(row.action)))
-      ) {
-        delivered('ignored');
-        return json(res, 202, { status: 'ignored' });
-      }
-    }
-
     // Reserve this command before ordinary comment routing so it cannot restart an issue while the feature is off.
     const releasePayload = config.forge === 'forgejo' && event === 'issue_comment' ? recordFields(body) : {};
     const commentFields = recordFields(releasePayload.comment);
