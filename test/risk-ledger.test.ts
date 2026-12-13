@@ -475,7 +475,7 @@ test('malformed risk collections are ignored without discarding the ledger', asy
     assert.equal(store.riskRecords.size, 0);
     await store.persist(valid.assessedAt);
     const saved = JSON.parse(await readFile(file, 'utf8'));
-    assert.equal(saved.version, 4);
+    assert.equal(saved.version, LEDGER_VERSION);
     assert.deepEqual(saved.labels, labels);
     assert.equal(Object.hasOwn(saved, 'risk_records'), false);
   }
