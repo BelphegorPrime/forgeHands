@@ -275,6 +275,21 @@ function parseEpicCloseHoldRepos(value: string | undefined, allowed: Set<string>
   return repos;
 }
 
+function parseEpicManagedRepos(value: string | undefined, allowed: Set<string>, forge: string): Set<string> {
+  const repos = new Set(
+    (value || '')
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  if (repos.size && forge === 'gitlab')
+    throw new Error('EPIC_MANAGED_REPOS is supported only with FORGE=forgejo or FORGE=gitea');
+  for (const repo of repos) {
+    if (!allowed.has(repo)) throw new Error('EPIC_MANAGED_REPOS entry ' + repo + ' is not in ALLOWED_REPOS');
+  }
+  return repos;
+}
+
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
   const repos = new Set(
     (value || '')
@@ -374,7 +389,7 @@ function releaseField(repository: string, field: string): ReleaseFieldContext {
 // RELEASE_REPOS: {"owner/repo": {"tag_pattern": "v{version}", "version_files": ["package.json"], "changelog_path": "CHANGELOG.md",
 // "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}}}. Opt-in only: a repository
 // without an entry gets no release settings, and loading them starts no route. Every error names the repository and field, never the value.
-function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
+export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
   const repos = new Map<string, ReleaseRepoSettings>();
   if (!raw || !raw.trim()) return repos;
   const decoded = decodeJsonConfigObject(raw);
@@ -508,6 +523,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       .filter(Boolean),
   );
   const epicCloseHoldRepos = parseEpicCloseHoldRepos(env.EPIC_CLOSE_HOLD_REPOS, allowedRepos, forge);
+  const epicManagedRepos = parseEpicManagedRepos(env.EPIC_MANAGED_REPOS, allowedRepos, forge);
   const direct = Boolean(env.OPENHANDS_API_URL);
   if (!direct && (env.E2E_REPO || '').trim())
     throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
@@ -711,6 +727,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     priorityAgingHours: priorityAgingHours(env.PRIORITY_AGING_HOURS),
     priorityInherit: priorityInherit(env.PRIORITY_INHERIT),
     priorityControl,
+    splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
   };
 
   if (!direct) {
@@ -891,6 +908,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,
     routes,
+    attemptPublicModels: new Set(
+      (env.ATTEMPT_PUBLIC_MODELS ?? '')
+        .split(',')
+        .map((model) => model.trim())
+        .filter(Boolean),
+    ),
     mergePolicy,
     mergeMethod,
     // The label that asks for another round: the first route on pull requests (the reviewer sets it, a human may too).
@@ -977,7 +1000,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     // When a worker run on an issue ends without finishing (paused at its iteration limit, stuck, timed out) the issue is probably too big:
     // this label (the planner route, e.g. ai:plan) is added so that the planner splits it into slices. Empty: off, a human is called.
     splitLabel: env.SPLIT_LABEL?.trim() || null,
-    splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
     // TICKET_PREFLIGHT (1 by default, 0 = off): a worker's ticket with a broken Steps, Files or Acceptance section starts no run (src/agent/preflight.ts).
     ticketPreflight: ticketPreflightOf(env.TICKET_PREFLIGHT),
     // TICKET_PREFLIGHT_BLOCK: the rules whose findings reject a ticket (default 2,3); the other findings are advisory and go into the prompt.
@@ -1091,6 +1113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
         ? 0
         : (positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number),
     epicCloseHoldRepos,
+    epicManagedRepos,
     epicLabels: new Set(
       (env.EPIC_LABEL || 'ai:plan,ai:close')
         .split(',')

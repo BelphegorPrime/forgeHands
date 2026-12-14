@@ -151,6 +151,8 @@ interface BaseConfig {
   priorityAgingHours: number;
   /** PRIORITY_INHERIT: whether dependencies inherit blocked-ticket priority. */
   priorityInherit: boolean;
+  /** SPLIT_DEPTH: cap on automatic exhaustion splits in direct mode (0 to 10); 0 means unlimited. */
+  splitDepth: number;
 
   /** FORGE: which forge ForgeHands talks to. */
   forge: ForgeKind;
@@ -214,6 +216,8 @@ export interface DirectConfig extends BaseConfig {
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
+  /** Public model identifiers for aggregate attempt analytics. Empty by default. */
+  attemptPublicModels?: ReadonlySet<string>;
   mergePolicy: Map<string, MergeRule>;
   mergeMethod: string;
   changesLabel: string;
@@ -270,7 +274,6 @@ export interface DirectConfig extends BaseConfig {
   quotaHoldMaxMs: number;
   quotaGiveUpMs: number;
   splitLabel: string | null;
-  splitDepth: number;
   /** TICKET_PREFLIGHT (on by default, 0 = off): a worker's ticket that breaks a rule of src/agent/preflight.ts starts no run. */
   ticketPreflight: boolean;
   /** TICKET_PREFLIGHT_BLOCK: the rule numbers (1 to 4) whose findings reject a ticket; the other findings are advisory. Default [2, 3]. */
@@ -352,6 +355,8 @@ export interface DirectConfig extends BaseConfig {
   epicLabels: Set<string>;
   /** EPIC_CLOSE_HOLD_REPOS: allowlisted repositories with guarded ForgeHands merge-driven Epic close paths. */
   epicCloseHoldRepos: Set<string>;
+  /** EPIC_MANAGED_REPOS: allowlisted repositories opting into ForgeHands-managed Epic E2E paths. */
+  epicManagedRepos: Set<string>;
   pollMs: number;
   jobsFile: string;
   /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */
@@ -445,6 +450,8 @@ export interface ProviderBreakerRecord {
   retry_at: number | null;
   trial: BreakerTrial | null;
   failures: ProviderFailureRecord[];
+  /** Persisted only when a confirmed half-open recovery trial succeeds. */
+  recovered_at?: number;
 }
 
 /** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
