@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { readNpmReleaseProof, verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
 import { verifyConfiguredNpmRelease, waitForConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
 
 const name = '@team/app';
@@ -192,4 +196,82 @@ test('wait fails immediately on integrity, authorization, redirects and explicit
       { message: 'npm_registry_unavailable' },
     );
   }
+});
+
+const binding = { repository: 'team/app', tag: 'v' + version, version, commitSha: 'b'.repeat(40), integrity };
+
+test('npm proof survives a fresh read, is repeatable, and is tied to exactly one tagged commit', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'fh-npm-proof-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let tagged = binding.commitSha;
+  const tag = {
+    observe: async (repository: string, name: string) => {
+      assert.equal(repository, binding.repository);
+      assert.equal(name, binding.tag);
+      return { kind: 'present', commitSha: tagged } as const;
+    },
+  };
+  const proof = await verifyAndStoreNpmRelease(directory, config, binding, tag, { send: fixture().send });
+  assert.equal(proof.commitSha, binding.commitSha);
+  assert.equal(proof.integrity, integrity);
+  assert.equal(proof.package, name);
+  assert.deepEqual(await readNpmReleaseProof(directory, config, binding, tag), proof);
+  assert.deepEqual(await verifyAndStoreNpmRelease(directory, config, binding, tag, { send: fixture().send }), proof);
+  assert.equal((await readdir(directory)).length, 1);
+
+  tagged = 'c'.repeat(40);
+  assert.equal(await readNpmReleaseProof(directory, config, binding, tag), null);
+  const moved = { ...binding, commitSha: tagged };
+  await assert.rejects(verifyAndStoreNpmRelease(directory, config, moved, tag, { send: fixture().send }), {
+    message: 'npm_artifact_proof_conflict',
+  });
+  assert.equal(await readNpmReleaseProof(directory, config, moved, tag), null);
+  tagged = binding.commitSha;
+  assert.deepEqual(await readNpmReleaseProof(directory, config, binding, tag), proof);
+});
+
+test('missing or moved tag and mismatched archive leave no durable npm proof', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'fh-npm-proof-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const first = fixture();
+  const absent = { observe: async () => ({ kind: 'absent' }) as const };
+  await assert.rejects(verifyAndStoreNpmRelease(directory, config, binding, absent, { send: first.send }), {
+    message: 'npm_release_tag_not_confirmed',
+  });
+  assert.deepEqual(first.requests, []);
+
+  let reads = 0;
+  const moved = {
+    observe: async () => ({ kind: 'present', commitSha: ++reads === 1 ? binding.commitSha : 'c'.repeat(40) }) as const,
+  };
+  await assert.rejects(verifyAndStoreNpmRelease(directory, config, binding, moved, { send: fixture().send }), {
+    message: 'npm_release_tag_not_confirmed',
+  });
+  const stable = { observe: async () => ({ kind: 'present', commitSha: binding.commitSha }) as const };
+  await assert.rejects(
+    verifyAndStoreNpmRelease(directory, config, binding, stable, { send: fixture(valid, 'wrong').send }),
+    {
+      message: 'npm_tarball_integrity_mismatch',
+    },
+  );
+  assert.deepEqual(await readdir(directory), []);
+});
+
+test('npm proof persistence refuses an invalid release binding or a non-private directory before network reads', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'fh-npm-proof-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const never = {
+    observe: async () => {
+      assert.fail('must not inspect any tag');
+    },
+  };
+  const first = fixture();
+  await assert.rejects(
+    verifyAndStoreNpmRelease(directory, config, { ...binding, tag: 'v0.0.1' }, never, { send: first.send }),
+    { message: 'invalid_npm_release_binding' },
+  );
+  await assert.rejects(verifyAndStoreNpmRelease('.', config, binding, never, { send: first.send }), {
+    message: 'invalid_npm_proof_directory',
+  });
+  assert.deepEqual(first.requests, []);
 });
