@@ -2,7 +2,7 @@ import type { TraceSpan, Tracing } from '../trace.ts';
 // Which queued job starts next, and starting it: the order of the queue, the limits per tier, repository and hour, quota and disk holds,
 // and the start of a conversation.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
@@ -14,6 +14,7 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
+import type { AuditEvent, AuditInput, AuditScope } from '../store/audit.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type {
@@ -29,6 +30,8 @@ import type {
   RouteKind,
 } from '../types.ts';
 import { prKey, ticketKey } from '../utils/keys.ts';
+import { isExactSha } from '../utils/redact.ts';
+import { prAuditCorrelation, ticketAuditCorrelation } from './audit-context.ts';
 import { REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import type { CloneBreaker } from './clone-breaker.ts';
@@ -50,6 +53,35 @@ import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-s
 import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 import type { Workspace } from './workspace.ts';
+
+// The audit store takes only a canonical UUID for an attemptId, so the stable job identity and attempt ordinal are hashed into a
+// version-4 shape. `job.id` is random per store, so it cannot be the input: a restart must reproduce the same evidence.
+function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number): string {
+  const hex = createHash('sha256')
+    .update(job.key + '@' + job.created + '-a' + ordinal, 'utf8')
+    .digest('hex');
+  return (
+    hex.slice(0, 8) +
+    '-' +
+    hex.slice(8, 12) +
+    '-4' +
+    hex.slice(13, 16) +
+    '-8' +
+    hex.slice(17, 20) +
+    '-' +
+    hex.slice(20, 32)
+  );
+}
+
+/** The audit store takes a bounded token, never a free-form route label (the same mapping as the dispatcher's route events). */
+function auditRouteToken(label: string): string {
+  const token = label
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 32);
+  return /^[a-z]/.test(token) ? token : 'route';
+}
 
 // What Scheduler reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -148,6 +180,87 @@ export class Scheduler {
 
   constructor(host: SchedulerHost) {
     this.host = host;
+  }
+
+  /**
+   * Best effort like `safeAudit`: a throw or a refused input never changes whether a run starts or retries. It returns the
+   * stored event because an outcome has to name its intent through `causationId`, which `safeAudit`'s boolean cannot supply.
+   */
+  private recordDispatchAudit(input: AuditInput): AuditEvent | undefined {
+    try {
+      return this.host.jobs.recordAudit(input) ?? undefined;
+    } catch {
+      try {
+        this.host.logger.error('audit record failed');
+      } catch {
+        // Logging is best effort; it must not turn the swallowed failure into a throw.
+      }
+      return undefined;
+    }
+  }
+
+  // The scope, correlation, route token and attempt id of one external start, in the closed codes the audit store accepts.
+  private dispatchAuditInput(
+    job: Job,
+    route: string,
+    attemptId: string,
+    revision: string | undefined,
+    outcome: 'intent' | 'accepted' | 'rejected',
+    reasonCode: 'requested' | 'accepted' | 'failed',
+    causationId?: string,
+  ): AuditInput | undefined {
+    const repository = (job.event.repository?.full_name ?? '').toLowerCase();
+    if (!repository) return undefined;
+    const pullRequest = job.event.pull_request?.number;
+    let scope: AuditScope;
+    let correlationId: string;
+    if (typeof pullRequest === 'number' && Number.isSafeInteger(pullRequest) && pullRequest > 0) {
+      scope = { kind: 'pull_request', repository, pullRequest };
+      correlationId = prAuditCorrelation(repository, pullRequest);
+    } else {
+      const issue = job.event.issue?.number;
+      if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0) return undefined;
+      scope = { kind: 'ticket', repository, issue };
+      correlationId = ticketAuditCorrelation(repository, issue);
+    }
+    return {
+      sourceKey: { producer: 'openhands', repository, attemptId },
+      correlationId,
+      repository,
+      ...(scope.kind === 'pull_request' ? { pullRequest: scope.pullRequest } : { issue: scope.issue }),
+      attemptId,
+      route,
+      ...(revision !== undefined ? { revision } : {}),
+      scope,
+      actor: 'system',
+      source: 'openhands',
+      type: 'dispatch',
+      outcome,
+      reasonCode,
+      occurredAt: this.host.now(),
+      ...(causationId !== undefined ? { causationId } : {}),
+    };
+  }
+
+  // The outcome of a confirmed or refused start, linked to its intent. An unknown outcome is left unpaired on purpose.
+  private recordDispatchOutcome(
+    job: Job,
+    route: string,
+    attemptId: string,
+    revision: string | undefined,
+    intent: AuditEvent,
+    outcome: 'accepted' | 'rejected',
+  ): void {
+    const input = this.dispatchAuditInput(
+      job,
+      route,
+      attemptId,
+      revision,
+      outcome,
+      outcome === 'accepted' ? 'accepted' : 'failed',
+      intent.eventId,
+    );
+    if (input) this.recordDispatchAudit(input);
   }
 
   // Record a provider-caused interval for a tier. Overlapping/touching intervals merge, preserving the start of the
@@ -752,6 +865,13 @@ export class Scheduler {
     let providerTrial = false;
     let providerConfirmed = false;
     let definitiveProviderStartRejection = false;
+    // The dispatch evidence of this attempt: the intent committed before the POST and, once it is definite, its outcome.
+    let intentEvent: AuditEvent | undefined;
+    let auditRoute = '';
+    let auditAttempt = '';
+    let auditRevision: string | undefined;
+    let startRejected = false;
+    let dispatchOutcomeRecorded = false;
     try {
       const roundStartHead =
         route.kind === 'pull_request' ? await this.host.deliveryCheck.readRoundHead(job) : undefined;
@@ -772,6 +892,22 @@ export class Scheduler {
       providerTrial = admission === 'trial';
       const attempt = traceAttempt();
       jobSpan = attempt.jobSpan;
+      // Commit the intent before the POST, so a process that dies mid-start leaves a durable intent without an outcome
+      // (an `unpaired_intent` gap) instead of losing the evidence. A dry run returned above and writes no dispatch audit.
+      auditAttempt = auditAttemptId(job, (job.attempts ?? 0) + 1);
+      auditRoute = auditRouteToken(fellBack ?? (target && route.escalateTo ? route.escalateTo : (job.label ?? '')));
+      auditRevision = [roundStartHead, job.event.ci?.commit_sha].find((sha) => isExactSha(sha));
+      const intent = this.dispatchAuditInput(job, auditRoute, auditAttempt, auditRevision, 'intent', 'requested');
+      if (intent) {
+        intentEvent = this.recordDispatchAudit(intent);
+        if (intentEvent) {
+          try {
+            await this.host.jobs.persist(now);
+          } catch {
+            // Best effort: a failed commit must not block the start; the intent stays staged for the next write.
+          }
+        }
+      }
       let created: Json;
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
       const startSpan = this.host.tracing.start('openhands.start', jobSpan.context, this.host.now());
@@ -785,6 +921,8 @@ export class Scheduler {
           startSpan.traceparent(),
         );
         if (!response.ok) {
+          // An HTTP answer is a definite refusal except for a timeout (408), where the request may still be running.
+          startRejected = response.status !== 408;
           if (response.status >= 400 && response.status < 500 && response.status !== 408) {
             outcome = 'client_error';
             definitiveProviderStartRejection = true;
@@ -800,6 +938,10 @@ export class Scheduler {
         throw error;
       } finally {
         metrics.inc('forgehands_openhands_start_requests_total', { kind: route.kind, outcome });
+      }
+      if (intentEvent && outcome === 'confirmed') {
+        this.recordDispatchOutcome(job, auditRoute, auditAttempt, auditRevision, intentEvent, 'accepted');
+        dispatchOutcomeRecorded = true;
       }
       if (providerTrial) {
         await this.host.providerBreaker.confirm(effective.tier, job.id, created.id);
@@ -859,6 +1001,11 @@ export class Scheduler {
       jobSpan.end(attempt.origin ? 'started' : 'recovered_or_internal');
     } catch (error) {
       jobSpan?.end('error');
+      // A definite refusal gets a rejected outcome; a network error, a 408 or an unreadable 2xx record nothing, so the intent stays unpaired.
+      if (intentEvent && !dispatchOutcomeRecorded && startRejected) {
+        this.recordDispatchOutcome(job, auditRoute, auditAttempt, auditRevision, intentEvent, 'rejected');
+        dispatchOutcomeRecorded = true;
+      }
       // An unanswered start is not positive evidence: give the trial back, and the existing attempt and retry handling runs as before.
       // An ambiguous POST can already have started the trial remotely; keep its lease until expiry.
       if (providerTrial && !providerConfirmed && definitiveProviderStartRejection)

@@ -11,8 +11,30 @@ import {
   safeAudit,
   ticketAuditCorrelation,
 } from '../src/agent/audit-context.ts';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
-import { build, ctx, event } from './helpers/direct.ts';
+import { build, ctx, env, event, quiet } from './helpers/direct.ts';
+
+const dispatchEvents = (jobs) =>
+  jobs.auditSnapshot().events.filter((entry) => entry.type === 'dispatch' && entry.source === 'openhands');
+
+// A forge that answers reads and an OpenHands that loses the connection (no HTTP answer) for the conversation start.
+function lostConnectionSend() {
+  return async (url, request) => {
+    const reply = (value) => ({ ok: true, status: 200, json: async () => value });
+    if (String(url).startsWith('https://forge.example/')) {
+      const path = new URL(url).pathname;
+      if (request.method === 'GET' && /\/pulls\/\d+$/.test(path))
+        return reply({ number: 34, state: 'open', title: 'Fix', head: { ref: 'ai/issue-1', sha: 'cafe' } });
+      if (request.method === 'GET' && /\/issues\/\d+$/.test(path))
+        return reply({ number: 9, state: 'open', labels: [{ name: 'ai:ready' }] });
+      return reply(request.method === 'GET' ? [] : { id: 77 });
+    }
+    if (request.method === 'POST' && new URL(url).pathname === '/api/conversations') throw new Error('socket hang up');
+    return reply({});
+  };
+}
 
 function auditInput(overrides = {}) {
   return {
@@ -139,4 +161,105 @@ test('a repeated delivery adds no second observed or accepted event and refuses 
   assert.equal(rejected[0].reasonCode, 'policy');
   assert.equal(rejected[0].route, 'ai-ready');
   assert.equal(rejected[0].correlationId, 'owner/hello#8');
+});
+
+test('a confirmed conversation start records an intent and an accepted outcome linked by causationId', async () => {
+  const { jobs, dispatcher } = await build();
+  const result = await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  assert.equal(result.status, 'queued');
+
+  await dispatcher.tick();
+
+  const events = dispatchEvents(jobs);
+  const intents = events.filter((entry) => entry.outcome === 'intent');
+  const accepted = events.filter((entry) => entry.outcome === 'accepted');
+  assert.equal(intents.length, 1);
+  assert.equal(accepted.length, 1);
+  assert.equal(intents[0].actor, 'system');
+  assert.equal(intents[0].reasonCode, 'requested');
+  assert.equal(intents[0].correlationId, 'owner/hello#7');
+  assert.deepEqual(intents[0].scope, { kind: 'ticket', repository: 'owner/hello', issue: 7 });
+  assert.equal(intents[0].route, 'ai-ready');
+  assert.match(intents[0].attemptId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(accepted[0].attemptId, intents[0].attemptId);
+  assert.equal(accepted[0].reasonCode, 'accepted');
+  assert.equal(accepted[0].causationId, intents[0].eventId);
+  assert.ok(accepted[0].sequence > intents[0].sequence);
+});
+
+test('a refused conversation start records an intent and a rejected outcome linked by causationId', async () => {
+  const { jobs, dispatcher } = await build();
+  ctx.failStarts = true;
+  const result = await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  assert.equal(result.status, 'queued');
+
+  await dispatcher.tick();
+
+  const events = dispatchEvents(jobs);
+  const intents = events.filter((entry) => entry.outcome === 'intent');
+  const rejected = events.filter((entry) => entry.outcome === 'rejected');
+  assert.equal(intents.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(events.filter((entry) => entry.outcome === 'accepted').length, 0);
+  assert.equal(rejected[0].reasonCode, 'failed');
+  assert.equal(rejected[0].causationId, intents[0].eventId);
+  assert.equal(rejected[0].correlationId, 'owner/hello#7');
+});
+
+test('a start whose answer is lost leaves a durable intent with no outcome and an unpaired_intent gap after a restart', async () => {
+  // A reload enforces the 30-day retention against the real clock, so the fake clock must sit near the present.
+  ctx.clock = Date.now();
+  const config = loadConfig(env());
+  const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
+  await jobs.load();
+  const dispatcher = new Dispatcher(config, jobs, lostConnectionSend(), quiet, () => ctx.clock);
+  assert.equal((await dispatcher.enqueue(event('ai:ready', 9), { wake: false })).status, 'queued');
+
+  await dispatcher.tick();
+
+  const job = jobs.list().find((entry) => entry.event.issue.number === 9);
+  assert.equal(job.attempts, 1, 'the existing retry handling still runs');
+  assert.equal(job.next_try, ctx.clock + 60_000, 'and the retry time is unchanged');
+  assert.equal(job.status, 'queued');
+  assert.equal(dispatchEvents(jobs).filter((entry) => entry.outcome === 'intent').length, 1);
+  assert.equal(
+    dispatchEvents(jobs).filter((entry) => entry.outcome === 'accepted' || entry.outcome === 'rejected').length,
+    0,
+    'an unanswered start records no outcome',
+  );
+
+  // The process restarts: a new store reads the same ledger and derives the incomplete evidence from it.
+  const reloaded = new JobStore(join(ctx.dir, 'jobs.json'));
+  await reloaded.load();
+  const intents = reloaded.auditSnapshot().events.filter((entry) => entry.outcome === 'intent');
+  assert.equal(intents.length, 1);
+  assert.equal(
+    reloaded
+      .auditSnapshot()
+      .events.filter(
+        (entry) => entry.type === 'dispatch' && (entry.outcome === 'accepted' || entry.outcome === 'rejected'),
+      ).length,
+    0,
+  );
+  const gaps = reloaded.auditSnapshot().gaps.filter((gap) => gap.kind === 'unpaired_intent');
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0].sequence, intents[0].sequence);
+  assert.equal(gaps[0].correlationId, 'owner/hello#9');
+  const restored = reloaded.list().find((entry) => entry.event.issue.number === 9);
+  assert.equal(restored.attempts, 1, 'the reload keeps the retry count');
+  assert.equal(restored.next_try, ctx.clock + 60_000);
+});
+
+test('a dry run writes no dispatch audit', async () => {
+  const { jobs, dispatcher } = await build({ DRY_RUN: '1' });
+  await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+
+  await dispatcher.tick();
+
+  assert.equal(
+    jobs.list().filter((entry) => entry.status === 'dry').length,
+    1,
+    'a dry run judges and records as usual',
+  );
+  assert.equal(dispatchEvents(jobs).length, 0);
 });
