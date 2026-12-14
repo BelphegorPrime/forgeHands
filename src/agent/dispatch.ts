@@ -22,6 +22,7 @@ import { OperatorTickets } from './operator-tickets.ts';
 import { CloneBreakerPort } from './clone-breaker-port.ts';
 import { E2eQuiesce } from './e2e-quiesce.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
+import { livePorts } from './live-ports.ts';
 import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
@@ -101,11 +102,7 @@ import { Workspace } from './workspace.ts';
 
 export { conversationCost, tokenUsage } from './run-states.ts';
 
-// Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
-// Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
-
-/** Open dependency numbers; `local` records the ones verified to belong to this repository. */
-
+/** The dependency numbers that belong to this repository, for the ledger's local blockers. */
 function localDependencyNumbers(repository: string, dependencies: Issue[]): number[] {
   const own = repository.toLowerCase();
   return dependencies.filter((issue) => issue.dependencyRepository === own).map((issue) => issue.number);
@@ -155,6 +152,10 @@ function auditSubject(event: ForgeEvent): { scope: AuditScope; correlationId: st
   };
 }
 
+/**
+ * Starts OpenHands conversations for queued issues and keeps the load inside the configured limits. The clusters it owns live in their own
+ * modules (see the fields below); this class wires them together and keeps the delegates the callers use.
+ */
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobStore;
@@ -359,405 +360,142 @@ export class Dispatcher {
       startChangesRound: (event) => this.startChangesRound(event),
       reportMerge: (repository, number, outcome, sha) => this.merger.report(repository, number, outcome, sha),
     });
-    // The getters read the dispatcher at call time, so a member replaced later is seen (see ./composition.ts).
-    const d = this;
-    this.commentRestarts = new CommentRestarts({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      issueKey: (event) => d.issueKey(event),
-      enqueueOne: (event) => d.enqueueOne(event),
-      isPlannerLabel: (label) => d.isPlannerLabel(label),
-      tell: (kind, event, facts) => d.tell(kind, event, facts),
-      handoverDeps: () => d.handoverDeps(),
-    });
-    this.epicReviews = new EpicReviews({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      issueKey: (event) => d.issueKey(event),
-      isEpic: (repository, issue) => d.isEpic(repository, issue),
-      tick: () => d.tick(),
-    });
+    // The ports read the dispatcher at call time (livePorts, ./live-ports.ts), so a member replaced later is seen (see ./composition.ts).
+    const d: Dispatcher = this;
+    this.commentRestarts = new CommentRestarts(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        issueKey: (event) => d.issueKey(event),
+        enqueueOne: (event) => d.enqueueOne(event),
+        isPlannerLabel: (label) => d.isPlannerLabel(label),
+        tell: (kind, event, facts) => d.tell(kind, event, facts),
+        handoverDeps: () => d.handoverDeps(),
+      }),
+    );
+    this.epicReviews = new EpicReviews(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        issueKey: (event) => d.issueKey(event),
+        isEpic: (repository, issue) => d.isEpic(repository, issue),
+        tick: () => d.tick(),
+      }),
+    );
     this.releaseHost = releaseFlowPort(this);
-    this.roundBudget = new RoundBudget({
-      get config() {
-        return d.config;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get scheduler() {
-        return d.scheduler;
-      },
-      get providerBreaker() {
-        return d.providerBreaker;
-      },
-      issueKey: (event) => d.issueKey(event),
-      route: (label) => d.route(label),
-    });
-    this.ciOutcomes = new CiOutcomes({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get merger() {
-        return d.merger;
-      },
-      get notifier() {
-        return d.notifier;
-      },
-      get runLifecycle() {
-        return d.runLifecycle;
-      },
-      issueKey: (event) => d.issueKey(event),
-      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
-      roundLimit: (event) => d.roundLimit(event),
-      handoverDeps: () => d.handoverDeps(),
-    });
-    this.controlChanges = new ControlChanges({
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      exclusive: (fn) => d.exclusive(fn),
-      tick: () => d.tick(),
-    });
-    this.closedIssues = new ClosedIssues({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get ticketCleanup() {
-        return d.ticketCleanup;
-      },
-      get waitKeeper() {
-        return d.waitKeeper;
-      },
-      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
-      isEpic: (repository, issue) => d.isEpic(repository, issue),
-      openDependencies: (event, number) => d.openDependencies(event, number),
-      startEpicReview: (event, epic) => d.startEpicReview(event, epic),
-      tick: () => d.tick(),
-    });
-    this.plannerHistory = new PlannerHistory({
-      get config() {
-        return d.config;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      issueKey: (event) => d.issueKey(event),
-      isPlannerLabel: (label) => d.isPlannerLabel(label),
-    });
-    this.operatorTickets = new OperatorTickets({
-      get config() {
-        return d.config;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get notifier() {
-        return d.notifier;
-      },
-      get now() {
-        return d.now;
-      },
-    });
-    this.cloneBreakerPort = new CloneBreakerPort({
-      get config() {
-        return d.config;
-      },
-      get cloneBreaker() {
-        return d.cloneBreaker;
-      },
-      get notifier() {
-        return d.notifier;
-      },
-      get logger() {
-        return d.logger;
-      },
-    });
-    this.e2eQuiesce = new E2eQuiesce({
-      get config() {
-        return d.config;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get ticketCleanup() {
-        return d.ticketCleanup;
-      },
-      get runWatcher() {
-        return d.runWatcher;
-      },
-      get e2eTickets() {
-        return d.e2eTickets;
-      },
-      get cloneBreakerHydrated() {
-        return d.cloneBreakerHydrated;
-      },
-      get now() {
-        return d.now;
-      },
-      loopRunning: () => d.loop.running(),
-      api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
-    });
-    this.sameHeadReviews = new SameHeadReviews({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get send() {
-        return d.send;
-      },
-      get dry() {
-        return d.dry;
-      },
-      get logger() {
-        return d.logger;
-      },
-      enqueueOne: (event) => d.enqueueOne(event),
-    });
-    this.labelTracking = new LabelTracking({
-      get config() {
-        return d.config;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      issueKey: (event) => d.issueKey(event),
-    });
-    this.loop = new DispatchLoop({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get workspace() {
-        return d.workspace;
-      },
-      get ledgerSync() {
-        return d.ledgerSync;
-      },
-      get sweep() {
-        return d.sweep;
-      },
-      get scheduler() {
-        return d.scheduler;
-      },
-      exclusive: (fn) => d.exclusive(fn),
-      pass: () => d.pass(),
-      refreshOperatorInbox: () => d.refreshOperatorInbox(),
-    });
-    this.dispatchPass = new DispatchPass({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get providerBreaker() {
-        return d.providerBreaker;
-      },
-      get cloneBreaker() {
-        return d.cloneBreaker;
-      },
-      get runHistory() {
-        return d.runHistory;
-      },
-      get workspace() {
-        return d.workspace;
-      },
-      get runLifecycle() {
-        return d.runLifecycle;
-      },
-      get waitKeeper() {
-        return d.waitKeeper;
-      },
-      get scheduler() {
-        return d.scheduler;
-      },
-      get idleReporter() {
-        return d.idleReporter;
-      },
-      get branchRefresher() {
-        return d.branchRefresher;
-      },
-      get merger() {
-        return d.merger;
-      },
-      get ticketCleanup() {
-        return d.ticketCleanup;
-      },
-      get epicGaps() {
-        return d.epicGaps;
-      },
-      get reminder() {
-        return d.reminder;
-      },
-      get revertKeeper() {
-        return d.revertKeeper;
-      },
-      get cloneBreakerHydrated() {
-        return d.cloneBreakerHydrated;
-      },
-      set cloneBreakerHydrated(value: boolean) {
-        d.cloneBreakerHydrated = value;
-      },
-      markStarted: (now) => {
-        d.lastStart = now;
-      },
-      startJob: (job, now, lock) => d.startJob(job, now, lock),
-      sendDigest: (now) => d.sendDigest(now),
-    });
-    this.mergedTickets = new MergedTickets({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get waitKeeper() {
-        return d.waitKeeper;
-      },
-      get revertKeeper() {
-        return d.revertKeeper;
-      },
-      get ticketCleanup() {
-        return d.ticketCleanup;
-      },
-      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
-    });
-    this.operatorInboxRefresh = new OperatorInboxRefresh({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get now() {
-        return d.now;
-      },
-      get inbox() {
-        return d.operatorInbox;
-      },
-      forgeLoginForToken: (token, options) => d.forgeLoginForToken(token, options),
-    });
-    this.pushReview = new PushReview({
-      get config() {
-        return d.config;
-      },
-      get forge() {
-        return d.forge;
-      },
-      get jobs() {
-        return d.jobs;
-      },
-      get logger() {
-        return d.logger;
-      },
-      get merger() {
-        return d.merger;
-      },
-      get sweep() {
-        return d.sweep;
-      },
-      enqueue: (event) => d.enqueue(event),
-    });
+    this.roundBudget = new RoundBudget(
+      livePorts(d, ['config', 'jobs', 'scheduler', 'providerBreaker'], {
+        issueKey: (event) => d.issueKey(event),
+        route: (label) => d.route(label),
+      }),
+    );
+    this.ciOutcomes = new CiOutcomes(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'merger', 'notifier', 'runLifecycle'], {
+        issueKey: (event) => d.issueKey(event),
+        noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+        roundLimit: (event) => d.roundLimit(event),
+        handoverDeps: () => d.handoverDeps(),
+      }),
+    );
+    this.controlChanges = new ControlChanges(
+      livePorts(d, ['jobs', 'logger', 'now'], {
+        exclusive: (fn) => d.exclusive(fn),
+        tick: () => d.tick(),
+      }),
+    );
+    this.closedIssues = new ClosedIssues(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'ticketCleanup', 'waitKeeper'], {
+        noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+        isEpic: (repository, issue) => d.isEpic(repository, issue),
+        openDependencies: (event, number) => d.openDependencies(event, number),
+        startEpicReview: (event, epic) => d.startEpicReview(event, epic),
+        tick: () => d.tick(),
+      }),
+    );
+    this.plannerHistory = new PlannerHistory(
+      livePorts(d, ['config', 'jobs'], {
+        issueKey: (event) => d.issueKey(event),
+        isPlannerLabel: (label) => d.isPlannerLabel(label),
+      }),
+    );
+    this.operatorTickets = new OperatorTickets(livePorts(d, ['config', 'jobs', 'logger', 'notifier', 'now'], {}));
+    this.cloneBreakerPort = new CloneBreakerPort(livePorts(d, ['config', 'cloneBreaker', 'notifier', 'logger'], {}));
+    this.e2eQuiesce = new E2eQuiesce(
+      livePorts(d, ['config', 'jobs', 'ticketCleanup', 'runWatcher', 'e2eTickets', 'cloneBreakerHydrated', 'now'], {
+        loopRunning: () => d.loop.running(),
+        api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
+      }),
+    );
+    this.sameHeadReviews = new SameHeadReviews(
+      livePorts(d, ['config', 'forge', 'send', 'dry', 'logger'], {
+        enqueueOne: (event) => d.enqueueOne(event),
+      }),
+    );
+    this.labelTracking = new LabelTracking(
+      livePorts(d, ['config', 'jobs', 'logger', 'now'], {
+        issueKey: (event) => d.issueKey(event),
+      }),
+    );
+    this.loop = new DispatchLoop(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'workspace', 'ledgerSync', 'sweep', 'scheduler'], {
+        exclusive: (fn) => d.exclusive(fn),
+        pass: () => d.pass(),
+        refreshOperatorInbox: () => d.refreshOperatorInbox(),
+      }),
+    );
+    this.dispatchPass = new DispatchPass(
+      livePorts(
+        d,
+        [
+          'config',
+          'forge',
+          'jobs',
+          'logger',
+          'now',
+          'providerBreaker',
+          'cloneBreaker',
+          'runHistory',
+          'workspace',
+          'runLifecycle',
+          'waitKeeper',
+          'scheduler',
+          'idleReporter',
+          'branchRefresher',
+          'merger',
+          'ticketCleanup',
+          'epicGaps',
+          'reminder',
+          'revertKeeper',
+        ],
+        {
+          get cloneBreakerHydrated() {
+            return d.cloneBreakerHydrated;
+          },
+          set cloneBreakerHydrated(value: boolean) {
+            d.cloneBreakerHydrated = value;
+          },
+          markStarted: (now) => {
+            d.lastStart = now;
+          },
+          startJob: (job, now, lock) => d.startJob(job, now, lock),
+          sendDigest: (now) => d.sendDigest(now),
+        },
+      ),
+    );
+    this.mergedTickets = new MergedTickets(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'waitKeeper', 'revertKeeper', 'ticketCleanup'], {
+        noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+      }),
+    );
+    this.operatorInboxRefresh = new OperatorInboxRefresh(
+      livePorts(d, ['config', 'forge', 'logger', 'now'], {
+        get inbox() {
+          return d.operatorInbox;
+        },
+        forgeLoginForToken: (token, options) => d.forgeLoginForToken(token, options),
+      }),
+    );
+    this.pushReview = new PushReview(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'merger', 'sweep'], {
+        enqueue: (event) => d.enqueue(event),
+      }),
+    );
     this.reviews = new ReviewIntake({
       config: () => this.config,
       jobs: () => this.jobs,
