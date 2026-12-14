@@ -561,6 +561,8 @@ export interface ForgeEvent extends BaseEvent {
   revert_retry?: boolean;
   /** A ticket started again by the ticket watchdog (TICKET_STALL_MINUTES): its last run ended without a delivery; the prompt says so. */
   stall_retry?: boolean;
+  /** The exact risk tuple a security review runs for; set only for an enforced risk assessment. */
+  risk_review?: { head: string; merge_base: string | null; policy_revision: string };
 }
 
 /** A push to the default branch. */
