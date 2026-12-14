@@ -1271,3 +1271,16 @@ test('GitLab transport: empty repository builds /api/v4/user, project calls keep
   await transport(repo, 'GET', '/issues');
   assert.equal(sent[1].url, 'https://gitlab.example/api/v4/projects/group%2Fsub%2Fhello/issues');
 });
+
+test('GitLab reads the label inventory one page at a time with per_page and a byte cap', async () => {
+  // The priority path pages the labels and refuses a page it cannot read, so the GitLab page must use GitLab's own query parameter.
+  const calls = [];
+  const rows = [{ id: 3, name: 'prio:high' }];
+  const call = async (...args) => {
+    calls.push(args);
+    return rows;
+  };
+  const forge = createForge({ forge: 'gitlab' }, call);
+  assert.deepEqual(await forge.labelInventoryPage(repo, 2, 50), rows);
+  assert.deepEqual(calls, [[repo, 'GET', '/labels?per_page=50&page=2', undefined, 256000]]);
+});
