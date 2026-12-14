@@ -23,7 +23,7 @@ function wellFormedComplete(diff: unknown, head: string): boolean {
 }
 
 // The caller always gets a diff back: a provider that cannot prove completeness (or whose read throws) is an unknown, not a failure.
-// `onReadFailure` reports a thrown read separately, so an advisory log can name the failure without treating it as evidence.
+// `onReadFailure` reports a thrown read or a sanitized transport marker separately, so an advisory log can name the failure without treating it as evidence.
 export async function readRiskDiff(
   forge: Forge,
   repository: string,
@@ -38,6 +38,10 @@ export async function readRiskDiff(
     // Only a well-formed complete diff or an unknown with a string reason is trusted; every other shape is malformed.
     if (r !== null && typeof r === 'object' && r.status === 'complete') {
       return wellFormedComplete(result, head) ? result : { status: 'unknown', reason: 'malformed diff' };
+    }
+    if (result?.status === 'unknown' && result.readFailure === 'transport') {
+      onReadFailure?.();
+      return { status: 'unknown', reason: 'unverified Forgejo diff' };
     }
     if (r !== null && typeof r === 'object' && r.status === 'unknown' && typeof r.reason === 'string') {
       return result;

@@ -27,7 +27,7 @@ export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[]; 
 export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
 export type RiskDiff =
   | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }
-  | { status: 'unknown'; reason: string };
+  | { status: 'unknown'; reason: string; readFailure?: 'transport' };
 export type RiskAssessment = {
   policyRevision: string;
   diff: { head: string; mergeBase: string } | null;
