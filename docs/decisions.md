@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Dispatcher wrappers: tests call the owning service (2026-12-14, #1454)
+
+The operator chose Option 1 for #1454: the forwarding methods and getters on the facade `Dispatcher` are deleted, and test files call the owning service directly (for example `dispatcher.ticketCleanup.deleteOld`). Only the call path changes; test assertions are unchanged. The facade keeps composition, the forge-event entries and the tick, as the issue says.
+
 ## Hotfix calls go through the Forge with the configured token (2026-12-14)
 
 The operator decided that a hotfix is a special kind of release. Its Forgejo calls (run and job reads for the stage and the approval, the stable-release witness, the forward-port pull request) go through `Forge` methods into the Forgejo client, with the configured forge token (`FORGE_TOKEN`), as the release plan does. The per-binding hotfix and operator tokens are no longer used for these calls. The operator accepts the security change: one credential reads and writes the release and hotfix paths, so the approval check no longer proves the operator's own token. Git protocol calls (clone, fetch, push) remain git operations; they take the configured access from the composition root, not from the Forge. The approval checks themselves (trigger user, inputs, the job) are unchanged.
