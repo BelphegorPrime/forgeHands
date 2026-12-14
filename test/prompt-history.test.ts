@@ -10,9 +10,16 @@ import {
   type PromptHistory,
   readPromptHistory,
 } from '../src/agent/prompt.ts';
-import { buildDigest, historyRepositoryDir, RunHistory, type RunHistorySnapshot } from '../src/agent/run-history.ts';
+import {
+  buildDigest,
+  historyRepositoryDir,
+  historyRoot,
+  RunHistory,
+  type RunHistorySnapshot,
+} from '../src/agent/run-history.ts';
 import { loadConfig } from '../src/config.ts';
 import type { DirectConfig, ForgeEvent } from '../src/types.ts';
+import { build, ctx, event as directEvent, starts } from './helpers/direct.ts';
 
 const repository = 'owner/hello';
 
@@ -303,4 +310,138 @@ test('reads the layout the real publish step writes', async (t) => {
     counts: { 'review OK': 1 },
     current: 'worker',
   });
+});
+
+const readProject = (fsRoot: string, current: PromptHistory['current'], enabled = true) =>
+  readPromptHistory({
+    fsRoot,
+    promptRoot: '/projects',
+    repository,
+    issue: 7,
+    current,
+    enabled,
+    isPlannerLabel: (label) => label === 'ai:plan',
+  });
+
+test('buildPrompt carries the block read from real digests, with counts per kind and the workspace path', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await publish(issueDir);
+  await publish(issueDir, { label: 'ai:plan' });
+  await publish(issueDir, { kind: 'pull_request' }, [verdict('NOT OK')]);
+  await publish(issueDir, { kind: 'ci_failure' });
+  await publish(join(issueDir, 'root'), { issue: 1, kind: 'epic_done' });
+
+  const history = await readProject(fsRoot, 'round');
+  const prompt = buildPrompt(issueEvent(7), config(), null, [], undefined, null, history);
+
+  assert.deepEqual(history?.counts, {
+    worker: 1,
+    planner: 1,
+    'review NOT OK': 1,
+    'CI fix': 1,
+    'epic review': 1,
+  });
+  assert.ok(history?.dir);
+  assert.ok(history?.dir.endsWith('/.forgehands/history/owner__hello/7'));
+  assert.ok(
+    prompt.includes(
+      'Earlier runs of this ticket: 5 (worker, planner, review NOT OK, CI fix, epic review). Their digests are in /projects/.forgehands/history/owner__hello/7/',
+    ),
+  );
+  assert.ok(prompt.includes('Start with the last review digest and the last round digest.'));
+});
+
+test('buildPrompt carries no block without digests and stays byte-identical to the plain prompt', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await mkdir(issueDir, { recursive: true });
+
+  const history = await readProject(fsRoot, 'worker');
+
+  assert.equal(history, undefined);
+  assert.equal(
+    buildPrompt(issueEvent(7), config(), null, [], undefined, null, history),
+    buildPrompt(issueEvent(7), config()),
+  );
+});
+
+test('RUN_HISTORY=0 reads nothing and leaves the whole prompt as it was', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await publish(issueDir);
+
+  const history = await readProject(fsRoot, 'worker', false);
+
+  assert.equal(history, undefined);
+  assert.equal(
+    buildPrompt(issueEvent(7), config(), null, [], undefined, null, history),
+    buildPrompt(issueEvent(7), config()),
+  );
+});
+
+test('the prompt never contains digest text', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  const marker = 'PROMPT-MUST-NOT-CONTAIN-THIS-4f2a';
+  await publish(issueDir, { kind: 'pull_request' }, [verdict('OK'), message('final summary ' + marker)]);
+
+  const history = await readProject(fsRoot, 're_review');
+  const prompt = buildPrompt(issueEvent(7), config(), null, [], undefined, null, history);
+
+  assert.ok(prompt.includes('Earlier runs of this ticket: 1 (review OK)'));
+  assert.equal(prompt.includes(marker), false);
+});
+
+// The shared direct-mode fixture is untyped on purpose (test/helpers/direct.ts), so its loose types are narrowed here.
+const fixtureDir = (): string => ctx.dir as unknown as string;
+const direct = (label: string, number: number): ForgeEvent => directEvent(label, number) as unknown as ForgeEvent;
+
+test('a started conversation carries the history block read after the workspace publish', async () => {
+  const dir = join(historyRoot(join(fixtureDir(), 'jobs.json')), historyRepositoryDir(repository), '7');
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, digestName()),
+    buildDigest({ repository, issue: 7, label: 'ai:ready', kind: 'issue', finished: 1_000, result: 'finished' }, []),
+  );
+  const { dispatcher } = await build({
+    WORKSPACE_CLEANUP_DIR: join(fixtureDir(), 'workspace'),
+    RUN_HISTORY: '1',
+  });
+
+  await dispatcher.enqueue(direct('ai:ready', 7));
+  await dispatcher.tick();
+
+  const text = starts()[0].body.initial_message.content[0].text;
+  assert.match(text, /Earlier runs of this ticket: 1 \(worker\)/);
+  assert.ok(text.includes('/projects/.forgehands/history/owner__hello/7/'));
+});
+
+test('a planner run that took a ticket back starts with the failed worker digest', async () => {
+  const dir = join(historyRoot(join(fixtureDir(), 'jobs.json')), historyRepositoryDir(repository), '7');
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, digestName()),
+    buildDigest({ repository, issue: 7, label: 'ai:ready', kind: 'issue', finished: 1_000, result: 'finished' }, []),
+  );
+  const { dispatcher, jobs } = await build({
+    WORKSPACE_CLEANUP_DIR: join(fixtureDir(), 'workspace'),
+    RUN_HISTORY: '1',
+    SPLIT_LABEL: 'ai:plan',
+    LABEL_ROUTES: JSON.stringify({
+      'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' },
+      'ai:plan': { profile: '11111111-1111-4111-8111-111111111111', tier: 'strong' },
+    }),
+  });
+  jobs.add({
+    key: 'owner/hello#7:ai:ready',
+    label: 'ai:ready',
+    event: direct('ai:ready', 7),
+    status: 'failed',
+    result: 'handback',
+    split_at: 1_000_000,
+    created: 1_000_000,
+  });
+
+  await dispatcher.enqueue(direct('ai:plan', 7));
+  await dispatcher.tick();
+
+  const text = starts()[0].body.initial_message.content[0].text;
+  assert.ok(text.includes('Start with the digest of the failed worker run.'));
 });

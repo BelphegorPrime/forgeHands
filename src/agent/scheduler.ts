@@ -44,7 +44,7 @@ import type { Merger } from './merge.ts';
 import type { Nudger } from './nudge.ts';
 import type { TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
-import { buildPrompt, type LaterReviewContext } from './prompt.ts';
+import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
@@ -603,6 +603,36 @@ export class Scheduler {
     return issue;
   }
 
+  // The start line the history block leads with, judged from the job and route the scheduler already knows.
+  private promptHistoryCurrent(
+    job: Job,
+    route: Route,
+    laterReview: LaterReviewContext | undefined,
+  ): PromptHistory['current'] {
+    if (job.event.type === 'epic.done') return 'epic_review';
+    if (route.kind === 'ci_failure') return 'ci_fix';
+    if (job.event.pull_request && laterReview) return 're_review';
+    if (job.event.pull_request && ROUND_KINDS.has(route.kind)) return 'round';
+    if (this.host.isPlannerLabel(job.label) && this.plannerTookBack(job)) return 'planner_handback';
+    return 'worker';
+  }
+
+  // handback.ts files a ticket handed to the planner as `result: 'handback'` with `split_at`; the planner job that follows carries no
+  // marker of its own, so the earlier run is what tells the planner it is taking the ticket back.
+  private plannerTookBack(job: Job): boolean {
+    const prefix = job.key.slice(0, job.key.indexOf(':') + 1);
+    return this.host.jobs
+      .list()
+      .some(
+        (run) =>
+          run !== job &&
+          run.key.startsWith(prefix) &&
+          run.result === 'handback' &&
+          run.split_at !== undefined &&
+          run.created <= job.created,
+      );
+  }
+
   async startJob(job: Job, now: number): Promise<boolean> {
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
@@ -822,6 +852,26 @@ export class Scheduler {
         this.host.logger.error('could not publish run history: ' + (error as Error).message);
       }
     }
+    const laterReview = this.laterReviewContext(job.event);
+    // RUN_HISTORY: the prompt gets only counts and the directory, so a run starts from what earlier runs tried without re-reading
+    // transcripts. Reading is best effort: a failure is logged and the run starts without the block.
+    let history: PromptHistory | undefined;
+    const historyRoot = this.host.config.workspaceCleanupDir;
+    if (this.host.config.runHistory && historyRoot && !job.event.bot && !dry) {
+      try {
+        history = await readPromptHistory({
+          fsRoot: historyRoot,
+          promptRoot: this.host.config.workspaceDir,
+          repository: job.event.repository.full_name,
+          issue: this.historyIssueOf(job),
+          current: this.promptHistoryCurrent(job, route, laterReview),
+          enabled: this.host.config.runHistory,
+          isPlannerLabel: (label) => this.host.isPlannerLabel(label),
+        });
+      } catch (error) {
+        this.host.logger.error('could not read run history for the prompt: ' + (error as Error).message);
+      }
+    }
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
       agent_profile_id: effective.profile,
@@ -854,8 +904,9 @@ export class Scheduler {
                 this.host.config,
                 checks,
                 notes,
-                this.laterReviewContext(job.event),
+                laterReview,
                 this.revertContext(job.event),
+                history,
               ) +
               handbackLine(job) +
               stallLine(job.event) +
