@@ -1,3 +1,4 @@
+import { readJsonBody } from '../../forge/knowledge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 import type { proposeHotfixForwardPort } from './forward-pr.ts';
 
@@ -20,28 +21,12 @@ function record(value: unknown) {
   return decoded.value;
 }
 
-async function bodyOf(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  need(reader);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    need(response.ok);
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      need(size <= maxBody);
-      chunks.push(part.value);
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
-  } catch {
-    // Don't propagate a parse or transport error that might quote remote text or credentials.
-    await reader.cancel().catch(() => undefined);
-    throw new Error('forward_port_forgejo_evidence_unavailable');
-  } finally {
-    reader.releaseLock();
-  }
+const unavailable = (): never => {
+  throw new Error('forward_port_forgejo_evidence_unavailable');
+};
+
+function bodyOf(response: Response): Promise<unknown> {
+  return readJsonBody(response, maxBody, unavailable);
 }
 
 function evidenceLine(body: unknown, name: string) {

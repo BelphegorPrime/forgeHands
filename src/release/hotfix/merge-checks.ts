@@ -1,3 +1,4 @@
+import { readJsonBody } from '../../forge/knowledge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 
 const validRepo = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
@@ -38,26 +39,13 @@ function page(rows: unknown, count: unknown, limit: number) {
   return rows.map(object);
 }
 
+const unverified = (): never => {
+  throw failure();
+};
+
 async function bodyOf(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  requireProof(reader);
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    requireProof(response.ok);
-    noNext(response);
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      requireProof(length <= maxBytes);
-      chunks.push(part.value);
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length)));
-  } finally {
-    void reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
+  noNext(response);
+  return readJsonBody(response, maxBytes, unverified);
 }
 
 async function json(response: Response) {

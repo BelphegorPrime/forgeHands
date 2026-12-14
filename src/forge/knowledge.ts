@@ -21,6 +21,31 @@ export function knowledgeResponseCap(maxBytes: number): number {
   return Math.ceil(maxBytes / 3) * 4 + 8192;
 }
 
+// Reads a JSON body under a byte cap. A missing stream, a non-OK status, an oversized body, invalid UTF-8 or invalid JSON all end in
+// `fail()`, which throws the caller's own error, so no remote text or credential reaches a log through a parser message.
+export async function readJsonBody(response: Response, maxBytes: number, fail: () => never): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) fail();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (!response.ok) fail();
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > maxBytes) fail();
+      chunks.push(part.value);
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+  } catch {
+    fail();
+  } finally {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export async function readCappedBody(response: Response, cap: number): Promise<Uint8Array | null> {
   const body = response.body;
   if (!body) return new Uint8Array();

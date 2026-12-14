@@ -1,5 +1,5 @@
-import { readCappedBody } from '../../forge/knowledge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
+import { fetchRunObject } from './run-read.ts';
 import { decodeHotfixStageDispatch } from './stage-receipt.ts';
 
 const origin = 'https://git.szb.marcel.codes';
@@ -43,20 +43,7 @@ export async function readNativeHotfixStage(
 
   const id = Number(runId);
   const api = new URL('/api/v1/repos/' + project + '/actions/runs/' + runId, origin);
-  async function get(url: URL) {
-    const response = await send(url, {
-      method: 'GET',
-      redirect: 'error',
-      headers: { authorization: 'token ' + token, accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      return null;
-    }
-    const body = await readCappedBody(response, 256 * 1024);
-    return body ? (JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown) : null;
-  }
+  const get = (url: URL) => fetchRunObject(send, url, token);
 
   async function readRun() {
     const row = object(await get(api));

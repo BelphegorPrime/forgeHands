@@ -1,5 +1,5 @@
-import { readCappedBody } from '../../forge/knowledge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
+import { fetchRunObject } from './run-read.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
 import { readHotfixWorker } from './worker.ts';
 
@@ -72,20 +72,7 @@ export async function readHotfixOperatorApproval(
   )
     return null;
   const api = new URL('/api/v1/repos/' + project + '/actions/runs/' + runId, origin);
-  const fetchObject = async (url: URL) => {
-    const response = await send(url, {
-      method: 'GET',
-      redirect: 'error',
-      headers: { authorization: 'token ' + token, accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      return null;
-    }
-    const body = await readCappedBody(response, 256 * 1024);
-    return body ? (JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as unknown) : null;
-  };
+  const fetchObject = (url: URL) => fetchRunObject(send, url, token);
   function matchesInputs(value: unknown) {
     if (typeof value !== 'string' || value.length > 64 * 1024) return false;
     const payload = record(JSON.parse(value));
