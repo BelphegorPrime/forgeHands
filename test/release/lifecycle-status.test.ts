@@ -99,6 +99,8 @@ test('release status reports only exact-tag evidence and caches the allowlisted 
   const recorded = await refresh();
   assert.equal(recorded.state, 'artifact_recorded');
   assert.equal(recorded.rollout, null);
+  runs = [{ ...run, repository: deployRepo }];
+  assert.equal((await refresh(target)).rollout, null);
   runs = [run, { ...run, id: 42, status: 'failure' }];
   const proposed = await refresh(target);
   assert.equal(proposed.state, 'deployment_proposed');
