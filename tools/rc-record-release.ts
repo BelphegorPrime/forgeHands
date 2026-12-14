@@ -1,6 +1,6 @@
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
-import { waitForPublishedRcImage } from './rc-image-check.ts';
+import { verifyPublishedRcImage } from './rc-image-check.ts';
 
 const primary = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
@@ -58,7 +58,6 @@ export async function recordVerifiedPrerelease(
   const existing = await read();
   if (existing !== null)
     return { status: 'already_recorded', release: existing, tag, commitSha, image, digest } as const;
-
   // A lost response is ambiguous. Look only, never issue a second create in the same attempt.
   let acknowledged = false;
   try {
@@ -103,7 +102,8 @@ if (import.meta.main) {
         RC_PUBLISH_APPROVER === RC_WORKFLOW_ACTOR,
       'release_not_confirmed',
     );
-    const artifact = await waitForPublishedRcImage(tag, commitSha);
+    const { waitForPublishedRcImage } = await import('./rc-image-check.ts');
+    const artifact = await waitForPublishedRcImage(tag, commitSha, verifyPublishedRcImage);
     const observed = await pipelineGitTags(process.cwd(), project).observe(project, tag);
     must(observed.kind === 'present' && observed.commitSha === commitSha, 'release_tag_not_verified');
     const result = await recordVerifiedPrerelease({
