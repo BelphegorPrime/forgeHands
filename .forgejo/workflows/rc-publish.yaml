@@ -25,7 +25,7 @@ jobs:
   tag:
     if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_RC_PUBLISH == '1' && github.actor == vars.FORGEHANDS_RC_PUBLISH_APPROVER
     runs-on: docker
-    timeout-minutes: 16
+    timeout-minutes: 70
     container:
       image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
     steps:
@@ -81,19 +81,13 @@ jobs:
           set -euo pipefail
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
-          for _ in {1..20}; do
-            if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
-              printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-              printf 'receipt=%s\n' "$result" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            case "$result" in
-              *image_registry_unavailable*) sleep 30 ;;
-              *) printf '%s\n' "$result"; exit 1 ;;
-            esac
-          done
-          printf '%s\n' "$result"
-          exit 1
+          if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            printf 'receipt=%s\n' "$result" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
 
       - name: Propose one separately configured deployment draft
         if: vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT == '1'
