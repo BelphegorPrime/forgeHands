@@ -92,6 +92,20 @@ The audit timeline is part of the operational ledger (`JOBS_FILE`) under its top
 
 **What a record may hold.** Audit rows use closed, policy-independent codes and bounded identifiers only: actor, source, event and reason codes, scope, route and stage tokens, numeric forge ids, canonical UUIDs and exact commit or digest values. `sourceKey` is used only to derive `eventId` and is never persisted. Prompts, issue titles and bodies, comments, review text, raw errors, credentials and credential-bearing URLs are not copied into an audit record, and a value that fails validation is rejected rather than stored or logged. Correlation IDs are persisted inside events for linking, but they are never used as Prometheus metric labels.
 
+### Run history
+
+Run history is off by default (`RUN_HISTORY=0`); set `RUN_HISTORY=1` to enable it (see the [`RUN_HISTORY`](#configuration) row in [Configuration](#configuration)). When enabled, ForgeHands writes one compact Markdown digest per confirmed OpenHands conversation when it observes the conversation end or interrupts it. A digest contains bounded metadata (repository, issue, pull request, label, kind, tier, start and finish times, result, outcome, conversation id) plus clipped excerpts of the final message, review verdict, last error, reported push, edited file paths and recent commands with exit codes; it is capped at 8 KiB and never a full transcript. If event reading is unavailable it remains a metadata-only digest, pauses that continue are not recorded, and launches without a confirmed conversation id are not recorded. Content is passed through secret redaction before it is written.
+
+Digests live in `history/` beside `JOBS_FILE` (which defaults to `jobs.json` beside `DATA_FILE`). When `WORKSPACE_CLEANUP_DIR` is set, the digests of the ticket and its root epic are copied before a run to `<WORKSPACE_DIR>/.forgehands/history/<owner>__<repo>/<issue>/`, at most 20 per issue, and removed when the ticket is closed. A prompt only names that directory and the counts per kind, never digest content. Agents read these files themselves and need no OpenHands API key. Retention is controlled by [`RUN_HISTORY_DAYS`](#configuration) (90 days by default; `0` keeps them indefinitely); expired digests are pruned on the periodic pass while capture is enabled. Conversation deletion on OpenHands is independent of digest retention.
+
+Compare token use per run kind before and after enabling capture with the standard-library script (a saved `/status.json` or a ledger file; ranges are two inclusive UTC dates):
+
+```sh
+node scripts/token-compare.mjs /tmp/status.json --before 2026-12-01..2026-12-10 --after 2026-12-11..2026-12-20
+```
+
+For each kind it prints `before` and `after` lines with the number of runs, median and nearest-rank p75 of `prompt + completion + reasoning` tokens (missing counters count as 0). Runs without a start time or token fields are skipped, a missing kind prints `n=0 median=- p75=-`, and invalid input exits with code 2.
+
 ### Attempt telemetry
 
 In Direct Mode, ForgeHands records one attempt for each OpenHands conversation it successfully creates for a job. Dry runs, failed creates and resumes of the same conversation do not add records. Existing conversations started before attempt capture was introduced are not backfilled. The watcher finishes the original record when a conversation ends definitively or is replaced by a quota, error or infrastructure retry. A retry or escalation that starts a new conversation gets a separate record. When a planner finishes without delivery and is queued for one retry, the same ledger save records the original conversation as finished with `no_delivery`, so a restart cannot leave that attempt unfinished. Usage that OpenHands does not report stays `null`; an explicit zero is not treated as missing. See [OpenHands usage fields](#openhands-usage-fields) for the source of each value.
