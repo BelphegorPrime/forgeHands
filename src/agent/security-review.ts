@@ -1,8 +1,9 @@
 // The security review (a route of kind sensitive_review): a green commit that touches a protected path gets a second, read-only review.
 import type { JobStore } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
-import type { DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
+import type { DirectConfig, ForgeEvent, Job, Json, Logger, MergeRule } from '../types.ts';
 import type { Merger } from './merge.ts';
+import { evaluatePullRisk } from './risk-assessment.ts';
 
 // What SecurityReview reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -28,12 +29,18 @@ export class SecurityReview {
   async startSecurityReview(event: ForgeEvent): Promise<void> {
     const route = [...this.host.config.routes].find(([, entry]) => entry.kind === 'sensitive_review')?.[0];
     if (!route || !event.pull_request || !event.ci || !this.host.config.forgeAccess) return;
-    const key = this.host.issueKey(event) + ':' + route + ':' + event.ci.commit_sha.slice(0, 8);
-    if (this.host.jobs.list().some((job) => job.key === key)) return;
     const policy = this.host.config.mergePolicy.get(event.repository.full_name.toLowerCase());
     if (!policy) return;
+    await this.startLegacyReview(event, route, policy);
+    await this.startRiskReview(event, route, policy);
+  }
+
+  // The protected-path review exactly as before: same key, same dedupe, same early returns.
+  private async startLegacyReview(event: ForgeEvent, route: string, policy: MergeRule): Promise<void> {
+    const key = this.host.issueKey(event) + ':' + route + ':' + event.ci!.commit_sha.slice(0, 8);
+    if (this.host.jobs.list().some((job) => job.key === key)) return;
     try {
-      const files = await this.host.merger.changedFiles(event.repository.full_name, event.pull_request.number);
+      const files = await this.host.merger.changedFiles(event.repository.full_name, event.pull_request!.number);
       const hit = [...new Set(files.filter((name) => policy.deny.some((pattern) => pattern.test(name))))];
       if (!hit.length) return;
       this.host.jobs.add({
@@ -49,6 +56,49 @@ export class SecurityReview {
         'could not start the security review of ' + this.host.issueKey(event) + ':',
         error.message,
       );
+    }
+  }
+
+  // An enforced risk assessment of the live head may also want an independent review. The job carries the exact head, merge base and policy
+  // revision it belongs to, so a new revision or merge base gets its own evidence run. It never approves; a degraded record still gathers evidence.
+  private async startRiskReview(event: ForgeEvent, route: string, policy: MergeRule): Promise<void> {
+    const risk = policy.risk;
+    if (risk?.mode !== 'enforced') return;
+    try {
+      const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request!.number);
+      if (!pr || pr.state !== 'open' || pr.merged || pr.head?.sha !== event.ci!.commit_sha) return;
+      const record = await evaluatePullRisk(this.host.forge, event.repository.full_name, pr, risk, this.host.now());
+      const degraded = record.head === '' || record.missingEvidence.includes('diff_unknown');
+      if (record.gates.securityReview !== true && !degraded) return;
+      const key =
+        this.host.issueKey(event) +
+        ':' +
+        route +
+        ':risk:' +
+        record.head +
+        ':' +
+        (record.mergeBase ?? 'none') +
+        ':' +
+        record.policyRevision;
+      if (this.host.jobs.list().some((job) => job.key === key)) return;
+      const files = await this.host.merger.changedFiles(event.repository.full_name, event.pull_request!.number);
+      const hit = [...new Set(files.filter((name) => policy.deny.some((pattern) => pattern.test(name))))];
+      this.host.jobs.add({
+        key,
+        label: route,
+        event: {
+          ...event,
+          type: 'ci.sensitive',
+          label: route,
+          protected_files: hit.slice(0, 20),
+          risk_review: { head: record.head, merge_base: record.mergeBase, policy_revision: record.policyRevision },
+        },
+        status: 'queued',
+        created: this.host.now(),
+      });
+      await this.host.jobs.persist(this.host.now());
+    } catch {
+      this.host.logger.error('could not start the risk review of ' + this.host.issueKey(event));
     }
   }
 
