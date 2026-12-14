@@ -44,10 +44,15 @@ async function boundedJson(response: Response): Promise<unknown> {
 
 /** Repo-scoped HTTP operations only. The caller supplies verified Git reads and a create-only ref writer for that same repo. */
 export function forgejoDeploymentDraft(
-  input: { repository: string; token: string; git: GitEvidence & { repository: string } },
+  input: {
+    repository: string;
+    token: string;
+    git: GitEvidence & { repository: string };
+    npmTarget?: { branch: string; base: string };
+  },
   send: typeof fetch = fetch,
 ): DeploymentDraftForge {
-  const { repository, token, git } = input;
+  const { repository, token, git, npmTarget } = input;
   need(
     /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(repository) &&
       repository === git.repository &&
@@ -67,6 +72,19 @@ export function forgejoDeploymentDraft(
   const sha = /^[a-f0-9]{40}$/;
   const branch = /^deploy\/release\/v\d{1,9}\.\d{1,9}\.\d{1,9}(?:-rc\.[1-9]\d{0,8})?$/;
   const baseRef = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+  const npmBranch = npmTarget?.branch;
+  const npmBase = npmTarget?.base;
+  if (npmTarget)
+    need(
+      npmBranch &&
+        npmBase &&
+        /^deploy\/npm\/[a-f0-9]{64}$/.test(npmBranch) &&
+        baseRef.test(npmBase) &&
+        !npmBase.includes('..') &&
+        !/(?:\.|\.lock)$/.test(npmBase),
+    );
+  const allowsBase = (base: string) => (npmTarget ? base === npmBase : baseRef.test(base));
+  const allowsBranch = (head: string) => (npmTarget ? head === npmBranch : branch.test(head));
 
   return {
     repository,
@@ -74,7 +92,7 @@ export function forgejoDeploymentDraft(
     inspectBranch: (ref) => git.inspectBranch(ref),
     createBranch: (ref, parent, path, content) => git.createBranch(ref, parent, path, content),
     async readTip(base) {
-      need(baseRef.test(base));
+      need(allowsBase(base));
       const response = await request('branches/' + encodeURIComponent(base), 'GET');
       need(response.ok);
       const data = row(await boundedJson(response));
@@ -83,7 +101,7 @@ export function forgejoDeploymentDraft(
       return tip;
     },
     async findPulls(head, base) {
-      need(branch.test(head) && baseRef.test(base));
+      need(allowsBranch(head) && allowsBase(base));
       const query = new URLSearchParams({ state: 'all', head, base, page: '1', limit: '50' });
       const response = await request('pulls?' + query, 'GET');
       need(response.ok);
@@ -133,7 +151,7 @@ export function forgejoDeploymentDraft(
     },
     async createDraft({ head, base, title, body }) {
       // Forgejo v17 accepts a WIP title (not a draft parameter); the subsequent GET must confirm draft === true.
-      need(branch.test(head) && baseRef.test(base) && title.startsWith('WIP: '));
+      need(allowsBranch(head) && allowsBase(base) && title.startsWith('WIP: '));
       const response = await request('pulls', 'POST', { head, base, title, body });
       await response.body?.cancel();
       need(response.status === 201);
