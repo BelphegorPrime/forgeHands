@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { loadConfig } from '../src/config.ts';
+import { Dispatcher } from '../src/agent/dispatch.ts';
 import { env } from './helpers/direct.ts';
 
 const PROFILE = '11111111-1111-4111-8111-111111111111';
@@ -207,4 +208,31 @@ test('Epic reviewer secrets and metadata token are not added to agentSecrets', (
   for (const hidden of [REVIEWER_KEY, METADATA_TOKEN, 'REVIEWER_KEY', 'EPIC_REVIEWER_METADATA_TOKEN']) {
     assert.ok(!entries.includes(hidden), 'agentSecrets must not contain a reviewer secret or metadata token');
   }
+});
+
+test('secretValues masks the Epic reviewer key values and the metadata token, and keeps the old list when off', () => {
+  const previous = process.env.REVIEWER_KEY;
+  process.env.REVIEWER_KEY = REVIEWER_KEY;
+  try {
+    const on = readDirect(
+      base({ EPIC_REVIEWERS: reviewers('owner/repo', ENTRY), EPIC_REVIEWER_METADATA_TOKEN: METADATA_TOKEN }),
+    );
+    const values = Dispatcher.prototype.secretValues.call({ config: on } as unknown as Dispatcher);
+    assert.ok(values.includes(REVIEWER_KEY), 'the reviewer key value must be masked');
+    assert.ok(values.includes(METADATA_TOKEN), 'the metadata token must be masked');
+    assert.ok(values.includes(FORGE_TOKEN_VALUE), 'the forge token must stay masked');
+  } finally {
+    if (previous === undefined) delete process.env.REVIEWER_KEY;
+    else process.env.REVIEWER_KEY = previous;
+  }
+  const off = readDirect(base({ EPIC_REVIEWERS: '', EPIC_REVIEWER_METADATA_TOKEN: '' }));
+  const legacy = [...Object.values(off.agentSecrets || {}), off.forgeAccess?.token].filter(
+    (value): value is string => typeof value === 'string' && value.length > 0,
+  );
+  assert.deepEqual(Dispatcher.prototype.secretValues.call({ config: off } as unknown as Dispatcher), legacy);
+  assert.deepEqual(
+    Dispatcher.prototype.secretValues.call({ config: { agentSecrets: {} } } as unknown as Dispatcher),
+    [],
+    'a partial config without epicReviewers must not throw',
+  );
 });

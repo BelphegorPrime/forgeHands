@@ -2209,11 +2209,16 @@ export class Dispatcher {
       );
   }
 
-  // The secret values a comment must not contain (AGENT_SECRETS and the forge token).
+  // The secret values a comment must not contain (AGENT_SECRETS, the forge token, the Epic reviewer
+  // deploy keys read from the environment and the reviewer metadata token). Values never appear in errors.
   secretValues(): string[] {
-    return [...Object.values(this.config.agentSecrets || {}), this.config.forgeAccess?.token].filter(
-      (value): value is string => typeof value === 'string' && value.length > 0,
-    );
+    const reviewerKeys = [...(this.config.epicReviewers?.values() ?? [])].map((entry) => process.env[entry.keySecret]);
+    return [
+      ...Object.values(this.config.agentSecrets || {}),
+      this.config.forgeAccess?.token,
+      this.config.epicReviewerMetadataToken,
+      ...reviewerKeys,
+    ].filter((value): value is string => typeof value === 'string' && value.length > 0);
   }
 
   // All dependencies of the epic are closed: have it reviewed (and closed when its criteria are met). Once per run.
