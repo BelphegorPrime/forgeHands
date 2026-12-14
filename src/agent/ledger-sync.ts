@@ -1,4 +1,4 @@
-// Closes the tickets the ledger holds as open but the forge has closed (LEDGER_SYNC_HOURS, or LEDGER_SYNC_SCHEDULE as cron). A close event can be lost (closed by a human, a merge
+// Closes the tickets the ledger holds as open but the forge has closed (LEDGER_SYNC_HOURS, the cron schedule 0 */N * * * in TZ). A close event can be lost (closed by a human, a merge
 // before this was kept, or while ForgeHands was down), and then the status page shows dead entries. Every LEDGER_SYNC_HOURS, and once about a
 // minute after the start, at most LEDGER_SYNC_BUDGET forge reads are made: one per ticket, the ones checked longest ago first. A ticket whose
 // read fails is left as it is. Tickets with waiting or queued jobs are read too (running ones are not: their run decides when it ends); a 404 on
@@ -14,9 +14,8 @@ import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { botKey, repositoryOfKey } from '../utils/keys.ts';
 
-const HOUR_MS = 3600000;
 const FIRST_PASS_MS = 60000;
-// A cron schedule is checked this often; a fixed time is met within a minute.
+// The cron schedule is checked this often; a fixed time is met within a minute.
 const SCHEDULE_CHECK_MS = 60000;
 export const LEDGER_SYNC_BUDGET = 60;
 // Passes that must find an issue missing before it is marked deleted in the forge.
@@ -75,7 +74,7 @@ export class LedgerSync {
 
   // Needs the forge's access (FORGEJO_URL and FORGEJO_TOKEN): without it there is nothing to read.
   get enabled(): boolean {
-    return (this.cron !== null || this.config.ledgerSyncHours > 0) && this.config.forgeAccess !== null;
+    return this.cron !== null && this.config.forgeAccess !== null;
   }
 
   start(): void {
@@ -84,12 +83,8 @@ export class LedgerSync {
       void this.run();
     }, FIRST_PASS_MS);
     this.firstTimer.unref?.();
-    // A cron schedule is checked every minute against the last pass; an interval runs on its own timer.
-    this.timer = this.cron
-      ? setInterval(() => this.tickSchedule(), SCHEDULE_CHECK_MS)
-      : setInterval(() => {
-          void this.run();
-        }, this.config.ledgerSyncHours * HOUR_MS);
+    // The schedule is checked every minute against the last pass; the first pass after the start does not wait for it.
+    this.timer = setInterval(() => this.tickSchedule(), SCHEDULE_CHECK_MS);
     this.timer.unref?.();
   }
 

@@ -313,9 +313,9 @@ export interface DirectConfig extends BaseConfig {
   /** RUN_HISTORY_DAYS (default 90, 0 = unlimited): retention for planned ledger-side history, independent of conversation deletion. */
   runHistoryDays: number;
   runHistoryTicketSnapshot: boolean;
-  /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
+  /** LEDGER_SYNC_HOURS: the hour step of the ledger sync's cron schedule (1 to 23); 0 = off. */
   ledgerSyncHours: number;
-  /** LEDGER_SYNC_SCHEDULE: a cron expression in TZ that replaces LEDGER_SYNC_HOURS; null when the interval is used. */
+  /** The ledger sync's cron schedule: the hour step LEDGER_SYNC_HOURS, in TZ; null when the sync is off (LEDGER_SYNC_HOURS=0). */
   ledgerSyncSchedule: string | null;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
   statusHideDays: number;
