@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Generic hotfix stage template; verifier from the public mirror, pinned (2026-12-15, #1455)
+
+The hotfix stage workflow is a generic ForgeHands template for every `RELEASE_REPOS` repository, not a copy of the ForgeHands workflow. The verifier code is fetched anonymously from the public mirror `https://github.com/BelphegorPrime/forgeHands`, with no secret in the release repository. The template pins the commit of the verifier; the workflow refuses any other commit, so the public mirror is only a transport, and a change to it cannot run unless ForgeHands pins it. Only ForgeHands' release process changes the pinned commit. The repository that runs the stage must equal the repository in the receipt binding, so ForgeHands confirms only repositories it issued a receipt for.
+
 ## Init pull request by the worker identity for the stage workflow (2026-12-14, #1455)
 
 The operator allows the ordinary worker identity to open a repository init pull request that adds only `.forgejo/workflows/hotfix-stage-anchor.yaml` from ForgeHands' own template, for a repository in `RELEASE_REPOS` that lacks it. A human merges that pull request; the worker never writes to the default branch. This is an exception to [Project bootstrap uses a dedicated provisioning identity (#155)](#project-bootstrap-uses-a-dedicated-provisioning-identity-2026-12-06-155) for this file only. Creating or seeding a repository, or adding any other file, still needs the provisioning identity.
