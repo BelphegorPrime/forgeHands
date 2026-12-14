@@ -298,10 +298,13 @@ function parseEpicReviewers(
   forge: string,
   forgeToken: string | undefined,
   agentSecretNames: string[],
-): Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }> {
+): {
+  reviewers: Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>;
+  metadataToken: string | null;
+} {
   const reviewers = new Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>();
   const raw = (env.EPIC_REVIEWERS || '').trim();
-  if (!raw) return reviewers;
+  if (!raw) return { reviewers, metadataToken: null };
   if (forge === 'gitlab')
     throw new Error('EPIC_REVIEWERS is supported only with FORGE=forgejo or FORGE=gitea');
   const decoded = decodeJsonConfigObject(raw);
@@ -332,7 +335,15 @@ function parseEpicReviewers(
       throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a "fingerprint" like SHA256:<base64>');
     reviewers.set(repo, { profile: String(value.profile), keySecret, keyId, fingerprint });
   }
-  return reviewers;
+  const metadataToken = (env.EPIC_REVIEWER_METADATA_TOKEN || '').trim();
+  if (!metadataToken) throw new Error('EPIC_REVIEWER_METADATA_TOKEN is required with EPIC_REVIEWERS');
+  if (forgeToken !== undefined && metadataToken === forgeToken)
+    throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from FORGE_TOKEN');
+  for (const { keySecret } of reviewers.values()) {
+    if (metadataToken === env[keySecret])
+      throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from ' + keySecret);
+  }
+  return { reviewers, metadataToken };
 }
 
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
@@ -569,7 +580,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   );
   const epicCloseHoldRepos = parseEpicCloseHoldRepos(env.EPIC_CLOSE_HOLD_REPOS, allowedRepos, forge);
   const epicManagedRepos = parseEpicManagedRepos(env.EPIC_MANAGED_REPOS, allowedRepos, forge);
-  const epicReviewers = parseEpicReviewers(
+  const { reviewers: epicReviewers, metadataToken: epicReviewerMetadataToken } = parseEpicReviewers(
     env,
     epicManagedRepos,
     forge,
@@ -1170,7 +1181,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     epicCloseHoldRepos,
     epicManagedRepos,
     epicReviewers,
-    epicReviewerMetadataToken: null,
+    epicReviewerMetadataToken,
     epicLabels: new Set(
       (env.EPIC_LABEL || 'ai:plan,ai:close')
         .split(',')
