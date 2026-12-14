@@ -72,19 +72,6 @@ export function parseLimitValues(value: unknown): RuntimeLimitValues | null {
   return parsed;
 }
 
-export function parseLimitRequest(body: Record<string, unknown>, config: DirectConfig, clear: boolean) {
-  const { reason, expires_in_minutes, ...rest } = body;
-  const why = controlReason(reason, config.controlToken);
-  if (!why) return null;
-  if (clear)
-    return Object.keys(rest).length === 0 && expires_in_minutes === undefined ? { reason: why, override: null } : null;
-  const values = parseLimitValues(rest);
-  if (!values || !integer(expires_in_minutes, MAX_CONTROL_MINUTES)) return null;
-  const tiers = new Set([...config.routes.values()].map(({ tier }) => tier));
-  if (Object.keys(values.max_concurrent_per_tier ?? {}).some((tier) => !tiers.has(tier))) return null;
-  return { reason: why, override: { values, minutes: expires_in_minutes } };
-}
-
 export function decodeRuntimeLimitRecord(value: unknown): RuntimeLimitRecord | null {
   const raw = record(value);
   if (

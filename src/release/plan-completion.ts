@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { isDry } from '../dry.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job } from '../types.ts';
-import { decodeRecord } from '../utils/decoder.ts';
 import { plannedReleaseMarker, planReviewMarker } from '../utils/markers.ts';
+import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readReleasePlanProposal } from './plan-proposal-store.ts';
 import { parseReleasePlanRequest } from './plan-request.ts';
@@ -19,10 +19,6 @@ const positive = (n: unknown): n is number => typeof n === 'number' && Number.is
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 const idPattern = /^f(?:[1-9]|1\d|20)$/;
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
-const asRecord = (value: unknown) => {
-  const decoded = decodeRecord(value);
-  return decoded.ok ? decoded.value : {};
-};
 // The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
 function enabled(config: DirectConfig, repository: string) {
   return (

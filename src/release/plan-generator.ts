@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { decodeBase64, decodeKnowledgeText } from '../forge/knowledge.ts';
 import type { Transport } from '../types/forge.ts';
-import { decodeRecord } from '../utils/decoder.ts';
 import { releasePlanMarker } from '../utils/markers.ts';
+import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { planRequestMatches, readReleasePlanProposal, saveReleasePlanProposal } from './plan-proposal-store.ts';
 import { checkReleasePlanVersion, parseReleasePlanRequest } from './plan-request.ts';
@@ -12,10 +12,6 @@ type Plan = Parameters<typeof planRequestMatches>[1];
 type Bound = Extract<Awaited<ReturnType<typeof readReleasePlanProposal>>, { status: 'proposed' }>;
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 const forgeCap = 512 * 1024;
-const asRecord = (value: unknown) => {
-  const decoded = decodeRecord(value);
-  return decoded.ok ? decoded.value : {};
-};
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
 

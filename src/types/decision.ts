@@ -1,6 +1,7 @@
 /** Values and validation for the shared decision contract. */
 
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { isRecord } from '../utils/records.ts';
 
 export const WRITABLE_DECISION_KINDS = ['retry_handback'] as const;
 export type DecisionKind = (typeof WRITABLE_DECISION_KINDS)[number];
@@ -57,13 +58,6 @@ export interface DecisionRequest {
 
 export type DecisionActor = { type: 'control_token' } | { type: 'forge_human'; login: string };
 
-export interface DecisionResolutionInput {
-  id: string;
-  expectedVersion: number;
-  option: string;
-  reason: string;
-}
-
 export interface DecisionResolution {
   option: string;
   reason: string;
@@ -95,10 +89,6 @@ const MIN_OPTIONS = 1;
 const MAX_OPTIONS = 10;
 
 // The legacy parsers adapt the decoder result to their nullable API.
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 // Canonical Z UTC form only: Date.parse must succeed and round-trip through toISOString.
 function isIso(value: unknown): value is string {
