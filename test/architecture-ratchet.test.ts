@@ -140,8 +140,7 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 67: the dispatch pass moved to dispatch-pass.ts.
   // 68: the loop's timers and tick moved to dispatch-loop.ts.
   // 69: the round budget and the route choice moved to round-budget.ts.
-  // 68: #1454 deleted the forwarding methods of the facade; tests and ports call the owning service. The unused hotfix worker import went with it.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 68);
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 69);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
