@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Hotfix calls go through the Forge with the configured token (2026-12-14)
+
+The operator decided that a hotfix is a special kind of release. Its Forgejo calls (run and job reads for the stage and the approval, the stable-release witness, the forward-port pull request) go through `Forge` methods into the Forgejo client, with the configured forge token (`FORGE_TOKEN`), as the release plan does. The per-binding hotfix and operator tokens are no longer used for these calls. The operator accepts the security change: one credential reads and writes the release and hotfix paths, so the approval check no longer proves the operator's own token. Git protocol calls (clone, fetch, push) remain git operations; they take the configured access from the composition root, not from the Forge. The approval checks themselves (trigger user, inputs, the job) are unchanged.
+
 ## Several forge instances: config file, routing, ledger, identity (2026-12-14, #1412)
 
 The operator wants several forge servers at once (epic #1412). The instance list lives in the trusted config file (the code is in master from 2026-12-14). Each instance has its own URL, token and webhook secret; secrets stay in the environment. A repository is routed to its instance by an explicit map in the config. Ledger keys include the instance name, so the same owner/repo on two servers never collides, and the single current instance is migrated as `default`. The agent login and the human login are per instance. Release routes are allowed only on forges that support them: Forgejo today; Gitea and GitLab may follow later as a feature. Every call to a git server goes through a `Forge` method, including the release-plan and hotfix reads (the `Forge` interface is widened with optional methods; option A). A `Forge` is one client for one server of one kind, and the core knows only `Forge`, never the kind. Release stays on the Forgejo kind until the release plan is generalised. AGENTS.md states this rule.

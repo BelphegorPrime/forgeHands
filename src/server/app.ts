@@ -739,7 +739,8 @@ export function createApp(
           held !== 'repository_has_hold' &&
           config.hotfixStageRoute &&
           config.hotfixStageFrom != null &&
-          createdAt > config.hotfixStageFrom
+          createdAt > config.hotfixStageFrom &&
+          forge.releaseByTag
         ) {
           const label = config.hotfixStageRoute;
           // Bound concurrent Git reads across repos; another delivery can only reconcile the same hold.
@@ -749,7 +750,13 @@ export function createApp(
             stagingHotfixes.add(repository);
             try {
               const result = await readHotfixStageEvidence(
-                { origin: config.forgeAccess.url, token: config.forgeAccess.token, repository, base },
+                {
+                  origin: config.forgeAccess.url,
+                  token: config.forgeAccess.token,
+                  repository,
+                  base,
+                  forge: { releaseByTag: forge.releaseByTag.bind(forge) },
+                },
                 (evidence) =>
                   dispatcher.stageHeldHotfix(
                     { repository, issue: issue.value, commentId: commentId.value, evidence },

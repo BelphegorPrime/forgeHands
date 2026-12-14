@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readCappedBody } from '../../src/forge/knowledge.ts';
+import { createForgeWithAccess } from '../../src/forge/index.ts';
+import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
 import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix/publication-forgejo.ts';
 import { verifyHotfixStageAnchor } from '../../src/release/hotfix/stage-anchor.ts';
 import { createHotfixStageGit } from '../../src/release/hotfix/stage-git.ts';
 import { decodeHotfixStageDispatch } from '../../src/release/hotfix/stage-receipt.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
-import { decodeRecord } from '../../src/utils/decoder.ts';
 
 const origin = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
@@ -110,19 +110,21 @@ export async function anchorHotfixStage({
     token: FORGEJO_TOKEN,
     testLocalRemote,
   };
+  // The runner's forge token reads the forge (AGENTS.md): the same client as the service, without its dry run.
+  const forge = createForgeWithAccess(
+    { forge: 'forgejo', timeoutMs: 10_000, dryRun: false, dryRunRepos: new Set() },
+    { url: transport.origin, token: FORGEJO_TOKEN },
+    send,
+  );
   const gitTransport = createHotfixStageGit({ ...transport, directory: cwd, binding });
-  const readPublished = createForgejoHotfixPublicationReader(transport, send);
+  const reads = hotfixReads(forge);
+  const readPublished = createForgejoHotfixPublicationReader(transport, reads);
   const readPull = async (number: number): Promise<PullRequest | null> => {
-    const response = await send(new URL('/api/v1/repos/' + project + '/pulls/' + number, origin), {
-      headers: { authorization: 'token ' + FORGEJO_TOKEN, accept: 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) return null;
-    const body = await readCappedBody(response, 256 * 1024);
-    if (!body) return null;
-    const decoded = decodeRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)));
-    return decoded.ok ? (decoded.value as unknown as PullRequest) : null;
+    try {
+      return await forge.getPull(project, number);
+    } catch {
+      return null;
+    }
   };
   if (!(await verifyHotfixStageAnchor(cwd, receipt, { readPull, readBranch: gitTransport.readBranch, readPublished })))
     throw denied();

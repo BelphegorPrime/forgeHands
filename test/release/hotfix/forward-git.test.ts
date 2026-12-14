@@ -8,6 +8,7 @@ import test from 'node:test';
 import { Dispatcher } from '../../../src/agent/dispatch.ts';
 import { loadConfig } from '../../../src/config.ts';
 import { ForgejoForge, forgejoTransport } from '../../../src/forge/forgejo/index.ts';
+import { forgejoOn, hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { createForgejoHotfixForwardWriter } from '../../../src/release/hotfix/forward-forgejo.ts';
 import { createForgejoHotfixForwardGit, createLocalHotfixForwardGit } from '../../../src/release/hotfix/forward-git.ts';
 import { forwardConfirmedHotfix } from '../../../src/release/hotfix/forward-handoff.ts';
@@ -188,12 +189,10 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
-  const forgejo = createForgejoHotfixForwardWriter({
-    origin: 'http://127.0.0.1:' + address.port,
-    repository,
-    token,
-    git: writer,
-  });
+  const forgejo = createForgejoHotfixForwardWriter(
+    { repository, git: writer },
+    forgejoOn(fetch, token, 'http://127.0.0.1:' + address.port),
+  );
   const file = join(verifiedMerge.directory, 'jobs.json');
   const ledger = new JobStore(file);
   // The trusted runner sees the stable release before the fix. Its real Git snapshot is separate
@@ -263,30 +262,33 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     undefined,
     dispatch,
     null,
-    (request, use) =>
-      withHotfixStageEvidence(
-        { ...request, origin: 'http://127.0.0.1:12345' },
+    (request, use) => {
+      const releaseSend: typeof fetch = async (target) => {
+        assert.equal(new URL(String(target)).pathname, '/api/v1/repos/' + repository + '/releases/tags/v1.2.3');
+        lookedUp++;
+        if (!verifiedPublished) return new Response(null, { status: 404 });
+        return Response.json({
+          id: 7,
+          tag_name: 'v1.2.3',
+          draft: false,
+          prerelease: false,
+          published_at: '2026-01-01T00:00:00Z',
+          target_commitish: exact.releaseBaseSha,
+        });
+      };
+      return withHotfixStageEvidence(
+        {
+          ...request,
+          origin: 'http://127.0.0.1:12345',
+          forge: hotfixForgeOn(releaseSend, 'fixture-only', 'http://127.0.0.1:12345'),
+        },
         (evidence) => {
           snapshotDirectory = evidence.directory;
           return use(evidence);
         },
-        {
-          remote: snapshot,
-          send: async (target) => {
-            assert.equal(new URL(String(target)).pathname, '/api/v1/repos/' + repository + '/releases/tags/v1.2.3');
-            lookedUp++;
-            if (!verifiedPublished) return new Response(null, { status: 404 });
-            return Response.json({
-              id: 7,
-              tag_name: 'v1.2.3',
-              draft: false,
-              prerelease: false,
-              published_at: '2026-01-01T00:00:00Z',
-              target_commitish: exact.releaseBaseSha,
-            });
-          },
-        },
-      ),
+        { remote: snapshot },
+      );
+    },
   );
   await new Promise<void>((resolve) => intake.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => intake.close(() => resolve())));
@@ -442,12 +444,15 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     settlementsDirectory,
     operator: releaseEvidence.operator,
     required: releaseEvidence.required,
-    readPublishedPatch: createForgejoHotfixPublicationReader({
-      origin: 'http://127.0.0.1:' + address.port,
-      repository,
-      token,
-      testLocalRemote: remoteDirectory,
-    }),
+    readPublishedPatch: createForgejoHotfixPublicationReader(
+      {
+        origin: 'http://127.0.0.1:' + address.port,
+        repository,
+        token,
+        testLocalRemote: remoteDirectory,
+      },
+      hotfixForgeOn(fetch, token, 'http://127.0.0.1:' + address.port),
+    ),
     readChecks: async (target: string, commit: string) => {
       assert.equal(target, repository);
       assert.equal(commit, exact.mergeSha);

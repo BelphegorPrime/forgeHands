@@ -3,33 +3,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { decodeRecord } from '../../utils/decoder.ts';
+import type { Forge } from '../../types/forge.ts';
 import { parseCommentTime } from '../held-intent.ts';
 
 const repositoryName = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const stableTag = /^v(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/;
 const commit = (value: string) => /^[a-f0-9]{40}$/.test(value) && /[1-9a-f]/.test(value);
-const maxBody = 256 * 1024;
 const unavailable = () => new Error('hotfix_publication_evidence_unavailable');
-
-async function smallJson(response: Response) {
-  const reader = response.body?.getReader();
-  if (!reader) throw unavailable();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maxBody) throw unavailable();
-      chunks.push(part.value);
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length))) as unknown;
-  } finally {
-    void reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
 
 function git(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
   return new Promise<string>((resolve, reject) => {
@@ -58,7 +38,7 @@ function git(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) {
 /** Independent read-only stable-release witness. Does not publish or edit a Git or Forgejo ref. */
 export function createForgejoHotfixPublicationReader(
   binding: { origin: string; repository: string; token: string; testLocalRemote?: string },
-  send: typeof fetch = fetch,
+  forge: Required<Pick<Forge, 'releaseByTag'>>,
 ) {
   const { repository, token, testLocalRemote } = binding;
   const origin = URL.parse(binding.origin);
@@ -76,25 +56,15 @@ export function createForgejoHotfixPublicationReader(
   )
     throw unavailable();
 
-  const api = new URL('/api/v1/repos/' + repository + '/', origin);
   const remote = testLocalRemote ?? new URL('/' + repository + '.git', origin).href;
 
   return async (requested: string, tag: string) => {
     if (requested !== repository || !stableTag.test(tag)) throw unavailable();
     let work: string | undefined;
     try {
-      const response = await send(new URL('releases/tags/' + tag, api), {
-        method: 'GET',
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-        headers: { authorization: 'token ' + token, accept: 'application/json' },
-      });
-      if (!response.ok) {
-        void response.body?.cancel().catch(() => undefined);
-        if (response.status === 404) return null;
-        throw unavailable();
-      }
-      const raw = decodeRecord(await smallJson(response));
+      const release = await forge.releaseByTag(repository, tag);
+      if (release === null) return null;
+      const raw = decodeRecord(release);
       if (
         !raw.ok ||
         raw.value.tag_name !== tag ||

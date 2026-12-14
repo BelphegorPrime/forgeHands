@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { test } from 'node:test';
 import { hotfixApprovalTitle, readHotfixOperatorApproval } from '../../../src/release/hotfix/operator-approval.ts';
 
@@ -17,7 +18,6 @@ const input = {
   enabled: true,
   binding,
   operator: 'marcel',
-  token: 'fixture-only',
   runId: '44',
   workflowSha,
   pullNumber: 1168,
@@ -84,7 +84,7 @@ function forge(result: Record<string, unknown> = {}, jobResult: Record<string, u
 
 test('reads exact live operator dispatch twice and matches its only first-attempt job', async () => {
   const api = forge();
-  const proof = await readHotfixOperatorApproval(input, api.send, now);
+  const proof = await readHotfixOperatorApproval(input, hotfixForgeOn(api.send), now);
   assert.equal(proof?.confirmedBy, 'marcel');
   assert.equal(proof?.mergeSha, input.mergeSha);
   assert.equal(proof?.fixSha, input.fixSha);
@@ -97,7 +97,7 @@ test('reads exact live operator dispatch twice and matches its only first-attemp
 test('rejects disabled operation and wrong patch before contacting the forge', async () => {
   const api = forge();
   for (const change of [{ enabled: false }, { tag: 'v1.2.5' }, { workflowSha: '0'.repeat(40) }, { runId: '00044' }]) {
-    assert.equal(await readHotfixOperatorApproval({ ...input, ...change }, api.send, now), null);
+    assert.equal(await readHotfixOperatorApproval({ ...input, ...change }, hotfixForgeOn(api.send), now), null);
   }
   assert.deepEqual(api.requested, []);
 });
@@ -122,14 +122,14 @@ test('rejects other actors, titles, workflow refs, stale runs and delivery not i
     { is_fork_pull_request: true },
   ]) {
     const api = forge(change);
-    assert.equal(await readHotfixOperatorApproval(input, api.send, now), null);
+    assert.equal(await readHotfixOperatorApproval(input, hotfixForgeOn(api.send), now), null);
     assert.deepEqual(api.requested, ['/runs/44']);
   }
 });
 
 test('rejects reruns, wrong job identity, and dispatch cancellation during read-back', async () => {
   for (const api of [forge({}, { attempt: 2 }), forge({}, { repo_id: 4 }), forge({}, {}, true)]) {
-    assert.equal(await readHotfixOperatorApproval(input, api.send, now), null);
+    assert.equal(await readHotfixOperatorApproval(input, hotfixForgeOn(api.send), now), null);
   }
 });
 
@@ -139,8 +139,11 @@ test('operator approval must name the exact successful separately enrolled stage
     forge({
       event_payload: JSON.stringify({ inputs: { ...JSON.parse(run.event_payload).inputs, stage_run_id: runId } }),
     });
-  assert.equal((await readHotfixOperatorApproval({ ...input, stage }, make('43').send, now))?.confirmed, true);
-  assert.equal(await readHotfixOperatorApproval({ ...input, stage }, make('42').send, now), null);
+  assert.equal(
+    (await readHotfixOperatorApproval({ ...input, stage }, hotfixForgeOn(make('43').send), now))?.confirmed,
+    true,
+  );
+  assert.equal(await readHotfixOperatorApproval({ ...input, stage }, hotfixForgeOn(make('42').send), now), null);
   const later = { ...stage, completionTime: Date.parse('2026-12-13T04:19:00Z') };
-  assert.equal(await readHotfixOperatorApproval({ ...input, stage: later }, make('43').send, now), null);
+  assert.equal(await readHotfixOperatorApproval({ ...input, stage: later }, hotfixForgeOn(make('43').send), now), null);
 });

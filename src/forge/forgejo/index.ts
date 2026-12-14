@@ -96,7 +96,7 @@ export async function forgejoCall(
   body?: unknown,
   dry: DryLog = new DryLog(),
   maxBytes?: number,
-  readTotalCount?: (header: string | null) => void,
+  readPaging?: (paging: { total: string | null; next: boolean }) => void,
 ): Promise<Json> {
   if (isWrite(method) && isDry(config, repository)) {
     dry.record(repository, method, path, body);
@@ -119,7 +119,10 @@ export async function forgejoCall(
       metrics.apiError('forgejo', response.status);
     throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
   }
-  readTotalCount?.(response.headers.get('x-total-count'));
+  readPaging?.({
+    total: response.headers.get('x-total-count'),
+    next: /rel\s*=\s*(?:"[^"]*\bnext\b|next\b)/i.test(response.headers.get('link') ?? ''),
+  });
   if (maxBytes === undefined) return response.json().catch(() => null);
   const bytes = await readCappedBody(response, maxBytes);
   if (bytes === null) throw new Error(method + ' ' + path + ' -> response too large');
@@ -131,8 +134,8 @@ export async function forgejoCall(
 }
 
 export function forgejoTransport(config: ForgejoConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  return (repository, method, path, body, maxBytes, readTotalCount) =>
-    forgejoCall(config, send, repository, method, path, body, dry, maxBytes, readTotalCount);
+  return (repository, method, path, body, maxBytes, readPaging) =>
+    forgejoCall(config, send, repository, method, path, body, dry, maxBytes, readPaging);
 }
 
 // Where Forgejo looks for workflows (modules/actions/workflows.go ListWorkflows): the first of these folders that exists in the tree is the
@@ -305,8 +308,8 @@ export class ForgejoForge implements Forge {
       '/commits/' + encodeURIComponent(sha) + '/status?page=1&limit=1000',
       undefined,
       5 * 1024 * 1024,
-      (header) => {
-        const decoded = decodeCountHeader(header);
+      (paging) => {
+        const decoded = decodeCountHeader(paging.total);
         if (decoded.ok) count = decoded.value;
       },
     );
@@ -603,6 +606,61 @@ export class ForgejoForge implements Forge {
   ): Promise<string | null> {
     const body = { content, message, branch, ...(sha ? { sha } : {}) };
     return commitIdOf(await this.call(repository, sha ? 'PUT' : 'POST', '/contents/' + encodePath(path), body));
+  }
+  // The hotfix flow reads runs and releases and opens its forward-port drafts through these (see src/release/hotfix/).
+  async actionRun(repository: string, runId: string): Promise<Json | null> {
+    try {
+      return await this.call(repository, 'GET', '/actions/runs/' + encodeURIComponent(runId), undefined, 256 * 1024);
+    } catch {
+      return null;
+    }
+  }
+  async actionRunJobs(repository: string, runId: string): Promise<Json | null> {
+    try {
+      return await this.call(
+        repository,
+        'GET',
+        '/actions/runs/' + encodeURIComponent(runId) + '/jobs',
+        undefined,
+        256 * 1024,
+      );
+    } catch {
+      return null;
+    }
+  }
+  async releaseByTag(repository: string, tag: string): Promise<Json | null> {
+    try {
+      return await this.call(repository, 'GET', '/releases/tags/' + encodeURIComponent(tag), undefined, 256 * 1024);
+    } catch (error) {
+      if (error instanceof Error && /HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+  }
+  async pullsByHead(repository: string, head: string): Promise<Json[]> {
+    const pageSize = 50;
+    const query = new URLSearchParams({ state: 'all', head, page: '1', limit: String(pageSize) });
+    let paging: { total: string | null; next: boolean } = { total: null, next: true };
+    const data = await this.call(repository, 'GET', '/pulls?' + query, undefined, 256 * 1024, (seen) => {
+      paging = seen;
+    });
+    // Only a list that says it is complete counts: fewer rows than a page, no next page, and the forge's total equal to the rows.
+    const { total, next } = paging;
+    if (
+      !Array.isArray(data) ||
+      data.length >= pageSize ||
+      next ||
+      total === null ||
+      !/^\d+$/.test(total) ||
+      Number(total) !== data.length
+    )
+      throw new Error('pulls by head are not complete');
+    return data;
+  }
+  async createPull(
+    repository: string,
+    input: { head: string; base: string; title: string; body: string },
+  ): Promise<void> {
+    await this.call(repository, 'POST', '/pulls', input);
   }
   async deleteFile(repository: string, path: string, { message, branch, sha }: FileDelete): Promise<string | null> {
     return commitIdOf(await this.call(repository, 'DELETE', '/contents/' + encodePath(path), { message, branch, sha }));

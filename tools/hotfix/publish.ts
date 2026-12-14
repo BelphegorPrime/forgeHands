@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readCappedBody } from '../../src/forge/knowledge.ts';
 import type { PipelineTags } from '../../src/release/commit-tag.ts';
 import { confirmHotfixDispatch } from '../../src/release/hotfix/dispatch-tag.ts';
 import { createHotfixMergeChecks } from '../../src/release/hotfix/merge-checks.ts';
 import { hotfixApprovalTitle } from '../../src/release/hotfix/operator-approval.ts';
+import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
 import { nativeHotfixStageRunId, readNativeHotfixStage } from '../../src/release/hotfix/stage-native.ts';
+import { createForgeWithAccess } from '../../src/forge/index.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
-import { decodeRecord } from '../../src/utils/decoder.ts';
 import { verifyPublishedRcImage } from '../rc-image-check.ts';
 import { recordVerifiedPrerelease } from '../rc-record-release.ts';
 
@@ -137,9 +137,16 @@ export async function publishHotfix({
     const trustedWorkflowCommit = (sha: string) =>
       master.has(sha) && git('none', 'rev-parse', '--verify', sha + stagePath) === stageBlob;
 
-    const stage = await readNativeHotfixStage(
-      { runId: stageRunId, pullNumber, reviewedSha, stageService, token, trustedWorkflowCommit },
+    // The runner's forge token reads the forge (AGENTS.md); the publication tag token is not used for reads.
+    const forge = createForgeWithAccess(
+      { forge: 'forgejo', timeoutMs: 10_000, dryRun: false, dryRunRepos: new Set() },
+      { url: server, token },
       send,
+    );
+    const reads = hotfixReads(forge);
+    const stage = await readNativeHotfixStage(
+      { runId: stageRunId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit },
+      reads,
       now,
     );
     if (!stage || tag !== 'v' + stage.receipt.binding.nextVersion) return blocked('hotfix_stage_receipt_unverified');
@@ -166,17 +173,7 @@ export async function publishHotfix({
 
     const readPull = async (repo: string, n: number): Promise<PullRequest> => {
       if (repo !== project || n !== pullNumber) throw new Error('hotfix_pull_unavailable');
-      const response = await send(new URL('/api/v1/repos/' + project + '/pulls/' + n, server), {
-        headers: { authorization: 'token ' + token, accept: 'application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error('hotfix_pull_unavailable');
-      const body = await readCappedBody(response, 256 * 1024);
-      if (!body) throw new Error('hotfix_pull_unavailable');
-      const decoded = decodeRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)));
-      if (!decoded.ok) throw new Error('hotfix_pull_unavailable');
-      return decoded.value as unknown as PullRequest;
+      return reads.getPull(repo, n);
     };
     const exactTagRef = 'refs/tags/' + tag;
     function scope(repo: string, name: string) {
@@ -249,9 +246,8 @@ export async function publishHotfix({
         operator,
         tag,
         runId,
-        token,
+        forge: reads,
         tags,
-        send,
         now,
         evidence: { kind: 'forgejo', runId: stageRunId, stageService, trustedWorkflowCommit },
       },

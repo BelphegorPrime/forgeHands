@@ -1,8 +1,7 @@
 import { decodeRecord } from '../../utils/decoder.ts';
-import { fetchRunObject } from './run-read.ts';
+import type { Forge } from '../../types/forge.ts';
 import { decodeHotfixStageDispatch } from './stage-receipt.ts';
 
-const origin = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
 const maxAgeMs = 7 * 24 * 60 * 60_000;
 const oid = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s) && /[1-9a-f]/.test(s);
@@ -24,29 +23,25 @@ export async function readNativeHotfixStage(
     pullNumber: number;
     reviewedSha: string;
     stageService: string;
-    token: string;
     /** Must be supplied by the protected runner against its trusted master history, not by dispatch inputs. */
     trustedWorkflowCommit(sha: string): boolean;
   },
-  send: typeof fetch = fetch,
+  forge: Required<Pick<Forge, 'actionRun' | 'actionRunJobs'>>,
   now = () => Date.now(),
 ) {
-  const { runId, pullNumber, reviewedSha, stageService, token, trustedWorkflowCommit } = input;
+  const { runId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit } = input;
   if (
     !nativeHotfixStageRunId(runId) ||
     !positive(pullNumber) ||
     !oid(reviewedSha) ||
-    !/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(stageService) ||
-    !/^[\x21-\x7e]{1,512}$/.test(token)
+    !/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(stageService)
   )
     return null;
 
   const id = Number(runId);
-  const api = new URL('/api/v1/repos/' + project + '/actions/runs/' + runId, origin);
-  const get = (url: URL) => fetchRunObject(send, url, token);
 
   async function readRun() {
-    const row = object(await get(api));
+    const row = object(await forge.actionRun(project, runId));
     const repo = object(row?.repository);
     const actor = object(row?.trigger_user);
     const created = timestamp(row?.created);
@@ -106,7 +101,7 @@ export async function readNativeHotfixStage(
   try {
     const first = await readRun();
     if (!first) return null;
-    const list = await get(new URL(api.href + '/jobs'));
+    const list = await forge.actionRunJobs(project, runId);
     const job = Array.isArray(list) && list.length === 1 ? object(list[0]) : null;
     if (
       !positive(job?.id) ||

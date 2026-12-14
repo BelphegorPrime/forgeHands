@@ -1,6 +1,7 @@
 import { confirmHotfixTag } from './confirm-tag.ts';
 import { readHotfixOperatorApproval } from './operator-approval.ts';
 import { readNativeHotfixStage } from './stage-native.ts';
+import type { Forge } from '../../types/forge.ts';
 import { readHotfixStageReceipt } from './stage-receipt.ts';
 
 type Candidate = Parameters<typeof confirmHotfixTag>[0];
@@ -15,20 +16,20 @@ export async function confirmHotfixDispatch(
       | { kind: 'forgejo'; runId: string; stageService: string; trustedWorkflowCommit(sha: string): boolean };
     tag: string;
     runId: string;
-    token: string;
-    send?: typeof fetch;
+    /** The forge the protected runner reads runs through (the configured forge token, AGENTS.md). */
+    forge: Required<Pick<Forge, 'actionRun' | 'actionRunJobs'>>;
     now?: () => number;
   },
 ) {
   const { pullNumber, workflowSha, reviewedSha, mergeSha } = selection;
   if (runtime.enabled !== true || runtime.dryRun !== false)
     return { status: 'blocked', reason: 'hotfix_publication_not_enabled' } as const;
-  const { evidence, token, send, now } = runtime;
+  const { evidence, forge, now } = runtime;
   if (evidence.kind === 'forgejo' && evidence.stageService === runtime.operator)
     return { status: 'blocked', reason: 'hotfix_stage_receipt_unverified' } as const;
   const native =
     evidence.kind === 'forgejo'
-      ? await readNativeHotfixStage({ ...evidence, token, pullNumber, reviewedSha }, send, now)
+      ? await readNativeHotfixStage({ ...evidence, pullNumber, reviewedSha }, forge, now)
       : null;
   const receipt =
     evidence.kind === 'forgejo'
@@ -55,13 +56,12 @@ export async function confirmHotfixDispatch(
           enabled,
           operator,
           runId,
-          token,
           stage:
             native && evidence.kind === 'forgejo'
               ? { runId: evidence.runId, completionTime: native.completionTime }
               : undefined,
         },
-        send,
+        forge,
         now,
       ),
   });

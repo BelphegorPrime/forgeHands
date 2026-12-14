@@ -264,8 +264,8 @@ export class Dispatcher {
     this.dry = new DryLog(logger);
     this.openhands = createOpenHandsApi(() => ({ config: this.config, send: this.send, dry: this.dry }));
     this.transport = createTransport(config, send, this.dry);
-    this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
-      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
+    this.forge = createForge(config, (repository, method, path, body, maxBytes, readPaging) =>
+      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readPaging),
     );
     this.operatorInbox = new OperatorInbox({
       forge: this.forge,
@@ -1340,9 +1340,9 @@ export class Dispatcher {
     path: string,
     body?: unknown,
     maxBytes?: number,
-    readTotalCount?: (header: string | null) => void,
+    readPaging?: (paging: { total: string | null; next: boolean }) => void,
   ): Promise<Json> {
-    return this.transport(event.repository.full_name, method, path, body, maxBytes, readTotalCount);
+    return this.transport(event.repository.full_name, method, path, body, maxBytes, readPaging);
   }
 
   // The reviewer approved the pull request (label): merge it when the operator's policy for the repository allows.
