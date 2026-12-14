@@ -83,15 +83,21 @@ jobs:
           RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
         run: |
           set -euo pipefail
+          report_record_outcome() {
+            local status=$?
+            if [[ "$status" == 0 ]]; then
+              echo 'outcome=recorded' >> "$GITHUB_OUTPUT"
+            elif [[ "${result:-}" == '{"status":"blocked","reason":"image_release_alias_timeout"}' ]]; then
+              echo 'outcome=image_release_alias_timeout' >> "$GITHUB_OUTPUT"
+            fi
+          }
+          trap report_record_outcome EXIT
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
           export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
           if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
             printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-            printf 'receipt=%s\noutcome=recorded\n' "$result" >> "$GITHUB_OUTPUT"
+            printf 'receipt=%s\n' "$result" >> "$GITHUB_OUTPUT"
           else
-            if [[ "$result" == '{"status":"blocked","reason":"image_release_alias_timeout"}' ]]; then
-              echo 'outcome=image_release_alias_timeout' >> "$GITHUB_OUTPUT"
-            fi
             printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
             exit 1
           fi
