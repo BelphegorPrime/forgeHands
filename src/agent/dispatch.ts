@@ -77,6 +77,7 @@ import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
+import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
 import { TicketPreflight } from './preflight.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
@@ -218,11 +219,10 @@ export class Dispatcher {
   idleReporter: IdleReporter;
   readonly runHistory: RunHistory;
   private readonly operatorInbox: OperatorInbox;
+  /** Reads the inbox from the forge on its schedule (see ./operator-inbox-refresh.ts). */
+  private readonly operatorInboxRefresh: OperatorInboxRefresh;
   private inboxTimer?: NodeJS.Timeout;
   private inboxStartedAt?: number;
-  private inboxRead?: Promise<void>;
-  private inboxLogins = new Map<string, { login: string; until: number }>();
-  private inboxIdentityCursor = 0;
   runWatcher: RunWatcher;
   /** The port the pass observes a running job through (see ./run-lifecycle.ts). */
   readonly runLifecycle: RunLifecycle;
@@ -359,6 +359,24 @@ export class Dispatcher {
         return d.ticketCleanup;
       },
       noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+    });
+    this.operatorInboxRefresh = new OperatorInboxRefresh({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get inbox() {
+        return d.operatorInbox;
+      },
+      forgeLoginForToken: (token, options) => d.forgeLoginForToken(token, options),
     });
     this.pushReview = new PushReview({
       get config() {
@@ -1074,48 +1092,9 @@ export class Dispatcher {
     return this.operatorInbox.snapshot();
   }
 
-  // Keep the scanner independent of queue locks and notifier settings. Resolve only configured account identities.
+  // The inbox scan runs on its own schedule; see OperatorInboxRefresh (./operator-inbox-refresh.ts).
   refreshOperatorInbox(): Promise<void> {
-    if (this.inboxRead) return this.inboxRead;
-    this.inboxRead = this.readOperatorInbox()
-      .catch(() => {
-        this.logger.error('Operator inbox: refresh failed');
-      })
-      .finally(() => {
-        this.inboxRead = undefined;
-      });
-    return this.inboxRead;
-  }
-
-  private async readOperatorInbox(): Promise<void> {
-    if (!this.config.forgeAccess || !this.forge.listIssues) return;
-    if (!this.config.humanLogin || !this.forge.listIssueCommentPage) {
-      return this.operatorInbox.refresh(undefined);
-    }
-    const tokens = [
-      ...new Set(
-        [
-          this.config.forgeAccess.token,
-          this.config.agentSecrets[forgeTraits(this.config).tokenSecret],
-          ...[...this.config.routes.values()]
-            .filter((route) => route.kind === 'issue' && route.forgejoTokenSecret)
-            .map((route) => this.config.agentSecrets[route.forgejoTokenSecret!]),
-        ].filter((token): token is string => Boolean(token)),
-      ),
-    ];
-    const now = this.now();
-    const due = tokens.filter((token) => (this.inboxLogins.get(token)?.until ?? -Infinity) <= now);
-    const rotated = due.length ? this.inboxIdentityCursor % due.length : 0;
-    for (const token of [...due.slice(rotated), ...due.slice(0, rotated)].slice(0, 4)) {
-      const login = await this.forgeLoginForToken(token, { fresh: true, logFailure: false });
-      if (login) this.inboxLogins.set(token, { login, until: now + 15 * 60_000 });
-      else this.logger.error('Operator inbox: an agent identity could not be verified');
-    }
-    this.inboxIdentityCursor += 4;
-    const identities = tokens.map((token) => this.inboxLogins.get(token));
-    // An incomplete identity read is not proof that a formerly observed question disappeared.
-    const allKnown = identities.every((identity) => identity && identity.until > now);
-    return this.operatorInbox.refresh(allKnown ? identities.map((identity) => identity!.login) : undefined);
+    return this.operatorInboxRefresh.refresh();
   }
 
   // The operator tickets for /status (waiting_for_human): the ones not closed yet, with their titles.
