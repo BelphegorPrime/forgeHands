@@ -133,7 +133,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 60: the admission (#1422) moved out with the operator and route imports; the dispatcher imports its module.
   // 61: the collaborators are built in composition.ts (#1420), which the dispatcher imports.
   // 62: the run observer port (run-lifecycle.ts, #1423) is imported by the dispatcher.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 62);
+  // 64: the push and body-edit reviews moved to push-review.ts; the dispatcher imports it and re-exports namesOnlyBody.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 64);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
