@@ -11,7 +11,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 | ---------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Digest                             | `NOTIFY_DIGEST`, off                               | once a day at `HH:MM` in `NOTIFY_TIMEZONE`; the date of the last one is kept in the ledger              | time of day                                |
 | Reminder pass                      | `REMIND_AFTER_DAYS`, off                           | `0 8 * * *` in `TZ`, last run in the ledger (`reminder_sent`); `REMIND_AFTER_DAYS` is the age threshold | time of day (moved to cron in this change) |
-| Ledger sync                        | `LEDGER_SYNC_HOURS`, 6 (0 = off, at most 720)      | every N hours, starting after a first pass                                                              | interval                                   |
+| Ledger sync                        | `LEDGER_SYNC_HOURS`, 6 (0 = off, at most 720), or `LEDGER_SYNC_SCHEDULE` | every N hours, or a cron time, starting after a first pass                                                              | interval                                   |
 | Review sweep (also the epic sweep) | `REVIEW_SWEEP_MINUTES`, 10 (0 = off, at most 1440) | every N minutes, a reconciler for lost or deferred events                                               | interval                                   |
 | Workspace cleanup                  | `WORKSPACE_CLEANUP_DIR`, off                       | fixed pass interval; the disk-pressure hold is checked on every dispatch pass                           | reaction loop                              |
 | Dispatch poll                      | `POLL_MS`                                          | the core scheduling loop                                                                                | reaction loop                              |
@@ -47,7 +47,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 1. Start with the digest. It is the clearest case, and its current setting already has the right shape.
 2. The reminder pass follows (done in this change), with its last run in the ledger.
-3. The ledger sync and the review sweep keep their settings. An operator may write a cron expression for them once that form is offered; the choice is theirs.
+3. The ledger sync takes `LEDGER_SYNC_SCHEDULE` as a cron expression in `TZ`, as an alternative to `LEDGER_SYNC_HOURS` (default 6, unchanged). The review sweep keeps its interval setting; an operator may ask for a cron form of it later.
 4. Do not change the reaction loops.
 
 Each step is one pull request with its own tests, README section and `openapi.yaml` check if a status field changes.
