@@ -1078,6 +1078,25 @@ components:
           risk_assessments,
         ]
       properties:
+        npm_artifacts:
+          description: Observed npm verification outcomes from the explicitly mounted read-only journal. Authenticated status only; not release approval.
+          oneOf:
+            - type: object
+              required: [state]
+              properties:
+                state: { const: unavailable }
+            - type: object
+              required: [state, verified, blocked, latest]
+              properties:
+                state: { const: observed }
+                verified: { type: integer, minimum: 0 }
+                blocked: { type: integer, minimum: 0 }
+                latest:
+                  type: [object, "null"]
+                  required: [status, observed_at]
+                  properties:
+                    status: { enum: [verified, blocked] }
+                    observed_at: { type: string, format: date-time }
         releases:
           description: Recent read-only primary Forgejo release evidence. Present only in authenticated status for an enrolled ForgeHands repository. Not release approval.
           type: object
