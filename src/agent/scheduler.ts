@@ -54,10 +54,11 @@ import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 import type { Workspace } from './workspace.ts';
 
-// The audit store takes only a canonical UUID for an attemptId, so the stable `<job.id>-a<ordinal>` is hashed into a version-4 shape.
-function auditAttemptId(jobId: string, ordinal: number): string {
+// The audit store takes only a canonical UUID for an attemptId, so the stable job identity and attempt ordinal are hashed into a
+// version-4 shape. `job.id` is random per store, so it cannot be the input: a restart must reproduce the same evidence.
+function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number): string {
   const hex = createHash('sha256')
-    .update(jobId + '-a' + ordinal, 'utf8')
+    .update(job.key + '@' + job.created + '-a' + ordinal, 'utf8')
     .digest('hex');
   return (
     hex.slice(0, 8) +
@@ -893,7 +894,7 @@ export class Scheduler {
       jobSpan = attempt.jobSpan;
       // Commit the intent before the POST, so a process that dies mid-start leaves a durable intent without an outcome
       // (an `unpaired_intent` gap) instead of losing the evidence. A dry run returned above and writes no dispatch audit.
-      auditAttempt = auditAttemptId(job.id, (job.attempts ?? 0) + 1);
+      auditAttempt = auditAttemptId(job, (job.attempts ?? 0) + 1);
       auditRoute = auditRouteToken(fellBack ?? (target && route.escalateTo ? route.escalateTo : (job.label ?? '')));
       auditRevision = [roundStartHead, job.event.ci?.commit_sha].find((sha) => isExactSha(sha));
       const intent = this.dispatchAuditInput(job, auditRoute, auditAttempt, auditRevision, 'intent', 'requested');
