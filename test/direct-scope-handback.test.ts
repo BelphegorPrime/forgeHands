@@ -273,6 +273,79 @@ test('incomplete reads and ambiguous PRs do not keep an older launch baseline', 
   assert.equal(job.status, 'running');
 });
 
+test('captureScopeEvidence resolves undefined and leaves the launch untouched until attach', async () => {
+  const { dispatcher, add } = evidenceSetup();
+  const job = add();
+  assert.equal(await dispatcher.deliveryCheck.captureScopeEvidence(job), undefined);
+  assert.equal(job.scope_launch, undefined);
+  dispatcher.deliveryCheck.discardScopeEvidence(job);
+});
+
+test('a successful start stores the new baseline on the launch', async () => {
+  const { dispatcher, add, state } = evidenceSetup();
+  const job = add();
+  await dispatcher.startJob(job, ctx.clock);
+  assert.equal(job.status, 'running');
+  assert.deepEqual(job.scope_launch, {
+    login: 'worker',
+    issue_baseline: { branchTip: BASE, pull: { pullNumber: 34, head: BASE } },
+  });
+  assert.deepEqual(state.seenStarts, [0]);
+});
+
+test('a failed start drops the captured baseline so a later launch reads fresh evidence', async () => {
+  const { dispatcher, add, state } = evidenceSetup();
+  const job = add();
+  ctx.failStarts = true;
+  try {
+    await dispatcher.startJob(job, ctx.clock);
+  } finally {
+    ctx.failStarts = false;
+  }
+  assert.equal(job.scope_launch, undefined);
+  assert.equal(state.seenStarts.length, 1);
+
+  state.tip = PUSHED;
+  job.status = 'queued';
+  await dispatcher.startJob(job, ++ctx.clock);
+  assert.deepEqual(job.scope_launch, {
+    login: 'worker',
+    issue_baseline: { branchTip: PUSHED, pull: { pullNumber: 34, head: BASE } },
+  });
+  assert.equal(state.seenStarts.length, 2);
+});
+
+test('a thrown start discards the captured baseline and the next launch reads it again', async () => {
+  const { dispatcher, add, state } = evidenceSetup();
+  const job = add();
+  const original = dispatcher.scheduler.startJob.bind(dispatcher.scheduler);
+  dispatcher.scheduler.startJob = async () => {
+    throw new Error('start exploded');
+  };
+  await assert.rejects(dispatcher.startJob(job, ctx.clock), /start exploded/);
+  assert.equal(job.scope_launch, undefined);
+
+  state.tip = PUSHED;
+  dispatcher.scheduler.startJob = original;
+  job.status = 'queued';
+  await dispatcher.startJob(job, ++ctx.clock);
+  assert.equal(job.scope_launch.issue_baseline.branchTip, PUSHED);
+  assert.equal(state.seenStarts.length, 2);
+});
+
+test('a retry attempt replaces the baseline of the previous attempt', async () => {
+  const { dispatcher, add, state } = evidenceSetup();
+  const job = add();
+  await dispatcher.startJob(job, ctx.clock);
+  assert.equal(job.scope_launch.issue_baseline.branchTip, BASE);
+
+  state.tip = PUSHED;
+  job.status = 'queued';
+  await dispatcher.startJob(job, ++ctx.clock);
+  assert.equal(job.scope_launch.issue_baseline.branchTip, PUSHED);
+  assert.equal(state.seenStarts.length, 2);
+});
+
 test('a follow-up uses its launch head and only the linked open PR from the same repo', async () => {
   const { dispatcher, add, state, discussion } = evidenceSetup();
   const job = add(prEvent());
