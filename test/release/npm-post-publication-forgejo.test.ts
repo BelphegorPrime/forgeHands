@@ -151,7 +151,36 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
     phase: 'deployment',
     status: 'opened',
     pullRequest: 8,
+    handover: {
+      issueUrl: 'https://git.szb.marcel.codes/team/app/issues/27',
+      changelogUrl: 'https://git.szb.marcel.codes/team/app/src/commit/' + binding.commitSha + '/CHANGELOG.md#L3',
+      releaseTag: binding.tag,
+      commitSha: binding.commitSha,
+      draftUrl: 'https://git.szb.marcel.codes/team/infra/pulls/8',
+      action: 'review_deployment_draft',
+    },
   });
+  const timeout = { phase: 'artifact', status: 'blocked', reason: 'npm_artifact_wait_timeout' } as const;
+  const timedOut = { send, stage: async () => timeout };
+  const draftless = await runForgejoNpmPostPublication(base, timedOut);
+  assert.deepEqual(draftless, {
+    ...timeout,
+    handover: {
+      issueUrl: 'https://git.szb.marcel.codes/team/app/issues/27',
+      changelogUrl: 'https://git.szb.marcel.codes/team/app/src/commit/' + binding.commitSha + '/CHANGELOG.md#L3',
+      releaseTag: binding.tag,
+      commitSha: binding.commitSha,
+      action: 'check_registry_propagation',
+    },
+  });
+  tagged = 'c'.repeat(40);
+  assert.deepEqual(await runForgejoNpmPostPublication(base, timedOut), timeout);
+  tagged = binding.commitSha;
+  ciGood = false;
+  assert.deepEqual(await runForgejoNpmPostPublication(base, timedOut), timeout);
+  ciGood = true;
+  changelog = validLog.replace('#27', '#28');
+  assert.deepEqual(await runForgejoNpmPostPublication(base, timedOut), timeout);
   assert.equal(draftWrites, 1);
   assert.equal(registryReads, 2);
   assert.equal((await readdir(FH_NPM_STATUS_DIR)).filter((file) => file.endsWith('.json')).length, 14);
