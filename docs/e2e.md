@@ -412,3 +412,10 @@ tests. The local test uses disposable Git and fixture HTTP responses:
 ```sh
 node --test test/release/hotfix/patch-from-git.test.ts test/release/hotfix/stage-native.test.ts
 ```
+After opening or recovering a draft, or after the bounded registry wait
+times out, the protected workflow can include a read-only handover in its
+step summary. It checks the required CI contexts, source issue, exact
+changelog and current tag again. The handover links the source issue and
+changelog, and links the deployment draft if one exists. A timeout is
+still a failed verification. Missing or changed evidence suppresses the
+handover without changing the recorded outcome. No issue comment is sent.
