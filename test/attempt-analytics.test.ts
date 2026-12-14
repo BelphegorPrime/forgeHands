@@ -1,9 +1,9 @@
 // @ts-nocheck -- fixtures follow test/attempt-outcomes.test.ts, whose loose typing is deliberate.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { attemptAnalytics, attemptKindMetrics } from '../src/agent/attempt-analytics.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
@@ -66,6 +66,17 @@ const record = (over = {}) => {
   sequence += 1;
   store.recordAttempt(attempt(over));
 };
+const trusted = {
+  routes: new Set([
+    'ai:ready',
+    'ai:review',
+    'ai:strong',
+    'common',
+    ...Array.from({ length: 24 }, (_, index) => 'route-' + String(index).padStart(2, '0')),
+  ]),
+  models: new Set(['req-a', 'act-b', 'model-x']),
+};
+const analyticsOf = (allowed) => attemptAnalytics(store, NOW, allowed, trusted);
 const group = (analytics, dimension, value) => analytics.dimensions[dimension].find((entry) => entry.value === value);
 
 beforeEach(async () => {
@@ -114,7 +125,7 @@ test('terminal attempts are grouped separately by route, requested model, actual
     reviewVerdict: 'no_verdict',
   });
 
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   assert.equal(analytics.window_days, 30);
   assert.equal(analytics.samples, 3);
 
@@ -190,7 +201,7 @@ test('currencies are reported apart, and spend per completion divides by verifie
   record({ conversationId: 'c3', costAmount: 0, costCurrency: 'EUR' });
   store.merges.push(merge());
 
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   assert.deepEqual(analytics.issue_cohort, {
     merges: 1,
     reverts: 0,
@@ -204,7 +215,7 @@ test('currencies are reported apart, and spend per completion divides by verifie
 
   // A confirmed revert removes the completion from the denominator but never the attempted spend.
   store.reverts.push(revert());
-  const reverted = attemptAnalytics(store, NOW);
+  const reverted = analyticsOf();
   assert.deepEqual(reverted.issue_cohort, {
     merges: 1,
     reverts: 1,
@@ -229,7 +240,7 @@ test('currencies are reported apart, and spend per completion divides by verifie
   store.merges.push(merge());
   store.reverts.push(revert({ at: NOW - 500 }));
 
-  const escalated = attemptAnalytics(store, NOW);
+  const escalated = analyticsOf();
   assert.deepEqual(
     escalated.dimensions.route.map((entry) => [entry.value, entry.samples]),
     [
@@ -250,7 +261,7 @@ test('currencies are reported apart, and spend per completion divides by verifie
 });
 
 test('an empty ledger has null rates and no groups or currencies, and unfinished attempts are left out', () => {
-  const empty = attemptAnalytics(store, NOW);
+  const empty = analyticsOf();
   assert.equal(empty.samples, 0);
   assert.deepEqual(empty.dimensions, { route: [], requested_model: [], actual_model: [], kind: [] });
   assert.deepEqual(empty.issue_cohort, { merges: 0, reverts: 0, reopens: 0, verified_completions: 0 });
@@ -258,16 +269,16 @@ test('an empty ledger has null rates and no groups or currencies, and unfinished
 
   // No finish yet: not a terminal attempt in the window.
   record({ finishedAt: null, terminalReason: null });
-  assert.equal(attemptAnalytics(store, NOW).samples, 0);
+  assert.equal(analyticsOf().samples, 0);
 
   // A terminal attempt outside the 30-day window is left out too.
   record({ conversationId: 'old', finishedAt: NOW - 31 * DAY, startedAt: NOW - 31 * DAY - 1000 });
-  assert.equal(attemptAnalytics(store, NOW).samples, 0);
+  assert.equal(analyticsOf().samples, 0);
 });
 
 test('a group without a finished result reports a zero count and a null rate, and missing cost is a null coverage denominator', () => {
   record({ terminalReason: 'error', tokens: null, costAmount: null });
-  const group = attemptAnalytics(store, NOW).dimensions.route[0];
+  const group = analyticsOf().dimensions.route[0];
   assert.equal(group.samples, 1);
   assert.deepEqual(group.success, { count: 0, rate: 0 });
   assert.deepEqual(group.tokens, { samples: 0, coverage: 0 });
@@ -286,7 +297,7 @@ test('each string dimension is capped to the 20 most common values plus unknown 
       requestedModel: null,
     });
 
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   const routes = analytics.dimensions.route;
   assert.equal(routes.length, 21); // 20 kept values plus other
   assert.equal(group(analytics, 'route', 'common').samples, 2);
@@ -300,7 +311,7 @@ test('each string dimension is capped to the 20 most common values plus unknown 
 
 test('a task kind outside the fixed values becomes other and a missing model stays unknown', () => {
   record({ workflowKind: 'release_plan', requestedModel: null, actualModel: null });
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   assert.deepEqual(
     analytics.dimensions.kind.map((entry) => entry.value),
     ['other'],
@@ -317,14 +328,14 @@ test('publication filters attempts and outcomes to the allowed repositories', ()
   store.merges.push(merge());
   store.merges.push(merge({ repository: 'owner/other', number: 60, branch: 'ai/issue-6' }));
 
-  const filtered = attemptAnalytics(store, NOW, [repo]);
+  const filtered = analyticsOf([repo]);
   assert.equal(filtered.samples, 1);
   assert.deepEqual(filtered.issue_cohort.merges, 1);
   assert.deepEqual(
     filtered.dimensions.route.map((entry) => entry.value),
     ['ai:ready'],
   );
-  assert.equal(attemptAnalytics(store, NOW).samples, 2);
+  assert.equal(analyticsOf().samples, 2);
 });
 
 test('the metric view keeps only the route kind, one sample count and the known ratios and quantiles', () => {
@@ -365,7 +376,7 @@ test('a replayed merge and revert are counted once, and the revert keeps the att
   store.reverts.push(revert());
   store.reverts.push(revert({ at: NOW - 500 }));
 
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   assert.deepEqual(analytics.issue_cohort, {
     merges: 1,
     reverts: 1,
@@ -388,7 +399,7 @@ test('the published view carries no job, conversation, issue or pull request IDs
     actualModel: 'model-x',
   });
 
-  const text = JSON.stringify(attemptAnalytics(store, NOW));
+  const text = JSON.stringify(analyticsOf());
   for (const forbidden of [
     'conversation-SECRET-4242',
     '987654321',
@@ -410,10 +421,18 @@ test('free-form ledger strings are not published as route, model or currency val
     costCurrency: 'synthetic currency note',
   };
   record(freeForm);
+  const credentials = {
+    route: 'sk-synthetic-route-token',
+    requestedModel: 'https://demo:synthetic@example.invalid/model',
+    actualModel: 'sk-synthetic-model-token',
+  };
+  record(credentials);
 
-  const analytics = attemptAnalytics(store, NOW);
+  const analytics = analyticsOf();
   const text = JSON.stringify(analytics);
-  for (const forbidden of Object.values(freeForm).filter((value) => typeof value === 'string'))
+  for (const forbidden of [...Object.values(freeForm), ...Object.values(credentials)].filter(
+    (value) => typeof value === 'string',
+  ))
     assert.ok(!text.includes(forbidden), 'the published view must not contain ' + forbidden);
 
   assert.deepEqual(
@@ -429,4 +448,14 @@ test('free-form ledger strings are not published as route, model or currency val
     ['unknown'],
   );
   assert.deepEqual(analytics.currencies, []);
+});
+
+test('no route or model becomes public without a trusted allowlist', () => {
+  record({ requestedModel: 'req-a', actualModel: 'act-b' });
+  const result = attemptAnalytics(store, NOW);
+  for (const dimension of ['route', 'requested_model', 'actual_model'])
+    assert.deepEqual(
+      result.dimensions[dimension].map((row) => row.value),
+      ['unknown'],
+    );
 });

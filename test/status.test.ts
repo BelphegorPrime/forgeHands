@@ -429,7 +429,7 @@ test('with STATUS_TOKEN the status needs the token, healthz does not', async () 
 });
 
 test('status.json and metrics expose the attempt analytics through the real server with auth', async () => {
-  const { base, jobs, close } = await serve({ STATUS_TOKEN: TOKEN });
+  const { base, jobs, close } = await serve({ STATUS_TOKEN: TOKEN, ATTEMPT_PUBLIC_MODELS: 'public-model' });
   try {
     jobs.recordAttempt({
       schemaVersion: 1,
@@ -450,8 +450,8 @@ test('status.json and metrics expose the attempt analytics through the real serv
       finishedAt: NOW - 5_000,
       terminalReason: 'finished',
       infrastructureKind: null,
-      requestedModel: 'req-model-secret',
-      actualModel: 'act-model-secret',
+      requestedModel: 'public-model',
+      actualModel: 'sk-synthetic-model-token',
       actualProvider: 'provider-secret',
       tokens: { prompt: 1, completion: 1, cache_read: 0, cache_write: 0, reasoning: 0 },
       costAmount: 0.5,
@@ -486,7 +486,9 @@ test('status.json and metrics expose the attempt analytics through the real serv
     // The legacy status fields stay additive and unchanged.
     assert.ok(body.summary[repo]);
     // Model values are the bounded dimensions; no conversation identifier reaches the published analytics.
-    assert.ok(JSON.stringify(analytics).includes('req-model-secret'));
+    assert.equal(analytics.dimensions.requested_model[0].value, 'public-model');
+    assert.equal(analytics.dimensions.actual_model[0].value, 'unknown');
+    assert.ok(!JSON.stringify(analytics).includes('sk-synthetic-model-token'));
     assert.ok(!JSON.stringify(analytics).includes('conv-status-secret'), 'no conversation identifier');
 
     const metrics = await (await fetch(base + '/metrics', { headers: authorized })).text();
@@ -646,6 +648,7 @@ test('status.json gives the forge addresses of tickets, pull requests and the nu
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54, 55],
+    waiting_for_local: [54, 55],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -702,6 +705,7 @@ test('without a forge the status gives no addresses, and a state keeps its plain
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54],
+    waiting_for_local: [54],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -729,6 +733,7 @@ test('the server-rendered status links every issue and pull request number, stat
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54, 55],
+    waiting_for_local: [54, 55],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
@@ -769,6 +774,7 @@ test('the server-rendered status shows no links without a forge', () => {
     label: 'ai:ready',
     status: 'waiting',
     waiting_for: [54],
+    waiting_for_local: [54],
     created: NOW,
     event: { repository: { full_name: repo }, issue: { number: 7, title: 'Ticket 7' } },
   });
