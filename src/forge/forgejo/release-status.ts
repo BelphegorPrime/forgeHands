@@ -48,12 +48,20 @@ export function createForgejoReleaseStatus(call: Transport, now = Date.now) {
   let cached: { target: string | undefined; expires: number; promise: Promise<ReleaseStatus> } | undefined;
   async function load(target: string | undefined): Promise<ReleaseStatus> {
     const read = async (repo: string, path: string, runs = false) => {
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       try {
-        const raw = await call(repo, 'GET', path, undefined, 512 * 1024);
+        // Bound the status response independently of the shared transport's own request timeout.
+        const expired = new Promise<null>((resolve) => {
+          deadline = setTimeout(() => resolve(null), 2500);
+          deadline.unref();
+        });
+        const raw = await Promise.race([call(repo, 'GET', path, undefined, 512 * 1024), expired]);
         const collection = runs && !Array.isArray(raw) ? row(raw)?.workflow_runs : raw;
         return Array.isArray(collection) ? collection.slice(0, 20).map(row) : null;
       } catch {
         return null;
+      } finally {
+        clearTimeout(deadline);
       }
     };
     const [pulls, tags, published, runs, deployment] = await Promise.all([
