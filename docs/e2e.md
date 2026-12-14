@@ -250,8 +250,20 @@ tarball below its configured registry path. It follows no redirects,
 sends no credentials, and verifies both metadata and archive bytes. A
 request is limited to 10 seconds, metadata to 256 KiB and archives to
 16 MiB. It neither unpacks nor installs the package. A verified receipt is
-returned as JSON only; publishing, retry scheduling, durable status and
-deployment integration are not enabled by this command.
+returned as JSON only. To wait for registry propagation, add the explicit
+`--wait` flag before the repository:
+
+```sh
+node tools/verify-npm-release.ts --wait "$REPOSITORY" "$VERSION" "$EXPECTED_INTEGRITY"
+```
+
+This retries a missing artifact and selected temporary HTTP responses with
+increasing delays, within a maximum of 60 minutes and without changing the
+requested version or integrity. It stops on mismatches, authorization errors,
+redirects, and responses with `Retry-After` rather than guessing when to retry.
+The waiting receipt also includes the configured repository and attempt count.
+There is no background scheduling, publication, persisted status or
+deployment integration.
 
 ## Protected hotfix publication (disabled by default)
 
