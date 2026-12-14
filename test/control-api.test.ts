@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import type { runtimeLimitSnapshot } from '../src/agent/control-limits.ts';
+import type { LimitsSnapshot } from '../src/agent/control-limits.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { createApp } from '../src/server/app.ts';
@@ -160,11 +160,17 @@ test('control is absent when unset (even with public status) and outside direct 
 
 test('temporary limits through HTTP persist, survive restart, expire once and can be restored early', async (t) => {
   let now = Date.now();
-  const { config, get, post, control, status, jobsDir, audit, dispatcher } = await serve(
+  const { config, control, jobsDir, audit, dispatcher } = await serve(
     t,
     { CONTROL_TOKEN: token, STATUS_PUBLIC: '1' },
     () => now,
   );
+  const post = (body: unknown, headers: Record<string, string> = bearer) =>
+    control({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
   const proposed = {
     reason: 'smaller deployment window',
     expires_in_minutes: 1,
@@ -172,35 +178,31 @@ test('temporary limits through HTTP persist, survive restart, expire once and ca
     max_concurrent_per_tier: { default: 1 },
     max_runs_per_hour: 2,
   };
-  assert.equal(await post('limits', proposed, {}).then((result) => result.status), 401);
-  for (const bad of [
-    { ...proposed, expires_in_minutes: 10081 },
-    { ...proposed, max_concurrent: '1' },
-    { ...proposed, max_concurrent: 101 },
-    { ...proposed, max_concurrent_per_tier: { nonexistent: 1 } },
-    { ...proposed, max_runs_per_hour: 10001 },
-    { ...proposed, merge_policy: 'always' },
-  ])
-    assert.equal((await post('limits', bad)).status, 400);
+  const unauthenticated = await post(proposed, {});
+  assert.equal(unauthenticated.status, 401);
+  assert.match(unauthenticated.headers.get('www-authenticate') ?? '', /^Bearer\b/);
 
-  const set = await post('limits', proposed);
+  const set = await post(proposed);
   assert.equal(set.status, 200);
-  const snapshot = (await set.json()) as ReturnType<typeof runtimeLimitSnapshot>;
-  assert.deepEqual(snapshot.configured, { max_concurrent: 4, max_concurrent_per_tier: 2, max_runs_per_hour: 30 });
-  assert.deepEqual(snapshot.effective, {
-    max_concurrent: 1,
-    max_concurrent_per_tier: { default: 1 },
-    max_runs_per_hour: 2,
+  const snapshot = (await set.json()) as LimitsSnapshot;
+  assert.deepEqual(snapshot, {
+    configured: { max_concurrent: 4, max_concurrent_per_tier: { default: 2 }, max_runs_per_hour: 30 },
+    effective: { max_concurrent: 1, max_concurrent_per_tier: { default: 1 }, max_runs_per_hour: 2 },
+    expires_at: new Date(now + 60000).toISOString(),
   });
-  assert.equal(snapshot.expires_at, new Date(now + 60000).toISOString());
 
-  const fromStatus = (await (await status()).json()) as { control: { runtime_limits: typeof snapshot } };
-  assert.deepEqual(fromStatus.control.runtime_limits, snapshot);
-  assert.deepEqual(await (await get('', bearer)).json(), fromStatus.control);
-  // Real journal reload and dispatcher pass; upstream must not be needed when idle.
+  // The write is durable before the response, so a fresh store sees the unexpired override.
+  await dispatcher?.tick();
   const resumedJobs = new JobStore(join(jobsDir, 'jobs.json'));
   await resumedJobs.load();
-  assert.deepEqual(resumedJobs.meta.control_limits, snapshot.last_change);
+  assert.deepEqual(resumedJobs.meta.limit_override, {
+    action: 'set',
+    overrides: { max_concurrent: 1, max_concurrent_per_tier: { default: 1 }, max_runs_per_hour: 2 },
+    expiresAt: now + 60000,
+    changedAt: now,
+    actor: 'CONTROL_TOKEN',
+    reason: 'smaller deployment window',
+  });
   if (config.mode !== 'direct') assert.fail('control test requires direct mode');
   const resumed = new Dispatcher(
     config,
@@ -217,22 +219,156 @@ test('temporary limits through HTTP persist, survive restart, expire once and ca
     () => now,
   );
   await resumed.tick();
-  assert.equal(resumedJobs.meta.control_limits?.action, 'set');
+  assert.equal(resumedJobs.meta.limit_override?.action, 'set');
   now += 60000;
   await resumed.tick();
   await resumed.tick();
-  assert.equal(resumedJobs.meta.control_limits?.action, 'expire');
+  assert.equal(resumedJobs.meta.limit_override?.action, 'expire');
   assert.equal(audit.filter((row) => row[0] === 'Control limits expired').length, 1);
 
-  const cleared = await control({
-    method: 'DELETE',
-    headers: { ...bearer, 'content-type': 'application/json' },
-    body: JSON.stringify({ reason: 'deployment complete' }),
-  });
+  const cleared = await control({ method: 'DELETE', headers: bearer });
   assert.equal(cleared.status, 200);
-  const restored = (await cleared.json()) as ReturnType<typeof runtimeLimitSnapshot>;
-  assert.equal(restored.effective.max_concurrent, 4);
+  const restored = (await cleared.json()) as LimitsSnapshot;
+  assert.deepEqual(restored.effective, restored.configured);
   assert.equal(restored.expires_at, null);
-  assert.equal(dispatcher?.jobs.meta.control_limits?.action, 'clear');
+  assert.equal(dispatcher?.jobs.meta.limit_override?.action, 'clear');
   assert.ok(!JSON.stringify(audit).includes(token));
+});
+
+test('a later limits mutation replaces the whole override and DELETE restores the configured values', async (t) => {
+  let now = Date.now();
+  const { control, dispatcher } = await serve(t, { CONTROL_TOKEN: token }, () => now);
+  const post = (body: unknown) =>
+    control({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...bearer },
+      body: JSON.stringify(body),
+    });
+
+  const first = (await (await post({ reason: 'first', expires_in_minutes: 60, max_concurrent: 1 })).json()) as LimitsSnapshot;
+  assert.equal(first.effective.max_concurrent, 1);
+  assert.equal(first.effective.max_runs_per_hour, 30);
+  assert.equal(first.expires_at, new Date(now + 60 * 60000).toISOString());
+
+  now += 1000;
+  const second = (await (
+    await post({ reason: 'second', expires_in_minutes: 120, max_runs_per_hour: 2 })
+  ).json()) as LimitsSnapshot;
+  // A replacement does not merge: the omitted global cap returns to its configured value.
+  assert.equal(second.effective.max_concurrent, 4);
+  assert.equal(second.effective.max_runs_per_hour, 2);
+  assert.equal(second.expires_at, new Date(now + 120 * 60000).toISOString());
+  assert.equal(dispatcher?.jobs.meta.limit_override?.action, 'set');
+
+  const cleared = (await (await control({ method: 'DELETE', headers: bearer })).json()) as LimitsSnapshot;
+  assert.deepEqual(cleared.effective, cleared.configured);
+  assert.equal(cleared.expires_at, null);
+  assert.equal(dispatcher?.jobs.meta.limit_override?.action, 'clear');
+});
+
+test('runtime limit mutations accept only the documented envelope and keep the override on rejection', async (t) => {
+  const { control, dispatcher } = await serve(t, { CONTROL_TOKEN: token });
+  const post = (body: unknown, headers: Record<string, string> = bearer) =>
+    control({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  const wrongType = await control({
+    method: 'POST',
+    headers: bearer,
+    body: JSON.stringify({ reason: 'x', expires_in_minutes: 30, max_concurrent: 1 }),
+  });
+  assert.equal(wrongType.status, 400);
+  assert.deepEqual(await wrongType.json(), { error: 'expected_json' });
+
+  const accepted = await post({ reason: 'deployment', expires_in_minutes: 30, max_concurrent: 2 });
+  assert.equal(accepted.status, 200);
+  const active = structuredClone(dispatcher?.jobs.meta.limit_override);
+
+  const rejected: unknown[] = [
+    null,
+    [],
+    {},
+    { reason: 'x', expires_in_minutes: 30 },
+    { reason: 'x', max_concurrent: 1 },
+    { reason: 'x', expires_in_minutes: 0, max_concurrent: 1 },
+    { reason: 'x', expires_in_minutes: 10081, max_concurrent: 1 },
+    { reason: 'x', expires_in_minutes: 1.5, max_concurrent: 1 },
+    { reason: 'x', expires_in_minutes: '30', max_concurrent: 1 },
+    { expires_in_minutes: 30, max_concurrent: 1 },
+    { reason: ' ', expires_in_minutes: 30, max_concurrent: 1 },
+    { reason: 'a'.repeat(501), expires_in_minutes: 30, max_concurrent: 1 },
+    { reason: '\nmaintenance', expires_in_minutes: 30, max_concurrent: 1 },
+    { reason: token, expires_in_minutes: 30, max_concurrent: 1 },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent: 0 },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent: 101 },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent: '1' },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent: 1.5 },
+    { reason: 'x', expires_in_minutes: 30, max_runs_per_hour: 10001 },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent_per_tier: { unknown: 1 } },
+    { reason: 'x', expires_in_minutes: 30, max_concurrent_per_tier: { default: 0 } },
+    ...[
+      'merge_policy',
+      'allowed_repos',
+      'routes',
+      'senders',
+      'tokens',
+      'MERGE_POLICY',
+      'MAX_CONCURRENT',
+      'MAX_RUNS_PER_HOUR',
+      'EXPIRES_IN_MINUTES',
+      'REASON',
+    ].map((key) => ({ reason: 'x', expires_in_minutes: 30, max_concurrent: 1, [key]: true })),
+  ];
+  for (const body of rejected) {
+    const response = await post(body);
+    assert.equal(response.status, 400, JSON.stringify(body));
+  }
+  // A range error names the allowed bounds but never echoes what the caller sent.
+  const range = await post({ reason: 'x', expires_in_minutes: 30, max_concurrent: 101 });
+  const rangeBody = (await range.json()) as { error: string; message?: string };
+  assert.equal(rangeBody.error, 'invalid_body');
+  assert.match(rangeBody.message ?? '', /MAX_CONCURRENT must be an integer between 1 and 100/);
+  assert.ok(!JSON.stringify(rangeBody).includes('101'));
+  assert.deepEqual(dispatcher?.jobs.meta.limit_override, active);
+});
+
+test('runtime limit mutations use only the dedicated control bearer', async (t) => {
+  const { control } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  for (const headers of [
+    {},
+    { authorization: `Bearer ${statusToken}` },
+    { authorization: `Basic ${Buffer.from(`user:${token}`).toString('base64')}` },
+    { cookie: statusSessionCookie(statusToken) },
+    { cookie: statusSessionCookie(token) },
+  ]) {
+    for (const method of ['POST', 'DELETE']) {
+      const response = await control({
+        method,
+        headers:
+          method === 'POST'
+            ? { 'content-type': 'application/json', ...headers }
+            : headers,
+        ...(method === 'POST' ? { body: JSON.stringify({ reason: 'x', expires_in_minutes: 5, max_concurrent: 1 }) } : {}),
+      });
+      assert.equal(response.status, 401, `${method} ${JSON.stringify(headers)}`);
+      assert.match(response.headers.get('www-authenticate') ?? '', /^Bearer\b/);
+    }
+  }
+  assert.equal((await control({ method: 'DELETE', headers: bearer })).status, 200);
+  for (const extra of [
+    { STATUS_PUBLIC: '1' },
+    { STATUS_TOKEN: statusToken },
+    {
+      OPENHANDS_API_URL: '',
+      OPENHANDS_WEBHOOK_URL: 'http://agent.test',
+      OPENHANDS_WEBHOOK_SECRET: 'synthetic-webhook-secret',
+      CONTROL_TOKEN: token,
+    },
+  ]) {
+    const { control: disabled } = await serve(t, extra);
+    for (const method of ['POST', 'DELETE'])
+      assert.equal((await disabled({ method, headers: bearer })).status, 404);
+  }
 });
