@@ -2,17 +2,22 @@
 // The risk assessment hands the merge decision the transient, verified diff paths beside the record it already returns.
 // The paths are never serialised into the record or the ledger, and an unknown diff carries none at all.
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import test from 'node:test';
 import { evaluatePullRisk, evaluatePullRiskDetailed } from '../src/agent/risk-assessment.ts';
 import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
 import type { RiskChange, RiskDiff, RiskPolicy } from '../src/agent/risk-rules.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import type { Forge, PullRequest } from '../src/types/forge.ts';
+import { prKey } from '../src/utils/keys.ts';
 import {
   API,
   approvedEvent,
   commentsOf,
+  ctx,
   goodRoutes,
   mergerFor,
+  repo,
   securityComment,
   twoKeyRoutes,
   VERDICT_OK,
@@ -161,6 +166,7 @@ async function riskMerge({
     mergeable: true,
     title: 'Fix it',
     head: { ref: 'ai/issue-26', sha: ENFORCED_HEAD },
+    merge_base: ENFORCED_BASE,
     labels: [{ name: 'ai:approved' }],
   });
   made.merger.forge.riskDiff = async (_repository, _number, head) =>
@@ -272,6 +278,7 @@ async function gateMerge({
     mergeable: true,
     title: 'Fix it',
     head: { ref: 'ai/issue-26', sha: GATE_HEAD },
+    merge_base: GATE_BASE,
     labels: [{ name: 'ai:approved' }],
   });
   made.merger.forge.riskDiff = async (_repository, _number, head) =>
@@ -466,4 +473,105 @@ test('risk gates: the protected-path gate and the risk review are a union, both 
   both.all.push(securityComment('OK', GATE_HEAD.slice(0, 8)), riskReview(both.policy, 'OK'));
   assert.equal(await both.merger.handle(approvedEvent()), 'merged');
   assert.ok(both.forgejo.wrote().includes('POST /pulls/34/merge'));
+});
+
+const RISK_RULE = { id: 'security', severity: 'elevated', paths: ['db/**'] };
+const HOLD_ENV = { TWO_KEYS_HOLD_MINUTES: '30' };
+const MINUTE = 60000;
+
+// A ledger in the test directory, loaded as the dispatcher gives it to the merger.
+async function holdLedger(name) {
+  const store = new JobStore(join(ctx.dir, name));
+  await store.load();
+  return store;
+}
+
+test('risk gates: a head or merge base that moves during the merge refuses with risk_stale and merges nothing', async () => {
+  for (const moved of [{ head: { ref: 'ai/issue-26', sha: 'e'.repeat(40) } }, { merge_base: '3'.repeat(40) }]) {
+    const made = await gateMerge({ rule: RISK_RULE });
+    made.all.push(riskReview(made.policy, 'OK'));
+    // The first read is the decision's own; every read after it is the recheck just before the merge.
+    const read = made.merger.forge.getPull;
+    let reads = 0;
+    made.merger.forge.getPull = async (...args) => {
+      const pull = await read(...args);
+      return ++reads < 2 ? pull : { ...pull, ...moved };
+    };
+    assert.equal(await made.merger.handle(approvedEvent()), 'risk_stale', JSON.stringify(moved));
+    assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'), JSON.stringify(moved));
+  }
+});
+
+test('risk hold: a risk-added hold is tied to its merge base and policy revision, and a restart on the same head resumes it unchanged', async () => {
+  let clock = ctx.clock;
+  const first = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV });
+  first.all.push(riskReview(first.policy, 'OK'));
+  first.merger.ledger = await holdLedger('risk-hold.json');
+  first.merger.now = () => clock;
+  assert.equal(await first.merger.handle(approvedEvent()), 'held');
+  const started = first.merger.ledger.holds.get(prKey(repo, 34));
+  assert.equal(started.merge_after, clock + 30 * MINUTE);
+  assert.equal(started.risk_merge_base, GATE_BASE);
+  assert.equal(started.risk_policy_revision, first.policy.risk.revision);
+
+  // A restart with the same head, base and revision: the same hold, neither extended nor shortened.
+  clock += 10 * MINUTE;
+  const restarted = await holdLedger('risk-hold.json');
+  const second = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV, comments: first.all });
+  second.merger.ledger = restarted;
+  second.merger.now = () => clock;
+  assert.equal(await second.merger.handle(approvedEvent()), 'held');
+  assert.equal(restarted.holds.get(prKey(repo, 34)).merge_after, started.merge_after);
+
+  // The old hold has run out by now. A changed policy revision starts a full hold period again instead of merging.
+  clock = started.merge_after + MINUTE;
+  const changed = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV, comments: first.all });
+  const REVISION_2 = 'c'.repeat(64);
+  changed.policy.risk.revision = REVISION_2;
+  changed.all.push(riskReview(changed.policy, 'OK'));
+  changed.merger.ledger = restarted;
+  changed.merger.now = () => clock;
+  assert.equal(await changed.merger.handle(approvedEvent()), 'held');
+  assert.ok(!changed.forgejo.wrote().includes('POST /pulls/34/merge'));
+  const restartedHold = restarted.holds.get(prKey(repo, 34));
+  assert.equal(restartedHold.merge_after, clock + 30 * MINUTE);
+  assert.equal(restartedHold.risk_policy_revision, REVISION_2);
+});
+
+test('risk hold: HOLD_LABEL stops a risk-added hold, and the hold keeps its risk fields', async () => {
+  const made = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV });
+  made.all.push(riskReview(made.policy, 'OK'));
+  made.merger.ledger = await holdLedger('risk-hold-label.json');
+  const read = made.merger.forge.getPull;
+  made.merger.forge.getPull = async (...args) => ({
+    ...(await read(...args)),
+    labels: [{ name: 'ai:approved' }, { name: 'ai:hold' }],
+  });
+  assert.equal(await made.merger.handle(approvedEvent()), 'held_label');
+  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
+  const hold = made.merger.ledger.holds.get(prKey(repo, 34));
+  assert.equal(hold.merge_after, null);
+  assert.equal(hold.risk_merge_base, GATE_BASE);
+});
+
+test('risk hold: a legacy two-key hold keeps no risk fields, as before', async () => {
+  const rule = RISK_RULE;
+  const made = await gateMerge({
+    deny: ['db/**'],
+    twoKeys: ['db/**'],
+    rule,
+    extra: {
+      LABEL_ROUTES: twoKeyRoutes(),
+      AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,SECURITY_TOKEN',
+      SECURITY_TOKEN: 'security-token-value',
+      ...HOLD_ENV,
+    },
+  });
+  made.all.push(securityComment('OK', GATE_HEAD.slice(0, 8)), riskReview(made.policy, 'OK'));
+  made.merger.ledger = await holdLedger('legacy-hold.json');
+  assert.equal(await made.merger.handle(approvedEvent()), 'held');
+  const hold = made.merger.ledger.holds.get(prKey(repo, 34));
+  assert.ok(hold, 'the two-key hold is kept');
+  assert.equal(Object.hasOwn(hold, 'risk_merge_base'), false);
+  assert.equal(Object.hasOwn(hold, 'risk_policy_revision'), false);
 });

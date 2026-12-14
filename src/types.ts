@@ -708,6 +708,9 @@ export interface Hold {
   merge_after: number | null;
   /** When the hold is looked at again (the timer in the dispatch tick, see Merger.recheckHolds). */
   check_at: number;
+  /** Set only on a hold that the enforced risk policy added: the merge base and policy revision it was taken under (see Merger.holdGate). Absent on legacy holds. */
+  risk_merge_base?: string | null;
+  risk_policy_revision?: string;
 }
 
 /** An epic (EPIC_LABEL) that the epic review found still open, kept in the ledger per epic ("repo#n", lower case) until it is closed (see epic-gaps.ts).

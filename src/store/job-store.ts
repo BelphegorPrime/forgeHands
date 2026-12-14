@@ -957,7 +957,7 @@ export class JobStore {
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 6;
+export const LEDGER_VERSION = 7;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
@@ -987,6 +987,8 @@ const MIGRATIONS: Record<number, (content: Json) => Json> = {
           ...content,
           audit: { events: [], gaps: [{ kind: 'legacy' }], retainedFromSequence: 1, highWaterSequence: 0 },
         },
+  // Holds keep their shape: the risk fields (risk_merge_base, risk_policy_revision) are optional and only enforced risk holds write them.
+  6: (content) => content,
 };
 
 // Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
@@ -1506,7 +1508,13 @@ const COLLECTIONS: Collection[] = [
   mapOf<Hold>(
     'holds',
     (s) => s.holds,
-    (v) => isObject(v) && string(v.sha),
+    (v) =>
+      isObject(v) &&
+      string(v.sha) &&
+      // The risk fields come as a pair, or not at all; a legacy hold has neither.
+      (v.risk_policy_revision === undefined
+        ? v.risk_merge_base === undefined
+        : string(v.risk_policy_revision) && (v.risk_merge_base === null || string(v.risk_merge_base))),
     'kept',
   ),
   mapOf<StuckRecord>(

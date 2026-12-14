@@ -1614,3 +1614,24 @@ test('a large audit batch commits without exceeding the argument limit', async (
   assert.equal(saved.audit.gaps.length, 256);
   assert.deepEqual(saved.audit.gaps, snapshot.gaps, 'disk and snapshot agree after a large commit');
 });
+
+test('a version 6 ledger keeps its holds as they are, legacy or with a complete risk pair, and drops a half risk pair', async () => {
+  const base = { repository: 'owner/hello', number: 4, sha: 'abc', since: NOW, merge_after: null, check_at: NOW };
+  const { store, saved } = await roundTrip({
+    version: 6,
+    jobs: [],
+    holds: {
+      'owner/hello#pr4': base,
+      'owner/hello#pr5': { ...base, number: 5, risk_merge_base: null, risk_policy_revision: 'rev-1' },
+      'owner/hello#pr6': { ...base, number: 6, risk_merge_base: 'b'.repeat(40), risk_policy_revision: 'rev-1' },
+      'owner/hello#pr7': { ...base, number: 7, risk_policy_revision: 'rev-1' },
+      'owner/hello#pr8': { ...base, number: 8, risk_merge_base: 'b'.repeat(40) },
+    },
+  });
+  assert.equal(saved.version, LEDGER_VERSION);
+  assert.deepEqual(Object.keys(saved.holds).sort(), ['owner/hello#pr4', 'owner/hello#pr5', 'owner/hello#pr6']);
+  assert.deepEqual(saved.holds['owner/hello#pr4'], base);
+  assert.equal(saved.holds['owner/hello#pr5'].risk_merge_base, null);
+  assert.equal(saved.holds['owner/hello#pr6'].risk_policy_revision, 'rev-1');
+  assert.equal(store.holds.size, 3);
+});
