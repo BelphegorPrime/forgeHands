@@ -1,18 +1,11 @@
 import { agentBranch } from '../../agent/bot.ts';
+import type { HotfixWorkerBinding } from '../../types/contracts.ts';
 import { matchTag } from '../semver.ts';
 
 export const hotfixWorkerEvent = 'issue.hotfix-worker';
 
-export interface HotfixWorkerBinding {
-  repository: string;
-  issue: number;
-  commentId: number;
-  authorizedBy: string;
-  branch: string;
-  baseSha: string;
-  baseTag: string;
-  nextVersion: string;
-}
+// The binding shape is in the shared contracts; re-exported for the importers.
+export type { HotfixWorkerBinding } from '../../types/contracts.ts';
 
 /** Never reinterpret incomplete persisted hotfix metadata as an ordinary issue run. */
 export function readHotfixWorker(value: unknown): HotfixWorkerBinding | null {

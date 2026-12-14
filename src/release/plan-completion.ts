@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { isDry } from '../dry.ts';
+import type { ReleasePlanReview } from '../types/contracts.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job } from '../types.ts';
 import { plannedReleaseMarker, planReviewMarker } from '../utils/markers.ts';
@@ -10,10 +11,8 @@ import { readReleasePlanProposal } from './plan-proposal-store.ts';
 import { parseReleasePlanRequest } from './plan-request.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
-export interface ReleasePlanReview {
-  digest: string;
-  nonce: string;
-}
+// The review shape is in the shared contracts; re-exported for the importers.
+export type { ReleasePlanReview } from '../types/contracts.ts';
 const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);

@@ -5,6 +5,7 @@
 // from the first ticket of the run on. A wait for a run counts its time from the start of the run; queueing has its own allowance.
 // A ticket that the pre-flight rejects ends the scenario at once (preflight_rejected): no worker starts on it, so no pull request comes.
 import { PREFLIGHT_REJECTION } from '../agent/preflight.ts';
+import type { ScenarioResult } from '../types/contracts.ts';
 import type { ProviderWait } from '../types.ts';
 import { e2eSuiteMarker } from '../utils/markers.ts';
 import type { Predicate, Scenario, Step } from './format.ts';
@@ -34,26 +35,8 @@ export interface RunOptions {
   onTicket?: (number: number) => void;
 }
 
-export interface ScenarioResult {
-  scenario: string;
-  /** The steps held. A failed cleanup does not change it: it is reported in `cleanup` and `cleanup_reason`. */
-  ok: boolean;
-  /** A wait exhausted its allowance with relevant provider degradation; not a successful scenario. */
-  inconclusive?: true;
-  started: number;
-  finished: number;
-  /** The index of the step that failed; null when the scenario held, or when it failed before its first step. */
-  failed_step: number | null;
-  reason: string | null;
-  cleanup: 'ok' | 'failed';
-  /** The paths (never contents) that a failed cleanup could not put back, with what it did. Null when the cleanup held. */
-  cleanup_reason: string | null;
-  /** A difference the run did not cause and the cleanup left alone (a path the run did not touch); the cleanup still counts as ok. */
-  cleanup_note: string | null;
-  /** What the run started, per ticket, read from the ledger after the cleanup: every run and its origin (see TicketRun.why). Runs beyond the
-   * first one are allowed (a hand-back escalation, a delivery retry) and are reported here, not failed. Null when the ledger has nothing. */
-  notes: string | null;
-}
+// The result shape is in the shared contracts (the job ledger's E2E record refers to it); re-exported for the importers.
+export type { ScenarioResult } from '../types/contracts.ts';
 
 // A step that does not hold: its message is the reason the report gives.
 class StepFailed extends Error {}

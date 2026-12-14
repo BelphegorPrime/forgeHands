@@ -2,28 +2,25 @@
 // writes no label and carries no prose; callers turn the assessment into existing mechanisms (named checks, security review, human).
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { globToRegExp } from '../utils/glob.ts';
+// The policy shapes live in the shared contracts, so the shared types do not depend on this module; re-exported for the importers.
+import type {
+  RiskChangeKind,
+  RiskGateSet,
+  RiskPolicy,
+  RiskRule,
+  RiskRuleGates,
+  RiskSeverity,
+} from '../types/contracts.ts';
 
-export type RiskMode = 'advisory' | 'enforced';
-export type RiskSeverity = 'low' | 'elevated' | 'high';
-export type RiskChangeKind = 'added' | 'modified' | 'deleted' | 'renamed';
-export type RiskGateSet = {
-  requiredChecks: string[];
-  migrationProofChecks: string[];
-  securityReview: boolean;
-  human: boolean;
-};
-// The gates a rule adds; every field is optional and only ever adds to the result.
-export type RiskRuleGates = Partial<RiskGateSet>;
-// A rule matches when every selector it supplies matches, so at least one selector is required. `paths` holds compiled globs.
-export type RiskRule = {
-  id: string;
-  severity: RiskSeverity;
-  paths?: RegExp[];
-  kinds?: RiskChangeKind[];
-  min_changed_files?: number;
-  gates?: RiskRuleGates;
-};
-export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[]; trustedCheckPublishers?: string[] };
+export type {
+  RiskChangeKind,
+  RiskGateSet,
+  RiskMode,
+  RiskPolicy,
+  RiskRule,
+  RiskRuleGates,
+  RiskSeverity,
+} from '../types/contracts.ts';
 export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
 export type RiskDiff =
   | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }

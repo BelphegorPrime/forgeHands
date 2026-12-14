@@ -1,10 +1,7 @@
-import type { ReleasePlanReview } from './release/plan-completion.ts';
 // Shared shapes. The Forgejo and OpenHands payloads are untrusted JSON: they are read as `Json` and narrowed in the normalizers.
 export type Json = any;
 
-import type { RiskPolicy } from './agent/risk-rules.ts';
-import type { ScenarioResult } from './e2e/runner.ts';
-import type { HotfixWorkerBinding } from './release/hotfix/worker.ts';
+import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
 
 export type Fetch = typeof fetch;
