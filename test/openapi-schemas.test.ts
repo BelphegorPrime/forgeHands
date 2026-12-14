@@ -69,3 +69,21 @@ for (const [file, names] of [
     });
   }
 }
+
+test('StatusRun documents optional roles and sparse non-null tokens without weakening aggregates', () => {
+  const keys = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'];
+  const statusRun = schemas.StatusRun;
+  assert.equal(statusRun.$ref, '#/components/schemas/Run');
+  const required = [...(schemas.Run.required ?? []), ...(statusRun.required ?? [])];
+  assert.ok(!required.includes('tokens'), 'a run can omit all token counters');
+  assert.ok(!required.includes('role'));
+  assert.equal(statusRun.properties.role.type, 'string');
+  assert.deepEqual(statusRun.properties.role.enum, ['planner', 'worker', 'reviewer', 'security_review']);
+  const tokens = statusRun.properties.tokens;
+  assert.equal(tokens.type, 'object');
+  assert.equal(tokens.additionalProperties, false);
+  assert.deepEqual(tokens.required ?? [], []);
+  assert.deepEqual(tokens.properties, Object.fromEntries(keys.map((key) => [key, { type: 'number' }])));
+  assert.equal(tokens.properties.prompt.minimum ?? 0, 0, 'a reported zero is valid');
+  assert.deepEqual(schemas.TokenTotals.required, keys);
+});
