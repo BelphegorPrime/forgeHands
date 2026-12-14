@@ -1,15 +1,18 @@
+import 'reflect-metadata';
 import { dirname, join, resolve } from 'node:path';
-import { container, instanceCachingFactory } from 'tsyringe';
+import { container, instanceCachingFactory, type DependencyContainer } from 'tsyringe';
+import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
 import { loadConfig } from './config/load.ts';
-import { DeliveryStore } from '../store/deliveries.ts';
-import { JobStore } from '../store/jobs.ts';
-import type { Config, DirectConfig } from '../types.ts';
+import { DeliveryStore } from '../store/delivery-store.ts';
+import { JobStore } from '../store/job-store.ts';
+import type { Config, DirectConfig, Logger } from '../types.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
-import { registerFileService, resolveFileService } from './file-services.ts';
-import type { FileService } from './files.ts';
+import { createFileService, type FileService, type StateFiles } from './files.ts';
 import { createMigrationService } from './migrations.ts';
 
+const fileService = Symbol('forgehands.files');
+const decisionClient = Symbol('ai.decision-client');
 const configService = Symbol('forgehands.config');
 const environmentService = Symbol('forgehands.environment');
 const migrationService = Symbol('forgehands.migrations');
@@ -112,16 +115,54 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   return { config, watch };
 }
 
+function createServiceContainer(): DependencyContainer {
+  const scope = container.createChildContainer();
+  scope.register<FileService>(fileService, { useFactory: instanceCachingFactory(createFileService) });
+  return scope;
+}
+
+export interface AiServices {
+  readonly decisions: DecisionClient;
+}
+
+/** Compose an isolated AI scope. Importing or composing it does not contact a provider. */
+export function createAiServices(config: DecisionClientConfig, request: typeof fetch = fetch): AiServices {
+  const scope = createServiceContainer();
+  const decisionConfig = { ...config };
+  scope.register<DecisionClient>(decisionClient, {
+    useFactory: instanceCachingFactory(() => createDecisionClient(decisionConfig, request)),
+  });
+  return Object.freeze({ decisions: scope.resolve<DecisionClient>(decisionClient) });
+}
+
+// Legacy constructors support standalone tools and tests without booting ForgeHands.
+let standaloneScope: DependencyContainer | undefined;
+function standaloneFiles(): FileService {
+  standaloneScope ??= createServiceContainer();
+  return standaloneScope.resolve<FileService>(fileService);
+}
+
+export class StandaloneJobStore extends JobStore {
+  constructor(file: string, logger: Logger = console, files: StateFiles = standaloneFiles()) {
+    super(file, logger, files);
+  }
+}
+
+export class StandaloneDeliveryStore extends DeliveryStore {
+  constructor(file: string, files: StateFiles = standaloneFiles()) {
+    super(file, files);
+  }
+}
+
 export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const snapshot = createEnvironmentService(env);
-  const scope = container.createChildContainer();
+  const scope = createServiceContainer();
   scope.register<EnvironmentService>(environmentService, { useValue: snapshot });
-  registerFileService(scope);
   scope.register<MigrationService>(migrationService, {
     useFactory: instanceCachingFactory((scope) =>
       createMigrationService(
         scope.resolve<EnvironmentService>(environmentService),
-        resolveFileService(scope),
+        scope.resolve<FileService>(fileService),
       ),
     ),
   });
@@ -129,7 +170,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     useFactory: instanceCachingFactory((scope) =>
       createConfigService(
         scope.resolve<EnvironmentService>(environmentService),
-        resolveFileService(scope),
+        scope.resolve<FileService>(fileService),
         scope.resolve<MigrationService>(migrationService),
       ),
     ),
@@ -137,18 +178,18 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);
   scope.register<DeliveryStore>(deliveryStore, {
     useFactory: instanceCachingFactory(
-      (scope) => new DeliveryStore(config.dataFile, resolveFileService(scope)),
+      (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
     ),
   });
   const jobs = config.mode === 'direct' ? config.jobsFile : null;
   scope.register<JobStore | null>(jobStore, {
     useFactory: instanceCachingFactory((scope) =>
-      jobs === null ? null : new JobStore(jobs, console, resolveFileService(scope)),
+      jobs === null ? null : new JobStore(jobs, console, scope.resolve<FileService>(fileService)),
     ),
   });
   return Object.freeze({
     config,
-    files: resolveFileService(scope),
+    files: scope.resolve<FileService>(fileService),
     deliveries: scope.resolve<DeliveryStore>(deliveryStore),
     jobs: scope.resolve<JobStore | null>(jobStore),
     watchConfig: watch,
