@@ -14,7 +14,7 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
-import type { AuditEvent, AuditInput, AuditScope } from '../store/audit.ts';
+import type { AuditEvent, AuditInput, AuditScope, AuditSnapshot } from '../store/audit.ts';
 import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type {
@@ -63,6 +63,10 @@ function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number, poli
   const hex = createHash('sha256')
     .update(job.key + '@' + job.created + '-a' + ordinal + (policyDeferrals ? '-d' + policyDeferrals : ''), 'utf8')
     .digest('hex');
+  return shapeUuid(hex);
+}
+
+function shapeUuid(hex: string): string {
   return (
     hex.slice(0, 8) +
     '-' +
@@ -74,6 +78,65 @@ function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number, poli
     '-' +
     hex.slice(20, 32)
   );
+}
+
+// The attempt id of another transition of a job (a hold, a release, a retry or a terminal state), shaped like auditAttemptId. The tag
+// carries the ordinal, so each transition has its own identity and a repeat of the same one is refused by the store.
+export function auditTransitionId(job: Pick<Job, 'key' | 'created'>, tag: string): string {
+  return shapeUuid(
+    createHash('sha256')
+      .update(job.key + '@' + job.created + '-' + tag, 'utf8')
+      .digest('hex'),
+  );
+}
+
+// The repository, scope and correlation of a job's audit events: its pull request, or else its ticket. Undefined without a usable number.
+export function auditSubject(job: Job):
+  | {
+      repository: string;
+      scope: AuditScope;
+      correlationId: string;
+      issue?: number;
+      pullRequest?: number;
+    }
+  | undefined {
+  const repository = (job.event.repository?.full_name ?? '').toLowerCase();
+  if (!repository) return undefined;
+  const pullRequest = job.event.pull_request?.number;
+  if (typeof pullRequest === 'number' && Number.isSafeInteger(pullRequest) && pullRequest > 0)
+    return {
+      repository,
+      scope: { kind: 'pull_request', repository, pullRequest },
+      correlationId: prAuditCorrelation(repository, pullRequest),
+      pullRequest,
+    };
+  const issue = job.event.issue?.number;
+  if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0) return undefined;
+  return {
+    repository,
+    scope: { kind: 'ticket', repository, issue },
+    correlationId: ticketAuditCorrelation(repository, issue),
+    issue,
+  };
+}
+
+// The eventId of the job's latest dispatch event (the intent or the outcome of its last start) in the committed audit, if there is one.
+// Starts with a policy deferral take other attempt ids and are not found here.
+export function latestDispatchEventId(jobs: { auditSnapshot(): AuditSnapshot }, job: Job): string | undefined {
+  const starts = new Set<string>();
+  for (let ordinal = 1; ordinal <= (job.attempts ?? 0) + 1; ordinal += 1) starts.add(auditAttemptId(job, ordinal));
+  let latest: AuditEvent | undefined;
+  for (const event of jobs.auditSnapshot().events) {
+    if (
+      event.type === 'dispatch' &&
+      event.source === 'openhands' &&
+      event.attemptId !== undefined &&
+      starts.has(event.attemptId) &&
+      (!latest || event.sequence > latest.sequence)
+    )
+      latest = event;
+  }
+  return latest?.eventId;
 }
 
 /** The audit store takes a bounded token, never a free-form route label (the same mapping as the dispatcher's route events). */
@@ -90,7 +153,7 @@ function auditRouteToken(label: string): string {
 // so that a test that swaps the config or a fake keeps working.
 export interface SchedulerHost {
   config: DirectConfig;
-  jobs: JobLedger;
+  jobs: JobLedger & Pick<JobStore, 'auditSnapshot'>;
   forge: Forge;
   logger: Logger;
   now: () => number;
@@ -143,6 +206,8 @@ export interface SchedulerHost {
 export class Scheduler {
   host: SchedulerHost;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
+  // The control transitions (holds and releases) recorded per job id, see noteControlGate.
+  controlTransitions = new Map<string, number>();
   providerHolds = new Map<string, ProviderWait>(); // tier -> continuous provider-outage interval (epoch ms); tracked apart from the shared quota cooldowns so a quota expiry never extends it
 
   private laterReviewContext(event: Job['event']): LaterReviewContext | undefined {
@@ -210,6 +275,59 @@ export class Scheduler {
     }
   }
 
+  // The control hold of a job, recorded once per transition: a `hold` when a pause or drain starts to keep it queued, and a `release` the
+  // first time it passes the gate again. Each transition takes the next ordinal, so an odd count means the job is held right now.
+  // Repeated ticks while it is held add nothing, and a failed write is retried on the next pass.
+  private noteControlGate(job: Job, blocked: boolean, now: number): void {
+    try {
+      if (job.status !== 'queued') return;
+      const count = this.controlTransitionCount(job);
+      if (blocked === (count % 2 === 1)) return;
+      const subject = auditSubject(job);
+      if (!subject) return;
+      const attemptId = auditTransitionId(job, 'h' + (count + 1));
+      const release = !blocked;
+      const target =
+        subject.pullRequest !== undefined ? { pullRequest: subject.pullRequest } : { issue: subject.issue };
+      const recorded = this.recordDispatchAudit({
+        sourceKey: { producer: 'forgehands', repository: subject.repository, attemptId, ...target },
+        correlationId: subject.correlationId,
+        repository: subject.repository,
+        ...target,
+        attemptId,
+        route: auditRouteToken(job.label),
+        scope: subject.scope,
+        actor: 'system',
+        source: 'forgehands',
+        type: 'hold',
+        outcome: release ? 'accepted' : 'observed',
+        reasonCode: release ? 'reconciled' : 'policy',
+        occurredAt: now,
+      });
+      if (recorded) this.controlTransitions.set(job.id, count + 1);
+    } catch {
+      // Best effort like recordDispatchAudit: a failed read or write never changes whether the job starts.
+      this.host.logger.error('audit record failed');
+    }
+  }
+
+  // The transitions of a job already in the committed audit, read once per job and kept after that. The count stops at the first
+  // missing ordinal, so a pruned or never written transition ends the count there.
+  private controlTransitionCount(job: Job): number {
+    const known = this.controlTransitions.get(job.id);
+    if (known !== undefined) return known;
+    const seen = new Set(
+      this.host.jobs
+        .auditSnapshot()
+        .events.filter((event) => event.type === 'hold' && event.source === 'forgehands')
+        .map((event) => event.attemptId),
+    );
+    let count = 0;
+    while (seen.has(auditTransitionId(job, 'h' + (count + 1)))) count += 1;
+    this.controlTransitions.set(job.id, count);
+    return count;
+  }
+
   // The scope, correlation, route token and attempt id of one external start, in the closed codes the audit store accepts.
   private dispatchAuditInput(
     job: Job,
@@ -220,25 +338,14 @@ export class Scheduler {
     reasonCode: 'requested' | 'accepted' | 'failed' | 'policy',
     causationId?: string,
   ): AuditInput | undefined {
-    const repository = (job.event.repository?.full_name ?? '').toLowerCase();
-    if (!repository) return undefined;
-    const pullRequest = job.event.pull_request?.number;
-    let scope: AuditScope;
-    let correlationId: string;
-    if (typeof pullRequest === 'number' && Number.isSafeInteger(pullRequest) && pullRequest > 0) {
-      scope = { kind: 'pull_request', repository, pullRequest };
-      correlationId = prAuditCorrelation(repository, pullRequest);
-    } else {
-      const issue = job.event.issue?.number;
-      if (typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue <= 0) return undefined;
-      scope = { kind: 'ticket', repository, issue };
-      correlationId = ticketAuditCorrelation(repository, issue);
-    }
+    const subject = auditSubject(job);
+    if (!subject) return undefined;
+    const { repository, scope, correlationId } = subject;
     return {
       sourceKey: { producer: 'openhands', repository, attemptId },
       correlationId,
       repository,
-      ...(scope.kind === 'pull_request' ? { pullRequest: scope.pullRequest } : { issue: scope.issue }),
+      ...(subject.pullRequest !== undefined ? { pullRequest: subject.pullRequest } : { issue: subject.issue }),
       attemptId,
       route,
       ...(revision !== undefined ? { revision } : {}),
@@ -537,7 +644,9 @@ export class Scheduler {
     tier?: string;
     scope?: 'global' | 'tier';
   } | null {
-    if (controlBlocks(this.host.jobs, job)) return { reason: 'control' };
+    const blocked = controlBlocks(this.host.jobs, job);
+    if (!readOnly) this.noteControlGate(job, blocked, now);
+    if (blocked) return { reason: 'control' };
     const clone = this.host.cloneBreaker;
     if (readOnly ? clone.wouldBlock(now) : clone.holds() && !clone.trialReady()) return { reason: 'clone_breaker' };
     if (this.host.workspace.holding) return { reason: 'disk' };
@@ -641,7 +750,10 @@ export class Scheduler {
     // Release starts stay held until the follow-up ticket validates and serializes them.
     if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
     // A direct call must not bypass a control hold.
-    if (controlBlocks(this.host.jobs, job)) return false;
+    if (controlBlocks(this.host.jobs, job)) {
+      this.noteControlGate(job, true, now);
+      return false;
+    }
     const hotfixJob = job.event.type === hotfixWorkerEvent || Object.hasOwn(job, 'hotfixWorker');
     const hotfix = hotfixJob ? readHotfixWorker(job.hotfixWorker) : null;
     if (hotfixJob) {

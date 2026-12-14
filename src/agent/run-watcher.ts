@@ -11,6 +11,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, Route, TokenTotals } from '../types.ts';
 import { TOKEN_FIELDS } from '../utils/usage.ts';
 import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
+import { safeAudit } from './audit-context.ts';
 import { issueOfBranch } from './bot.ts';
 import type { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
@@ -46,7 +47,7 @@ import {
   TOKEN_TYPES,
   tokenUsage,
 } from './run-states.ts';
-import type { Scheduler } from './scheduler.ts';
+import { auditSubject, auditTransitionId, latestDispatchEventId, type Scheduler } from './scheduler.ts';
 import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 
@@ -60,7 +61,7 @@ export const PROVIDER_FALLBACK_LIMIT = 8;
 // so that a test that swaps the config or a fake keeps working.
 export interface RunWatcherHost {
   config: DirectConfig;
-  jobs: JobLedger;
+  jobs: JobLedger & Pick<JobStore, 'auditSnapshot'>;
   forge: Forge;
   logger: Logger;
   now: () => number;
@@ -117,6 +118,83 @@ export class RunWatcher {
 
   constructor(host: RunWatcherHost) {
     this.host = host;
+  }
+
+  // A requeue of a failed run is one retry event. Its ordinal is the sum of the counters that a retry moves, read after the increment, so
+  // each retry of the job has its own attempt id; the store refuses a repeat of the same ordinal.
+  private auditRetry(job: Job): void {
+    try {
+      const subject = auditSubject(job);
+      if (!subject) return;
+      const ordinal = (job.error_retry || 0) + (job.infra_retry || 0) + (job.rate_limited || 0);
+      const target =
+        subject.pullRequest !== undefined ? { pullRequest: subject.pullRequest } : { issue: subject.issue };
+      const causationId = latestDispatchEventId(this.host.jobs, job);
+      safeAudit(
+        this.host.jobs,
+        {
+          sourceKey: {
+            producer: 'forgehands',
+            repository: subject.repository,
+            attemptId: auditTransitionId(job, 'r' + ordinal),
+            ...target,
+          },
+          correlationId: subject.correlationId,
+          ...(causationId !== undefined ? { causationId } : {}),
+          repository: subject.repository,
+          ...target,
+          attemptId: auditTransitionId(job, 'r' + ordinal),
+          scope: subject.scope,
+          actor: 'system',
+          source: 'forgehands',
+          type: 'retry',
+          outcome: 'accepted',
+          reasonCode: 'retry',
+          occurredAt: this.host.now(),
+        },
+        this.host.logger,
+      );
+    } catch {
+      // The audit never changes a retry or a terminal state: a failed read or write is only logged.
+      this.host.logger.error('audit record failed');
+    }
+  }
+
+  // The terminal status of a job as one state event. The attempt id names the status only, so a second arrival at the same status is refused.
+  private auditState(job: Job): void {
+    try {
+      if (job.status !== 'done' && job.status !== 'failed') return;
+      const subject = auditSubject(job);
+      if (!subject) return;
+      const target =
+        subject.pullRequest !== undefined ? { pullRequest: subject.pullRequest } : { issue: subject.issue };
+      safeAudit(
+        this.host.jobs,
+        {
+          sourceKey: {
+            producer: 'forgehands',
+            repository: subject.repository,
+            attemptId: auditTransitionId(job, job.status),
+            ...target,
+          },
+          correlationId: subject.correlationId,
+          repository: subject.repository,
+          ...target,
+          attemptId: auditTransitionId(job, job.status),
+          scope: subject.scope,
+          actor: 'system',
+          source: 'forgehands',
+          type: 'state',
+          outcome: 'observed',
+          reasonCode: job.status === 'done' ? 'completed' : 'failed',
+          occurredAt: this.host.now(),
+        },
+        this.host.logger,
+      );
+    } catch {
+      // The audit never changes a retry or a terminal state: a failed read or write is only logged.
+      this.host.logger.error('audit record failed');
+    }
   }
 
   // How long (ms) until the quota is back, when the run ended with a rate limit error; null for any other failure.
@@ -340,6 +418,7 @@ export class RunWatcher {
             rate_limited_since: since,
             retry_at: next,
           });
+          this.auditRetry(job);
           return true;
         }
       }
@@ -375,6 +454,7 @@ export class RunWatcher {
         next_try: now + ERROR_RETRY_DELAY_MS,
         retry_at: now + ERROR_RETRY_DELAY_MS,
       });
+      this.auditRetry(job);
       return true;
     }
     if (state !== null && TERMINAL.has(state)) {
@@ -398,6 +478,7 @@ export class RunWatcher {
       if (stopped) {
         this.finishAttempt(job, state, now, attemptUsage);
         Object.assign(job, { status: 'failed', result: state, finished: now });
+        this.auditState(job);
         this.host.logger.error(job.key + ': paused, ' + stopped + ': not resumed');
         await this.runEnded(job, state, now);
         await this.settleTrial(job, state);
@@ -409,6 +490,7 @@ export class RunWatcher {
       if (state === 'finished' && providerTier && job.conversation_id && !error)
         await this.host.providerBreaker.settle(providerTier, job.conversation_id, true);
       Object.assign(job, { status: state === 'finished' ? 'done' : 'failed', result: state, finished: now });
+      this.auditState(job);
       const conversationId = job.conversation_id;
       const deliveryRetry = job.delivery_retry;
       let plannerAttemptFinalized = false;
@@ -605,6 +687,7 @@ export class RunWatcher {
     // The helper owns the retry decision and clears the conversation on success.
     const conversationId = job.conversation_id;
     if (await retryInfra(this.host, job, infra, now)) {
+      this.auditRetry(job);
       this.finishAttempt(job, 'error', now, attemptUsage, infra, conversationId);
       this.host.logger.error(
         job.key + ': ' + infra + ' infrastructure failure, retrying after ' + new Date(job.next_try!).toISOString(),
@@ -612,6 +695,7 @@ export class RunWatcher {
     } else {
       this.finishAttempt(job, 'error', now, attemptUsage, infra);
       Object.assign(job, { status: 'failed', result: 'error', finished: now });
+      this.auditState(job);
       await this.host.jobs.persist(now);
       if (job.infra_retry === INFRA_RETRY_LIMIT + 1 || infra === 'provider') {
         const message =
@@ -696,9 +780,11 @@ export class RunWatcher {
       finish('error', infra);
       await this.settleTrial(job, 'error');
       if (await retryInfra(this.host, job, infra, now)) {
+        this.auditRetry(job);
         metrics.inc('forgehands_planner_outcomes_total', { outcome: 'retry' });
       } else {
         Object.assign(job, { status: 'failed', result: 'error' });
+        this.auditState(job);
         await this.host.markForHuman(
           event,
           'ForgeHands: planner infrastructure (' + infra + ') retries are used up. A human has to look at this issue.',
@@ -732,10 +818,12 @@ export class RunWatcher {
         finished: undefined,
         result: undefined,
       });
+      this.auditRetry(job);
       metrics.inc('forgehands_planner_outcomes_total', { outcome: 'retry' });
       this.host.logger.error(job.key + ' finished without a sub-issue or a comment, running the planner once more');
     } else {
       Object.assign(job, { status: 'failed', result: 'no_delivery' });
+      this.auditState(job);
       this.tierRunEnded(job, 'no_delivery');
       await this.host.markForHuman(
         event,
@@ -974,6 +1062,7 @@ export class RunWatcher {
 
   private async roundWithoutCommit(job: Job): Promise<void> {
     Object.assign(job, { status: 'failed', result: 'no_delivery', round_without_commit: true });
+    this.auditState(job);
     metrics.inc('forgehands_rounds_without_commit_total', { repository: job.event.repository.full_name });
     const comment = await this.host.deliveryCheck.roundRebuttal(job);
     if (comment !== undefined) {
@@ -1068,6 +1157,7 @@ export class RunWatcher {
   async failed(job: Job, state: string, now: number, usage: AttemptUsage | null = null): Promise<boolean> {
     const conversationId = job.conversation_id;
     Object.assign(job, { status: 'failed', result: state, finished: now });
+    this.auditState(job);
     await this.runEnded(job, state, now);
     // A failed run that was actually a clone failure is queued again instead of escalated or reported (see clone-handback.ts).
     if (await this.host.deliveryCheck.cloneHandback(job)) {
