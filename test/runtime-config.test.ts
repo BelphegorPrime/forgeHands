@@ -28,18 +28,33 @@ async function fixture(t: TestContext) {
 
 test('first start bootstraps missing defaults without persisting secrets or overwriting an edited file', async (t) => {
   const { dir, file, env } = await fixture(t);
-  const a = createForgeHandsServices({ ...env, ...relaySettings, PORT: '9090' });
+  const canary = 'private-custom-token-for-test';
+  const a = createForgeHandsServices({
+    ...env,
+    ...relaySettings,
+    PORT: '9090',
+    AGENT_SECRETS: 'CUSTOM_TOKEN',
+    CUSTOM_TOKEN: canary,
+    NUDGE_MESSAGE: 'do not migrate ' + canary,
+  });
   assert.equal(a.config.port, 9090);
   assert.equal(a.config.statusPublic, false);
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
     version: 1,
-    settings: { FORGE: 'forgejo', HOST: '0.0.0.0', PORT: 8080, STATUS_PUBLIC: false },
+    settings: {
+      FORGE: 'forgejo',
+      HOST: '0.0.0.0',
+      PORT: '9090',
+      STATUS_PUBLIC: false,
+      ...relaySettings,
+      AGENT_SECRETS: 'CUSTOM_TOKEN',
+    },
   });
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.deepEqual(await readdir(dir), ['config.json']);
   const custom = JSON.stringify({ version: 1, settings: { ...relaySettings, PORT: 9091 } });
   await writeFile(file, custom);
-  const b = createForgeHandsServices(env);
+  const b = createForgeHandsServices({ ...env, PORT: '9092' });
   assert.equal(b.config.port, 9091);
   assert.notEqual(a.files, b.files);
   assert.equal(await readFile(file, 'utf8'), custom);
@@ -95,7 +110,9 @@ test('existing env-only and explicitly set legacy paths keep their old location'
     createForgeHandsServices({ ...env, DATA_FILE: './old/custom.json' }).config.dataFile,
     './old/custom.json',
   );
-  assert.throws(() => createForgeHandsServices({ ...env, ALLOWED_REPOS: '' }), /ALLOWED_REPOS/);
+  assert.deepEqual([...createForgeHandsServices({ ...env, ALLOWED_REPOS: '' }).config.allowedRepos], ['owner/test']);
+  assert.equal(createForgeHandsServices({ ...legacy, FORGEHANDS_CONFIG_FILE: '', PORT: '9095' }).config.port, 9095);
+  assert.equal(createForgeHandsServices({ ...env, PORT: '9096' }).config.port, 9096);
 });
 
 test('invalid, oversized or secret-bearing files fail closed and remain untouched', async (t) => {
