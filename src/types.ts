@@ -174,6 +174,7 @@ interface BaseConfig {
   dryRunRepos: Set<string>;
   /** RELEASE_REPOS: opt-in release settings per repository. Empty when unset; release routes stay disabled. */
   releaseRepos: Map<string, ReleaseRepoSettings>;
+  npmArtifactStatusDirectory?: string | null;
   /** RELEASE_ALLOWED_SENDERS plus HUMAN_LOGIN: the only logins that may authorize a release route. */
   releaseAllowedSenders: Set<string>;
   /** Forgejo command observation only; it confers no release authorization and starts no work. */
