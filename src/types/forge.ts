@@ -384,6 +384,11 @@ export interface Forge {
   pullsByHead?(repository: string, head: string): Promise<Json[]>;
   /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
   createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
+  /** Publishes a release for a tag at a commit (not a draft). Throws when the forge refuses; the caller reads the release back to confirm it. */
+  createRelease?(
+    repository: string,
+    input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
+  ): Promise<void>;
 }
 
 /**

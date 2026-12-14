@@ -1,3 +1,5 @@
+import { runnerForge } from '../src/release/runner-forge.ts';
+import type { Forge } from '../src/types/forge.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
 import { verifyPublishedRcImage } from './rc-image-check.ts';
@@ -10,11 +12,20 @@ function must(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }
 
-export async function recordVerifiedPrerelease(
-  input: { api: URL; token: string; tag: string; commitSha: string; image: string; digest: string },
-  send: typeof fetch = fetch,
-) {
-  const { api, token, tag, image, digest, commitSha } = input;
+/** The forge the record is read and written through: the tag token's own forge (AGENTS.md), see src/release/runner-forge.ts. */
+export async function recordVerifiedPrerelease(input: {
+  forge: Forge;
+  repository: string;
+  tag: string;
+  commitSha: string;
+  image: string;
+  digest: string;
+}) {
+  const { repository, tag, image, digest, commitSha } = input;
+  // A forge without releases cannot record one: refused before any read or write.
+  must(input.forge.releaseByTag && input.forge.createRelease, 'release_forge_unsupported');
+  const releaseByTag = input.forge.releaseByTag.bind(input.forge);
+  const createRelease = input.forge.createRelease.bind(input.forge);
   const prerelease = tag.includes('-rc.');
   must(
     /^v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?$/.test(tag) &&
@@ -25,20 +36,10 @@ export async function recordVerifiedPrerelease(
   );
   const statusLine = 'Verified image: ' + image + '@' + digest;
   const shaLine = 'Merge commit: ' + commitSha;
-  const headers = { authorization: 'token ' + token, 'content-type': 'application/json' };
-  const request = (path: string, method: 'GET' | 'POST', payload?: unknown) =>
-    send(new URL(path, api), {
-      headers,
-      method,
-      signal: AbortSignal.timeout(10_000),
-      redirect: 'error',
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    });
   const read = async () => {
-    const response = await request('releases/tags/' + tag, 'GET');
-    if (response.status === 404) return null;
-    must(response.ok, 'release_record_unavailable');
-    const decoded = decodeRecord(await response.json());
+    const release = await releaseByTag(repository, tag);
+    if (release === null) return null;
+    const decoded = decodeRecord(release);
     const row = decoded.ok ? decoded.value : null;
     must(
       row?.tag_name === tag &&
@@ -56,27 +57,32 @@ export async function recordVerifiedPrerelease(
     return row.id;
   };
   const existing = await read();
-  if (existing !== null) return { status: 'already_recorded', release: existing, tag, commitSha, image, digest } as const;
-
+  if (existing !== null)
+    return { status: 'already_recorded', release: existing, tag, commitSha, image, digest } as const;
   // A lost response is ambiguous. Look only, never issue a second create in the same attempt.
   let acknowledged = false;
   try {
-    const response = await request('releases', 'POST', {
-      tag_name: tag,
-      target_commitish: commitSha,
+    await createRelease(repository, {
+      tag,
+      commitSha,
       name: tag,
       body: shaLine + '\n' + statusLine + '\n\nAMD64 and ARM64 were verified for this immutable image index.',
-      draft: false,
       prerelease,
     });
-    acknowledged = response.ok;
-    await response.body?.cancel();
+    acknowledged = true;
   } catch {
     // Reconcile below.
   }
   const created = await read();
   must(created !== null, 'release_record_unconfirmed');
-  return { status: acknowledged ? 'recorded' : 'already_recorded', release: created, tag, commitSha, image, digest } as const;
+  return {
+    status: acknowledged ? 'recorded' : 'already_recorded',
+    release: created,
+    tag,
+    commitSha,
+    image,
+    digest,
+  } as const;
 }
 
 if (import.meta.main) {
@@ -99,8 +105,8 @@ if (import.meta.main) {
     const observed = await pipelineGitTags(process.cwd(), project).observe(project, tag);
     must(observed.kind === 'present' && observed.commitSha === commitSha, 'release_tag_not_verified');
     const result = await recordVerifiedPrerelease({
-      api: new URL('/api/v1/repos/' + FORGEJO_REPOSITORY + '/', primary),
-      token: TAG_TOKEN,
+      forge: runnerForge(primary, TAG_TOKEN, fetch),
+      repository: FORGEJO_REPOSITORY,
       tag,
       commitSha,
       image: artifact.image,

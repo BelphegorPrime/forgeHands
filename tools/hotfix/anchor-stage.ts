@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { createForgeWithAccess } from '../../src/forge/index.ts';
+import { runnerForge } from '../../src/release/runner-forge.ts';
 import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
 import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix/publication-forgejo.ts';
 import { verifyHotfixStageAnchor } from '../../src/release/hotfix/stage-anchor.ts';
@@ -111,11 +111,7 @@ export async function anchorHotfixStage({
     testLocalRemote,
   };
   // The runner's forge token reads the forge (AGENTS.md): the same client as the service, without its dry run.
-  const forge = createForgeWithAccess(
-    { forge: 'forgejo', timeoutMs: 10_000, dryRun: false, dryRunRepos: new Set() },
-    { url: transport.origin, token: FORGEJO_TOKEN },
-    send,
-  );
+  const forge = runnerForge(transport.origin, FORGEJO_TOKEN, send);
   const gitTransport = createHotfixStageGit({ ...transport, directory: cwd, binding });
   const reads = hotfixReads(forge);
   const readPublished = createForgejoHotfixPublicationReader(transport, reads);

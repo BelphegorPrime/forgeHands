@@ -662,6 +662,19 @@ export class ForgejoForge implements Forge {
   ): Promise<void> {
     await this.call(repository, 'POST', '/pulls', input);
   }
+  async createRelease(
+    repository: string,
+    input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
+  ): Promise<void> {
+    await this.call(repository, 'POST', '/releases', {
+      tag_name: input.tag,
+      target_commitish: input.commitSha,
+      name: input.name,
+      body: input.body,
+      draft: false,
+      prerelease: input.prerelease,
+    });
+  }
   async deleteFile(repository: string, path: string, { message, branch, sha }: FileDelete): Promise<string | null> {
     return commitIdOf(await this.call(repository, 'DELETE', '/contents/' + encodePath(path), { message, branch, sha }));
   }

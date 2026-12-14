@@ -172,3 +172,29 @@ function cyclicComponents(graph: Map<string, string[]>): string[][] {
   for (const node of graph.keys()) if (!order.has(node)) visit(node);
   return out;
 }
+
+test('the hotfix tools and the record writer call the forge only through Forge methods; the other tools are listed until they move', () => {
+  // A raw Forgejo API path or token header in a tool bypasses the Forge (AGENTS.md). Git's own token header is a git operation, not an API call.
+  const RAW = /\/api\/v1\/|authorization: 'token |'token ' \+ |Authorization: 'token /i;
+  const tools = (dir = 'tools'): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? tools(path) : path.endsWith('.ts') ? [path.split('\\').join('/')] : [];
+    });
+  const raw = tools()
+    .filter((file) =>
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .some((line) => RAW.test(line) && !line.includes('GIT_CONFIG_VALUE')),
+    )
+    .sort();
+  // Listed: the release-candidate and npm tools, which still build their own API paths. Each one that moves leaves this list.
+  assert.deepEqual(raw, [
+    'tools/npm-post-publication-forgejo.ts',
+    'tools/rc-confirm-rollout.ts',
+    'tools/rc-deployment-forgejo.ts',
+    'tools/rc-merge-check.ts',
+    'tools/rc-open-proposal.ts',
+    'tools/rc-rollout-ticket.ts',
+  ]);
+});
