@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { parseReleaseRepos } from '../src/config.ts';
+import { type DeploymentDraftForge, reconcileDeploymentDraft } from '../src/release/deployment-draft.ts';
 import { compareSemVer, parseSemVer } from '../src/release/semver.ts';
 import { type ConfirmedNpmRelease, readNpmReleaseProof } from './npm-release-evidence.ts';
 
@@ -80,5 +82,65 @@ export async function planNpmDeployment(
     } as const;
   } catch {
     return block('npm_deployment_plan_unavailable');
+  }
+}
+
+/** Draft only. A trusted caller supplies the separate, current deployment approval. */
+export async function proposeNpmDeploymentDraft(
+  input: Parameters<typeof planNpmDeployment>[0],
+  target: { base: string; forge: DeploymentDraftForge },
+  tag: Parameters<typeof readNpmReleaseProof>[3],
+  approved: (
+    binding: ConfirmedNpmRelease,
+    target: { repository: string; base: string; file: string },
+  ) => Promise<boolean>,
+) {
+  if (input.enabled !== true) return { status: 'disabled' } as const;
+  const { base, forge } = target;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(base) || base.includes('..') || /(?:\.|\.lock)$/.test(base))
+    return block('invalid_npm_deployment_base');
+  try {
+    const policy = parseReleaseRepos(input.config).get(input.binding.repository.toLowerCase())?.deployment;
+    if (!policy) return { status: 'not_configured' } as const;
+    const repository = policy.repository.toLowerCase();
+    const destination = { repository, base, file: policy.file };
+    if (forge.repository !== repository) return block('invalid_npm_deployment_destination');
+    const beforeWrite = async () =>
+      (await approved(input.binding, destination)) &&
+      !!(await readNpmReleaseProof(input.proofDirectory, input.config, input.binding, tag));
+    if (!(await approved(input.binding, destination))) return block('npm_deployment_not_approved');
+
+    const update = await planNpmDeployment(input, tag, async (repo, path) => {
+      if (repo !== repository || path !== destination.file) throw new Error('npm_deployment_destination_changed');
+      const commit = await forge.readTip(base);
+      return { ...(await forge.readFile(commit, path)), commit };
+    });
+    if (update.status !== 'planned') return update;
+    const { release } = update;
+    const id = createHash('sha256')
+      .update(JSON.stringify([release.repository, release.tag, repository, base, update.file]))
+      .digest('hex');
+    return await reconcileDeploymentDraft(
+      {
+        base,
+        source: update.baseCommit,
+        path: update.file,
+        branch: 'deploy/npm/' + id,
+        title: 'WIP: Pin ' + release.package + ' to ' + release.version,
+        body: [
+          'Source: ' + release.repository + ' at ' + release.tag,
+          'Release commit: ' + release.commitSha,
+          'Verified package: ' + release.package + '@' + release.version,
+          'SHA-512 SRI: ' + release.integrity,
+          '',
+          'Review and merge separately. Rollback: restore the previous pin ' + update.previous + '.',
+        ].join('\n'),
+        content: update.content,
+      },
+      forge,
+      beforeWrite,
+    );
+  } catch {
+    return block('npm_deployment_draft_unavailable');
   }
 }
