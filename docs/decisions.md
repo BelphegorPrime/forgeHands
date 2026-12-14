@@ -2,6 +2,9 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Dispatcher wrappers: tests call the owning service (2026-12-14, #1454)
+
+The operator chose Option 1 for #1454: the forwarding methods and getters on the facade `Dispatcher` are deleted, and test files call the owning service directly (for example `dispatcher.ticketCleanup.deleteOld`). Only the call path changes; test assertions are unchanged. The facade keeps composition, the forge-event entries and the tick, as the issue says.
 ## Hotfix staging starts through the Forge with the configured token; GitHub prototype (2026-12-14, #1453)
 
 The staging workflow start (`hotfix-stage-anchor.yaml`) goes through the `dispatchWorkflow` method of the forge, with the forge's configured token (`FORGE_TOKEN`), like the other hotfix calls. The separate staging token is removed. The operator accepts that the general token can also start the staging workflow. The host comes from the forge instance, not from a constant. Every release repository must carry the stage workflow: a repository without it refuses the start.
