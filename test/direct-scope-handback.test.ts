@@ -56,11 +56,14 @@ function setup({ custom = {}, extra = {}, identity = () => undefined } = {}) {
     jobs,
     async (url, request) => {
       if (!String(url).startsWith('https://forge.example/')) return api(url, request);
-      if (String(url).endsWith('/api/v1/user')) {
-        const token = new Headers(request.headers).get('authorization')?.split(/\s+/).at(-1);
+      if (String(url).endsWith('/api/v1/user') || String(url).endsWith('/api/v4/user')) {
+        // Forgejo names the login `login`, GitLab names it `username`; GitLab sends the token as `private-token`.
+        const headers = new Headers(request.headers);
+        const token = headers.get('authorization')?.split(/\s+/).at(-1) ?? headers.get('private-token');
         identities.push(token);
         const login = identity(token);
-        return login === undefined ? Response.json({}, { status: 503 }) : Response.json({ login });
+        if (login === undefined) return Response.json({}, { status: 503 });
+        return Response.json(String(url).endsWith('/api/v4/user') ? { username: login } : { login });
       }
       return forge.send(url, request);
     },
@@ -196,8 +199,9 @@ const sameRepoPull = (number = 34, head = BASE, repo = 'owner/hello') => ({
   head: { ref: 'ai/issue-1', sha: head, repo: { full_name: repo } },
 });
 
-function evidenceSetup() {
-  const subject = setup({ identity: () => 'worker' });
+function evidenceSetup({ forge: kind = 'forgejo' } = {}) {
+  const subject = setup({ identity: () => 'worker', extra: kind === 'gitlab' ? { FORGE: 'gitlab' } : {} });
+  if (kind === 'gitlab') subject.dispatcher.forge.agentLogin = async () => 'worker';
   const state = {
     tip: BASE,
     pulls: [sameRepoPull()],
@@ -368,13 +372,20 @@ test('a follow-up uses its launch head and only the linked open PR from the same
 const SCOPE_BODY = '## Files\n\n- `src/allowed.ts`\n';
 const SCOPE_REPORT = 'Needs files: src/new.ts, src/new.ts — a test-only marker';
 
-async function reportSetup({ followup = false } = {}) {
-  const subject = evidenceSetup();
+async function reportSetup({ followup = false, forge: kind = 'forgejo', number, pullRepo = 'owner/hello' } = {}) {
+  const subject = evidenceSetup({ forge: kind });
   const { dispatcher, add, state } = subject;
   const job = add(followup ? prEvent() : event('ai:ready'));
-  state.issue.number = job.event.issue.number;
+  const ticket = number ?? job.event.issue.number;
+  job.event.issue.number = ticket;
+  state.issue.number = ticket;
   state.issue.body = SCOPE_BODY;
-  state.pulls[0].head.ref = 'ai/issue-' + job.event.issue.number;
+  if (number !== undefined) {
+    if (job.event.pull_request) job.event.pull_request.number = number;
+    state.pulls[0].number = number;
+  }
+  state.pulls[0].head.ref = 'ai/issue-' + ticket;
+  state.pulls[0].head.repo.full_name = pullRepo;
   await dispatcher.startJob(job, ctx.clock);
   job.finished = ctx.clock += 120_000;
   job.status = 'done';
@@ -388,10 +399,12 @@ async function reportSetup({ followup = false } = {}) {
   const targets = [];
   const issuePage = { comments: [comment()], hasMore: false };
   const pullPage = { comments: [], hasMore: false };
-  dispatcher.forge.listIssueCommentPage = async (repository, number, limit, page) => {
-    targets.push([repository, number, limit, page]);
-    return number === state.issue.number ? issuePage : pullPage;
+  dispatcher.forge.listDiscussionPage = async (repository, subject, subjectKind, limit, page) => {
+    targets.push([repository, subject, subjectKind, limit, page]);
+    return subjectKind === 'issue' ? issuePage : pullPage;
   };
+  dispatcher.forge.listIssueCommentPage = async () =>
+    assert.fail('the scope detector must read the discussion as a typed subject');
   return {
     ...subject,
     job,
@@ -409,8 +422,8 @@ test('reads only verified discussions, returns normalized paths and does not cha
   pullPage.comments = issuePage.comments;
   assert.deepEqual(await detect(), ['src/new.ts']);
   assert.deepEqual(targets, [
-    ['owner/hello', 1, 50, 1],
-    ['owner/hello', 34, 50, 1],
+    ['owner/hello', 1, 'issue', 50, 1],
+    ['owner/hello', 34, 'pull', 50, 1],
   ]);
   assert.deepEqual(job, prior);
 });
@@ -447,9 +460,43 @@ test('rejects uncertain authorship, timestamps, duplicates and incomplete reads'
   pullPage.comments = [];
   pullPage.hasMore = true;
   assert.equal(await detect(), null);
-  dispatcher.forge.listIssueCommentPage = async () => {
+  dispatcher.forge.listDiscussionPage = async () => {
     throw new Error('incomplete read');
   };
+  assert.equal(await detect(), null);
+});
+
+test('GitLab keeps equal issue and merge request note ids in separate namespaces', async () => {
+  const { detect, comment, issuePage, pullPage, targets } = await reportSetup({
+    followup: true,
+    forge: 'gitlab',
+    number: 7,
+  });
+  issuePage.comments = [comment({ body: 'an unrelated note carrying the same note id' })];
+  pullPage.comments = [comment()];
+  assert.deepEqual(await detect(), ['src/new.ts']);
+  assert.deepEqual(targets, [
+    ['owner/hello', 7, 'issue', 50, 1],
+    ['owner/hello', 7, 'pull', 50, 1],
+  ]);
+});
+
+test('a shared discussion namespace counts an identical issue and pull comment once', async () => {
+  const { detect, comment, issuePage, pullPage } = await reportSetup({ followup: true, forge: 'forgejo' });
+  issuePage.comments = [comment()];
+  pullPage.comments = [comment()];
+  assert.deepEqual(await detect(), ['src/new.ts']);
+});
+
+test('a forge without the typed discussion read is inconclusive', async () => {
+  const { detect, dispatcher } = await reportSetup();
+  dispatcher.forge.listDiscussionPage = undefined;
+  assert.equal(await detect(), null);
+});
+
+test('a GitLab merge request from a fork is not accepted as the same repository', async () => {
+  const { detect, state } = await reportSetup({ forge: 'gitlab', number: 7, pullRepo: 'fork:9' });
+  assert.equal(state.pulls[0].head.repo.full_name, 'fork:9');
   assert.equal(await detect(), null);
 });
 
