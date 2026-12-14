@@ -7,8 +7,6 @@ import { createHotfixStageGit } from '../../src/release/hotfix/stage-git.ts';
 import { decodeHotfixStageDispatch } from '../../src/release/hotfix/stage-receipt.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
 
-const origin = 'https://git.szb.marcel.codes';
-const project = 'marcel/forgehands';
 const denied = () => new Error('hotfix_stage_attestation_unverified');
 
 export async function anchorHotfixStage({
@@ -42,8 +40,6 @@ export async function anchorHotfixStage({
     STAGE_ACTOR !== STAGE_SERVICE ||
     STAGE_REF !== 'refs/heads/master' ||
     STAGE_EVENT !== 'workflow_dispatch' ||
-    FORGEJO_SERVER_URL !== origin ||
-    FORGEJO_REPOSITORY?.toLowerCase() !== project ||
     !FORGEJO_TOKEN ||
     !/^[\x21-\x7e]{1,512}$/.test(FORGEJO_TOKEN) ||
     !WORKFLOW_SHA ||
@@ -54,7 +50,10 @@ export async function anchorHotfixStage({
   const receipt = decodeHotfixStageDispatch(STAGE_RECEIPT ?? '', STAGE_RECEIPT_DIGEST ?? '');
   if (!receipt) throw denied();
   const { binding } = receipt;
-  const remote = testLocalRemote ?? origin + '/' + project + '.git';
+  // The receipt names the forge and repository ForgeHands issued it for; a run anywhere else is refused.
+  const project = binding.repository;
+  if (FORGEJO_REPOSITORY?.toLowerCase() !== project || FORGEJO_SERVER_URL !== binding.origin) throw denied();
+  const remote = testLocalRemote ?? binding.origin + '/' + project + '.git';
   const git = (...args: string[]) => {
     const call = spawnSync('git', ['-c', 'http.followRedirects=false', '-c', 'core.hooksPath=/dev/null', ...args], {
       cwd,
@@ -104,7 +103,7 @@ export async function anchorHotfixStage({
   );
 
   const transport = {
-    origin: testLocalRemote ? 'http://127.0.0.1:6789' : origin,
+    origin: testLocalRemote ? 'http://127.0.0.1:6789' : binding.origin,
     repository: project,
     token: FORGEJO_TOKEN,
     testLocalRemote,

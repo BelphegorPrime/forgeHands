@@ -51,6 +51,8 @@ export interface ScenarioResult {
 }
 
 export interface HotfixWorkerBinding {
+  // The forge instance that hosts the repository, as ForgeHands is configured to reach it. A stage in another instance is refused.
+  origin: string;
   repository: string;
   issue: number;
   commentId: number;

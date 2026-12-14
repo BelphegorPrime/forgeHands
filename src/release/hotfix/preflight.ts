@@ -8,6 +8,7 @@ import { inspectHotfixGit } from './git.ts';
 interface HotfixPreflightInput {
   holdsDirectory: string;
   // These values come from the trusted runner configuration and the independently selected request.
+  origin: string;
   repository: string;
   issue: number;
   commentId: number;
@@ -50,8 +51,9 @@ async function readHold(directory: string, repository: string): Promise<unknown>
 
 /** Resolve a preserved signed order offline. Results are plans, never permission to start a worker or write a ref. */
 export async function planHeldHotfix(input: HotfixPreflightInput) {
-  const { repository, issue, commentId, humanLogin, enabledFrom, now, evidence } = input;
+  const { origin, repository, issue, commentId, humanLogin, enabledFrom, now, evidence } = input;
   if (evidence.repository !== repository || !evidence.refsComplete) return blocked('hotfix_refs_unverified');
+  if (!/^https:\/\/[a-z0-9.-]+(:[1-9][0-9]{0,4})?$/.test(origin)) return blocked('hotfix_hold_unverified');
   if (
     !Number.isSafeInteger(issue) ||
     issue <= 0 ||
@@ -92,7 +94,7 @@ export async function planHeldHotfix(input: HotfixPreflightInput) {
       releases: evidence.releases,
     });
     if (plan.status !== 'planned') return plan;
-    return { ...plan, repository, issue, commentId, authorizedBy: hold.author } as const;
+    return { ...plan, origin, repository, issue, commentId, authorizedBy: hold.author } as const;
   } catch {
     return blocked('hotfix_hold_unverified');
   }

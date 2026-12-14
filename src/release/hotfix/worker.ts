@@ -10,11 +10,13 @@ export type { HotfixWorkerBinding } from '../../types/contracts.ts';
 /** Never reinterpret incomplete persisted hotfix metadata as an ordinary issue run. */
 export function readHotfixWorker(value: unknown): HotfixWorkerBinding | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const { repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion } = value as Record<
+  const { origin, repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion } = value as Record<
     string,
     unknown
   >;
   if (
+    typeof origin !== 'string' ||
+    !/^https:\/\/[a-z0-9.-]+(:[1-9][0-9]{0,4})?$/.test(origin) ||
     typeof repository !== 'string' ||
     !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repository) ||
     typeof issue !== 'number' ||
@@ -42,7 +44,7 @@ export function readHotfixWorker(value: unknown): HotfixWorkerBinding | null {
     nextVersion !== stable.major + '.' + stable.minor + '.' + (stable.patch + 1)
   )
     return null;
-  return { repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion };
+  return { origin, repository, issue, commentId, authorizedBy, branch, baseSha, baseTag, nextVersion };
 }
 
 export function hotfixWorkerRule(binding: HotfixWorkerBinding): string {

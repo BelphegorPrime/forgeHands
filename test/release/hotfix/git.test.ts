@@ -109,6 +109,7 @@ test('a held signed request is bound to the exact repository, issue, stable line
   };
   const input = {
     holdsDirectory,
+    origin: 'https://forge.example',
     repository,
     issue,
     commentId,
@@ -119,6 +120,7 @@ test('a held signed request is bound to the exact repository, issue, stable line
   };
   assert.deepEqual(await planHeldHotfix(input), {
     status: 'planned',
+    origin: 'https://forge.example',
     repository,
     issue,
     commentId,

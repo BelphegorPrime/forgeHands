@@ -5,6 +5,7 @@ import { hotfixApprovalTitle, readHotfixOperatorApproval } from '../../../src/re
 
 const workflowSha = 'a'.repeat(40);
 const binding = {
+  origin: 'https://forge.example',
   repository: 'marcel/forgehands',
   issue: 16,
   commentId: 100,

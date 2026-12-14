@@ -11,6 +11,7 @@ import {
 } from '../../../src/release/hotfix/stage-receipt.ts';
 
 const binding = {
+  origin: 'https://forge.example',
   repository: 'marcel/forgehands',
   issue: 16,
   commentId: 99,

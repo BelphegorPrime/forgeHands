@@ -55,6 +55,7 @@ export async function stageHeldHotfix(
 
     const plan = await planHeldHotfix({
       ...input,
+      origin: config.forgeAccess.url,
       holdsDirectory: config.dataFile + '.hotfix-holds',
       humanLogin: config.humanLogin,
       enabledFrom: config.hotfixHoldFrom,

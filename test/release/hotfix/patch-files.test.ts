@@ -3,6 +3,7 @@ import test from 'node:test';
 import { buildHotfixPatchFiles } from '../../../src/release/hotfix/patch-files.ts';
 
 const binding = {
+  origin: 'https://forge.example',
   repository: 'marcel/forgehands',
   issue: 16,
   commentId: 99,

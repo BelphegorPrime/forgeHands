@@ -13,6 +13,7 @@ import { build, ctx, event, repo, starts, WORKER } from '../../helpers/direct.ts
 const sha = 'a'.repeat(40);
 const label = 'ai:ready';
 const hotfix = {
+  origin: 'https://forge.example',
   repository: repo,
   issue: 12,
   commentId: 61,

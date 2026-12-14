@@ -13,6 +13,7 @@ const receipt = {
   kind: 'forgehands-hotfix-stage' as const,
   version: 1 as const,
   binding: {
+    origin: 'https://forge.example',
     repository: 'marcel/forgehands',
     issue: 16,
     commentId: 99,

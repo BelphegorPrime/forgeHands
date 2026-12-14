@@ -62,6 +62,7 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
   const fixSha = commit('test: cover the regression');
   write('package.json', 'dirty checkout must be ignored\n');
   const binding = {
+    origin: 'https://forge.example',
     repository: 'marcel/forgehands',
     issue: 16,
     commentId: 99,
@@ -213,7 +214,7 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
       STAGE_RECEIPT: receipt.receipt,
       STAGE_RECEIPT_DIGEST: receipt.receipt_digest,
       FORGEJO_TOKEN: 'fixture-only',
-      FORGEJO_SERVER_URL: 'https://git.szb.marcel.codes',
+      FORGEJO_SERVER_URL: binding.origin,
       FORGEJO_REPOSITORY: binding.repository,
       WORKFLOW_SHA: defaultSha,
     },
@@ -244,6 +245,15 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
   );
   await assert.rejects(
     anchorHotfixStage({ ...anchorInput, env: { ...anchorInput.env, STAGE_RECEIPT_DIGEST: 'a'.repeat(64) } }),
+    /unverified/,
+  );
+  // The receipt names its repository and forge; a run in any other repository or forge is refused before the first read.
+  await assert.rejects(
+    anchorHotfixStage({ ...anchorInput, env: { ...anchorInput.env, FORGEJO_REPOSITORY: 'other-owner/elsewhere' } }),
+    /unverified/,
+  );
+  await assert.rejects(
+    anchorHotfixStage({ ...anchorInput, env: { ...anchorInput.env, FORGEJO_SERVER_URL: 'https://other.example' } }),
     /unverified/,
   );
   assert.equal(stageReads, 0);
