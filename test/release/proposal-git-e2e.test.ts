@@ -9,18 +9,22 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { commitReleaseTag } from '../../src/release/commit-tag.ts';
+import { proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
 import { createApp } from '../../src/server/app.ts';
 import { DeliveryStore } from '../../src/store/deliveries.ts';
 import { signPayload } from '../../src/webhook/security.ts';
 import { validateRcRolloutDispatch } from '../../tools/rc-confirm-rollout.ts';
+import { forgejoDeploymentDraft } from '../../tools/rc-deployment-forgejo.ts';
+import { gitDeploymentDraft } from '../../tools/rc-deployment-git.ts';
 import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
 import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
+import { runDeploymentStep } from '../../tools/rc-propose-deployment.ts';
 import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
 import { parseRolloutOutcome } from '../../tools/rc-rollout-ticket.ts';
 import { build, quiet } from '../helpers/direct.ts';
 
-test('a signed release command opens one real Git proposal, checks a separately confirmed merge, and prepares verified rollout feedback for its source ticket', async (t) => {
+test('a signed release request binds the exact merge, artifact, deployment draft and ticket feedback', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'release-proposal-pipeline-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const bare = join(root, 'forge.git');
@@ -410,8 +414,128 @@ test('a signed release command opens one real Git proposal, checks a separately 
     image: published.image,
     digest: published.digest,
   };
-  assert.equal((await recordVerifiedPrerelease(recordInput, sendRollout)).status, 'recorded');
+  const exactReceipt = await recordVerifiedPrerelease(recordInput, sendRollout);
+  assert.equal(exactReceipt.status, 'recorded');
   assert.equal((await recordVerifiedPrerelease(recordInput, sendRollout)).status, 'already_recorded');
+  const deployWork = join(root, 'infra-work');
+  const deployBare = join(root, 'infra.git');
+  const deployRepo = 'fixture/infrastructure';
+  const deployRef = 'deploy/release/' + tag;
+  const deployFile = 'compose.yaml';
+  const oldPin = published.image + ':old';
+  const oldCompose = 'services:\n  app:\n    image: ' + oldPin + '\n';
+  mkdirSync(deployWork);
+  git(root, 'init', '--bare', '-q', deployBare);
+  git(deployWork, 'init', '-q', '--initial-branch=main');
+  writeFileSync(join(deployWork, deployFile), oldCompose);
+  writeFileSync(join(deployWork, 'unrelated.txt'), 'unchanged');
+  git(deployWork, 'add', '.');
+  git(
+    deployWork,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'deployment base',
+  );
+  git(deployWork, 'push', '-q', deployBare, 'main');
+  const deployBase = git(deployBare, 'rev-parse', 'refs/heads/main');
+  let deploymentPull: Record<string, unknown> | undefined;
+  let deployWrites = 0;
+  let deployCalls = 0;
+  const sendDeploy: typeof fetch = async (target, options) => {
+    deployCalls += 1;
+    const url = new URL(String(target));
+    assert.equal(url.origin, primaryForge);
+    assert.equal(options?.redirect, 'error');
+    assert.equal(new Headers(options?.headers).get('authorization'), 'token deploy-fixture');
+    if (url.pathname === '/api/v1/repos/' + deployRepo + '/branches/main') {
+      assert.equal(options?.method, 'GET');
+      return Response.json({ name: 'main', commit: { id: deployBase } });
+    }
+    assert.equal(url.pathname, '/api/v1/repos/' + deployRepo + '/pulls');
+    if (options?.method === 'POST') {
+      assert.equal(++deployWrites, 1);
+      const input = JSON.parse(String(options.body));
+      assert.equal(input.head, deployRef);
+      assert.equal(input.base, 'main');
+      assert.match(input.title, /^WIP: /);
+      assert.ok(input.body.includes(mergeSha));
+      assert.ok(input.body.includes(published.digest));
+      deploymentPull = {
+        number: 14,
+        title: input.title,
+        body: input.body,
+        state: 'open',
+        draft: true,
+        head: {
+          ref: deployRef,
+          sha: git(deployBare, 'rev-parse', 'refs/heads/' + deployRef),
+          repo: { full_name: deployRepo },
+        },
+        base: { ref: 'main', repo: { full_name: deployRepo } },
+      };
+      throw new Error('injected lost response after draft creation');
+    }
+    assert.equal(options?.method, 'GET');
+    assert.equal(url.searchParams.get('head'), deployRef);
+    assert.equal(url.searchParams.get('base'), 'main');
+    return Response.json(deploymentPull ? [deploymentPull] : [], {
+      headers: { 'x-total-count': deploymentPull ? '1' : '0' },
+    });
+  };
+  const submitDeployment: NonNullable<Parameters<typeof runDeploymentStep>[1]> = async (entry, policy, token) => {
+    const evidence = gitDeploymentDraft({ repository: deployRepo, base: 'main', testLocalRemote: deployBare });
+    try {
+      return await proposeDeploymentDraft(
+        entry,
+        policy,
+        forgejoDeploymentDraft(
+          {
+            repository: deployRepo,
+            git: evidence,
+            token,
+          },
+          sendDeploy,
+        ),
+      );
+    } finally {
+      evidence.close();
+    }
+  };
+  const deployEnv = {
+    ...env,
+    RC_DEPLOYMENT_DRAFT: '1',
+    RC_DEPLOYMENT_REPOSITORY: deployRepo,
+    RC_DEPLOYMENT_BASE: 'main',
+    RC_DEPLOYMENT_FILE: deployFile,
+    RC_DEPLOYMENT_PREVIOUS_PIN: oldPin,
+    RC_DEPLOYMENT_TOKEN: 'deploy-fixture',
+    RC_CONFIRMED_TAG: tag,
+    RC_CONFIRMED_MERGE: mergeSha,
+    RC_VERIFIED_RELEASE_RECEIPT: JSON.stringify(exactReceipt),
+  };
+  assert.deepEqual(await runDeploymentStep({ ...deployEnv, RC_DEPLOYMENT_DRAFT: '0' }, submitDeployment), {
+    status: 'disabled',
+  });
+  assert.deepEqual(await runDeploymentStep({ ...deployEnv, RC_CONFIRMED_MERGE: sha }, submitDeployment), {
+    status: 'blocked',
+    reason: 'invalid_deployment_release_receipt',
+  });
+  assert.equal(deployCalls, 0);
+  const draft = { status: 'already_open', pullRequest: 14, branch: deployRef };
+  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment), draft);
+  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment), draft);
+  assert.equal(deployWrites, 1);
+  assert.equal(git(deployBare, 'rev-parse', 'refs/heads/main'), deployBase);
+  assert.equal(git(deployBare, 'diff', '--name-only', deployBase, deployRef), deployFile);
+  assert.equal(
+    git(deployBare, 'show', deployRef + ':' + deployFile),
+    oldCompose.replace(oldPin, published.image + '@' + published.digest).trim(),
+  );
+
   await assert.rejects(attest(hash('other-image')), { message: 'deployed_image_does_not_match_rc' });
   const confirmed = await attest(published.digest);
   assert.equal(confirmed.status, 'confirmed');
