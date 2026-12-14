@@ -18,9 +18,7 @@ export interface Logger {
 export type VerdictSource = 'comment' | 'review' | 'both';
 
 export type ControlScope =
-  | { repository?: never; route?: never }
-  | { repository: string; route?: never }
-  | { route: string; repository?: never };
+  { repository?: never; route?: never } | { repository: string; route?: never } | { route: string; repository?: never };
 export type ControlAction = 'drain' | 'pause' | 'resume';
 export interface ControlRecord {
   scope: string;
@@ -453,9 +451,6 @@ export interface ProviderBreakerRecord {
   /** Persisted only when a confirmed half-open recovery trial succeeds. */
   recovered_at?: number;
 }
-
-/** Provider breaker status snapshot; same shape as the clone breaker snapshot. */
-export type ProviderBreakerSnapshot = BreakerSnapshot;
 
 /** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
@@ -964,8 +959,7 @@ export interface ReleaseFieldContext {
   field: string;
 }
 export type ReleaseArtifact =
-  | { kind: 'container'; image: string; tagForms?: string[] }
-  | { kind: 'npm'; package: string; registry: string };
+  { kind: 'container'; image: string; tagForms?: string[] } | { kind: 'npm'; package: string; registry: string };
 export interface ReleaseDeployment {
   repository: string;
   file: string;

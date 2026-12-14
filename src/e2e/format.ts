@@ -5,6 +5,7 @@
 // number of that ticket. A wait with `as` captures the number of the pull request it found.
 
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
+import { isRecord } from '../utils/records.ts';
 
 export interface CommentMatch {
   /** The text a comment must contain (`$name` references are expanded). */
@@ -70,8 +71,6 @@ const STATES = ['open', 'closed', 'merged'];
 const fail = (where: string, message: string): never => {
   throw new Error('scenario ' + where + ': ' + message);
 };
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 // The variables a text refers to, so that a step using an unknown one fails at load time, not in the middle of a run.
 function references(text: string): string[] {

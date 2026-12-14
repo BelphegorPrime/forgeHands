@@ -1,5 +1,6 @@
 import type { JobStore } from '../store/jobs.ts';
 import type { AttemptRecord } from '../types.ts';
+import { percentile } from '../utils/stats.ts';
 import { attemptOutcomes } from './attempt-outcomes.ts';
 import { ROUTE_KINDS } from './run-states.ts';
 
@@ -88,9 +89,6 @@ export interface AttemptKindMetric {
 }
 
 // Nearest rank percentile of a sorted list; null for an empty one.
-const percentile = (sorted: number[], p: number): number | null =>
-  sorted.length ? (sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] as number) : null;
-
 // The median of a sorted list averages the two middle samples when the count is even; null for an empty one.
 const median = (sorted: number[]): number | null => {
   if (!sorted.length) return null;

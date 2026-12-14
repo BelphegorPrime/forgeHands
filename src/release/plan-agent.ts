@@ -10,7 +10,7 @@ import { readCappedBody } from '../forge/knowledge.ts';
 import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger, Route } from '../types.ts';
-import { decodeRecord } from '../utils/decoder.ts';
+import { asRecord } from '../utils/records.ts';
 import { currentReleasePlan, publishReleasePlanAgentAnswer, releasePlanAgentInput } from './plan-generator.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
@@ -33,10 +33,6 @@ export const RELEASE_PLAN_AGENT_LABEL = 'forgehands:release-plan-agent';
 const agentEvent = 'release.plan.requested';
 const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
-const asRecord = (value: unknown) => {
-  const decoded = decodeRecord(value);
-  return decoded.ok ? decoded.value : {};
-};
 async function wireRecord(response: Response, cap: number) {
   if (!response.ok) throw new Error('OpenHands proposal request failed');
   const raw = await readCappedBody(response, cap);

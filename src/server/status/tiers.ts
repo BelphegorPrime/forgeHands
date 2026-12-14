@@ -3,15 +3,13 @@ import { revertRate } from '../../agent/revert-rate.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
+import { percentile } from '../../utils/stats.ts';
 import { addTokens, roundCost } from '../../utils/usage.ts';
 import { FIX_ROUND_KINDS } from './jobs.ts';
 import { DAY_MS } from './shared.ts';
 import type { Summary, TierStats, TierTokens } from './types.ts';
 
 // Nearest rank percentile of a sorted list; null for an empty one.
-const percentile = (sorted: number[], p: number): number | null =>
-  sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : null;
-
 // What the ledger (30 days) says about the work of the last `days` days, per repository and over the tickets (repo#issue) of its jobs.
 // A ticket counts as merged when ForgeHands merged its pull request or saw it merged (`merged_at`), as merged without a human when ForgeHands
 // merged it and it was never handed to a human (BLOCKED_LABEL). Time to merge runs from the first run of the ticket (its trigger label).
