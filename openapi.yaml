@@ -1074,6 +1074,7 @@ components:
           e2e,
           factory,
           expensive,
+          most_expensive_open_issues,
           risk_assessments,
         ]
       properties:
@@ -1131,6 +1132,17 @@ components:
           description: The ten open tickets that used the most tokens (prompt, completion and reasoning), most first.
           type: array
           items: { $ref: "#/components/schemas/ExpensiveIssue" }
+        most_expensive_open_issues:
+          description: The ten open issue tickets with the highest known cost, most first. Always an array, empty when no open ticket has a cost.
+          type: array
+          items:
+            type: object
+            required: [issue, issue_url, title, cost]
+            properties:
+              issue: { type: string }
+              issue_url: { type: [string, "null"] }
+              title: { type: string }
+              cost: { type: number }
         risk_assessments:
           description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
           type: array

@@ -7,7 +7,7 @@ import type { DirectConfig } from '../types.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
 import type { StatusInputs } from './status/inputs.ts';
-import { expensiveIssues, humanWaitRows, issueRows } from './status/jobs.ts';
+import { expensiveIssues, humanWaitRows, issueRows, mostExpensiveOpenIssues } from './status/jobs.ts';
 import { summarySection } from './status/tiers.ts';
 import type { RiskAssessment, Status } from './status/types.ts';
 
@@ -101,6 +101,7 @@ export function buildStatus(inputs: StatusInputs): Status {
     }),
     issues,
     expensive: expensiveIssues(issues),
+    most_expensive_open_issues: mostExpensiveOpenIssues(issues),
     risk_assessments: riskAssessments(config, jobs),
     hidden,
     control: {

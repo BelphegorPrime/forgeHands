@@ -343,6 +343,68 @@ async function upgradeAnswer(base) {
   });
 }
 
+// The first text frame of an authorized /dashboard/ws upgrade, opened with the session cookie of a real login.
+function webSocketSnapshot(base, cookie) {
+  const target = new URL(base);
+  const socket = connect(Number(target.port), target.hostname);
+  return new Promise((resolve, reject) => {
+    let response = Buffer.alloc(0);
+    let upgraded = false;
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error('WebSocket snapshot timed out'));
+    }, 2000);
+    socket.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    socket.once('connect', () =>
+      socket.write(
+        'GET /dashboard/ws HTTP/1.1\r\nHost: ' +
+          target.host +
+          '\r\nOrigin: ' +
+          base +
+          '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n' +
+          'Cookie: ' +
+          cookie +
+          '\r\n\r\n',
+      ),
+    );
+    socket.on('data', (chunk) => {
+      response = Buffer.concat([response, chunk]);
+      if (!upgraded) {
+        const end = response.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        const status = response.subarray(0, end).toString('utf8').split('\r\n')[0];
+        if (!status.startsWith('HTTP/1.1 101')) {
+          clearTimeout(timer);
+          socket.destroy();
+          reject(new Error(status));
+          return;
+        }
+        response = response.subarray(end + 4);
+        upgraded = true;
+      }
+      if (response.length < 2) return;
+      let length = response[1] & 0x7f;
+      let offset = 2;
+      if (length === 126) {
+        if (response.length < 4) return;
+        length = response.readUInt16BE(2);
+        offset = 4;
+      } else if (length === 127) {
+        if (response.length < 10) return;
+        length = Number(response.readBigUInt64BE(2));
+        offset = 10;
+      }
+      if (response.length < offset + length) return;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(JSON.parse(response.subarray(offset, offset + length).toString('utf8')));
+    });
+  });
+}
+
 test('without STATUS_TOKEN the status page and the metrics are closed, and STATUS_PUBLIC=1 opens them', async () => {
   const closed = await serve({ STATUS_PUBLIC: '0' });
   try {
@@ -523,6 +585,56 @@ test('dashboard API returns status and websocket sends a live snapshot', async (
     });
   } finally {
     await close();
+  }
+});
+
+test('authenticated HTTP and WebSocket publish the same most expensive open issues', async () => {
+  const config = loadConfig(
+    env({ STATUS_TOKEN: TOKEN, FORGE_URL: 'https://forge.example', FORGE_TOKEN: 'forge-token' }),
+  );
+  const jobs = new JobStore(join(dir, 'cost-ranking.json'));
+  const add = (issue, fields = {}) =>
+    jobs.add({
+      key: repo + '#' + issue + ':ai:ready',
+      label: 'ai:ready',
+      status: 'done',
+      created: NOW - HOUR,
+      event: { repository: { full_name: repo }, issue: { number: issue, title: 'Ticket ' + issue } },
+      ...fields,
+    });
+  add(12, { cost: 7.5 });
+  add(13, { cost: 4.25 });
+  add(14, { cost: 99 });
+  jobs.markClosed(repo + '#14');
+  add(15, {});
+  const dispatcher = new Dispatcher(
+    config,
+    jobs,
+    async () => ({ ok: true, status: 200, json: async () => ({}) }),
+    quiet,
+    () => NOW,
+  );
+  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const expected = [
+    { issue: repo + '#12', issue_url: 'https://forge.example/owner/hello/issues/12', title: 'Ticket 12', cost: 7.5 },
+    { issue: repo + '#13', issue_url: 'https://forge.example/owner/hello/issues/13', title: 'Ticket 13', cost: 4.25 },
+  ];
+  try {
+    assert.equal((await fetch(base + '/status.json')).status, 401);
+    assert.equal((await fetch(base + '/api/dashboard')).status, 401);
+    assert.equal(await upgradeStatus(base), 'HTTP/1.1 401 Unauthorized');
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const json = await (await fetch(base + '/status.json', { headers: authorized })).json();
+    const dashboard = await (await fetch(base + '/api/dashboard', { headers: authorized })).json();
+    assert.deepEqual(json.most_expensive_open_issues, expected);
+    assert.deepEqual(dashboard.most_expensive_open_issues, expected);
+    assert.ok(Array.isArray(json.expensive), 'the existing token ranking stays');
+    const cookie = statusSessionCookie(TOKEN).split(';')[0];
+    assert.deepEqual((await webSocketSnapshot(base, cookie)).most_expensive_open_issues, expected);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 
