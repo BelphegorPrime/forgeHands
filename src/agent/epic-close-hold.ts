@@ -4,6 +4,12 @@ import type { DirectConfig, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 
+// A repository holds Epic closure when it is in either hold set, so managed Epics behave like close-hold ones.
+export function epicClosureHeld(config: DirectConfig, repository: string): boolean {
+  const name = repository.toLowerCase();
+  return config.epicCloseHoldRepos.has(name) || config.epicManagedRepos.has(name);
+}
+
 // These two internal merge-driven writes are guarded, not direct reviewer or forge-native closes.
 export async function holdEpicMergeClose(
   config: DirectConfig,
@@ -14,7 +20,7 @@ export async function holdEpicMergeClose(
   logger: Logger,
   observed?: Issue,
 ): Promise<boolean> {
-  if (!config.epicCloseHoldRepos.has(repository.toLowerCase())) return false;
+  if (!epicClosureHeld(config, repository)) return false;
   try {
     if (
       jobs &&
