@@ -1,0 +1,66 @@
+name: Confirm ForgeHands hotfix stage
+run-name: ForgeHands hotfix stage ${{ inputs.receipt_digest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      receipt:
+        description: Minimal exact staging receipt from the enrolled service
+        required: true
+        type: string
+      receipt_digest:
+        description: Canonical staging receipt SHA-256
+        required: true
+        type: string
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  attest:
+    name: Verify the staged hotfix
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_HOTFIX_STAGE_ANCHOR == '1' && github.actor == vars.FORGEHANDS_HOTFIX_STAGE_SERVICE
+    runs-on: docker
+    timeout-minutes: 8
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected verifier
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "https://git.szb.marcel.codes/marcel/forgehands.git"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://git.szb.marcel.codes/marcel/forgehands.git.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: token $TOKEN" \
+            git -c http.followRedirects=false fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Verify stable base, staged metadata, and exact open pull request
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+          STAGE_ENABLED: ${{ vars.FORGEHANDS_HOTFIX_STAGE_ANCHOR }}
+          STAGE_SERVICE: ${{ vars.FORGEHANDS_HOTFIX_STAGE_SERVICE }}
+          STAGE_ACTOR: ${{ github.actor }}
+          STAGE_REF: ${{ github.ref }}
+          STAGE_EVENT: ${{ github.event_name }}
+          STAGE_RUN_ID: ${{ github.run_id }}
+          STAGE_RECEIPT: ${{ inputs.receipt }}
+          STAGE_RECEIPT_DIGEST: ${{ inputs.receipt_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$STAGE_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+          node tools/hotfix/anchor-stage.ts
+          printf 'Hotfix staging run ID: %s\n' "$STAGE_RUN_ID" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
