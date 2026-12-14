@@ -342,7 +342,13 @@ test('npm deployment drafts need separate approval, have one exact diff and are 
   const base = 'main';
   const repository = 'team/infra';
   settings['team/app'].deployment = { repository, file, pin_pattern: 'APP_VERSION={version}' };
-  const input = { proofDirectory, config: JSON.stringify(settings), binding, enabled: true };
+  const input = {
+    proofDirectory,
+    config: JSON.stringify(settings),
+    binding,
+    enabled: true,
+    source: { issue: 27, changelogLine: 3 },
+  };
   const source = 'a'.repeat(40);
   const sha = 'd'.repeat(40);
   let liveTag = binding.commitSha;
@@ -367,6 +373,8 @@ test('npm deployment drafts need separate approval, have one exact diff and are 
       writes++;
       assert.match(pr.body, new RegExp(binding.commitSha));
       assert.ok(pr.body.includes(integrity));
+      assert.ok(pr.body.includes('/issues/27'));
+      assert.ok(pr.body.includes('/src/commit/' + binding.commitSha + '/CHANGELOG.md#L3'));
       pull = pr;
       throw new Error('test: lost response after draft creation');
     },

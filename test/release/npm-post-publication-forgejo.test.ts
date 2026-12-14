@@ -15,6 +15,7 @@ const binding = {
   commitSha: 'b'.repeat(40),
   integrity: 'sha512-' + createHash('sha512').update(body).digest('base64'),
 };
+const sourceIssue = 27;
 const destination = { repository: 'team/infra', base: 'main', file: 'app.env' };
 const registry = 'https://registry.example/npm';
 const env = {
@@ -33,7 +34,7 @@ const env = {
   FH_NPM_READ_TOKEN: 'source-read-only',
   FH_NPM_DEPLOYMENT_BASE: destination.base,
   FH_NPM_DEPLOYMENT_TOKEN: 'target-draft-only',
-  FH_NPM_PUBLICATION_APPROVAL: JSON.stringify({ ...binding, checks: ['ci / test'] }),
+  FH_NPM_PUBLICATION_APPROVAL: JSON.stringify({ ...binding, sourceIssue, checks: ['ci / test'] }),
   FH_NPM_DEPLOYMENT_APPROVAL: JSON.stringify({ ...binding, destination }),
   RELEASE_REPOS: JSON.stringify({
     [binding.repository]: {
@@ -52,6 +53,10 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   let draftWrites = 0;
   let ciGood = false;
   let tagged = binding.commitSha;
+  const validLog = '# Changelog\n\n## 2.0.0 - 2026-12-14\n\nRelease issue: #27\n';
+  let changelog = validLog;
+  let issue = { number: sourceIssue, state: 'open' };
+  let evidenceReads = 0;
   const send: typeof fetch = async (target, init) => {
     requests++;
     const url = new URL(String(target));
@@ -67,6 +72,19 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
           total_count: 1,
           statuses: [{ context: 'ci / test', status: ciGood ? 'success' : 'pending' }],
         });
+      if (url.pathname === '/api/v1/repos/team/app/contents/CHANGELOG.md') {
+        evidenceReads++;
+        assert.equal(url.searchParams.get('ref'), binding.commitSha);
+        const bytes = Buffer.from(changelog);
+        return Response.json({
+          path: 'CHANGELOG.md',
+          type: 'file',
+          encoding: 'base64',
+          size: bytes.length,
+          content: bytes.toString('base64'),
+        });
+      }
+      if (url.pathname === '/api/v1/repos/team/app/issues/' + sourceIssue) return Response.json(issue);
       assert.equal(url.pathname, '/api/v1/repos/team/app/tags/v2.0.0');
       return Response.json({ name: binding.tag, commit: { sha: tagged } });
     }
@@ -85,6 +103,7 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
       ...runtime,
       propose: async (target, credentials, tag, approve) => {
         assert.deepEqual(target.binding, binding);
+        assert.deepEqual(target.source, { issue: sourceIssue, changelogLine: 3 });
         assert.equal(credentials.token, 'target-draft-only');
         assert.deepEqual(await tag.observe(binding.repository, binding.tag), {
           kind: 'present',
@@ -116,6 +135,18 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   assert.deepEqual(await runForgejoNpmPostPublication(base, deps), { phase: 'artifact', status: 'verified' });
   assert.equal(registryReads, 2);
   assert.equal(draftWrites, 0);
+  assert.equal(evidenceReads, 0);
+  const draftRequest = { ...base, FH_NPM_REQUEST_DRAFT: 'true' };
+  const expectedBlocked = { phase: 'deployment', status: 'blocked', reason: 'npm_release_source_not_verified' };
+  for (const bad of [validLog.replace('#27', '#28'), validLog + '\n## 2.0.0\n', validLog.replace('2.0.0', '2.0.01')]) {
+    changelog = bad;
+    assert.deepEqual(await runForgejoNpmPostPublication(draftRequest, deps), expectedBlocked);
+  }
+  changelog = validLog;
+  issue = { number: 28, state: 'open' };
+  assert.deepEqual(await runForgejoNpmPostPublication(draftRequest, deps), expectedBlocked);
+  issue = { number: sourceIssue, state: 'open' };
+  assert.equal(draftWrites, 0);
   assert.deepEqual(await runForgejoNpmPostPublication({ ...base, FH_NPM_REQUEST_DRAFT: 'true' }, deps), {
     phase: 'deployment',
     status: 'opened',
@@ -123,5 +154,5 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   });
   assert.equal(draftWrites, 1);
   assert.equal(registryReads, 2);
-  assert.equal((await readdir(FH_NPM_STATUS_DIR)).filter((file) => file.endsWith('.json')).length, 6);
+  assert.equal((await readdir(FH_NPM_STATUS_DIR)).filter((file) => file.endsWith('.json')).length, 14);
 });
