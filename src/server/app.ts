@@ -5,7 +5,14 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
-import { parseLimitRequest, runtimeLimitSnapshot } from '../agent/control-limits.ts';
+import {
+  controlReason,
+  limitsSnapshot,
+  MAX_CONTROL_MINUTES,
+  type LimitOverrides,
+  readLimitOverrides,
+  runtimeLimitSnapshot,
+} from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import type { Dispatcher } from '../agent/dispatch.ts';
 import { buildQueue } from '../agent/queue.ts';
@@ -48,6 +55,39 @@ const releaseCommand = '/forgehands release';
 function recordFields(value: unknown): Record<string, unknown> {
   const decoded = decodeRecord(value);
   return decoded.ok ? decoded.value : {};
+}
+
+const LIMIT_REQUEST_KEYS = new Set([
+  'max_concurrent',
+  'max_concurrent_per_tier',
+  'max_runs_per_hour',
+  'expires_in_minutes',
+  'reason',
+]);
+
+type LimitsMutation =
+  | { overrides: LimitOverrides; minutes: number; reason: string }
+  | { error: Record<string, unknown> };
+
+// Only the documented fields are accepted; policy values and environment spellings must not reach the scheduler.
+function readLimitsMutation(body: Record<string, unknown>, config: DirectConfig): LimitsMutation {
+  if (Object.keys(body).some((key) => !LIMIT_REQUEST_KEYS.has(key))) return { error: { error: 'invalid_body' } };
+  const reason = controlReason(body.reason, config.controlToken);
+  const minutes = body.expires_in_minutes;
+  if (
+    !reason ||
+    typeof minutes !== 'number' ||
+    !Number.isSafeInteger(minutes) ||
+    minutes < 1 ||
+    minutes > MAX_CONTROL_MINUTES
+  )
+    return { error: { error: 'invalid_body' } };
+  try {
+    return { overrides: readLimitOverrides(body, config), minutes, reason };
+  } catch (error) {
+    // readLimitOverrides names the allowed range and never includes the submitted value.
+    return { error: { error: 'invalid_body', message: (error as Error).message } };
+  }
 }
 
 const dashboardDirectory = fileURLToPath(new URL('../../dist/dashboard/', import.meta.url));
@@ -190,6 +230,17 @@ export function createApp(
         res.setHeader('WWW-Authenticate', 'Bearer');
         return json(res, 401, { error: 'unauthorized' });
       }
+      if (limitsAction && req.method === 'DELETE') {
+        // Clearing takes no request body; drain one from a caller that sent it anyway before answering.
+        req.resume();
+        try {
+          await dispatcher.changeLimits(null, 0, 'Cleared by control API');
+          return json(res, 200, limitsSnapshot(config, dispatcher.jobs, dispatcher.now()));
+        } catch {
+          logger.error('Control limits could not be saved');
+          return json(res, 500, { error: 'control_write_failed' });
+        }
+      }
       if (controlAction || limitsAction) {
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
           return json(res, 400, { error: 'expected_json' });
@@ -206,11 +257,11 @@ export function createApp(
         const decoded = decodeJsonText(raw.toString('utf8'));
         const body = recordFields(decoded.ok ? decoded.value : null);
         if (limitsAction) {
-          const change = parseLimitRequest(body, config, req.method === 'DELETE');
-          if (!change) return json(res, 400, { error: 'invalid_body' });
+          const mutation = readLimitsMutation(body, config);
+          if ('error' in mutation) return json(res, 400, mutation.error);
           try {
-            await dispatcher.changeRuntimeLimits(change.override, change.reason);
-            return json(res, 200, runtimeLimitSnapshot(config, dispatcher.jobs, dispatcher.now()));
+            await dispatcher.changeLimits(mutation.overrides, mutation.minutes, mutation.reason);
+            return json(res, 200, limitsSnapshot(config, dispatcher.jobs, dispatcher.now()));
           } catch {
             logger.error('Control limits could not be saved');
             return json(res, 500, { error: 'control_write_failed' });

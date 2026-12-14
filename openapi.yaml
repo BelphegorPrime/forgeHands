@@ -45,29 +45,24 @@ paths:
             schema: { $ref: "#/components/schemas/RuntimeLimitRequest" }
       responses: &runtimeLimitResponses
         "200":
-          description: The durable limits change and its effective values.
+          description: The durable limits change and the resulting configured and effective values.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RuntimeLimitSnapshot" }
+              schema: { $ref: "#/components/schemas/LimitsSnapshot" }
         "400": { description: Invalid JSON, reason, tier, limit, expiry, or unknown field. }
-        "401": { description: Missing or invalid control bearer. }
+        "401":
+          description: Missing or invalid control bearer.
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
         "404": { description: Direct control is disabled. }
         "413": { description: Control request too large. }
         "500": { description: The limits change could not be persisted. }
     delete:
       operationId: clearRuntimeLimits
       summary: Restore the configured scheduler limits
+      description: Direct mode only, with CONTROL_TOKEN enabled. Requires no request body.
       security: [{ controlBearer: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [reason]
-              additionalProperties: false
-              properties:
-                reason: { type: string, minLength: 1, maxLength: 500 }
       responses: *runtimeLimitResponses
   /api/control/priority:
     get:
@@ -866,6 +861,37 @@ components:
             reason: { type: string }
             expires_at: { type: integer, minimum: 0 }
             values: { type: object }
+    LimitsSnapshot:
+      type: object
+      additionalProperties: false
+      required: [configured, effective, expires_at]
+      properties:
+        configured:
+          type: object
+          additionalProperties: false
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer, minimum: 1 }
+            max_concurrent_per_tier:
+              type: object
+              description: Configured ceiling for each known route tier.
+              additionalProperties: { type: integer, minimum: 1 }
+            max_runs_per_hour: { type: integer, minimum: 1 }
+        effective:
+          type: object
+          additionalProperties: false
+          required: [max_concurrent, max_concurrent_per_tier, max_runs_per_hour]
+          properties:
+            max_concurrent: { type: integer, minimum: 1 }
+            max_concurrent_per_tier:
+              type: object
+              description: Ceiling for each known route tier after applying the active override.
+              additionalProperties: { type: integer, minimum: 1 }
+            max_runs_per_hour: { type: integer, minimum: 1 }
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the active override ends, or null while the configured limits apply.
     ControlSnapshot:
       type: object
       required: [scopes]
