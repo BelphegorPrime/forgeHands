@@ -264,7 +264,7 @@ export async function buildDelivery({
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => ctx.clock);
-  if (hold) dispatcher.cooldowns.set(hold, ctx.clock + 24 * 3600000); // the tier of the route is out of quota: the job starts on its fallback
+  if (hold) dispatcher.scheduler.cooldowns.set(hold, ctx.clock + 24 * 3600000); // the tier of the route is out of quota: the job starts on its fallback
   await dispatcher.enqueue(event(label, 26));
   await dispatcher.tick();
   const job = jobs.list()[0];

@@ -176,7 +176,7 @@ test('fallback_to has to name another configured route that has no fallback of i
 
 test('a job whose tier is on hold starts with the profile and tier of the fallback route', async () => {
   const { jobs, dispatcher } = await build(falling());
-  dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
   const job = jobs.list()[0];
@@ -200,15 +200,15 @@ test('without a hold the job starts normally; without fallback_to it waits; with
 
   ctx.calls = [];
   ({ jobs, dispatcher } = await build(falling({}, { fallback_to: undefined })));
-  dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 2));
   await dispatcher.tick();
   assert.equal(jobs.list().at(-1).status, 'queued');
   assert.equal(starts().length, 0);
 
   ({ jobs, dispatcher } = await build(falling()));
-  dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
-  dispatcher.cooldowns.set('free', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('free', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 3));
   await dispatcher.tick();
   assert.equal(jobs.list().at(-1).status, 'queued');
@@ -217,7 +217,7 @@ test('without a hold the job starts normally; without fallback_to it waits; with
 
 test('the running fallback job counts in the tier of the fallback route', async () => {
   const { jobs, dispatcher } = await build(falling());
-  dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
   assert.equal(jobs.list()[0].fell_back, 'ai:ready-free');
@@ -237,7 +237,7 @@ test('a quota error of a fallback run holds the fallback tier and the job decide
       ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(600)] }) }
       : api(url, request);
   const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
-  dispatcher.cooldowns.set('cheap', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
   const job = jobs.list()[0];
@@ -246,8 +246,8 @@ test('a quota error of a fallback run holds the fallback tier and the job decide
   await dispatcher.tick();
   assert.equal(job.status, 'queued');
   assert.equal(job.fell_back, undefined);
-  assert.ok(dispatcher.cooldowns.get('free') > ctx.clock, 'the fallback tier is held');
-  assert.equal(dispatcher.cooldowns.get('cheap'), ctx.clock + 60000, 'the original tier is not');
+  assert.ok(dispatcher.scheduler.cooldowns.get('free') > ctx.clock, 'the fallback tier is held');
+  assert.equal(dispatcher.scheduler.cooldowns.get('cheap'), ctx.clock + 60000, 'the original tier is not');
   ctx.clock += 61000; // cheap is back, free still on hold
   await dispatcher.tick();
   assert.equal(job.status, 'running');
@@ -272,7 +272,7 @@ test('the run that hits the quota of its own tier starts again at once on the fa
   ctx.states[job.conversation_id] = 'error';
   await dispatcher.tick();
   assert.ok(
-    dispatcher.cooldowns.get('cheap') > ctx.clock + 17000000,
+    dispatcher.scheduler.cooldowns.get('cheap') > ctx.clock + 17000000,
     'its tier is held for the five hours the gateway gave',
   );
   assert.equal(job.status, 'running', 'and the same pass started it again');
@@ -297,14 +297,14 @@ test('an escalated round whose escalation tier is on hold and has no fallback wa
     }),
   });
   let { jobs, dispatcher } = await build(routes());
-  dispatcher.cooldowns.set('strong', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('strong', ctx.clock + 60000);
   await dispatcher.enqueue(prEvent());
   await dispatcher.tick();
   assert.equal(jobs.list()[0].status, 'queued');
   assert.equal(starts().length, 0, 'the own tier (free) is not on hold, but the escalation target is');
 
   ({ jobs, dispatcher } = await build(routes({ fallback_to: 'ai:escalate-free' })));
-  dispatcher.cooldowns.set('strong', ctx.clock + 60000);
+  dispatcher.scheduler.cooldowns.set('strong', ctx.clock + 60000);
   await dispatcher.enqueue(prEvent());
   await dispatcher.tick();
   assert.equal(jobs.list()[0].status, 'running');

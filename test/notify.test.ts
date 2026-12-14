@@ -789,7 +789,7 @@ test('the digest lists waiting, blocked, quota and failed items with the merged 
   addJob(jobs, 43, { status: 'failed', result: 'stuck', finished: clock - 3 * DAY }, 'Old failure');
   addJob(jobs, 44, { merged_at: clock - 3600000 }, 'Merged one');
   addJob(jobs, 45, { merged_at: clock - 2 * 3600000 }, 'Merged two');
-  dispatcher.cooldowns.set('strong', clock + 3600000);
+  dispatcher.scheduler.cooldowns.set('strong', clock + 3600000);
   await dispatcher.tick();
   await wait();
   const [digest] = channel.sent;

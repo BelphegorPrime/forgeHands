@@ -88,7 +88,7 @@ export const NOTIFY_KINDS = [
   'idle',
 ] as const;
 
-/** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
+/** What holds the queued and waiting jobs back, counted per job (see IdleReporter.idleCounts). `could_start`: a job that could start and did not. */
 export interface IdleCounts {
   dependencies: number;
   files: number;
@@ -301,7 +301,7 @@ export interface DirectConfig extends BaseConfig {
   /** EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): how long after its replan run ended an epic without new open sub-issues waits before
    * ForgeHands decides (re-review or human). See epic-gaps.ts (sweep). */
   epicGapStallMinutes: number;
-  /** DELETE_AFTER_DAYS (0 = off): an archived run that ended this long ago loses its conversation in OpenHands. See Dispatcher.deleteOld. */
+  /** DELETE_AFTER_DAYS (0 = off): an archived run that ended this long ago loses its conversation in OpenHands. See TicketCleanup.deleteOld. */
   deleteAfterDays: number;
   /** The days after which a failed (or deleted) run's conversation goes: DELETE_FAILED_AFTER_DAYS, or DELETE_AFTER_DAYS when that is 0. */
   deleteFailedAfterDays: number;

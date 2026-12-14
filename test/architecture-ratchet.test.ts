@@ -154,7 +154,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 79: the reviewer's approval moved to approval.ts.
   // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
   // 78: the audit of a delivery (delivery-audit.ts) and the job origins (job-origins.ts) moved out; the audit helper import went with them.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
+  // 77: the callers go directly to the owning services; the unused hotfix-worker import is gone.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.

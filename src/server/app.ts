@@ -370,10 +370,10 @@ export function createApp(
             ...gaugeSamples(
               config as DirectConfig,
               dispatcher.jobs,
-              dispatcher.cooldowns,
+              dispatcher.scheduler.cooldowns,
               dispatcher.now(),
               dispatcher.workspace.enabled ? dispatcher.workspace : null,
-              dispatcher.idleState(),
+              dispatcher.idleReporter.idleState(),
             ),
             ...(e2e?.gauges() ?? []),
           ]),
@@ -965,7 +965,7 @@ export function createApp(
                                 (dispatcher!
                                   .closeMergedTickets(normalized)
                                   .catch((error) => logger.error('closing merged tickets failed:', error.message)),
-                                dispatcher!.onMainMoved(normalized)),
+                                dispatcher!.branchRefresher.onMainMoved(normalized)),
                             }
                           : await dispatcher!.enqueue(normalized);
             remember();

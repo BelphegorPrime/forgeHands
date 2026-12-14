@@ -250,7 +250,7 @@ test('the last allowed round ends with a NOT OK verdict on its head: the pull re
   addJob(t.jobs, { label: 'ai:changes', index: 2 });
   const last = addJob(t.jobs, { label: 'ai:changes', index: 3, status: 'running', finished: undefined });
   conversation = { state: 'finished' };
-  await t.dispatcher.poll(last, clock);
+  await t.dispatcher.runWatcher.poll(last, clock);
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.ok(names(34).includes('ai:blocked'), 'the label is on');
   assert.equal(comments().length, 1);
@@ -267,7 +267,7 @@ test('a round that is not the last allowed one, or that left a head with no verd
   addJob(early.jobs, { label: 'ai:changes', index: 1 });
   const second = addJob(early.jobs, { label: 'ai:changes', index: 2, status: 'running', finished: undefined });
   conversation = { state: 'finished' };
-  await early.dispatcher.poll(second, clock);
+  await early.dispatcher.runWatcher.poll(second, clock);
   assert.ok(!names(34).includes('ai:blocked'), 'two of three rounds: not used up');
 
   world = freshWorld();
@@ -280,7 +280,7 @@ test('a round that is not the last allowed one, or that left a head with no verd
   addJob(pushed.jobs, { label: 'ai:changes', index: 2 });
   const last = addJob(pushed.jobs, { label: 'ai:changes', index: 3, status: 'running', finished: undefined });
   conversation = { state: 'finished' };
-  await pushed.dispatcher.poll(last, clock);
+  await pushed.dispatcher.runWatcher.poll(last, clock);
   assert.ok(
     !names(34).includes('ai:blocked'),
     'the last round pushed NEWER, which no verdict has yet: the review of it decides',
@@ -468,7 +468,7 @@ test('tickets that wait, directly or transitively, behind a blocked pull request
   assert.equal(row(61).state, 'waiting behind stuck #56');
   assert.deepEqual(row(62).blocked_by_stuck, [], 'a wait on another ticket is not marked');
   assert.equal(row(62).state, 'waiting for #99');
-  assert.equal(t.dispatcher.idleCounts(clock).reasons.stuck, 2);
+  assert.equal(t.dispatcher.idleReporter.idleCounts(clock).reasons.stuck, 2);
   const gauge = gaugeSamples(t.config, t.jobs, new Map(), clock).find(
     (entry) => entry.name === 'forgehands_stuck_pull_requests',
   );

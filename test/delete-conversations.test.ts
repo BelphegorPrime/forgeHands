@@ -104,7 +104,7 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDela
 test('off by default: nothing is deleted and the pass does nothing', async () => {
   const t = await build();
   addJob(t.jobs, 1, { ago: 400 });
-  assert.equal(await t.dispatcher.deleteOld(clock), false);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock), false);
   assert.deepEqual(t.deletes, []);
 });
 
@@ -112,7 +112,7 @@ test('an archived run that ended after DELETE_AFTER_DAYS loses its conversation;
   const t = await build({ DELETE_AFTER_DAYS: '1' });
   const old = addJob(t.jobs, 1, { ago: 2, conv: 'old' });
   const young = addJob(t.jobs, 2, { ago: 0.5, conv: 'young' });
-  assert.equal(await t.dispatcher.deleteOld(clock), true);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock), true);
   assert.deepEqual(t.deletes, ['old']);
   assert.equal(old.conversation_deleted, true);
   assert.equal(young.conversation_deleted, undefined);
@@ -123,7 +123,7 @@ test('an archived run that ended after DELETE_AFTER_DAYS loses its conversation;
 test('a run that is not archived yet is not deleted, even when it is old', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1' });
   addJob(t.jobs, 1, { ago: 5, archived: false });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.deepEqual(t.deletes, []);
 });
 
@@ -132,7 +132,7 @@ test('DELETE_FAILED_AFTER_DAYS keeps failed runs longer', async () => {
   const failedYoung = addJob(t.jobs, 1, { status: 'failed', ago: 2, conv: 'f-young' });
   const failedOld = addJob(t.jobs, 2, { status: 'failed', ago: 6, conv: 'f-old' });
   const doneOld = addJob(t.jobs, 3, { status: 'done', ago: 2, conv: 'd-old' });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.deepEqual(t.deletes.sort(), ['d-old', 'f-old']);
   assert.equal(failedYoung.conversation_deleted, undefined);
   assert.equal(failedOld.conversation_deleted, true);
@@ -142,7 +142,7 @@ test('DELETE_FAILED_AFTER_DAYS keeps failed runs longer', async () => {
 test('a 404 counts as deleted: the conversation is gone already', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1' }, () => 404);
   const job = addJob(t.jobs, 1, { ago: 2, conv: 'gone' });
-  assert.equal(await t.dispatcher.deleteOld(clock), true);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock), true);
   assert.equal(job.conversation_deleted, true);
 });
 
@@ -152,7 +152,7 @@ test('never deleted while another job of the same conversation is still going or
   addJob(t.jobs, 1, { status: 'running', conv: 'shared', archived: false, label: 'ai:ready' });
   const continued = addJob(t.jobs, 2, { ago: 2, conv: 'continued' });
   addJob(t.jobs, 2, { ago: 0.1, conv: 'continued', archived: false, label: 'ai:changes' });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.deepEqual(t.deletes, []);
   assert.equal(finishedOld.conversation_deleted, undefined);
   assert.equal(continued.conversation_deleted, undefined);
@@ -163,7 +163,7 @@ test('never deleted for a job that is active, queued or waiting', async () => {
   addJob(t.jobs, 1, { status: 'running', conv: 'live', archived: true, ago: 5 });
   addJob(t.jobs, 2, { status: 'queued', conv: 'queued', archived: true, ago: 5 });
   addJob(t.jobs, 3, { status: 'waiting', conv: 'waiting', archived: true, ago: 5 });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.deepEqual(t.deletes, []);
 });
 
@@ -173,7 +173,7 @@ test('never deleted while an open ticket has a nudge or a resume pending; a clos
   addJob(t.jobs, 1, { ago: 3, conv: 'open-0', extra: { nudge_pending: { marker: 'm', tries: 1, used: 1, max: 2 } } });
   const closedJob = addJob(t.jobs, 2, { ago: 2, conv: 'closed-2', extra: { resume_pending: true } });
   addJob(t.jobs, 2, { ago: 9, conv: 'closed-x', archived: false, label: 'ai:changes', extra: { archived_view: true } });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.ok(!t.deletes.includes('open-1'), 'open ticket with a nudge pending keeps its conversations');
   assert.equal(open.conversation_deleted, undefined);
   assert.equal(closedJob.conversation_deleted, true, 'a closed ticket is not protected by its pending flag');
@@ -182,9 +182,9 @@ test('never deleted while an open ticket has a nudge or a resume pending; a clos
 test('at most 40 deletions per pass; the rest follow on the next pass', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1' });
   for (let n = 1; n <= 45; n++) addJob(t.jobs, n, { ago: 3, conv: 'many-' + n });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   assert.equal(t.deletes.length, 40);
-  assert.equal(await t.dispatcher.deleteOld(clock + HOUR), true);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock + HOUR), true);
   assert.equal(t.deletes.length, 45);
   assert.equal(new Set(t.deletes).size, 45);
 });
@@ -192,16 +192,16 @@ test('at most 40 deletions per pass; the rest follow on the next pass', async ()
 test('the pass runs once an hour, like the archiving', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1' });
   addJob(t.jobs, 1, { ago: 3, conv: 'hour-1' });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   addJob(t.jobs, 2, { ago: 3, conv: 'hour-2' });
-  assert.equal(await t.dispatcher.deleteOld(clock + 1000), false);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock + 1000), false);
   assert.deepEqual(t.deletes, ['hour-1']);
 });
 
 test('a dry run deletes nothing and marks nothing', async () => {
   const t = await build({ DELETE_AFTER_DAYS: '1', DRY_RUN: '1' });
   const job = addJob(t.jobs, 1, { ago: 3, conv: 'dry-1' });
-  assert.equal(await t.dispatcher.deleteOld(clock), false);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock), false);
   assert.deepEqual(t.deletes, []);
   assert.equal(job.conversation_deleted, undefined);
 });
@@ -212,7 +212,7 @@ test('a failing delete is logged and tried again on the next pass', async () => 
   const t = await build({ DELETE_AFTER_DAYS: '1' }, () => (fail ? 500 : 200));
   t.dispatcher.logger = { error: (...args) => errors.push(args.join(' ')) };
   const job = addJob(t.jobs, 1, { ago: 3, conv: 'retry-1' });
-  assert.equal(await t.dispatcher.deleteOld(clock), false);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock), false);
   assert.equal(job.conversation_deleted, undefined);
   assert.ok(
     errors.some((line) =>
@@ -220,7 +220,7 @@ test('a failing delete is logged and tried again on the next pass', async () => 
     ),
   );
   fail = false;
-  assert.equal(await t.dispatcher.deleteOld(clock + HOUR), true);
+  assert.equal(await t.dispatcher.ticketCleanup.deleteOld(clock + HOUR), true);
   assert.equal(job.conversation_deleted, true);
   assert.equal(t.deletes.length, 2);
 });
@@ -233,7 +233,7 @@ test('the status page shows no conversation link for a deleted conversation, and
     extra: { result: 'finished', cost: 0.42, tokens_seen: { prompt: 10 } },
   });
   addJob(t.jobs, 2, { ago: 0.2, conv: 'status-kept' });
-  await t.dispatcher.deleteOld(clock);
+  await t.dispatcher.ticketCleanup.deleteOld(clock);
   const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   const runs = status.issues.flatMap((issue) => issue.runs);
   assert.equal(

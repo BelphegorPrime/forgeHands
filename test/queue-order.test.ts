@@ -37,7 +37,7 @@ test('orderQueued gives the start order of one repository', async () => {
   const first = await setup('queue-order-first.json');
   const queued = first.jobs.list('queued');
   const inputOrder = queued.map((job) => job.event.issue.number);
-  const ordered = first.dispatcher.orderQueued(queued, ctx.clock).map((job) => job.event.issue.number);
+  const ordered = first.dispatcher.scheduler.orderQueued(queued, ctx.clock).map((job) => job.event.issue.number);
   assert.deepEqual(ordered, [40, 30, 10, 20, 50]);
   assert.deepEqual(
     queued.map((job) => job.event.issue.number),
@@ -110,7 +110,7 @@ test('pickNext reads inherited priorities once for several eligible repositories
   // The snapshot is really used: each repository head is its blocker #3, lent the waiting ticket's priority.
   assert.equal(pick.event.repository.full_name + '#' + pick.event.issue.number, 'o/a#3');
   assert.deepEqual(
-    dispatcher
+    dispatcher.scheduler
       .orderQueued(
         jobs.list('queued').filter((job) => job.event.repository.full_name === 'o/b'),
         ctx.clock,

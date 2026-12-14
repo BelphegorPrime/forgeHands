@@ -130,7 +130,7 @@ test('a third conflicting rebase on a moved default branch calls a human instead
   const conflictJobs = () => jobs.list().filter((job) => job.label === 'pr:conflict');
   for (const [index, tip] of tips.entries()) {
     ctx.clock += config.branchUpdateMinIntervalMs;
-    dispatcher.onMainMoved(movedEvent(tip));
+    dispatcher.branchRefresher.onMainMoved(movedEvent(tip));
     await afterDelay(dispatcher);
     assert.equal(updates(forgejo).length, index + 1);
     assert.deepEqual(

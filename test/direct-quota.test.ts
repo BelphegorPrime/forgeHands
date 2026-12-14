@@ -165,7 +165,7 @@ test('no model available (503, bad gateway, timeout) retries the job without hol
     assert.equal(job.infra_retry, 1, code);
     assert.equal(job.error_retry, undefined, code + ': not an ordinary error retry');
     assert.deepEqual(forgejo.wrote(), [], code + ': nobody is called');
-    assert.equal(dispatcher.cooldowns.has('strong'), false, code + ': the tier does not wait');
+    assert.equal(dispatcher.scheduler.cooldowns.has('strong'), false, code + ': the tier does not wait');
     assert.equal(jobs.attempts[0].conversationId, firstId);
     assert.equal(jobs.attempts[0].finishedAt, ctx.clock);
     assert.equal(jobs.attempts[0].terminalReason, 'error');

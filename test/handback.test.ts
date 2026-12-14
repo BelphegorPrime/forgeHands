@@ -341,7 +341,7 @@ test('DRY_RUN: a hand-back that reaches the human decides in the ledger, but not
   Object.assign(t.job, { status: 'running', started: clock, conversation_id: 'conv-dry' });
   t.comments.push({ created_at: new Date(clock + 1000).toISOString(), body: LEVELUP, user: { login: 'openhands' } });
   clock += 5 * 60000;
-  await t.dispatcher.checkDelivery(t.job);
+  await t.dispatcher.deliveryCheck.checkDelivery(t.job);
   assert.equal(t.job.result, 'handback', 'the decision is taken in memory');
   assert.equal(t.forge.writes().length, 0, 'no comment or label reached the forge');
   assert.equal(t.starts().length, 0, 'no conversation was started');

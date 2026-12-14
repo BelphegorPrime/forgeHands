@@ -36,7 +36,6 @@ import { ReviewIntake } from './review-intake.ts';
 import { Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
-import { hotfixWorkerEvent, readHotfixWorker } from '../release/hotfix/worker.ts';
 import {
   isReleasePlanAgentJob,
   startReleasePlanAgent,
@@ -1049,74 +1048,7 @@ export class Dispatcher {
     }
   }
 
-  // Reached from other modules and from the tests; the work is done by Nudger (nudge.ts).
-  get nudgeInflight(): Nudger['nudgeInflight'] {
-    return this.nudger.nudgeInflight;
-  }
-
-  // Reached from other modules and from the tests; the work is done by WaitKeeper (wait-keeper.ts).
-  releaseFileWaits(...args: Parameters<WaitKeeper['releaseFileWaits']>): ReturnType<WaitKeeper['releaseFileWaits']> {
-    return this.waitKeeper.releaseFileWaits(...args);
-  }
-
-  // Reached from other modules and from the tests; the work is done by BranchRefresher (branch-refresh.ts).
-  get lastUpdate(): BranchRefresher['lastUpdate'] {
-    return this.branchRefresher.lastUpdate;
-  }
-  onMainMoved(...args: Parameters<BranchRefresher['onMainMoved']>): ReturnType<BranchRefresher['onMainMoved']> {
-    return this.branchRefresher.onMainMoved(...args);
-  }
-  refreshPull(...args: Parameters<BranchRefresher['refreshPull']>): ReturnType<BranchRefresher['refreshPull']> {
-    return this.branchRefresher.refreshPull(...args);
-  }
-  checkBranchAfterRun(
-    ...args: Parameters<BranchRefresher['checkBranchAfterRun']>
-  ): ReturnType<BranchRefresher['checkBranchAfterRun']> {
-    return this.branchRefresher.checkBranchAfterRun(...args);
-  }
-
-  // Reached from other modules and from the tests; the work is done by DeliveryCheck (delivery.ts).
-  checkDelivery(...args: Parameters<DeliveryCheck['checkDelivery']>): ReturnType<DeliveryCheck['checkDelivery']> {
-    return this.deliveryCheck.checkDelivery(...args);
-  }
-  checkVerdict(...args: Parameters<DeliveryCheck['checkVerdict']>): ReturnType<DeliveryCheck['checkVerdict']> {
-    return this.deliveryCheck.checkVerdict(...args);
-  }
-
-  // Reached from other modules and from the tests; the work is done by TicketCleanup (ticket-cleanup.ts).
-  dropQueuedOf(...args: Parameters<TicketCleanup['dropQueuedOf']>): ReturnType<TicketCleanup['dropQueuedOf']> {
-    return this.ticketCleanup.dropQueuedOf(...args);
-  }
-  sweepClosed(...args: Parameters<TicketCleanup['sweepClosed']>): ReturnType<TicketCleanup['sweepClosed']> {
-    return this.ticketCleanup.sweepClosed(...args);
-  }
-  archiveOld(...args: Parameters<TicketCleanup['archiveOld']>): ReturnType<TicketCleanup['archiveOld']> {
-    return this.ticketCleanup.archiveOld(...args);
-  }
-  deleteOld(...args: Parameters<TicketCleanup['deleteOld']>): ReturnType<TicketCleanup['deleteOld']> {
-    return this.ticketCleanup.deleteOld(...args);
-  }
-
-  // Reached from other modules and from the tests; the work is done by IdleReporter (idle.ts).
-  idleCounts(...args: Parameters<IdleReporter['idleCounts']>): ReturnType<IdleReporter['idleCounts']> {
-    return this.idleReporter.idleCounts(...args);
-  }
-  idleState(...args: Parameters<IdleReporter['idleState']>): ReturnType<IdleReporter['idleState']> {
-    return this.idleReporter.idleState(...args);
-  }
-
-  // Reached from other modules and from the tests; the work is done by RunWatcher (run-watcher.ts).
-  poll(...args: Parameters<RunWatcher['poll']>): ReturnType<RunWatcher['poll']> {
-    return this.runWatcher.poll(...args);
-  }
-  escalateFailure(...args: Parameters<RunWatcher['escalateFailure']>): ReturnType<RunWatcher['escalateFailure']> {
-    return this.runLifecycle.escalateFailure(...args);
-  }
-  failed(...args: Parameters<RunWatcher['failed']>): ReturnType<RunWatcher['failed']> {
-    return this.runLifecycle.failed(...args);
-  }
-
-  // Reached from Scheduler (scheduler.ts): the origin of a queued job is taken once (see JobOrigins, ./job-origins.ts).
+  // The scheduler takes the origin once; retries and recovered jobs start their own roots.
   takeJobOrigin(job: Job): { context: Context | undefined; enqueuedAt: number } | undefined {
     return this.jobOrigins.take(job);
   }
@@ -1125,19 +1057,6 @@ export class Dispatcher {
     this.jobOrigins.remember(job);
   }
 
-  // Reached from other modules and from the tests; the work is done by Scheduler (scheduler.ts).
-  get cooldowns(): Scheduler['cooldowns'] {
-    return this.scheduler.cooldowns;
-  }
-  orderQueued(...args: Parameters<Scheduler['orderQueued']>): ReturnType<Scheduler['orderQueued']> {
-    return this.scheduler.orderQueued(...args);
-  }
-  holdOf(...args: Parameters<Scheduler['holdOf']>): ReturnType<Scheduler['holdOf']> {
-    return this.scheduler.holdOf(...args);
-  }
-  providerHoldOf(...args: Parameters<Scheduler['providerHoldOf']>): ReturnType<Scheduler['providerHoldOf']> {
-    return this.scheduler.providerHoldOf(...args);
-  }
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
     const start = async () => {
       if (isReleasePlanAgentJob(job)) return startReleasePlanAgent(this.releaseHost, job, now);

@@ -140,7 +140,7 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDela
 
 test('the idle line is logged when the composition of a pass that starts nothing changes, and at most every 15 minutes otherwise', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   await t.dispatcher.enqueue(issueEvent('ai:ready', 57));
   await t.dispatcher.tick();
   assert.equal(idleLines().length, 1);
@@ -168,14 +168,14 @@ test('every wait the dispatcher decides is counted once: dependencies, files, qu
   const t = await setup({ MAX_RUNS_PER_HOUR: '1' });
   addJob(t, 'ai:ready', 60, { status: 'waiting', waiting_for: [5], waiting_for_local: [5] });
   addJob(t, 'ai:ready', 61, { status: 'waiting', waiting_for_files: [3] });
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:ready', 58);
   // A run that started within the hour takes the one allowed start: not a quota hold, so it is the hourly limit that holds the queued jobs of tier cheap.
   addJob(t, 'ai:cheap', 62, { status: 'done', started: clock - 10 * MINUTE, finished: clock - 9 * MINUTE });
   addJob(t, 'ai:cheap', 63);
   await t.dispatcher.tick();
-  const { reasons, tiers } = t.dispatcher.idleState();
+  const { reasons, tiers } = t.dispatcher.idleReporter.idleState();
   assert.deepEqual(reasons, {
     dependencies: 1,
     files: 1,
@@ -224,23 +224,23 @@ test('idle reporting lists only quota-held tiers, not tiers held by concurrency'
   });
   addJob(t, 'ai:ready', 57);
 
-  const actualHoldOf = t.dispatcher.holdOf.bind(t.dispatcher);
+  const actualHoldOf = t.dispatcher.scheduler.holdOf.bind(t.dispatcher.scheduler);
   // Model a scheduler that reports the effective tier for a concurrency hold as well as a quota hold.
-  ctx.mock.method(t.dispatcher, 'holdOf', (job, now) => {
+  ctx.mock.method(t.dispatcher.scheduler, 'holdOf', (job, now) => {
     const hold = actualHoldOf(job, now);
     return hold?.reason === 'concurrency' ? { ...hold, tier: 'free' } : hold;
   });
 
   await t.dispatcher.tick();
-  let idle = t.dispatcher.idleState();
+  let idle = t.dispatcher.idleReporter.idleState();
   assert.equal(idle.reasons.concurrency, 1);
   assert.equal(idle.reasons.quota, 0);
   assert.deepEqual(idle.tiers, []);
 
-  t.dispatcher.cooldowns.set('cheap', clock + HOUR);
+  t.dispatcher.scheduler.cooldowns.set('cheap', clock + HOUR);
   addJob(t, 'ai:cheap', 58);
   await t.dispatcher.tick();
-  idle = t.dispatcher.idleState();
+  idle = t.dispatcher.idleReporter.idleState();
   assert.equal(idle.reasons.concurrency, 1);
   assert.equal(idle.reasons.quota, 1);
   assert.deepEqual(idle.tiers, ['cheap']);
@@ -251,7 +251,7 @@ test('disk, global and per-tier concurrency holds are counted as their own reaso
   addJob(disk, 'ai:ready', 57);
   disk.dispatcher.workspace.holding = true;
   await disk.dispatcher.tick();
-  assert.deepEqual(disk.dispatcher.idleState().reasons, {
+  assert.deepEqual(disk.dispatcher.idleReporter.idleState().reasons, {
     dependencies: 0,
     files: 0,
     quota: 0,
@@ -278,7 +278,7 @@ test('disk, global and per-tier concurrency holds are counted as their own reaso
   });
   addJob(global, 'ai:ready', 57);
   await global.dispatcher.tick();
-  assert.deepEqual(global.dispatcher.idleState().reasons, {
+  assert.deepEqual(global.dispatcher.idleReporter.idleState().reasons, {
     dependencies: 0,
     files: 0,
     quota: 0,
@@ -305,7 +305,7 @@ test('disk, global and per-tier concurrency holds are counted as their own reaso
   });
   addJob(tier, 'ai:ready', 57);
   await tier.dispatcher.tick();
-  assert.deepEqual(tier.dispatcher.idleState().reasons, {
+  assert.deepEqual(tier.dispatcher.idleReporter.idleState().reasons, {
     dependencies: 0,
     files: 0,
     quota: 0,
@@ -322,22 +322,22 @@ test('disk, global and per-tier concurrency holds are counted as their own reaso
 
 test('a pass that starts something logs no idle line', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('cheap', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('cheap', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:cheap', 58);
   await t.dispatcher.tick();
   assert.equal(t.oh.started, 1, 'the free job starts');
   assert.equal(idleLines().length, 0, 'something started in this pass: nothing is idle');
-  assert.equal(t.dispatcher.idleState(), null);
+  assert.equal(t.dispatcher.idleReporter.idleState(), null);
 });
 
 test('a queued job with a retry timer is not one of the counted waits', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:ready', 59, { next_try: clock + 10 * MINUTE });
   await t.dispatcher.tick();
-  assert.deepEqual(t.dispatcher.idleState().reasons, {
+  assert.deepEqual(t.dispatcher.idleReporter.idleState().reasons, {
     dependencies: 0,
     files: 0,
     quota: 1,
@@ -358,7 +358,7 @@ test('pure dependency waits do not raise the stall alert', async () => {
   addJob(t, 'ai:ready', 61, { status: 'waiting', waiting_for_files: [3] });
   clock += 2 * HOUR;
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.dependencies, 1);
   assert.equal(sent.length, 0);
   assert.equal(stallLines().length, 0);
 });
@@ -374,7 +374,7 @@ test('a control hold raises no stall alert', async () => {
 
 test('a quota hold with nothing started for the stall time raises one stalled notification, and nothing before the time', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   await t.dispatcher.enqueue(issueEvent('ai:ready', 57));
   await t.dispatcher.tick();
   clock += 89 * MINUTE;
@@ -392,7 +392,7 @@ test('a quota hold with nothing started for the stall time raises one stalled no
 
 test('a stall alert is not repeated for six hours, and a nothing-waiting composition lets the next one through', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 100 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 100 * HOUR);
   await t.dispatcher.enqueue(issueEvent('ai:ready', 57));
   clock += 91 * MINUTE;
   await t.dispatcher.tick();
@@ -407,7 +407,7 @@ test('a stall alert is not repeated for six hours, and a nothing-waiting composi
   t.jobs.remove(t.jobs.list('queued')[0].id);
   clock += MINUTE;
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.idleState(), null);
+  assert.equal(t.dispatcher.idleReporter.idleState(), null);
   addJob(t, 'ai:ready', 58);
   clock += 92 * MINUTE;
   await t.dispatcher.tick();
@@ -416,7 +416,7 @@ test('a stall alert is not repeated for six hours, and a nothing-waiting composi
 
 test('STALL_ALERT_MINUTES=0 switches the stall alert off', async () => {
   const t = await setup({ STALL_ALERT_MINUTES: '0' });
-  t.dispatcher.cooldowns.set('free', clock + 100 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 100 * HOUR);
   await t.dispatcher.enqueue(issueEvent('ai:ready', 57));
   clock += 30 * HOUR;
   await t.dispatcher.tick();
@@ -427,7 +427,7 @@ test('STALL_ALERT_MINUTES=0 switches the stall alert off', async () => {
 
 test('a running run keeps the stall alert quiet, and a start resets the quiet time', async () => {
   const t = await setup({ MAX_CONCURRENT_PER_TIER: '1' });
-  t.dispatcher.cooldowns.set('cheap', clock + 100 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('cheap', clock + 100 * HOUR);
   addJob(t, 'ai:ready', 57);
   await t.dispatcher.tick();
   assert.equal(t.oh.started, 1);
@@ -439,11 +439,16 @@ test('a running run keeps the stall alert quiet, and a start resets the quiet ti
 
 test('the status JSON carries the idle state only while work waits, with the tiers of the quota holds', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   addJob(t, 'ai:ready', 58, { status: 'waiting', waiting_for: [5], waiting_for_local: [5] });
   await t.dispatcher.tick();
-  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleState() });
+  const status = buildStatus({
+    config: t.config,
+    jobs: t.jobs,
+    now: clock,
+    idle: t.dispatcher.idleReporter.idleState(),
+  });
   assert.deepEqual(status.idle, {
     since: new Date(clock).toISOString(),
     reasons: {
@@ -463,24 +468,29 @@ test('the status JSON carries the idle state only while work waits, with the tie
     cycles: [],
   });
   assert.equal('idle' in buildStatus({ config: t.config, jobs: t.jobs, now: clock }), false);
-  t.dispatcher.cooldowns.clear();
+  t.dispatcher.scheduler.cooldowns.clear();
   t.jobs.remove(t.jobs.list('queued')[0].id);
   t.jobs.remove(t.jobs.list('waiting')[0].id);
   await t.dispatcher.tick();
   assert.equal(
-    'idle' in buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleState() }),
+    'idle' in buildStatus({ config: t.config, jobs: t.jobs, now: clock, idle: t.dispatcher.idleReporter.idleState() }),
     false,
   );
 });
 
 test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wait behind a blocked pull request, see stuck.ts), zero while nothing waits', async () => {
   const t = await setup();
-  t.dispatcher.cooldowns.set('free', clock + 20 * HOUR);
+  t.dispatcher.scheduler.cooldowns.set('free', clock + 20 * HOUR);
   addJob(t, 'ai:ready', 57);
   await t.dispatcher.tick();
-  const samples = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, t.dispatcher.idleState()).filter(
-    (sample) => sample.name === 'forgehands_idle_jobs',
-  );
+  const samples = gaugeSamples(
+    t.config,
+    t.jobs,
+    t.dispatcher.scheduler.cooldowns,
+    clock,
+    null,
+    t.dispatcher.idleReporter.idleState(),
+  ).filter((sample) => sample.name === 'forgehands_idle_jobs');
   assert.deepEqual(
     samples.map((sample) => [sample.labels.reason, sample.value]),
     [
@@ -496,7 +506,7 @@ test('the idle gauge carries the ten reasons (a clone breaker hold, stuck: a wai
       ['stuck', 0],
     ],
   );
-  const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.cooldowns, clock, null, null).filter(
+  const idle = gaugeSamples(t.config, t.jobs, t.dispatcher.scheduler.cooldowns, clock, null, null).filter(
     (sample) => sample.name === 'forgehands_idle_jobs',
   );
   assert.equal(

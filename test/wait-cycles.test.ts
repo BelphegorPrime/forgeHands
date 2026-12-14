@@ -195,14 +195,14 @@ test('example 1 (homegraf #234): the epic has a done job, its children are in th
   // 261 is done: the deepest child 278 starts; 279 waits for it (the same files, an older ticket) and starts after it.
   older.status = 'done';
   closed.add(261);
-  await t.dispatcher.releaseFileWaits();
+  await t.dispatcher.waitKeeper.releaseFileWaits();
   await t.dispatcher.tick();
   assert.deepEqual(started(t), [278]);
   assert.equal(child279.status, 'waiting');
   assert.deepEqual(child279.waiting_for_files, [278]);
   child278.status = 'done';
   closed.add(278);
-  await t.dispatcher.releaseFileWaits();
+  await t.dispatcher.waitKeeper.releaseFileWaits();
   await t.dispatcher.tick();
   assert.deepEqual(started(t), [278, 279]);
 });
@@ -331,7 +331,7 @@ test('a plain same-files wait without a cycle is unchanged: the newer ticket wai
   assert.equal(metrics.counters.get('forgehands_wait_cycles_broken_total'), undefined);
   older.status = 'done';
   closed.add(299);
-  await t.dispatcher.releaseFileWaits();
+  await t.dispatcher.waitKeeper.releaseFileWaits();
   await t.dispatcher.tick();
   assert.deepEqual(started(t), [299, 300]);
 });
@@ -360,9 +360,9 @@ test('an explicit dependency cycle is detected, logged once, counted as idle and
   assert.deepEqual(b.waiting_for, [10], 'explicit edges are never dropped');
   assert.equal(started(t).length, 0);
   assert.equal(cycleLines('dependency cycle: #10 -> #11 -> #10 (owner/hello)').length, 1);
-  assert.equal(t.dispatcher.idleState().reasons.cycle, 2);
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 0);
-  assert.deepEqual(t.dispatcher.idleState().cycles, ['dependency cycle: #10 -> #11 -> #10 (owner/hello)']);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.cycle, 2);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.dependencies, 0);
+  assert.deepEqual(t.dispatcher.idleReporter.idleState().cycles, ['dependency cycle: #10 -> #11 -> #10 (owner/hello)']);
   assert.equal(sent.length, 1, 'the cycle is an alert condition');
   assert.equal(sent[0].kind, 'stalled');
   assert.match(sent[0].text, /dependency cycle: #10 -> #11 -> #10 \(owner\/hello\)/);
@@ -375,8 +375,8 @@ test('a plain dependency chain is not a cycle and does not alert', async () => {
   addJob(t, 22, 'waiting');
   clock += 3 * 60 * MINUTE;
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.idleState().reasons.cycle, 0);
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 2);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.cycle, 0);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.dependencies, 2);
   assert.equal(sent.length, 0);
 });
 
@@ -417,7 +417,7 @@ test('a fresh Forgejo read removes only the stale self-edge, persists it and nev
   assert.deepEqual(job.waiting_for, [173, 160]);
   assert.deepEqual(job.waiting_for_local, [173, 160]);
   assert.equal(job.status, 'waiting');
-  assert.deepEqual(t.dispatcher.idleState().cycles, []);
+  assert.deepEqual(t.dispatcher.idleReporter.idleState().cycles, []);
   assert.deepEqual(started(t), []);
   const reloaded = new JobStore(t.ledgerPath);
   await reloaded.load();

@@ -265,7 +265,7 @@ test('gauges come from the ledger: jobs by status and kind, waiting, queued per 
       created: clock,
       event: event('ai:ready', 3),
     });
-    dispatcher.cooldowns.set('strong', Date.now() + 60000);
+    dispatcher.scheduler.cooldowns.set('strong', Date.now() + 60000);
     const text = await scrape();
     assert.equal(sample(text, 'forgehands_jobs{kind="issue",status="running"}'), 1);
     assert.equal(sample(text, 'forgehands_jobs{kind="issue",status="queued"}'), 1);
@@ -507,11 +507,11 @@ test('branch updates and conflicts are counted', async () => {
     head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
     labels: [],
   };
-  await dispatcher.refreshPull(push, pr, 'tip00000');
+  await dispatcher.branchRefresher.refreshPull(push, pr, 'tip00000');
   assert.equal(sample(metrics.render(), 'forgehands_branch_updates_total'), 1);
   conflict = true;
-  dispatcher.lastUpdate.clear();
-  await dispatcher.refreshPull(push, pr, 'tip00000');
+  dispatcher.branchRefresher.lastUpdate.clear();
+  await dispatcher.branchRefresher.refreshPull(push, pr, 'tip00000');
   assert.equal(sample(metrics.render(), 'forgehands_branch_conflicts_total'), 1);
   assert.equal(sample(metrics.render(), 'forgehands_branch_updates_total'), 1);
 });

@@ -59,7 +59,7 @@ test('dispatch resumes the same idle timer over restart, alerts once, and rearms
   });
   ctx.clock = initial + 2 * hour - 1;
   await next.dispatcher.tick();
-  assert.equal(next.dispatcher.idleState().since, initial);
+  assert.equal(next.dispatcher.idleReporter.idleState().since, initial);
   assert.equal(next.sent.length, 0);
   ctx.clock += 1;
   await next.dispatcher.tick();
@@ -102,7 +102,7 @@ test('idle persists neither a timer nor a notification in dry or disabled mode',
     await t.dispatcher.tick();
     ctx.clock += 3 * hour;
     await t.dispatcher.tick();
-    assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
+    assert.equal(t.dispatcher.idleReporter.idleState().reasons.dependencies, 1);
     assert.equal(t.jobs.meta.idle_alert, before);
     assert.equal(await ledgerText(t.jobs), ledgerBefore, 'dry or disabled idle writes no alarm to the ledger');
     assert.deepEqual(t.sent, []);
@@ -115,13 +115,17 @@ test('a changed idle composition does not rearm the period', async () => {
   const first = add(t.jobs, 12, { status: 'waiting', waiting_for: [99], waiting_for_local: [99] });
   await t.dispatcher.tick();
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 1);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.dependencies, 1);
 
   ctx.clock += hour;
   add(t.jobs, 13, { status: 'waiting', waiting_for: [98], waiting_for_local: [98] });
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.idleState().since, initial);
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 2, 'the composition changed without a start');
+  assert.equal(t.dispatcher.idleReporter.idleState().since, initial);
+  assert.equal(
+    t.dispatcher.idleReporter.idleState().reasons.dependencies,
+    2,
+    'the composition changed without a start',
+  );
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: false });
 
   ctx.clock = initial + 2 * hour - 1;
@@ -136,8 +140,12 @@ test('a changed idle composition does not rearm the period', async () => {
   t.jobs.remove(first.id);
   ctx.clock += 1;
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.idleState().since, initial);
-  assert.equal(t.dispatcher.idleState().reasons.dependencies, 1, 'the composition changed again after the send');
+  assert.equal(t.dispatcher.idleReporter.idleState().since, initial);
+  assert.equal(
+    t.dispatcher.idleReporter.idleState().reasons.dependencies,
+    1,
+    'the composition changed again after the send',
+  );
   assert.equal(t.sent.length, 1, 'a changed composition after the send does not enqueue a second alert');
   assert.deepEqual(await persisted(t.jobs), { since: initial, alerted: true });
 });

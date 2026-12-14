@@ -149,7 +149,7 @@ async function startWorker(t) {
   return t.jobs.list('running')[0];
 }
 // Waits for the background nudge deliveries of the dispatcher to end.
-const settle = (t) => Promise.all([...t.dispatcher.nudgeInflight.values()]);
+const settle = (t) => Promise.all([...t.dispatcher.nudger.nudgeInflight.values()]);
 const logged = (text) => logs.some((line) => line.includes(text));
 const countLogs = (text) => logs.filter((line) => line.includes(text)).length;
 
@@ -223,7 +223,7 @@ test('the dispatch loop is not blocked while a nudge is in flight; a second look
   t.oh.counts[job.conversation_id] = 26;
   clock += 3 * MINUTE;
   await t.dispatcher.tick();
-  assert.equal(t.dispatcher.nudgeInflight.size, 1, 'the nudge runs in the background');
+  assert.equal(t.dispatcher.nudger.nudgeInflight.size, 1, 'the nudge runs in the background');
   assert.equal(t.oh.posts.length, 1, 'the message is on its way');
   assert.equal(job.nudged, undefined, 'not yet delivered');
   clock += 2 * MINUTE;
@@ -233,7 +233,7 @@ test('the dispatch loop is not blocked while a nudge is in flight; a second look
   release();
   await settle(t);
   assert.equal(job.nudged, 26);
-  assert.equal(t.dispatcher.nudgeInflight.size, 0);
+  assert.equal(t.dispatcher.nudger.nudgeInflight.size, 0);
 });
 
 test('a refusal (HTTP 409) is not a delivery: the next look counts and tries again', async () => {

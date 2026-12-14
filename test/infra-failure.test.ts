@@ -403,7 +403,7 @@ test('dropQueuedOf caps provider waits on dropped queued and waiting jobs, leave
   const runningBefore = structuredClone(running);
   const unrelatedBefore = structuredClone(unrelated);
   (ctx as any).clock = clock + 120_000;
-  assert.equal(await dispatcher.dropQueuedOf('owner/hello', 1), 2);
+  assert.equal(await dispatcher.ticketCleanup.dropQueuedOf('owner/hello', 1), 2);
   assert.equal(queued.status, 'deleted');
   assert.equal(waiting.status, 'deleted');
   assert.deepEqual(queued.provider_retry_wait, { from: clock, until: clock + 120_000 });
@@ -436,6 +436,6 @@ test('dropQueuedOf caps provider waits on dropped queued and waiting jobs, leave
   assert.equal(await retryInfra(null, dryJob, 'provider', dryClock), true);
   const dryBefore = structuredClone(dryJob);
   (ctx as any).clock = dryClock + 120_000;
-  assert.equal(await dry.dispatcher.dropQueuedOf('owner/hello', 1), 0);
+  assert.equal(await dry.dispatcher.ticketCleanup.dropQueuedOf('owner/hello', 1), 0);
   assert.deepEqual(dryJob, dryBefore, 'a dry drop does not clip and does not drop');
 });

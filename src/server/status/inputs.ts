@@ -1,3 +1,4 @@
+import type { IdleReporter } from '../../agent/idle.ts';
 import type { OperatorEntry } from '../../agent/operator.ts';
 import type { OperatorInboxEntry } from '../../agent/operator-inbox.ts';
 import type { TicketPreflight } from '../../agent/preflight.ts';
@@ -33,7 +34,7 @@ export interface StatusHost {
   operatorWaiting(): OperatorEntry[];
   operatorInboxWaiting(): OperatorInboxEntry[];
   workspace: Pick<Workspace, 'state'>;
-  idleState(): IdleState | null;
+  idleReporter: Pick<IdleReporter, 'idleState'>;
   merger: { decisions: Map<string, { reason: string; at: number }> };
   preflight: TicketPreflight;
 }
@@ -59,7 +60,7 @@ export function statusInputsOf(host: StatusHost, config: DirectConfig, all = fal
     ],
     workspace: workspaceSection(host.workspace),
     all,
-    idle: host.idleState(),
+    idle: host.idleReporter.idleState(),
     decisions: host.merger.decisions,
     preflight: host.preflight,
   };
