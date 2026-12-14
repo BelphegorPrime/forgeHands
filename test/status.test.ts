@@ -789,7 +789,11 @@ test('status and metrics follow independent control scopes as the last active ru
     ['drained', 2],
   ]) {
     const snapshot = (await (await get('/status.json')).json()).control;
-    assert.deepEqual(snapshot, await (await get('/api/control', control)).json());
+    const controlApi = await (await get('/api/control', control)).json();
+    assert.deepEqual(snapshot.scopes, controlApi.scopes);
+    assert.deepEqual(snapshot.runtime_limits, controlApi.runtime_limits);
+    assert.deepEqual(snapshot.limits.effective, snapshot.limits.configured);
+    assert.equal(snapshot.limits.expires_at, null);
     assert.equal(snapshot.scopes[1].state, state);
     assert.equal(snapshot.scopes[1].active_runs, value === 1 ? 1 : 0);
     const html = await (await get('/status')).text();

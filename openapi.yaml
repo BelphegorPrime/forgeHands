@@ -892,6 +892,12 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the active override ends, or null while the configured limits apply.
+    StatusControlSnapshot:
+      $ref: "#/components/schemas/ControlSnapshot"
+      description: The status-only control view adds the configured and effective runtime limits to the scopes.
+      required: [scopes, limits]
+      properties:
+        limits: { $ref: "#/components/schemas/LimitsSnapshot" }
     ControlSnapshot:
       type: object
       required: [scopes]
@@ -974,7 +980,7 @@ components:
           expensive,
         ]
       properties:
-        control: { $ref: "#/components/schemas/ControlSnapshot" }
+        control: { $ref: "#/components/schemas/StatusControlSnapshot" }
         generated: &statusGenerated { type: string }
         limits: &statusLimits
           type: object

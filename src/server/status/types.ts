@@ -1,5 +1,5 @@
 import { controlSnapshot } from '../../agent/control.ts';
-import { runtimeLimitSnapshot } from '../../agent/control-limits.ts';
+import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits.ts';
 import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
@@ -149,7 +149,11 @@ export interface Status {
   expensive: ExpensiveIssue[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
-  control: { scopes: ReturnType<typeof controlSnapshot>; runtime_limits?: ReturnType<typeof runtimeLimitSnapshot> };
+  control: {
+    scopes: ReturnType<typeof controlSnapshot>;
+    runtime_limits?: ReturnType<typeof runtimeLimitSnapshot>;
+    limits: ReturnType<typeof limitsSnapshot>;
+  };
   // Pull requests that wait for the human (REMIND_AFTER_DAYS), as the last daily look found them; epics the review found open wait too (pr: null).
   // issue_url / pr_url: the forge addresses of the ticket and its pull request (null without a forge); reason_links: as state_links.
   waiting_for_human: {

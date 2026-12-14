@@ -238,6 +238,41 @@ function renderCloneBreaker(status: Status): string {
   );
 }
 
+// The configured and effective scheduler limits: global and hourly values, the effective ceiling of each known tier, and the UTC expiry of an
+// active override. Only the snapshot is shown; control reasons and credentials never reach this table.
+function renderLimits(status: Status): string {
+  const { configured, effective, expires_at } = status.control.limits;
+  const tiers = [
+    ...new Set([...Object.keys(configured.max_concurrent_per_tier), ...Object.keys(effective.max_concurrent_per_tier)]),
+  ].sort();
+  const row = (label: string, configuredValue: unknown, effectiveValue: unknown) =>
+    '<tr><td>' +
+    escape(label) +
+    '</td><td>' +
+    escape(configuredValue) +
+    '</td><td>' +
+    escape(effectiveValue) +
+    '</td></tr>';
+  return (
+    '<h2>Runtime limits</h2><table><tr><th>Limit</th><th>Configured</th><th>Effective</th></tr>' +
+    row('Global concurrent runs', configured.max_concurrent, effective.max_concurrent) +
+    row('Starts per hour', configured.max_runs_per_hour, effective.max_runs_per_hour) +
+    tiers
+      .map((tier) =>
+        row(
+          'Concurrent runs in tier ' + tier,
+          configured.max_concurrent_per_tier[tier] ?? '-',
+          effective.max_concurrent_per_tier[tier] ?? '-',
+        ),
+      )
+      .join('') +
+    '<tr><td>Override expires (UTC)</td><td colspan="2">' +
+    escape(expires_at ?? 'no override') +
+    '</td></tr></table>' +
+    '<p>Effective limits govern new starts only; explicit route caps still apply. Running work is not stopped.</p>'
+  );
+}
+
 export function renderStatus(status: Status): string {
   const line = (issue: Status['issues'][number]) =>
     '<tr><td>' +
@@ -332,6 +367,7 @@ export function renderStatus(status: Status): string {
       )
       .join('') +
     '</table>' +
+    renderLimits(status) +
     renderWorkspace(status) +
     waiting +
     renderE2e(status) +
