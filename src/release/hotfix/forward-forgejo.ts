@@ -1,4 +1,5 @@
 import type { Forge } from '../../types/forge.ts';
+import { need } from '../../utils/need.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 import type { proposeHotfixForwardPort } from './forward-pr.ts';
 
@@ -8,10 +9,6 @@ const baseName = /^(?!ai\/|release\/)[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 const repoName = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const oid = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && /[1-9a-f]/.test(value);
-
-function need(value: unknown): asserts value {
-  if (!value) throw new Error('forward_port_forgejo_evidence_unavailable');
-}
 
 function record(value: unknown) {
   const decoded = decodeRecord(value);
