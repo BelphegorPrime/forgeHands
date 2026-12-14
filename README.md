@@ -1141,15 +1141,55 @@ restart, and expiry restores the configured values without a restart.
 2. Deploy only after the script exits successfully and retain the same ledger
    volume. A timeout or failed read exits non-zero and deliberately leaves the
    hold in place. Check the current state before doing anything else.
-3. Verify the new instance is healthy, then resume explicitly:
+3. Verify the new instance is healthy, then resume explicitly with the request in
+   [Manual flow with curl](#manual-flow-with-curl). The snapshot reports
+   `"scope":"global","state":"running"`. Other holds are unchanged.
 
-   ```sh
-   printf 'Authorization: Bearer %s\n' "$CONTROL_TOKEN" |
-     curl -q --fail --show-error --header @- --header 'Content-Type: application/json' \
-       --data '{"reason":"deployment verified"}' "$FORGEHANDS_URL/api/control/resume"
-   ```
+#### Manual flow with curl
 
-   The snapshot reports `"scope":"global","state":"running"`. Other holds are unchanged.
+Use these requests by hand when the script does not fit. Each one reads
+`CONTROL_TOKEN` from the environment and passes it on stdin, so the token never
+appears in the process list or in the URL.
+
+Drain, which stops matching new starts without stopping active runs:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$CONTROL_TOKEN" |
+  curl -q --fail --show-error --header @- --header 'Content-Type: application/json' \
+    --data '{"reason":"deploying vX"}' "$FORGEHANDS_URL/api/control/drain"
+```
+
+Expected: the snapshot reports `"scope":"global","state":"draining"` with
+`active_runs` greater than 0.
+
+Poll with `GET /api/control` until the drain completes:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$CONTROL_TOKEN" |
+  curl -q --fail --show-error --header @- "$FORGEHANDS_URL/api/control"
+```
+
+Expected: first `"scope":"global","state":"draining"` with `active_runs` greater
+than 0, then `"state":"drained"` once those runs finish.
+
+Deploy:
+
+```sh
+# Deploy the new version here and keep the same ledger volume.
+```
+
+Resume, once the new instance is healthy:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$CONTROL_TOKEN" |
+  curl -q --fail --show-error --header @- --header 'Content-Type: application/json' \
+    --data '{"reason":"deployment verified"}' "$FORGEHANDS_URL/api/control/resume"
+```
+
+Expected: the snapshot reports `"state":"running"`. Other holds are unchanged.
+
+A timeout or a failed read means: leave the hold in place, check the current
+state, and never deploy.
 
 On the dashboard, open **Factory health → Dispatch controls**. Dashboard readers
 see the current state. Unlock the forms with the separate control bearer, stored
