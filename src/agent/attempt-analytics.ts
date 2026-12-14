@@ -111,10 +111,16 @@ const latency = (values: number[]): AttemptLatency => {
 
 const lexical = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-// Ledger strings reach status and must stay canonical: a free-form message or credential is never published.
-const CANONICAL_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$/;
-const canonicalIdentifier = (value: string | null): string =>
-  value !== null && CANONICAL_IDENTIFIER.test(value) ? value : ATTEMPT_UNKNOWN;
+type PublicAttemptLabels = {
+  routes?: ReadonlySet<string>;
+  models?: ReadonlySet<string>;
+};
+
+// Shape is only an additional guard. A value is public only if it matches trusted configuration.
+const SAFE_ROUTE = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
+const SAFE_MODEL = /^(?=.{1,128}$)[A-Za-z0-9][A-Za-z0-9._+:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._+:-]*)*$/;
+const publicIdentifier = (value: string | null, allowed: ReadonlySet<string> | undefined, shape: RegExp): string =>
+  value !== null && allowed?.has(value) && shape.test(value) ? value : ATTEMPT_UNKNOWN;
 
 // Only ISO 4217 codes are currencies; a free-form ledger string is not published as one.
 const CURRENCY_CODES = new Set(Intl.supportedValuesOf('currency'));
@@ -143,7 +149,11 @@ function terminalAttempts(
 }
 
 // The raw dimension value: missing becomes `unknown`, and a task kind outside the fixed route kinds becomes `other`.
-function dimensionValue(attempt: AttemptRecord, dimension: keyof AttemptAnalytics['dimensions']): string {
+function dimensionValue(
+  attempt: AttemptRecord,
+  dimension: keyof AttemptAnalytics['dimensions'],
+  labels: PublicAttemptLabels,
+): string {
   if (dimension === 'kind') {
     if (!attempt.workflowKind) return ATTEMPT_UNKNOWN;
     return (ROUTE_KINDS as readonly string[]).includes(attempt.workflowKind) ? attempt.workflowKind : ATTEMPT_OTHER;
@@ -154,7 +164,9 @@ function dimensionValue(attempt: AttemptRecord, dimension: keyof AttemptAnalytic
       : dimension === 'requested_model'
         ? attempt.requestedModel
         : attempt.actualModel;
-  return canonicalIdentifier(value);
+  return dimension === 'route'
+    ? publicIdentifier(value, labels.routes, SAFE_ROUTE)
+    : publicIdentifier(value, labels.models, SAFE_MODEL);
 }
 
 function summarizeGroup(value: string, attempts: AttemptRecord[]): AttemptGroup {
@@ -200,10 +212,14 @@ function summarizeGroup(value: string, attempts: AttemptRecord[]): AttemptGroup 
 }
 
 // Keep the most common values (ties broken lexically) and fold the rest into `other`; `unknown` is always its own group.
-function dimensionGroups(attempts: AttemptRecord[], dimension: keyof AttemptAnalytics['dimensions']): AttemptGroup[] {
+function dimensionGroups(
+  attempts: AttemptRecord[],
+  dimension: keyof AttemptAnalytics['dimensions'],
+  labels: PublicAttemptLabels,
+): AttemptGroup[] {
   const raw = new Map<string, AttemptRecord[]>();
   for (const attempt of attempts) {
-    const value = dimensionValue(attempt, dimension);
+    const value = dimensionValue(attempt, dimension, labels);
     const list = raw.get(value);
     if (list) list.push(attempt);
     else raw.set(value, [attempt]);
@@ -275,6 +291,7 @@ export function attemptAnalytics(
   jobs: JobStore,
   now: number,
   allowedRepositories?: Iterable<string>,
+  labels: PublicAttemptLabels = {},
 ): AttemptAnalytics {
   const attempts = terminalAttempts(jobs, now, allowedRepositories);
   const issueCohort = cohort(jobs, now, allowedRepositories);
@@ -282,10 +299,10 @@ export function attemptAnalytics(
     window_days: ATTEMPT_ANALYTICS_DAYS,
     samples: attempts.length,
     dimensions: {
-      route: dimensionGroups(attempts, 'route'),
-      requested_model: dimensionGroups(attempts, 'requested_model'),
-      actual_model: dimensionGroups(attempts, 'actual_model'),
-      kind: dimensionGroups(attempts, 'kind'),
+      route: dimensionGroups(attempts, 'route', labels),
+      requested_model: dimensionGroups(attempts, 'requested_model', labels),
+      actual_model: dimensionGroups(attempts, 'actual_model', labels),
+      kind: dimensionGroups(attempts, 'kind', labels),
     },
     issue_cohort: issueCohort,
     currencies: currencies(attempts, issueCohort.verified_completions),
