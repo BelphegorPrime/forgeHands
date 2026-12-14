@@ -1,12 +1,14 @@
 import { controlSnapshot } from '../agent/control.ts';
 import { runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { notifyChannels } from '../notify/config.ts';
+import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig } from '../types.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
 import type { StatusInputs } from './status/inputs.ts';
 import { expensiveIssues, humanWaitRows, issueRows } from './status/jobs.ts';
 import { summarySection } from './status/tiers.ts';
-import type { Status } from './status/types.ts';
+import type { RiskAssessment, Status } from './status/types.ts';
 
 export type { StatusHost, StatusInputs } from './status/inputs.ts';
 export { statusInputsOf } from './status/inputs.ts';
@@ -16,6 +18,48 @@ export { expensiveIssues, humanWaitRows, issueUsage } from './status/jobs.ts';
 // the HTML comes from status/render.ts. The names other modules and tests import stay available from this file.
 export { renderStatus } from './status/render.ts';
 export type * from './status/types.ts';
+
+// The dashboard shows a bounded, newest-first set of last-assessed snapshots. A record whose policy revision is no longer
+// configured for its repository is omitted rather than shown as if it still applied; the status endpoint never reads a forge.
+export const RISK_ASSESSMENTS_LIMIT = 20;
+
+export function riskAssessments(
+  config: DirectConfig,
+  jobs: JobStore,
+  limit = RISK_ASSESSMENTS_LIMIT,
+): RiskAssessment[] {
+  const rows: RiskAssessment[] = [];
+  for (const record of jobs.riskRecords.values()) {
+    const policy = config.mergePolicy.get(record.repository)?.risk;
+    if (!policy || policy.revision !== record.policyRevision) continue;
+    const assessedAt = new Date(record.assessedAt);
+    if (!Number.isFinite(assessedAt.getTime())) continue;
+    rows.push({
+      repository: record.repository,
+      pull_request: record.pullRequest,
+      head: record.head,
+      merge_base: record.mergeBase,
+      assessed_at: assessedAt.toISOString(),
+      policy_revision: record.policyRevision,
+      mode: record.mode,
+      severity: record.severity,
+      matched_rule_ids: [...record.matchedRuleIds],
+      required_checks: [...record.gates.requiredChecks],
+      migration_proof_checks: [...record.gates.migrationProofChecks],
+      security_review: record.gates.securityReview,
+      human: record.gates.human,
+      missing_evidence: [...record.missingEvidence],
+    });
+  }
+  return rows
+    .sort(
+      (a, b) =>
+        b.assessed_at.localeCompare(a.assessed_at) ||
+        a.repository.localeCompare(b.repository) ||
+        a.pull_request - b.pull_request,
+    )
+    .slice(0, Math.max(0, limit));
+}
 
 export function buildStatus(inputs: StatusInputs): Status {
   const { config, jobs, now = Date.now(), dry, waiting = [], workspace = null } = inputs;
@@ -51,6 +95,7 @@ export function buildStatus(inputs: StatusInputs): Status {
     summary: summarySection(config, jobs, now),
     issues,
     expensive: expensiveIssues(issues),
+    risk_assessments: riskAssessments(config, jobs),
     hidden,
     control: { scopes: controlSnapshot(jobs), ...(config.controlToken ? { runtime_limits: runtimeLimits } : {}) },
     waiting_for_human: humanWaitRows(config, jobs, waiting),

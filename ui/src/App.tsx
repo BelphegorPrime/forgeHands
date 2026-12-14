@@ -30,7 +30,7 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
-import type { CloneBreakerStatus, DashboardStatus, Issue, Summary } from './types.ts';
+import type { CloneBreakerStatus, DashboardStatus, Issue, RiskAssessment, Summary } from './types.ts';
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
@@ -146,6 +146,109 @@ function ProviderBreakers({ breakers }: { breakers: Record<string, CloneBreakerS
             </div>
           ))}
         </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
+const missingEvidenceText = (code: string): string => {
+  if (code === 'diff_unknown') return 'diff could not be read';
+  const check = /^check_missing:(.+)$/.exec(code);
+  if (check) return 'check ' + check[1] + ' did not run';
+  const migration = /^migration_proof_missing:(.+)$/.exec(code);
+  if (migration) return 'migration proof ' + migration[1] + ' did not run';
+  return code;
+};
+
+const gateText = (assessment: RiskAssessment): string => {
+  const gates = [
+    ...assessment.required_checks.map((check) => 'check ' + check),
+    ...assessment.migration_proof_checks.map((check) => 'migration proof ' + check),
+    ...(assessment.security_review ? ['security review'] : []),
+    ...(assessment.human ? ['human review'] : []),
+  ];
+  return gates.length ? gates.join(', ') : 'none';
+};
+
+function RiskAssessments({ assessments, project }: { assessments: RiskAssessment[]; project: string }) {
+  const visible = assessments.filter((assessment) => project === 'all' || assessment.repository === project);
+  return (
+    <Card className="panel" id="risk-assessments">
+      <CardHeader className="panel-header">
+        <div>
+          <CardTitle>Risk assessments</CardTitle>
+          <p className="panel-subtitle">
+            Last assessed snapshots from the merge-decision ledger, not live gate authorization.
+          </p>
+        </div>
+        <span className="panel-icon warm">
+          <ShieldAlert size={17} />
+        </span>
+      </CardHeader>
+      <CardContent className="table-content">
+        {visible.length ? (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Pull request</TableHead>
+                <TableHead>Severity</TableHead>
+                <TableHead>Assessed</TableHead>
+                <TableHead>Policy</TableHead>
+                <TableHead>Required gates</TableHead>
+                <TableHead>Missing evidence</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visible.map((assessment) => (
+                <TableRow
+                  key={assessment.repository + '#' + assessment.pull_request + '@' + assessment.head}
+                >
+                  <TableCell>
+                    <span className="repo-name">
+                      {assessment.repository} #{assessment.pull_request}
+                    </span>
+                    <span className="table-muted">
+                      {' '}
+                      head {assessment.head.slice(0, 12)}
+                      {assessment.merge_base ? ' · base ' + assessment.merge_base.slice(0, 12) : ''}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        assessment.severity === 'high'
+                          ? 'danger'
+                          : assessment.severity === 'elevated'
+                            ? 'warning'
+                            : assessment.severity === 'low'
+                              ? 'success'
+                              : 'secondary'
+                      }
+                    >
+                      {assessment.severity}
+                    </Badge>
+                    <span className="table-muted"> {assessment.mode}</span>
+                  </TableCell>
+                  <TableCell>{shortDate(assessment.assessed_at)}</TableCell>
+                  <TableCell>
+                    <code>{assessment.policy_revision.slice(0, 12)}</code>
+                  </TableCell>
+                  <TableCell>{gateText(assessment)}</TableCell>
+                  <TableCell>
+                    {assessment.missing_evidence.length
+                      ? assessment.missing_evidence.map(missingEvidenceText).join(', ')
+                      : 'none'}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <div className="empty-repositories">
+            <ShieldAlert size={20} />
+            <span>No risk assessments under the current policy revision</span>
+          </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -559,6 +662,10 @@ function App() {
                 </CardContent>
               </Card>
             </div>
+          )}
+
+          {page === 'overview' && status && (
+            <RiskAssessments assessments={status.risk_assessments ?? []} project={project} />
           )}
 
           {page === 'repositories' && (

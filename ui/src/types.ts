@@ -170,6 +170,24 @@ export interface CloneBreakerStatus {
   trial_until: string | null;
 }
 
+/** A last-assessed explanatory risk snapshot from the ledger; never live gate authorization. */
+export interface RiskAssessment {
+  repository: string;
+  pull_request: number;
+  head: string;
+  merge_base: string | null;
+  assessed_at: string;
+  policy_revision: string;
+  mode: 'advisory' | 'enforced';
+  severity: 'low' | 'elevated' | 'high' | 'unknown';
+  matched_rule_ids: string[];
+  required_checks: string[];
+  migration_proof_checks: string[];
+  security_review: boolean;
+  human: boolean;
+  missing_evidence: string[];
+}
+
 export interface DashboardStatus {
   control?: {
     scopes: {
@@ -207,6 +225,8 @@ export interface DashboardStatus {
     }
   >;
   issues: Issue[];
+  /** Bounded, newest-first last-assessed risk snapshots under the current policy revision. */
+  risk_assessments: RiskAssessment[];
   waiting_for_human: {
     repository: string;
     issue: number;

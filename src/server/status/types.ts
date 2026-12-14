@@ -108,6 +108,25 @@ export interface ExpensiveIssue {
   runs: number;
 }
 
+// The latest explanatory risk snapshot of one pull request under the policy revision it was assessed with. This is a
+// last-assessed record from the ledger, never evidence that a gate currently passes or that a merge may proceed.
+export interface RiskAssessment {
+  repository: string;
+  pull_request: number;
+  head: string;
+  merge_base: string | null;
+  assessed_at: string;
+  policy_revision: string;
+  mode: 'advisory' | 'enforced';
+  severity: 'low' | 'elevated' | 'high' | 'unknown';
+  matched_rule_ids: string[];
+  required_checks: string[];
+  migration_proof_checks: string[];
+  security_review: boolean;
+  human: boolean;
+  missing_evidence: string[];
+}
+
 export interface Status {
   generated: string;
   limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
@@ -147,6 +166,9 @@ export interface Status {
   }[];
   // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
   expensive: ExpensiveIssue[];
+  // The most recent risk snapshots of the ledger, newest first and bounded (see riskAssessments). Records under a policy
+  // revision that is no longer configured are left out; a row explains an earlier decision and never authorizes a merge.
+  risk_assessments: RiskAssessment[];
   // Closed tickets left out of `issues` because their last activity is older than STATUS_HIDE_DAYS (?all=1 shows them). Counters are not affected.
   hidden: number;
   control: { scopes: ReturnType<typeof controlSnapshot>; runtime_limits?: ReturnType<typeof runtimeLimitSnapshot> };
