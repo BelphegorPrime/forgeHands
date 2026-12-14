@@ -93,8 +93,7 @@ test('only the forge composition and the known call sites create a transport or 
     if (count > 0) found.set(file, count);
   }
   assert.deepEqual(Object.fromEntries([...found].sort()), {
-    'src/agent/control-priority.ts': 4,
-    'src/agent/dispatch.ts': 4,
+    'src/agent/dispatch.ts': 2,
     'src/agent/merge.ts': 2,
     'src/agent/remind.ts': 2,
     'src/index.ts': 2,
