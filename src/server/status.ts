@@ -2,7 +2,7 @@ import { attemptAnalytics } from '../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { notifyChannels } from '../notify/config.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
@@ -26,7 +26,7 @@ export const RISK_ASSESSMENTS_LIMIT = 20;
 
 export function riskAssessments(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   limit = RISK_ASSESSMENTS_LIMIT,
 ): RiskAssessment[] {
   const rows: RiskAssessment[] = [];

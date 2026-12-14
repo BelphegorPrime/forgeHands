@@ -14,7 +14,7 @@ import {
   runtimeLimitSnapshot,
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
-import type { Dispatcher } from '../agent/dispatch.ts';
+import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildQueue } from '../agent/queue.ts';
 import { DryLog, isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
@@ -66,8 +66,7 @@ const LIMIT_REQUEST_KEYS = new Set([
 ]);
 
 type LimitsMutation =
-  | { overrides: LimitOverrides; minutes: number; reason: string }
-  | { error: Record<string, unknown> };
+  { overrides: LimitOverrides; minutes: number; reason: string } | { error: Record<string, unknown> };
 
 // Only the documented fields are accepted; policy values and environment spellings must not reach the scheduler.
 function readLimitsMutation(body: Record<string, unknown>, config: DirectConfig): LimitsMutation {
@@ -142,7 +141,7 @@ export function createApp(
   store: DeliveryStore,
   send: Fetch = fetch,
   logger: Logger = console,
-  dispatcher: Dispatcher | null = null,
+  dispatcher: ServerDispatcher | null = null,
   e2e: E2eController | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {

@@ -6,7 +6,7 @@
 import { reviewPending } from '../agent/epic-sweep.ts';
 import type { TicketPreflight } from '../agent/preflight.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, StalledRecord, StuckRecord } from '../types.ts';
 import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { forgeItemUrl, issueLinksIn } from './forge-links.ts';
@@ -125,7 +125,7 @@ const iso = (at: number): string => new Date(at).toISOString();
 
 export function buildFactory(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   issues: FactoryIssue[],
   closed: Set<string>,
   preflight: TicketPreflight | null,
@@ -245,7 +245,7 @@ export function buildFactory(
 }
 
 // The epics whose review is pending now: the sweep's record says every sub-issue is closed and no epic review ran since the last close.
-function epicReviews(config: DirectConfig, jobs: JobStore, closed: Set<string>): Factory['epic_reviews'] {
+function epicReviews(config: DirectConfig, jobs: JobLedger, closed: Set<string>): Factory['epic_reviews'] {
   const list = [...jobs.epicSweeps.values()]
     .filter((record) => !closed.has(ticketKey(record.repository, record.issue)) && reviewPending(config, jobs, record))
     .sort((a, b) => ascending(a.last_closed, b.last_closed))
@@ -259,7 +259,7 @@ function epicReviews(config: DirectConfig, jobs: JobStore, closed: Set<string>):
 }
 
 // The operator tickets ForgeHands has seen and that are not closed yet (the ledger drops one when it is closed), oldest first.
-function operatorTickets(config: DirectConfig, jobs: JobStore, closed: Set<string>): Factory['operator_tickets'] {
+function operatorTickets(config: DirectConfig, jobs: JobLedger, closed: Set<string>): Factory['operator_tickets'] {
   const list = [...jobs.operatorTickets.values()]
     .filter((record) => !closed.has(ticketKey(record.repository, record.issue)))
     .sort((a, b) => ascending(a.at, b.at))

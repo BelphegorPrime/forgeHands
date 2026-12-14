@@ -1,6 +1,6 @@
 import { INFRA_KINDS } from '../../agent/infra-failure.ts';
 import { revertRate } from '../../agent/revert-rate.ts';
-import type { JobStore } from '../../store/jobs.ts';
+import type { JobLedger, JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
 import { percentile } from '../../utils/stats.ts';
@@ -170,7 +170,7 @@ function tierStats(
 
 // The per-repository summary of the last 7 and 30 days with the tier split and the week's token totals; a dry run starts nothing, so its
 // would-be jobs are left out.
-export function summarySection(config: DirectConfig, jobs: JobStore, now: number) {
+export function summarySection(config: DirectConfig, jobs: JobLedger, now: number) {
   // A dry run starts nothing: its would-be jobs say nothing about merges or cost.
   const finishedJobs = jobs.list().filter((job) => job.status !== 'dry');
   const week = summarize(config, finishedJobs, jobs.merges, 7, now);

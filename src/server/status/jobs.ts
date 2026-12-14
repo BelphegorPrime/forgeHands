@@ -206,7 +206,7 @@ const deletedTicket = (runs: { status: string }[]): boolean =>
   !runs.some((run) => run.status === 'waiting' || run.status === 'queued' || run.status === 'running');
 
 // A two-key merge on hold shows as the state of its pull request (TWO_KEYS_HOLD_MINUTES, HOLD_LABEL); null when none is held.
-function holdState(config: DirectConfig, jobs: JobStore, key: string, pr: number | null): string | null {
+function holdState(config: DirectConfig, jobs: JobLedger, key: string, pr: number | null): string | null {
   const hold = pr ? jobs.holds.get(prKey(repositoryOfKey(key), pr)) : undefined;
   if (!hold) return null;
   return hold.merge_after === null
@@ -355,7 +355,7 @@ export function humanWaitRows(
 // keeps closed tickets older than STATUS_HIDE_DAYS in the list; `decisions` are the merger's last decisions by "repo#<pr>".
 interface IssueRowsInput {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   now: number;
   all?: boolean;
   workspace?: WorkspaceState | null;

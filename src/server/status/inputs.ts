@@ -4,7 +4,7 @@ import type { TicketPreflight } from '../../agent/preflight.ts';
 import type { Reminder } from '../../agent/remind.ts';
 import type { Workspace, WorkspaceState } from '../../agent/workspace.ts';
 import type { DryLog } from '../../dry.ts';
-import type { JobStore } from '../../store/jobs.ts';
+import type { JobLedger, JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, IdleState } from '../../types.ts';
 import { ticketKey } from '../../utils/keys.ts';
 import type { HumanWaitInput } from './jobs.ts';
@@ -13,7 +13,7 @@ import { workspaceSection } from './workspace.ts';
 // What buildStatus reads: plain data, no dispatcher. Everything but config and jobs is optional so a test names only what it looks at.
 export interface StatusInputs {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   now?: number;
   dry?: DryLog;
   waiting?: HumanWaitInput[];
@@ -26,7 +26,7 @@ export interface StatusInputs {
 
 // The few dispatcher members the status page needs, so the server does not reach into the dispatcher for them one by one.
 export interface StatusHost {
-  jobs: JobStore;
+  jobs: JobLedger;
   dry: DryLog;
   now(): number;
   reminder: { waiting: Reminder['waiting'] };
