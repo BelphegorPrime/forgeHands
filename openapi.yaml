@@ -972,6 +972,7 @@ components:
           e2e,
           factory,
           expensive,
+          risk_assessments,
         ]
       properties:
         control: { $ref: "#/components/schemas/ControlSnapshot" }
@@ -1027,6 +1028,10 @@ components:
           description: The ten open tickets that used the most tokens (prompt, completion and reasoning), most first.
           type: array
           items: { $ref: "#/components/schemas/ExpensiveIssue" }
+        risk_assessments:
+          description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
+          type: array
+          items: { $ref: "#/components/schemas/RiskAssessment" }
         hidden: { type: number }
         waiting_for_human:
           type: array
@@ -1063,6 +1068,7 @@ components:
           dry_run,
           summary,
           issues,
+          risk_assessments,
           waiting_for_human,
           factory,
           e2e,
@@ -1097,6 +1103,10 @@ components:
                     last_7_days: *tierWindow
                     last_30_days: *tierWindow
         issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        risk_assessments:
+          description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
+          type: array
+          items: { $ref: "#/components/schemas/RiskAssessment" }
         waiting_for_human: { type: array, items: { $ref: "#/components/schemas/WaitingForHuman" } }
         factory: *statusFactory
         e2e: *statusE2e
@@ -1284,6 +1294,41 @@ components:
         tokens: { type: number }
         cost: { type: [number, "null"] }
         runs: { type: number }
+    RiskAssessment:
+      type: object
+      description: A bounded, last-assessed explanatory risk snapshot from the ledger; never live gate authorization.
+      required:
+        [
+          repository,
+          pull_request,
+          head,
+          merge_base,
+          assessed_at,
+          policy_revision,
+          mode,
+          severity,
+          matched_rule_ids,
+          required_checks,
+          migration_proof_checks,
+          security_review,
+          human,
+          missing_evidence,
+        ]
+      properties:
+        repository: { type: string }
+        pull_request: { type: integer, minimum: 1 }
+        head: { type: string }
+        merge_base: { type: [string, "null"] }
+        assessed_at: { type: string }
+        policy_revision: { type: string }
+        mode: { type: string, enum: [advisory, enforced] }
+        severity: { type: string, enum: [low, elevated, high, unknown] }
+        matched_rule_ids: { type: array, items: { type: string } }
+        required_checks: { type: array, items: { type: string } }
+        migration_proof_checks: { type: array, items: { type: string } }
+        security_review: { type: boolean }
+        human: { type: boolean }
+        missing_evidence: { type: array, items: { type: string } }
     WaitingForHuman:
       type: object
       required: [repository, issue, issue_url, pr, pr_url, since, reason, reason_links]
