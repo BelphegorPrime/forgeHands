@@ -1,13 +1,17 @@
-import { OPERATOR_QUESTION_MARKER } from '../utils/markers.ts';
+import { constants } from 'node:fs';
+import { lstat, open, readdir } from 'node:fs/promises';
+import { join, posix } from 'node:path';
 import { agentApi } from '../forge/index.ts';
 import { releasePlanReviewMarker } from '../release/plan-completion.ts';
 import type { DirectConfig, ForgeEvent } from '../types.ts';
+import { OPERATOR_QUESTION_MARKER } from '../utils/markers.ts';
 import { agentBranch } from './bot.ts';
 import type { CheckFacts } from './checks.ts';
 import { checkFactsLines } from './checks.ts';
 import { buildManagedEpicPrompt, isManagedEpic } from './epic-managed-prompt.ts';
 import { isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from './operator.ts';
 import { riskEvidenceLine } from './risk-review-line.ts';
+import { historyRepositoryDir } from './run-history.ts';
 
 const OPEN = '<<<UNTRUSTED_ISSUE_TEXT';
 const CLOSE = 'UNTRUSTED_ISSUE_TEXT>>>';
@@ -858,6 +862,104 @@ export function historyBlockLines(history: PromptHistory | undefined): string[] 
   return lines;
 }
 
+// The digests' file names are fixed by run-history.ts; only these two shapes are read from the workspace copy.
+const DIGEST_NAME = /^conversation-[a-f0-9]{64}\.md$/;
+const LEGACY_DIGEST_NAME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z-[A-Za-z0-9._:-]+\.md$/;
+// A digest is capped at 8 KiB, but its verdict section can sit behind a 2 KiB final message, so one bounded read sees the whole file.
+const DIGEST_READ_BYTES = 16_384;
+
+type DigestHeader = { label: string; kind: string; verdict: 'OK' | 'NOT OK' | undefined };
+
+function digestHeader(text: string): DigestHeader | undefined {
+  const kind = /^[ \t]*Kind: (.*)$/m.exec(text)?.[1]?.trim();
+  if (!kind) return undefined;
+  const label = /^[ \t]*Label: (.*)$/m.exec(text)?.[1]?.trim() ?? '';
+  const review = /^## Review[ \t]*$/m.exec(text);
+  const section = review ? text.slice(review.index) : '';
+  const next = section.slice(1).search(/^## /m);
+  const reviewText = next >= 0 ? section.slice(0, next + 1) : section;
+  const verdict = /Verdict: NOT OK/.test(reviewText) ? 'NOT OK' : /Verdict: OK/.test(reviewText) ? 'OK' : undefined;
+  return { label, kind, verdict };
+}
+
+function historyRunKind(header: DigestHeader, isPlannerLabel: (label: string) => boolean): HistoryRunKind | undefined {
+  switch (header.kind) {
+    case 'issue':
+      return isPlannerLabel(header.label) ? 'planner' : 'worker';
+    case 'pull_request':
+      if (header.verdict) return header.verdict === 'OK' ? 'review OK' : 'review NOT OK';
+      return 'round';
+    case 'ci_success':
+      if (header.verdict) return header.verdict === 'OK' ? 'review OK' : 'review NOT OK';
+      return undefined;
+    case 'ci_failure':
+      return 'CI fix';
+    case 'epic_done':
+      return 'epic review';
+    default:
+      return undefined;
+  }
+}
+
+async function countDigests(
+  dir: string,
+  counts: Partial<Record<HistoryRunKind, number>>,
+  isPlannerLabel: (label: string) => boolean,
+): Promise<void> {
+  for (const name of await readdir(dir)) {
+    if (!DIGEST_NAME.test(name) && !LEGACY_DIGEST_NAME.test(name)) continue;
+    const path = join(dir, name);
+    const info = await lstat(path).catch(() => undefined);
+    // The workspace is the agent's; a symlink there must not pull a file from outside the history copy into the count.
+    if (!info?.isFile()) continue;
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+    if (!handle) continue;
+    try {
+      const buffer = Buffer.alloc(DIGEST_READ_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, DIGEST_READ_BYTES, 0);
+      const header = digestHeader(buffer.subarray(0, bytesRead).toString('utf8'));
+      const kind = header && historyRunKind(header, isPlannerLabel);
+      if (kind) counts[kind] = (counts[kind] ?? 0) + 1;
+    } finally {
+      await handle.close();
+    }
+  }
+}
+
+// Reads the workspace copy published by RunHistory.publish and returns only counts, never digest text, so the prompt cannot leak a run's content.
+export async function readPromptHistory(options: {
+  fsRoot: string;
+  promptRoot: string;
+  repository: string;
+  issue: number;
+  current: PromptHistory['current'];
+  enabled: boolean;
+  isPlannerLabel: (label: string) => boolean;
+}): Promise<PromptHistory | undefined> {
+  if (!options.enabled) return undefined;
+  const counts: Partial<Record<HistoryRunKind, number>> = {};
+  let repositoryDir: string;
+  try {
+    repositoryDir = historyRepositoryDir(options.repository);
+  } catch {
+    return undefined;
+  }
+  const issueDir = join(options.fsRoot, '.forgehands', 'history', repositoryDir, String(options.issue));
+  try {
+    await countDigests(issueDir, counts, options.isPlannerLabel);
+  } catch {
+    return undefined;
+  }
+  // The root epic's digests are kept below root/ and belong to the same prompt.
+  await countDigests(join(issueDir, 'root'), counts, options.isPlannerLabel).catch(() => undefined);
+  if (!Object.values(counts).some((count) => (count ?? 0) > 0)) return undefined;
+  return {
+    dir: posix.join(options.promptRoot, '.forgehands', 'history', repositoryDir, String(options.issue)),
+    counts,
+    current: options.current,
+  };
+}
+
 // `checks`: the check result of the pull request's head as ForgeHands read it (checkFacts); null when CHECKS_FROM_CI is off.
 // `notes`: the advisory findings of the ticket pre-flight (preflightNoteLines); empty when there are none or the pre-flight is off.
 // `history`: counts of earlier runs and the directory their digests live in; optional so default prompts stay byte-identical.
@@ -871,8 +973,7 @@ export function buildPrompt(
   history?: PromptHistory,
 ): string {
   const block = historyBlockLines(history).join('\n');
-  const variant =
-    buildVariantPrompt(event, config, checks, notes, laterReview, revert) + (block ? '\n\n' + block : '');
+  const variant = buildVariantPrompt(event, config, checks, notes, laterReview, revert) + (block ? '\n\n' + block : '');
   return isManagedEpic(event, config) ? variant : variant + '\n' + GIT_AUTH_RULE;
 }
 

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { buildPrompt, GIT_AUTH_RULE_HEADING, historyBlockLines, type PromptHistory } from '../src/agent/prompt.ts';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import {
+  buildPrompt,
+  GIT_AUTH_RULE_HEADING,
+  historyBlockLines,
+  type PromptHistory,
+  readPromptHistory,
+} from '../src/agent/prompt.ts';
+import { buildDigest, historyRepositoryDir, RunHistory, type RunHistorySnapshot } from '../src/agent/run-history.ts';
 import { loadConfig } from '../src/config.ts';
 import type { DirectConfig, ForgeEvent } from '../src/types.ts';
 
@@ -133,4 +143,164 @@ test('the history block renders only dir, counts and current, never extra fields
   assert.equal(prompt.includes('UNRENDERED-MARKER'), false);
   assert.equal(prompt.includes('digest text'), false);
   assert.deepEqual(historyBlockLines(history), [firstLine('/abs/history', 1, 'worker')]);
+});
+
+let digestCounter = 0;
+const digestName = (): string => 'conversation-' + (digestCounter++).toString(16).padStart(64, '0') + '.md';
+
+const message = (text: string) => ({
+  kind: 'MessageEvent',
+  source: 'agent',
+  llm_message: { role: 'assistant', content: [{ type: 'text', text }] },
+});
+const verdict = (value: 'OK' | 'NOT OK') => message('## Verdict: ' + value + '\nlooks good');
+
+const workspace = async (t: TestContext): Promise<{ fsRoot: string; issueDir: string }> => {
+  const fsRoot = await mkdtemp(join(tmpdir(), 'prompt-history-'));
+  t.after(() => rm(fsRoot, { recursive: true, force: true }));
+  const issueDir = join(fsRoot, '.forgehands', 'history', historyRepositoryDir(repository), '7');
+  return { fsRoot, issueDir };
+};
+
+const publish = async (
+  dir: string,
+  snapshot: Partial<RunHistorySnapshot> = {},
+  events: unknown[] = [],
+  name: string = digestName(),
+): Promise<void> => {
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, name),
+    buildDigest(
+      {
+        repository,
+        issue: 7,
+        label: 'ai:ready',
+        kind: 'issue',
+        finished: 1_000,
+        result: 'finished',
+        ...snapshot,
+      },
+      events,
+    ),
+  );
+};
+
+const read = (fsRoot: string, enabled = true) =>
+  readPromptHistory({
+    fsRoot,
+    promptRoot: '/agent/workspace',
+    repository,
+    issue: 7,
+    current: 'worker',
+    enabled,
+    isPlannerLabel: (label) => label === 'ai:plan',
+  });
+
+test('reads counts per run kind from the published digests', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await publish(issueDir);
+  await publish(issueDir, { label: 'ai:ready' });
+  await publish(issueDir, { label: 'ai:plan' });
+  await publish(issueDir, { kind: 'pull_request' }, [verdict('NOT OK')]);
+  await publish(issueDir, { kind: 'pull_request' });
+  await publish(issueDir, { kind: 'ci_success' }, [verdict('OK')]);
+  await publish(issueDir, { kind: 'ci_failure' }, [], '2026-01-02T03:04:05.000Z-legacy-run.md');
+  await publish(issueDir, { kind: 'epic_done' });
+  await publish(issueDir, { kind: 'conflict' });
+  await publish(join(issueDir, 'root'), { issue: 1, kind: 'epic_done' });
+
+  assert.deepEqual(await read(fsRoot), {
+    dir: posix.join('/agent/workspace', '.forgehands', 'history', historyRepositoryDir(repository), '7'),
+    counts: {
+      worker: 2,
+      planner: 1,
+      'review NOT OK': 1,
+      round: 1,
+      'review OK': 1,
+      'CI fix': 1,
+      'epic review': 2,
+    },
+    current: 'worker',
+  });
+});
+
+test('returns undefined for an empty or missing issue directory', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await mkdir(issueDir, { recursive: true });
+  assert.equal(await read(fsRoot), undefined);
+
+  assert.equal(
+    await readPromptHistory({
+      fsRoot,
+      promptRoot: '/agent/workspace',
+      repository,
+      issue: 8,
+      current: 'worker',
+      enabled: true,
+      isPlannerLabel: () => false,
+    }),
+    undefined,
+  );
+});
+
+test('returns undefined when disabled even though digests exist', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  await publish(issueDir);
+  assert.equal(await read(fsRoot, false), undefined);
+});
+
+test('ignores a symlinked digest', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  const outside = join(fsRoot, 'outside.md');
+  await writeFile(
+    outside,
+    buildDigest({ repository, issue: 7, label: 'ai:plan', kind: 'issue', finished: 1_000, result: 'finished' }, []),
+  );
+  await mkdir(issueDir, { recursive: true });
+  await symlink(outside, join(issueDir, digestName()));
+  await publish(issueDir);
+
+  const result = await read(fsRoot);
+  assert.deepEqual(result?.counts, { worker: 1 });
+});
+
+test('returns counts and paths only, never digest text', async (t) => {
+  const { fsRoot, issueDir } = await workspace(t);
+  const marker = 'DIGEST-ONLY-MARKER-6c1f';
+  await publish(issueDir, { kind: 'pull_request' }, [verdict('OK'), message('final summary ' + marker)]);
+
+  const result = await read(fsRoot);
+  assert.deepEqual(result?.counts, { 'review OK': 1 });
+  assert.equal(JSON.stringify(result).includes(marker), false);
+});
+
+test('reads the layout the real publish step writes', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'prompt-history-publish-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const history = new RunHistory({
+    jobsFile: join(base, 'source', 'jobs.json'),
+    api: async () => {
+      throw new Error('publish needs no API call');
+    },
+    logger: { error: () => undefined },
+    secrets: () => [],
+  });
+  const source = join(history.root, historyRepositoryDir(repository), '7');
+  await mkdir(source, { recursive: true });
+  await writeFile(
+    join(source, 'conversation-' + 'ab'.repeat(32) + '.md'),
+    buildDigest(
+      { repository, issue: 7, label: 'ai:ready', kind: 'pull_request', finished: 1_000, result: 'finished' },
+      [verdict('OK')],
+    ),
+  );
+  const workspaceRoot = join(base, 'workspace');
+  await history.publish({ workspaceRoot, repository, issue: 7 });
+
+  assert.deepEqual(await read(workspaceRoot), {
+    dir: posix.join('/agent/workspace', '.forgehands', 'history', historyRepositoryDir(repository), '7'),
+    counts: { 'review OK': 1 },
+    current: 'worker',
+  });
 });
