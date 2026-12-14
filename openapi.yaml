@@ -1166,6 +1166,10 @@ components:
       type: object
       properties:
         conversation: { type: "null" }
+        role:
+          type: string
+          enum: [planner, worker, reviewer, security_review]
+          description: The configured run role; omitted when the route has no known role.
         retry_at: { type: number }
         waiting_for: { type: array, items: { type: number } }
         waiting_for_files: { type: array, items: { type: number } }
@@ -1176,10 +1180,15 @@ components:
         resumes: { type: number }
         escalated_after: { type: string }
         tokens:
-          description: Tokens reported by OpenHands when the run's conversations ended; null when none were reported.
-          oneOf:
-            - { $ref: "#/components/schemas/TokenTotals" }
-            - { type: "null" }
+          type: object
+          description: Counters reported by OpenHands for this run. Omitted when none were reported; explicit zeros are retained.
+          additionalProperties: false
+          properties:
+            prompt: { type: number }
+            completion: { type: number }
+            cache_read: { type: number }
+            cache_write: { type: number }
+            reasoning: { type: number }
     Issue:
       type: object
       required: [issue, issue_url, title, pr, pr_url, rounds, state, runs]
