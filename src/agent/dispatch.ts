@@ -7,6 +7,7 @@ import { createForge, createForgeWithAccess, createTransport } from '../forge/in
 import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
+import { Admission, type OpenDependencies } from './admission.ts';
 import { ReviewIntake } from './review-intake.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
@@ -78,11 +79,10 @@ import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
-import { admittedReleases, enqueueRelease, enqueueReleasePlanAgent, stageHeldHotfix } from './release-flow.ts';
+import { enqueueRelease, enqueueReleasePlanAgent, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { ReviewSweep } from './review-sweep.ts';
-import { rootNumber } from './root-age.ts';
 import { RunHistory } from './run-history.ts';
 import { ACTIVE_STATUSES, isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunWatcher } from './run-watcher.ts';
@@ -100,7 +100,6 @@ const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
 /** Open dependency numbers; `local` records the ones verified to belong to this repository. */
-export type OpenDependencies = number[] & { local?: number[] };
 
 function localDependencyNumbers(repository: string, dependencies: Issue[]): number[] {
   const own = repository.toLowerCase();
@@ -189,6 +188,8 @@ export class Dispatcher {
   recurring: RecurringFindings;
   /** The digest of this local date is done in memory only: in a dry run (the ledger is not written), or after the ledger refused the date. */
   readonly digest: DailyDigest;
+  /** The admission of one event under one route (see ./admission.ts). */
+  readonly admission: Admission;
   /** The review intake: verdicts on pull requests, changes rounds and escalations (see ./review-intake.ts). */
   readonly reviews: ReviewIntake;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
@@ -276,6 +277,35 @@ export class Dispatcher {
             job.event.ci?.commit_sha === sha,
         );
     this.notifier = notifier ?? Notifier.fromConfig(config, send, logger);
+    this.admission = new Admission({
+      config: () => this.config,
+      jobs: () => this.jobs,
+      forge: () => this.forge,
+      now: () => this.now(),
+      logger: () => this.logger,
+      issueKey: (event) => this.issueKey(event),
+      auditDelivery: (event, type, outcome, reasonCode, routeLabel) =>
+        this.auditDelivery(event, type, outcome, reasonCode, routeLabel),
+      pickLabel: (event) => this.pickLabel(event),
+      humanTookOver: (event) => this.humanTookOver(event),
+      holdsCiOutcome: (job, event) => this.holdsCiOutcome(job, event),
+      isStale: (event) => this.isStale(event),
+      commitGreen: (event) => this.commitGreen(event),
+      commitRecovered: (event) => this.commitRecovered(event),
+      handleCiInfrastructure: (event) => this.handleCiInfrastructure(event),
+      usedFor: (event, kind) => this.usedFor(event, kind),
+      limitFor: (event, kind) => this.limitFor(event, kind),
+      roundsUsedUp: (event, limitName, onMarked) => this.roundsUsedUp(event, limitName, onMarked),
+      preflightRejects: (event, label) => this.preflight.rejects(event, label),
+      isPlannerLabel: (label) => this.isPlannerLabel(label),
+      openDependencies: (event, number) => this.openDependencies(event, number),
+      endOriginalPull: (event, label) => this.endOriginalPull(event, label),
+      rememberOrigin: (job) => this.rememberOrigin(job),
+      sameHeadReviewEligible: (event) => this.sameHeadReviewEligible(event),
+      startSecurityReview: (event) => this.securityReview.startSecurityReview(event),
+      clearApproval: (event) => this.merger.clearApproval(event),
+      tick: () => this.tick(),
+    });
     this.reviews = new ReviewIntake({
       config: () => this.config,
       jobs: () => this.jobs,
@@ -1035,132 +1065,7 @@ export class Dispatcher {
   }
 
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
-    this.auditDelivery(event, 'issue', 'observed', 'observed');
-    const authorization = admittedReleases.get(event);
-    if (!authorization && event.label && this.config.routes.get(event.label)?.kind === 'release')
-      return { status: 'release_not_admitted' };
-    const label = authorization?.label ?? this.pickLabel(event);
-    if (!label) {
-      this.auditDelivery(event, 'route', 'rejected', 'policy');
-      return { status: 'duplicate_job' };
-    }
-    const route = this.config.routes.get(label);
-    if (!route) throw new Error('no route for label ' + label);
-    if (route.kind === 'release_plan') return { status: 'ignored' };
-    if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
-    await this.humanTookOver(event);
-    // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
-    const key = event.same_head_review
-      ? this.issueKey(event) + ':same-head-review:' + event.pull_request!.number + ':' + event.ci!.commit_sha
-      : this.issueKey(event) +
-        ':' +
-        label +
-        (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') +
-        (event.rereview ? ':rereview' : '');
-    if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key)) {
-      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
-      return { status: 'duplicate_job' };
-    }
-    const kind = route.kind;
-    if (
-      kind !== 'release' &&
-      this.config.epicLabels.has(label) &&
-      !event.pull_request &&
-      !event.ci &&
-      !event.plan_answer &&
-      !event.revert_retry &&
-      event.type.startsWith('issues.')
-    )
-      await this.endOriginalPull(event, label);
-    if (event.ci) {
-      // While an agent still works on the issue (it will push again) the outcome is not acted on, but kept: it is looked at again
-      // when that run ends (see releaseDeferred), because CI often finishes seconds before the agent's last step.
-      const base = this.issueKey(event) + ':';
-      if (this.jobs.list(true).some((job) => job.key.startsWith(base) && this.holdsCiOutcome(job, event))) {
-        if (event.same_head_review) return { status: 'busy' };
-        const deferred = this.jobs.add({
-          key,
-          label,
-          event: { ...event, label },
-          status: 'waiting',
-          waiting_for_run: true,
-          created: this.now(),
-        });
-        this.rememberOrigin(deferred);
-        this.auditDelivery(event, 'route', 'accepted', 'accepted', label);
-        try {
-          await this.jobs.persist(this.now());
-        } catch (error) {
-          this.jobs.remove(deferred.id);
-          throw error;
-        }
-        return { status: 'deferred' };
-      }
-      // A commit that is no longer the head of the pull request says nothing (the run was replaced by a newer push).
-      if (await this.isStale(event)) return { status: 'stale_run' };
-    }
-    if (kind === 'ci_success' && !(await this.commitGreen(event))) return { status: 'ci_not_green' };
-    // A run killed from outside is reported as failure; if the commit is pending or green again there is nothing to fix.
-    if (kind === 'ci_failure' && (await this.commitRecovered(event))) return { status: 'ci_not_red' };
-    // A red run whose checks failed on a timeout or a runner error says nothing about the code: rerun it a bounded number of times, then hand over once.
-    if (kind === 'ci_failure') {
-      const handled = await this.handleCiInfrastructure(event);
-      if (handled) return handled;
-    }
-    if (event.pull_request && ROUND_KINDS.has(kind) && this.usedFor(event, kind) >= this.limitFor(event, kind)) {
-      await this.roundsUsedUp(event, kind === 'conflict' ? 'CONFLICT_ROUNDS' : 'MAX_ROUNDS');
-      return { status: 'rounds_exceeded' };
-    }
-    // A worker's ticket that breaks the pre-flight rules starts no run (src/agent/preflight.ts). Planners and pull requests are not checked.
-    if (
-      !event.pull_request &&
-      kind === 'issue' &&
-      !this.isPlannerLabel(label) &&
-      (await this.preflight.rejects(event, label))
-    )
-      return { status: 'ticket_rejected' };
-    // An issue that depends on open issues waits until the last of them closes (Forgejo's issue dependencies).
-    const open = !event.pull_request && kind === 'issue' ? await this.openDependencies(event, event.issue.number) : [];
-    const root =
-      !event.pull_request && !event.ci
-        ? await rootNumber(this.forge, event.repository.full_name, event.issue.number, event.issue.body, this.logger)
-        : event.issue.number;
-    if (
-      event.same_head_review &&
-      (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))
-    ) {
-      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
-      return { status: 'ineligible' };
-    }
-    // A label webhook and an internally scheduled issue can both pass the first check while the forge reads are in flight.
-    if (!event.ci && this.jobs.activeByKey(key)) {
-      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
-      return { status: 'duplicate_job' };
-    }
-    const job = this.jobs.add({
-      key,
-      label,
-      event: { ...event, label },
-      status: open.length ? 'waiting' : 'queued',
-      ...(authorization ? { releaseAuthorization: authorization } : {}),
-      ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
-      ...(root !== event.issue.number ? { root } : {}),
-      created: this.now(),
-    });
-    this.rememberOrigin(job);
-    this.auditDelivery(event, 'route', 'accepted', 'accepted', label);
-    try {
-      await this.jobs.persist(this.now());
-    } catch (error) {
-      this.jobs.remove(job.id); // not durable: the retried delivery must be able to enqueue it again
-      throw error;
-    }
-    if (open.length) return { status: 'waiting' };
-    // The earlier approval does not cover what this run will push or review.
-    if (event.pull_request) await this.merger.clearApproval(event);
-    if (kind === 'ci_success') await this.securityReview.startSecurityReview(event);
-    if (wake) this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
-    return { status: 'queued' };
+    return this.admission.enqueueOne(event, { wake });
   }
 
   // A ticket labelled OPERATOR_LABEL: no run, and the human is told once, when ForgeHands first sees it.

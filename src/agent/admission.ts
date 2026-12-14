@@ -1,0 +1,210 @@
+import { ROUND_KINDS } from './run-states.ts';
+import { rootNumber } from './root-age.ts';
+import { admittedReleases } from './release-flow.ts';
+import type { Forge } from '../forge/index.ts';
+import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
+import type { JobLedger } from '../store/jobs.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger, RouteKind } from '../types.ts';
+
+// The places a second pull request, an issue or a commit may take: the admission of one event under one route. It decides whether a run is
+// queued, deferred or refused, and says why in the audit log. Everything it asks of the dispatcher comes through this host.
+export type OpenDependencies = number[] & { local?: number[] };
+
+export interface AdmissionHost {
+  config(): DirectConfig;
+  jobs(): JobLedger;
+  forge(): Forge;
+  now(): number;
+  logger(): Logger;
+  issueKey(event: ForgeEvent): string;
+  auditDelivery(
+    event: ForgeEvent,
+    type: 'issue' | 'route',
+    outcome: AuditOutcome,
+    reasonCode: AuditReasonCode,
+    routeLabel?: string,
+  ): void;
+  pickLabel(event: ForgeEvent): string | undefined;
+  humanTookOver(event: ForgeEvent): Promise<void>;
+  holdsCiOutcome(job: Job, event: ForgeEvent): boolean;
+  isStale(event: ForgeEvent): Promise<boolean>;
+  commitGreen(event: ForgeEvent): Promise<boolean>;
+  commitRecovered(event: ForgeEvent): Promise<boolean>;
+  handleCiInfrastructure(event: ForgeEvent): Promise<{ status: string } | null>;
+  usedFor(event: ForgeEvent, kind: RouteKind | undefined): number;
+  limitFor(event: ForgeEvent, kind: RouteKind | undefined): number;
+  roundsUsedUp(event: ForgeEvent, limitName?: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS', onMarked?: () => void): Promise<void>;
+  preflightRejects(event: ForgeEvent, label: string): Promise<boolean>;
+  isPlannerLabel(label: string): boolean;
+  openDependencies(event: ForgeEvent, number: number): Promise<OpenDependencies>;
+  endOriginalPull(event: ForgeEvent, label: string): Promise<void>;
+  rememberOrigin(job: Job): void;
+  sameHeadReviewEligible(event: ForgeEvent): Promise<boolean>;
+  startSecurityReview(event: ForgeEvent): Promise<void>;
+  clearApproval(event: ForgeEvent): Promise<void>;
+  tick(): Promise<void>;
+}
+
+export class Admission {
+  host: AdmissionHost;
+
+  constructor(host: AdmissionHost) {
+    this.host = host;
+  }
+
+  async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    this.host.auditDelivery(event, 'issue', 'observed', 'observed');
+    const authorization = admittedReleases.get(event);
+    if (!authorization && event.label && this.host.config().routes.get(event.label)?.kind === 'release')
+      return { status: 'release_not_admitted' };
+    const label = authorization?.label ?? this.host.pickLabel(event);
+    if (!label) {
+      this.host.auditDelivery(event, 'route', 'rejected', 'policy');
+      return { status: 'duplicate_job' };
+    }
+    const route = this.host.config().routes.get(label);
+    if (!route) throw new Error('no route for label ' + label);
+    if (route.kind === 'release_plan') return { status: 'ignored' };
+    if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
+    await this.host.humanTookOver(event);
+    // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
+    const key = event.same_head_review
+      ? this.host.issueKey(event) + ':same-head-review:' + event.pull_request!.number + ':' + event.ci!.commit_sha
+      : this.host.issueKey(event) +
+        ':' +
+        label +
+        (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') +
+        (event.rereview ? ':rereview' : '');
+    if (
+      event.ci
+        ? this.host
+            .jobs()
+            .list()
+            .some((job) => job.key === key)
+        : this.host.jobs().activeByKey(key)
+    ) {
+      this.host.auditDelivery(event, 'route', 'rejected', 'policy', label);
+      return { status: 'duplicate_job' };
+    }
+    const kind = route.kind;
+    if (
+      kind !== 'release' &&
+      this.host.config().epicLabels.has(label) &&
+      !event.pull_request &&
+      !event.ci &&
+      !event.plan_answer &&
+      !event.revert_retry &&
+      event.type.startsWith('issues.')
+    )
+      await this.host.endOriginalPull(event, label);
+    if (event.ci) {
+      // While an agent still works on the issue (it will push again) the outcome is not acted on, but kept: it is looked at again
+      // when that run ends (see releaseDeferred), because CI often finishes seconds before the agent's last step.
+      const base = this.host.issueKey(event) + ':';
+      if (
+        this.host
+          .jobs()
+          .list(true)
+          .some((job) => job.key.startsWith(base) && this.host.holdsCiOutcome(job, event))
+      ) {
+        if (event.same_head_review) return { status: 'busy' };
+        const deferred = this.host.jobs().add({
+          key,
+          label,
+          event: { ...event, label },
+          status: 'waiting',
+          waiting_for_run: true,
+          created: this.host.now(),
+        });
+        this.host.rememberOrigin(deferred);
+        this.host.auditDelivery(event, 'route', 'accepted', 'accepted', label);
+        try {
+          await this.host.jobs().persist(this.host.now());
+        } catch (error) {
+          this.host.jobs().remove(deferred.id);
+          throw error;
+        }
+        return { status: 'deferred' };
+      }
+      // A commit that is no longer the head of the pull request says nothing (the run was replaced by a newer push).
+      if (await this.host.isStale(event)) return { status: 'stale_run' };
+    }
+    if (kind === 'ci_success' && !(await this.host.commitGreen(event))) return { status: 'ci_not_green' };
+    // A run killed from outside is reported as failure; if the commit is pending or green again there is nothing to fix.
+    if (kind === 'ci_failure' && (await this.host.commitRecovered(event))) return { status: 'ci_not_red' };
+    // A red run whose checks failed on a timeout or a runner error says nothing about the code: rerun it a bounded number of times, then hand over once.
+    if (kind === 'ci_failure') {
+      const handled = await this.host.handleCiInfrastructure(event);
+      if (handled) return handled;
+    }
+    if (
+      event.pull_request &&
+      ROUND_KINDS.has(kind) &&
+      this.host.usedFor(event, kind) >= this.host.limitFor(event, kind)
+    ) {
+      await this.host.roundsUsedUp(event, kind === 'conflict' ? 'CONFLICT_ROUNDS' : 'MAX_ROUNDS');
+      return { status: 'rounds_exceeded' };
+    }
+    // A worker's ticket that breaks the pre-flight rules starts no run (src/agent/preflight.ts). Planners and pull requests are not checked.
+    if (
+      !event.pull_request &&
+      kind === 'issue' &&
+      !this.host.isPlannerLabel(label) &&
+      (await this.host.preflightRejects(event, label))
+    )
+      return { status: 'ticket_rejected' };
+    // An issue that depends on open issues waits until the last of them closes (Forgejo's issue dependencies).
+    const open =
+      !event.pull_request && kind === 'issue' ? await this.host.openDependencies(event, event.issue.number) : [];
+    const root =
+      !event.pull_request && !event.ci
+        ? await rootNumber(
+            this.host.forge(),
+            event.repository.full_name,
+            event.issue.number,
+            event.issue.body,
+            this.host.logger(),
+          )
+        : event.issue.number;
+    if (
+      event.same_head_review &&
+      (!(await this.host.sameHeadReviewEligible(event)) ||
+        this.host
+          .jobs()
+          .list()
+          .some((job) => job.key === key))
+    ) {
+      this.host.auditDelivery(event, 'route', 'rejected', 'policy', label);
+      return { status: 'ineligible' };
+    }
+    // A label webhook and an internally scheduled issue can both pass the first check while the forge reads are in flight.
+    if (!event.ci && this.host.jobs().activeByKey(key)) {
+      this.host.auditDelivery(event, 'route', 'rejected', 'policy', label);
+      return { status: 'duplicate_job' };
+    }
+    const job = this.host.jobs().add({
+      key,
+      label,
+      event: { ...event, label },
+      status: open.length ? 'waiting' : 'queued',
+      ...(authorization ? { releaseAuthorization: authorization } : {}),
+      ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
+      ...(root !== event.issue.number ? { root } : {}),
+      created: this.host.now(),
+    });
+    this.host.rememberOrigin(job);
+    this.host.auditDelivery(event, 'route', 'accepted', 'accepted', label);
+    try {
+      await this.host.jobs().persist(this.host.now());
+    } catch (error) {
+      this.host.jobs().remove(job.id); // not durable: the retried delivery must be able to enqueue it again
+      throw error;
+    }
+    if (open.length) return { status: 'waiting' };
+    // The earlier approval does not cover what this run will push or review.
+    if (event.pull_request) await this.host.clearApproval(event);
+    if (kind === 'ci_success') await this.host.startSecurityReview(event);
+    if (wake) this.host.tick().catch((error) => this.host.logger().error('dispatch failed:', error.message));
+    return { status: 'queued' };
+  }
+}
