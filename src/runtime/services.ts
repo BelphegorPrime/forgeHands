@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path';
 import { container, instanceCachingFactory } from 'tsyringe';
-import { loadConfig } from '../config.ts';
+import { loadConfig } from './config/load.ts';
 import { DeliveryStore } from '../store/deliveries.ts';
 import { JobStore } from '../store/jobs.ts';
 import type { Config, DirectConfig } from '../types.ts';
