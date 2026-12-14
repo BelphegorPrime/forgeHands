@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Init pull request by the worker identity for the stage workflow (2026-12-14, #1455)
+
+The operator allows the ordinary worker identity to open a repository init pull request that adds only `.forgejo/workflows/hotfix-stage-anchor.yaml` from ForgeHands' own template, for a repository in `RELEASE_REPOS` that lacks it. A human merges that pull request; the worker never writes to the default branch. This is an exception to [Project bootstrap uses a dedicated provisioning identity (#155)](#project-bootstrap-uses-a-dedicated-provisioning-identity-2026-12-06-155) for this file only. Creating or seeding a repository, or adding any other file, still needs the provisioning identity.
+
 ## Hotfix staging starts through the Forge with the configured token; GitHub prototype (2026-12-14, #1453)
 
 The staging workflow start (`hotfix-stage-anchor.yaml`) goes through the `dispatchWorkflow` method of the forge, with the forge's configured token (`FORGE_TOKEN`), like the other hotfix calls. The separate staging token is removed. The operator accepts that the general token can also start the staging workflow. The host comes from the forge instance, not from a constant. Every release repository must carry the stage workflow: a repository without it refuses the start.
