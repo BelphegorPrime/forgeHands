@@ -1,0 +1,187 @@
+import { decodeJsonConfigObject } from '../../config-decoders.ts';
+import { parseCommentTime } from '../../release/held-intent.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
+import type { ReleaseFieldContext, ReleaseRepoSettings } from '../../types.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
+import { parseLoginList } from './identity.ts';
+import { REPO, UUID } from './primitives.ts';
+
+function releaseError(repository: string, field: string | null, text: string): never {
+  throw new Error('RELEASE_REPOS[' + repository + ']' + (field === null ? '' : '.' + field) + ': ' + text);
+}
+
+function releaseField(repository: string, field: string): ReleaseFieldContext {
+  return { source: 'RELEASE_REPOS', repository, field };
+}
+
+// RELEASE_REPOS: {"owner/repo": {"tag_pattern": "v{version}", "version_files": ["package.json"], "changelog_path": "CHANGELOG.md",
+// "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}}}. Opt-in only: a repository
+// without an entry gets no release settings, and loading them starts no route. Every error names the repository and field, never the value.
+export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
+  const repos = new Map<string, ReleaseRepoSettings>();
+  if (!raw || !raw.trim()) return repos;
+  const decoded = decodeJsonConfigObject(raw);
+  if (!decoded.ok)
+    throw new Error('RELEASE_REPOS must be a JSON object keyed by repository such as {"owner/repo": {}}');
+  for (const [rawKey, value] of Object.entries(decoded.value)) {
+    const key = rawKey.trim().toLowerCase();
+    if (!REPO.test(key))
+      throw new Error(
+        'RELEASE_REPOS: invalid repository key; use a full name such as owner/name (GitLab: group/sub/name)',
+      );
+    const decodedEntry = decodeRecord(value);
+    if (!decodedEntry.ok) releaseError(key, null, 'must be an object');
+    const entry = decodedEntry.value;
+
+    const rawTag = entry.tag_pattern === undefined ? 'v{version}' : entry.tag_pattern;
+    if (typeof rawTag !== 'string' || (rawTag.match(/\{version\}/g) || []).length !== 1) {
+      releaseError(key, 'tag_pattern', 'must be a string with exactly one literal {version}');
+    }
+    const tagPattern = rawTag;
+
+    const rawVersionFiles =
+      entry.version_files === undefined ? ['package.json', 'package-lock.json'] : entry.version_files;
+    if (!Array.isArray(rawVersionFiles))
+      releaseError(key, 'version_files', 'must be an array of safe relative file paths');
+    const versionFiles = rawVersionFiles.map((file) => parseReleaseFile(file, releaseField(key, 'version_files')));
+
+    const changelogPath = parseReleaseFile(
+      entry.changelog_path === undefined ? 'CHANGELOG.md' : entry.changelog_path,
+      releaseField(key, 'changelog_path'),
+    );
+
+    const prereleaseIdentifier = entry.prerelease_identifier === undefined ? 'rc' : entry.prerelease_identifier;
+    if (
+      typeof prereleaseIdentifier !== 'string' ||
+      !/^[0-9A-Za-z-]+$/.test(prereleaseIdentifier) ||
+      (/^[0-9]+$/.test(prereleaseIdentifier) && /^0[0-9]+$/.test(prereleaseIdentifier))
+    ) {
+      releaseError(
+        key,
+        'prerelease_identifier',
+        'must be one SemVer prerelease identifier of ASCII letters, digits and hyphens, with no leading zero in a numeric identifier',
+      );
+    }
+
+    const upgradeNotesPath =
+      entry.upgrade_notes_path === undefined
+        ? undefined
+        : parseReleaseFile(entry.upgrade_notes_path, releaseField(key, 'upgrade_notes_path'));
+    const artifact = parseReleaseArtifact(entry.artifact_check, releaseField(key, 'artifact_check'));
+    const deployment = parseReleaseDeployment(entry.deployment, releaseField(key, 'deployment'), (repository) =>
+      REPO.test(repository.toLowerCase()),
+    );
+
+    const settings: ReleaseRepoSettings = { tagPattern, versionFiles, changelogPath, prereleaseIdentifier };
+    if (upgradeNotesPath !== undefined) settings.upgradeNotesPath = upgradeNotesPath;
+    if (artifact !== undefined) settings.artifact = artifact;
+    if (deployment !== undefined) settings.deployment = deployment;
+    repos.set(key, settings);
+  }
+  return repos;
+}
+
+export function parseReleaseIntake(
+  env: NodeJS.ProcessEnv,
+  context: {
+    humanLogin: string | null;
+    forge: string;
+    direct: boolean;
+    allowedRepos: Set<string>;
+    forgeUrl: string | undefined;
+    forgeToken: string | undefined;
+  },
+) {
+  const { humanLogin, forge, direct, allowedRepos, forgeUrl, forgeToken } = context;
+  const releaseAllowedSenders = new Set<string>(parseLoginList(env.RELEASE_ALLOWED_SENDERS, 'RELEASE_ALLOWED_SENDERS'));
+  if (humanLogin) releaseAllowedSenders.add(humanLogin.toLowerCase());
+  const releaseCommandRecordValue = env.FORGEJO_RELEASE_COMMAND_RECORD || '0';
+  if (releaseCommandRecordValue !== '0' && releaseCommandRecordValue !== '1')
+    throw new Error('FORGEJO_RELEASE_COMMAND_RECORD must be 1 or 0');
+  const releaseCommandRecord = releaseCommandRecordValue === '1';
+  const releaseRepos = parseReleaseRepos(env.RELEASE_REPOS);
+  if (releaseCommandRecord) {
+    if (!direct || forge !== 'forgejo') throw new Error('FORGEJO_RELEASE_COMMAND_RECORD needs Forgejo direct mode');
+    if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+      throw new Error(
+        'FORGEJO_RELEASE_COMMAND_RECORD needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS',
+      );
+  }
+  const holdFrom = env.FORGEJO_RELEASE_HOLD_FROM;
+  const releaseHoldFrom = holdFrom ? parseCommentTime(holdFrom) : null;
+  if (holdFrom && (!releaseCommandRecord || releaseHoldFrom === null))
+    throw new Error('FORGEJO_RELEASE_HOLD_FROM needs an RFC3339 timestamp and FORGEJO_RELEASE_COMMAND_RECORD=1');
+  const proposalFrom = env.FORGEJO_RELEASE_PROPOSAL_FROM;
+  const releaseProposalFrom = proposalFrom ? parseCommentTime(proposalFrom) : null;
+  if (proposalFrom && (!releaseCommandRecord || releaseProposalFrom === null || releaseHoldFrom !== null))
+    throw new Error(
+      'FORGEJO_RELEASE_PROPOSAL_FROM needs an RFC3339 timestamp, FORGEJO_RELEASE_COMMAND_RECORD=1, and no held-intent cutoff',
+    );
+  // The opt-in timestamp is also a replay cutoff, independent of publishing or release-command admission.
+  const planFrom = env.FORGEJO_RELEASE_PLAN_FROM;
+  const releasePlanFrom = planFrom === undefined ? null : parseCommentTime(planFrom);
+  if (
+    planFrom !== undefined &&
+    (releasePlanFrom === null ||
+      !direct ||
+      forge !== 'forgejo' ||
+      !releaseAllowedSenders.size ||
+      ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+  )
+    throw new Error(
+      'FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo direct mode, and an authorized release scope',
+    );
+  const releasePlanProfile = env.FORGEJO_RELEASE_PLAN_PROFILE || null;
+  if (releasePlanProfile && (!UUID.test(releasePlanProfile) || releasePlanFrom === null || !forgeUrl || !forgeToken))
+    throw new Error(
+      'FORGEJO_RELEASE_PLAN_PROFILE needs a dedicated OpenHands profile UUID, FORGEJO_RELEASE_PLAN_FROM, and Forgejo access',
+    );
+  const hotfixFrom = env.FORGEJO_HOTFIX_HOLD_FROM;
+  const hotfixHoldFrom = hotfixFrom ? parseCommentTime(hotfixFrom) : null;
+  if (
+    hotfixFrom &&
+    (hotfixHoldFrom === null ||
+      !direct ||
+      forge !== 'forgejo' ||
+      !humanLogin ||
+      ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+  )
+    throw new Error(
+      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
+    );
+  const hotfixStageRoute = env.FORGEJO_HOTFIX_STAGE_ROUTE || null;
+  const hotfixStageCutoff = env.FORGEJO_HOTFIX_STAGE_FROM || null;
+  const hotfixStageFrom = hotfixStageCutoff ? parseCommentTime(hotfixStageCutoff) : null;
+  const hotfixStageOrigin = forgeUrl && hotfixStageRoute ? URL.parse(forgeUrl) : null;
+  if (
+    (hotfixStageRoute || hotfixStageCutoff) &&
+    (!hotfixStageRoute ||
+      hotfixStageFrom === null ||
+      hotfixHoldFrom === null ||
+      hotfixStageFrom < hotfixHoldFrom ||
+      !forgeUrl ||
+      !forgeToken ||
+      !/^[\x21-\x7e]{1,512}$/.test(forgeToken) ||
+      hotfixStageOrigin?.protocol !== 'https:' ||
+      hotfixStageOrigin.pathname !== '/' ||
+      hotfixStageOrigin.search ||
+      hotfixStageOrigin.hash ||
+      hotfixStageOrigin.username ||
+      hotfixStageOrigin.password)
+  )
+    throw new Error(
+      'Hotfix staging needs FORGEJO_HOTFIX_STAGE_ROUTE, FORGEJO_HOTFIX_STAGE_FROM after the hold cutoff, and HTTPS Forgejo access',
+    );
+  return {
+    releaseRepos,
+    releaseAllowedSenders,
+    releaseCommandRecord,
+    releaseHoldFrom,
+    releaseProposalFrom,
+    releasePlanFrom,
+    releasePlanProfile,
+    hotfixHoldFrom,
+    hotfixStageRoute,
+    hotfixStageFrom,
+  };
+}
