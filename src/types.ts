@@ -314,6 +314,8 @@ export interface DirectConfig extends BaseConfig {
   runHistoryTicketSnapshot: boolean;
   /** LEDGER_SYNC_HOURS: how often the ledger sync asks the forge about tickets it holds as open; 0 = off. */
   ledgerSyncHours: number;
+  /** LEDGER_SYNC_SCHEDULE: a cron expression in TZ that replaces LEDGER_SYNC_HOURS; null when the interval is used. */
+  ledgerSyncSchedule: string | null;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
   statusHideDays: number;
   remindAfterDays: number;

@@ -1,4 +1,4 @@
-// Closes the tickets the ledger holds as open but the forge has closed (LEDGER_SYNC_HOURS). A close event can be lost (closed by a human, a merge
+// Closes the tickets the ledger holds as open but the forge has closed (LEDGER_SYNC_HOURS, or LEDGER_SYNC_SCHEDULE as cron). A close event can be lost (closed by a human, a merge
 // before this was kept, or while ForgeHands was down), and then the status page shows dead entries. Every LEDGER_SYNC_HOURS, and once about a
 // minute after the start, at most LEDGER_SYNC_BUDGET forge reads are made: one per ticket, the ones checked longest ago first. A ticket whose
 // read fails is left as it is. Tickets with waiting or queued jobs are read too (running ones are not: their run decides when it ends); a 404 on
@@ -8,12 +8,16 @@
 // the forge only, so a dry run reads, but marks nothing (markClosed does nothing in a dry run).
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
+import { type CronSchedule } from '../schedule/cron.ts';
+import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { botKey, repositoryOfKey } from '../utils/keys.ts';
 
 const HOUR_MS = 3600000;
 const FIRST_PASS_MS = 60000;
+// A cron schedule is checked this often; a fixed time is met within a minute.
+const SCHEDULE_CHECK_MS = 60000;
 export const LEDGER_SYNC_BUDGET = 60;
 // Passes that must find an issue missing before it is marked deleted in the forge.
 export const GONE_PASSES = 2;
@@ -39,6 +43,10 @@ export class LedgerSync {
   /** Whether the forge has no such issue, by the issue's own read (the dispatcher's ticketGone): true on 404, throws on any other failure. */
   gone: (repository: string, number: number) => Promise<boolean>;
   running: Promise<number> | null = null;
+  /** When the last pass started (ms); a cron schedule is due after this time. */
+  lastRun: number | undefined;
+  schedule: ScheduleService;
+  cron: CronSchedule | null;
   timer: NodeJS.Timeout | undefined;
   firstTimer: NodeJS.Timeout | undefined;
 
@@ -51,8 +59,11 @@ export class LedgerSync {
     now: () => number = Date.now,
     deleted: (ticket: string) => Promise<boolean> = async () => false,
     gone: (repository: string, number: number) => Promise<boolean> = async () => true,
+    schedule: ScheduleService = createScheduleService(config.timezone),
   ) {
     this.config = config;
+    this.schedule = schedule;
+    this.cron = config.ledgerSyncSchedule === null ? null : schedule.parse(config.ledgerSyncSchedule);
     this.jobs = jobs;
     this.forge = forge;
     this.logger = logger;
@@ -64,7 +75,7 @@ export class LedgerSync {
 
   // Needs the forge's access (FORGEJO_URL and FORGEJO_TOKEN): without it there is nothing to read.
   get enabled(): boolean {
-    return this.config.ledgerSyncHours > 0 && this.config.forgeAccess !== null;
+    return (this.cron !== null || this.config.ledgerSyncHours > 0) && this.config.forgeAccess !== null;
   }
 
   start(): void {
@@ -73,10 +84,19 @@ export class LedgerSync {
       void this.run();
     }, FIRST_PASS_MS);
     this.firstTimer.unref?.();
-    this.timer = setInterval(() => {
-      void this.run();
-    }, this.config.ledgerSyncHours * HOUR_MS);
+    // A cron schedule is checked every minute against the last pass; an interval runs on its own timer.
+    this.timer = this.cron
+      ? setInterval(() => this.tickSchedule(), SCHEDULE_CHECK_MS)
+      : setInterval(() => {
+          void this.run();
+        }, this.config.ledgerSyncHours * HOUR_MS);
     this.timer.unref?.();
+  }
+
+  // Runs a pass when the cron schedule is due. The first pass after the start is not waited for: the first timer makes it.
+  tickSchedule(): void {
+    if (!this.enabled || !this.cron || this.lastRun === undefined) return;
+    if (this.schedule.due(this.cron, this.lastRun, this.now())) void this.run();
   }
 
   stop(): void {
@@ -88,6 +108,7 @@ export class LedgerSync {
   run(): Promise<number> {
     if (!this.enabled) return Promise.resolve(0);
     if (!this.running) {
+      this.lastRun = this.now();
       this.running = this.pass()
         .catch((error) => {
           this.logger.error('ledger sync failed:', errText(error));

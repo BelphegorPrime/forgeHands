@@ -8,6 +8,8 @@ export interface ScheduleService {
   parse(expression: string): CronSchedule;
   /** The first run strictly after `after`, or null when the expression never matches. */
   nextRun(schedule: CronSchedule, after: Date): Date | null;
+  /** Due when no run is recorded, or when the first time after the last run has come (ms). A missed time runs once. */
+  due(schedule: CronSchedule, lastRun: number | undefined, now: number): boolean;
 }
 
 export function createScheduleService(timezone: string): ScheduleService {
@@ -15,5 +17,10 @@ export function createScheduleService(timezone: string): ScheduleService {
     timezone,
     parse: (expression: string) => parseCron(expression),
     nextRun: (schedule: CronSchedule, after: Date) => nextCronRun(schedule, after, timezone),
+    due(schedule: CronSchedule, lastRun: number | undefined, now: number): boolean {
+      if (lastRun === undefined) return true;
+      const next = nextCronRun(schedule, new Date(lastRun), timezone);
+      return next !== null && next.getTime() <= now;
+    },
   });
 }

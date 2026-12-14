@@ -26,9 +26,7 @@ const REMINDER = /^(?:@\S+\s+)?ForgeHands: reminder \d+ of \d+/;
 
 /** Due when no run is recorded, or when the first scheduled time after the last run has come. A missed time (a restart after 08:00) runs once. */
 export function reminderDue(lastRun: number | undefined, now: number, schedule: ScheduleService): boolean {
-  if (lastRun === undefined) return true;
-  const next = schedule.nextRun(schedule.parse(REMINDER_SCHEDULE), new Date(lastRun));
-  return next !== null && next.getTime() <= now;
+  return schedule.due(schedule.parse(REMINDER_SCHEDULE), lastRun, now);
 }
 
 export interface Waiting {
