@@ -15,7 +15,7 @@ import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
 import { evaluatePullRiskDetailed } from './risk-assessment.ts';
-import { parseRiskEvidenceLines } from './risk-review-line.ts';
+import { parseRiskEvidenceLines, type RiskTuple } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
 
 const PAGE = 50;
@@ -66,6 +66,9 @@ const riskSignature = (risk: RiskRecord): string =>
     risk.matchedRuleIds,
     risk.missingEvidence,
   ]);
+// The identifying part of riskSignature: a risk hand-over is written once per head, merge base, policy revision and reason.
+const riskGateKey = (risk: RiskRecord, reason: string): string =>
+  JSON.stringify([risk.head, risk.mergeBase ?? '', risk.policyRevision, reason]);
 
 // Merges the pull request of an agent issue (or of a dependency bot, BOT_AUTHORS) once the reviewer approved it, CI is green and it touches no protected path.
 // What may merge is the operator's decision (MERGE_POLICY, per repository), never the repository's or the agent's.
@@ -103,6 +106,8 @@ export class Merger {
   decisionLogged = new Map<string, number>();
   // Which risk assessment started last per pull request: a slower, older read must not replace a newer snapshot.
   riskEpoch = new Map<string, number>();
+  // The risk hand-overs written in this process, keyed by pull request and riskGateKey: a sweep or a replay does not repeat them.
+  riskRemarked = new Set<string>();
   // Set by the dispatcher: is a security review of this commit still queued or running? Then the hand-over waits for it.
   securityPending: (repository: string, number: number, sha: string) => boolean = () => false;
   // Tells the ledger that ForgeHands merged a ticket or handed it to a human (ticket: "repo#issue" or "repo!pr<n>"); the dispatcher sets it, see Dispatcher.noteTicket.
@@ -357,20 +362,28 @@ export class Merger {
         tellHuman(this, 'conflict', pullTarget(repository, number, current?.html_url), { title: current?.title });
         return metrics.refused('not_mergeable');
       }
+      // The additive risk gates of an enforced policy come after every legacy guard (which keeps its own result) and before the two-key
+      // limit and hold, so that a review the risk policy adds uses that same hold. Advisory policies never reach here.
+      if (policy.risk?.mode === 'enforced' && seen.risk) {
+        const gate = await this.riskGates(repository, number, sha, current ?? pr, seen.risk, twoKeys);
+        if (gate.outcome) return gate.outcome;
+        twoKeys = gate.twoKeys;
+      }
       // The two keys have agreed and everything else holds: the daily limit (TWO_KEYS_DAILY_LIMIT) and a hold (TWO_KEYS_HOLD_MINUTES) come before the merge.
       if (twoKeys && !revert) {
         if (this.config.twoKeysDailyLimit && this.twoKeysToday(repository) >= this.config.twoKeysDailyLimit) {
           const limit = 'daily limit of ' + this.config.twoKeysDailyLimit + ' merges through two keys reached';
+          // A risk-added review has no protected path to explain; its hand-over says what the policy requires instead.
+          const because = protectedFiles.length
+            ? await this.handOverText(repository, number, sha, policy, protectedFiles, false)
+            : 'approved and green, but the risk policy requires an independent security review of this commit that says OK.';
           await this.remark(
             repository,
             number,
-            (await this.handOverText(repository, number, sha, policy, protectedFiles, false)) +
-              '\n\nNot merged: ' +
-              limit +
-              ' (TWO_KEYS_DAILY_LIMIT). A human has to merge it.',
+            because + '\n\nNot merged: ' + limit + ' (TWO_KEYS_DAILY_LIMIT). A human has to merge it.',
             true,
           );
-          await this.tellHandOver(repository, number, sha, policy, protectedFiles, current);
+          if (protectedFiles.length) await this.tellHandOver(repository, number, sha, policy, protectedFiles, current);
           return metrics.refused('daily_limit');
         }
         const gate = await this.holdGate(repository, number, sha, labels);
@@ -393,9 +406,11 @@ export class Merger {
         repository,
         number,
         twoKeys
-          ? 'merged: approved by the reviewer and the security review, ' +
+          ? protectedFiles.length
+            ? 'merged: approved by the reviewer and the security review, ' +
               checks +
               '; the protected paths it touches are configured for two keys.'
+            : 'merged: approved by the reviewer and the security review the risk policy requires, ' + checks + '.'
           : 'merged: approved by the reviewer, ' + checks + ', no protected path touched.',
       );
       // A bot's pull request belongs to no ticket: there is nothing to close.
@@ -640,6 +655,37 @@ export class Merger {
     number: number,
     record: RiskRecord,
   ): Promise<'OK' | 'CONCERNS' | null> {
+    return (await this.riskReviewOutcome(repository, number, record)).verdict;
+  }
+
+  // The trusted verdict together with why there is none, from one read of the comments. `stale`: an allowlisted verdict exists
+  // but for another head, merge base or policy revision; `missing`: nothing usable at all, an unreadable forge included.
+  private async riskReviewOutcome(
+    repository: string,
+    number: number,
+    record: RiskRecord,
+  ): Promise<{ verdict: 'OK' | 'CONCERNS' | null; code?: 'security_review_missing' | 'security_review_stale' }> {
+    const verdicts = await this.riskReviewVerdicts(repository, number);
+    if (verdicts === null) return { verdict: null, code: 'security_review_missing' };
+    const exact = verdicts
+      .filter(
+        (entry) =>
+          entry.tuple.head === record.head &&
+          entry.tuple.mergeBase === record.mergeBase &&
+          entry.tuple.policyRevision === record.policyRevision,
+      )
+      .sort((a, b) => a.at - b.at);
+    const found = exact.at(-1);
+    if (found) return { verdict: found.verdict };
+    return { verdict: null, code: verdicts.length ? 'security_review_stale' : 'security_review_missing' };
+  }
+
+  // Every risk verdict comment of the pull request, or null when there is no allowlist or the comments cannot be read. Only an
+  // allowlisted login, an uppercase verdict at the top of the body and exactly one evidence line make a verdict.
+  private async riskReviewVerdicts(
+    repository: string,
+    number: number,
+  ): Promise<{ at: number; verdict: 'OK' | 'CONCERNS'; tuple: RiskTuple }[] | null> {
     const reviewers = this.config.securityReviewers;
     if (!reviewers || reviewers.size === 0) return null;
     let comments: Json;
@@ -649,37 +695,106 @@ export class Merger {
       return null;
     }
     if (!Array.isArray(comments)) return null;
-    const wanted = { head: record.head, mergeBase: record.mergeBase, policyRevision: record.policyRevision };
-    const found = (comments as Json[])
-      .filter((comment) =>
-        reviewers.has(String(comment.user?.login || comment.user?.username || '').toLowerCase()),
-      )
-      .map((comment) => {
-        const text = String(comment.body || '').slice(0, 2000);
-        const header = text.slice(0, 200);
-        // Only an uppercase OK or CONCERNS immediately at the top of the body is a verdict; two headers cancel each other out.
-        const verdicts = [...header.matchAll(/## Security review: (OK|CONCERNS)\b/g)].map((match) => match[1]);
-        const verdict =
-          /^## Security review: (?:OK|CONCERNS)\b/.test(header) && new Set(verdicts).size === 1 ? verdicts[0] : null;
-        return { at: Date.parse(comment.created_at), text, verdict };
-      })
-      .filter((entry) => {
-        if (!entry.verdict) return false;
-        const tuples = parseRiskEvidenceLines(entry.text);
-        const distinct = new Set(
-          tuples.map((tuple) => `${tuple.head}|${tuple.mergeBase ?? 'none'}|${tuple.policyRevision}`),
-        );
-        if (distinct.size !== 1) return false;
-        const [tuple] = tuples;
-        return (
-          tuple.head === wanted.head &&
-          tuple.mergeBase === wanted.mergeBase &&
-          tuple.policyRevision === wanted.policyRevision
-        );
-      })
-      .sort((a, b) => a.at - b.at)
-      .at(-1);
-    return found ? (found.verdict as 'OK' | 'CONCERNS') : null;
+    const verdicts: { at: number; verdict: 'OK' | 'CONCERNS'; tuple: RiskTuple }[] = [];
+    for (const comment of comments as Json[]) {
+      if (!reviewers.has(String(comment.user?.login || comment.user?.username || '').toLowerCase())) continue;
+      const text = String(comment.body || '').slice(0, 2000);
+      const header = text.slice(0, 200);
+      // Only an uppercase OK or CONCERNS immediately at the top of the body is a verdict; two headers cancel each other out.
+      const found = [...header.matchAll(/## Security review: (OK|CONCERNS)\b/g)].map((match) => match[1]);
+      if (!/^## Security review: (?:OK|CONCERNS)\b/.test(header) || new Set(found).size !== 1) continue;
+      const tuples = parseRiskEvidenceLines(text);
+      const distinct = new Set(
+        tuples.map((tuple) => `${tuple.head}|${tuple.mergeBase ?? 'none'}|${tuple.policyRevision}`),
+      );
+      if (distinct.size !== 1) continue;
+      verdicts.push({ at: Date.parse(comment.created_at), verdict: found[0] as 'OK' | 'CONCERNS', tuple: tuples[0] });
+    }
+    return verdicts;
+  }
+
+  // The additive risk gates of an enforced policy: they only ever add a requirement to a decision that would otherwise merge.
+  // The legacy guards ran first and keep their results; the two-key limit and hold follow, so a review this policy adds uses that hold.
+  async riskGates(
+    repository: string,
+    number: number,
+    sha: string,
+    pr: Json,
+    record: RiskRecord,
+    twoKeys: boolean,
+  ): Promise<{ outcome: string | null; twoKeys: boolean }> {
+    // A named check must report its own success; the aggregate CI green is no substitute for it.
+    if (record.missingEvidence.some((code) => code.startsWith('check_missing:')))
+      return { outcome: metrics.refused('risk_checks_missing'), twoKeys };
+    const reasons: string[] = [];
+    if (record.missingEvidence.includes('diff_unknown'))
+      reasons.push('the changed files could not be verified (`diff_unknown`)');
+    if (record.severity === 'unknown') reasons.push('the risk severity is unknown');
+    if (record.gates.human) reasons.push('the risk policy keeps these changes for a person');
+    for (const code of record.missingEvidence)
+      if (code.startsWith('migration_proof_missing:'))
+        reasons.push('the migration proof check `' + code.slice('migration_proof_missing:'.length) + '` did not report success');
+    if (reasons.length)
+      return { outcome: await this.handOverRisk(repository, number, pr, record, reasons, 'none'), twoKeys };
+    if (!record.gates.securityReview) return { outcome: null, twoKeys };
+    const review = await this.riskReviewOutcome(repository, number, record);
+    if (review.verdict === 'OK') return { outcome: null, twoKeys: true };
+    if (review.verdict === 'CONCERNS')
+      return {
+        outcome: await this.handOverRisk(
+          repository,
+          number,
+          pr,
+          record,
+          ['the security review of this commit has CONCERNS'],
+          'concerns',
+        ),
+        twoKeys,
+      };
+    // No trusted verdict for this exact tuple: wait while its job runs, otherwise hand over. An absent or unreadable review is never OK.
+    if (this.securityPending(repository, number, sha)) return { outcome: 'awaiting_security_review', twoKeys };
+    const code = review.code ?? 'security_review_missing';
+    if (!record.missingEvidence.includes(code)) record.missingEvidence.push(code);
+    reasons.push(
+      code === 'security_review_stale'
+        ? 'the security review is for another head, merge base or policy revision (`security_review_stale`)'
+        : 'there is no trusted security review of this commit (`security_review_missing`)',
+    );
+    return { outcome: await this.handOverRisk(repository, number, pr, record, reasons, 'none'), twoKeys };
+  }
+
+  // The comment that hands a pull request to the human because the risk policy asks for one: the record's own bounded fields and
+  // stable codes, never forge text. One per head, merge base, policy revision and reason, so a sweep or a replay does not repeat it.
+  private async handOverRisk(
+    repository: string,
+    number: number,
+    pr: Json,
+    record: RiskRecord,
+    reasons: string[],
+    security: 'ok' | 'concerns' | 'none',
+  ): Promise<string> {
+    const key = prKey(repository, number) + '|' + riskGateKey(record, 'risk_human');
+    if (!this.riskRemarked.has(key)) {
+      this.riskRemarked.add(key);
+      await this.remark(
+        repository,
+        number,
+        'approved and green, but not merged automatically: the risk policy hands this pull request to a human.\n\n' +
+          'The risk assessment of commit ' +
+          record.head.slice(0, 8) +
+          ' (' +
+          riskFields(record) +
+          ') requires:\n' +
+          reasons.map((reason) => '- ' + reason).join('\n'),
+        true,
+      );
+      tellHuman(this, 'handover', pullTarget(repository, number, pr?.html_url), {
+        title: pr?.title,
+        reason: 'the risk policy requires a human',
+        security,
+      });
+    }
+    return metrics.refused('risk_human');
   }
 
   // Two keys: every protected file is also a `two_keys` file of the policy, a security review route exists and its comment for this very
