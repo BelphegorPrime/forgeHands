@@ -185,6 +185,26 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 - A run of the suite is not a test of the agent's quality: the tickets are small, and a model that does not deliver fails scenario 1 for reasons that are not ForgeHands' bug. Read the reason before you blame the code.
 - The `main` restore commits trigger CI on the test repository each time: that is the price of the REST-only cleanup.
 
+### Rehearse release proposal through tagging without a live release
+
+Run with Node 26 and Git:
+
+```sh
+node --test test/release/proposal-git-e2e.test.ts
+```
+
+This test delivers a signed webhook to the real ForgeHands HTTP handler, opens
+one proposal against a loopback Forgejo fixture and a disposable Git remote,
+and simulates the reviewed merge as a separate two-parent commit. The protected
+release verifier checks mock Forgejo and GitHub push CI for that exact merge.
+Wrong approval SHA, red Forgejo CI, skipped platform jobs, and green jobs for
+the proposal head cannot create a tag. With all checks green, a replay leaves
+exactly one tag on the merge commit, and mock OCI manifests for both platforms
+are verified against that commit.
+
+It does not exercise hosted workflow permissions, create a hosted release or
+deploy an image. The test-host rollout check below is separate.
+
 ### Run the RC rollout E2E from the test host
 
 For the automated option, run this from a ForgeHands checkout on the Docker test
