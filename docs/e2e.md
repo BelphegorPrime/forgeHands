@@ -373,6 +373,16 @@ dispatch text or build logs. An existing tag, a green commit, or the
 draft checkbox alone is insufficient. Neither workflow approves a merge,
 publishes npm packages, or runs a deployment.
 
+For the optional npm deployment draft, set `sourceIssue` to the canonical
+issue number in the protected `FORGEHANDS_NPM_PUBLICATION_APPROVAL` record.
+The exact release commit must contain one matching version heading in
+`CHANGELOG.md` followed (after any blank lines) by `Release issue: #27` with
+that same issue number. The workflow reads the file at the approved SHA and
+confirms the issue exists in the source repository with its existing read-only
+token. Missing or ambiguous evidence blocks only the deployment draft; the
+artifact verification still runs and is recorded. The draft links both pieces
+of evidence. This does not enable posting feedback to the issue.
+
 ## Protected hotfix publication (disabled by default)
 
 This follows the hotfix worker queue. It does not merge an open hotfix PR,
