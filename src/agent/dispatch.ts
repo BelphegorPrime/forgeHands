@@ -2,7 +2,7 @@ import type { Context } from '@opentelemetry/api';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
-import { createForge, createForgeWithAccess, createTransport } from '../forge/index.ts';
+import { createForge, createTransport } from '../forge/index.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
@@ -22,6 +22,7 @@ import { OperatorTickets } from './operator-tickets.ts';
 import { CloneBreakerPort } from './clone-breaker-port.ts';
 import { E2eQuiesce } from './e2e-quiesce.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
+import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -220,6 +221,8 @@ export class Dispatcher {
   private readonly e2eQuiesce: E2eQuiesce;
   /** The labels seen on each issue and pull request (see ./label-tracking.ts). */
   private readonly labelTracking: LabelTracking;
+  /** The same-commit review of another reviewer route and the identity checks behind it (see ./same-head-review.ts). */
+  private readonly sameHeadReviews: SameHeadReviews;
   /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
   private readonly loop: DispatchLoop;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
@@ -553,6 +556,24 @@ export class Dispatcher {
       },
       loopRunning: () => d.loop.running(),
       api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
+    });
+    this.sameHeadReviews = new SameHeadReviews({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get send() {
+        return d.send;
+      },
+      get dry() {
+        return d.dry;
+      },
+      get logger() {
+        return d.logger;
+      },
+      enqueueOne: (event) => d.enqueueOne(event),
     });
     this.labelTracking = new LabelTracking({
       get config() {
@@ -1014,58 +1035,20 @@ export class Dispatcher {
     return plannerSubIssues(planner, dependencies);
   }
 
-  async forgeLoginForToken(
+  // The login of a token, read from the forge (see SameHeadReviews, ./same-head-review.ts).
+  forgeLoginForToken(
     token: string | undefined,
-    { fresh = false, logFailure = true }: { fresh?: boolean; logFailure?: boolean } = {},
+    options: { fresh?: boolean; logFailure?: boolean } = {},
   ): Promise<string | undefined> {
-    const access = this.config.forgeAccess;
-    if (!access || !token) return;
-    try {
-      const authenticated =
-        !fresh && token === access.token
-          ? this.forge
-          : createForgeWithAccess(this.config, { ...access, token }, this.send, this.dry);
-      return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
-    } catch (error) {
-      if (logFailure) this.logger.error('could not resolve configured forge identity:', error.message);
-    }
+    return this.sameHeadReviews.forgeLoginForToken(token, options);
   }
 
-  async enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean> {
-    const label = job.round_finding?.route;
-    const sha = job.round_start_head;
-    const route = label ? this.config.routes.get(label) : undefined;
-    if (!label || route?.kind !== 'ci_success' || !sha || !job.event.pull_request || !job.round_finding?.reviewer)
-      return false;
-    const login = await this.forgeLoginForToken(
-      this.config.agentSecrets[route.forgejoTokenSecret ?? forgeTraits(this.config).tokenSecret],
-    );
-    if (!login || login !== job.round_finding?.reviewer) return false;
-    const event: ForgeEvent = {
-      ...job.event,
-      type: 'ci.success',
-      label,
-      label_event: false,
-      sender: { login: null },
-      ci: { commit_sha: sha, status: 'success', run_id: null, workflow: '', html_url: null },
-      same_head_review: { comment_id: commentId },
-    };
-    return (await this.enqueueOne(event)).status === 'queued';
+  enqueueSameHeadReview(job: Job, commentId: number): Promise<boolean> {
+    return this.sameHeadReviews.enqueueSameHeadReview(job, commentId);
   }
 
-  async sameHeadReviewEligible(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgeAccess || !event.pull_request || !event.ci) return false;
-    const repo = event.repository.full_name;
-    const number = event.pull_request.number;
-    try {
-      const pr = await this.forge.getPull(repo, number);
-      if (pr?.state !== 'open' || pr.merged || pr.head?.sha !== event.ci.commit_sha) return false;
-      const labels = await this.forge.labelsOf(repo, number);
-      return Array.isArray(labels) && !labels.some((label) => label.name === this.config.blockedLabel);
-    } catch (error) {
-      this.logger.error('could not check same-head review eligibility for #' + number + ':', error.message);
-      return false;
-    }
+  sameHeadReviewEligible(event: ForgeEvent): Promise<boolean> {
+    return this.sameHeadReviews.sameHeadReviewEligible(event);
   }
 
   /**
@@ -1194,7 +1177,6 @@ export class Dispatcher {
     await this.jobs.persist(this.now());
   }
 
-  // A review of the same commit by another reviewer route: it pushes nothing, so the reviewers of one commit run side by side.
   // The wire of the dispatcher's forge: every call it makes passes here (and below that, through the dry run gate of the transport).
   forgejoCall(
     event: { repository: { full_name: string } },

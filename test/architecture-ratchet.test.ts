@@ -147,7 +147,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // notification texts left the dispatcher, so the count holds).
   // 74: the end-to-end quiesce moved to e2e-quiesce.ts.
   // 75: the label tracking moved to label-tracking.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 75);
+  // 76: the same-commit review and its identity checks moved to same-head-review.ts.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 76);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
