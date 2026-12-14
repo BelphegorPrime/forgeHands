@@ -191,6 +191,8 @@ export interface Status {
   attempt_analytics: AttemptAnalytics;
   // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
   expensive: ExpensiveIssue[];
+  // The ten open issue tickets with the highest known cost, most first; always an array, empty when no open ticket has a cost.
+  most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
   // The most recent risk snapshots of the ledger, newest first and bounded (see riskAssessments). Records under a policy
   // revision that is no longer configured are left out; a row explains an earlier decision and never authorizes a merge.
   risk_assessments: RiskAssessment[];
