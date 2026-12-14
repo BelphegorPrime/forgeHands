@@ -290,6 +290,51 @@ function parseEpicManagedRepos(value: string | undefined, allowed: Set<string>, 
   return repos;
 }
 
+// EPIC_REVIEWERS: {"owner/repo": {"profile": "<agent profile uuid>", "key_secret": "<ENV NAME>", "key_id": 1, "fingerprint": "SHA256:<base64>"}, ...}
+// The deploy-key value is read from the environment by name and never echoed: errors name the variable only.
+function parseEpicReviewers(
+  env: Record<string, string | undefined>,
+  epicManagedRepos: Set<string>,
+  forge: string,
+  forgeToken: string | undefined,
+  agentSecretNames: string[],
+): Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }> {
+  const reviewers = new Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>();
+  const raw = (env.EPIC_REVIEWERS || '').trim();
+  if (!raw) return reviewers;
+  if (forge === 'gitlab')
+    throw new Error('EPIC_REVIEWERS is supported only with FORGE=forgejo or FORGE=gitea');
+  const decoded = decodeJsonConfigObject(raw);
+  if (!decoded.ok) throw new Error('EPIC_REVIEWERS must be a JSON object');
+  const secretNames = new Set(agentSecretNames);
+  for (const [rawRepo, entry] of Object.entries(decoded.value)) {
+    const repo = rawRepo.trim().toLowerCase();
+    if (!epicManagedRepos.has(repo))
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' is not in EPIC_MANAGED_REPOS');
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a "profile" agent profile UUID');
+    const value = entry as Record<string, unknown>;
+    if (!UUID.test(String(value.profile || '')))
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a "profile" agent profile UUID');
+    const keySecret = typeof value.key_secret === 'string' ? value.key_secret : '';
+    let secretProblem: string | null = null;
+    if (!/^[A-Z][A-Z0-9_]*$/.test(keySecret)) secretProblem = 'it is not an environment variable name';
+    else if (!env[keySecret]) secretProblem = keySecret + ' is not set';
+    else if (secretNames.has(keySecret)) secretProblem = keySecret + ' is in AGENT_SECRETS';
+    else if (env[keySecret] === forgeToken) secretProblem = keySecret + ' holds the forge token';
+    if (secretProblem !== null)
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' has an invalid "key_secret": ' + secretProblem);
+    const keyId = value.key_id;
+    if (typeof keyId !== 'number' || !Number.isSafeInteger(keyId) || keyId <= 0)
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a positive integer "key_id"');
+    const fingerprint = value.fingerprint;
+    if (typeof fingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/]{43}=?$/.test(fingerprint))
+      throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a "fingerprint" like SHA256:<base64>');
+    reviewers.set(repo, { profile: String(value.profile), keySecret, keyId, fingerprint });
+  }
+  return reviewers;
+}
+
 function parseBotRepos(value: string | undefined, allowed: Set<string>): Set<string> {
   const repos = new Set(
     (value || '')
@@ -524,6 +569,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
   );
   const epicCloseHoldRepos = parseEpicCloseHoldRepos(env.EPIC_CLOSE_HOLD_REPOS, allowedRepos, forge);
   const epicManagedRepos = parseEpicManagedRepos(env.EPIC_MANAGED_REPOS, allowedRepos, forge);
+  const epicReviewers = parseEpicReviewers(
+    env,
+    epicManagedRepos,
+    forge,
+    forgeToken,
+    (env.AGENT_SECRETS || '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
   const direct = Boolean(env.OPENHANDS_API_URL);
   if (!direct && (env.E2E_REPO || '').trim())
     throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
@@ -1114,6 +1169,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
         : (positiveInt(env.BOT_FIX_ROUNDS, 0, 'BOT_FIX_ROUNDS', 100) as number),
     epicCloseHoldRepos,
     epicManagedRepos,
+    epicReviewers,
+    epicReviewerMetadataToken: null,
     epicLabels: new Set(
       (env.EPIC_LABEL || 'ai:plan,ai:close')
         .split(',')

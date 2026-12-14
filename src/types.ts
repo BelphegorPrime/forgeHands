@@ -355,6 +355,10 @@ export interface DirectConfig extends BaseConfig {
   epicCloseHoldRepos: Set<string>;
   /** EPIC_MANAGED_REPOS: allowlisted repositories opting into ForgeHands-managed Epic E2E paths. */
   epicManagedRepos: Set<string>;
+  /** EPIC_REVIEWERS: per managed repository, the reviewer's agent profile and deploy-key metadata. */
+  epicReviewers: Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>;
+  /** EPIC_REVIEWER_METADATA_TOKEN: the reviewer's key metadata token; null until the sub-issue that reads it. */
+  epicReviewerMetadataToken: string | null;
   pollMs: number;
   jobsFile: string;
   /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */
