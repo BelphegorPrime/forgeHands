@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseReleaseRepos } from '../src/config.ts';
 import { readCappedBody } from '../src/forge/knowledge.ts';
 import { parseSemVer } from '../src/release/semver.ts';
@@ -17,11 +18,15 @@ function need(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }
 
+class RegistryResponse extends Error {}
+class RetryableRegistryResponse extends RegistryResponse {}
+
 export async function verifyNpmArtifact(
   policy: Extract<ReleaseArtifact, { kind: 'npm' }>,
   version: string,
   expectedIntegrity: string,
   send: typeof fetch = fetch,
+  signal?: AbortSignal,
 ) {
   const name = policy.package;
   need(
@@ -43,16 +48,23 @@ export async function verifyNpmArtifact(
       const response = await send(target, {
         method: 'GET',
         redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
         headers: { accept },
       });
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => undefined);
-        throw new Error(response.status === 404 ? 'npm_artifact_not_found' : 'npm_registry_unavailable');
+        if (response.status === 404) {
+          if (!response.headers.has('retry-after')) throw new RetryableRegistryResponse('npm_artifact_not_found');
+          throw new RegistryResponse('npm_artifact_not_found');
+        }
+        // Explicit transient responses only. Do not retry redirects, auth failures, or opaque network errors.
+        if ([408, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after'))
+          throw new RetryableRegistryResponse('npm_registry_unavailable');
+        throw new Error('npm_registry_unavailable');
       }
       return await readCappedBody(response, cap);
     } catch (error) {
-      if (error instanceof Error && error.message === 'npm_artifact_not_found') throw error;
+      if (error instanceof RegistryResponse) throw error;
       throw new Error('npm_registry_unavailable');
     }
   };
@@ -96,6 +108,7 @@ export async function verifyConfiguredNpmRelease(
   [repository, version, integrity, ...extra]: string[],
   config: string | undefined,
   send: typeof fetch = fetch,
+  signal?: AbortSignal,
 ) {
   need(repository && version && integrity && !extra.length, 'invalid_npm_artifact_identity');
   let policy: ReleaseArtifact | undefined;
@@ -105,12 +118,65 @@ export async function verifyConfiguredNpmRelease(
     throw new Error('invalid_npm_artifact_policy');
   }
   need(policy?.kind === 'npm', 'npm_artifact_not_configured');
-  return verifyNpmArtifact(policy, version, integrity, send);
+  return verifyNpmArtifact(policy, version, integrity, send, signal);
+}
+
+const maxWaitMs = 60 * 60 * 1000;
+
+type WaitRuntime = {
+  send?: typeof fetch;
+  now?: () => number;
+  delay?: (ms: number, signal: AbortSignal) => Promise<void>;
+};
+
+/** Opt-in read-only wait. Every attempt rechecks the same explicit version and integrity. */
+export async function waitForConfiguredNpmRelease(
+  args: string[],
+  config: string | undefined,
+  timeoutMs = maxWaitMs,
+  {
+    send = fetch,
+    now = () => performance.now(),
+    delay = (ms, signal) => sleep(ms, undefined, { signal }),
+  }: WaitRuntime = {},
+) {
+  need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= maxWaitMs, 'invalid_npm_wait_timeout');
+  const target = [...args];
+  const repository = target[0]?.toLowerCase();
+  const deadline = now() + timeoutMs;
+  const signal = AbortSignal.timeout(timeoutMs);
+  const ensureTime = () => need(!signal.aborted && now() < deadline, 'npm_artifact_wait_timeout');
+
+  for (let attempt = 1; attempt <= 24; attempt++) {
+    ensureTime();
+    try {
+      const result = await verifyConfiguredNpmRelease(target, config, send, signal);
+      ensureTime();
+      return { ...result, repository, attempts: attempt };
+    } catch (error) {
+      ensureTime();
+      if (!(error instanceof RetryableRegistryResponse)) throw error;
+      if (attempt === 24) throw new Error('npm_artifact_wait_attempts_exhausted');
+    }
+    const wait = Math.min(30_000 * 2 ** (attempt - 1), 300_000);
+    need(wait < deadline - now(), 'npm_artifact_wait_timeout');
+    try {
+      await delay(wait, signal);
+    } catch (error) {
+      ensureTime();
+      throw error;
+    }
+  }
+  throw new Error('npm_artifact_wait_attempts_exhausted');
 }
 
 if (import.meta.main) {
   try {
-    const result = await verifyConfiguredNpmRelease(process.argv.slice(2), process.env.RELEASE_REPOS);
+    const args = process.argv.slice(2);
+    const result =
+      args[0] === '--wait'
+        ? await waitForConfiguredNpmRelease(args.slice(1), process.env.RELEASE_REPOS)
+        : await verifyConfiguredNpmRelease(args, process.env.RELEASE_REPOS);
     process.stdout.write(JSON.stringify(result) + '\n');
   } catch (error) {
     const reason =
