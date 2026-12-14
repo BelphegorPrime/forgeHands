@@ -11,7 +11,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 | ---------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | Digest                             | `NOTIFY_DIGEST`, off                               | once a day at `HH:MM` in `TZ`; the date of the last one is kept in the ledger              | time of day                                |
 | Reminder pass                      | `REMIND_AFTER_DAYS`, off                           | `0 8 * * *` in `TZ`, last run in the ledger (`reminder_sent`); `REMIND_AFTER_DAYS` is the age threshold | time of day (moved to cron in this change) |
-| Ledger sync                        | `LEDGER_SYNC_HOURS`, 6 (0 = off, at most 720), or `LEDGER_SYNC_SCHEDULE` | every N hours, or a cron time, starting after a first pass                                                              | interval                                   |
+| Ledger sync                        | `LEDGER_SYNC_HOURS`, 6 (0 = off, 1 to 23) | cron `0 */N * * *` in `TZ`                                                              | interval                                   |
 | Review sweep (also the epic sweep) | `REVIEW_SWEEP_MINUTES`, 10 (0 = off, at most 1440) | every N minutes, a reconciler for lost or deferred events                                               | interval                                   |
 | Workspace cleanup                  | `WORKSPACE_CLEANUP_DIR`, off                       | fixed pass interval; the disk-pressure hold is checked on every dispatch pass                           | reaction loop                              |
 | Dispatch poll                      | `POLL_MS`                                          | the core scheduling loop                                                                                | reaction loop                              |
@@ -28,7 +28,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 **Fits with a limit: a fixed frequency.**
 
-- **Ledger sync.** `0 */6 * * *` is the default. A step in the hour field counts from midnight, so a step that does not divide 24, such as `0 */7 * * *` (00, 07, 14, 21 o'clock, then a three-hour gap to midnight), gives uneven runs. That is the operator's choice, not a reason to keep the interval: once the setting takes cron expressions, the operator decides which fits.
+- **Ledger sync.** `0 */6 * * *` is the default, with `LEDGER_SYNC_HOURS` as the step. A step in the hour field counts from midnight, so a step that does not divide 24, such as `0 */7 * * *` (00, 07, 14, 21 o'clock, then a three-hour gap to midnight), gives uneven runs. That is the operator's choice, not a reason to keep the interval: once the setting takes cron expressions, the operator decides which fits.
 - **Review sweep.** `*/10 * * * *` works for divisors of 60 only. Its setting goes up to 1440 minutes, so most values would need the interval form. Keep it as an interval unless an operator needs a fixed slot.
 
 **Not a schedule.** These react to state and do not run on a clock:
@@ -47,7 +47,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 1. Start with the digest. It is the clearest case, and its current setting already has the right shape.
 2. The reminder pass follows (done in this change), with its last run in the ledger.
-3. The ledger sync takes `LEDGER_SYNC_SCHEDULE` as a cron expression in `TZ`, as an alternative to `LEDGER_SYNC_HOURS` (default 6, unchanged). The review sweep keeps its interval setting; an operator may ask for a cron form of it later.
+3. The ledger sync runs on `0 */N * * *` in `TZ`, with N from `LEDGER_SYNC_HOURS` (1 to 23, default 6, 0 off). The review sweep keeps its interval setting.
 4. Do not change the reaction loops.
 
 Each step is one pull request with its own tests, README section and `openapi.yaml` check if a status field changes.

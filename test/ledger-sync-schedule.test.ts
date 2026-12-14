@@ -25,21 +25,25 @@ function envFor(extra = {}) {
   };
 }
 
-test('LEDGER_SYNC_SCHEDULE is a cron expression that replaces the hours; both set is refused', () => {
-  assert.equal(loadConfig(envFor({ LEDGER_SYNC_SCHEDULE: '30 */6 * * *' })).ledgerSyncSchedule, '30 */6 * * *');
-  assert.equal(loadConfig(envFor()).ledgerSyncSchedule, null);
-  assert.throws(() => loadConfig(envFor({ LEDGER_SYNC_SCHEDULE: '0 */6 * * *', LEDGER_SYNC_HOURS: '6' })), {
-    message: 'LEDGER_SYNC_HOURS and LEDGER_SYNC_SCHEDULE are both set: set one of them',
-  });
-  assert.throws(() => loadConfig(envFor({ LEDGER_SYNC_SCHEDULE: '0 25 * * *' })), {
-    message: 'LEDGER_SYNC_SCHEDULE: cron hour "25" must be between 0 and 23',
-  });
+test('LEDGER_SYNC_HOURS is the hour step of the cron schedule 0 */N * * *; 0 switches the sync off', () => {
+  assert.equal(loadConfig(envFor()).ledgerSyncSchedule, '0 */6 * * *');
+  assert.equal(loadConfig(envFor({ LEDGER_SYNC_HOURS: '7' })).ledgerSyncSchedule, '0 */7 * * *');
+  assert.equal(loadConfig(envFor({ LEDGER_SYNC_HOURS: '23' })).ledgerSyncSchedule, '0 */23 * * *');
+  assert.equal(loadConfig(envFor({ LEDGER_SYNC_HOURS: '0' })).ledgerSyncSchedule, null);
+  assert.equal(loadConfig(envFor({ LEDGER_SYNC_HOURS: '7' })).ledgerSyncHours, 7);
 });
 
-test('a cron-scheduled ledger sync runs only when its time has come, in TZ', async (t) => {
+test('a LEDGER_SYNC_HOURS that is not a whole number from 0 to 23 is refused at start', () => {
+  const message = 'LEDGER_SYNC_HOURS must be a whole number from 0 to 23 (the hour step of 0 */N * * *)';
+  for (const value of ['24', '720', '1.5', '-1', 'six']) {
+    assert.throws(() => loadConfig(envFor({ LEDGER_SYNC_HOURS: value })), { message }, value);
+  }
+});
+
+test('the ledger sync runs only on its cron time, in TZ: every 6 hours from midnight', async (t) => {
   const base = await mkdtemp(join(tmpdir(), 'forgehands-sync-cron-'));
   t.after(() => rm(base, { recursive: true, force: true }));
-  const config = loadConfig(envFor({ LEDGER_SYNC_SCHEDULE: '0 6 * * *', TZ: 'UTC', DATA_FILE: join(base, 'd.json') }));
+  const config = loadConfig(envFor({ LEDGER_SYNC_HOURS: '6', TZ: 'UTC', DATA_FILE: join(base, 'd.json') }));
   const jobs = new JobStore(join(base, 'jobs.json'));
   await jobs.load();
   jobs.add({

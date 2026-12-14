@@ -118,7 +118,6 @@ export const configSections = {
   },
   storage: {
     ledgerSyncHours: ['LEDGER_SYNC_HOURS', 'number'],
-    ledgerSyncSchedule: ['LEDGER_SYNC_SCHEDULE', 'text'],
     archiveAfterDays: ['ARCHIVE_AFTER_DAYS', 'number'],
     deleteAfterDays: ['DELETE_AFTER_DAYS', 'number'],
     deleteFailedAfterDays: ['DELETE_FAILED_AFTER_DAYS', 'number'],

@@ -42,17 +42,21 @@ type StartupContext = Pick<
   forgeToken: string | undefined;
 };
 
-// LEDGER_SYNC_SCHEDULE is a cron expression in TZ for the ledger sync. It replaces the interval of LEDGER_SYNC_HOURS, so only one of them is set.
-function parseLedgerSyncSchedule(env: NodeJS.ProcessEnv): string | null {
-  const expression = (env.LEDGER_SYNC_SCHEDULE || '').trim();
-  if (!expression) return null;
-  if ((env.LEDGER_SYNC_HOURS || '').trim())
-    throw new Error('LEDGER_SYNC_HOURS and LEDGER_SYNC_SCHEDULE are both set: set one of them');
-  try {
-    parseCron(expression);
-  } catch (error) {
-    throw new Error('LEDGER_SYNC_SCHEDULE: ' + (error as Error).message);
-  }
+// LEDGER_SYNC_HOURS is the hour step of the ledger sync's cron schedule: 0 */N * * * for 1 to 23, and 0 switches the sync off.
+// Default 6 gives 0 */6 * * *. A value outside that range is refused, because the hour field of cron has no step beyond 23.
+export function parseLedgerSync(env: NodeJS.ProcessEnv): {
+  ledgerSyncHours: number;
+  ledgerSyncSchedule: string | null;
+} {
+  const raw = (env.LEDGER_SYNC_HOURS ?? '').trim();
+  const hours = raw === '' ? 6 : /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isInteger(hours) || hours > 23)
+    throw new Error('LEDGER_SYNC_HOURS must be a whole number from 0 to 23 (the hour step of 0 */N * * *)');
+  return { ledgerSyncHours: hours, ledgerSyncSchedule: hours === 0 ? null : parseSchedule(`0 */${hours} * * *`) };
+}
+
+function parseSchedule(expression: string): string {
+  parseCron(expression);
   return expression;
 }
 
@@ -345,8 +349,7 @@ export function parseDirectConfig(
     deleteFailedAfterDays: deleteFailedDays || deleteAfterDays,
     ...runHistory,
     // The ledger sync (src/agent/ledger-sync.ts) asks the forge about the open tickets of the ledger this often; 0 switches it off.
-    ledgerSyncHours: wholeOf(env.LEDGER_SYNC_HOURS, 6, 'LEDGER_SYNC_HOURS', 720),
-    ledgerSyncSchedule: parseLedgerSyncSchedule(env),
+    ...parseLedgerSync(env),
     // The status page and /status.json leave out closed tickets whose last activity is older than this many days (?all=1 shows them).
     statusHideDays: wholeOf(env.STATUS_HIDE_DAYS, 7, 'STATUS_HIDE_DAYS', 3650),
     // The Forgejo login to mention in the comments that hand something to a human (and only there), so that Forgejo mails him when his
