@@ -141,7 +141,13 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 68: the loop's timers and tick moved to dispatch-loop.ts.
   // 69: the round budget and the route choice moved to round-budget.ts.
   // 70: the operator's control writes moved to control-changes.ts (the CI outcome handlers kept the count at 69).
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 70);
+  // 71: the closed-issue step moved to closed-issues.ts.
+  // 72: the planner history helpers moved to planner-history.ts.
+  // 73: the operator-ticket intake moved to operator-tickets.ts, and the clone breaker wrappers to clone-breaker-port.ts (their import of the
+  // notification texts left the dispatcher, so the count holds).
+  // 74: the end-to-end quiesce moved to e2e-quiesce.ts.
+  // 75: the label tracking moved to label-tracking.ts.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 75);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
