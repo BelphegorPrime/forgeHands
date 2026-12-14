@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /** Library-neutral errors for shape checks. Paths and codes never contain the rejected input value. */
 export type DecodeIssue = {
   path: readonly (string | number)[];
@@ -12,7 +14,41 @@ export function decodeIssue(code: DecodeIssue['code'], path: DecodeIssue['path']
   return { ok: false, issues: [{ code, path }] };
 }
 
-export const decodeRecord: Decoder<Record<string, unknown>> = (input) =>
-  input !== null && typeof input === 'object' && !Array.isArray(input)
-    ? { ok: true, value: input as Record<string, unknown> }
-    : decodeIssue('invalid_type');
+const CODES: readonly DecodeIssue['code'][] = ['invalid_type', 'invalid_format', 'unexpected_value'];
+
+// A zod issue keeps only its code and path here. Its message and its `received` value can contain the rejected input, so they are dropped.
+function codeOf(issue: z.core.$ZodIssue): DecodeIssue['code'] {
+  const asked = (issue as { params?: { decode?: unknown } }).params?.decode;
+  if (typeof asked === 'string' && (CODES as readonly string[]).includes(asked)) return asked as DecodeIssue['code'];
+  if (issue.code === 'invalid_type' || issue.code === 'invalid_format') return issue.code;
+  return 'unexpected_value';
+}
+
+export function decodeWith<T>(schema: z.ZodType<T>): Decoder<T> {
+  return (input) => {
+    const result = schema.safeParse(input);
+    if (result.success) return { ok: true, value: result.data };
+    const issues = result.error.issues.map((issue) => ({
+      path: issue.path.map((part) => (typeof part === 'number' ? part : String(part))),
+      code: codeOf(issue),
+    }));
+    return { ok: false, issues };
+  };
+}
+
+/** A decoder for a value that must satisfy `check`; a failure reports `decode`, whatever zod would have said. */
+export function shape<T>(check: (value: unknown) => value is T, decode: DecodeIssue['code']): Decoder<T> {
+  return decodeWith(
+    z
+      .unknown()
+      .superRefine((value, ctx) => {
+        if (!check(value)) ctx.addIssue({ code: 'custom', message: decode, params: { decode } });
+      })
+      .transform((value) => value as T),
+  );
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export const decodeRecord: Decoder<Record<string, unknown>> = shape(isRecord, 'invalid_type');

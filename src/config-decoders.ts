@@ -1,12 +1,15 @@
 import { URL } from 'node:url';
-import { type Decoder, decodeIssue, decodeRecord } from './utils/decoder.ts';
+import { z } from 'zod';
+import { type Decoder, decodeIssue, decodeRecord, decodeWith, isRecord, shape } from './utils/decoder.ts';
 
-export const decodePlainConfigObject: Decoder<Record<string, unknown>> = (input) => {
-  const decoded = decodeRecord(input);
-  if (!decoded.ok) return decoded;
-  const proto = Object.getPrototypeOf(decoded.value);
-  return proto === Object.prototype || proto === null ? decoded : decodeIssue('invalid_type');
-};
+export const decodePlainConfigObject: Decoder<Record<string, unknown>> = shape(
+  (value): value is Record<string, unknown> => {
+    if (!isRecord(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  },
+  'invalid_type',
+);
 
 export const decodeJsonConfigObject: Decoder<Record<string, unknown>> = (input) => {
   let parsed: unknown;
@@ -30,32 +33,35 @@ export const decodeConfigHttpUrl: Decoder<URL> = (input) => {
   return { ok: true, value: url };
 };
 
-export const decodeBinaryFlag: Decoder<boolean> = (input) =>
-  input === '1'
-    ? { ok: true, value: true }
-    : input === '0'
-      ? { ok: true, value: false }
-      : decodeIssue('unexpected_value');
+export const decodeBinaryFlag: Decoder<boolean> = decodeWith(z.enum(['0', '1']).transform((flag) => flag === '1'));
 
 // These env settings accept Number coercion, unlike a number supplied inside JSON.
 export function configNumber(min: number, max: number, integer = true): Decoder<number> {
-  return (value) => {
-    const number = Number(value);
-    return !Number.isFinite(number) || (integer && !Number.isInteger(number)) || number < min || number > max
-      ? decodeIssue('unexpected_value')
-      : { ok: true, value: number };
-  };
+  return decodeWith(
+    z
+      .unknown()
+      .transform((value) => Number(value))
+      .superRefine((number, ctx) => {
+        const valid =
+          Number.isFinite(number) && (!integer || Number.isInteger(number)) && number >= min && number <= max;
+        if (!valid)
+          ctx.addIssue({ code: 'custom', message: 'unexpected_value', params: { decode: 'unexpected_value' } });
+      }),
+  );
 }
 
-export const decodeConfigLogin: Decoder<string> = (input) =>
-  typeof input === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(input)
-    ? { ok: true, value: input }
-    : decodeIssue('invalid_format');
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
+export const decodeConfigLogin: Decoder<string> = shape(
+  (value): value is string => typeof value === 'string' && LOGIN.test(value),
+  'invalid_format',
+);
 
-export const decodeNonEmptyConfigText: Decoder<string> = (input) =>
-  typeof input === 'string' && input.trim() !== '' ? { ok: true, value: input } : decodeIssue('invalid_type');
+export const decodeNonEmptyConfigText: Decoder<string> = shape(
+  (value): value is string => typeof value === 'string' && value.trim() !== '',
+  'invalid_type',
+);
 
-export const decodeStringList: Decoder<string[]> = (input) =>
-  Array.isArray(input) && [...input].every((item) => typeof item === 'string')
-    ? { ok: true, value: input }
-    : decodeIssue('invalid_type');
+export const decodeStringList: Decoder<string[]> = shape(
+  (value): value is string[] => Array.isArray(value) && [...value].every((item) => typeof item === 'string'),
+  'invalid_type',
+);
