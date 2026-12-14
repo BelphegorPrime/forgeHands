@@ -3,7 +3,7 @@
 
 import { metrics } from '../metrics.ts';
 import type { JobStore } from '../store/jobs.ts';
-import type { Forge } from '../types/forge.ts';
+import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { anyOverlap } from '../utils/path-overlap.ts';
@@ -111,23 +111,62 @@ export class WaitKeeper {
   async forgeEdges(node: string): Promise<string[]> {
     const cached = this.depCache.get(node);
     if (cached && this.host.now() - cached.at < DEP_CACHE_MS) return cached.open;
-    const own = this.host.jobs.list().filter((job) => jobTicketKey(job) === node);
-    if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node)) return [];
-    if (this.depReads >= DEP_READS_PER_PASS) return [];
-    this.depReads += 1;
-    const at = own[0]?.event.repository.full_name ?? repositoryOfKey(node);
+    await this.readForgeDependencies(node);
+    const refreshed = this.depCache.get(node);
+    return refreshed !== cached ? (refreshed?.open ?? []) : [];
+  }
+
+  // A fresh dependency read also refreshes the wait graph cache. A failed
+  // request is cacheable for graph traversal, but is never evidence of absence.
+  private async readForgeDependencies(node: string, complete = false): Promise<Issue[] | null> {
+    if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node) || this.depReads >= DEP_READS_PER_PASS) {
+      return null;
+    }
+    const own = this.host.jobs.list().find((job) => jobTicketKey(job) === node);
+    const at = own?.event.repository.full_name ?? repositoryOfKey(node);
     const number = issueOfKey(node);
     let open: string[] = [];
+    let dependencies: Issue[] | null = null;
     try {
-      const dependencies = await this.host.forge.dependencies(at, number);
       const source = repositoryOfKey(node);
-      const active = (Array.isArray(dependencies) ? dependencies : []).filter((issue) => issue.state === 'open');
-      // A foreign or unknown ticket number never names a local wait edge.
-      open = active
-        .filter(
-          (issue) => issue.dependencyRepository === source && Number.isSafeInteger(issue.number) && issue.number > 0,
+      const seen = new Set<string>();
+      const all: Issue[] = [];
+      // Forgejo paginates this API without pagination headers. Read through an
+      // empty page, even after a short page: the instance may clamp our limit.
+      for (let page = 1; page <= 4 && this.depReads < DEP_READS_PER_PASS; page += 1) {
+        this.depReads += 1;
+        const rows = await this.host.forge.dependencies(at, number, complete ? { page, limit: 20 } : undefined);
+        if (!Array.isArray(rows)) break;
+        if (complete && rows.length === 0) {
+          dependencies = all;
+          break;
+        }
+        open.push(
+          ...rows
+            .filter(
+              (issue) =>
+                issue?.state === 'open' &&
+                issue.dependencyRepository === source &&
+                Number.isSafeInteger(issue.number) &&
+                issue.number > 0,
+            )
+            .map((issue) => source + '#' + issue.number),
+        );
+        if (!complete) break;
+        if (
+          rows.some(
+            (issue) =>
+              !Number.isSafeInteger(issue?.number) ||
+              issue.number <= 0 ||
+              (issue.state !== 'open' && issue.state !== 'closed'),
+          )
         )
-        .map((issue) => source + '#' + issue.number);
+          break;
+        const keys = rows.map((issue) => ticketKey(issue.dependencyRepository ?? '', issue.number));
+        if (keys.some((key) => seen.has(key)) || new Set(keys).size !== keys.length) break;
+        for (const key of keys) seen.add(key);
+        all.push(...rows);
+      }
     } catch (error) {
       this.host.logger.error(
         'could not read the dependencies of #' + number + ', its waits are not known for now:',
@@ -135,7 +174,70 @@ export class WaitKeeper {
       );
     }
     this.depCache.set(node, { at: this.host.now(), open });
-    return open;
+    return dependencies;
+  }
+
+  // A verified self-edge in the cached ledger can outlive the corresponding
+  // Forgejo dependency. Do not repair ordinary waits or release any job here.
+  async reconcileStaleSelfWaits(): Promise<void> {
+    const { forge, jobs } = this.host;
+    if (forge.kind !== 'forgejo' || !this.host.config.forgeAccess) return;
+    const checked = new Map<string, Issue[] | null>();
+    const changes: { job: Job; waiting: number[]; local: number[]; next: number[]; nextLocal: number[] }[] = [];
+    for (const job of jobs.list('waiting')) {
+      const number = job.event.issue.number;
+      const waiting = job.waiting_for;
+      const local = job.waiting_for_local;
+      if (
+        job.event.bot ||
+        job.event.pull_request ||
+        job.waiting_for_run ||
+        !waiting?.includes(number) ||
+        !local?.includes(number)
+      )
+        continue;
+      const key = jobTicketKey(job);
+      const cached = this.depCache.get(key);
+      if (!checked.has(key)) {
+        if (cached && this.host.now() - cached.at < DEP_CACHE_MS) continue;
+        checked.set(key, await this.readForgeDependencies(key, true));
+      }
+      const dependencies = checked.get(key);
+      if (!dependencies || job.status !== 'waiting' || job.waiting_for !== waiting || job.waiting_for_local !== local)
+        continue;
+
+      const sameNumber = dependencies.filter((issue) => issue.number === number);
+      const repository = repositoryOfKey(key);
+      if (sameNumber.some((issue) => !issue.dependencyRepository || issue.dependencyRepository === repository))
+        continue;
+      // A different repository can have the same number. Keep the bare wait
+      // unless the fresh list rules out every edge bearing that number.
+      changes.push({
+        job,
+        waiting,
+        local,
+        next: sameNumber.length ? waiting : waiting.filter((candidate) => candidate !== number),
+        nextLocal: local.filter((candidate) => candidate !== number),
+      });
+    }
+    const stable = changes.filter(
+      ({ job, waiting, local }) =>
+        job.status === 'waiting' && job.waiting_for === waiting && job.waiting_for_local === local,
+    );
+    if (!stable.length) return;
+    for (const { job, next, nextLocal } of stable) {
+      job.waiting_for = next;
+      job.waiting_for_local = nextLocal;
+    }
+    try {
+      await jobs.persist(this.host.now());
+    } catch {
+      for (const { job, waiting, local, next, nextLocal } of stable) {
+        if (job.waiting_for === next) job.waiting_for = waiting;
+        if (job.waiting_for_local === nextLocal) job.waiting_for_local = local;
+      }
+      this.host.logger.error('could not save reconciled Forgejo self-dependencies; waits were kept');
+    }
   }
 
   // Legacy bare waits and version-4 rows migrated with an empty local subset can recover

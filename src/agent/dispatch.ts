@@ -2796,6 +2796,7 @@ export class Dispatcher {
       if (await this.scheduler.releaseDeferred(job, now)) changed = true;
     }
     this.waitKeeper.depReads = 0;
+    await this.waitKeeper.reconcileStaleSelfWaits();
     if (await this.waitKeeper.breakWaitCycles()) changed = true;
     if (await this.waitKeeper.refreshLocalPriorityWaits()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
