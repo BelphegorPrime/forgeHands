@@ -193,6 +193,65 @@ test('/metrics follows STATUS_TOKEN like the status page', async () => {
   }
 });
 
+test('attempt gauges come from the ledger at the scrape and keep the label set bounded', async () => {
+  const { jobs, base, close } = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    jobs.recordAttempt({
+      schemaVersion: 1,
+      jobKey: repo + '#1:ai:ready:1',
+      conversationId: 'conv-metrics-secret',
+      repository: repo,
+      issue: 1,
+      pullRequest: null,
+      route: 'ai:ready',
+      profile: WORKER,
+      tier: 'free',
+      workflowKind: 'issue',
+      workflowStage: 'work',
+      round: 0,
+      retry: 0,
+      queuedAt: clock - 20_000,
+      startedAt: clock - 15_000,
+      finishedAt: clock - 5_000,
+      terminalReason: 'finished',
+      infrastructureKind: null,
+      requestedModel: 'req-model-secret',
+      actualModel: 'act-model-secret',
+      actualProvider: 'provider-secret',
+      tokens: { prompt: 1, completion: 1, cache_read: 0, cache_write: 0, reasoning: 0 },
+      costAmount: 0.25,
+      costCurrency: 'USD',
+      reviewVerdict: 'approved',
+    });
+
+    const response = await fetch(base + '/metrics', { headers: { authorization: 'Bearer ' + TOKEN } });
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    // Additive attempt gauges, bounded to the configured kind and the wall quantiles.
+    assert.match(text, /# TYPE forgehands_attempt_samples gauge/);
+    assert.match(text, /forgehands_attempt_samples\{kind="issue"\} 1/);
+    assert.match(text, /forgehands_attempt_success_ratio\{kind="issue"\} 1/);
+    assert.match(text, /forgehands_attempt_known_cost_ratio\{kind="issue"\} 1/);
+    assert.match(text, /forgehands_attempt_wall_seconds\{kind="issue",quantile="0.5"\} 10/);
+    assert.match(text, /forgehands_attempt_wall_seconds\{kind="issue",quantile="0.95"\} 10/);
+    for (const forbidden of [
+      'req-model-secret',
+      'act-model-secret',
+      'provider-secret',
+      'conv-metrics-secret',
+      'ai:ready',
+    ])
+      assert.ok(!text.includes(forbidden), 'no model, provider, conversation or route label: ' + forbidden);
+    // The legacy gauges and their types stay unchanged.
+    assert.match(text, /# TYPE forgehands_jobs gauge/);
+
+    assert.equal((await fetch(base + '/metrics')).status, 401);
+    assert.equal((await fetch(base + '/metrics', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+  } finally {
+    await close();
+  }
+});
+
 test('gauges come from the ledger: jobs by status and kind, waiting, queued per repository, tier cooldown', async () => {
   const { dispatcher, jobs, scrape, close } = await serve({ MAX_CONCURRENT: '1' });
   try {

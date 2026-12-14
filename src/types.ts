@@ -216,6 +216,8 @@ export interface DirectConfig extends BaseConfig {
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
+  /** Public model identifiers for aggregate attempt analytics. Empty by default. */
+  attemptPublicModels?: ReadonlySet<string>;
   mergePolicy: Map<string, MergeRule>;
   mergeMethod: string;
   changesLabel: string;

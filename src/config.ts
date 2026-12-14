@@ -908,6 +908,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,
     routes,
+    attemptPublicModels: new Set(
+      (env.ATTEMPT_PUBLIC_MODELS ?? '')
+        .split(',')
+        .map((model) => model.trim())
+        .filter(Boolean),
+    ),
     mergePolicy,
     mergeMethod,
     // The label that asks for another round: the first route on pull requests (the reviewer sets it, a human may too).

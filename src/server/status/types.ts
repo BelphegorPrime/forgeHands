@@ -1,3 +1,4 @@
+import type { AttemptAnalytics } from '../../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits.ts';
 import type { RevertRate } from '../../agent/revert-rate.ts';
@@ -164,6 +165,9 @@ export interface Status {
     runs: Omit<Run, 'created' | 'infra_wait'>[];
     usage: IssueUsage;
   }[];
+  // Bounded, read-only analytics of the retained attempts (see agent/attempt-analytics.ts): separate groups by effective route,
+  // requested and actual model and configured task kind, the issue cohort, and spend per reported currency.
+  attempt_analytics: AttemptAnalytics;
   // The ten open tickets that used the most tokens so far (see IssueUsage); empty when no run reported tokens.
   expensive: ExpensiveIssue[];
   // The most recent risk snapshots of the ledger, newest first and bounded (see riskAssessments). Records under a policy

@@ -428,6 +428,83 @@ test('with STATUS_TOKEN the status needs the token, healthz does not', async () 
   }
 });
 
+test('status.json and metrics expose the attempt analytics through the real server with auth', async () => {
+  const { base, jobs, close } = await serve({ STATUS_TOKEN: TOKEN, ATTEMPT_PUBLIC_MODELS: 'public-model' });
+  try {
+    jobs.recordAttempt({
+      schemaVersion: 1,
+      jobKey: repo + '#1:ai:ready:1',
+      conversationId: 'conv-status-secret',
+      repository: repo,
+      issue: 1,
+      pullRequest: null,
+      route: 'ai:ready',
+      profile: WORKER,
+      tier: 'free',
+      workflowKind: 'issue',
+      workflowStage: 'work',
+      round: 0,
+      retry: 0,
+      queuedAt: NOW - 20_000,
+      startedAt: NOW - 15_000,
+      finishedAt: NOW - 5_000,
+      terminalReason: 'finished',
+      infrastructureKind: null,
+      requestedModel: 'public-model',
+      actualModel: 'sk-synthetic-model-token',
+      actualProvider: 'provider-secret',
+      tokens: { prompt: 1, completion: 1, cache_read: 0, cache_write: 0, reasoning: 0 },
+      costAmount: 0.5,
+      costCurrency: 'USD',
+      reviewVerdict: 'approved',
+    });
+
+    assert.equal((await fetch(base + '/status.json')).status, 401);
+    assert.equal((await fetch(base + '/status.json', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const response = await fetch(base + '/status.json', { headers: authorized });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    const analytics = body.attempt_analytics;
+    assert.equal(analytics.window_days, 30);
+    assert.equal(analytics.samples, 1);
+    assert.deepEqual(
+      analytics.dimensions.kind.map((entry) => entry.value),
+      ['issue'],
+    );
+    assert.equal(analytics.dimensions.kind[0].wall.median, 10);
+    assert.equal(analytics.dimensions.kind[0].success.rate, 1);
+    assert.deepEqual(analytics.currencies, [
+      {
+        currency: 'USD',
+        spend: 0.5,
+        samples: 1,
+        coverage: 1,
+        spend_per_verified_completion: analytics.issue_cohort.verified_completions > 0 ? 0.5 : null,
+      },
+    ]);
+    // The legacy status fields stay additive and unchanged.
+    assert.ok(body.summary[repo]);
+    // Model values are the bounded dimensions; no conversation identifier reaches the published analytics.
+    assert.equal(analytics.dimensions.requested_model[0].value, 'public-model');
+    assert.equal(analytics.dimensions.actual_model[0].value, 'unknown');
+    assert.ok(!JSON.stringify(analytics).includes('sk-synthetic-model-token'));
+    assert.ok(!JSON.stringify(analytics).includes('conv-status-secret'), 'no conversation identifier');
+
+    const metrics = await (await fetch(base + '/metrics', { headers: authorized })).text();
+    assert.match(metrics, /forgehands_attempt_samples\{kind="issue"\} 1/);
+    assert.match(metrics, /forgehands_attempt_success_ratio\{kind="issue"\} 1/);
+    assert.match(metrics, /forgehands_attempt_known_cost_ratio\{kind="issue"\} 1/);
+    assert.match(metrics, /forgehands_attempt_wall_seconds\{kind="issue",quantile="0.5"\} 10/);
+    assert.match(metrics, /forgehands_attempt_wall_seconds\{kind="issue",quantile="0.95"\} 10/);
+    assert.match(metrics, /# TYPE forgehands_jobs gauge/);
+    assert.equal((await fetch(base + '/metrics')).status, 401);
+    assert.equal((await fetch(base + '/metrics', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+  } finally {
+    await close();
+  }
+});
+
 test('dashboard API returns status and websocket sends a live snapshot', async () => {
   const { base, close } = await serve();
   try {
