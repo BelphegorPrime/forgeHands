@@ -3,7 +3,6 @@ import { DryLog, isDry, isWrite } from '../dry.ts';
 import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
-import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
@@ -25,6 +24,7 @@ import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
 import { HumanTakeover } from './human-takeover.ts';
 import { DependencyWaits } from './dependency-waits.ts';
+import { Approval } from './approval.ts';
 import { PullEnd } from './pull-end.ts';
 import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
@@ -59,14 +59,13 @@ import type {
   Route,
   RouteKind,
 } from '../types.ts';
-import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
+import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import { controlBlocks } from './control.ts';
 import {
   type LimitOverrides,
   type RuntimeLimitValues,
@@ -213,6 +212,8 @@ export class Dispatcher {
   private readonly cloneBreakerPort: CloneBreakerPort;
   /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
   private readonly e2eQuiesce: E2eQuiesce;
+  /** The reviewer's approval of a pull request (see ./approval.ts). */
+  private readonly approval: Approval;
   /** The open dependencies and the operator waits of a ticket (see ./dependency-waits.ts). */
   private readonly dependencyWaits: DependencyWaits;
   /** The human's own actions on a pull request start its rounds again (see ./human-takeover.ts). */
@@ -421,6 +422,7 @@ export class Dispatcher {
         api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
       }),
     );
+    this.approval = new Approval(livePorts(d, ['config', 'forge', 'jobs', 'logger', 'merger'], {}));
     this.dependencyWaits = new DependencyWaits(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'ticketCleanup', 'operatorTickets'], {}),
     );
@@ -874,25 +876,9 @@ export class Dispatcher {
     return this.transport(event.repository.full_name, method, path, body, maxBytes, readPaging);
   }
 
-  // The reviewer approved the pull request (label): merge it when the operator's policy for the repository allows.
-  async approve(event: ForgeEvent): Promise<string> {
-    if (Array.isArray(event.previous_labels) && event.previous_labels.includes(this.config.approvedLabel)) {
-      this.merger.report(event.repository.full_name, event.pull_request?.number ?? 0, 'already_approved', null);
-      return 'already_approved';
-    }
-    const repository = event.repository.full_name;
-    const number = event.pull_request?.number;
-    if (number && this.jobs.reviewRounds.get(prKey(repository, number))?.previous) {
-      // A verdict can end the streak even when merge policy or a label prevents the merge check.
-      try {
-        const pr = await this.forge.getPull(repository, number);
-        if (pr?.state === 'open' && !pr.merged && pr.head?.sha)
-          await this.merger.reviewOf(repository, number, pr.head.sha);
-      } catch (error) {
-        this.logger.error('could not check the review of #' + number + ':', error.message);
-      }
-    }
-    return this.merger.handle(event);
+  // The reviewer approved the pull request: the merge check decides (see Approval, ./approval.ts).
+  approve(event: ForgeEvent): Promise<string> {
+    return this.approval.approve(event);
   }
 
   // The open issues the given issue depends on (see DependencyWaits, ./dependency-waits.ts).
@@ -1216,25 +1202,7 @@ export class Dispatcher {
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
     const start = async () => {
       if (isReleasePlanAgentJob(job)) return startReleasePlanAgent(this.releaseHost, job, now);
-      const route = this.config.routes.get(job.label);
-      const secrets = this.config.agentSecrets;
-      const hasWorkerToken = Boolean(
-        secrets[forgeTraits(this.config).tokenSecret] ||
-          (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
-      );
-      const capture =
-        job.status === 'queued' &&
-        !controlBlocks(this.jobs, job) &&
-        job.event.type !== 'epic.done' &&
-        !this.config.epicLabels.has(job.label) &&
-        !job.event.bot &&
-        !job.event.same_head_review &&
-        !job.event.pull_request &&
-        route?.kind === 'issue' &&
-        hasWorkerToken &&
-        !this.isPlannerLabel(job.label) &&
-        !isDry(this.config, job.event.repository.full_name);
-      if (capture) await this.deliveryCheck.captureScopeEvidence(job);
+      if (this.deliveryCheck.wantsScopeEvidence(job)) await this.deliveryCheck.captureScopeEvidence(job);
       const previous = job.scope_launch;
       let started: boolean;
       try {

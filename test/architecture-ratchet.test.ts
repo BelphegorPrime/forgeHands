@@ -151,7 +151,9 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 77: the port helper livePorts (./live-ports.ts) is imported for the constructor's port wiring.
   // Still 77: the human takeover and the planner's pull end moved out (two imports added, two no longer needed).
   // 78: the open dependencies and the operator waits moved to dependency-waits.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
+  // 79: the reviewer's approval moved to approval.ts.
+  // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
