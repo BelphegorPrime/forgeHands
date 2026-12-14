@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
+import type { Forge } from '../types/forge.ts';
 import { selectReleasePlanFeatures } from './plan-selection.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
 type Proposal = Parameters<typeof selectReleasePlanFeatures>[0];
 type Selection = Parameters<typeof selectReleasePlanFeatures>[1];
-type Forge = ReturnType<typeof createReleasePlanForge> & {
+// The forge calls the plan makes; `readParent` is the caller's own check of the request (see app.ts), not a forge read.
+type PlanForge = Required<Pick<Forge, 'ensureMilestone' | 'createMilestonedIssue'>> & {
+  dependencies(repository: string, issue: number): Promise<number[]>;
+  addDependency(repository: string, issue: number, dependency: number): Promise<void>;
   readParent(
     repository: string,
     issue: number,
   ): Promise<{ number: number; state: 'open' | 'closed'; pull_request?: unknown }>;
-  dependencies(repository: string, issue: number): Promise<number[]>;
-  addDependency(repository: string, issue: number, dependency: number): Promise<void>;
 };
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
@@ -26,7 +27,7 @@ export async function materializeReleasePlan(input: {
   directory: string;
   bound: Proposal;
   signedSelection: Selection;
-  forge: Forge;
+  forge: PlanForge;
 }) {
   if (input.enabled !== true || input.dryRun !== false || !isAbsolute(input.directory))
     return blocked('release_plan_materialize_disabled');

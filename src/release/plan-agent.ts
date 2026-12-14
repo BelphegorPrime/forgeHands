@@ -5,10 +5,10 @@ import { controlBlocks } from '../agent/control.ts';
 import type { ProviderBreaker } from '../agent/provider-breaker.ts';
 import type { Scheduler } from '../agent/scheduler.ts';
 import { isDry } from '../dry.ts';
-import type { createTransport } from '../forge/index.ts';
 import { readCappedBody } from '../forge/knowledge.ts';
 import { metrics } from '../metrics.ts';
 import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger, Route } from '../types.ts';
 import { asRecord } from '../utils/records.ts';
 import { currentReleasePlan, publishReleasePlanAgentAnswer, releasePlanAgentInput } from './plan-generator.ts';
@@ -21,7 +21,7 @@ export interface ReleasePlanHost {
   jobs: JobLedger;
   logger: Logger;
   now: () => number;
-  transport: ReturnType<typeof createTransport>;
+  forge: Forge;
   api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
   route(label: string): Route;
   scheduler: Pick<Scheduler, 'hasRoom'>;
@@ -109,7 +109,7 @@ export async function startReleasePlanAgent(host: ReleasePlanHost, job: Job, now
   const slot = planKey(repo, issue.number) + '.agent';
   try {
     return await withPrivatePlanDirectory(directory, async () => {
-      const current = await currentReleasePlan(directory, host.transport, repo, issue.number);
+      const current = await currentReleasePlan(directory, host.forge, repo, issue.number);
       if (!current) return finish(job, now, 'failed', 'release_plan_request_changed');
       const previous = await readSlot(join(directory, slot + '.session'));
       if (previous !== null) {
@@ -124,7 +124,7 @@ export async function startReleasePlanAgent(host: ReleasePlanHost, job: Job, now
         });
         return true;
       }
-      const input = await releasePlanAgentInput(host.transport, current);
+      const input = await releasePlanAgentInput(host.forge, current);
       if (controlBlocks(host.jobs, job) || !admitted(host, job)) return false;
       if ((await reservePlanSlot(directory, slot + '.attempt', profile!)) !== 'won')
         return finish(job, now, 'failed', 'release_plan_agent_start_unconfirmed');
@@ -274,7 +274,7 @@ export async function pollReleasePlanAgent(host: ReleasePlanHost, job: Job, now:
     );
     const result = await publishReleasePlanAgentAnswer(
       directory,
-      host.transport,
+      host.forge,
       repo,
       job.event.issue.number,
       job.releasePlanInput.baseline,

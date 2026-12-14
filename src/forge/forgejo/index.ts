@@ -37,6 +37,7 @@ import {
   readCappedBody,
 } from '../knowledge.ts';
 import { readForgejoRiskDiff } from './risk-diff.ts';
+import { createReleasePlanForge } from './release-plan.ts';
 
 const isCommentPageEntry = (entry: Json): entry is Comment =>
   entry !== null &&
@@ -188,8 +189,20 @@ export class ForgejoForge implements Forge {
   readonly webhookPath: string = '/webhooks/forgejo';
   call: Transport;
 
+  // The milestone calls of the release plan live in release-plan.ts; one instance keeps its in-flight map across calls.
+  private readonly releasePlan: ReturnType<typeof createReleasePlanForge>;
+
   constructor(call: Transport) {
     this.call = call;
+    this.releasePlan = createReleasePlanForge(call);
+  }
+
+  ensureMilestone(repository: string, version: string): Promise<number> {
+    return this.releasePlan.ensureMilestone(repository, version);
+  }
+
+  createMilestonedIssue(repository: string, title: string, body: string, milestone: number): Promise<number> {
+    return this.releasePlan.createMilestonedIssue(repository, title, body, milestone);
   }
 
   agent(repository: string): AgentApi {
@@ -495,10 +508,13 @@ export class ForgejoForge implements Forge {
   }
 
   // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.
-  async getRepository(repository: string): Promise<{ default_branch: string }> {
+  async getRepository(repository: string): Promise<{ full_name?: string; default_branch: string }> {
     const info = await this.call(repository, 'GET', '');
     if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
-    return { default_branch: info.default_branch };
+    return {
+      default_branch: info.default_branch,
+      full_name: typeof info.full_name === 'string' ? info.full_name : undefined,
+    };
   }
   async dispatchReleaseProposal(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void> {
     await this.call(repository, 'POST', '/actions/workflows/rc-proposal.yaml/dispatches', {

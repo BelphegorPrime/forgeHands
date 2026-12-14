@@ -354,7 +354,12 @@ export interface Forge {
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
-  getRepository?(repository: string): Promise<{ default_branch: string }>;
+  /** The repository's default branch and, when the forge sends it, its full name (lower case `owner/name`). Absent where the forge cannot say. */
+  getRepository?(repository: string): Promise<{ full_name?: string; default_branch: string }>;
+  /** The number of the open milestone named `version`, created when it is missing. Throws unless the forge reads back the exact milestone. Absent where the forge has no milestones: the release plan does not run there. */
+  ensureMilestone?(repository: string, version: string): Promise<number>;
+  /** Creates an open issue in a milestone and reads it back; resolves to its number. Absent where the forge has no milestones. */
+  createMilestonedIssue?(repository: string, title: string, body: string, milestone: number): Promise<number>;
   dispatchReleaseProposal?(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void>;
   /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;

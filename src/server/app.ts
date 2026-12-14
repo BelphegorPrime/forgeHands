@@ -19,7 +19,6 @@ import { buildQueue } from '../agent/queue.ts';
 import { DryLog, isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
-import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
@@ -157,7 +156,6 @@ export function createApp(
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
-  const planForge = createReleasePlanForge(transport);
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
@@ -523,6 +521,12 @@ export function createApp(
               delivered('ignored');
               return json(res, 409, { status: 'release_plan_proposal_not_published' });
             }
+            // A forge without milestones cannot hold a release plan; refuse before any write.
+            if (!forge.ensureMilestone || !forge.createMilestonedIssue)
+              return json(res, 409, { status: 'release_plan_forge_unsupported' });
+            // Bound once, so the calls keep the forge as `this`.
+            const ensureMilestone = forge.ensureMilestone.bind(forge);
+            const createMilestonedIssue = forge.createMilestonedIssue.bind(forge);
             const result = await materializeReleasePlan({
               directory,
               enabled: true,
@@ -530,7 +534,8 @@ export function createApp(
               bound: proposal,
               signedSelection: { repository, issue: issue.value, body: commandBody },
               forge: {
-                ...planForge,
+                ensureMilestone,
+                createMilestonedIssue,
                 async readParent(repo, number) {
                   const value = await forge.getIssue(repo, number);
                   const fresh = typeof value?.body === 'string' && parseReleasePlanRequest(value.body);
