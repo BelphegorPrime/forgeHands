@@ -1,5 +1,5 @@
 import { controlSnapshot } from '../agent/control.ts';
-import { runtimeLimitSnapshot } from '../agent/control-limits.ts';
+import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { notifyChannels } from '../notify/config.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
@@ -64,6 +64,7 @@ export function riskAssessments(
 export function buildStatus(inputs: StatusInputs): Status {
   const { config, jobs, now = Date.now(), dry, waiting = [], workspace = null } = inputs;
   const runtimeLimits = runtimeLimitSnapshot(config, jobs, now);
+  const limits = limitsSnapshot(config, jobs, now);
   const { issues, hidden, closed } = issueRows({
     config,
     jobs,
@@ -97,7 +98,11 @@ export function buildStatus(inputs: StatusInputs): Status {
     expensive: expensiveIssues(issues),
     risk_assessments: riskAssessments(config, jobs),
     hidden,
-    control: { scopes: controlSnapshot(jobs), ...(config.controlToken ? { runtime_limits: runtimeLimits } : {}) },
+    control: {
+      scopes: controlSnapshot(jobs),
+      ...(config.controlToken ? { runtime_limits: runtimeLimits } : {}),
+      limits,
+    },
     waiting_for_human: humanWaitRows(config, jobs, waiting),
     workspace,
     factory: buildFactory(config, jobs, issues, closed, inputs.preflight ?? null),
