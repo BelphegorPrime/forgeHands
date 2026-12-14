@@ -1,4 +1,4 @@
-import { DryLog } from '../dry.ts';
+import { DryLog, isDry } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
@@ -9,9 +9,12 @@ import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';
+import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import { Merger } from './merge.ts';
 
 const DAY_MS = 86400000;
+// The reminder pass runs once a day at this time in TZ (cron, see docs/adr/cron-job-schedules.md).
+export const REMINDER_SCHEDULE = '0 8 * * *';
 // Forgejo calls stay bounded: per pass this many agent pull requests are looked at (comments and more are read for each), this many
 // reminders are written, and this many waiting jobs are checked.
 const MAX_PULLS = 20;
@@ -21,6 +24,13 @@ const MAX_WAITING_JOBS = 20;
 const OWN = /^(?:@\S+\s+)?ForgeHands:/;
 const REMINDER = /^(?:@\S+\s+)?ForgeHands: reminder \d+ of \d+/;
 
+/** Due when no run is recorded, or when the first scheduled time after the last run has come. A missed time (a restart after 08:00) runs once. */
+export function reminderDue(lastRun: number | undefined, now: number, schedule: ScheduleService): boolean {
+  if (lastRun === undefined) return true;
+  const next = schedule.nextRun(schedule.parse(REMINDER_SCHEDULE), new Date(lastRun));
+  return next !== null && next.getTime() <= now;
+}
+
 export interface Waiting {
   repository: string;
   issue: number;
@@ -29,7 +39,7 @@ export interface Waiting {
   reason: string;
 }
 
-// Reminds the human of what waits for him. Once a day (REMIND_AFTER_DAYS) ForgeHands looks at the open agent pull requests that were
+// Reminds the human of what waits for him. Once a day at 08:00 in TZ (REMIND_AFTER_DAYS sets the age) ForgeHands looks at the open agent pull requests that were
 // handed to him (blocked, approved and green on a protected path) or that nobody touched for that long, and writes one comment that
 // mentions HUMAN_LOGIN (nobody else), at most one per REMIND_AFTER_DAYS per pull request and REMIND_MAX in all. It also starts the jobs
 // whose dependencies are all closed already (a lost close event). The comments of the pull request are the memory, so a restart forgets
@@ -43,7 +53,9 @@ export class Reminder {
   dry: DryLog;
   forge: Forge;
   transport: ReturnType<typeof createTransport>;
-  last = 0;
+  /** When the last pass ran (ms); also kept in the ledger, so a restart does not run it twice. */
+  lastRun: number | undefined;
+  schedule: ScheduleService;
   // Tells the human by a message of ForgeHands' own (src/notify); the dispatcher sets it. Off by default.
   notifier: Notify = NO_NOTIFY;
   /** Checks a ticket that a dependency read answered 404 for and drops its jobs when it is deleted (set by the dispatcher); true when it did. */
@@ -57,8 +69,10 @@ export class Reminder {
     logger: Logger,
     merger: Merger,
     dry: DryLog = new DryLog(logger),
+    schedule: ScheduleService = createScheduleService(config.timezone),
   ) {
     this.dry = dry;
+    this.schedule = schedule;
     this.config = config;
     this.jobs = jobs;
     this.send = send;
@@ -78,10 +92,12 @@ export class Reminder {
       !this.config.remindAfterDays ||
       !this.config.forgeAccess ||
       !this.config.humanLogin ||
-      (this.last && now - this.last < DAY_MS)
+      !reminderDue(this.lastRun ?? this.jobs.meta.reminder_sent, now, this.schedule)
     )
       return false;
-    this.last = now;
+    this.lastRun = now;
+    // A dry run keeps the time in memory only, as the digest does. A refused ledger write keeps it for this process.
+    if (!isDry(this.config)) await this.jobs.commitMeta('reminder_sent', () => now, now).catch(() => false);
     const changed = await this.startForgotten();
     const seen = new Map<string, Waiting>();
     let written = 0;

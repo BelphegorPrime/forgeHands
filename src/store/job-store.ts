@@ -141,6 +141,8 @@ export const META_UNCHANGED: unique symbol = Symbol('meta unchanged');
 
 export type LedgerMeta = {
   digest_sent?: string;
+  /** When the last reminder pass ran (ms); a restart after its time runs it once. */
+  reminder_sent?: number;
   e2e?: E2eLedger;
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
@@ -1210,6 +1212,8 @@ const META: Collection = {
   load(store, raw, drop) {
     if (!isObject(raw)) return;
     if (string(raw.digest_sent)) store.ledgerMeta.digest_sent = raw.digest_sent;
+    if (typeof raw.reminder_sent === 'number' && Number.isSafeInteger(raw.reminder_sent) && raw.reminder_sent >= 0)
+      store.ledgerMeta.reminder_sent = raw.reminder_sent;
     if (isObject(raw.idle_alert)) {
       const { since, alerted } = raw.idle_alert;
       if (

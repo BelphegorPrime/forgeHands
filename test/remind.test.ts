@@ -189,6 +189,8 @@ test('approved and green on a protected path is reminded, a pull request in flig
   await dispatcher.tick();
   assert.equal(reminders().length, 1);
   assert.match(reminders()[0], /touches protected paths/);
+  // The second process shares the ledger, which records the 10:00 pass. TZ is unset here, so the zone is UTC and the next pass is due at 08:00 UTC.
+  clock = Date.parse('2026-11-17T08:00:00Z');
   const stale = await build();
   pulls = [pull(104, [])];
   await stale.dispatcher.tick();
