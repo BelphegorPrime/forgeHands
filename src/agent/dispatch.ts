@@ -23,6 +23,8 @@ import { CloneBreakerPort } from './clone-breaker-port.ts';
 import { E2eQuiesce } from './e2e-quiesce.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
+import { HumanTakeover } from './human-takeover.ts';
+import { PullEnd } from './pull-end.ts';
 import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
@@ -56,13 +58,10 @@ import type {
   Route,
   RouteKind,
 } from '../types.ts';
-import {
-  REVIEW_ESCALATE_LABEL,
-} from '../types.ts';
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
-import { agentBranch, isBotPull, pullBranch } from './bot.ts';
+import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
@@ -92,7 +91,6 @@ import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { RunHistory } from './run-history.ts';
-import { ROUND_KINDS } from './run-states.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -220,6 +218,10 @@ export class Dispatcher {
   private readonly cloneBreakerPort: CloneBreakerPort;
   /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
   private readonly e2eQuiesce: E2eQuiesce;
+  /** The human's own actions on a pull request start its rounds again (see ./human-takeover.ts). */
+  private readonly humanTakeover: HumanTakeover;
+  /** A ticket sent to the planner: its agent pull request is closed (see ./pull-end.ts). */
+  private readonly pullEnd: PullEnd;
   /** The labels seen on each issue and pull request (see ./label-tracking.ts). */
   private readonly labelTracking: LabelTracking;
   /** The same-commit review of another reviewer route and the identity checks behind it (see ./same-head-review.ts). */
@@ -420,6 +422,16 @@ export class Dispatcher {
       livePorts(d, ['config', 'jobs', 'ticketCleanup', 'runWatcher', 'e2eTickets', 'cloneBreakerHydrated', 'now'], {
         loopRunning: () => d.loop.running(),
         api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
+      }),
+    );
+    this.humanTakeover = new HumanTakeover(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        issueKey: (event) => d.issueKey(event),
+      }),
+    );
+    this.pullEnd = new PullEnd(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        issueKey: (event) => d.issueKey(event),
       }),
     );
     this.sameHeadReviews = new SameHeadReviews(
@@ -670,42 +682,9 @@ export class Dispatcher {
     return this.labelTracking.pickLabel(event);
   }
 
-  // The human acted on a pull request (set a label, pushed a commit: the CI run of his commit names him as sender): the follow-up rounds
-  // so far no longer count, the pull request starts with a fresh budget, and a block set for used-up rounds comes off. Best effort.
-  async humanTookOver(event: ForgeEvent): Promise<void> {
-    const login = this.config.humanLogin?.toLowerCase();
-    if (!login || !event.pull_request || event.sender?.login?.toLowerCase() !== login) return;
-    const base = this.issueKey(event) + ':';
-    const spent = this.jobs
-      .list()
-      .filter(
-        (job) =>
-          job.key.startsWith(base) && !job.round_reset && ROUND_KINDS.has(this.config.routes.get(job.label)?.kind),
-      );
-    const review = this.jobs.reviewRounds.get(prKey(event.repository.full_name, event.pull_request.number));
-    const resetReview = Boolean(review?.previous || review?.escalation);
-    if (review) {
-      delete review.previous;
-      delete review.escalation;
-    }
-    if (spent.length || resetReview) {
-      for (const job of spent) job.round_reset = true;
-      await this.jobs.persist(this.now());
-      this.logger.error(this.issueKey(event) + ': ' + login + ' acted on the pull request, the rounds start again');
-    }
-    // The block (BLOCKED_LABEL) has other causes than used-up rounds too (a review that ended twice without a verdict, an approval that was not
-    // trusted, a failed run): none of them outlasts the human looking at the pull request, and a merge refuses while the label is on.
-    if (!this.config.forgeAccess) return;
-    try {
-      const repository = event.repository.full_name;
-      const labels = await this.forge.labelsOf(repository, event.pull_request.number);
-      for (const label of labels || []) {
-        if (label.name === this.config.blockedLabel || label.name === REVIEW_ESCALATE_LABEL)
-          await this.forge.removeLabel(repository, event.pull_request.number, label);
-      }
-    } catch (error) {
-      this.logger.error('could not lift the block of #' + event.pull_request.number + ':', error.message);
-    }
+  // The human's action on a pull request starts its rounds again (see HumanTakeover, ./human-takeover.ts).
+  humanTookOver(event: ForgeEvent): Promise<void> {
+    return this.humanTakeover.humanTookOver(event);
   }
 
   /** Internal handoff for a trusted release-evidence adapter. This is not a webhook route and does not start a worker. */
@@ -1158,53 +1137,9 @@ export class Dispatcher {
     return this.dispatchPass.run();
   }
 
-  // A ticket was sent to the planner (an epic label): its original agent pull request is closed (the branch stays), because the slices
-  // would build the same thing again, and its queued or waiting jobs other than the planner's go. A worker running on it is left alone.
-  // Best effort; without forge access, or without an open pull request, nothing changes.
-  async endOriginalPull(event: ForgeEvent, label: string): Promise<void> {
-    if (!this.config.forgeAccess) return;
-    const repository = event.repository.full_name;
-    const number = event.issue.number;
-    try {
-      const pulls = await this.forge.listPulls(repository, { state: 'open', limit: 50 });
-      const pr = (Array.isArray(pulls) ? pulls : []).find(
-        (entry) => pullBranch(entry) === agentBranch(number) && entry.state === 'open',
-      );
-      if (!pr) return;
-      if (isDry(this.config, repository)) {
-        this.logger.error(
-          'DRY RUN: pull request #' + pr.number + ' of #' + number + ' would be closed, the ticket went to ' + label,
-        );
-        return;
-      }
-      await this.forge.addComment(
-        repository,
-        pr.number,
-        'ForgeHands: the ticket was sent to the planner to be split; this pull request is closed so that the slices do not build the same thing twice. Its work stays in the branch.',
-        'pull',
-      );
-      await this.forge.closePull(repository, pr.number);
-      const base = this.issueKey(event) + ':';
-      let removed = 0;
-      for (const job of this.jobs
-        .list(true)
-        .filter((entry) => entry.key.startsWith(base) && !this.config.epicLabels.has(entry.label))) {
-        if (job.status === 'running') {
-          this.logger.error(job.key + ' is running and is left alone, its ticket went to ' + label);
-          continue;
-        }
-        if (job.status === 'queued' || job.status === 'waiting') {
-          this.jobs.remove(job.id);
-          removed += 1;
-        }
-      }
-      if (removed) await this.jobs.persist(this.now());
-    } catch (error) {
-      this.logger.error(
-        'could not end the pull request of #' + number + ' after it went to ' + label + ':',
-        error.message,
-      );
-    }
+  // The agent's pull request of a ticket sent to the planner is closed (see PullEnd, ./pull-end.ts).
+  endOriginalPull(event: ForgeEvent, label: string): Promise<void> {
+    return this.pullEnd.endOriginalPull(event, label);
   }
 
   // The route of a label; a label without one is a mistake in the ledger or the config, and throws. Shared with RunWatcher.

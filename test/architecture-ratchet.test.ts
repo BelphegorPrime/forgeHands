@@ -149,6 +149,7 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 75: the label tracking moved to label-tracking.ts.
   // 76: the same-commit review and its identity checks moved to same-head-review.ts.
   // 77: the port helper livePorts (./live-ports.ts) is imported for the constructor's port wiring.
+  // Still 77: the human takeover and the planner's pull end moved out (two imports added, two no longer needed).
   assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
 });
 
