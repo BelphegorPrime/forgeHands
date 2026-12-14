@@ -101,7 +101,8 @@ if (import.meta.main) {
         RC_PUBLISH_APPROVER === RC_WORKFLOW_ACTOR,
       'release_not_confirmed',
     );
-    const artifact = await verifyPublishedRcImage(tag, commitSha);
+    const { waitForPublishedRcImage } = await import('./rc-image-check.ts');
+    const artifact = await waitForPublishedRcImage(tag, commitSha, verifyPublishedRcImage);
     const observed = await pipelineGitTags(process.cwd(), project).observe(project, tag);
     must(observed.kind === 'present' && observed.commitSha === commitSha, 'release_tag_not_verified');
     const result = await recordVerifiedPrerelease({

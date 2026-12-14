@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { readCappedBody } from '../src/forge/knowledge.ts';
 import { matchTag } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
@@ -48,7 +49,11 @@ export async function verifyPublishedRcPlatforms(tag: string, commitSha: string,
       await response.body?.cancel();
       response = await send(target, { signal: AbortSignal.timeout(10_000), redirect: 'error' });
     }
-    need(response.ok, 'image_registry_unavailable');
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (requireHeader && response.status === 404) throw new Error('image_release_alias_not_found');
+      throw new Error('image_registry_unavailable');
+    }
     const bytes = await readCappedBody(response, 2 * 1024 * 1024);
     need(bytes, 'image_response_too_large');
     const hash = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
@@ -100,6 +105,27 @@ export async function verifyPublishedRcPlatforms(tag: string, commitSha: string,
 export async function verifyPublishedRcImage(tag: string, commitSha: string, send: typeof fetch = fetch) {
   const { platforms: _, ...image } = await verifyPublishedRcPlatforms(tag, commitSha, send);
   return image;
+}
+
+/** Only absence of the version alias is evidence of pending registry propagation. */
+export async function waitForPublishedRcImage(
+  tag: string,
+  commitSha: string,
+  verify = verifyPublishedRcImage,
+  now = () => performance.now(),
+  pause: (ms: number) => Promise<void> = sleep,
+) {
+  const cutoff = now() + 60 * 60_000;
+  for (let delay = 15_000; ; delay = Math.min(delay * 2, 60_000)) {
+    try {
+      return await verify(tag, commitSha);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'image_release_alias_not_found') throw error;
+      const left = cutoff - now();
+      if (left <= 0) throw new Error('image_release_alias_timeout');
+      await pause(Math.min(delay, left));
+    }
+  }
 }
 
 if (import.meta.main) {

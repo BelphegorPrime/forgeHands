@@ -21,6 +21,7 @@ import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
+import { createForgejoReleaseStatus } from '../forge/forgejo/release-status.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
 import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
@@ -161,6 +162,8 @@ export function createApp(
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
     e2e: e2eSection(e2e),
   });
+  // Share the configured forge transport; the authenticated route below is the only caller.
+  const readReleases = createForgejoReleaseStatus(transport);
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
     const decision = decideStatusAccess(config, {
       authorization: req.headers.authorization,
@@ -377,6 +380,21 @@ export function createApp(
         );
       }
       const snapshot = status(showAll);
+      if (
+        config.mode === 'direct' &&
+        config.forge === 'forgejo' &&
+        config.statusToken &&
+        config.forgeAccess?.url === 'https://git.szb.marcel.codes' &&
+        config.allowedRepos.has('marcel/forgehands')
+      ) {
+        const enrollment = [...config.releaseRepos].find(([name]) => name.toLowerCase() === 'marcel/forgehands')?.[1];
+        if (enrollment) {
+          const target = enrollment.deployment?.repository.toLowerCase();
+          Object.assign(snapshot, {
+            releases: await readReleases(target && config.allowedRepos.has(target) ? target : undefined),
+          });
+        }
+      }
       if (statusPath === '/status.json') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',

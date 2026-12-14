@@ -479,6 +479,8 @@ The ForgeHands repository has separate workflows for proposal, verification and 
 
 The independently authorized **Confirm RC rollout** workflow can optionally report the result on its original request and close it only on success. A verified failure never qualifies for Stable. See [RC rollout confirmation](docs/e2e.md#confirm-the-rc-rollout-for-a-stable-release) for the opt-in variable and separate issue-write credential.
 
+For the enrolled primary ForgeHands repository, authenticated `/status` and `/status.json` show up to twelve recent release entries from bounded Forgejo reads. The view separates drafts, merge/tag progress, artifact receipts, deployment proposals and observed rollout confirmations. It reads a deployment repository only if that repository is in `ALLOWED_REPOS`, and does not appear on public status. It never grants approval or changes a release.
+
 #### Offline release-candidate rehearsal
 
 Optionally add `--proposal-trigger signals.json` to rehearse when to show a candidate. It reads a separate operator-supplied snapshot on the same repository and head, with `repository`, `headSha`, booleans `manualRequest`, `releaseRelevantChanges`, `releaseEpicClosed`, `openRc`, and `asOf` / `nextWindowAt` as epoch milliseconds. A relevant change waits for an eligible epic completion or the next window; a manual request skips batching, not checks. A known open RC blocks any new proposal. `not_due` is a normal wait, not a failed safety check. This gate does not fetch Forgejo data, schedule anything, open PRs, or publish.
