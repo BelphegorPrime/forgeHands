@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { createStateFiles, type StateFiles } from '../runtime/files.ts';
 import {
   decodeLimitRecord,
   decodeRuntimeLimitRecord,
@@ -311,7 +310,10 @@ export class JobStore {
 
   logger: Logger;
 
-  constructor(file: string, logger: Logger = console) {
+  private readonly files: StateFiles;
+
+  constructor(file: string, logger: Logger = console, files: StateFiles = createStateFiles()) {
+    this.files = files;
     this.file = file;
     this.logger = logger;
   }
@@ -585,7 +587,7 @@ export class JobStore {
   async load(now = Date.now()): Promise<void> {
     let text: string;
     try {
-      text = await readFile(this.file, 'utf8');
+      text = await this.files.readText(this.file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
@@ -933,10 +935,7 @@ export class JobStore {
       content[collection.file] = collection.save(this);
     }
     try {
-      await mkdir(dirname(this.file), { recursive: true });
-      const temp = this.file + '.' + process.pid + '.tmp';
-      await writeFile(temp, JSON.stringify(content), { mode: 0o600 });
-      await rename(temp, this.file);
+      await this.files.writeText(this.file, JSON.stringify(content));
     } catch (error) {
       // Keep the batch retryable, but mark that a commit attempt failed so the next successful write explains the history gap.
       this.noteAuditDiagnostic('write_failed');

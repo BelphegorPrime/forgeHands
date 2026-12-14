@@ -1,5 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { createStateFiles, type StateFiles } from '../runtime/files.ts';
 import { decodeRecord } from '../utils/decoder.ts';
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -10,12 +9,15 @@ export class DeliveryStore {
   inflight = new Set<string>();
   writes: Promise<void> = Promise.resolve();
 
-  constructor(file: string) {
+  private readonly files: StateFiles;
+
+  constructor(file: string, files: StateFiles = createStateFiles()) {
+    this.files = files;
     this.file = file;
   }
   async load(): Promise<void> {
     try {
-      const rows = decodeRecord(JSON.parse(await readFile(this.file, 'utf8')));
+      const rows = decodeRecord(JSON.parse(await this.files.readText(this.file)));
       if (!rows.ok) throw Error('Invalid delivery store');
       for (const [key, value] of Object.entries(rows.value)) {
         if (typeof value === 'number' && value > Date.now() - TTL_MS) this.records.set(key, value);
@@ -46,10 +48,7 @@ export class DeliveryStore {
       .then(async () => {
         const cutoff = Date.now() - TTL_MS;
         for (const [id, value] of this.records) if (value < cutoff) this.records.delete(id);
-        await mkdir(dirname(this.file), { recursive: true });
-        const temp = this.file + '.' + process.pid + '.tmp';
-        await writeFile(temp, JSON.stringify(Object.fromEntries(this.records)), { mode: 0o600 });
-        await rename(temp, this.file);
+        await this.files.writeText(this.file, JSON.stringify(Object.fromEntries(this.records)));
       });
     await this.writes;
   }
