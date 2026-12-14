@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { planNpmDeployment } from '../../tools/npm-release-deployment.ts';
 import { readNpmReleaseProof, verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
 import { verifyConfiguredNpmRelease, waitForConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
 
@@ -274,4 +275,60 @@ test('npm proof persistence refuses an invalid release binding or a non-private 
     message: 'invalid_npm_proof_directory',
   });
   assert.deepEqual(first.requests, []);
+});
+
+test('the verified npm proof can prepare one immutable deployment diff, not publish or deploy', async (t) => {
+  const proofDirectory = await mkdtemp(join(tmpdir(), 'fh-npm-deployment-'));
+  t.after(() => rm(proofDirectory, { recursive: true, force: true }));
+  const settings = JSON.parse(config);
+  settings['team/app'].deployment = {
+    repository: 'team/infra',
+    file: 'deploy/app.env',
+    pin_pattern: 'APP_VERSION={version}',
+  };
+  const input = { proofDirectory, config: JSON.stringify(settings), binding, enabled: true };
+  let reads = 0;
+  let tagged = binding.commitSha;
+  let content = 'OTHER_VERSION=1.0.0\r\nAPP_VERSION=2.1.0-rc.1\r\n';
+  const baseCommit = 'a'.repeat(40);
+  const tag = { observe: async () => ({ kind: 'present', commitSha: tagged }) as const };
+  const readSnapshot = async (repo: string, file: string) => {
+    reads++;
+    assert.equal(repo, 'team/infra');
+    assert.equal(file, 'deploy/app.env');
+    return { commit: baseCommit, mode: '100644', content };
+  };
+  assert.deepEqual(await planNpmDeployment({ ...input, enabled: false }, tag, readSnapshot), { status: 'disabled' });
+  assert.deepEqual(await planNpmDeployment(input, tag, readSnapshot), {
+    status: 'blocked',
+    reason: 'npm_release_proof_missing',
+  });
+  assert.equal(reads, 0);
+  await verifyAndStoreNpmRelease(proofDirectory, input.config, binding, tag, { send: fixture().send });
+  const result = await planNpmDeployment(input, tag, readSnapshot);
+  assert.equal(result.status, 'planned');
+  if (result.status !== 'planned') assert.fail();
+  assert.equal(result.baseCommit, baseCommit);
+  assert.equal(result.content, 'OTHER_VERSION=1.0.0\r\nAPP_VERSION=' + version + '\r\n');
+  assert.equal(result.release.integrity, integrity);
+  assert.equal(result.release.commitSha, binding.commitSha);
+  for (const [file, reason] of [
+    ['APP_VERSION=2.1.0\n', 'npm_deployment_downgrade'],
+    ['APP_VERSION=1.0.0\nAPP_VERSION=2.0.0\n', 'npm_deployment_pin_missing_or_ambiguous'],
+    ['APP_VERSION=latest\n', 'invalid_npm_deployment_pin'],
+    ['TEST="before\nAPP_VERSION=1.0.0\n"\n', 'unsupported_npm_deployment_file'],
+  ]) {
+    content = file;
+    assert.deepEqual(await planNpmDeployment(input, tag, readSnapshot), { status: 'blocked', reason });
+  }
+  content = 'APP_VERSION=' + version + '\n';
+  assert.deepEqual(await planNpmDeployment(input, tag, readSnapshot), { status: 'already_pinned', version });
+  content = 'APP_VERSION=2.0.0\n';
+  assert.deepEqual(
+    await planNpmDeployment(input, tag, async (repo, file) => {
+      tagged = 'd'.repeat(40);
+      return readSnapshot(repo, file);
+    }),
+    { status: 'blocked', reason: 'npm_release_proof_changed' },
+  );
 });
