@@ -1,7 +1,7 @@
 # File configuration
 
-ForgeHands can read ordinary settings from a versioned JSON file. Set
-`FORGEHANDS_CONFIG_FILE=/app/data/config.json` in the container and mount the
+The Docker image uses `/app/data/config.json` by default. To use settings from a
+versioned JSON file, mount the
 **directory** (not an individual file) at `/app/data`:
 
 ```yaml
@@ -16,8 +16,11 @@ services:
 
 The mount must exist and be readable and writable by the container user. Keep it outside agent workspaces and never mount it from a repository ForgeHands acts on. On first
 start ForgeHands creates a missing config with safe defaults, mode `0600`,
-without overwriting an existing file or copying any values from the environment.
-It still requires the normal repository, endpoint and authentication settings.
+without overwriting an existing file. It seeds documented non-secret settings
+from the container environment and fills in safe defaults. Credentials, values
+referenced as secrets, and URLs with embedded credentials or query values
+remain in the environment. Set the normal repository, endpoint and authentication
+settings before starting. Outside Docker, set `FORGEHANDS_CONFIG_FILE` explicitly.
 A missing mount or malformed configuration is an error, not a reason to run
 with a different configuration.
 
@@ -44,8 +47,10 @@ numbers work for numeric settings. Object settings such as `LABEL_ROUTES` may be
 written as JSON objects. Keep credentials, webhook signing secrets, reviewer
 keys and any custom secret values in the container environment. To resolve a
 named agent or reviewer secret, ForgeHands reads its value from the actual
-environment, not this file. Existing explicitly set environment values take precedence, even when
-empty, so remove an old Compose setting when the JSON file should own it.
+environment, not this file. After the file exists, its values take precedence. Keys missing from the file
+still fall back to the environment, then to the application defaults. To let a
+Compose variable control a seeded key again, remove that key from the file.
+Set `FORGEHANDS_CONFIG_FILE=` for environment-only mode, even if a file exists.
 
 ## Reloading settings while running
 
@@ -77,6 +82,6 @@ For an existing installation, keep the same persistent mount, stop ForgeHands
 for a backup and do not start a second writer on the volume. If you have custom
 paths, leave them set for the first upgrade or deliberately move the existing
 ledger, delivery store and history together before changing the paths.
-ForgeHands does not relocate files or create a new database format. Without
-`FORGEHANDS_CONFIG_FILE`, startup and paths remain as before; removing the
-switch and restoring your previous environment is the rollback path.
+ForgeHands does not relocate files or create a new database format. For a rollback to the old configuration method, set
+`FORGEHANDS_CONFIG_FILE=` and restore your previous environment. This leaves
+the config and persistent state untouched.
