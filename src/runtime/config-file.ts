@@ -1,18 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  fsyncSync,
-  linkSync,
-  openSync,
-  readSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute } from 'node:path';
+import type { FileService } from './files.ts';
 
-const MAX_CONFIG_BYTES = 256 * 1024;
 // Explicit allowlist: this file is for settings, not for direct or dynamically named secrets.
 const fileSettings = new Set([
   'AGENT_SECRETS',
@@ -166,61 +154,9 @@ function record(value: unknown): value is Record<string, unknown> {
 
 const defaults = { version: 1, settings: { FORGE: 'forgejo', HOST: '0.0.0.0', PORT: 8080, STATUS_PUBLIC: false } };
 
-function bootstrap(path: string): void {
-  const temp = join(dirname(resolve(path)), '.forgehands-config-' + randomUUID() + '.tmp');
-  let fd: number | undefined;
-  try {
-    fd = openSync(temp, 'wx', 0o600);
-    writeFileSync(fd, JSON.stringify(defaults, null, 2) + '\n');
-    fsyncSync(fd);
-    try {
-      linkSync(temp, path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
-  } catch {
-    throw new Error(
-      'FORGEHANDS_CONFIG_FILE is missing and could not be created; mount its existing directory writable for the first start',
-    );
-  } finally {
-    if (fd !== undefined) {
-      closeSync(fd);
-      rmSync(temp, { force: true });
-    }
-  }
-}
-
-function readBounded(path: string): string {
-  let fd: number | undefined;
-  try {
-    try {
-      fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      bootstrap(path);
-      fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
-    }
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_CONFIG_BYTES) throw new Error();
-    const bytes = Buffer.alloc(MAX_CONFIG_BYTES + 1);
-    let offset = 0;
-    for (;;) {
-      const n = readSync(fd, bytes, offset, bytes.length - offset, null);
-      offset += n;
-      if (offset > MAX_CONFIG_BYTES) throw new Error();
-      if (!n) return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset));
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('FORGEHANDS_CONFIG_FILE is missing')) throw error;
-    throw new Error('FORGEHANDS_CONFIG_FILE must be a readable regular UTF-8 file of at most 256 KiB');
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
-
-export function readConfigFile(path: string): ConfigFile {
+export function readConfigFile(files: FileService, path: string, create: boolean): ConfigFile {
   let raw: unknown;
-  const text = readBounded(path);
+  const text = files.readConfigText(path, create ? JSON.stringify(defaults, null, 2) + '\n' : undefined);
   try {
     raw = JSON.parse(text);
   } catch {
