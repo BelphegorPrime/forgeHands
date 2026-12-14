@@ -67,6 +67,23 @@ routes and other startup-only settings. If a save includes any effective
 startup-only change, ForgeHands applies none of it until restart and logs
 why without logging file contents. Webhook mode still requires a restart.
 
+## Configuration migrations
+
+Each migration is a registered class under
+[`src/runtime/migrations/`](../src/runtime/migrations), with an ID, date,
+source version and target version. A missing file starts at version zero.
+The first step imports eligible non-secret ForgeHands environment settings
+when present. With none, it writes only defaults. It never imports into an
+existing version-1 file.
+
+At startup the migration service applies missing steps in version order,
+rejects gaps and files from a newer release, and validates the whole
+candidate before replacing an older file. When an existing file is upgraded,
+ForgeHands keeps a private copy of the exact source file next to it.
+Re-reading an up-to-date file performs no writes. Hot reload never migrates
+or rewrites configuration. RC 10 introduces schema version 1; there is no
+production v1-to-v2 migration yet.
+
 ## Persistent state and migration
 
 With no legacy path overrides the mounted directory holds `deliveries.json`,
