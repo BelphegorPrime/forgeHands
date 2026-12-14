@@ -26,8 +26,23 @@ export function gitDeploymentDraft(input: {
   base: string;
   token?: string;
   testLocalRemote?: string;
+  npmTarget?: { branch: string; path: string };
 }): Pick<DeploymentDraftForge, 'repository' | 'readFile' | 'inspectBranch' | 'createBranch'> & { close(): void } {
-  const { repository, base, token, testLocalRemote } = input;
+  const { repository, base, token, testLocalRemote, npmTarget } = input;
+  const npmPath = npmTarget?.path;
+  const npmBranch = npmTarget?.branch;
+  if (npmTarget) {
+    need(
+      npmPath &&
+        npmBranch &&
+        /^deploy\/npm\/[a-f0-9]{64}$/.test(npmBranch) &&
+        Buffer.byteLength(npmPath) <= 512 &&
+        /(?:^|\/)(?:\.env(?:\.[A-Za-z0-9_-]+)?|[A-Za-z0-9_.-]+\.env)$/.test(npmPath) &&
+        npmPath.split('/').every((part) => /^[A-Za-z0-9_.-]+$/.test(part) && part !== '.' && part !== '..'),
+    );
+  }
+  const allowsFile = (path: string) => (npmTarget ? path === npmPath : safeFile(path));
+  const allowsBranch = (branch: string) => (npmTarget ? branch === npmBranch : deploymentBranch.test(branch));
   need(
     /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(repository) &&
       repository !== 'marcel/forgehands' &&
@@ -97,7 +112,7 @@ export function gitDeploymentDraft(input: {
     need(text(['rev-parse', '--verify', 'FETCH_HEAD^{commit}']) === expected && readRef(ref) === expected);
   };
   const regularFileAt = (oid: string, path: string) => {
-    need(sha(oid) && safeFile(path));
+    need(sha(oid) && allowsFile(path));
     const tree = git(['ls-tree', '-z', oid, '--', path]).toString('utf8');
     const blob = /^100644 blob ([a-f0-9]{40})\t([^\0]+)\0$/.exec(tree);
     need(blob && blob[2] === path);
@@ -110,12 +125,12 @@ export function gitDeploymentDraft(input: {
     repository,
     close,
     async readFile(oid, path) {
-      need(sha(oid) && safeFile(path));
+      need(sha(oid) && allowsFile(path));
       fetchRef(baseRef, oid);
       return regularFileAt(oid, path);
     },
     async inspectBranch(branch) {
-      need(deploymentBranch.test(branch));
+      need(allowsBranch(branch));
       const ref = 'refs/heads/' + branch;
       const oid = readRef(ref);
       if (!oid) return null;
@@ -126,11 +141,11 @@ export function gitDeploymentDraft(input: {
       const rows = git(['diff-tree', '--no-commit-id', '--no-renames', '--name-only', '-r', '-z', parent, oid])
         .toString('utf8')
         .split('\0');
-      need(rows.length === 2 && rows[1] === '' && safeFile(rows[0]));
+      need(rows.length === 2 && rows[1] === '' && allowsFile(rows[0]));
       return { sha: oid, parent, changes: [{ path: rows[0], ...regularFileAt(oid, rows[0]) }] };
     },
     async createBranch(branch, parent, path, content) {
-      need(deploymentBranch.test(branch) && sha(parent) && safeFile(path) && Buffer.byteLength(content) <= maximum);
+      need(allowsBranch(branch) && sha(parent) && allowsFile(path) && Buffer.byteLength(content) <= maximum);
       const ref = 'refs/heads/' + branch;
       fetchRef(baseRef, parent);
       const previous = regularFileAt(parent, path);
