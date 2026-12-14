@@ -1,3 +1,4 @@
+import { decodeConfigHttpUrl } from '../config-decoders.ts';
 import type { Forge, ForgeKind } from '../types/forge.ts';
 import { FORGES } from './index.ts';
 
@@ -98,16 +99,21 @@ export function resolveForgeInstances(forges: unknown, env: NodeJS.ProcessEnv): 
   if (forges !== undefined) return parseForgeInstances(forges, env);
   if (!env.FORGE_URL || !env.FORGE_TOKEN) return [];
   const kind = (env.FORGE || 'forgejo').trim().toLowerCase();
-  return parseForgeInstances(
-    [
-      {
-        name: 'default',
-        kind,
-        url: env.FORGE_URL,
-        tokenEnv: 'FORGE_TOKEN',
-        webhookSecretEnv: 'FORGE_WEBHOOK_SECRET',
-      },
-    ],
-    env,
-  );
+  if (!(FORGES as readonly string[]).includes(kind)) throw new Error('FORGE must be a supported forge kind');
+  // The flat settings predate the stricter rules for named servers and support internal HTTP and subpath installs.
+  const address = decodeConfigHttpUrl(env.FORGE_URL);
+  if (!address.ok) throw new Error('FORGE_URL requires a valid HTTP(S) URL without embedded credentials');
+  const webhookSecret = env.FORGE_WEBHOOK_SECRET || '';
+  if (webhookSecret.length < 16) throw new Error('FORGE_WEBHOOK_SECRET must be at least 16 characters');
+  return [
+    {
+      name: 'default',
+      kind: kind as ForgeKind,
+      url: address.value.toString().replace(/\/$/, ''),
+      tokenEnv: 'FORGE_TOKEN',
+      webhookSecretEnv: 'FORGE_WEBHOOK_SECRET',
+      token: env.FORGE_TOKEN,
+      webhookSecret,
+    },
+  ];
 }
