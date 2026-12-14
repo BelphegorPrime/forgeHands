@@ -22,6 +22,7 @@ import {
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
 import { prepareReleasePlanReview } from '../release/plan-completion.ts';
+import type { AuditInput, AuditOutcome, AuditReasonCode, AuditScope, AuditSourceKey } from '../store/audit.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
@@ -51,6 +52,7 @@ import {
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
+import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
@@ -105,6 +107,50 @@ export type OpenDependencies = number[] & { local?: number[] };
 function localDependencyNumbers(repository: string, dependencies: Issue[]): number[] {
   const own = repository.toLowerCase();
   return dependencies.filter((issue) => issue.dependencyRepository === own).map((issue) => issue.number);
+}
+
+/** The audit store takes a bounded lower-case token, never a free-form label, so a configured route label maps onto one deterministically. */
+function auditRouteToken(label: string): string {
+  const token = label
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 32);
+  return /^[a-z]/.test(token) ? token : 'route';
+}
+
+/** A numeric forge id from an event field that may be a number or a decimal string; anything else is dropped. */
+function auditEventNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) return undefined;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
+// The scope, correlation id and de-duplicating sourceKey of one delivery. Only numeric ids go in, so a repeated delivery derives the same eventId.
+function auditSubject(event: ForgeEvent): { scope: AuditScope; correlationId: string; sourceKey: AuditSourceKey } {
+  const repository = event.repository.full_name.toLowerCase();
+  const sourceKey: AuditSourceKey = { producer: 'forgejo', repository };
+  const comment = auditEventNumber(event.comment?.id) ?? auditEventNumber(event.same_head_review?.comment_id);
+  if (comment !== undefined) sourceKey.comment = comment;
+  const review = auditEventNumber(event.review?.id);
+  if (review !== undefined) sourceKey.review = review;
+  if (event.pull_request) {
+    const pullRequest = event.pull_request.number;
+    sourceKey.pullRequest = pullRequest;
+    return {
+      scope: { kind: 'pull_request', repository, pullRequest },
+      correlationId: prAuditCorrelation(repository, pullRequest),
+      sourceKey,
+    };
+  }
+  const issue = event.issue.number;
+  sourceKey.issue = issue;
+  return {
+    scope: { kind: 'ticket', repository, issue },
+    correlationId: ticketAuditCorrelation(repository, issue),
+    sourceKey,
+  };
 }
 
 export class Dispatcher {
@@ -1335,12 +1381,45 @@ export class Dispatcher {
     }
   }
 
+  /**
+   * Best effort only: an audit failure or duplicate must never change whether a run starts, retries or is admitted.
+   * `safeAudit` swallows a throw or a refused input, and no call here adds an await.
+   */
+  private auditDelivery(
+    event: ForgeEvent,
+    type: 'issue' | 'route',
+    outcome: AuditOutcome,
+    reasonCode: AuditReasonCode,
+    routeLabel?: string,
+  ): void {
+    const { scope, correlationId, sourceKey } = auditSubject(event);
+    const input: AuditInput = {
+      sourceKey,
+      correlationId,
+      repository: event.repository.full_name.toLowerCase(),
+      ...(event.pull_request ? { pullRequest: event.pull_request.number } : { issue: event.issue.number }),
+      ...(routeLabel !== undefined ? { route: auditRouteToken(routeLabel) } : {}),
+      scope,
+      actor: 'unknown',
+      source: 'forgejo',
+      type,
+      outcome,
+      reasonCode,
+      occurredAt: this.now(),
+    };
+    safeAudit(this.jobs, input, this.logger);
+  }
+
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    this.auditDelivery(event, 'issue', 'observed', 'observed');
     const authorization = admittedReleases.get(event);
     if (!authorization && event.label && this.config.routes.get(event.label)?.kind === 'release')
       return { status: 'release_not_admitted' };
     const label = authorization?.label ?? this.pickLabel(event);
-    if (!label) return { status: 'duplicate_job' };
+    if (!label) {
+      this.auditDelivery(event, 'route', 'rejected', 'policy');
+      return { status: 'duplicate_job' };
+    }
     const route = this.config.routes.get(label);
     if (!route) throw new Error('no route for label ' + label);
     if (route.kind === 'release_plan') return { status: 'ignored' };
@@ -1354,8 +1433,10 @@ export class Dispatcher {
         label +
         (event.ci ? ':' + event.ci.commit_sha.slice(0, 8) : '') +
         (event.rereview ? ':rereview' : '');
-    if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key))
+    if (event.ci ? this.jobs.list().some((job) => job.key === key) : this.jobs.activeByKey(key)) {
+      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
       return { status: 'duplicate_job' };
+    }
     const kind = route.kind;
     if (
       kind !== 'release' &&
@@ -1382,6 +1463,7 @@ export class Dispatcher {
           created: this.now(),
         });
         this.rememberOrigin(deferred);
+        this.auditDelivery(event, 'route', 'accepted', 'accepted', label);
         try {
           await this.jobs.persist(this.now());
         } catch (error) {
@@ -1422,10 +1504,15 @@ export class Dispatcher {
     if (
       event.same_head_review &&
       (!(await this.sameHeadReviewEligible(event)) || this.jobs.list().some((job) => job.key === key))
-    )
+    ) {
+      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
       return { status: 'ineligible' };
+    }
     // A label webhook and an internally scheduled issue can both pass the first check while the forge reads are in flight.
-    if (!event.ci && this.jobs.activeByKey(key)) return { status: 'duplicate_job' };
+    if (!event.ci && this.jobs.activeByKey(key)) {
+      this.auditDelivery(event, 'route', 'rejected', 'policy', label);
+      return { status: 'duplicate_job' };
+    }
     const job = this.jobs.add({
       key,
       label,
@@ -1437,6 +1524,7 @@ export class Dispatcher {
       created: this.now(),
     });
     this.rememberOrigin(job);
+    this.auditDelivery(event, 'route', 'accepted', 'accepted', label);
     try {
       await this.jobs.persist(this.now());
     } catch (error) {

@@ -12,6 +12,7 @@ import {
   ticketAuditCorrelation,
 } from '../src/agent/audit-context.ts';
 import { JobStore } from '../src/store/jobs.ts';
+import { build, ctx, event } from './helpers/direct.ts';
 
 function auditInput(overrides = {}) {
   return {
@@ -100,4 +101,42 @@ test('safeAudit returns false for an input the real JobStore refuses', async () 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the dispatcher records one observed ticket and one accepted route for a labelled ticket', async () => {
+  const { jobs, dispatcher } = await build();
+  const result = await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  assert.equal(result.status, 'queued');
+  const events = jobs.auditSnapshot().events;
+  const observed = events.filter((entry) => entry.type === 'issue');
+  const accepted = events.filter((entry) => entry.type === 'route' && entry.outcome === 'accepted');
+  assert.equal(observed.length, 1);
+  assert.equal(accepted.length, 1);
+  assert.equal(observed[0].outcome, 'observed');
+  assert.equal(observed[0].source, 'forgejo');
+  assert.equal(observed[0].actor, 'unknown');
+  assert.equal(observed[0].reasonCode, 'observed');
+  assert.equal(observed[0].correlationId, 'owner/hello#7');
+  assert.deepEqual(observed[0].scope, { kind: 'ticket', repository: 'owner/hello', issue: 7 });
+  assert.equal(accepted[0].correlationId, 'owner/hello#7');
+  assert.equal(accepted[0].reasonCode, 'accepted');
+  assert.equal(accepted[0].route, 'ai-ready');
+  assert.deepEqual(accepted[0].scope, { kind: 'ticket', repository: 'owner/hello', issue: 7 });
+});
+
+test('a repeated delivery adds no second observed or accepted event and refuses the duplicate once', async () => {
+  const { jobs, dispatcher } = await build();
+  let last;
+  for (let delivery = 0; delivery < 3; delivery += 1)
+    last = await dispatcher.enqueue(event('ai:ready', 8), { wake: false });
+  assert.equal(last.status, 'duplicate_job');
+  await jobs.persist(ctx.clock);
+  const events = jobs.auditSnapshot().events;
+  assert.equal(events.filter((entry) => entry.type === 'issue').length, 1);
+  assert.equal(events.filter((entry) => entry.type === 'route' && entry.outcome === 'accepted').length, 1);
+  const rejected = events.filter((entry) => entry.type === 'route' && entry.outcome === 'rejected');
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reasonCode, 'policy');
+  assert.equal(rejected[0].route, 'ai-ready');
+  assert.equal(rejected[0].correlationId, 'owner/hello#8');
 });
