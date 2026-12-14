@@ -15,6 +15,7 @@ import { EpicReviews } from './epic-review.ts';
 import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
 import { DispatchLoop } from './dispatch-loop.ts';
 import { RoundBudget } from './round-budget.ts';
+import { CiOutcomes } from './ci-outcome.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -73,7 +74,6 @@ import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { type HandoverDeps, handOver, tellHuman, ticketKeyOf } from './handover.ts';
 import { IdleReporter } from './idle.ts';
-import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
@@ -204,6 +204,8 @@ export class Dispatcher {
   private readonly releaseHost: ReleaseFlowHost;
   /** Round budgets and route choice (see ./round-budget.ts). */
   private readonly roundBudget: RoundBudget;
+  /** What a CI outcome does to its ticket (see ./ci-outcome.ts). */
+  private readonly ciOutcomes: CiOutcomes;
   /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
   private readonly loop: DispatchLoop;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
@@ -401,6 +403,36 @@ export class Dispatcher {
       },
       issueKey: (event) => d.issueKey(event),
       route: (label) => d.route(label),
+    });
+    this.ciOutcomes = new CiOutcomes({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get merger() {
+        return d.merger;
+      },
+      get notifier() {
+        return d.notifier;
+      },
+      get runLifecycle() {
+        return d.runLifecycle;
+      },
+      issueKey: (event) => d.issueKey(event),
+      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+      roundLimit: (event) => d.roundLimit(event),
+      handoverDeps: () => d.handoverDeps(),
     });
     this.loop = new DispatchLoop({
       get config() {
@@ -1449,148 +1481,43 @@ export class Dispatcher {
   }
 
   // Is the commit of a CI run no longer the head of its pull request? Unknown (no access, error) counts as not stale.
-  async isStale(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgeAccess) return false;
-    try {
-      const pr = await this.forge.getPull(event.repository.full_name, event.pull_request!.number);
-      // A pull request that closed meanwhile has nothing left to fix or review (Gitea's run event does not say whether it is open).
-      if (pr?.state === 'closed' || pr?.merged === true) return true;
-      return Boolean(pr?.head?.sha) && pr.head.sha !== event.ci!.commit_sha;
-    } catch (error) {
-      this.logger.error('could not read the head of #' + event.pull_request!.number + ':', error.message);
-      return false;
-    }
+  // The CI outcome steps live in CiOutcomes (./ci-outcome.ts); these keep the names the scheduler and the run lifecycle call.
+  isStale(event: ForgeEvent): Promise<boolean> {
+    return this.ciOutcomes.isStale(event);
   }
 
-  // Forgejo sends one event per finished workflow run. All workflows of the commit have to be green: the combined commit
-  // status says so (a repository without any workflow file needs no green run, see REVIEW_WITHOUT_CI). Without Forgejo access ForgeHands cannot tell and starts no review.
-  async commitGreen(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgeAccess) {
-      this.logger.error(
-        'ci success of ' +
-          this.issueKey(event) +
-          ' ignored: FORGEJO_URL and FORGEJO_TOKEN are needed to check the commit status',
-      );
-      return false;
-    }
-    try {
-      return Boolean(await this.merger.ciGreen(event.repository.full_name, event.ci!.commit_sha));
-    } catch (error) {
-      this.logger.error('commit status failed:', error.message);
-      return false;
-    }
+  commitGreen(event: ForgeEvent): Promise<boolean> {
+    return this.ciOutcomes.commitGreen(event);
   }
 
-  // Is the commit of a failed CI run pending (a re-run is under way) or green? Then there is nothing to fix. Unknown counts as still red.
-  async commitRecovered(event: ForgeEvent): Promise<boolean> {
-    if (!this.config.forgeAccess) return false;
-    try {
-      const status = await this.forge.commitStatus(event.repository.full_name, event.ci!.commit_sha);
-      return status?.state === 'pending' || status?.state === 'success';
-    } catch (error) {
-      this.logger.error('commit status failed:', error.message);
-      return false;
-    }
+  commitRecovered(event: ForgeEvent): Promise<boolean> {
+    return this.ciOutcomes.commitRecovered(event);
   }
 
-  // A failed run whose failed checks name a timeout or a runner error is rerun up to INFRA_RETRY_LIMIT times per commit, then handed to a human once.
-  // Null means the failure is not infrastructure (or cannot be told): a fix round starts as before. The status text is never stored or logged.
-  async handleCiInfrastructure(event: ForgeEvent): Promise<{ status: string } | null> {
-    if (!this.config.forgeAccess || !event.ci) return null;
-    const repository = event.repository.full_name;
-    const sha = event.ci.commit_sha;
-    let statuses;
-    try {
-      statuses = (await this.forge.commitStatus(repository, sha))?.statuses ?? [];
-    } catch (error) {
-      this.logger.error('commit status failed:', error.message);
-      return null;
-    }
-    if (!classifyCiStatuses(statuses)) return null;
-    const key = repository + '@' + sha;
-    const record = this.jobs.infraRetries.get(key) ?? { repository, sha, retries: 0, handed: false, at: this.now() };
-    if (record.handed) return { status: 'ci_infra' };
-    const store = async (): Promise<void> => {
-      this.jobs.infraRetries.set(key, record);
-      try {
-        await this.jobs.persist(this.now());
-      } catch (error) {
-        this.logger.error('persist failed:', error.message);
-      }
-    };
-    if (record.retries < INFRA_RETRY_LIMIT && this.forge.rerunRun && event.ci.run_id !== null) {
-      let rerun = false;
-      try {
-        await this.forge.rerunRun(repository, event.ci.run_id);
-        rerun = true;
-      } catch (error) {
-        this.logger.error('could not rerun run ' + event.ci.run_id + ' of ' + repository + ':', error.message);
-      }
-      if (rerun) {
-        record.retries += 1;
-        record.at = this.now();
-        countInfraFailure('ci');
-        await store();
-        return { status: 'ci_infra' };
-      }
-    }
-    record.handed = true;
-    record.at = this.now();
-    await store();
-    await this.markForHuman(
-      event,
-      'ForgeHands: CI failed on the infrastructure (a timeout or a runner error), not on the code, and the reruns are used up. A human has to look at the runner.',
-      'infrastructure',
-    );
-    return { status: 'ci_infra' };
+  handleCiInfrastructure(event: ForgeEvent): Promise<{ status: string } | null> {
+    return this.ciOutcomes.handleCiInfrastructure(event);
   }
 
-  // The after-run round check lives in ./run-lifecycle.ts (see RunLifecycle.checkRoundsAfterRun).
   checkRoundsAfterRun(job: Job): Promise<void> {
-    return this.runLifecycle.checkRoundsAfterRun(job);
+    return this.ciOutcomes.checkRoundsAfterRun(job);
   }
 
-  // The rounds are used up: say so on the pull request and mark it for a human. Best effort, a failure is only logged.
-  async roundsUsedUp(
+  roundsUsedUp(
     event: ForgeEvent,
     limitName: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS' = 'MAX_ROUNDS',
     onMarked?: () => void,
   ): Promise<void> {
-    if (limitName === 'CONFLICT_ROUNDS') {
-      const limit = this.config.conflictRounds;
-      const reason = limitName + '=' + limit;
-      this.logger.error(this.issueKey(event) + ': ' + reason + ' used up, not starting another conflict round');
-      await this.markForHuman(
-        event,
-        'ForgeHands: ' + reason + ' is used up. A human has to resolve the conflict on this pull request now.',
-        'rounds_used_up',
-        { reason, of: limit },
-        onMarked,
-      );
-      return;
-    }
-    const limit = this.roundLimit(event);
-    this.logger.error(this.issueKey(event) + ': ' + limit + ' rounds used up, not starting another');
-    await this.markForHuman(
-      event,
-      'ForgeHands: ' +
-        limit +
-        ' follow-up rounds for ' +
-        (event.bot ? 'this dependency update' : 'issue #' + event.issue.number) +
-        ' are used up. A human has to look at this pull request now.',
-      'rounds_used_up',
-    );
+    return this.ciOutcomes.roundsUsedUp(event, limitName, onMarked);
   }
 
-  // Say why on the pull request (or, for an epic, on its issue) and label it for a human: handOver (handover.ts). Best effort.
-  async markForHuman(
+  markForHuman(
     event: ForgeEvent,
     text: string,
     reason = 'other',
     facts: Partial<Facts> = {},
     onMarked?: () => void,
   ): Promise<void> {
-    await handOver(this.handoverDeps(), event, text, { reason, facts, onMarked });
+    return this.ciOutcomes.markForHuman(event, text, reason, facts, onMarked);
   }
 
   // A message for the human about the pull request (or, without one, the issue) of this event: kind handover, blocked, conflict or failed.
