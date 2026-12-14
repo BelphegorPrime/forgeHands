@@ -9,6 +9,7 @@ import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
 import { composeCollaborators } from './composition.ts';
+import type { RunLifecycle } from './run-lifecycle.ts';
 import { ReviewIntake } from './review-intake.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
@@ -18,7 +19,6 @@ import { hotfixWorkerEvent, readHotfixWorker } from '../release/hotfix/worker.ts
 import {
   addReleasePlanAgentJob,
   isReleasePlanAgentJob,
-  pollReleasePlanAgent,
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
 import { prepareReleasePlanReview } from '../release/plan-completion.ts';
@@ -218,6 +218,8 @@ export class Dispatcher {
   private inboxLogins = new Map<string, { login: string; until: number }>();
   private inboxIdentityCursor = 0;
   runWatcher: RunWatcher;
+  /** The port the pass observes a running job through (see ./run-lifecycle.ts). */
+  readonly runLifecycle: RunLifecycle;
   scheduler: Scheduler;
   constructor(
     config: DirectConfig,
@@ -238,6 +240,7 @@ export class Dispatcher {
     this.ticketCleanup = collaborators.ticketCleanup;
     this.idleReporter = collaborators.idleReporter;
     this.runWatcher = collaborators.runWatcher;
+    this.runLifecycle = collaborators.runLifecycle;
     this.scheduler = collaborators.scheduler;
     this.config = config;
     this.jobs = jobs;
@@ -2207,10 +2210,7 @@ export class Dispatcher {
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();
     for (const job of this.jobs.list('running')) {
-      if (
-        isReleasePlanAgentJob(job) ? await pollReleasePlanAgent(this, job, now) : await this.runWatcher.poll(job, now)
-      )
-        changed = true;
+      if (await this.runLifecycle.observe(job, now)) changed = true;
     }
     for (const job of this.jobs.list('queued')) {
       if (isReleasePlanAgentJob(job) && !this.config.routes.has(job.label)) {

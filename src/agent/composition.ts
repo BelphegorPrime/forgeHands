@@ -9,6 +9,8 @@ import { TicketCleanup } from './ticket-cleanup.ts';
 import { IdleReporter } from './idle.ts';
 import { RunWatcher, type RunWatcherHost } from './run-watcher.ts';
 import { Scheduler, type SchedulerHost } from './scheduler.ts';
+import { RunLifecycle } from './run-lifecycle.ts';
+import { pollReleasePlanAgent } from '../release/plan-agent.ts';
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
@@ -212,9 +214,11 @@ export interface Collaborators {
   idleReporter: IdleReporter;
   runWatcher: RunWatcher;
   scheduler: Scheduler;
+  runLifecycle: RunLifecycle;
 }
 
 export function composeCollaborators(d: Dispatcher): Collaborators {
+  const runWatcher = new RunWatcher(runWatcherPort(d));
   return {
     nudger: new Nudger(d),
     waitKeeper: new WaitKeeper(d),
@@ -224,7 +228,8 @@ export function composeCollaborators(d: Dispatcher): Collaborators {
     deliveryCheck: new DeliveryCheck(deliveryCheckPort(d)),
     ticketCleanup: new TicketCleanup(d),
     idleReporter: new IdleReporter(d),
-    runWatcher: new RunWatcher(runWatcherPort(d)),
+    runWatcher,
     scheduler: new Scheduler(schedulerPort(d)),
+    runLifecycle: new RunLifecycle(runWatcher, (job, now) => pollReleasePlanAgent(d, job, now)),
   };
 }
