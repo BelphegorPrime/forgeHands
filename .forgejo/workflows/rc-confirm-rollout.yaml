@@ -20,6 +20,16 @@ on:
         description: "I tested this RC on the same running container before and after the test, and cleanup succeeded"
         required: true
         type: boolean
+      failed_checks:
+        description: "For a verified failed rollout only: comma-separated normal-delivery, revert-on-red, cleanup"
+        type: string
+      release_issue:
+        description: "Original release issue number (required if ticket feedback is enabled)"
+        type: string
+
+concurrency:
+  group: forgehands-rc-rollout-confirmation
+  cancel-in-progress: false
 
 jobs:
   confirm:
@@ -58,11 +68,14 @@ jobs:
           RC_WORKFLOW_SHA: ${{ github.sha }}
           RC_ROLLOUT_RUN_ID: ${{ github.run_id }}
           RC_ROLLOUT_EVENT: ${{ github.event_name }}
-          TESTED: ${{ inputs.confirm_tested }}
+          RC_ROLLOUT_TESTED: ${{ inputs.confirm_tested }}
+          RC_ROLLOUT_FAILURES: ${{ inputs.failed_checks }}
+          RC_FEEDBACK_ISSUE: ${{ inputs.release_issue }}
+          RC_TICKET_FEEDBACK: ${{ vars.FORGEHANDS_RC_TICKET_FEEDBACK }}
+          RC_TICKET_FEEDBACK_TOKEN: ${{ vars.FORGEHANDS_RC_TICKET_FEEDBACK == '1' && secrets.FORGEHANDS_RC_TICKET_FEEDBACK_TOKEN || '' }}
           TAG: ${{ inputs.rc_tag }}
           COMMIT: ${{ inputs.rc_commit }}
           DIGEST: ${{ inputs.image_digest }}
         run: |
           set -euo pipefail
-          test "$TESTED" = "true"
           node tools/rc-confirm-rollout.ts "$TAG" "$COMMIT" "$DIGEST" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
