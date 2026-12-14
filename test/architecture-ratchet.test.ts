@@ -77,8 +77,8 @@ test('the shared types in src/types.ts and src/types/ import no domain module, e
       (file) => file === 'src/types.ts' || file.startsWith('src/types/'),
       (edge) => !edge.to.startsWith('src/types') && !edge.to.startsWith('src/utils/'),
     ),
-    // src/types.ts is clean since the contracts moved to src/types/contracts.ts; the two forge.ts edges are the next cut.
-    ['src/types/forge.ts -> src/agent/risk-rules.ts', 'src/types/forge.ts -> src/webhook/events.ts'],
+    // The risk diff moved to the contracts; the webhook options are the next cut (the bot rules, step 2).
+    ['src/types/forge.ts -> src/webhook/events.ts'],
   );
 });
 

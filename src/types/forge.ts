@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { RiskDiff } from '../agent/risk-rules.ts';
+import type { RiskDiff } from './contracts.ts';
 import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions } from '../webhook/events.ts';
 

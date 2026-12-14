@@ -4,7 +4,9 @@ import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { globToRegExp } from '../utils/glob.ts';
 // The policy shapes live in the shared contracts, so the shared types do not depend on this module; re-exported for the importers.
 import type {
+  RiskChange,
   RiskChangeKind,
+  RiskDiff,
   RiskGateSet,
   RiskPolicy,
   RiskRule,
@@ -21,10 +23,7 @@ export type {
   RiskRuleGates,
   RiskSeverity,
 } from '../types/contracts.ts';
-export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
-export type RiskDiff =
-  | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }
-  | { status: 'unknown'; reason: string; readFailure?: 'transport' };
+export type { RiskChange, RiskDiff } from '../types/contracts.ts';
 export type RiskAssessment = {
   policyRevision: string;
   diff: { head: string; mergeBase: string } | null;

@@ -23,6 +23,11 @@ export type RiskRule = {
 };
 export type RiskPolicy = { mode: RiskMode; revision: string; rules: RiskRule[]; trustedCheckPublishers?: string[] };
 
+export type RiskChange = { path: string; previousPath?: string; kind: RiskChangeKind };
+export type RiskDiff =
+  | { status: 'complete'; head: string; mergeBase: string; changes: RiskChange[] }
+  | { status: 'unknown'; reason: string; readFailure?: 'transport' };
+
 export interface ScenarioResult {
   scenario: string;
   /** The steps held. A failed cleanup does not change it: it is reported in `cleanup` and `cleanup_reason`. */
