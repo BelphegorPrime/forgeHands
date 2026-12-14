@@ -3,6 +3,8 @@ import { parseReleaseRepos } from '../src/config.ts';
 import { type DeploymentDraftForge, reconcileDeploymentDraft } from '../src/release/deployment-draft.ts';
 import { compareSemVer, parseSemVer } from '../src/release/semver.ts';
 import { type ConfirmedNpmRelease, readNpmReleaseProof } from './npm-release-evidence.ts';
+import { forgejoDeploymentDraft } from './rc-deployment-forgejo.ts';
+import { gitDeploymentDraft } from './rc-deployment-git.ts';
 
 interface FileSnapshot {
   commit: string;
@@ -11,6 +13,15 @@ interface FileSnapshot {
 }
 
 const block = (reason: string) => ({ status: 'blocked', reason }) as const;
+export function npmDeploymentBranch(source: string, tag: string, repository: string, base: string, file: string) {
+  return (
+    'deploy/npm/' +
+    createHash('sha256')
+      .update(JSON.stringify([source, tag, repository, base, file]))
+      .digest('hex')
+  );
+}
+
 const pinTemplate = /^([A-Z][A-Z0-9_]*=)\{version\}$/;
 
 /** Produces a reviewable update for one configured env-file pin, with no write capability. */
@@ -117,15 +128,12 @@ export async function proposeNpmDeploymentDraft(
     });
     if (update.status !== 'planned') return update;
     const { release } = update;
-    const id = createHash('sha256')
-      .update(JSON.stringify([release.repository, release.tag, repository, base, update.file]))
-      .digest('hex');
     return await reconcileDeploymentDraft(
       {
         base,
         source: update.baseCommit,
         path: update.file,
-        branch: 'deploy/npm/' + id,
+        branch: npmDeploymentBranch(release.repository, release.tag, repository, base, update.file),
         title: 'WIP: Pin ' + release.package + ' to ' + release.version,
         body: [
           'Source: ' + release.repository + ' at ' + release.tag,
@@ -142,5 +150,34 @@ export async function proposeNpmDeploymentDraft(
     );
   } catch {
     return block('npm_deployment_draft_unavailable');
+  }
+}
+
+/** Protected callers only: fix the Forgejo adapter to precisely one target before giving it a token. */
+export async function proposeForgejoNpmDeployment(
+  input: Parameters<typeof planNpmDeployment>[0],
+  target: { base: string; token: string },
+  tag: Parameters<typeof readNpmReleaseProof>[3],
+  approved: Parameters<typeof proposeNpmDeploymentDraft>[3],
+) {
+  if (input.enabled !== true) return { status: 'disabled' } as const;
+  try {
+    const source = input.binding.repository.toLowerCase();
+    const settings = parseReleaseRepos(input.config).get(source);
+    if (!settings?.deployment) return { status: 'not_configured' } as const;
+    const { file } = settings.deployment;
+    const repository = settings.deployment.repository.toLowerCase();
+    const { base, token } = target;
+    if (settings.artifact?.kind !== 'npm' || source === repository) return block('invalid_npm_deployment_destination');
+    const branch = npmDeploymentBranch(source, input.binding.tag, repository, base, file);
+    const git = gitDeploymentDraft({ repository, base, token, npmTarget: { branch, path: file } });
+    try {
+      const forge = forgejoDeploymentDraft({ repository, token, git, npmTarget: { branch, base } });
+      return await proposeNpmDeploymentDraft(input, { forge, base }, tag, approved);
+    } finally {
+      git.close();
+    }
+  } catch {
+    return block('npm_deployment_adapter_unavailable');
   }
 }
