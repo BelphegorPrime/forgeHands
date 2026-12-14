@@ -1,3 +1,4 @@
+import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { decodeJsonConfigObject } from '../../config-decoders.ts';
 import { parseCommentTime } from '../../release/held-intent.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
@@ -100,6 +101,12 @@ export function parseReleaseIntake(
     throw new Error('FORGEJO_RELEASE_COMMAND_RECORD must be 1 or 0');
   const releaseCommandRecord = releaseCommandRecordValue === '1';
   const releaseRepos = parseReleaseRepos(env.RELEASE_REPOS);
+  const npmArtifactStatusDirectory = env.FORGEJO_NPM_ARTIFACT_STATUS_DIR || null;
+  if (
+    npmArtifactStatusDirectory &&
+    (!direct || forge !== 'forgejo' || !validNpmStatusDirectory(npmArtifactStatusDirectory))
+  )
+    throw new Error('FORGEJO_NPM_ARTIFACT_STATUS_DIR needs a normalized absolute directory and Forgejo direct mode');
   if (releaseCommandRecord) {
     if (!direct || forge !== 'forgejo') throw new Error('FORGEJO_RELEASE_COMMAND_RECORD needs Forgejo direct mode');
     if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
@@ -173,6 +180,7 @@ export function parseReleaseIntake(
       'Hotfix staging needs FORGEJO_HOTFIX_STAGE_ROUTE, FORGEJO_HOTFIX_STAGE_FROM after the hold cutoff, and HTTPS Forgejo access',
     );
   return {
+    npmArtifactStatusDirectory,
     releaseRepos,
     releaseAllowedSenders,
     releaseCommandRecord,
