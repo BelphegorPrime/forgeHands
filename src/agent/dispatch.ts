@@ -8,6 +8,7 @@ import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
+import { composeCollaborators } from './composition.ts';
 import { ReviewIntake } from './review-intake.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
@@ -18,7 +19,6 @@ import {
   addReleasePlanAgentJob,
   isReleasePlanAgentJob,
   pollReleasePlanAgent,
-  RELEASE_PLAN_AGENT_LABEL,
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
 import { prepareReleasePlanReview } from '../release/plan-completion.ts';
@@ -74,7 +74,6 @@ import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import type { OperatorEntry } from './operator.ts';
-import { isOperatorTicket } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
@@ -202,14 +201,15 @@ export class Dispatcher {
   cloneBreakerHydrated = false;
   private cloneBreakerMutations: Promise<void> = Promise.resolve();
 
-  nudger: Nudger = new Nudger(this);
-  waitKeeper: WaitKeeper = new WaitKeeper(this);
-  revertKeeper: RevertKeeper = new RevertKeeper(this);
-  branchRefresher: BranchRefresher = new BranchRefresher(this);
-  securityReview: SecurityReview = new SecurityReview(this);
-  deliveryCheck: DeliveryCheck = new DeliveryCheck(this);
-  ticketCleanup: TicketCleanup = new TicketCleanup(this);
-  idleReporter: IdleReporter = new IdleReporter(this);
+  // Built by composeCollaborators (./composition.ts) at the start of the constructor.
+  nudger: Nudger;
+  waitKeeper: WaitKeeper;
+  revertKeeper: RevertKeeper;
+  branchRefresher: BranchRefresher;
+  securityReview: SecurityReview;
+  deliveryCheck: DeliveryCheck;
+  ticketCleanup: TicketCleanup;
+  idleReporter: IdleReporter;
   readonly runHistory: RunHistory;
   private readonly operatorInbox: OperatorInbox;
   private inboxTimer?: NodeJS.Timeout;
@@ -217,8 +217,8 @@ export class Dispatcher {
   private inboxRead?: Promise<void>;
   private inboxLogins = new Map<string, { login: string; until: number }>();
   private inboxIdentityCursor = 0;
-  runWatcher: RunWatcher = new RunWatcher(this);
-  scheduler: Scheduler = new Scheduler(this);
+  runWatcher: RunWatcher;
+  scheduler: Scheduler;
   constructor(
     config: DirectConfig,
     jobs: JobStore,
@@ -228,6 +228,17 @@ export class Dispatcher {
     notifier?: Notifier,
     tracing: Tracing = noTracing,
   ) {
+    const collaborators = composeCollaborators(this);
+    this.nudger = collaborators.nudger;
+    this.waitKeeper = collaborators.waitKeeper;
+    this.revertKeeper = collaborators.revertKeeper;
+    this.branchRefresher = collaborators.branchRefresher;
+    this.securityReview = collaborators.securityReview;
+    this.deliveryCheck = collaborators.deliveryCheck;
+    this.ticketCleanup = collaborators.ticketCleanup;
+    this.idleReporter = collaborators.idleReporter;
+    this.runWatcher = collaborators.runWatcher;
+    this.scheduler = collaborators.scheduler;
     this.config = config;
     this.jobs = jobs;
     this.send = send;
@@ -305,6 +316,11 @@ export class Dispatcher {
       startSecurityReview: (event) => this.securityReview.startSecurityReview(event),
       clearApproval: (event) => this.merger.clearApproval(event),
       tick: () => this.tick(),
+      onOperatorTicket: (event) => this.onOperatorTicket(event),
+      onMainFailure: (event) => this.revertKeeper.onMainFailure(event),
+      isHumanReviewAction: (event) => this.reviews.isHumanReviewAction(event),
+      startChangesRound: (event) => this.startChangesRound(event),
+      reportMerge: (repository, number, outcome, sha) => this.merger.report(repository, number, outcome, sha),
     });
     this.reviews = new ReviewIntake({
       config: () => this.config,
@@ -552,62 +568,7 @@ export class Dispatcher {
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
   // the first one; the others are the same event under their own label.
   async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
-    if (input.type === 'release.plan.requested' || input.label?.toLowerCase() === RELEASE_PLAN_AGENT_LABEL)
-      return { status: 'ignored' };
-    const { native_label_added: _proof, ...event } = input;
-    // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
-    if (isOperatorTicket(event, this.config)) return this.onOperatorTicket(event);
-    if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
-    if (event.type !== 'ci.success') {
-      const label = this.pickLabel(event);
-      const human = this.reviews.isHumanReviewAction(event);
-      if (event.pull_request && event.type === 'pull_request.labeled') {
-        if (
-          event.label === REVIEW_ESCALATE_LABEL ||
-          (!human &&
-            event.issue.labels.includes(REVIEW_ESCALATE_LABEL) &&
-            (label !== this.config.changesLabel || (event.label_event && !event.previous_labels)))
-        ) {
-          if (human) await this.humanTookOver(event);
-          return { status: 'review_escalated' };
-        }
-        if (
-          !label &&
-          human &&
-          this.jobs.reviewRounds.has(prKey(event.repository.full_name, event.pull_request.number))
-        ) {
-          await this.humanTookOver(event);
-        }
-      }
-      const result =
-        event.type === 'pull_request.labeled' && event.pull_request && !event.bot && label === this.config.changesLabel
-          ? { status: await this.startChangesRound(event) }
-          : await this.enqueueOne(event, { wake });
-      // An approval label on a pull request that did not start the merge (the event was taken for a round, or it was a duplicate): said once, so that
-      // a silent drop shows in the log and on the status page. A label change that adds the approval reaches approve() (see normalizePullRequest).
-      if (
-        event.type === 'pull_request.labeled' &&
-        event.pull_request &&
-        !event.ci &&
-        event.issue.labels.includes(this.config.approvedLabel)
-      ) {
-        this.merger.report(
-          event.repository.full_name,
-          event.pull_request.number,
-          result.status === 'queued' ? 'round_started' : result.status,
-          null,
-        );
-      }
-      return result;
-    }
-    const labels = [...this.config.routes].filter(([, entry]) => entry.kind === 'ci_success').map(([label]) => label);
-    const results: { status: string }[] = [];
-    for (const label of labels) results.push(await this.enqueueOne({ ...event, label }));
-    return (
-      results.find((result) => result.status === 'queued') ??
-      results.find((result) => result.status === 'deferred') ??
-      results[0] ?? { status: 'duplicate_job' }
-    );
+    return this.admission.enqueue(input, { wake });
   }
 
   async onBodyEdit(event: BodyEditEvent): Promise<string> {

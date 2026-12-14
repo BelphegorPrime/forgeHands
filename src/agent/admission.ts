@@ -4,7 +4,17 @@ import { admittedReleases } from './release-flow.ts';
 import type { Forge } from '../forge/index.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import type { DirectConfig, ForgeEvent, Job, Logger, RouteKind } from '../types.ts';
+import { isOperatorTicket } from './operator.ts';
+import { prKey } from '../utils/keys.ts';
+import {
+  type DirectConfig,
+  type ForgeEvent,
+  type Job,
+  type Logger,
+  REVIEW_ESCALATE_LABEL,
+  type RouteKind,
+} from '../types.ts';
+import { RELEASE_PLAN_AGENT_LABEL } from '../release/plan-agent.ts';
 
 // The places a second pull request, an issue or a commit may take: the admission of one event under one route. It decides whether a run is
 // queued, deferred or refused, and says why in the audit log. Everything it asks of the dispatcher comes through this host.
@@ -43,6 +53,11 @@ export interface AdmissionHost {
   startSecurityReview(event: ForgeEvent): Promise<void>;
   clearApproval(event: ForgeEvent): Promise<void>;
   tick(): Promise<void>;
+  onOperatorTicket(event: ForgeEvent): Promise<{ status: string }>;
+  onMainFailure(event: ForgeEvent): Promise<{ status: string }>;
+  isHumanReviewAction(event: ForgeEvent): boolean;
+  startChangesRound(event: ForgeEvent): Promise<string>;
+  reportMerge(repository: string, number: number, outcome: string, sha: string | null): void;
 }
 
 export class Admission {
@@ -50,6 +65,70 @@ export class Admission {
 
   constructor(host: AdmissionHost) {
     this.host = host;
+  }
+
+  async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
+    if (input.type === 'release.plan.requested' || input.label?.toLowerCase() === RELEASE_PLAN_AGENT_LABEL)
+      return { status: 'ignored' };
+    const { native_label_added: _proof, ...event } = input;
+    // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
+    if (isOperatorTicket(event, this.host.config())) return this.host.onOperatorTicket(event);
+    if (event.type === 'ci.main_failure') return this.host.onMainFailure(event);
+    if (event.type !== 'ci.success') {
+      const label = this.host.pickLabel(event);
+      const human = this.host.isHumanReviewAction(event);
+      if (event.pull_request && event.type === 'pull_request.labeled') {
+        if (
+          event.label === REVIEW_ESCALATE_LABEL ||
+          (!human &&
+            event.issue.labels.includes(REVIEW_ESCALATE_LABEL) &&
+            (label !== this.host.config().changesLabel || (event.label_event && !event.previous_labels)))
+        ) {
+          if (human) await this.host.humanTookOver(event);
+          return { status: 'review_escalated' };
+        }
+        if (
+          !label &&
+          human &&
+          this.host.jobs().reviewRounds.has(prKey(event.repository.full_name, event.pull_request.number))
+        ) {
+          await this.host.humanTookOver(event);
+        }
+      }
+      const result =
+        event.type === 'pull_request.labeled' &&
+        event.pull_request &&
+        !event.bot &&
+        label === this.host.config().changesLabel
+          ? { status: await this.host.startChangesRound(event) }
+          : await this.enqueueOne(event, { wake });
+      // An approval label on a pull request that did not start the merge (the event was taken for a round, or it was a duplicate): said once, so that
+      // a silent drop shows in the log and on the status page. A label change that adds the approval reaches approve() (see normalizePullRequest).
+      if (
+        event.type === 'pull_request.labeled' &&
+        event.pull_request &&
+        !event.ci &&
+        event.issue.labels.includes(this.host.config().approvedLabel)
+      ) {
+        this.host.reportMerge(
+          event.repository.full_name,
+          event.pull_request.number,
+          result.status === 'queued' ? 'round_started' : result.status,
+          null,
+        );
+      }
+      return result;
+    }
+    const labels = [...this.host.config().routes]
+      .filter(([, entry]) => entry.kind === 'ci_success')
+      .map(([label]) => label);
+    const results: { status: string }[] = [];
+    for (const label of labels) results.push(await this.enqueueOne({ ...event, label }));
+    return (
+      results.find((result) => result.status === 'queued') ??
+      results.find((result) => result.status === 'deferred') ??
+      results[0] ?? { status: 'duplicate_job' }
+    );
   }
 
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {

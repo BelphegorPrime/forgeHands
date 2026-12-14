@@ -130,6 +130,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // A change that removes an import lowers the number here in the same commit.
   // 63: the OpenHands gate moved out, and the dispatcher now imports its module (step 4).
   // 61: the review intake (#1424) moved out with its crypto, marker and evidence imports; the dispatcher imports its module.
+  // 60: the admission (#1422) moved out with the operator and route imports; the dispatcher imports its module.
+  // 61: the collaborators are built in composition.ts (#1420), which the dispatcher imports.
   assert.equal(edges.get('src/agent/dispatch.ts')?.length, 61);
 });
 
