@@ -22,5 +22,6 @@ COPY --from=builder --chown=node:node /app/dist/dashboard ./dist/dashboard
 COPY --from=builder --chown=node:node /app/openapi.yaml ./openapi.yaml
 USER node
 ENV NODE_ENV=production
+ENV FORGEHANDS_CONFIG_FILE=/app/data/config.json
 EXPOSE 8080
 CMD ["node", "src/index.ts"]
