@@ -644,6 +644,8 @@ test('signed themed release runs from proposal through feature selection and Epi
               type: 'file',
               path: file,
               encoding: 'base64',
+              // Forgejo always names the blob of a file.
+              sha: 'b'.repeat(40),
               content: Buffer.from(content).toString('base64'),
             });
       }

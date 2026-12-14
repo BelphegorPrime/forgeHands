@@ -354,7 +354,12 @@ export interface Forge {
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
-  getRepository?(repository: string): Promise<{ default_branch: string }>;
+  /** The repository's default branch and, when the forge sends it, its full name (lower case `owner/name`). Absent where the forge cannot say. */
+  getRepository?(repository: string): Promise<{ full_name?: string; default_branch: string }>;
+  /** The number of the open milestone named `version`, created when it is missing. Throws unless the forge reads back the exact milestone. Absent where the forge has no milestones: the release plan does not run there. */
+  ensureMilestone?(repository: string, version: string): Promise<number>;
+  /** Creates an open issue in a milestone and reads it back; resolves to its number. Absent where the forge has no milestones. */
+  createMilestonedIssue?(repository: string, title: string, body: string, milestone: number): Promise<number>;
   dispatchReleaseProposal?(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void>;
   /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
@@ -369,6 +374,21 @@ export interface Forge {
   writeFile?(repository: string, path: string, change: FileWrite): Promise<string | null>;
   /** Resolves to the id of the commit the deletion made (null when the forge did not name one). */
   deleteFile?(repository: string, path: string, change: FileDelete): Promise<string | null>;
+  /** One action run of the repository as the forge sends it, or null when it does not have the run. Hotfix stage and approval checks read it. Absent where the forge has no action runs. */
+  actionRun?(repository: string, runId: string): Promise<Json | null>;
+  /** The jobs of one action run as the forge sends them, or null when it does not have the run. */
+  actionRunJobs?(repository: string, runId: string): Promise<Json | null>;
+  /** The release of a tag as the forge sends it, or null when there is none. Throws on any other failure. */
+  releaseByTag?(repository: string, tag: string): Promise<Json | null>;
+  /** Every pull request (any state) whose head is this branch. Complete or it throws: a partial list must never look like an empty one. */
+  pullsByHead?(repository: string, head: string): Promise<Json[]>;
+  /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
+  createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
+  /** Publishes a release for a tag at a commit (not a draft). Throws when the forge refuses; the caller reads the release back to confirm it. */
+  createRelease?(
+    repository: string,
+    input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
+  ): Promise<void>;
 }
 
 /**
@@ -382,7 +402,7 @@ export type Transport = (
   path: string,
   body?: unknown,
   maxBytes?: number,
-  readTotalCount?: (header: string | null) => void,
+  readPaging?: (paging: { total: string | null; next: boolean }) => void,
 ) => Promise<Json>;
 
 /**

@@ -20,7 +20,7 @@ import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
 import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
 import { runDeploymentStep } from '../../tools/rc-propose-deployment.ts';
-import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
+import { recordThrough } from '../helpers/record-forge.ts';
 import { parseRolloutOutcome } from '../../tools/rc-rollout-ticket.ts';
 import { build, quiet } from '../helpers/direct.ts';
 
@@ -414,9 +414,9 @@ test('a signed release request binds the exact merge, artifact, deployment draft
     image: published.image,
     digest: published.digest,
   };
-  const exactReceipt = await recordVerifiedPrerelease(recordInput, sendRollout);
+  const exactReceipt = await recordThrough(recordInput, sendRollout);
   assert.equal(exactReceipt.status, 'recorded');
-  assert.equal((await recordVerifiedPrerelease(recordInput, sendRollout)).status, 'already_recorded');
+  assert.equal((await recordThrough(recordInput, sendRollout)).status, 'already_recorded');
   const deployWork = join(root, 'infra-work');
   const deployBare = join(root, 'infra.git');
   const deployRepo = 'fixture/infrastructure';

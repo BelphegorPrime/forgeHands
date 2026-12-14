@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type DeploymentDraftForge, proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
-import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
+import { recordThrough } from '../helpers/record-forge.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';
 const old = image + ':1.0.0-rc.9';
@@ -29,7 +29,7 @@ async function verifiedReceipt() {
     image,
     digest,
   };
-  return recordVerifiedPrerelease(input, async (_url, init) => {
+  return recordThrough(input, async (_url, init) => {
     assert.equal(init?.method, 'GET');
     return Response.json({
       id: 8,

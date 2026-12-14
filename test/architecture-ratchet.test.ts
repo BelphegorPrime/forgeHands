@@ -133,7 +133,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 60: the admission (#1422) moved out with the operator and route imports; the dispatcher imports its module.
   // 61: the collaborators are built in composition.ts (#1420), which the dispatcher imports.
   // 62: the run observer port (run-lifecycle.ts, #1423) is imported by the dispatcher.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 62);
+  // 64: the push and body-edit reviews moved to push-review.ts; the dispatcher imports it and re-exports namesOnlyBody.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 64);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
@@ -172,3 +173,29 @@ function cyclicComponents(graph: Map<string, string[]>): string[][] {
   for (const node of graph.keys()) if (!order.has(node)) visit(node);
   return out;
 }
+
+test('the hotfix tools and the record writer call the forge only through Forge methods; the other tools are listed until they move', () => {
+  // A raw Forgejo API path or token header in a tool bypasses the Forge (AGENTS.md). Git's own token header is a git operation, not an API call.
+  const RAW = /\/api\/v1\/|authorization: 'token |'token ' \+ |Authorization: 'token /i;
+  const tools = (dir = 'tools'): string[] =>
+    readdirSync(dir).flatMap((name) => {
+      const path = join(dir, name);
+      return statSync(path).isDirectory() ? tools(path) : path.endsWith('.ts') ? [path.split('\\').join('/')] : [];
+    });
+  const raw = tools()
+    .filter((file) =>
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .some((line) => RAW.test(line) && !line.includes('GIT_CONFIG_VALUE')),
+    )
+    .sort();
+  // Listed: the release-candidate and npm tools, which still build their own API paths. Each one that moves leaves this list.
+  assert.deepEqual(raw, [
+    'tools/npm-post-publication-forgejo.ts',
+    'tools/rc-confirm-rollout.ts',
+    'tools/rc-deployment-forgejo.ts',
+    'tools/rc-merge-check.ts',
+    'tools/rc-open-proposal.ts',
+    'tools/rc-rollout-ticket.ts',
+  ]);
+});

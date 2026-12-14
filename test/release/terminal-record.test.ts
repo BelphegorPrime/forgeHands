@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
+import { recordThrough } from '../helpers/record-forge.ts';
 
 const input = {
   api: new URL('https://forge.example/api/v1/repos/example/repo/'),
@@ -33,7 +33,7 @@ function fixture(responseLost = false) {
 
 test('the verified prerelease receipt durably binds tag, exact commit and image digest, once', async () => {
   const { send, count } = fixture();
-  const result = await recordVerifiedPrerelease(input, send);
+  const result = await recordThrough(input, send);
   assert.deepEqual(result, {
     status: 'recorded',
     release: 21,
@@ -42,9 +42,9 @@ test('the verified prerelease receipt durably binds tag, exact commit and image 
     image: input.image,
     digest: input.digest,
   });
-  assert.equal((await recordVerifiedPrerelease(input, send)).status, 'already_recorded');
+  assert.equal((await recordThrough(input, send)).status, 'already_recorded');
   await assert.rejects(
-    recordVerifiedPrerelease({ ...input, digest: 'sha256:' + 'c'.repeat(64) }, send),
+    recordThrough({ ...input, digest: 'sha256:' + 'c'.repeat(64) }, send),
     /release_record_conflict/,
   );
   assert.equal(count(), 1);
@@ -52,6 +52,6 @@ test('the verified prerelease receipt durably binds tag, exact commit and image 
 
 test('a lost release-create response is reconciled by reading the same exact receipt', async () => {
   const { send, count } = fixture(true);
-  assert.equal((await recordVerifiedPrerelease(input, send)).status, 'already_recorded');
+  assert.equal((await recordThrough(input, send)).status, 'already_recorded');
   assert.equal(count(), 1);
 });

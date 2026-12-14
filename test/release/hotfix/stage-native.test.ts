@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { readNativeHotfixStage } from '../../../src/release/hotfix/stage-native.ts';
 import { encodeHotfixStageDispatch } from '../../../src/release/hotfix/stage-receipt.ts';
 
@@ -32,7 +33,6 @@ const expected = {
   pullNumber: 1168,
   reviewedSha: head,
   stageService: actor.login,
-  token: 'fixture-only',
   trustedWorkflowCommit: (sha: string) => sha === master,
 };
 const now = () => Date.parse('2026-12-13T04:20:00Z');
@@ -85,7 +85,7 @@ function fixture(changes: Record<string, unknown> = {}, jobChanges: Record<strin
 
 test('reconstruct the minimal stage receipt from exact successful native Forgejo job', async () => {
   const api = fixture();
-  assert.deepEqual(await readNativeHotfixStage(expected, api.send, now), {
+  assert.deepEqual(await readNativeHotfixStage(expected, hotfixForgeOn(api.send), now), {
     receipt,
     completionTime: Date.parse(run.stopped),
   });
@@ -106,15 +106,15 @@ test('reject untrusted runs, different staged heads, mismatched digest and stale
     { created: '2026-12-01T04:15:00Z', stopped: '2026-12-01T04:16:00Z', updated: '2026-12-01T04:16:01Z' },
   ]) {
     const api = fixture(change);
-    assert.equal(await readNativeHotfixStage(expected, api.send, now), null);
+    assert.equal(await readNativeHotfixStage(expected, hotfixForgeOn(api.send), now), null);
     assert.deepEqual(api.calls(), [1, 0]);
   }
   const api = fixture();
-  assert.equal(await readNativeHotfixStage({ ...expected, reviewedSha: base }, api.send, now), null);
+  assert.equal(await readNativeHotfixStage({ ...expected, reviewedSha: base }, hotfixForgeOn(api.send), now), null);
 });
 
 test('reject a wrong job or concurrent rerun after reading its success', async () => {
   for (const api of [fixture({}, { attempt: 2 }), fixture({}, { run_id: 21 }), fixture({}, {}, true)]) {
-    assert.equal(await readNativeHotfixStage(expected, api.send, now), null);
+    assert.equal(await readNativeHotfixStage(expected, hotfixForgeOn(api.send), now), null);
   }
 });

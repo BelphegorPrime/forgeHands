@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { decodeBase64, decodeKnowledgeText } from '../forge/knowledge.ts';
-import type { Transport } from '../types/forge.ts';
+import type { Comment, Forge } from '../types/forge.ts';
 import { releasePlanMarker } from '../utils/markers.ts';
 import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
@@ -10,8 +10,20 @@ import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
 type Plan = Parameters<typeof planRequestMatches>[1];
 type Bound = Extract<Awaited<ReturnType<typeof readReleasePlanProposal>>, { status: 'proposed' }>;
+// The reads and writes of the release plan, all through the forge (AGENTS.md). Only a forge that can list files and issues and name the
+// token's user can run the plan; the guard says so rather than the caller.
+type ReleaseForge = Forge &
+  Required<Pick<Forge, 'getRepository' | 'readFile' | 'listIssues' | 'agentLogin'>> &
+  Pick<Forge, 'getIssue' | 'branchTip' | 'listComments' | 'addComment'>;
+function isReleaseForge(forge: Forge): forge is ReleaseForge {
+  return !!forge.getRepository && !!forge.readFile && !!forge.listIssues && !!forge.agentLogin;
+}
+function releaseForge(forge: Forge): ReleaseForge {
+  if (!isReleaseForge(forge))
+    throw new Error('release plan forge cannot read repositories, files, issues or the token user');
+  return forge;
+}
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
-const forgeCap = 512 * 1024;
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
 
@@ -24,38 +36,24 @@ function oneLine(value: unknown, limit: number) {
     : '';
 }
 
-async function verifiedInputs(call: Transport, plan: Plan) {
-  const repo = asRecord(await call(plan.repository, 'GET', '', undefined, forgeCap));
+async function verifiedInputs(forge: ReleaseForge, plan: Plan) {
+  const repo = await forge.getRepository(plan.repository);
   if (
     typeof repo.full_name !== 'string' ||
     repo.full_name.toLowerCase() !== plan.repository ||
-    typeof repo.default_branch !== 'string' ||
     !repo.default_branch ||
     repo.default_branch.length > 255
   )
     throw new Error('release plan repository is not verified');
-  const tip = asRecord(
-    await call(plan.repository, 'GET', '/branches/' + encodeURIComponent(repo.default_branch), undefined, forgeCap),
-  );
-  const commit = asRecord(tip.commit).id;
-  if (tip.name !== repo.default_branch || !sha(commit)) throw new Error('release plan branch tip is not verified');
+  const commit = await forge.branchTip(plan.repository, repo.default_branch);
+  if (!sha(commit)) throw new Error('release plan branch tip is not verified');
   const fixedPaths = ['README.md', 'docs/GETTING_STARTED.md', 'docs/decisions.md'];
   const file = async (path: string, optional = false) => {
-    const route = '/contents/' + path + '?ref=' + commit;
-    let entry: Record<string, unknown>;
-    try {
-      entry = asRecord(await call(plan.repository, 'GET', route, undefined, forgeCap));
-    } catch (error) {
-      if (optional && error instanceof Error && error.message === 'GET ' + route + ' -> HTTP 404') return null;
-      throw error;
-    }
-    if (
-      entry.type !== 'file' ||
-      entry.path !== path ||
-      entry.encoding !== 'base64' ||
-      typeof entry.content !== 'string'
-    )
+    const entry = await forge.readFile(plan.repository, path, commit);
+    if (entry === null) {
+      if (optional) return null;
       throw new Error('release plan repository file is not verified');
+    }
     const bytes = decodeBase64(entry.content);
     const decoded = bytes && decodeKnowledgeText(bytes, 192 * 1024);
     if (!decoded) throw new Error('release plan repository text is not verified');
@@ -70,16 +68,9 @@ async function verifiedInputs(call: Transport, plan: Plan) {
   const docs = (
     await Promise.all(fixedPaths.map(async (path) => ({ path, text: (await file(path, true))?.slice(0, 3_000) })))
   ).filter((entry) => entry.text !== undefined);
-  const backlog = await call(
-    plan.repository,
-    'GET',
-    '/issues?state=open&type=issues&limit=30&page=1',
-    undefined,
-    forgeCap,
-  );
+  const backlog = await forge.listIssues(plan.repository, { state: 'open', limit: 30, page: 1 });
   if (!Array.isArray(backlog) || backlog.length > 30) throw new Error('release plan backlog is not verified');
   const issues = backlog
-    .map(asRecord)
     .filter(
       (row) => row.state === 'open' && row.pull_request == null && positive(row.number) && row.number !== plan.issue,
     )
@@ -142,7 +133,7 @@ export async function publishedReleasePlan(directory: string, repository: string
   });
 }
 
-async function postOnce(directory: string, plan: Plan, bound: Bound, call: Transport) {
+async function postOnce(directory: string, plan: Plan, bound: Bound, forge: ReleaseForge) {
   return withPrivatePlanDirectory(directory, async () => {
     const key = planKey(plan.repository, plan.issue);
     const receipt = key + '.comment';
@@ -152,31 +143,25 @@ async function postOnce(directory: string, plan: Plan, bound: Bound, call: Trans
       return row.digest === bound.digest && positive(row.id) ? row.id : null;
     }
     const body = commentFor(bound);
-    const path = '/issues/' + plan.issue + '/comments';
-    const self = asRecord(await call('', 'GET', '/user', undefined, forgeCap));
-    if (!positive(self.id)) throw new Error('release proposal comment identity unavailable');
-    const authenticatedId = self.id;
-    function matching(raw: unknown) {
-      const row = asRecord(raw);
-      return positive(row.id) && row.body === body && asRecord(row.user).id === authenticatedId ? row.id : null;
+    const login = await forge.agentLogin();
+    if (!login) throw new Error('release proposal comment identity unavailable');
+    // The forge answers a post with no id, so the comment is read back and matched by its text and its author.
+    function matching(row: Comment) {
+      return positive(row.id) && row.body === body && (row.user?.login ?? '').toLowerCase() === login ? row.id : null;
     }
-    let id: number | null = null;
     const reserve = await reservePlanSlot(directory, key + '.comment-attempt', bound.digest);
     if (reserve === 'different') return null;
     if (reserve === 'won') {
       try {
-        id = matching(await call(plan.repository, 'POST', path, { body }, forgeCap));
+        await forge.addComment(plan.repository, plan.issue, body, 'issue');
       } catch {
         // A timeout may have committed the comment. Never repeat the write blindly.
       }
     }
-    if (id === null) {
-      const comments = await call(plan.repository, 'GET', path, undefined, forgeCap);
-      if (!Array.isArray(comments)) return null;
-      const matches = comments.map(matching).filter(positive);
-      if (matches.length !== 1) return null;
-      id = matches[0];
-    }
+    const comments = await forge.listComments(plan.repository, plan.issue, 50, 'issue');
+    const matches = comments.map(matching).filter(positive);
+    if (matches.length !== 1) return null;
+    const id = matches[0];
     return (await reservePlanSlot(directory, receipt, JSON.stringify({ digest: bound.digest, id }))) === 'different'
       ? null
       : id;
@@ -185,11 +170,11 @@ async function postOnce(directory: string, plan: Plan, bound: Bound, call: Trans
 
 export async function currentReleasePlan(
   directory: string,
-  call: Transport,
+  forge: Pick<Forge, 'getIssue'>,
   repository: string,
   issue: number,
 ): Promise<Plan | null> {
-  const parent = asRecord(await call(repository, 'GET', '/issues/' + issue, undefined, forgeCap));
+  const parent = await forge.getIssue(repository, issue);
   if (
     parent.number !== issue ||
     parent.state !== 'open' ||
@@ -203,8 +188,8 @@ export async function currentReleasePlan(
   return (await withPrivatePlanDirectory(directory, () => planRequestMatches(directory, plan))) ? plan : null;
 }
 
-export async function releasePlanAgentInput(call: Transport, plan: Plan) {
-  const context = await verifiedInputs(call, plan);
+export async function releasePlanAgentInput(forge: Forge, plan: Plan) {
+  const context = await verifiedInputs(releaseForge(forge), plan);
   return {
     baseline: context.baseline,
     commit: context.commit,
@@ -222,14 +207,14 @@ export async function releasePlanAgentInput(call: Transport, plan: Plan) {
 
 export async function publishReleasePlanAgentAnswer(
   directory: string,
-  call: Transport,
+  forge: Forge,
   repository: string,
   issue: number,
   baseline: string,
   commit: string,
   message: string,
 ) {
-  const plan = await currentReleasePlan(directory, call, repository, issue);
+  const plan = await currentReleasePlan(directory, forge, repository, issue);
   if (!plan) return blocked('release_plan_request_changed');
   let bound = await readReleasePlanProposal(directory, repository, issue, plan.request);
   if (bound.status === 'blocked') {
@@ -241,7 +226,7 @@ export async function publishReleasePlanAgentAnswer(
   if (bound.status !== 'proposed') return bound;
   if (bound.proposal.sourceCommit !== commit || bound.proposal.baseline !== baseline)
     return blocked('release_plan_proposal_mismatch');
-  const commentId = await postOnce(directory, plan, bound, call);
+  const commentId = await postOnce(directory, plan, bound, releaseForge(forge));
   return commentId
     ? ({ status: 'proposed', digest: bound.digest, commentId } as const)
     : blocked('release_plan_comment_unconfirmed');

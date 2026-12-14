@@ -42,6 +42,25 @@ runHistory:
   retentionDays: 90
 ```
 
+A top-level `forges:` list names the forge servers, one entry each. It holds
+only names and the environment variables that carry each server's token and
+webhook secret, never the values:
+
+```yaml
+forges:
+  - name: alpha
+    kind: forgejo
+    url: https://alpha.example
+    tokenEnv: ALPHA_TOKEN
+    webhookSecretEnv: ALPHA_WEBHOOK_SECRET
+```
+
+Without `forges:`, the flat `forge` settings and `FORGE_TOKEN` name one server
+called `default`. Each entry is checked when the file is read: an unknown kind,
+a URL with a path, a missing environment variable or a secret shorter than 16
+characters stops the start and names the entry. Routing repositories and
+webhooks to the named servers is not part of this list yet.
+
 The [settings mapping](../src/runtime/config-schema.ts) lists all supported
 section fields and their legacy variable names. Duplicate keys, aliases,
 custom tags, unknown fields and incorrect YAML types are rejected.

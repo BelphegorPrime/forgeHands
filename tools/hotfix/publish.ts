@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { readCappedBody } from '../../src/forge/knowledge.ts';
 import type { PipelineTags } from '../../src/release/commit-tag.ts';
 import { confirmHotfixDispatch } from '../../src/release/hotfix/dispatch-tag.ts';
 import { createHotfixMergeChecks } from '../../src/release/hotfix/merge-checks.ts';
 import { hotfixApprovalTitle } from '../../src/release/hotfix/operator-approval.ts';
+import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
+import { runnerForge } from '../../src/release/runner-forge.ts';
 import { nativeHotfixStageRunId, readNativeHotfixStage } from '../../src/release/hotfix/stage-native.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
-import { decodeRecord } from '../../src/utils/decoder.ts';
 import { verifyPublishedRcImage } from '../rc-image-check.ts';
 import { recordVerifiedPrerelease } from '../rc-record-release.ts';
 
@@ -137,9 +137,11 @@ export async function publishHotfix({
     const trustedWorkflowCommit = (sha: string) =>
       master.has(sha) && git('none', 'rev-parse', '--verify', sha + stagePath) === stageBlob;
 
+    // The runner's forge token reads the forge (AGENTS.md); the publication tag token is not used for reads.
+    const reads = hotfixReads(runnerForge(server, token, send));
     const stage = await readNativeHotfixStage(
-      { runId: stageRunId, pullNumber, reviewedSha, stageService, token, trustedWorkflowCommit },
-      send,
+      { runId: stageRunId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit },
+      reads,
       now,
     );
     if (!stage || tag !== 'v' + stage.receipt.binding.nextVersion) return blocked('hotfix_stage_receipt_unverified');
@@ -166,17 +168,7 @@ export async function publishHotfix({
 
     const readPull = async (repo: string, n: number): Promise<PullRequest> => {
       if (repo !== project || n !== pullNumber) throw new Error('hotfix_pull_unavailable');
-      const response = await send(new URL('/api/v1/repos/' + project + '/pulls/' + n, server), {
-        headers: { authorization: 'token ' + token, accept: 'application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok) throw new Error('hotfix_pull_unavailable');
-      const body = await readCappedBody(response, 256 * 1024);
-      if (!body) throw new Error('hotfix_pull_unavailable');
-      const decoded = decodeRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)));
-      if (!decoded.ok) throw new Error('hotfix_pull_unavailable');
-      return decoded.value as unknown as PullRequest;
+      return reads.getPull(repo, n);
     };
     const exactTagRef = 'refs/tags/' + tag;
     function scope(repo: string, name: string) {
@@ -249,9 +241,8 @@ export async function publishHotfix({
         operator,
         tag,
         runId,
-        token,
+        forge: reads,
         tags,
-        send,
         now,
         evidence: { kind: 'forgejo', runId: stageRunId, stageService, trustedWorkflowCommit },
       },
@@ -307,7 +298,6 @@ export async function recordHotfixImage(
     FORGEJO_REPOSITORY?.toLowerCase() !== project
   )
     return blocked('hotfix_publish_workflow_not_enrolled');
-  const api = new URL('/api/v1/repos/' + project + '/', server);
   try {
     const artifact = await verifyPublishedRcImage(tag, sha, send);
     const ref = 'refs/tags/' + tag;
@@ -347,10 +337,14 @@ export async function recordHotfixImage(
     );
     if (observed.status !== 0 || observed.stdout.trimEnd() !== sha + '\t' + ref)
       return blocked('hotfix_tag_not_verified');
-    return await recordVerifiedPrerelease(
-      { api, token: TAG_TOKEN, tag, commitSha: sha, image: artifact.image, digest: artifact.digest },
-      send,
-    );
+    return await recordVerifiedPrerelease({
+      forge: runnerForge(server, TAG_TOKEN, send),
+      repository: project,
+      tag,
+      commitSha: sha,
+      image: artifact.image,
+      digest: artifact.digest,
+    });
   } catch (error) {
     return blocked(
       error instanceof Error && error.message === 'image_registry_unavailable'

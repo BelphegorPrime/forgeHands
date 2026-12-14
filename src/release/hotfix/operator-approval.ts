@@ -1,10 +1,9 @@
 import { decodeRecord } from '../../utils/decoder.ts';
-import { fetchRunObject } from './run-read.ts';
+import type { Forge } from '../../types/forge.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
 import { readHotfixWorker } from './worker.ts';
 
 const project = 'marcel/forgehands';
-const origin = 'https://git.szb.marcel.codes';
 const workflow = 'hotfix-publish.yaml';
 const ttlMs = 15 * 60_000;
 const oid = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
@@ -44,14 +43,13 @@ export async function readHotfixOperatorApproval(
     workflowSha: string;
     operator: string;
     runId: string;
-    token: string;
     enabled: boolean;
     stage?: { runId: string; completionTime: number };
   },
-  send: typeof fetch = fetch,
+  forge: Required<Pick<Forge, 'actionRun' | 'actionRunJobs'>>,
   now = () => Date.now(),
 ) {
-  const { runId, workflowSha, operator, token, pullNumber, headSha, mergeSha, tag, fixSha, publishedBaseSha } = input;
+  const { runId, workflowSha, operator, pullNumber, headSha, mergeSha, tag, fixSha, publishedBaseSha } = input;
   const binding = readHotfixWorker(input.binding);
   const title = hotfixApprovalTitle(input);
   const stage = input.stage;
@@ -67,12 +65,10 @@ export async function readHotfixOperatorApproval(
     !oid(workflowSha) ||
     !/^[1-9][0-9]{0,15}$/.test(runId) ||
     !positive(id) ||
-    !/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(operator) ||
-    !/^[\x21-\x7e]{1,512}$/.test(token)
+    !/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(operator)
   )
     return null;
-  const api = new URL('/api/v1/repos/' + project + '/actions/runs/' + runId, origin);
-  const fetchObject = (url: URL) => fetchRunObject(send, url, token);
+  const fetchRun = () => forge.actionRun(project, runId);
   function matchesInputs(value: unknown) {
     if (typeof value !== 'string' || value.length > 64 * 1024) return false;
     const payload = record(JSON.parse(value));
@@ -90,7 +86,7 @@ export async function readHotfixOperatorApproval(
   }
 
   async function readRun() {
-    const run = record(await fetchObject(api));
+    const run = record(await fetchRun());
     const repo = record(run?.repository);
     const actor = record(run?.trigger_user);
     const created = timestamp(run?.created);
@@ -123,7 +119,7 @@ export async function readHotfixOperatorApproval(
   try {
     const first = await readRun();
     if (!first) return null;
-    const jobs = await fetchObject(new URL(api.href + '/jobs'));
+    const jobs = await forge.actionRunJobs(project, runId);
     const job = Array.isArray(jobs) && jobs.length === 1 ? record(jobs[0]) : null;
     if (
       !positive(job?.id) ||

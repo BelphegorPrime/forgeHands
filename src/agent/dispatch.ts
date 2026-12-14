@@ -8,6 +8,9 @@ import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
+import { namesOnlyBody, PushReview } from './push-review.ts';
+import { MergedTickets } from './merged-tickets.ts';
+export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
 import { ReviewIntake } from './review-intake.ts';
@@ -49,7 +52,7 @@ import {
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
-import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
+import { agentBranch, isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
@@ -62,7 +65,6 @@ import {
   writeLimitRecord,
 } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
@@ -191,6 +193,10 @@ export class Dispatcher {
   readonly admission: Admission;
   /** The review intake: verdicts on pull requests, changes rounds and escalations (see ./review-intake.ts). */
   readonly reviews: ReviewIntake;
+  /** The reviews that start from a commit on a branch (see ./push-review.ts). */
+  private readonly pushReview: PushReview;
+  /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
+  private readonly mergedTickets: MergedTickets;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
   e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
@@ -264,8 +270,8 @@ export class Dispatcher {
     this.dry = new DryLog(logger);
     this.openhands = createOpenHandsApi(() => ({ config: this.config, send: this.send, dry: this.dry }));
     this.transport = createTransport(config, send, this.dry);
-    this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
-      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
+    this.forge = createForge(config, (repository, method, path, body, maxBytes, readPaging) =>
+      this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readPaging),
     );
     this.operatorInbox = new OperatorInbox({
       forge: this.forge,
@@ -324,6 +330,56 @@ export class Dispatcher {
       isHumanReviewAction: (event) => this.reviews.isHumanReviewAction(event),
       startChangesRound: (event) => this.startChangesRound(event),
       reportMerge: (repository, number, outcome, sha) => this.merger.report(repository, number, outcome, sha),
+    });
+    // The getters read the dispatcher at call time, so a member replaced later is seen (see ./composition.ts).
+    const d = this;
+    this.mergedTickets = new MergedTickets({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get waitKeeper() {
+        return d.waitKeeper;
+      },
+      get revertKeeper() {
+        return d.revertKeeper;
+      },
+      get ticketCleanup() {
+        return d.ticketCleanup;
+      },
+      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+    });
+    this.pushReview = new PushReview({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get merger() {
+        return d.merger;
+      },
+      get sweep() {
+        return d.sweep;
+      },
+      enqueue: (event) => d.enqueue(event),
     });
     this.reviews = new ReviewIntake({
       config: () => this.config,
@@ -574,140 +630,13 @@ export class Dispatcher {
     return this.admission.enqueue(input, { wake });
   }
 
-  async onBodyEdit(event: BodyEditEvent): Promise<string> {
-    const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
-    if (!label) return 'no_review_route';
-    let login: string | null | undefined;
-    try {
-      login = await this.forge.agentLogin?.();
-    } catch (error) {
-      this.logger.error('could not read agent login:', error.message);
-    }
-    if (!login) return 'agent_login_unknown';
-    if (event.sender.login?.toLowerCase() !== login.toLowerCase()) return 'not_agent_edit';
-    const repository = event.repository.full_name;
-    const number = event.pull_request;
-    let pr: Json;
-    try {
-      pr = await this.forge.getPull(repository, number);
-    } catch (error) {
-      this.logger.error('could not read pull request #' + number + ':', error.message);
-      return 'pull_unreadable';
-    }
-    if (!pr || pr.state !== 'open' || pr.merged || pullBranch(pr) !== event.branch) return 'no_open_pull';
-    const ticket = issueOfBranch(pullBranch(pr));
-    if (
-      ticket === null ||
-      (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase())
-    )
-      return 'not_an_agent_branch';
-    const sha: string = pr.head.sha;
-    if (typeof sha !== 'string' || sha.toLowerCase() !== event.after.toLowerCase()) return 'stale_push';
-    const issue = ticket;
-    if (this.sweep.activeOn(repository, number, ticketKey(repository, issue))) return 'review_active';
-    const verdict = await this.merger.reviewOf(repository, number, sha, true);
-    if (verdict.ok || verdict.reason !== 'not_ok') return 'not_not_ok';
-    const evidence = verdict.evidence;
-    if (
-      !evidence ||
-      !(this.config.allowedSenders?.has(evidence.author) ?? evidence.author === login.toLowerCase()) ||
-      !namesOnlyBody(evidence.body.split('\n'), sha)
-    )
-      return 'not_body_only';
-    const mark = 'bodyrereview:' + ticketKey(repository, number) + '@' + sha;
-    if (this.jobs.noted(mark)) return 'rereview_used';
-    // Reserve before awaiting CI so concurrent deliveries cannot start another review.
-    this.jobs.note(mark);
-    await this.jobs.persist();
-    const state = await this.merger.ciGreen(repository, sha);
-    if (!state) return 'ci_not_green';
-    return (
-      await this.enqueue({
-        ...this.sweep.eventOf(repository, pr, { issue, bot: false }, sha, label, state),
-        rereview: true,
-      })
-    ).status;
+  onBodyEdit(event: BodyEditEvent): Promise<string> {
+    return this.pushReview.onBodyEdit(event);
   }
 
-  // REVIEW_WITHOUT_CI: a commit arrived on a branch (a push, or a pull request opened or updated). When it is the head of an open pull request of
-  // an agent or a listed bot, in a repository that has no CI at that commit, no CI run will ever report, so the review starts as a green run
-  // would have: the same event, the same key per commit, the same security review. Anything unclear (the forge cannot be read, the pull request
-  // is gone or has moved on) starts nothing; the next event tries again.
-  async onBranchPush(event: BranchPushEvent): Promise<string> {
-    if (!this.config.reviewWithoutCi || !this.config.forgeAccess) return 'review_without_ci_off';
-    const label = [...this.config.routes].find(([, route]) => route.kind === 'ci_success')?.[0];
-    if (!label) return 'no_review_route';
-    const repository = event.repository.full_name;
-    let pr: Json;
-    try {
-      if (event.pull_request) pr = await this.forge.getPull(repository, event.pull_request);
-      else
-        pr = (await this.forge.listPulls(repository, { state: 'open', limit: 50 })).find(
-          (entry: Json) => pullBranch(entry) === event.branch && entry.state === 'open',
-        );
-    } catch (error) {
-      this.logger.error(
-        'could not look for the pull request of ' + repository + ' ' + event.branch + ':',
-        error.message,
-      );
-      return 'pull_unreadable';
-    }
-    if (!pr || pr.state !== 'open' || pr.merged || pullBranch(pr) !== event.branch) return 'no_open_pull';
-    if (pr.head?.repo?.full_name && pr.head.repo.full_name.toLowerCase() !== repository.toLowerCase())
-      return 'not_an_agent_branch';
-    const bot = isBotPull(
-      { authors: this.config.botAuthors, prefixes: this.config.botBranchPrefixes, repos: this.config.botRepos },
-      pr,
-      repository,
-    );
-    const ticket = issueOfBranch(pullBranch(pr));
-    if (!bot && ticket === null) return 'not_an_agent_branch';
-    // As for a CI outcome: an agent's commit counts only from a sender who may trigger runs; a bot is let in by BOT_AUTHORS.
-    if (
-      !bot &&
-      this.config.allowedSenders &&
-      !this.config.allowedSenders.has(String(event.sender.login || '').toLowerCase())
-    )
-      return 'sender_not_allowed';
-    const sha: string = pr.head.sha;
-    // The head of the pull request is read from the forge; an event for another commit is older or newer news and says nothing about it.
-    if (typeof sha !== 'string' || sha.toLowerCase() !== event.after.toLowerCase()) return 'stale_push';
-    try {
-      const status = await this.forge.commitStatus(repository, sha);
-      if (status?.total_count > 0) return 'ci_expected';
-    } catch (error) {
-      this.logger.error('commit status failed:', error.message);
-      return 'ci_unknown';
-    }
-    if (!(await this.merger.noWorkflows(repository, sha))) return 'ci_expected';
-    const number = pr.number;
-    const issue = {
-      number: bot ? number : ticket!,
-      title: String(pr.title || '').slice(0, 1000),
-      body: String(pr.body || '').slice(0, 50000),
-      html_url: pr.html_url || null,
-      comments: Number.isSafeInteger(pr.comments) && pr.comments > 0 ? pr.comments : 0,
-      labels: [] as string[],
-    };
-    const ci: ForgeEvent = {
-      type: 'ci.success',
-      source: this.forge.kind,
-      action: 'no_ci',
-      ...(bot ? { bot: true } : {}),
-      label,
-      repository: event.repository,
-      issue,
-      pull_request: { number, head_ref: pullBranch(pr), html_url: pr.html_url || null },
-      ci: { run_id: null, workflow: '', commit_sha: sha, status: 'no_ci', html_url: null },
-      sender: event.sender,
-    };
-    const result = await this.enqueue(ci);
-    // One line per commit that started something; a duplicate (the push and the pull request event of one commit) says nothing more.
-    if (result.status === 'queued' || result.status === 'deferred')
-      this.logger.error(
-        repository + '#' + number + ': no CI in ' + repository + ', reviewing ' + sha.slice(0, 7) + ' without it',
-      );
-    return result.status;
+  // REVIEW_WITHOUT_CI: see PushReview (./push-review.ts).
+  onBranchPush(event: BranchPushEvent): Promise<string> {
+    return this.pushReview.onBranchPush(event);
   }
 
   // A native review (VERDICT_SOURCE review or both) arrived. An approval asks the merger to look at the reviews of the head commit; the merger
@@ -1340,9 +1269,9 @@ export class Dispatcher {
     path: string,
     body?: unknown,
     maxBytes?: number,
-    readTotalCount?: (header: string | null) => void,
+    readPaging?: (paging: { total: string | null; next: boolean }) => void,
   ): Promise<Json> {
-    return this.transport(event.repository.full_name, method, path, body, maxBytes, readTotalCount);
+    return this.transport(event.repository.full_name, method, path, body, maxBytes, readPaging);
   }
 
   // The reviewer approved the pull request (label): merge it when the operator's policy for the repository allows.
@@ -1557,97 +1486,9 @@ export class Dispatcher {
     return outcome.join(', ') || 'nothing_ready';
   }
 
-  // A pull request of an agent issue (branch ai/issue-<n>) that was merged by somebody else (a human, for protected paths) leaves its ticket
-  // open, because the agents' pull request texts do not always say "Closes #n"; the tickets that wait for it then wait for ever. After a
-  // push to the default branch, close the tickets whose agent pull request was merged into it. Closing sends the usual "issue closed"
-  // event, which starts what waits. Best effort.
-  async closeMergedTickets(event: PushEvent): Promise<number> {
-    if (!this.config.forgeAccess) return 0;
-    await this.waitKeeper.releaseFileWaitsNow();
-    const repository = event.repository.full_name;
-    let closed = 0;
-    try {
-      const pulls = await this.forge.listPulls(repository, { state: 'closed', sort: 'recentupdate', limit: 20 });
-      for (const pr of Array.isArray(pulls) ? pulls : []) {
-        const reverted = /^ai\/revert-(\d+)$/.exec(pullBranch(pr));
-        if (
-          reverted &&
-          pr.merged &&
-          (!event.repository.default_branch || !pr.base?.ref || pr.base.ref === event.repository.default_branch)
-        ) {
-          await this.revertKeeper.markRevertedMerge(repository, Number(reverted[1]), Number(pr.number));
-          closed += (await this.revertKeeper.revertMerged(repository, pr, Number(reverted[1]))) ? 1 : 0;
-          continue;
-        }
-        const issueNumber = issueOfBranch(pullBranch(pr));
-        if (
-          issueNumber === null ||
-          !pr.merged ||
-          (event.repository.default_branch && pr.base?.ref && pr.base.ref !== event.repository.default_branch)
-        )
-          continue;
-        // A merged pull request whose change was reverted: its ticket is reopened by the revert, not closed again here.
-        if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
-        const number = issueNumber;
-        const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
-          if (!epicClosureHeld(this.config, repository)) throw error;
-          this.logger.error(
-            repository + '#' + number + ': holding merge-driven close; Epic classification unavailable',
-          );
-          return null;
-        });
-        if (issue && issue.state === 'closed' && !issue.pull_request) {
-          await this.ticketCleanup.markClosed(ticketKey(repository, number));
-          this.noteTicket(ticketKey(repository, number), { closed_seen_at: this.now() });
-        }
-        if (!issue || issue.state !== 'open' || issue.pull_request) continue;
-        if (await holdEpicMergeClose(this.config, this.forge, this.jobs, repository, number, this.logger, issue))
-          continue;
-        // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
-        if (this.closedSinceMerge(ticketKey(repository, number), Date.parse(pr.merged_at as string))) continue;
-        // A forge may refuse to close the ticket (Forgejo answers 412 while issues it depends on are open). That must neither stop the other
-        // tickets of this pass nor repeat every push (and comment every time): the refusal is remembered for six hours.
-        const ticket = ticketKey(repository, number);
-        if ((this.ticketCleanup.closeRefused.get(ticket) || 0) > this.now()) continue;
-        try {
-          await this.forge.closeIssue(repository, number);
-        } catch (error) {
-          this.ticketCleanup.closeRefused.set(ticket, this.now() + 6 * 3600000);
-          this.logger.error(
-            'could not close #' +
-              number +
-              ' of ' +
-              repository +
-              ' (its pull request #' +
-              pr.number +
-              ' is merged), trying again in six hours:',
-            error.message,
-          );
-          continue;
-        }
-        await this.forge.addComment(
-          repository,
-          number,
-          'ForgeHands: closed, the pull request #' + pr.number + ' for this ticket is merged.',
-          'issue',
-        );
-        await this.ticketCleanup.markClosed(ticket);
-        this.noteTicket(ticket, { closed_seen_at: this.now() });
-        this.noteTicket(ticket, { merged_at: Date.parse(pr.merged_at as string) || this.now(), merged_by: 'human' });
-        closed += 1;
-      }
-    } catch (error) {
-      this.logger.error('could not close the tickets of merged pull requests:', error.message);
-    }
-    return closed;
-  }
-
-  // Whether the ledger saw the ticket closed after its pull request was merged at `mergedAt`.
-  private closedSinceMerge(ticket: string, mergedAt: number): boolean {
-    if (!Number.isFinite(mergedAt)) return false;
-    return this.jobs
-      .list()
-      .some((job) => job.key.toLowerCase().startsWith(ticket + ':') && (job.closed_seen_at ?? 0) >= mergedAt);
+  // A merged pull request's ticket is closed by the push that merged it; see MergedTickets (./merged-tickets.ts).
+  closeMergedTickets(event: PushEvent): Promise<number> {
+    return this.mergedTickets.closeMergedTickets(event);
   }
 
   // The worker label of the ticket's last run: the trigger that starts it again (an issue route, not a planner's label; the newest run wins).
@@ -2441,25 +2282,4 @@ export class Dispatcher {
     // Tick is already exclusive; outside callers still enter the same lock.
     return lock === DISPATCH_LOCK_HELD ? start() : this.exclusive(start);
   }
-}
-
-export function namesOnlyBody(lines: string[], head?: string): boolean {
-  const findings = lines.map((line) => line.trim()).filter(Boolean);
-  const heading = /^(?:##\s+)?Verdict:\s*NOT OK$/i.test(findings[0] ?? '');
-  if (heading) {
-    findings.shift();
-    const reviewed = /^Reviewed head:\s*([a-f0-9]{40}|[a-f0-9]{64})$/i.exec(findings[0] ?? '');
-    if (head && reviewed?.[1] !== head) return false;
-    if (reviewed) findings.shift();
-    if (findings[0] === 'This review was generated by an AI agent (OpenHands) on behalf of the requester.')
-      findings.shift();
-  } else if (head) return false;
-  return (
-    findings.length > 0 &&
-    findings.every(
-      (line) =>
-        /\b(pr|pull request)?\s*(body|description)\b|acceptance evidence/i.test(line) &&
-        !/[\w./-]+\.(ts|js|json|md|yml|yaml|sh)\b|`[^`]+`/.test(line),
-    )
-  );
 }

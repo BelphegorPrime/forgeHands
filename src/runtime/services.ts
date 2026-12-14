@@ -6,6 +6,7 @@ import { loadConfig } from './config/load.ts';
 import { DeliveryStore } from '../store/delivery-store.ts';
 import { JobStore } from '../store/job-store.ts';
 import type { Config, DirectConfig, Logger } from '../types.ts';
+import { resolveForgeInstances } from '../forge/instances.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
 import { createFileService, type FileService, type StateFiles } from './files.ts';
@@ -50,6 +51,8 @@ function configFromFile(
   file: ConfigFile,
 ): NodeJS.ProcessEnv {
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
+  // Checked here so a bad forges list stops the start (or is refused on reload) and names the entry at fault.
+  resolveForgeInstances(file.forges, effective);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
     throw new Error('storage.directory cannot be combined with DATA_FILE or JOBS_FILE');

@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { matchTag } from '../semver.ts';
 import { type HotfixReleaseRef, planHotfixBase } from './base.ts';
+import type { Forge } from '../../types/forge.ts';
 import { createForgejoHotfixPublicationReader } from './publication-forgejo.ts';
 
 const exec = promisify(execFile);
@@ -21,11 +22,18 @@ export interface HotfixStageEvidence {
 
 /** Obtain a disposable, read-only snapshot of one repo's stable line, not a checkout named in a ticket. */
 export async function withHotfixStageEvidence<T>(
-  input: { origin: string; token: string; repository: string; base: string },
+  input: {
+    origin: string;
+    token: string;
+    repository: string;
+    base: string;
+    /** The release witness reads the published release through the forge (the configured token, AGENTS.md). */
+    forge: Required<Pick<Forge, 'releaseByTag'>>;
+  },
   use: (evidence: HotfixStageEvidence) => Promise<T>,
-  fixture?: { remote: string; send: typeof fetch },
+  fixture?: { remote: string },
 ): Promise<T> {
-  const { repository, base, token } = input;
+  const { repository, base, token, forge } = input;
   const origin = URL.parse(input.origin);
   const local =
     fixture &&
@@ -141,7 +149,7 @@ export async function withHotfixStageEvidence<T>(
         token,
         ...(fixture ? { testLocalRemote: fixture.remote } : {}),
       },
-      fixture?.send,
+      forge,
     );
     const verified = new Set([candidate.baseTag, ...(named ? [] : [base])]);
     for (const tag of verified) {

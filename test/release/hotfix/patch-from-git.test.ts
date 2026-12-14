@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { confirmHotfixDispatch } from '../../../src/release/hotfix/dispatch-tag.ts';
 import { prepareVerifiedHotfixForwardPort } from '../../../src/release/hotfix/forward-port.ts';
 import { createHotfixMetadataCommit } from '../../../src/release/hotfix/metadata-commit.ts';
@@ -215,7 +216,8 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
       const url = new URL(String(target));
       assert.equal(options?.redirect, 'error');
       if (url.pathname.endsWith('/pulls/16')) {
-        assert.equal(url.origin, 'https://git.szb.marcel.codes');
+        // The anchor reads the pull through the forge at the fixture origin, the same as its release read.
+        assert.equal(url.origin, 'http://127.0.0.1:6789');
         return Response.json(await transport.readPull(16));
       }
       assert.equal(url.pathname, '/api/v1/repos/' + binding.repository + '/releases/tags/v1.2.3');
@@ -342,6 +344,91 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
   let writes = 0;
   let approvedMerge = reviewedSha;
   let approvalWorkflowSha = baseSha;
+  const approvalSend: typeof fetch = async (target, options) => {
+    approvalReads++;
+    const url = new URL(String(target));
+    assert.equal(url.origin, 'https://git.szb.marcel.codes');
+    assert.equal(options?.method, 'GET');
+    const stagePath = '/api/v1/repos/' + binding.repository + '/actions/runs/43';
+    if (url.pathname === stagePath + '/jobs') {
+      return Response.json([
+        {
+          id: 8,
+          repo_id: 8,
+          run_id: 43,
+          handle: 'attest',
+          name: 'Verify the staged hotfix',
+          attempt: 1,
+          status: 'success',
+        },
+      ]);
+    }
+    if (url.pathname === stagePath) {
+      return Response.json({
+        id: 43,
+        workflow_id: 'hotfix-stage-anchor.yaml',
+        event: 'workflow_dispatch',
+        trigger_event: 'workflow_dispatch',
+        prettyref: 'master',
+        commit_sha: defaultSha,
+        is_ref_deleted: false,
+        is_fork_pull_request: false,
+        status: 'success',
+        title: 'ForgeHands hotfix stage ' + receipt.receipt_digest,
+        event_payload: JSON.stringify({
+          inputs: receipt,
+          sender: { id: 10, login: 'stage-bot' },
+          repository: { id: 8 },
+        }),
+        repository: { id: 8, full_name: binding.repository },
+        trigger_user: { id: 10, login: 'stage-bot' },
+        created: '2026-12-13T04:15:00Z',
+        stopped: '2026-12-13T04:16:00Z',
+        updated: '2026-12-13T04:16:01Z',
+      });
+    }
+    const path = '/api/v1/repos/' + binding.repository + '/actions/runs/44';
+    if (url.pathname === path + '/jobs') {
+      return Response.json([
+        {
+          id: 7,
+          repo_id: 8,
+          run_id: 44,
+          handle: 'publish',
+          name: 'Publish approved hotfix',
+          attempt: 1,
+          status: 'running',
+        },
+      ]);
+    }
+    assert.equal(url.pathname, path);
+    return Response.json({
+      id: 44,
+      workflow_id: 'hotfix-publish.yaml',
+      event: 'workflow_dispatch',
+      trigger_event: 'workflow_dispatch',
+      prettyref: 'master',
+      commit_sha: approvalWorkflowSha,
+      is_ref_deleted: false,
+      is_fork_pull_request: false,
+      status: 'running',
+      title: 'Publish hotfix #16 ' + reviewedSha + ' ' + approvedMerge + ' v1.2.4',
+      event_payload: JSON.stringify({
+        inputs: {
+          pull_request: '16',
+          reviewed_sha: reviewedSha,
+          merge_sha: approvedMerge,
+          confirm_tag: 'v1.2.4',
+          confirm_publish: 'true',
+          stage_run_id: '43',
+        },
+      }),
+      repository: { id: 8, full_name: binding.repository },
+      trigger_user: { id: 9, login: 'release-operator' },
+      created: '2026-12-13T04:18:00Z',
+      updated: '2026-12-13T04:18:01Z',
+    });
+  };
   const runtime: Parameters<typeof confirmHotfixDispatch>[1] = {
     enabled: true,
     dryRun: false,
@@ -353,94 +440,9 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
       trustedWorkflowCommit: (sha) => sha === defaultSha,
     },
     runId: '44',
-    token: 'fixture-only',
+    forge: hotfixForgeOn(approvalSend, 'fixture-only'),
     tag: 'v1.2.4',
     now: () => Date.parse('2026-12-13T04:20:00Z'),
-    send: async (target, options) => {
-      approvalReads++;
-      const url = new URL(String(target));
-      assert.equal(url.origin, 'https://git.szb.marcel.codes');
-      assert.equal(options?.method, 'GET');
-      const stagePath = '/api/v1/repos/' + binding.repository + '/actions/runs/43';
-      if (url.pathname === stagePath + '/jobs') {
-        return Response.json([
-          {
-            id: 8,
-            repo_id: 8,
-            run_id: 43,
-            handle: 'attest',
-            name: 'Verify the staged hotfix',
-            attempt: 1,
-            status: 'success',
-          },
-        ]);
-      }
-      if (url.pathname === stagePath) {
-        return Response.json({
-          id: 43,
-          workflow_id: 'hotfix-stage-anchor.yaml',
-          event: 'workflow_dispatch',
-          trigger_event: 'workflow_dispatch',
-          prettyref: 'master',
-          commit_sha: defaultSha,
-          is_ref_deleted: false,
-          is_fork_pull_request: false,
-          status: 'success',
-          title: 'ForgeHands hotfix stage ' + receipt.receipt_digest,
-          event_payload: JSON.stringify({
-            inputs: receipt,
-            sender: { id: 10, login: 'stage-bot' },
-            repository: { id: 8 },
-          }),
-          repository: { id: 8, full_name: binding.repository },
-          trigger_user: { id: 10, login: 'stage-bot' },
-          created: '2026-12-13T04:15:00Z',
-          stopped: '2026-12-13T04:16:00Z',
-          updated: '2026-12-13T04:16:01Z',
-        });
-      }
-      const path = '/api/v1/repos/' + binding.repository + '/actions/runs/44';
-      if (url.pathname === path + '/jobs') {
-        return Response.json([
-          {
-            id: 7,
-            repo_id: 8,
-            run_id: 44,
-            handle: 'publish',
-            name: 'Publish approved hotfix',
-            attempt: 1,
-            status: 'running',
-          },
-        ]);
-      }
-      assert.equal(url.pathname, path);
-      return Response.json({
-        id: 44,
-        workflow_id: 'hotfix-publish.yaml',
-        event: 'workflow_dispatch',
-        trigger_event: 'workflow_dispatch',
-        prettyref: 'master',
-        commit_sha: approvalWorkflowSha,
-        is_ref_deleted: false,
-        is_fork_pull_request: false,
-        status: 'running',
-        title: 'Publish hotfix #16 ' + reviewedSha + ' ' + approvedMerge + ' v1.2.4',
-        event_payload: JSON.stringify({
-          inputs: {
-            pull_request: '16',
-            reviewed_sha: reviewedSha,
-            merge_sha: approvedMerge,
-            confirm_tag: 'v1.2.4',
-            confirm_publish: 'true',
-            stage_run_id: '43',
-          },
-        }),
-        repository: { id: 8, full_name: binding.repository },
-        trigger_user: { id: 9, login: 'release-operator' },
-        created: '2026-12-13T04:18:00Z',
-        updated: '2026-12-13T04:18:01Z',
-      });
-    },
     tags: {
       observe: async (repository, tag) => {
         assert.deepEqual([repository, tag], [binding.repository, 'v1.2.4']);
@@ -605,7 +607,7 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
           })),
         });
       }
-      return runtime.send!(raw, options);
+      return approvalSend(raw, options);
     }) as typeof fetch,
   };
   assert.deepEqual(await publishHotfix({ ...launch, env: { ...launch.env, HOTFIX_CONFIRM: 'false' } }), {
