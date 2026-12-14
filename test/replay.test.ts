@@ -266,6 +266,8 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       // The happy path of a bot's pull request: green, an OK verdict, approved (by label, or by a native review in review mode).
       world.statuses[bot.head] = 'success';
       await state.post(world.ciHook(bot, 'success'));
+      // The pass the webhook started in the background stamps its audit event with the clock: it ends before the clock moves on.
+      await drain();
       state.clock += MINUTE;
       world.comments += 1;
       bot.comments.push({
@@ -283,6 +285,7 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       // The happy path in one step: CI turns the head green, the reviewer writes OK and approves.
       if (!pr) return;
       await apply({ kind: 'ci', number: step.number, outcome: 'success' });
+      await drain();
       state.clock += MINUTE;
       await apply({ kind: 'verdict', number: step.number, ok: true });
       if (pr.files.some(DENY)) await apply({ kind: 'security', number: step.number, ok: true });
@@ -290,6 +293,7 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       else await apply({ kind: 'approve', number: step.number });
       // A merge is a push to the default branch, and CI runs on it.
       if (pr.merged && step.main && step.main !== 'none') {
+        await drain();
         state.clock += MINUTE;
         await apply({ kind: 'mainCi', outcome: step.main });
       }
