@@ -1,12 +1,6 @@
-import { fileSettings } from './config-file.ts';
+import { initialConfig } from './config-file.ts';
 import type { EnvironmentService } from './environment.ts';
 
-const v1Defaults: Record<string, string | number | boolean> = {
-  FORGE: 'forgejo',
-  HOST: '0.0.0.0',
-  PORT: 8080,
-  STATUS_PUBLIC: false,
-};
 const secretNames = [
   'FORGE_WEBHOOK_SECRET',
   'OPENHANDS_WEBHOOK_SECRET',
@@ -56,21 +50,13 @@ export function createMigrationService(source: EnvironmentService) {
     const env = source.values;
     const secretKeys = configuredSecrets(env);
     const secretValues = [...secretKeys].map((key) => env[key]).filter((x): x is string => Boolean(x));
-    const settings = { ...v1Defaults };
-    for (const [key, value] of Object.entries(env)) {
-      if (value === undefined || !fileSettings.has(key)) continue;
-      if (
-        secretKeys.has(key) ||
-        credentialsInAddress(key, value) ||
-        secretValues.some((secret) => value === secret || (secret.length >= 8 && value.includes(secret)))
-      ) {
-        // If a non-secret setting doubles as a secret source, keep the original value as an env fallback.
-        delete settings[key];
-        continue;
-      }
-      settings[key] = value;
-    }
-    return JSON.stringify({ version: 1, settings }, null, 2) + '\n';
+    return initialConfig(
+      env,
+      (key, value) =>
+        !secretKeys.has(key) &&
+        !credentialsInAddress(key, value) &&
+        !secretValues.some((secret) => value === secret || (secret.length >= 8 && value.includes(secret))),
+    );
   }
   return { configV1 };
 }

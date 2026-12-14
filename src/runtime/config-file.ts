@@ -1,192 +1,130 @@
 import { isAbsolute } from 'node:path';
+import { parseDocument, stringify } from 'yaml';
+import { configSections, type SettingKind } from './config-schema.ts';
 import type { FileService } from './files.ts';
 
-// Explicit allowlist: this file is for settings, not for direct or dynamically named secrets.
-export const fileSettings: ReadonlySet<string> = new Set([
-  'AGENT_SECRETS',
-  'ALLOWED_REPOS',
-  'ALLOWED_SENDERS',
-  'APPROVAL_GRACE_SECONDS',
-  'APPROVED_LABEL',
-  'ARCHIVE_AFTER_DAYS',
-  'ATTEMPT_PUBLIC_MODELS',
-  'BLOCKED_LABEL',
-  'BOT_AUTHORS',
-  'BOT_BRANCH_PREFIXES',
-  'BOT_FIX_ROUNDS',
-  'BOT_REPOS',
-  'BRANCH_UPDATE_DELAY_SECONDS',
-  'BRANCH_UPDATE_MIN_INTERVAL_MINUTES',
-  'CHECKS_FROM_CI',
-  'COMMENT_RESTARTS',
-  'CONFLICT_ROUNDS',
-  'DELETE_AFTER_DAYS',
-  'DELETE_FAILED_AFTER_DAYS',
-  'DISK_MIN_FREE_GB',
-  'DISK_WARN_PERCENT',
-  'DRY_RUN',
-  'DRY_RUN_REPOS',
-  'E2E_QUEUE_MINUTES',
-  'E2E_REPO',
-  'E2E_SCENARIOS',
-  'E2E_TIMEOUT_MINUTES',
-  'EPIC_CLOSE_HOLD_REPOS',
-  'EPIC_GAP_LABELS',
-  'EPIC_GAP_MAX_TICKETS',
-  'EPIC_GAP_REPLAN',
-  'EPIC_GAP_STALL_MINUTES',
-  'EPIC_LABEL',
-  'EPIC_MANAGED_REPOS',
-  'EPIC_REVIEWERS',
-  'ERROR_RETRIES',
-  'ESCALATE_FROM_ROUND',
-  'FAILURE_ESCALATE',
-  'FORGE',
-  'FORGEJO_HOTFIX_HOLD_FROM',
-  'FORGEJO_HOTFIX_STAGE_FROM',
-  'FORGEJO_HOTFIX_STAGE_ROUTE',
-  'FORGEJO_RELEASE_COMMAND_RECORD',
-  'FORGEJO_RELEASE_HOLD_FROM',
-  'FORGEJO_RELEASE_PLAN_FROM',
-  'FORGEJO_RELEASE_PLAN_PROFILE',
-  'FORGEJO_RELEASE_PROPOSAL_FROM',
-  'FORGE_URL',
-  'HOLD_LABEL',
-  'HOST',
-  'HUMAN_LOGIN',
-  'HUMAN_MENTION',
-  'IDLE_ALERT_HOURS',
-  'LABEL_ROUTES',
-  'LEDGER_SYNC_HOURS',
-  'MAX_CONCURRENT',
-  'MAX_CONCURRENT_PER_TIER',
-  'MAX_ROUNDS',
-  'MAX_RUNS_PER_HOUR',
-  'MAX_RUN_MINUTES',
-  'MERGE_METHOD',
-  'MERGE_POLICY',
-  'MIN_REVIEW_CHARS',
-  'NOTIFY_DIGEST',
-  'NOTIFY_IMMEDIATE',
-  'NOTIFY_LANGUAGE',
-  'NOTIFY_TIMEZONE',
-  'NOTIFY_WEBHOOK_URL',
-  'NUDGE_AT_PERCENT',
-  'NUDGE_MESSAGE',
-  'NUDGE_TIMEOUT_SECONDS',
-  'OPENHANDS_API_URL',
-  'OPENHANDS_WEBHOOK_URL',
-  'OPERATOR_LABEL',
-  'OTEL_EXPORTER_OTLP_ENDPOINT',
-  'OTEL_EXPORTER_OTLP_PROTOCOL',
-  'OTEL_EXPORTER_OTLP_TIMEOUT',
-  'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
-  'OTEL_EXPORTER_OTLP_TRACES_PROTOCOL',
-  'OTEL_EXPORTER_OTLP_TRACES_TIMEOUT',
-  'OTEL_SDK_DISABLED',
-  'OTEL_TRACES_EXPORTER',
-  'PAUSE_RESUMES',
-  'PLAN_ANSWER_RESTARTS',
-  'PORT',
-  'PRIORITY_AGING_HOURS',
-  'PRIORITY_CONTROL_LOGIN',
-  'PRIORITY_INHERIT',
-  'PRIORITY_LABELS',
-  'QUOTA_GIVE_UP_HOURS',
-  'QUOTA_HOLD_MAX_HOURS',
-  'RECURRING_REASON_MIN',
-  'RELEASE_ALLOWED_SENDERS',
-  'RELEASE_REPOS',
-  'REMIND_AFTER_DAYS',
-  'REMIND_MAX',
-  'REPO_WEIGHTS',
-  'REQUIRED_APPROVALS',
-  'RERUN_TIMEOUT_MINUTES',
-  'RESUME_ATTEMPTS',
-  'REVERT_ON_RED',
-  'REVERT_RATE_ALERT',
-  'REVERT_RATE_MIN_MERGES',
-  'REVERT_RETRIES',
-  'REVERT_WINDOW_MINUTES',
-  'REVIEW_SWEEP_MINUTES',
-  'REVIEW_WITHOUT_CI',
-  'RUN_HISTORY',
-  'RUN_HISTORY_DAYS',
-  'RUN_HISTORY_PARENT_CONTEXT',
-  'RUN_HISTORY_TICKET_SNAPSHOT',
-  'SECURITY_REVIEWERS',
-  'SMTP_CA_FILE',
-  'SMTP_FROM',
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_SECURITY',
-  'SMTP_TLS_VERIFY',
-  'SMTP_TO',
-  'SPLIT_DEPTH',
-  'SPLIT_LABEL',
-  'STALE_LABEL',
-  'STALL_ALERT_MINUTES',
-  'STATUS_HIDE_DAYS',
-  'STATUS_PUBLIC',
-  'STUCK_PR_MINUTES',
-  'TICKET_PREFLIGHT',
-  'TICKET_PREFLIGHT_BLOCK',
-  'TICKET_STALL_MINUTES',
-  'TWO_KEYS_DAILY_LIMIT',
-  'TWO_KEYS_HOLD_MINUTES',
-  'UPDATE_BRANCHES',
-  'VERDICT_SOURCE',
-  'WAIT_FOR_SAME_FILES',
-  'WORKSPACE_CLEANUP_DIR',
-  'WORKSPACE_CLEANUP_DRY',
-  'WORKSPACE_DIR',
-  'WORKSPACE_KEEP_FAILED_HOURS',
-  'WORKSPACE_KEEP_HOURS',
-  'WORKSPACE_ORPHAN_HOURS',
-]);
-const objectSettings = new Set(['EPIC_REVIEWERS', 'LABEL_ROUTES', 'MERGE_POLICY', 'PRIORITY_LABELS', 'REPO_WEIGHTS']);
-
 type ConfigFile = { dataDirectory?: string; settings: NodeJS.ProcessEnv };
+type Values = Record<string, unknown>;
+type AcceptSeed = (key: string, value: string) => boolean;
+const schema: Record<string, Record<string, readonly [string, SettingKind]>> = configSections;
 
-function record(value: unknown): value is Record<string, unknown> {
+function record(value: unknown): value is Values {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asEnv(kind: SettingKind, value: unknown): string | undefined {
+  if (kind === 'text' && typeof value === 'string') return value;
+  if (kind === 'number' && typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (kind === 'flag' && typeof value === 'boolean') return value ? '1' : '0';
+  if (kind === 'boolText' && typeof value === 'boolean') return String(value);
+  if (kind === 'list' && Array.isArray(value) && value.every((part) => typeof part === 'string' && !part.includes(',')))
+    return value.join(',');
+  if (
+    kind === 'rules' &&
+    Array.isArray(value) &&
+    value.every((part) => typeof part === 'number' && Number.isInteger(part) && part >= 1 && part <= 4)
+  )
+    return value.length ? value.join(',') : 'none';
+  if (kind === 'object' && record(value)) return JSON.stringify(value);
+}
+
+function seedValue(kind: SettingKind, value: string): unknown {
+  if (kind === 'text') return value;
+  if (kind === 'number' && /^-?(?:\d+|\d*\.\d+)$/.test(value) && Number.isFinite(Number(value))) return Number(value);
+  if (kind === 'flag' && /^(?:0|1)$/.test(value)) return value === '1';
+  if (kind === 'boolText' && /^(?:true|false)$/.test(value)) return value === 'true';
+  if (kind === 'list')
+    return value
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+  if (kind === 'rules') {
+    if (value === 'none') return [];
+    if (/^[1-4](,[1-4])*$/.test(value)) return value.split(',').map(Number);
+  }
+  if (kind === 'object') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (record(parsed)) return parsed;
+    } catch {
+      /* The legacy validator reports invalid env values at startup. */
+    }
+  }
+}
+
+export function initialConfig(env: Readonly<NodeJS.ProcessEnv>, accept: AcceptSeed): string {
+  const shape: Values = { version: 1 };
+  const safeDefaults: Record<string, unknown> = {
+    FORGE: 'forgejo',
+    HOST: '0.0.0.0',
+    PORT: 8080,
+    STATUS_PUBLIC: false,
+    MAX_CONCURRENT: 4,
+    MAX_CONCURRENT_PER_TIER: 2,
+    MAX_RUNS_PER_HOUR: 30,
+    RUN_HISTORY: false,
+    RUN_HISTORY_TICKET_SNAPSHOT: false,
+    RUN_HISTORY_PARENT_CONTEXT: false,
+    RUN_HISTORY_DAYS: 90,
+  };
+  for (const [section, properties] of Object.entries(schema)) {
+    const group: Values = {};
+    for (const [property, [envName, kind]] of Object.entries(properties)) {
+      const value = env[envName];
+      // If an explicit legacy value cannot be copied losslessly or safely, leave it in env.
+      const candidate =
+        value === undefined ? safeDefaults[envName] : accept(envName, value) ? seedValue(kind, value) : undefined;
+      // Preserve exact legacy semantics rather than normalizing values the old parser might reject.
+      if (
+        candidate !== undefined &&
+        (value === undefined || kind === 'object' || kind === 'list' || asEnv(kind, candidate) === value)
+      )
+        group[property] = candidate;
+    }
+    if (Object.keys(group).length > 0) shape[section] = group;
+  }
+  return (
+    '# ForgeHands settings. Credentials stay in the environment.\n' + stringify(shape, { aliasDuplicateObjects: false })
+  );
 }
 
 export function readConfigFile(files: FileService, path: string, initial?: string): ConfigFile {
   let raw: unknown;
   const text = files.readConfigText(path, initial);
   try {
-    raw = JSON.parse(text);
+    const document = parseDocument(text, { version: '1.2', schema: 'core', uniqueKeys: true });
+    if (document.errors.length || document.warnings.length) throw new Error();
+    raw = document.toJS({ maxAliasCount: 0 });
   } catch {
-    // JSON parser errors can quote input, including a mistakenly pasted credential.
-    throw new Error('FORGEHANDS_CONFIG_FILE must contain valid JSON');
+    // The parser can quote input, including a mistakenly pasted credential.
+    throw new Error(
+      'FORGEHANDS_CONFIG_FILE must contain one valid YAML document without duplicate keys, aliases or custom tags',
+    );
   }
-  if (
-    !record(raw) ||
-    raw.version !== 1 ||
-    !record(raw.settings) ||
-    Object.keys(raw).some((key) => !['version', 'dataDirectory', 'settings'].includes(key))
-  )
-    throw new Error('FORGEHANDS_CONFIG_FILE requires version 1 and a settings object; dataDirectory is optional');
-  const dataDirectory = raw.dataDirectory;
-  if (
-    dataDirectory !== undefined &&
-    (typeof dataDirectory !== 'string' || !isAbsolute(dataDirectory) || dataDirectory.includes('\0'))
-  )
-    throw new Error('dataDirectory must be an absolute path');
+  if (!record(raw) || raw.version !== 1) throw new Error('FORGEHANDS_CONFIG_FILE requires version: 1');
+  let dataDirectory: string | undefined;
   const settings: NodeJS.ProcessEnv = Object.create(null);
-  for (const [name, value] of Object.entries(raw.settings)) {
-    if (!fileSettings.has(name))
-      throw new Error(
-        'FORGEHANDS_CONFIG_FILE contains an unsupported setting; keep credentials and legacy path overrides in the environment',
-      );
-    if (typeof value === 'string') settings[name] = value;
-    else if (typeof value === 'boolean')
-      settings[name] = name === 'OTEL_SDK_DISABLED' ? String(value) : value ? '1' : '0';
-    else if (typeof value === 'number' && Number.isFinite(value)) settings[name] = String(value);
-    else if (objectSettings.has(name) && (record(value) || Array.isArray(value)))
-      settings[name] = JSON.stringify(value);
-    else throw new Error(name + ' has an unsupported value type in FORGEHANDS_CONFIG_FILE');
+  for (const [section, group] of Object.entries(raw)) {
+    if (section === 'version') continue;
+    if (!Object.hasOwn(schema, section) || !record(group))
+      throw new Error('FORGEHANDS_CONFIG_FILE contains an unsupported section or an invalid section value');
+    const properties = schema[section]!;
+    for (const [property, value] of Object.entries(group)) {
+      if (section === 'storage' && property === 'directory') {
+        if (typeof value !== 'string' || !isAbsolute(value) || value.includes('\0'))
+          throw new Error('storage.directory must be an absolute path');
+        dataDirectory = value;
+        continue;
+      }
+      if (!Object.hasOwn(properties, property))
+        throw new Error(
+          'FORGEHANDS_CONFIG_FILE contains an unsupported setting; keep credentials and legacy path overrides in env',
+        );
+      const [envName, kind] = properties[property]!;
+      const encoded = asEnv(kind, value);
+      if (encoded === undefined) throw new Error(section + '.' + property + ' has an unsupported value type');
+      settings[envName] = encoded;
+    }
   }
   return { dataDirectory, settings };
 }

@@ -1,6 +1,8 @@
 import { dirname, join, resolve } from 'node:path';
 import { container, instanceCachingFactory } from 'tsyringe';
 import { loadConfig } from '../config.ts';
+import { DeliveryStore } from '../store/deliveries.ts';
+import { JobStore } from '../store/jobs.ts';
 import type { Config, DirectConfig } from '../types.ts';
 import { readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
@@ -11,6 +13,8 @@ const configService = Symbol('forgehands.config');
 const fileService = Symbol('forgehands.files');
 const environmentService = Symbol('forgehands.environment');
 const migrationService = Symbol('forgehands.migrations');
+const deliveryStore = Symbol('forgehands.delivery-store');
+const jobStore = Symbol('forgehands.job-store');
 type MigrationService = ReturnType<typeof createMigrationService>;
 
 // The scheduler and history read these fields from the same object on each operation.
@@ -21,6 +25,7 @@ const live = {
   MAX_RUNS_PER_HOUR: 'maxRunsPerHour',
   RUN_HISTORY: 'runHistory',
   RUN_HISTORY_PARENT_CONTEXT: 'runHistoryParentContext',
+  RUN_HISTORY_TICKET_SNAPSHOT: 'runHistoryTicketSnapshot',
   STATUS_HIDE_DAYS: 'statusHideDays',
 } as const satisfies Record<string, keyof DirectConfig>;
 const liveNames = new Set<string>(Object.keys(live));
@@ -40,7 +45,7 @@ function configFromFile(
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
-    throw new Error('dataDirectory cannot be combined with DATA_FILE or JOBS_FILE');
+    throw new Error('storage.directory cannot be combined with DATA_FILE or JOBS_FILE');
   if (!legacyPaths) {
     const directory = files.stateDirectory(file.dataDirectory ?? dirname(resolve(path)));
     effective.DATA_FILE = join(directory, 'deliveries.json');
@@ -52,7 +57,7 @@ function configFromFile(
 function createConfigService(source: EnvironmentService, files: FileService, migrations: MigrationService) {
   const environment = source.values;
   const name = environment.FORGEHANDS_CONFIG_FILE;
-  const path = name ? resolve(name) : null;
+  const path = name === undefined ? null : resolve(name || '/app/data/config.yaml');
   let effective = path ? configFromFile(files, path, environment, migrations.configV1()) : environment;
   const config = loadConfig(effective, console, environment);
   let stop: (() => void) | undefined;
@@ -126,5 +131,22 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     ),
   });
   const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);
-  return Object.freeze({ config, files: scope.resolve<FileService>(fileService), watchConfig: watch });
+  scope.register<DeliveryStore>(deliveryStore, {
+    useFactory: instanceCachingFactory(
+      (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
+    ),
+  });
+  const jobs = config.mode === 'direct' ? config.jobsFile : null;
+  scope.register<JobStore | null>(jobStore, {
+    useFactory: instanceCachingFactory((scope) =>
+      jobs === null ? null : new JobStore(jobs, console, scope.resolve<FileService>(fileService)),
+    ),
+  });
+  return Object.freeze({
+    config,
+    files: scope.resolve<FileService>(fileService),
+    deliveries: scope.resolve<DeliveryStore>(deliveryStore),
+    jobs: scope.resolve<JobStore | null>(jobStore),
+    watchConfig: watch,
+  });
 }
