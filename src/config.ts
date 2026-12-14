@@ -298,6 +298,7 @@ function parseEpicReviewers(
   forge: string,
   forgeToken: string | undefined,
   agentSecretNames: string[],
+  secretEnv: NodeJS.ProcessEnv,
 ): {
   reviewers: Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>;
   metadataToken: string | null;
@@ -305,15 +306,13 @@ function parseEpicReviewers(
   const reviewers = new Map<string, { profile: string; keySecret: string; keyId: number; fingerprint: string }>();
   const raw = (env.EPIC_REVIEWERS || '').trim();
   if (!raw) return { reviewers, metadataToken: null };
-  if (forge === 'gitlab')
-    throw new Error('EPIC_REVIEWERS is supported only with FORGE=forgejo or FORGE=gitea');
+  if (forge === 'gitlab') throw new Error('EPIC_REVIEWERS is supported only with FORGE=forgejo or FORGE=gitea');
   const decoded = decodeJsonConfigObject(raw);
   if (!decoded.ok) throw new Error('EPIC_REVIEWERS must be a JSON object');
   const secretNames = new Set(agentSecretNames);
   for (const [rawRepo, entry] of Object.entries(decoded.value)) {
     const repo = rawRepo.trim().toLowerCase();
-    if (!epicManagedRepos.has(repo))
-      throw new Error('EPIC_REVIEWERS entry ' + repo + ' is not in EPIC_MANAGED_REPOS');
+    if (!epicManagedRepos.has(repo)) throw new Error('EPIC_REVIEWERS entry ' + repo + ' is not in EPIC_MANAGED_REPOS');
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('EPIC_REVIEWERS entry ' + repo + ' needs a "profile" agent profile UUID');
     const value = entry as Record<string, unknown>;
@@ -322,9 +321,9 @@ function parseEpicReviewers(
     const keySecret = typeof value.key_secret === 'string' ? value.key_secret : '';
     let secretProblem: string | null = null;
     if (!/^[A-Z][A-Z0-9_]*$/.test(keySecret)) secretProblem = 'it is not an environment variable name';
-    else if (!env[keySecret]) secretProblem = keySecret + ' is not set';
+    else if (!secretEnv[keySecret]) secretProblem = keySecret + ' is not set';
     else if (secretNames.has(keySecret)) secretProblem = keySecret + ' is in AGENT_SECRETS';
-    else if (env[keySecret] === forgeToken) secretProblem = keySecret + ' holds the forge token';
+    else if (secretEnv[keySecret] === forgeToken) secretProblem = keySecret + ' holds the forge token';
     if (secretProblem !== null)
       throw new Error('EPIC_REVIEWERS entry ' + repo + ' has an invalid "key_secret": ' + secretProblem);
     const keyId = value.key_id;
@@ -340,7 +339,7 @@ function parseEpicReviewers(
   if (forgeToken !== undefined && metadataToken === forgeToken)
     throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from FORGE_TOKEN');
   for (const { keySecret } of reviewers.values()) {
-    if (metadataToken === env[keySecret])
+    if (metadataToken === secretEnv[keySecret])
       throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from ' + keySecret);
   }
   return { reviewers, metadataToken };
@@ -560,7 +559,11 @@ function parseTracing(env: NodeJS.ProcessEnv): TraceConfig {
   return { url: url.href, timeoutMs: timeout ? Math.min(Number(timeout), TRACE_TIMEOUT_CAP_MS) : TRACE_TIMEOUT_CAP_MS };
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger = console): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  logger: Logger = console,
+  secretEnv: NodeJS.ProcessEnv = env,
+): Config {
   for (const [name, instead] of Object.entries(REMOVED)) {
     if (env[name] !== undefined && env[name] !== '')
       throw new Error(name + ' was removed in 1.0.0: ' + instead + ' (see docs/UPGRADING.md)');
@@ -589,6 +592,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
       .split(',')
       .map((name) => name.trim())
       .filter(Boolean),
+    secretEnv,
   );
   const direct = Boolean(env.OPENHANDS_API_URL);
   if (!direct && (env.E2E_REPO || '').trim())
@@ -837,7 +841,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, logger: Logger 
         ? forgeUrl
         : name === 'FORGE_TOKEN' || name === 'FORGEJO_TOKEN'
           ? forgeToken
-          : env[name];
+          : secretEnv[name];
     if (!value) throw new Error('AGENT_SECRETS names ' + name + ', but it is not set');
     agentSecrets[name.replace(/^FORGE_/, 'FORGEJO_')] = value;
   }
