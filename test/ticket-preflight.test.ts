@@ -1372,3 +1372,219 @@ test('TICKET_PREFLIGHT=0 gives no notes and no rejection: the advisory findings 
   assert.doesNotMatch(starts()[0].body.initial_message.content[0].text, /Pre-flight notes/);
   assert.deepEqual(forge.comments, []);
 });
+
+// Regression fixtures from real tickets. Their text is data: the tests read it and never execute it.
+
+// forgeHands#94, shortened: Files keeps its entries, while Steps still name the direct test harnesses that Files omits.
+const FORGEHANDS_94 = [
+  'Part of #78.',
+  '',
+  '## Files',
+  '- `src/agent/epic-gaps.ts` (`review()` around line 95; `sweep()` for the stall hand-over)',
+  '- `src/agent/epic-sweep.ts` (check how a missing epic review is started again)',
+  '- new `test/infra-epic.test.ts`',
+  '- `src/agent/run-watcher.ts` (only the epic-review exhaustion branch around lines 127-137)',
+  '',
+  '## Steps',
+  '1. Return `not_checkable` from `EpicGaps.review` for a queued job with an infrastructure clone failure.',
+  '2. Replay tests in `test/infra-epic.test.ts`, with the harness as in `test/epic-gaps.test.ts` and `test/epic-sweep.test.ts`.',
+  '',
+  '## Acceptance',
+  '```sh',
+  'node --test test/infra-epic.test.ts',
+  '```',
+].join('\n');
+const FORGEHANDS_94_DECLARED = FORGEHANDS_94.replace(
+  '- new `test/infra-epic.test.ts`',
+  '- new `test/infra-epic.test.ts`\n- `test/epic-gaps.test.ts`\n- `test/epic-sweep.test.ts`',
+);
+
+// forgeHands#224, shortened: Files and Interfaces as in the ticket, but its named knowledge module is left out of Files.
+const FORGEHANDS_224 = [
+  'Part of #167',
+  '',
+  '## Files',
+  '- `src/types/forge.ts`',
+  '- `test/knowledge-forge.test.ts` (new)',
+  '',
+  '## Interfaces',
+  'Later tasks rely on these exact names (all exported from `src/forge/knowledge.ts`):',
+  '```ts',
+  'export const KNOWLEDGE_MAX_BYTES_LIMIT = 1048576;',
+  'export function isKnowledgeRequest(path: string, commit: string, maxBytes: number): boolean;',
+  'export function knowledgeResponseCap(maxBytes: number): number;',
+  'export async function readCappedBody(response: Response, cap: number): Promise<Uint8Array | null>;',
+  'export function decodeBase64(text: string): Uint8Array | null;',
+  'export function decodeKnowledgeText(bytes: Uint8Array, maxBytes: number): string | null;',
+  '```',
+  'and in `src/types/forge.ts`:',
+  '```ts',
+  'readKnowledgeFile?(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null>;',
+  'export type Transport = (repository: string, method: string, path: string, body?: unknown, maxBytes?: number) => Promise<Json>;',
+  '```',
+  '',
+  '## Steps',
+  '1. Add the optional `readKnowledgeFile` member to `Forge` in `src/types/forge.ts`.',
+  '2. Create the shared validation and decoding helpers in the knowledge module.',
+  '3. Cover them in `test/knowledge-forge.test.ts`.',
+  '',
+  '## Acceptance',
+  '```sh',
+  'node --test test/knowledge-forge.test.ts',
+  '```',
+].join('\n');
+const FORGEHANDS_224_DECLARED = FORGEHANDS_224.replace(
+  '- `test/knowledge-forge.test.ts` (new)',
+  '- `test/knowledge-forge.test.ts` (new)\n- `src/forge/knowledge.ts` (new)',
+);
+
+test('forgeHands#94: the test harnesses named in Steps but omitted from Files are scope findings even when they exist; declaring them clears it', async () => {
+  // The exists stub answers true for everything: an existing-but-unlisted path is still a scope gap.
+  const found = await ticketViolations(FORGEHANDS_94, async () => true);
+  assert.deepEqual(rulesOf(found), [1, 1]);
+  assert.deepEqual(found.map((violation) => violation.line), [11, 11]);
+  assert.match(found[0].text, /`test\/epic-gaps\.test\.ts` is named in Steps but not listed in Files/);
+  assert.match(found[1].text, /`test\/epic-sweep\.test\.ts` is named in Steps but not listed in Files/);
+  assert.ok(found.every((violation) => violation.scope === true));
+  assert.deepEqual(blockingRules(found, []), [1, 1]);
+  assert.deepEqual(await ticketViolations(FORGEHANDS_94_DECLARED, async () => true), []);
+});
+
+test('forgeHands#224: an Interfaces reference to the knowledge module that Files omits is a scope finding; declaring the module clears it', async () => {
+  const found = await ticketViolations(FORGEHANDS_224);
+  assert.deepEqual(rulesOf(found), [6]);
+  assert.equal(found[0].line, 8);
+  assert.equal(found[0].source, 'Later tasks rely on these exact names (all exported from `src/forge/knowledge.ts`):');
+  assert.equal(
+    found[0].text,
+    'line 8: `src/forge/knowledge.ts` is named in Interfaces but not listed in Files: Later tasks rely on these exact names (all exported from \\`src/forge/knowledge.ts\\`):',
+  );
+  assert.equal(found[0].scope, true);
+  assert.deepEqual(blockingRules(found, []), [6]);
+  assert.deepEqual(await ticketViolations(FORGEHANDS_224_DECLARED), []);
+});
+
+test('a scope gap is reported with Files absent, Files empty, the path already on the branch, or the path repeated on two lines', async () => {
+  const acceptance = ['## Acceptance', '```sh', 'npm test', '```'];
+  const absent = ['## Steps', 'Edit `src/existing.ts`.', ...acceptance].join('\n');
+  const empty = ['## Steps', 'Edit `src/existing.ts`.', '## Files', 'None yet.', ...acceptance].join('\n');
+  const unlisted = ['## Steps', 'Edit `src/existing.ts`.', '## Files', '- `src/other.ts`', ...acceptance].join('\n');
+  const repeated = [
+    '## Steps',
+    '1. Change `src/dup.ts`.',
+    '2. Change `src/dup.ts` again.',
+    '## Files',
+    '- `src/listed.ts`',
+    ...acceptance,
+  ].join('\n');
+  assert.deepEqual(rulesOf(await ticketViolations(absent, async () => true)), [1, 5]);
+  assert.deepEqual(rulesOf(await ticketViolations(empty, async () => true)), [1, 5]);
+  assert.deepEqual(rulesOf(await ticketViolations(unlisted, async () => true)), [1]);
+  const duplicate = await ticketViolations(repeated, async () => true);
+  assert.deepEqual(rulesOf(duplicate), [1, 1]);
+  assert.deepEqual(duplicate.map((violation) => violation.line), [2, 3]);
+});
+
+test('a local extensionless module is a scope gap until a listed source file has it; package, export and URL names are not gaps', async () => {
+  const withInterfaces = (interfaceLines, files) =>
+    [
+      '## Steps',
+      '1. Change the interfaces.',
+      '## Interfaces',
+      ...interfaceLines,
+      '## Files',
+      ...files,
+      '## Acceptance',
+      '```sh',
+      'npm test',
+      '```',
+    ].join('\n');
+  assert.deepEqual(
+    rulesOf(await ticketViolations(withInterfaces(["import { rules } from './knowledge/rules';"], ['- `src/a.ts`']))),
+    [6],
+  );
+  assert.deepEqual(
+    await ticketViolations(withInterfaces(["import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`'])),
+    [],
+  );
+  assert.deepEqual(
+    await ticketViolations(
+      withInterfaces(
+        ["- import fs from 'node:fs';", "- import pkg from '@scope/pkg';", '- export function foo() {}', '- https://example.com/a/b.ts'],
+        ['- `src/a.ts`'],
+      ),
+    ),
+    [],
+  );
+});
+
+test('a mixed ticket with more than six scope gaps reports every gap with its original 1-based line and escaped source', async () => {
+  const body = [
+    '## Steps',
+    '1. Change `src/step-1.ts`.',
+    '2. Change `src/step-2.ts`.',
+    '3. Change `src/step-3.ts`.',
+    '4. Change `src/step-4.ts`.',
+    '5. Change `src/step-5.ts`.',
+    '',
+    '## Interfaces',
+    '- `src/iface-1.ts`',
+    '- `src/iface-2.ts`',
+    '- `src/iface-3.ts`',
+    '- `src/iface-4.ts`',
+    '',
+    '## Files',
+    '- `src/listed.ts`',
+    '',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const found = await ticketViolations(body);
+  assert.equal(found.length, 9);
+  assert.deepEqual(rulesOf(found), [1, 1, 1, 1, 1, 6, 6, 6, 6]);
+  assert.deepEqual(found.map((violation) => violation.line), [2, 3, 4, 5, 6, 9, 10, 11, 12]);
+  const sourceLines = body.split('\n');
+  for (const violation of found) {
+    assert.equal(violation.scope, true);
+    assert.match(violation.text, new RegExp('^line ' + violation.line + ': `src/(?:step|iface)-\\d\\.ts` is named in (?:Steps|Interfaces) but not listed in Files: '));
+    assert.ok(
+      violation.text.endsWith(sourceLines[violation.line - 1].replaceAll('`', '\\`')),
+      violation.text,
+    );
+  }
+});
+
+test('forgeHands#224 dispatch replay: the rejection comments once, relabels, starts no worker, and a corrected revision routes', async () => {
+  metrics.reset();
+  const routes = JSON.stringify({
+    'ai:plan': { profile: PLANNER, tier: 'strong' },
+    'ai:ready': { profile: WORKER, tier: 'free' },
+    'ai:escalate': { profile: WORKER, tier: 'free' },
+  });
+  const { dispatcher, forge, jobs } = await build({ SPLIT_LABEL: 'ai:plan', LABEL_ROUTES: routes }, ['ai:ready']);
+  const first = await dispatcher.enqueue(ticket('ai:ready', FORGEHANDS_224));
+  assert.equal(first.status, 'ticket_rejected');
+  assert.equal(starts().length, 0);
+  assert.deepEqual(forge.removed, ['ai:ready']);
+  assert.deepEqual(forge.added, ['ai:escalate']);
+  // The ai:escalate label event carries the same revision: no second comment, no label write, no OpenHands call.
+  forge.labels = ['ai:escalate'];
+  const replay = await dispatcher.enqueue(ticket('ai:escalate', FORGEHANDS_224));
+  assert.equal(replay.status, 'ticket_rejected');
+  assert.equal(starts().length, 0);
+  assert.equal(calls.length, 0);
+  assert.equal(forge.comments.length, 1);
+  assert.deepEqual(forge.removed, ['ai:ready']);
+  assert.deepEqual(forge.added, ['ai:escalate']);
+  assert.equal(jobs.noted('preflight:owner/hello#1:' + ticketRevision('T', FORGEHANDS_224)), true);
+  // The corrected revision declares the module: ai:ready starts one worker, and no new comment is posted.
+  forge.labels = ['ai:ready'];
+  const corrected = await dispatcher.enqueue(ticket('ai:ready', FORGEHANDS_224_DECLARED));
+  await dispatcher.tick();
+  assert.equal(corrected.status, 'queued');
+  assert.equal(starts().length, 1);
+  assert.equal(forge.comments.length, 1);
+});
+
