@@ -271,8 +271,12 @@ integrity, a read-only tag adapter and a protected evidence directory.
 requires the configured target repository and a flat env file with one
 literal pin such as `APP_VERSION={version}` in `deployment.pin_pattern`.
 It rechecks the tag and saved proof and returns a candidate file against an
-exact target commit. It declines ambiguous pins and downgrades. Neither
-helper is connected to a live workflow or opens or merges a deployment PR.
+exact target commit. It declines ambiguous pins and downgrades. A trusted caller may pass a
+target-bound forge adapter and separate deployment approval to
+`proposeNpmDeploymentDraft`. The proposal helper rechecks approval and
+proof before writing, reconciles duplicate requests, and can open a draft
+only. These helpers are not connected to a live workflow and cannot
+merge or deploy.
 
 ## Protected hotfix publication (disabled by default)
 
