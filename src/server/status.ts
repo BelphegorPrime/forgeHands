@@ -50,7 +50,10 @@ export function buildStatus(inputs: StatusInputs): Status {
     },
     ...breakersSection(config, jobs, now),
     summary: summarySection(config, jobs, now),
-    attempt_analytics: attemptAnalytics(jobs, now, config.allowedRepos),
+    attempt_analytics: attemptAnalytics(jobs, now, config.allowedRepos, {
+      routes: new Set(config.routes.keys()),
+      models: config.attemptPublicModels,
+    }),
     issues,
     expensive: expensiveIssues(issues),
     hidden,
