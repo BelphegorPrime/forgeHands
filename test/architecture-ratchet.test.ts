@@ -140,7 +140,21 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 67: the dispatch pass moved to dispatch-pass.ts.
   // 68: the loop's timers and tick moved to dispatch-loop.ts.
   // 69: the round budget and the route choice moved to round-budget.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 69);
+  // 70: the operator's control writes moved to control-changes.ts (the CI outcome handlers kept the count at 69).
+  // 71: the closed-issue step moved to closed-issues.ts.
+  // 72: the planner history helpers moved to planner-history.ts.
+  // 73: the operator-ticket intake moved to operator-tickets.ts, and the clone breaker wrappers to clone-breaker-port.ts (their import of the
+  // notification texts left the dispatcher, so the count holds).
+  // 74: the end-to-end quiesce moved to e2e-quiesce.ts.
+  // 75: the label tracking moved to label-tracking.ts.
+  // 76: the same-commit review and its identity checks moved to same-head-review.ts.
+  // 77: the port helper livePorts (./live-ports.ts) is imported for the constructor's port wiring.
+  // Still 77: the human takeover and the planner's pull end moved out (two imports added, two no longer needed).
+  // 78: the open dependencies and the operator waits moved to dependency-waits.ts.
+  // 79: the reviewer's approval moved to approval.ts.
+  // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
+  // 78: the audit of a delivery (delivery-audit.ts) and the job origins (job-origins.ts) moved out; the audit helper import went with them.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
