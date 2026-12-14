@@ -66,7 +66,7 @@ import {
   writeLimitRecord,
 } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { holdEpicMergeClose } from './epic-close-hold.ts';
+import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
@@ -2103,7 +2103,7 @@ export class Dispatcher {
         if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
         const number = issueNumber;
         const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
-          if (!this.config.epicCloseHoldRepos.has(repository.toLowerCase())) throw error;
+          if (!epicClosureHeld(this.config, repository)) throw error;
           this.logger.error(
             repository + '#' + number + ': holding merge-driven close; Epic classification unavailable',
           );
