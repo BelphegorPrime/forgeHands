@@ -9,6 +9,7 @@ import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
 import { namesOnlyBody, PushReview } from './push-review.ts';
+import { MergedTickets } from './merged-tickets.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -51,7 +52,7 @@ import {
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
-import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
+import { agentBranch, isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
@@ -64,7 +65,6 @@ import {
   writeLimitRecord,
 } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
-import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
@@ -195,6 +195,8 @@ export class Dispatcher {
   readonly reviews: ReviewIntake;
   /** The reviews that start from a commit on a branch (see ./push-review.ts). */
   private readonly pushReview: PushReview;
+  /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
+  private readonly mergedTickets: MergedTickets;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
   e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
@@ -331,6 +333,33 @@ export class Dispatcher {
     });
     // The getters read the dispatcher at call time, so a member replaced later is seen (see ./composition.ts).
     const d = this;
+    this.mergedTickets = new MergedTickets({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get waitKeeper() {
+        return d.waitKeeper;
+      },
+      get revertKeeper() {
+        return d.revertKeeper;
+      },
+      get ticketCleanup() {
+        return d.ticketCleanup;
+      },
+      noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
+    });
     this.pushReview = new PushReview({
       get config() {
         return d.config;
@@ -1457,97 +1486,9 @@ export class Dispatcher {
     return outcome.join(', ') || 'nothing_ready';
   }
 
-  // A pull request of an agent issue (branch ai/issue-<n>) that was merged by somebody else (a human, for protected paths) leaves its ticket
-  // open, because the agents' pull request texts do not always say "Closes #n"; the tickets that wait for it then wait for ever. After a
-  // push to the default branch, close the tickets whose agent pull request was merged into it. Closing sends the usual "issue closed"
-  // event, which starts what waits. Best effort.
-  async closeMergedTickets(event: PushEvent): Promise<number> {
-    if (!this.config.forgeAccess) return 0;
-    await this.waitKeeper.releaseFileWaitsNow();
-    const repository = event.repository.full_name;
-    let closed = 0;
-    try {
-      const pulls = await this.forge.listPulls(repository, { state: 'closed', sort: 'recentupdate', limit: 20 });
-      for (const pr of Array.isArray(pulls) ? pulls : []) {
-        const reverted = /^ai\/revert-(\d+)$/.exec(pullBranch(pr));
-        if (
-          reverted &&
-          pr.merged &&
-          (!event.repository.default_branch || !pr.base?.ref || pr.base.ref === event.repository.default_branch)
-        ) {
-          await this.revertKeeper.markRevertedMerge(repository, Number(reverted[1]), Number(pr.number));
-          closed += (await this.revertKeeper.revertMerged(repository, pr, Number(reverted[1]))) ? 1 : 0;
-          continue;
-        }
-        const issueNumber = issueOfBranch(pullBranch(pr));
-        if (
-          issueNumber === null ||
-          !pr.merged ||
-          (event.repository.default_branch && pr.base?.ref && pr.base.ref !== event.repository.default_branch)
-        )
-          continue;
-        // A merged pull request whose change was reverted: its ticket is reopened by the revert, not closed again here.
-        if (this.revertKeeper.revertOf(repository, Number(pr.number))) continue;
-        const number = issueNumber;
-        const issue = await this.forge.getIssue(repository, number).catch((error: unknown) => {
-          if (!epicClosureHeld(this.config, repository)) throw error;
-          this.logger.error(
-            repository + '#' + number + ': holding merge-driven close; Epic classification unavailable',
-          );
-          return null;
-        });
-        if (issue && issue.state === 'closed' && !issue.pull_request) {
-          await this.ticketCleanup.markClosed(ticketKey(repository, number));
-          this.noteTicket(ticketKey(repository, number), { closed_seen_at: this.now() });
-        }
-        if (!issue || issue.state !== 'open' || issue.pull_request) continue;
-        if (await holdEpicMergeClose(this.config, this.forge, this.jobs, repository, number, this.logger, issue))
-          continue;
-        // The ticket was seen closed after this merge: it is open again because somebody reopened it, which a later push must not undo.
-        if (this.closedSinceMerge(ticketKey(repository, number), Date.parse(pr.merged_at as string))) continue;
-        // A forge may refuse to close the ticket (Forgejo answers 412 while issues it depends on are open). That must neither stop the other
-        // tickets of this pass nor repeat every push (and comment every time): the refusal is remembered for six hours.
-        const ticket = ticketKey(repository, number);
-        if ((this.ticketCleanup.closeRefused.get(ticket) || 0) > this.now()) continue;
-        try {
-          await this.forge.closeIssue(repository, number);
-        } catch (error) {
-          this.ticketCleanup.closeRefused.set(ticket, this.now() + 6 * 3600000);
-          this.logger.error(
-            'could not close #' +
-              number +
-              ' of ' +
-              repository +
-              ' (its pull request #' +
-              pr.number +
-              ' is merged), trying again in six hours:',
-            error.message,
-          );
-          continue;
-        }
-        await this.forge.addComment(
-          repository,
-          number,
-          'ForgeHands: closed, the pull request #' + pr.number + ' for this ticket is merged.',
-          'issue',
-        );
-        await this.ticketCleanup.markClosed(ticket);
-        this.noteTicket(ticket, { closed_seen_at: this.now() });
-        this.noteTicket(ticket, { merged_at: Date.parse(pr.merged_at as string) || this.now(), merged_by: 'human' });
-        closed += 1;
-      }
-    } catch (error) {
-      this.logger.error('could not close the tickets of merged pull requests:', error.message);
-    }
-    return closed;
-  }
-
-  // Whether the ledger saw the ticket closed after its pull request was merged at `mergedAt`.
-  private closedSinceMerge(ticket: string, mergedAt: number): boolean {
-    if (!Number.isFinite(mergedAt)) return false;
-    return this.jobs
-      .list()
-      .some((job) => job.key.toLowerCase().startsWith(ticket + ':') && (job.closed_seen_at ?? 0) >= mergedAt);
+  // A merged pull request's ticket is closed by the push that merged it; see MergedTickets (./merged-tickets.ts).
+  closeMergedTickets(event: PushEvent): Promise<number> {
+    return this.mergedTickets.closeMergedTickets(event);
   }
 
   // The worker label of the ticket's last run: the trigger that starts it again (an issue route, not a planner's label; the newest run wins).
