@@ -11,6 +11,7 @@ import { Admission, type OpenDependencies } from './admission.ts';
 import { namesOnlyBody, PushReview } from './push-review.ts';
 import { MergedTickets } from './merged-tickets.ts';
 import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
+import { EpicReviews } from './epic-review.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -25,7 +26,6 @@ import {
   isReleasePlanAgentJob,
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
-import { prepareReleasePlanReview } from '../release/plan-completion.ts';
 import type { AuditInput, AuditOutcome, AuditReasonCode, AuditScope, AuditSourceKey } from '../store/audit.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
@@ -199,6 +199,8 @@ export class Dispatcher {
   private readonly pushReview: PushReview;
   /** A human's comment restarts a run, or answers a planner (see ./comment-restarts.ts). */
   private readonly commentRestarts: CommentRestarts;
+  /** The review of an epic once its sub-issues are closed (see ./epic-review.ts). */
+  private readonly epicReviews: EpicReviews;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
   private readonly mergedTickets: MergedTickets;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
@@ -357,6 +359,26 @@ export class Dispatcher {
       isPlannerLabel: (label) => d.isPlannerLabel(label),
       tell: (kind, event, facts) => d.tell(kind, event, facts),
       handoverDeps: () => d.handoverDeps(),
+    });
+    this.epicReviews = new EpicReviews({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      issueKey: (event) => d.issueKey(event),
+      isEpic: (repository, issue) => d.isEpic(repository, issue),
+      tick: () => d.tick(),
     });
     this.mergedTickets = new MergedTickets({
       get config() {
@@ -1351,167 +1373,17 @@ export class Dispatcher {
     ].filter((value): value is string => typeof value === 'string' && value.length > 0);
   }
 
-  // All dependencies of the epic are closed: have it reviewed (and closed when its criteria are met). Once per run.
-  async onEpicReviewRequest(event: ForgeEvent): Promise<string> {
-    const human = this.config.humanLogin?.toLowerCase();
-    if (
-      event.type !== 'issues.commented' ||
-      event.pull_request ||
-      !human ||
-      !event.comment?.id ||
-      event.comment.login?.toLowerCase() !== human ||
-      !this.config.forgeAccess ||
-      !this.epicReviewRoute()
-    )
-      return 'ignored';
-    const repository = event.repository.full_name;
-    const number = event.issue.number;
-    const commentKey = 'epic-review-request:' + this.issueKey(event) + '#' + event.comment.id;
-    if (this.jobs.noted(commentKey) || this.epicReviewActive(repository, number)) return 'ignored';
+  // The epic review: a request from the human, or the last dependency closed, starts it (see EpicReviews in ./epic-review.ts).
+  onEpicReviewRequest(event: ForgeEvent): Promise<string> {
+    return this.epicReviews.onEpicReviewRequest(event);
+  }
 
-    let epic: Json;
-    let children: { number: number; title: string }[];
-    let branch: string;
-    let headSha: string;
-    try {
-      epic = await this.forge.getIssue(repository, number);
-      if (!epic || epic.number !== number || !['open', 'closed'].includes(epic.state))
-        throw new Error('invalid issue response');
-      if (epic.state !== 'open' || epic.pull_request || epic.is_pull) return 'ignored';
-      if (!Array.isArray(epic.labels) || epic.labels.some((label: Json) => typeof label?.name !== 'string'))
-        throw new Error('invalid issue labels');
-      if (
-        !this.isEpic(repository, epic) ||
-        epic.labels.some(
-          (label: Json) => label.name === this.config.blockedLabel || label.name === this.config.holdLabel,
-        )
-      )
-        return 'ignored';
-      const dependencies = await this.forge.dependencies(repository, number);
-      if (!Array.isArray(dependencies)) throw new Error('invalid dependency response');
-      children = dependencies.map((issue) => {
-        if (
-          !Number.isSafeInteger(issue?.number) ||
-          issue.number < 1 ||
-          typeof issue.title !== 'string' ||
-          !['open', 'closed'].includes(issue.state)
-        ) {
-          throw new Error('invalid dependency response');
-        }
-        return { number: issue.number, title: issue.title.slice(0, 200) };
-      });
-      if (dependencies.some((issue) => issue.state !== 'closed')) return 'ignored';
-      const repo = await this.forge.getRepository?.(repository);
-      if (typeof repo?.default_branch !== 'string' || !repo.default_branch.trim())
-        throw new Error('missing default branch');
-      branch = repo.default_branch;
-      const tip = await this.forge.branchTip(repository, branch);
-      if (typeof tip !== 'string' || !/^[0-9a-f]{40,64}$/.test(tip))
-        throw new Error('missing or invalid default-branch commit');
-      headSha = tip;
-    } catch (error) {
-      this.logger.error(
-        'Could not verify epic review request for ' + repository + '#' + number + ':',
-        (error as Error).message,
-      );
-      return 'ignored';
-    }
-
-    if (this.jobs.noted(commentKey) || this.epicReviewActive(repository, number)) return 'ignored';
-    if (isDry(this.config, repository)) return 'dry_run';
-    if (
-      !(await this.startEpicReview({ ...event, repository: { ...event.repository, default_branch: branch } }, epic, {
-        headSha,
-        children,
-      }))
-    )
-      return 'ignored';
-    this.jobs.note(commentKey, this.now());
-    await this.jobs.persist(this.now());
-    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
-    return 'queued';
-  }
-  private epicReviewRoute(): string | undefined {
-    return [...this.config.routes].find(([, entry]) => entry.kind === 'epic_done')?.[0];
-  }
-  private epicReviewActive(repository: string, number: number): boolean {
-    const ticket = ticketKey(repository, number) + ':';
-    return this.jobs
-      .list(true)
-      .some(
-        (job) =>
-          job.key.startsWith(ticket) &&
-          (job.event.type === 'epic.done' || this.config.routes.get(job.label)?.kind === 'epic_done'),
-      );
-  }
-  async startEpicReview(
+  startEpicReview(
     event: ForgeEvent,
     epic: Json,
     manual?: { headSha: string; children: { number: number; title: string }[] },
   ): Promise<boolean> {
-    const route = this.epicReviewRoute();
-    if (!route) return false;
-    const repository = event.repository.full_name;
-    const key = ticketKey(repository, epic.number) + ':' + route;
-    if (this.epicReviewActive(repository, epic.number)) return false;
-    let planReview: Awaited<ReturnType<typeof prepareReleasePlanReview>>;
-    try {
-      planReview = await prepareReleasePlanReview(this.config, this.forge, repository, epic);
-    } catch {
-      this.logger.error('Could not verify release-plan review prerequisites');
-      return false;
-    }
-    if (planReview.status === 'blocked') {
-      this.logger.error('Themed release plan review withheld: ' + planReview.reason);
-      return false;
-    }
-    if (this.epicReviewActive(repository, epic.number)) return false;
-    let children = planReview.status === 'prepared' ? planReview.children : (manual?.children ?? []);
-    if (!manual && planReview.status !== 'prepared') {
-      try {
-        children = (await this.forge.dependencies(repository, epic.number)).map((issue: Json) => ({
-          number: issue.number,
-          title: String(issue.title || '').slice(0, 200),
-        }));
-      } catch (error) {
-        this.logger.error('could not list the sub-issues of #' + epic.number + ':', error.message);
-      }
-      if (this.epicReviewActive(repository, epic.number)) return false;
-    }
-    this.jobs.add({
-      key,
-      label: route,
-      status: 'queued',
-      created: this.now(),
-      event: {
-        type: 'epic.done',
-        source: this.forge.kind,
-        action: 'dependencies_closed',
-        label: route,
-        repository:
-          planReview.status === 'prepared'
-            ? { ...event.repository, default_branch: planReview.branch }
-            : event.repository,
-        issue: {
-          number: epic.number,
-          title: String(epic.title || '').slice(0, 1000),
-          body: String(epic.body || '').slice(0, 50000),
-          html_url: epic.html_url || null,
-          comments: epic.comments || 0,
-          labels: (epic.labels || []).map((label: Json) => label.name),
-        },
-        epic: {
-          children,
-          ...(manual && { head_sha: manual.headSha }),
-          ...(planReview.status === 'prepared' && {
-            head_sha: planReview.head,
-            release_plan_review: planReview.binding,
-          }),
-        },
-        sender: event.sender,
-      },
-    });
-    return true;
+    return this.epicReviews.startEpicReview(event, epic, manual);
   }
 
   // Is the commit of a CI run no longer the head of its pull request? Unknown (no access, error) counts as not stale.

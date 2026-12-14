@@ -136,6 +136,7 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 64: the push and body-edit reviews moved to push-review.ts; the dispatcher imports it and re-exports namesOnlyBody.
   // 65: the operator inbox refresh moved to operator-inbox-refresh.ts.
   // 66: the comment restarts and planner answers moved to comment-restarts.ts.
+  // 66 again: the epic review request and start moved to epic-review.ts, and their plan-completion import moved with them.
   assert.equal(edges.get('src/agent/dispatch.ts')?.length, 66);
 });
 
