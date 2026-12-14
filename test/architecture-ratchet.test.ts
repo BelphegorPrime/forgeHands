@@ -128,7 +128,8 @@ test('runtime imports between src modules form no cycle, except the known prompt
 test('the dispatcher keeps the number of modules it imports while it is being split', () => {
   // Dispatch is the hub the split takes apart. Each new import is a new dependency on the hub, so the count is pinned to today's value.
   // A change that removes an import lowers the number here in the same commit.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 62);
+  // 63: the OpenHands gate moved out, and the dispatcher now imports its module (step 4).
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 63);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
