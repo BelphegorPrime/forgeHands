@@ -152,7 +152,7 @@ export function createForgejoReleaseStatus(call: Transport, now = Date.now) {
           result.state = 'deployment_proposed';
           result.deployment = { repository: target, pull_request: matching[0].number };
         }
-        const title = rcRolloutConfirmationTitle({ tag, commitSha: commit, digest });
+        const title = rcRolloutConfirmationTitle({ repository: project, tag, commitSha: commit, digest });
         const confirmations = (runs ?? [])
           .filter(
             (run) =>
