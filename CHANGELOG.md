@@ -6,6 +6,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Mounted YAML configuration.** Docker reads `/app/data/config.yaml`; if the file is absent, schema v1 is initialized from supported non-secret environment values and defaults. An existing file takes precedence, with environment fallback for omitted values. Mount the directory, keep credentials in environment variables, and see the [configuration guide](docs/configuration.md). Supported scheduler and run-history settings reload on save; invalid or restart-only edits keep the last valid settings active. Ledger and run-history data formats are unchanged.
 - **Opt-in release automation for Forgejo.** A signed request can lead to a release proposal and draft PR. The protected tag step requires separate approval and green checks for the exact merged commit, including both image architectures. Publication is not enabled by upgrading. An optional isolated OpenHands profile can help draft release notes without a provider key in ForgeHands.
 - **Hotfixes from the affected release line.** The opt-in workflow verifies the stable Git base, keeps unrelated master changes out, and separates patch publication and forward-porting to master.
 - **Protected npm artifact verification.** Enrolled repositories can wait for an exact version, verify an independently pinned SHA-512 digest, and record durable proof. An optional deployment draft updates one configured pin only after separate approval.
