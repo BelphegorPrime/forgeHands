@@ -230,6 +230,16 @@ export function composeCollaborators(d: Dispatcher): Collaborators {
     idleReporter: new IdleReporter(d),
     runWatcher,
     scheduler: new Scheduler(schedulerPort(d)),
-    runLifecycle: new RunLifecycle(runWatcher, (job, now) => pollReleasePlanAgent(d, job, now)),
+    runLifecycle: new RunLifecycle(runWatcher, (job, now) => pollReleasePlanAgent(d, job, now), {
+      config: () => d.config,
+      forge: () => d.forge,
+      logger: () => d.logger,
+      merger: () => d.merger,
+      issueKey: (event) => d.issueKey(event),
+      roundKindOf: (job) => d.roundKindOf(job),
+      rounds: (event) => d.rounds(event),
+      roundLimit: (event) => d.roundLimit(event),
+      roundsUsedUp: (event) => d.roundsUsedUp(event),
+    }),
   };
 }

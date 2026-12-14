@@ -1258,7 +1258,7 @@ export class Dispatcher {
     return this.jobs.list().filter((job) => job.key.startsWith(base) && this.countsForBudget(job, conflict)).length;
   }
 
-  private roundKindOf(job: Job): RouteKind | undefined {
+  roundKindOf(job: Job): RouteKind | undefined {
     return this.config.routes.get(job.label)?.kind;
   }
 
@@ -1968,30 +1968,9 @@ export class Dispatcher {
     return { status: 'ci_infra' };
   }
 
-  // The last allowed round has ended. Nothing else looks at a pull request whose round pushed nothing: the next round is what would call the human
-  // (enqueueOne), and no event asks for that round. So when the head the round left still has a NOT OK verdict, the human is called now, as that
-  // refused start would have done. A head the round pushed is not judged here: its CI and review come next, and a NOT OK on it calls the human then.
-  async checkRoundsAfterRun(job: Job): Promise<void> {
-    const event = job.event;
-    if (
-      this.roundKindOf(job) === 'conflict' ||
-      !this.config.forgeAccess ||
-      !event?.pull_request ||
-      this.rounds(event) < this.roundLimit(event)
-    )
-      return;
-    try {
-      const repository = event.repository.full_name;
-      const pr = await this.forge.getPull(repository, event.pull_request.number);
-      if (!pr || pr.state !== 'open' || pr.merged) return;
-      const names = (pr.labels || []).map((label: Json) => label.name);
-      if ([this.config.approvedLabel, this.config.blockedLabel].some((name) => names.includes(name))) return;
-      const verdict = await this.merger.reviewOf(repository, event.pull_request.number, pr.head.sha);
-      if (verdict.ok || (verdict.reason !== 'not_ok' && verdict.reason !== 'changes_requested')) return;
-      await this.roundsUsedUp(event);
-    } catch (error) {
-      this.logger.error('could not check the last round of #' + event.pull_request.number + ':', error.message);
-    }
+  // The after-run round check lives in ./run-lifecycle.ts (see RunLifecycle.checkRoundsAfterRun).
+  checkRoundsAfterRun(job: Job): Promise<void> {
+    return this.runLifecycle.checkRoundsAfterRun(job);
   }
 
   // The rounds are used up: say so on the pull request and mark it for a human. Best effort, a failure is only logged.
@@ -2393,10 +2372,10 @@ export class Dispatcher {
     return this.runWatcher.poll(...args);
   }
   escalateFailure(...args: Parameters<RunWatcher['escalateFailure']>): ReturnType<RunWatcher['escalateFailure']> {
-    return this.runWatcher.escalateFailure(...args);
+    return this.runLifecycle.escalateFailure(...args);
   }
   failed(...args: Parameters<RunWatcher['failed']>): ReturnType<RunWatcher['failed']> {
-    return this.runWatcher.failed(...args);
+    return this.runLifecycle.failed(...args);
   }
 
   // Reached from Scheduler (scheduler.ts): the origin of a queued job is taken once, so a retry or a recovered job starts a root of its own.

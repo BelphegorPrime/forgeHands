@@ -22,11 +22,14 @@ test('the run observer sends a release plan agent to its own poll and every othe
         seen.push('watcher:' + j.label + ':' + now);
         return true;
       },
+      escalateFailure: async () => false,
+      failed: async () => false,
     },
     async (j: Job, now: number) => {
       seen.push('plan:' + j.label + ':' + now);
       return false;
     },
+    {} as never,
   );
   assert.equal(await lifecycle.observe(job('ai:ready'), 5), true);
   assert.equal(await lifecycle.observe(job(RELEASE_PLAN_AGENT_LABEL), 6), false);
