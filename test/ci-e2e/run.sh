@@ -55,7 +55,7 @@ fixture() { "${compose[@]}" exec -T mock node /fixture/fixture.mjs "$1"; }
 fixture prepare
 fixture start
 config_digest() {
-  "${compose[@]}" exec -T forgehands node -e '
+  "${compose[@]}" exec -T -e NODE_V8_COVERAGE= forgehands node -e '
     const assert = require("node:assert/strict");
     const { readFileSync, statSync } = require("node:fs");
     const { parse } = require("yaml");
@@ -83,7 +83,7 @@ fixture checkpoint
 fixture finish
 test "$(config_digest)" = "$boot_config"
 # Prove a saved config is read by the running candidate, not merely by a CLI process.
-"${compose[@]}" exec -T forgehands node --input-type=module -e '
+"${compose[@]}" exec -T -e NODE_V8_COVERAGE= forgehands node --input-type=module -e '
   import assert from "node:assert/strict";
   import { readFileSync, renameSync, writeFileSync } from "node:fs";
   import { setTimeout as sleep } from "node:timers/promises";
