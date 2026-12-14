@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildPrompt } from '../src/agent/prompt.ts';
+import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
 import { loadConfig } from '../src/config.ts';
 import {
   API,
@@ -44,10 +45,37 @@ const riskPolicy = (rules = [riskRule]) => ({
   },
 });
 
+const riskComment = (policy, verdict = 'OK', revision = policy.risk.revision) =>
+  '## Security review: ' +
+  verdict +
+  '\n' +
+  riskEvidenceLine({ head: riskHead, mergeBase: riskMergeBase, policyRevision: revision }) +
+  '\nReviewed db/migrations/001.sql.';
+
+const riskJob = (policy) => ({
+  key: 'owner/hello#26:sensitive:review:risk:' + riskHead + ':' + riskMergeBase + ':' + policy.risk.revision,
+  label: 'sensitive:review',
+  status: 'running',
+  created: ctx.clock,
+  event: {
+    ...ciEvent('success', { sha: riskHead }),
+    type: 'ci.sensitive',
+    label: 'sensitive:review',
+    risk_review: {
+      head: riskHead,
+      merge_base: riskMergeBase,
+      policy_revision: policy.risk.revision,
+    },
+  },
+});
+
 // The deployment start rejects `enforced`, so the tests build an advisory config and switch the mode on the parsed
 // entry itself; that is the constructed config the ticket asks for.
-async function buildRisk(files = ['compose.yaml'], { mode = 'enforced', rules, diff } = {}) {
-  const built = await buildSensitive(files, { extra: { MERGE_POLICY: JSON.stringify(riskPolicy(rules)) } });
+async function buildRisk(files = ['compose.yaml'], { mode = 'enforced', rules, diff, comments = [] } = {}) {
+  const built = await buildSensitive(files, {
+    comments,
+    extra: { MERGE_POLICY: JSON.stringify(riskPolicy(rules)), SECURITY_REVIEWERS: 'openhands' },
+  });
   const policy = built.dispatcher.config.mergePolicy.get('owner/hello');
   policy.risk.mode = mode;
   built.dispatcher.forge.getPull = async () => ({
@@ -64,6 +92,7 @@ async function buildRisk(files = ['compose.yaml'], { mode = 'enforced', rules, d
   return {
     ...built,
     policy,
+    comments,
     event: ciEvent('success', { sha: riskHead }),
     riskJobs: () => built.jobs.list().filter((job) => job.key.includes(':risk:')),
     setDiff: (next) => (current = next),
@@ -356,6 +385,145 @@ test('a security review missing twice is retried once and then handed over', asy
 
   await dispatcher.securityReview.checkSecurityReview(job);
   assert.equal(handovers, 1, 'a missing second review releases the hand-over');
+});
+
+test('a risk verdict bound to the exact tuple hands the pull request over once', async () => {
+  const { dispatcher, policy, comments } = await buildRisk();
+  comments.push({
+    created_at: '2026-11-15T11:00:00Z',
+    user: { login: 'openhands' },
+    body: riskComment(policy, 'OK'),
+  });
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(riskJob(policy));
+  assert.equal(handovers, 1);
+  assert.equal(dispatcher.config.securityReviewers.has('openhands'), true);
+});
+
+test('a CONCERNS risk verdict still hands over and never approves on its own', async () => {
+  const { dispatcher, policy, comments, forgejo } = await buildRisk();
+  comments.push({
+    created_at: '2026-11-15T11:00:00Z',
+    user: { login: 'openhands' },
+    body: riskComment(policy, 'CONCERNS'),
+  });
+  const read = dispatcher.merger.riskSecurityReview.bind(dispatcher.merger);
+  const verdicts = [];
+  dispatcher.merger.riskSecurityReview = async (...args) => {
+    const verdict = await read(...args);
+    verdicts.push(verdict);
+    return verdict;
+  };
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(riskJob(policy));
+  assert.deepEqual(verdicts, ['CONCERNS']);
+  assert.equal(handovers, 1, 'CONCERNS is a verdict, so the hand-over reports it');
+  assert.deepEqual(forgejo.wrote(), [], 'no approval label or comment is written here');
+});
+
+test('a risk verdict for another policy revision counts as missing and is retried once', async () => {
+  const { dispatcher, policy, comments } = await buildRisk();
+  comments.push({
+    created_at: '2026-11-15T11:00:00Z',
+    user: { login: 'openhands' },
+    body: riskComment(policy, 'OK', 'c'.repeat(64)),
+  });
+  const job = riskJob(policy);
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.verdict_retry, 1);
+  assert.equal(job.started, undefined);
+  assert.equal(handovers, 0);
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(handovers, 1, 'a second missing verdict releases the hand-over');
+});
+
+test('a job for an old policy revision cannot satisfy the new record', async () => {
+  const { dispatcher, policy, riskJobs } = await buildRisk();
+  const job = riskJob(policy);
+  policy.risk.revision = 'c'.repeat(64);
+  let reads = 0;
+  dispatcher.merger.riskSecurityReview = async () => {
+    reads += 1;
+    return 'OK';
+  };
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(reads, 0, 'a stale completion never reads a verdict');
+  assert.equal(handovers, 0);
+  const fresh = riskJobs();
+  assert.equal(fresh.length, 1, 'a job for the live tuple is requested');
+  assert.equal(fresh[0].event.risk_review.policy_revision, policy.risk.revision);
+  assert.equal(fresh[0].event.risk_review.head, riskHead);
+  assert.equal(fresh[0].event.risk_review.merge_base, riskMergeBase);
+  assert.notEqual(fresh[0].key, job.key);
+});
+
+test('a risk completion after the head moved hands nothing over', async () => {
+  const { dispatcher, policy, riskJobs } = await buildRisk();
+  dispatcher.forge.getPull = async () => ({
+    number: 34,
+    title: 'Fix it',
+    state: 'open',
+    merged: false,
+    updated_at: '2026-11-15T10:00:00Z',
+    head: { ref: 'ai/issue-26', sha: 'd'.repeat(40) },
+  });
+  let reads = 0;
+  dispatcher.merger.riskSecurityReview = async () => {
+    reads += 1;
+    return 'OK';
+  };
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(riskJob(policy));
+  assert.equal(reads, 0);
+  assert.equal(handovers, 0);
+  assert.equal(riskJobs().length, 0);
+});
+
+test('unreadable risk comments take the missing-verdict path without throwing', async () => {
+  const { dispatcher, policy } = await buildRisk(['compose.yaml'], { comments: { __status: 500 } });
+  const job = riskJob(policy);
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.verdict_retry, 1);
+});
+
+test('a legacy security review job keeps its own verdict path', async () => {
+  const { dispatcher } = await buildSensitive(['compose.yaml']);
+  const job = {
+    key: 'owner/hello#34:sensitive:review:abcdef01',
+    label: 'sensitive:review',
+    status: 'running',
+    created: ctx.clock,
+    event: { ...ciEvent('success'), type: 'ci.sensitive', label: 'sensitive:review' },
+  };
+  dispatcher.merger.securityReview = async () => true;
+  dispatcher.merger.riskSecurityReview = async () => {
+    throw new Error('a legacy job must not read a risk verdict');
+  };
+  let handovers = 0;
+  dispatcher.securityReview.handOverAfterSecurity = async () => {
+    handovers += 1;
+  };
+  await dispatcher.securityReview.checkSecurityReview(job);
+  assert.equal(handovers, 1);
 });
 
 test('a security hand-over continues only for approved or natively approved pull requests', async () => {

@@ -1,9 +1,10 @@
 // The security review (a route of kind sensitive_review): a green commit that touches a protected path gets a second, read-only review.
 import type { JobStore } from '../store/jobs.ts';
-import type { Forge } from '../types/forge.ts';
+import type { Forge, PullRequest } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, MergeRule } from '../types.ts';
 import type { Merger } from './merge.ts';
 import { evaluatePullRisk } from './risk-assessment.ts';
+import { riskEvidenceLine } from './risk-review-line.ts';
 
 // What SecurityReview reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -14,7 +15,7 @@ export interface SecurityReviewHost {
   logger: Logger;
   now: () => number;
   issueKey(event: ForgeEvent): string;
-  merger: Pick<Merger, 'changedFiles' | 'handle' | 'reviewOf' | 'securityReview'>;
+  merger: Pick<Merger, 'changedFiles' | 'handle' | 'reviewOf' | 'riskSecurityReview' | 'securityReview'>;
 }
 
 export class SecurityReview {
@@ -102,6 +103,56 @@ export class SecurityReview {
     }
   }
 
+  // A risk review belongs to one exact record. When it ends, the live record decides: a verdict written for the same tuple is trusted,
+  // while a record that moved on makes this completion stale, so it hands nothing over and asks for a job for the new tuple.
+  private async checkRiskReview(job: Job, event: ForgeEvent, pr: PullRequest): Promise<void> {
+    const wanted = event.risk_review!;
+    const policy = this.host.config.mergePolicy.get(event.repository.full_name.toLowerCase());
+    if (!policy?.risk) {
+      this.host.logger.error('risk review ' + job.key + ' ended but its repository has no risk policy');
+      return;
+    }
+    const record = await evaluatePullRisk(
+      this.host.forge,
+      event.repository.full_name,
+      pr,
+      policy.risk,
+      this.host.now(),
+    );
+    if (
+      record.head !== wanted.head ||
+      record.mergeBase !== wanted.merge_base ||
+      record.policyRevision !== wanted.policy_revision
+    ) {
+      this.host.logger.error(
+        'risk review ' + job.key + ' ended for a stale record, requesting ' + riskEvidenceLine(record),
+      );
+      const route =
+        (typeof event.label === 'string' && event.label) ||
+        [...this.host.config.routes].find(([, entry]) => entry.kind === 'sensitive_review')?.[0];
+      if (route) await this.startRiskReview(event, route, policy);
+      return;
+    }
+    if (await this.host.merger.riskSecurityReview(event.repository.full_name, event.pull_request!.number, record)) {
+      await this.handOverAfterSecurity(job);
+      return;
+    }
+    if (!job.verdict_retry) {
+      Object.assign(job, {
+        status: 'queued',
+        verdict_retry: 1,
+        started: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+      });
+      this.host.logger.error('risk review ' + job.key + ' ended without a trusted verdict, running it once more');
+      return;
+    }
+    this.host.logger.error('risk review ' + job.key + ' ended twice without a trusted verdict');
+    await this.handOverAfterSecurity(job);
+  }
+
   // The security review is advisory: when its run ends without the comment, run it once more; after that it is only logged.
   async checkSecurityReview(job: Job): Promise<void> {
     const event = job.event;
@@ -109,7 +160,13 @@ export class SecurityReview {
     if (!this.host.config.forgeAccess || !event?.pull_request || !event.ci) return;
     try {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request.number);
-      if (!pr || pr.state !== 'open' || pr.merged || (pr.head?.sha && pr.head.sha !== event.ci.commit_sha)) return;
+      if (!pr || pr.state !== 'open' || pr.merged) return;
+      if (event.risk_review) {
+        if (pr.head?.sha !== event.ci.commit_sha) return;
+        await this.checkRiskReview(job, event, pr);
+        return;
+      }
+      if (pr.head?.sha && pr.head.sha !== event.ci.commit_sha) return;
       if (
         await this.host.merger.securityReview(
           event.repository.full_name,
