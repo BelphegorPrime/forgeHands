@@ -255,7 +255,7 @@ export class Dispatcher {
     );
     this.lastStart = now();
     this.dry = new DryLog(logger);
-    this.openhands = createOpenHandsApi(config, send, this.dry);
+    this.openhands = createOpenHandsApi(() => ({ config: this.config, send: this.send, dry: this.dry }));
     this.transport = createTransport(config, send, this.dry);
     this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),

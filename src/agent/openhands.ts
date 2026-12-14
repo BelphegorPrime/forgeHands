@@ -13,20 +13,18 @@ export type OpenHandsApi = (
 
 // The one gate for OpenHands calls: the dispatcher and its collaborators go through it, so a dry run can stop a write in one place. A write
 // of a dry run is logged and never sent (its body can hold secrets, so the body is not logged), and it gets a stand-in answer. `repository`
-// says whose dry run applies; without it any dry run does. Reads are always sent.
-export function createOpenHandsApi(
-  config: Pick<DirectConfig, 'apiUrl' | 'apiKey' | 'timeoutMs' | 'dryRun' | 'dryRunRepos'>,
-  send: Fetch,
-  dry: DryLog,
-): OpenHandsApi {
-  return async function api(
-    method,
-    path,
-    body,
-    repository,
-    timeoutMs = config.timeoutMs,
-    traceparent,
-  ): Promise<Response> {
+// says whose dry run applies; without it any dry run does. Reads are always sent. The collaborators are read on every call, because the
+// owner may replace its config or fetch after construction (the dispatcher's did).
+export interface OpenHandsDeps {
+  config: Pick<DirectConfig, 'apiUrl' | 'apiKey' | 'timeoutMs' | 'dryRun' | 'dryRunRepos'>;
+  send: Fetch;
+  dry: DryLog;
+}
+
+export function createOpenHandsApi(current: () => OpenHandsDeps): OpenHandsApi {
+  return async function api(method, path, body, repository, timeoutMs, traceparent): Promise<Response> {
+    const { config, send, dry } = current();
+    if (timeoutMs === undefined) timeoutMs = config.timeoutMs;
     if (isWrite(method) && isDry(config, repository)) {
       dry.record('OpenHands', method, path);
       return new Response('{}', { status: 200 });
