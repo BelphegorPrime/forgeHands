@@ -46,22 +46,23 @@ const env = (extra = {}) => ({
 // The forge: a ticket is open unless it is in `closed`; dependency lists and pull requests are empty. Reads are counted.
 // `deps[n]` are the open dependencies of ticket n (Forgejo's /issues/n/dependencies); `depsFail` makes that read answer 500.
 function forge() {
-  const world = { reads: 0, depReads: {}, deps: {}, depsFail: false };
+  const world = { reads: 0, depReads: {}, deps: {}, pages: {}, depsFail: false };
   const reply = (status, value) => ({ ok: status < 300, status, json: async () => value });
   world.send = async (url, request) => {
     if (request.method !== 'GET') return reply(201, { id: 77 });
     world.reads += 1;
-    const path = new URL(url).pathname;
+    const target = new URL(url);
+    const path = target.pathname;
     const dependencies = /\/issues\/(\d+)\/dependencies$/.exec(path);
     if (dependencies) {
       const number = Number(dependencies[1]);
       world.depReads[number] = (world.depReads[number] || 0) + 1;
       if (world.depsFail) return reply(500, {});
+      const page = Number(target.searchParams.get('page') ?? 1);
+      const rows = world.pages[number]?.[page - 1] ?? (page === 1 ? world.deps[number] : []) ?? [];
       return reply(
         200,
-        (world.deps[number] || []).map((n) =>
-          typeof n === 'number' ? { number: n, state: 'open', repository: { full_name: repo } } : n,
-        ),
+        rows.map((n) => (typeof n === 'number' ? { number: n, state: 'open', repository: { full_name: repo } } : n)),
       );
     }
     const issue = /\/issues\/(\d+)$/.exec(path);
@@ -94,7 +95,8 @@ function openhands() {
 
 async function setup(extra = {}) {
   const config = loadConfig(env(extra));
-  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
+  const ledgerPath = join(dir, 'jobs-' + n++ + '.json');
+  const jobs = new JobStore(ledgerPath);
   await jobs.load();
   const fg = forge();
   const oh = openhands();
@@ -120,7 +122,7 @@ async function setup(extra = {}) {
     () => {},
   );
   const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
-  return { config, jobs, dispatcher, fg, oh };
+  return { config, jobs, dispatcher, fg, oh, ledgerPath };
 }
 
 // A ticket in the ledger: its trigger label, its declared files and its waits.
@@ -404,4 +406,67 @@ test('a pass over waiting jobs only reads the forge for the epic it has not read
   clock += 3 * MINUTE;
   await t.dispatcher.tick();
   assert.equal(t.fg.reads, reads, 'no forge read on the ticks in the cache period');
+});
+
+test('a fresh Forgejo read removes only the stale self-edge, persists it and never starts the parked worker', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [173, 174, 160], waiting_for_local: [173, 174, 160] });
+  t.fg.deps[174] = [173, 160];
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 2);
+  assert.deepEqual(job.waiting_for, [173, 160]);
+  assert.deepEqual(job.waiting_for_local, [173, 160]);
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(t.dispatcher.idleState().cycles, []);
+  assert.deepEqual(started(t), []);
+  const reloaded = new JobStore(t.ledgerPath);
+  await reloaded.load();
+  assert.deepEqual(reloaded.list().find((item) => item.key === job.key).waiting_for, [173, 160]);
+});
+
+test('missing or ambiguous evidence never removes the bare self-number; a verified foreign edge only corrects local attribution', async () => {
+  for (const [dependencies, failed, local] of [
+    [[174, 173], false, [174, 173]],
+    [[{ number: 174, state: 'open' }, 173], false, [174, 173]],
+    [[{ number: 174, state: 'open', repository: { full_name: 'owner/foreign' } }, 173], false, [173]],
+    [[173], true, [174, 173]],
+  ]) {
+    const t = await setup();
+    const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+    t.fg.deps[174] = dependencies;
+    t.fg.depsFail = failed;
+    await t.dispatcher.tick();
+    assert.deepEqual(job.waiting_for, [174, 173]);
+    assert.deepEqual(job.waiting_for_local, local);
+    assert.deepEqual(started(t), []);
+  }
+});
+
+test('a failed ledger save restores both wait lists before the pass continues', async () => {
+  const t = await setup();
+  const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [173];
+  const write = t.jobs.write.bind(t.jobs);
+  t.jobs.write = async (now) => {
+    t.jobs.write = write;
+    throw new Error('injected disk failure');
+  };
+  await t.dispatcher.tick();
+  assert.deepEqual(job.waiting_for, [174, 173]);
+  assert.deepEqual(job.waiting_for_local, [174, 173]);
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(started(t), []);
+});
+
+test('the Forgejo paging boundary cannot hide a real self-edge or a redacted dependency', async () => {
+  for (const secondPage of [[174], [{ number: 0, state: 'open', title: 'HIDDEN' }], [173]]) {
+    const t = await setup();
+    const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+    t.fg.pages[174] = [[173], secondPage];
+    await t.dispatcher.tick();
+    assert.ok(t.fg.depReads[174] >= 2, 'a short first page is not evidence that no other pages exist');
+    assert.deepEqual(job.waiting_for, [174, 173]);
+    assert.deepEqual(job.waiting_for_local, [174, 173]);
+    assert.deepEqual(started(t), []);
+  }
 });
