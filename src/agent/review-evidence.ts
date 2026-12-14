@@ -1,4 +1,5 @@
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 
 type Finding = { file: string; title: string; key: string };
 
@@ -27,14 +28,13 @@ export function parseReviewEvidence(body: string): {
   let correctedTicket: string | null = null;
   const findings = [];
   const seen = new Set<string>();
-  let fence: string | undefined;
+  let fence: FenceMark | undefined;
   let blockquoteParagraph = false;
   let quotedListParagraph = false;
 
   for (const quote of body.split(/\r\n|\n|\r/)) {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(quote);
     if (fence) {
-      if (delimiter && delimiter[1]!.startsWith(fence) && /^[ \t]*$/.test(delimiter[2]!)) fence = undefined;
+      if (closesFence(quote, fence)) fence = undefined;
       continue;
     }
     if (/^ {0,3}>/.test(quote)) {
@@ -59,10 +59,11 @@ export function parseReviewEvidence(body: string): {
       quotedListParagraph = listItem !== null && blockquoteParagraph;
       continue;
     }
-    if (delimiter && (!delimiter[1]!.startsWith('`') || !delimiter[2]!.includes('`'))) {
+    const opening = openingFence(quote);
+    if (opening) {
       blockquoteParagraph = false;
       quotedListParagraph = false;
-      fence = delimiter[1];
+      fence = opening;
       continue;
     }
     if (blockquoteParagraph) {

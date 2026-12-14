@@ -55,6 +55,13 @@ test('missing authorization, bad bases, incomplete release history and unrelated
     assert.equal(planHotfixBase({ ...params, ...change }).status, 'blocked');
 });
 
+test('a backtick fence ends only on its own character, and a backtick info string opens no fence', () => {
+  // A line of tildes does not close a backtick block, so the Base line after it is still quoted text.
+  assert.equal(hotfixBaseFromBody('```\nBase: release/1.0\n```~\nBase: release/2.0'), null);
+  // The line with a backtick in its info string is inline code, so the Base line after it is visible.
+  assert.equal(hotfixBaseFromBody('```a`b\nBase: release/1.0\n```'), 'release/1.0');
+});
+
 test('an explicit hotfix base cannot come from an example fence, quote or ambiguous declaration', () => {
   assert.equal(hotfixBaseFromBody('Fix page.\n\nBase: release/1.0'), 'release/1.0');
   assert.equal(hotfixBaseFromBody('~~~text\nBase: v1.0.0\n~~~\n> Base: v2.0.0\n'), null);
