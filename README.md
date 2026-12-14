@@ -26,6 +26,7 @@ In this document "pull request" also means a GitLab **merge request**, and "Forg
 - [Behaviour in detail](#behaviour-in-detail), including [Notifications](#notifications)
 - [Cleaning the workspace](#cleaning-the-workspace)
 - [Status page and metrics](#status-page-and-metrics)
+- [Logging](#logging)
 - [End-to-end suite](#end-to-end-suite)
 - [Dry run](#dry-run)
 - [Security and limitations](#security-and-limitations)
@@ -327,6 +328,8 @@ Every variable ForgeHands reads is listed here. A wrong value stops the start wi
 | `FORGEHANDS_CONFIG_FILE` | no | Versioned YAML settings file (image default: `/app/data/config.yaml`). Mount its directory; a missing file is seeded with ordinary env settings and defaults, then the file takes precedence. See [File configuration](docs/configuration.md). |
 | `DATA_FILE`, `JOBS_FILE`                            | no                             | Delivery store (`./data/deliveries.json`) and issue ledger (`jobs.json` next to it).                                                                                                                                                                                                   |
 | `PORT`, `HOST`                                      | no                             | Listening port (`8080`) and address (`0.0.0.0`).                                                                                                                                                                                                                                       |
+| `LOG_LEVEL`                                         | no                             | `debug`, `info`, `warn` or `error` (default `info`). Lines below the level are dropped. See [Logging](#logging).                                                                                                                                                                        |
+| `LOG_FILE`                                          | no                             | Absolute path of a file that receives the log lines instead of stdout and stderr (default: not set). The file is opened at start, so an unwritable path stops the start. See [Logging](#logging).                                                                                    |
 | `STATUS_PUBLIC`                                     | no                             | Direct mode, default `0`: `1` opens `/`, the dashboard, `/status`, `/status.json` and `/metrics` to everybody who can reach the port when `STATUS_TOKEN` is not set, and ForgeHands logs a warning at start. Setting both is refused. Without either, these endpoints answer `401`.    |
 | `STATUS_TOKEN`                                      | no                             | Direct mode: at least 16 characters. `/status`, `/status.json` and `/metrics` then need `Authorization: Bearer <token>` or HTTP basic auth with the token as password. Without it they answer `401` unless `STATUS_PUBLIC=1`. See [Status page and metrics](#status-page-and-metrics). |
 | `ATTEMPT_PUBLIC_MODELS` | no (empty) | Direct mode: comma-separated exact public model identifiers allowed in `/status.json` attempt analytics. Unset, empty, missing or unlisted model identifiers are shown as `unknown`. Do not enter credentials or private identifiers. No model names are exported as Prometheus labels. |
@@ -863,6 +866,18 @@ A name in `Steps` is a file when it has a file extension of a repository (`ts`, 
 **Declare local modules.** List the module's file in `Files`, then name the import in `Interfaces`: an explicit relative reference such as `./knowledge/rules` matches a listed file with the same path and any extension. This is accepted:
 
 ```markdown
+## Logging
+
+ForgeHands writes one JSON object per line: `time`, `level` (`debug`, `info`, `warn`, `error`), `msg` and the fields of the event. `LOG_LEVEL` sets the lowest level that is written (default `info`). `warn` and `error` go to stderr, the rest to stdout.
+
+**Trace correlation.** With tracing on (see [docs/tracing.md](docs/tracing.md)), a line written inside a span carries `trace_id` and `span_id`, so a log line can be found in the trace and the other way round. With tracing off, these fields are not written.
+
+**Redaction.** A field whose name contains `token`, `secret`, `password`, `authorization`, `cookie`, `credential` or `api_key` is written as `[redacted]`, also inside nested objects. Errors keep their name and message; stacks are not written. Text from the forge is written as a JSON string, so a line break in a comment cannot start a second line.
+
+**File output.** `LOG_FILE` (an absolute path) writes the lines to that file instead of stdout and stderr. It is opened at start: a path that cannot be written stops the start with an error. The file is opened in append mode and is not rotated by ForgeHands; use the operator's log rotation. If a later write fails, the lines go to stderr and one line says so. Containers normally use stdout, so set `LOG_FILE` only when a file is wanted.
+
+Config problems before the logger starts are still printed to the console. Changing `LOG_LEVEL` or `LOG_FILE` needs a restart.
+
 ## Files
 - `src/knowledge/rules.ts`
 

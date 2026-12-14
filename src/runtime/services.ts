@@ -10,8 +10,11 @@ import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
 import { createFileService, type FileService, type StateFiles } from './files.ts';
 import { createMigrationService } from './migrations.ts';
+import { createLogger, type StructuredLogger } from '../logging/logger.ts';
+import { fileSink, stdioSink, type FileSink } from '../logging/sink.ts';
 
 const fileService = Symbol('forgehands.files');
+const loggerService = Symbol('forgehands.logger');
 const decisionClient = Symbol('ai.decision-client');
 const configService = Symbol('forgehands.config');
 const environmentService = Symbol('forgehands.environment');
@@ -166,6 +169,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
       ),
     ),
   });
+  // The logger needs the log settings, so it is built after the config is loaded. Config problems before that use the console.
   scope.register(configService, {
     useFactory: instanceCachingFactory((scope) =>
       createConfigService(
@@ -176,6 +180,10 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     ),
   });
   const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);
+  // A file is opened here, so an unwritable LOG_FILE stops the start with a clear message.
+  const file: FileSink | null = config.log.file ? fileSink(config.log.file) : null;
+  const logger = createLogger({ sink: file ?? stdioSink(), level: config.log.level });
+  scope.register<StructuredLogger>(loggerService, { useValue: logger });
   scope.register<DeliveryStore>(deliveryStore, {
     useFactory: instanceCachingFactory(
       (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
@@ -184,7 +192,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const jobs = config.mode === 'direct' ? config.jobsFile : null;
   scope.register<JobStore | null>(jobStore, {
     useFactory: instanceCachingFactory((scope) =>
-      jobs === null ? null : new JobStore(jobs, console, scope.resolve<FileService>(fileService)),
+      jobs === null ? null : new JobStore(jobs, logger, scope.resolve<FileService>(fileService)),
     ),
   });
   return Object.freeze({
@@ -192,6 +200,9 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     files: scope.resolve<FileService>(fileService),
     deliveries: scope.resolve<DeliveryStore>(deliveryStore),
     jobs: scope.resolve<JobStore | null>(jobStore),
-    watchConfig: watch,
+    logger: scope.resolve<StructuredLogger>(loggerService),
+    /** Closes the log file, if one is configured. Call it once at shutdown, after the last log line. */
+    closeLog: () => file?.close() ?? Promise.resolve(),
+    watchConfig: (report: (message: string) => void = (message) => logger.info(message)) => watch(report),
   });
 }

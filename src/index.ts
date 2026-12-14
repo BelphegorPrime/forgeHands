@@ -10,10 +10,12 @@ import { createTracing } from './trace.ts';
 // Keep the version with the result of a deliberate live E2E run.
 const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
-const { config, deliveries: store, jobs, watchConfig } = createForgeHandsServices();
-const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, console);
+const { config, deliveries: store, jobs, watchConfig, logger, closeLog } = createForgeHandsServices();
+const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, logger);
+// Lines written inside a span carry its trace_id and span_id; with tracing off they carry none.
+logger.bindTracing(tracing);
 if (config.dryRun)
-  console.error(
+  logger.error(
     'WARNING: DRY RUN. Events are judged as usual, but nothing is written to Forgejo or OpenHands (' +
       (config.dryRunRepos.size ? 'only for ' + [...config.dryRunRepos].join(', ') : 'all repositories') +
       ').',
@@ -24,15 +26,15 @@ let e2e: E2eController | null = null;
 if (config.mode === 'direct' && jobs) {
   await jobs.load();
   if (config.statusPublic)
-    console.error(
+    logger.error(
       'warning: STATUS_PUBLIC=1, /status, /status.json and /metrics are open to everybody who can reach this port',
     );
   else if (!config.statusToken)
-    console.error(
+    logger.error(
       '/status, /status.json and /metrics are closed: set STATUS_TOKEN to use them, or STATUS_PUBLIC=1 to open them',
     );
   const channels = notifyChannels(config.notify);
-  console.log(
+  logger.info(
     'notifications: ' +
       (channels.length
         ? channels.join(', ') +
@@ -42,7 +44,7 @@ if (config.mode === 'direct' && jobs) {
           (config.notify.digest ? config.notify.digest + ' ' + config.notify.timezone : 'off')
         : 'no channel configured'),
   );
-  console.log(
+  logger.info(
     config.workspaceCleanupDir
       ? 'workspace cleanup: ' +
           config.workspaceCleanupDir +
@@ -60,7 +62,7 @@ if (config.mode === 'direct' && jobs) {
           ' GB'
       : 'workspace cleanup: off (WORKSPACE_CLEANUP_DIR is not set)',
   );
-  dispatcher = new Dispatcher(config, jobs, fetch, console, Date.now, undefined, tracing);
+  dispatcher = new Dispatcher(config, jobs, fetch, logger, Date.now, undefined, tracing);
   // The end-to-end suite (E2E_REPO): off unless a test repository is named. It drives the test repository through the same forge client.
   if (config.e2e.repository || jobs.meta.e2e?.running)
     e2e = new E2eController({
@@ -69,7 +71,7 @@ if (config.mode === 'direct' && jobs) {
       jobs,
       notifier: dispatcher.notifier,
       version,
-      logger: console,
+      logger,
       dropQueued: (repository, number) =>
         dispatcher ? dispatcher.dropQueuedOf(repository, number) : Promise.resolve(0),
       providerHoldOf: (job, now) => dispatcher?.providerHoldOf(job, now),
@@ -77,20 +79,21 @@ if (config.mode === 'direct' && jobs) {
       exempt: (repository, number) => dispatcher?.exemptE2eTicket(repository, number),
     });
   await e2e?.recoverInterrupted();
-  dispatcher.start().catch((error) => console.error('dispatcher start failed:', error.message));
+  dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
   e2e?.replaceInterrupted();
 }
-const server = createApp(config, store, fetch, console, dispatcher, e2e);
+const server = createApp(config, store, fetch, logger, dispatcher, e2e);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {
-  console.log('ForgeHands (' + config.mode + ' mode) listening on ' + config.host + ':' + config.port);
+  logger.info('ForgeHands (' + config.mode + ' mode) listening on ' + config.host + ':' + config.port);
 });
 const shutdown = () => {
   stopConfigWatch();
   dispatcher?.stop();
   server.close();
   void tracing.shutdown();
+  void closeLog();
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

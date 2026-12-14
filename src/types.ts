@@ -143,6 +143,8 @@ export interface ForgeAccess {
 }
 
 interface BaseConfig {
+  /** LOG_LEVEL and LOG_FILE: restart-only, read once when the services start. */
+  log: LogConfig;
   /** PRIORITY_LABELS: human- or control-API-added labels map to scheduling scores. */
   priorityLabels: Map<string, number>;
   /** PRIORITY_AGING_HOURS: interval for waiting-job priority aging. */
@@ -207,6 +209,13 @@ export interface WebhookConfig extends BaseConfig {
 }
 
 export type TraceConfig = null | { url: string; timeoutMs: number };
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+/** LOG_LEVEL and LOG_FILE: how much ForgeHands logs and whether it writes a file instead of stdout and stderr. */
+export interface LogConfig {
+  level: LogLevel;
+  file: string | null;
+}
 
 export interface DirectConfig extends BaseConfig {
   tracing: TraceConfig;

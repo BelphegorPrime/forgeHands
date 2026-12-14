@@ -18,6 +18,8 @@ export interface TraceSpan {
 export interface Tracing {
   enabled: boolean;
   current(): Context | undefined;
+  /** The ids of the active span, for log lines; undefined when tracing is off or no span is active. */
+  spanIds(): { traceId: string; spanId: string } | undefined;
   run<T>(span: TraceSpan, fn: () => T): T;
   start(name: TraceName, parent?: Context, startTimeMs?: number): TraceSpan;
   shutdown(): Promise<void>;
@@ -31,6 +33,7 @@ const noSpan: TraceSpan = {
 export const noTracing: Tracing = {
   enabled: false,
   current: () => undefined,
+  spanIds: () => undefined,
   run: (_span, fn) => fn(),
   start: () => noSpan,
   shutdown: async () => {},
@@ -52,7 +55,7 @@ export async function createTracing(config: TraceConfig, logger?: Logger): Promi
   if (!config) return noTracing;
   try {
     const [
-      { ROOT_CONTEXT, trace },
+      { ROOT_CONTEXT, trace, isSpanContextValid },
       { TracerProvider, BatchSpanProcessor },
       { resourceFromAttributes },
       { OTLPTraceExporter },
@@ -118,6 +121,11 @@ export async function createTracing(config: TraceConfig, logger?: Logger): Promi
     return {
       enabled: true,
       current: () => scope.getStore(),
+      spanIds() {
+        const context = scope.getStore();
+        const span = context && trace.getSpanContext(context);
+        return span && isSpanContextValid(span) ? { traceId: span.traceId, spanId: span.spanId } : undefined;
+      },
       run: (span, fn) => scope.run(span.context, fn),
       start(name, parent, startTimeMs) {
         if (shutdown || !names.includes(name)) return noSpan;
