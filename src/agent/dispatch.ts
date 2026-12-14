@@ -3019,10 +3019,17 @@ export class Dispatcher {
         hasWorkerToken &&
         !this.isPlannerLabel(job.label) &&
         !isDry(this.config, job.event.repository.full_name);
-      const attach = capture ? await this.deliveryCheck.captureScopeEvidence(job) : undefined;
+      if (capture) await this.deliveryCheck.captureScopeEvidence(job);
       const previous = job.scope_launch;
-      const started = await this.scheduler.startJob(job, now);
-      if (started && job.scope_launch !== previous) attach?.(job);
+      let started: boolean;
+      try {
+        started = await this.scheduler.startJob(job, now);
+      } catch (error) {
+        this.deliveryCheck.discardScopeEvidence(job);
+        throw error;
+      }
+      if (started && job.scope_launch !== previous) this.deliveryCheck.attachScopeEvidence(job);
+      else this.deliveryCheck.discardScopeEvidence(job);
       return started;
     };
     // Tick is already exclusive; outside callers still enter the same lock.

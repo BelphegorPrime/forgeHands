@@ -76,6 +76,8 @@ type CommentReads = {
 
 export class DeliveryCheck {
   host: DeliveryCheckHost;
+  // Keyed by the job object itself, so the snapshot lives only as long as the attempt that read it.
+  private pendingScope = new WeakMap<Job, ScopeBaseline | null>();
   constructor(host: DeliveryCheckHost) {
     this.host = host;
   }
@@ -99,13 +101,23 @@ export class DeliveryCheck {
   }
 
   // Keep the result attempt-local until the start has succeeded and its worker identity has been confirmed.
-  async captureScopeEvidence(job: Job): Promise<(started: Job) => void> {
+  // A failed or missing read is stored as null: the next launch must read fresh evidence, never reuse a stale one.
+  async captureScopeEvidence(job: Job): Promise<void> {
     const baseline = job.event.pull_request ? undefined : await this.issueScopeBaseline(job);
-    return (started) => {
-      if (!started.scope_launch) return;
-      if (baseline) started.scope_launch.issue_baseline = baseline;
-      else delete started.scope_launch.issue_baseline;
-    };
+    this.pendingScope.set(job, baseline ?? null);
+  }
+
+  attachScopeEvidence(started: Job): void {
+    if (!this.pendingScope.has(started)) return;
+    const baseline = this.pendingScope.get(started) ?? null;
+    this.pendingScope.delete(started);
+    if (!started.scope_launch) return;
+    if (baseline) started.scope_launch.issue_baseline = baseline;
+    else delete started.scope_launch.issue_baseline;
+  }
+
+  discardScopeEvidence(job: Job): void {
+    this.pendingScope.delete(job);
   }
 
   private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
