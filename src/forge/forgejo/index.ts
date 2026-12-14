@@ -376,8 +376,16 @@ export class ForgejoForge implements Forge {
   async reopenIssue(repository: string, number: number): Promise<void> {
     await this.call(repository, 'PATCH', '/issues/' + number, { state: 'open' });
   }
-  async dependencies(repository: string, number: number): Promise<Issue[]> {
-    const list = await this.call(repository, 'GET', '/issues/' + number + '/dependencies');
+  async dependencies(
+    repository: string,
+    number: number,
+    pagination?: { page: number; limit: number },
+  ): Promise<Issue[]> {
+    const path = '/issues/' + number + '/dependencies';
+    const query = pagination
+      ? '?' + new URLSearchParams({ page: String(pagination.page), limit: String(pagination.limit) })
+      : '';
+    const list = await this.call(repository, 'GET', path + query);
     if (!Array.isArray(list)) throw new Error('GET /issues/' + number + '/dependencies did not answer with a list');
     return list.map((raw: Json) => {
       const dependencyRepository = dependencyRepositoryOf(raw);
