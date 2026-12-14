@@ -142,6 +142,8 @@ export interface ForgeAccess {
 interface BaseConfig {
   /** LOG_LEVEL and LOG_FILE: restart-only, read once when the services start. */
   log: LogConfig;
+  /** TZ: the IANA time zone of the digest, the reminders and cron schedules; UTC when unset. */
+  timezone: string;
   /** PRIORITY_LABELS: human- or control-API-added labels map to scheduling scores. */
   priorityLabels: Map<string, number>;
   /** PRIORITY_AGING_HOURS: interval for waiting-job priority aging. */

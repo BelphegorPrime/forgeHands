@@ -134,7 +134,8 @@ export function parseNotify(env: NodeJS.ProcessEnv): NotifyConfig {
   const digest = decodeDigestTime(get('NOTIFY_DIGEST') || null);
   if (!digest.ok) throw new Error('NOTIFY_DIGEST must be a time such as 08:00 (HH:MM)');
 
-  const timezone = decodeNotifyTimezone(get('NOTIFY_TIMEZONE') || 'UTC');
+  // NOTIFY_TIMEZONE still wins; without it the digest follows TZ, which is UTC when unset.
+  const timezone = decodeNotifyTimezone(get('NOTIFY_TIMEZONE') || get('TZ') || 'UTC');
   if (!timezone.ok) throw new Error('NOTIFY_TIMEZONE must be an IANA time zone such as Europe/Berlin');
 
   const language = decodeNotifyLanguage((get('NOTIFY_LANGUAGE') || 'en').toLowerCase());

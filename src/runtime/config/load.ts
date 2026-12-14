@@ -5,6 +5,7 @@ import { parseDirectConfig } from './direct.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
+import { parseScheduleTimezone } from './schedule.ts';
 import { statusPublicOf } from './operations.ts';
 import { httpUrl, REPO, wholeOf } from './primitives.ts';
 import { parseReleaseIntake } from './release.ts';
@@ -154,6 +155,7 @@ export function loadConfig(
   const dataFile = env.DATA_FILE || './data/deliveries.json';
   const common = {
     log: parseLogging(env),
+    timezone: parseScheduleTimezone(env),
     forge: forge as ForgeKind,
     forgejoSecret,
     allowedRepos,
