@@ -1,5 +1,3 @@
-import { reviewEscalationMarker } from '../utils/markers.ts';
-import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
 import { DryLog, isDry, isWrite } from '../dry.ts';
@@ -9,6 +7,7 @@ import { createForge, createForgeWithAccess, createTransport } from '../forge/in
 import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
+import { ReviewIntake } from './review-intake.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { immediateMessage } from '../notify/texts.ts';
@@ -40,16 +39,11 @@ import type {
   NormalizedEvent,
   PushEvent,
   ReleaseAuthorization,
-  ReviewRoundRecord,
   Route,
   RouteKind,
 } from '../types.ts';
 import {
   REVIEW_ESCALATE_LABEL,
-  REVIEW_ESCALATION_TEXT_LIMIT,
-  REVIEW_FINDING_KEY_LIMIT,
-  REVIEW_FINDING_LIMIT,
-  REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
@@ -76,7 +70,6 @@ import { IdleReporter } from './idle.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
-import type { VerdictEvidence } from './merge.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
 import type { OperatorEntry } from './operator.ts';
@@ -88,7 +81,6 @@ import { RecurringFindings } from './recurring.ts';
 import { admittedReleases, enqueueRelease, enqueueReleasePlanAgent, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
-import { parseReviewEvidence } from './review-evidence.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { rootNumber } from './root-age.ts';
 import { RunHistory } from './run-history.ts';
@@ -197,6 +189,8 @@ export class Dispatcher {
   recurring: RecurringFindings;
   /** The digest of this local date is done in memory only: in a dry run (the ledger is not written), or after the ledger refused the date. */
   readonly digest: DailyDigest;
+  /** The review intake: verdicts on pull requests, changes rounds and escalations (see ./review-intake.ts). */
+  readonly reviews: ReviewIntake;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
   e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
@@ -205,7 +199,6 @@ export class Dispatcher {
   cloneBreaker: CloneBreaker;
   readonly providerBreaker: ProviderBreaker;
   cloneBreakerHydrated = false;
-  private reviewMutations = new Map<string, Promise<string>>();
   private cloneBreakerMutations: Promise<void> = Promise.resolve();
 
   nudger: Nudger = new Nudger(this);
@@ -283,6 +276,19 @@ export class Dispatcher {
             job.event.ci?.commit_sha === sha,
         );
     this.notifier = notifier ?? Notifier.fromConfig(config, send, logger);
+    this.reviews = new ReviewIntake({
+      config: () => this.config,
+      jobs: () => this.jobs,
+      forge: () => this.forge,
+      now: () => this.now(),
+      logger: () => this.logger,
+      merger: () => this.merger,
+      recurring: () => this.recurring,
+      issueKey: (event) => this.issueKey(event),
+      markForHuman: (event, text, reason, facts, onMarked) => this.markForHuman(event, text, reason, facts, onMarked),
+      enqueueOne: (event, options) => this.enqueueOne(event, options),
+      approve: (event) => this.approve(event),
+    });
     this.digest = new DailyDigest({
       config: () => this.config,
       jobs: () => this.jobs,
@@ -524,7 +530,7 @@ export class Dispatcher {
     if (event.type === 'ci.main_failure') return this.revertKeeper.onMainFailure(event);
     if (event.type !== 'ci.success') {
       const label = this.pickLabel(event);
-      const human = this.isHumanReviewAction(event);
+      const human = this.reviews.isHumanReviewAction(event);
       if (event.pull_request && event.type === 'pull_request.labeled') {
         if (
           event.label === REVIEW_ESCALATE_LABEL ||
@@ -713,256 +719,19 @@ export class Dispatcher {
   // A native review (VERDICT_SOURCE review or both) arrived. An approval asks the merger to look at the reviews of the head commit; the merger
   // decides, so the event itself is only a trigger. A rejection starts the next round, once the reviews of the head commit say so too: a
   // review of somebody who may not request changes (a stranger, an outdated commit) starts nothing.
-  async onReview(event: ForgeEvent, approved: boolean): Promise<string> {
-    // The review of HUMAN_LOGIN in comment mode (see onHumanReview). Nobody else's review is an event in comment mode.
-    if (event.review?.human) return this.onHumanReview(event);
-    if (event.type === 'pull_request.review_comment') return 'ignored_review';
-    if (approved) return this.approve(event);
-    if (!this.config.forgeAccess || !event.pull_request) return 'no_forge_access';
-    return this.startChangesRound(event);
+  // The review entries live in ./review-intake.ts; these keep the names the webhook path and the server call.
+  onReview(event: ForgeEvent, approved: boolean): Promise<string> {
+    return this.reviews.onReview(event, approved);
   }
 
-  private isHumanReviewAction(event: ForgeEvent): boolean {
-    const human = this.config.humanLogin?.toLowerCase();
-    return Boolean(event.review?.human || (human && event.sender?.login?.toLowerCase() === human));
+  onHumanReview(event: ForgeEvent): Promise<string> {
+    return this.reviews.onHumanReview(event);
   }
 
-  // Serialize distinct deliveries for the same PR: neither a replay nor a mirrored verdict may spend a round twice.
-  async startChangesRound(event: ForgeEvent): Promise<string> {
-    if (!event.pull_request || event.bot || this.isHumanReviewAction(event)) return this.changesRound(event);
-    const key = prKey(event.repository.full_name, event.pull_request.number);
-    const active = this.reviewMutations.get(key);
-    const next = (active ? active.catch(() => {}) : Promise.resolve()).then(() => this.changesRound(event));
-    this.reviewMutations.set(key, next);
-    try {
-      return await next;
-    } finally {
-      if (this.reviewMutations.get(key) === next) this.reviewMutations.delete(key);
-    }
+  startChangesRound(event: ForgeEvent): Promise<string> {
+    return this.reviews.startChangesRound(event);
   }
 
-  private async changesRound(event: ForgeEvent): Promise<string> {
-    const native = event.type === 'pull_request.review_rejected' && !event.review?.human;
-    const repository = event.repository.full_name;
-    const number = event.pull_request?.number;
-    const human = this.isHumanReviewAction(event);
-    const compare = !human && !event.bot;
-    let pr: Json;
-    let evidence: VerdictEvidence | undefined;
-    if (number && this.config.forgeAccess && (native || compare)) {
-      try {
-        pr = await this.forge.getPull(repository, number);
-        if (pr?.state === 'open' && !pr.merged && pr.head?.sha) {
-          const review = await this.merger.reviewOf(repository, number, pr.head.sha, compare);
-          if (native && review.reason !== 'changes_requested') return 'ignored_review';
-          if (compare) evidence = review.evidence;
-        } else if (native) return 'not_open';
-      } catch (error) {
-        this.logger.error('could not check the review of #' + number + ':', error.message);
-        if (native) return 'review_unreadable';
-      }
-    }
-    if (compare && number) {
-      const key = prKey(repository, number);
-      const record = this.jobs.reviewRounds.get(key);
-      if (record?.escalation) {
-        if (!record.escalation.posted && pr?.state === 'open' && !pr.merged)
-          await this.deliverReviewEscalation(repository, number, record.escalation, true);
-        return 'review_escalated';
-      }
-      if (pr?.labels?.some((label: Json) => label.name === REVIEW_ESCALATE_LABEL)) return 'review_escalated';
-      const actor = (event.review?.reviewer || event.sender?.login || '').toLowerCase();
-      if (evidence && record?.seen.includes(evidence.id)) return 'duplicate_review';
-      if (evidence && actor === evidence.author && evidence.author !== this.config.humanLogin?.toLowerCase()) {
-        const gated = await this.observeReview(repository, number, evidence);
-        if (gated) return gated;
-      }
-    }
-    // No worker fixes a bot's pull request (BOT_FIX_ROUNDS is 0): a human has to look at it.
-    if (native && event.bot && !this.config.botFixRounds) {
-      await this.markForHuman(
-        event,
-        'ForgeHands: a review asks for changes to this dependency update, and no worker fixes bot pull requests. A human has to look at it.',
-        'bot_pull_request',
-      );
-      return 'handed_to_human';
-    }
-    if (this.config.routes.get(this.config.changesLabel)?.kind !== 'pull_request') return 'no_round_route';
-    // The NOT OK points of this round count towards RECURRING_REASON_MIN (off by default; best effort, it never blocks the round).
-    if (!event.bot && number && (native || event.review?.human || compare))
-      await this.recurring.observe(repository, number);
-    return (await this.enqueueOne({ ...event, label: this.config.changesLabel, label_event: false })).status;
-  }
-
-  private async observeReview(
-    repository: string,
-    number: number,
-    verdict: VerdictEvidence,
-  ): Promise<string | undefined> {
-    const key = prKey(repository, number);
-    const record = this.jobs.reviewRounds.get(key) ?? { at: this.now(), seen: [] };
-    const previous = record.previous;
-    const parsed = parseReviewEvidence(verdict.body);
-    const normalize = (text: string | null) => text?.trim().replace(/\s+/g, ' ');
-    const fingerprint = createHash('sha256')
-      .update(
-        JSON.stringify([
-          verdict.author,
-          [...new Set(parsed.findings.map((finding) => finding.key))].sort(),
-          normalize(parsed.ticketFault),
-          normalize(parsed.correctedTicket),
-        ]),
-      )
-      .digest('hex');
-    record.at = this.now();
-    record.seen = [...record.seen, verdict.id].slice(-REVIEW_HISTORY_LIMIT);
-    this.jobs.reviewRounds.set(key, record);
-    if (
-      previous &&
-      previous.head === verdict.head &&
-      previous.source !== verdict.source &&
-      previous.fingerprint === fingerprint
-    ) {
-      // Retain the original verdict as the comparison point (and keep its identity within the bounded history).
-      record.seen = [...record.seen.filter((id) => id !== previous.id), previous.id].slice(-REVIEW_HISTORY_LIMIT);
-      await this.jobs.persist(this.now());
-      return 'duplicate_review';
-    }
-    const findings = parsed.findings
-      .filter((finding) => finding.key.length <= REVIEW_FINDING_KEY_LIMIT)
-      .slice(0, REVIEW_FINDING_LIMIT);
-    const match = findings.find((finding) => previous?.keys.includes(finding.key));
-    record.previous = {
-      id: verdict.id,
-      head: verdict.head,
-      source: verdict.source,
-      fingerprint,
-      keys: findings.map((finding) => finding.key),
-      blockingFindings: findings.map((finding) => finding.quote.slice(0, REVIEW_FINDING_KEY_LIMIT)),
-      firstHead: previous?.firstHead ?? previous?.head ?? verdict.head,
-    };
-    if (parsed.ticketFault || match) {
-      const quote = (text: string) =>
-        '    ' +
-        text
-          .replace(/[\x00-\x1f\x7f]/g, ' ')
-          .replaceAll('@', '@\u200b')
-          .slice(0, REVIEW_ESCALATION_TEXT_LIMIT / 2 - 150);
-      const text =
-        (parsed.ticketFault
-          ? 'the reviewer reported a ticket fault:'
-          : 'a blocking finding repeated in consecutive verdicts:') +
-        '\n\n' +
-        quote(parsed.ticketFault ?? match!.quote) +
-        (parsed.correctedTicket ? '\n\nProposed correction:\n\n' + quote(parsed.correctedTicket) : '');
-      record.escalation = { id: randomUUID(), text, posted: false };
-      await this.jobs.persist(this.now());
-      await this.deliverReviewEscalation(repository, number, record.escalation);
-      return 'review_escalated';
-    }
-    await this.jobs.persist(this.now());
-  }
-
-  private async deliverReviewEscalation(
-    repository: string,
-    number: number,
-    escalation: NonNullable<ReviewRoundRecord['escalation']>,
-    retry = false,
-  ): Promise<void> {
-    const labels = await this.forge.labelsOf(repository, number);
-    if (!labels?.some((label) => label.name === REVIEW_ESCALATE_LABEL)) {
-      const label = await this.forge.findOrCreateLabel(repository, REVIEW_ESCALATE_LABEL, '#b60205');
-      await this.forge.addLabels(repository, number, [label]);
-    }
-    if (!escalation.id) {
-      escalation.id = randomUUID();
-      await this.jobs.persist(this.now());
-    }
-    const marker = reviewEscalationMarker.format(escalation.id);
-    const endsWithMarker = (body: string) => {
-      const lines = body.split('\n');
-      return (
-        lines.length > 2 && lines.at(-2) === '' && reviewEscalationMarker.read(lines.at(-1)!)?.[0] === escalation.id
-      );
-    };
-    const login = retry ? await this.forge.agentLogin?.() : null;
-    const posted =
-      login &&
-      (await this.forge.listComments(repository, number, 100)).some(
-        (comment) => comment.user?.login?.toLowerCase() === login && endsWithMarker(comment.body),
-      );
-    if (!posted) {
-      await this.merger.remark(
-        repository,
-        number,
-        'This comment was created by an AI agent on behalf of the repository operator. No further changes round was started: ' +
-          escalation.text +
-          '\n\n' +
-          marker,
-        false,
-        true,
-      );
-    }
-    escalation.posted = true;
-    await this.jobs.persist(this.now());
-  }
-
-  // In comment mode a review of HUMAN_LOGIN on an agent pull request (see normalizeReview). His request for changes on the
-  // head commit starts the changes round, as the changes label does (humanTookOver applies: his action starts the rounds again). An approval or a
-  // comment starts nothing and merges nothing: the merge stays driven by the label and the verdict. Anything unclear starts nothing.
-  async onHumanReview(event: ForgeEvent): Promise<string> {
-    if (event.type !== 'pull_request.review_rejected') return 'human_review_no_round';
-    if (!this.config.forgeAccess || !event.pull_request) return 'no_forge_access';
-    const repository = event.repository.full_name;
-    const number = event.pull_request.number;
-    const human = String(this.config.humanLogin || '').toLowerCase();
-    let sha: string;
-    try {
-      const pr = await this.forge.getPull(repository, number);
-      if (!pr || pr.state !== 'open' || pr.merged) return 'not_open';
-      sha = pr.head.sha;
-      // Only his request on the head commit counts: a review of an older commit, or one he has since replaced, says nothing about the head.
-      if (!(await this.merger.nativeReviews(repository, number, sha)).changes.includes(human)) return 'ignored_review';
-    } catch (error) {
-      this.logger.error('could not check the review of #' + number + ':', error.message);
-      return 'review_unreadable';
-    }
-    const review = { ...event.review, reviewer: event.review?.reviewer ?? null, commit: sha };
-    // One round per review and head commit: the same review again (a redelivery under another delivery id) starts nothing. The ledger keeps it.
-    const base = this.issueKey(event) + ':';
-    if (
-      this.jobs
-        .list()
-        .some(
-          (job) =>
-            job.key.startsWith(base) &&
-            job.event.review?.human === true &&
-            job.event.review.id === review.id &&
-            job.event.review.commit === sha,
-        )
-    )
-      return 'duplicate_review';
-    // The approval was given for a commit that is now rejected: it comes off (best effort; the next green commit is reviewed again as usual).
-    try {
-      const approved = ((await this.forge.labelsOf(repository, number)) || []).find(
-        (label) => label.name === this.config.approvedLabel,
-      );
-      if (approved) {
-        await this.forge.removeLabel(repository, number, approved);
-        this.logger.error(
-          this.issueKey(event) + ': ' + human + ' asked for changes, ' + this.config.approvedLabel + ' is taken off',
-        );
-      }
-    } catch (error) {
-      this.logger.error('could not take ' + this.config.approvedLabel + ' off #' + number + ':', error.message);
-    }
-    return this.startChangesRound({ ...event, review });
-  }
-
-  // A comment of HUMAN_LOGIN on an open issue starts the last run of that issue again when that run failed or was handed to the human. The label of
-  // that run starts again exactly as if it had just been added (enqueueOne: quota fallback, tiers, same-files and dependency waits all apply). Only
-  // the latest run of the issue counts, and only when no run of it is active and the label is still on the issue. At most COMMENT_RESTARTS
-  // restarts per issue and label; then one notice on the issue and nothing more. A comment starts at most one run (its id is kept in the ledger).
   async onComment(event: ForgeEvent): Promise<string> {
     const human = this.config.humanLogin?.toLowerCase();
     if (!human || !event.comment || (!this.config.commentRestarts && !this.config.planAnswerRestarts))
