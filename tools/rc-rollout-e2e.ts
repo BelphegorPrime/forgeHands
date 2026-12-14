@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { observeDeployedRc } from './rc-rollout-observe.ts';
+import { inspectDeployedRcOutcome } from './rc-rollout-observe.ts';
 
 const scenarios = ['normal-delivery', 'revert-on-red'] as const;
 const hexId = /^[a-f0-9]{64}$/;
@@ -124,7 +124,12 @@ export async function collectRcSuite(
   }
 }
 
-export async function runRcRolloutE2e(args: readonly string[], execDocker = docker, send?: typeof fetch) {
+export async function inspectRcRolloutE2e(
+  args: readonly string[],
+  execDocker = docker,
+  send?: typeof fetch,
+  timing: { now?: () => number; wait?: (signal: AbortSignal) => Promise<unknown> } = {},
+) {
   const [flag, containerId, repository, tag, commitSha, digest, arch, extra] = args;
   requireEvidence(
     flag === '--isolated-test-container' &&
@@ -140,7 +145,7 @@ export async function runRcRolloutE2e(args: readonly string[], execDocker = dock
   );
   const inspectFormat =
     '{"Id":{{json .Id}},"Image":{{json .Image}},"Platform":{{json .Platform}},"State":{{json .State}},"Config":{"Image":{{json .Config.Image}}}}';
-  return observeDeployedRc(
+  return inspectDeployedRcOutcome(
     { tag, commitSha, digest, architecture: arch, scenarios },
     {
       inspect: (signal) =>
@@ -154,19 +159,32 @@ export async function runRcRolloutE2e(args: readonly string[], execDocker = dock
               target.signal,
             ),
           { ...target, repository, version: tag.slice(1) },
-          () => sleep(2000, undefined, { signal: target.signal }),
+          () => timing.wait?.(target.signal) ?? sleep(2000, undefined, { signal: target.signal }),
+          timing.now,
         );
       },
     },
-    { send },
+    { send, now: timing.now },
   );
+}
+
+export async function runRcRolloutE2e(...args: Parameters<typeof inspectRcRolloutE2e>) {
+  const outcome = await inspectRcRolloutE2e(...args);
+  return outcome.status === 'passed' ? outcome.proof : null;
 }
 
 if (import.meta.main) {
   try {
-    const evidence = await runRcRolloutE2e(process.argv.slice(2));
-    requireEvidence(evidence);
-    process.stdout.write(JSON.stringify({ status: 'passed', kind: 'operator-e2e-observation', evidence }) + '\n');
+    const outcome = await inspectRcRolloutE2e(process.argv.slice(2));
+    if (outcome.status === 'failed') {
+      process.stdout.write(JSON.stringify({ ...outcome, kind: 'operator-e2e-observation' }) + '\n');
+      process.exitCode = 1;
+    } else {
+      requireEvidence(outcome.status === 'passed');
+      process.stdout.write(
+        JSON.stringify({ status: 'passed', kind: 'operator-e2e-observation', evidence: outcome.proof }) + '\n',
+      );
+    }
   } catch {
     process.stderr.write(
       'RC E2E not verified. Use --isolated-test-container CONTAINER_ID TEST_REPO RC_TAG RC_COMMIT OCI_DIGEST amd64|arm64. Do not retry until you know whether the test is still running.\n',

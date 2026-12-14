@@ -3,6 +3,7 @@ import { readCappedBody } from '../src/forge/knowledge.ts';
 import { rcRolloutConfirmationTitle } from '../src/release/operator-rollout.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { verifyPublishedRcImage } from './rc-image-check.ts';
+import { parseRolloutOutcome, publishRolloutTicket } from './rc-rollout-ticket.ts';
 
 function need(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
@@ -31,7 +32,7 @@ function rolloutTicket(git: (...args: string[]) => string, commitSha: string, ve
     return null;
   }
   if (mergedProposal && git('diff', '--name-only', proposal, commit, '--', ...releasePaths)) return null;
-  return { issue: Number(match[1]), proposal };
+  return { issue: Number(match[1]), commandId: Number(match[2]), proposal };
 }
 
 export async function validateRcRolloutDispatch(
@@ -39,6 +40,7 @@ export async function validateRcRolloutDispatch(
   env: NodeJS.ProcessEnv,
   cwd = process.cwd(),
   send: typeof fetch = fetch,
+  outcome = parseRolloutOutcome('true', undefined),
 ) {
   const {
     FORGEJO_SERVER_URL,
@@ -108,8 +110,19 @@ export async function validateRcRolloutDispatch(
   } catch {
     // A missing advisory link must not invalidate an otherwise verified confirmation.
   }
+  let ticketStatus: Awaited<ReturnType<typeof publishRolloutTicket>> | undefined;
+  if (env.RC_TICKET_FEEDBACK === '1') {
+    need(target, 'rollout_ticket_not_verified');
+    ticketStatus = await publishRolloutTicket(
+      { ...target, tag, commitSha, digest, runId: RC_ROLLOUT_RUN_ID, approver: RC_PUBLISH_APPROVER, outcome },
+      { approvedIssue: env.RC_FEEDBACK_ISSUE, token: env.RC_TICKET_FEEDBACK_TOKEN },
+      send,
+    );
+  }
   return {
-    ...(target
+    ...(ticketStatus ? { ticketStatus } : {}),
+    ...(outcome.kind === 'failed' ? { failures: outcome.failures } : {}),
+    ...(target && outcome.kind === 'passed'
       ? {
           ticketUpdate: {
             issueUrl: FORGEJO_SERVER_URL + '/' + FORGEJO_REPOSITORY + '/issues/' + target.issue,
@@ -123,7 +136,7 @@ export async function validateRcRolloutDispatch(
           },
         }
       : {}),
-    status: 'confirmed',
+    status: outcome.kind === 'passed' ? 'confirmed' : 'failed',
     kind: 'operator-attestation',
     runId: RC_ROLLOUT_RUN_ID,
     tag,
@@ -134,7 +147,10 @@ export async function validateRcRolloutDispatch(
 
 if (import.meta.main) {
   try {
-    process.stdout.write(JSON.stringify(await validateRcRolloutDispatch(process.argv.slice(2), process.env)) + '\n');
+    const outcome = parseRolloutOutcome(process.env.RC_ROLLOUT_TESTED, process.env.RC_ROLLOUT_FAILURES);
+    const result = await validateRcRolloutDispatch(process.argv.slice(2), process.env, undefined, undefined, outcome);
+    process.stdout.write(JSON.stringify(result) + '\n');
+    if (result.status !== 'confirmed') process.exitCode = 1;
   } catch (error) {
     const reason = error instanceof Error && /^[a-z_]+$/.test(error.message) ? error.message : 'unverified_rollout';
     process.stdout.write(JSON.stringify({ status: 'blocked', reason }) + '\n');

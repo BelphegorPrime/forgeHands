@@ -51,7 +51,7 @@ async function within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): 
  * Trust begins at this host boundary. Only an authenticated host implementation may supply inspections and run results;
  * never expose this as a JSON upload endpoint. The app's previous results and user-supplied runtime claims are not inputs.
  */
-export async function observeDeployedRc(
+export async function inspectDeployedRcOutcome(
   input: Policy,
   host: TrustedHost,
   dependencies: { send?: typeof fetch; now?: () => number; newRunId?: () => string } = {},
@@ -109,26 +109,42 @@ export async function observeDeployedRc(
       run?.id === runId &&
         run.containerId === before.containerId &&
         typeof run.startedAt === 'number' &&
+        Number.isSafeInteger(run.startedAt) &&
         run.startedAt >= calledAt &&
         typeof run.finishedAt === 'number' &&
+        Number.isSafeInteger(run.finishedAt) &&
+        run.finishedAt > run.startedAt &&
         run.finishedAt <= returnedAt &&
         run.error === null &&
         Array.isArray(run.results) &&
         run.results.length === scenarios.size,
     );
     const missing = new Set(scenarios);
+    const failures: { scenario: string; reason: 'scenario_failed' | 'cleanup_failed' }[] = [];
     for (const raw of run.results) {
       const result = object(raw);
       need(
         typeof result?.scenario === 'string' &&
           missing.delete(result.scenario) &&
-          result.ok === true &&
-          result.cleanup === 'ok' &&
+          typeof result.ok === 'boolean' &&
+          (result.cleanup === 'ok' || result.cleanup === 'failed') &&
           result.inconclusive !== true,
       );
+      if (result.ok === false) failures.push({ scenario: result.scenario, reason: 'scenario_failed' });
+      if (result.cleanup === 'failed') failures.push({ scenario: result.scenario, reason: 'cleanup_failed' });
     }
     const after = await inspect();
-    return bindRolloutObservation(
+    // Only classify a failure when the fresh suite was observed on the same immutable
+    // running instance. No failure object is ever admitted to the stable-release gate.
+    need(
+      before.containerId === after.containerId &&
+        before.startedAt === after.startedAt &&
+        after.observedAt >= run.finishedAt &&
+        after.observedAt - before.observedAt <= 60 * 60_000,
+    );
+    if (failures.length) return { status: 'failed', tag, commitSha, digest, runId, failures } as const;
+
+    const proof = bindRolloutObservation(
       { tag, commitSha, digest, configDigest, platform, runId },
       {
         before,
@@ -144,7 +160,14 @@ export async function observeDeployedRc(
       },
       now(),
     );
+    if (proof) return { status: 'passed', proof } as const;
   } catch {
-    return null;
+    // Infrastructure, provenance and incomplete-result failures are not test verdicts.
   }
+  return { status: 'unverified' } as const;
+}
+
+export async function observeDeployedRc(...args: Parameters<typeof inspectDeployedRcOutcome>) {
+  const outcome = await inspectDeployedRcOutcome(...args);
+  return outcome.status === 'passed' ? outcome.proof : null;
 }
