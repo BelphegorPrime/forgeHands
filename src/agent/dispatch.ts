@@ -85,7 +85,7 @@ import { OperatorInbox } from './operator-inbox.ts';
 import { TicketPreflight } from './preflight.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
-import { denyRelease, releaseDecision } from './release-admission.ts';
+import { admittedReleases, enqueueRelease, enqueueReleasePlanAgent, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { parseReviewEvidence } from './review-evidence.ts';
@@ -104,7 +104,6 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
-const admittedReleases = new WeakMap<ForgeEvent, ReleaseAuthorization>();
 const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
@@ -484,184 +483,20 @@ export class Dispatcher {
   }
 
   /** Internal handoff for a trusted release-evidence adapter. This is not a webhook route and does not start a worker. */
-  async stageHeldHotfix(
+  stageHeldHotfix(
     input: Pick<Parameters<typeof planHeldHotfix>[0], 'repository' | 'issue' | 'commentId' | 'evidence'>,
     label: string,
   ) {
-    return this.exclusive(async () => {
-      const config = this.config;
-      const { repository, issue, commentId } = input;
-      // The hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's native reviews and statuses, so it is not asked of a capability.
-      if (
-        config.forge !== 'forgejo' ||
-        !config.forgeAccess ||
-        !config.humanLogin ||
-        config.hotfixHoldFrom == null ||
-        !config.allowedRepos.has(repository) ||
-        ![...config.releaseRepos.keys()].some((name) => name.toLowerCase() === repository) ||
-        config.routes.get(label)?.kind !== 'issue' ||
-        this.isPlannerLabel(label) ||
-        config.epicLabels.has(label) ||
-        (config.allowedSenders !== null && !config.allowedSenders.has(config.humanLogin.toLowerCase()))
-      )
-        return { status: 'ignored' } as const;
-
-      const plan = await planHeldHotfix({
-        ...input,
-        holdsDirectory: config.dataFile + '.hotfix-holds',
-        humanLogin: config.humanLogin,
-        enabledFrom: config.hotfixHoldFrom,
-        now: this.now(),
-      });
-      const binding = plan.status === 'planned' ? readHotfixWorker(plan) : null;
-      if (!binding || plan.status !== 'planned') return { status: 'unverified' } as const;
-      if (plan.createBranch) return { status: 'needs_release_branch' } as const;
-
-      let current: Issue;
-      let defaultBranch: string;
-      try {
-        const [ticket, repo, tip] = await Promise.all([
-          this.forge.getIssue(repository, issue),
-          this.forge.getRepository?.(repository),
-          this.forge.branchTip(repository, binding.branch),
-        ]);
-        if (
-          ticket?.number !== issue ||
-          ticket.state !== 'open' ||
-          ticket.pull_request != null ||
-          !Array.isArray(ticket.labels) ||
-          ticket.labels.some((entry) =>
-            [config.holdLabel, config.blockedLabel, config.operatorLabel].includes(entry?.name),
-          ) ||
-          !repo?.default_branch ||
-          repo.default_branch === binding.branch ||
-          tip !== binding.baseSha
-        )
-          return { status: 'unverified' } as const;
-        current = ticket;
-        defaultBranch = repo.default_branch;
-      } catch {
-        return { status: 'unverified' } as const;
-      }
-
-      if (isDry(config, repository)) return { status: 'dry_run' } as const;
-      const key = repository + '#' + issue + ':' + label;
-      if (
-        this.jobs
-          .list()
-          .some(
-            (job) =>
-              (job.hotfixWorker?.repository === repository && job.hotfixWorker.commentId === commentId) ||
-              (ACTIVE_STATUSES.has(job.status) &&
-                job.event.repository.full_name.toLowerCase() === repository &&
-                job.event.issue.number === issue),
-          )
-      )
-        return { status: 'duplicate' } as const;
-
-      const job = this.jobs.add({
-        key,
-        label,
-        hotfixWorker: binding,
-        status: 'queued',
-        created: this.now(),
-        event: {
-          type: hotfixWorkerEvent,
-          source: 'forgejo',
-          label,
-          repository: {
-            full_name: repository,
-            clone_url: forgeTraits(config).cloneUrl(config.forgeAccess.url, repository),
-            default_branch: defaultBranch,
-            html_url: null,
-          },
-          sender: { login: binding.authorizedBy },
-          issue: {
-            number: issue,
-            title: current.title ?? '',
-            body: current.body ?? '',
-            comments: current.comments ?? 0,
-            html_url: current.html_url ?? null,
-            labels: current.labels!.map((entry) => entry.name),
-          },
-        },
-      });
-      try {
-        await this.jobs.persist(this.now());
-      } catch (error) {
-        this.jobs.remove(job.id);
-        throw error;
-      }
-      return { status: 'staged' } as const;
-    });
+    return stageHeldHotfix(this, input, label);
   }
 
   // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
-  async enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
-    if (
-      event.type !== 'issues.labeled' ||
-      event.pull_request ||
-      event.ci ||
-      event.bot ||
-      event.native_label_added !== evidence.label ||
-      event.label !== evidence.label ||
-      evidence.repository !== event.repository.full_name ||
-      evidence.issue !== event.issue.number ||
-      !Number.isSafeInteger(evidence.issue) ||
-      evidence.issue < 1 ||
-      !evidence.login ||
-      evidence.login !== event.sender?.login?.toLowerCase() ||
-      !evidence.deliveryId.trim()
-    )
-      return { status: 'release_not_confirmed' };
-
-    // Do not carry extra or subsequently changed fields from the caller into the ledger.
-    const { repository, issue, label, login, deliveryId } = evidence;
-    const authorization = { repository, issue, label, login, deliveryId };
-    const { native_label_added: _proof, ...copy } = event;
-    return this.exclusive(async () => {
-      const decision = releaseDecision(this.config, authorization);
-      if (decision === 'ignore') return { status: 'release_ignored' };
-      if (decision === 'unauthorized') {
-        await denyRelease(this, authorization);
-        return { status: 'release_denied' };
-      }
-
-      // Check and persist under the same lock, including concurrent deliveries claiming different issue keys.
-      if (
-        this.jobs
-          .list()
-          .some(
-            ({ releaseAuthorization: stored }) =>
-              stored?.deliveryId === deliveryId && stored.repository.toLowerCase() === repository.toLowerCase(),
-          )
-      )
-        return { status: 'release_replay' };
-      if (this.jobs.activeByKey(this.issueKey(copy) + ':' + label)) return { status: 'duplicate_job' };
-
-      admittedReleases.set(copy, authorization);
-      try {
-        return await this.enqueueOne(copy, { wake: false });
-      } finally {
-        admittedReleases.delete(copy);
-      }
-    });
+  enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
+    return enqueueRelease(this, event, evidence);
   }
 
-  async enqueueReleasePlanAgent(repository: string, issue: number) {
-    const status = await this.exclusive(async () => {
-      const queued = addReleasePlanAgentJob(this, repository, issue);
-      if (queued.status !== 'queued') return queued.status;
-      try {
-        await this.jobs.persist(this.now());
-      } catch (error) {
-        this.jobs.remove(queued.job.id);
-        throw error;
-      }
-      return queued.status;
-    });
-    if (status === 'queued') this.tick().catch(() => this.logger.error('Release plan dispatch failed'));
-    return status;
+  enqueueReleasePlanAgent(repository: string, issue: number) {
+    return enqueueReleasePlanAgent(this, repository, issue);
   }
 
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
@@ -2666,7 +2501,7 @@ export class Dispatcher {
       }
     });
   }
-  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.exclusiveTail.then(fn, fn);
     this.exclusiveTail = result.then(
       () => {},
