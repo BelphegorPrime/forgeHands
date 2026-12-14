@@ -224,8 +224,14 @@ and platform config, inspects the exact container before and after the test, and
 starts one suite via loopback inside that container. It uses the instance's
 existing status bearer without printing it. Both scenarios must pass with
 successful cleanup; an old result, a restart, or a busy response is not a pass.
-Observation is bounded to 30 minutes. On failure, check whether the suite is
-still running before retrying. It does not deploy, restart, tag, or publish.
+Observation is bounded to 30 minutes. If a fresh result on the same container
+shows a scenario or cleanup failure, the command exits nonzero and prints a
+`status: "failed"` JSON record with the exact tag, commit, image digest, and
+the failed scenario names. It omits raw test reasons and does not send anything
+to Forgejo. If the run could not be verified, the command instead reports that
+on stderr without attributing a failure to the release. Check whether the suite
+is still running before retrying. The command does not deploy, restart, tag,
+or publish.
 Keep the successful JSON with the release record; it is **not** a Forgejo
 confirmation and cannot authorize publication. The confirmation below is separate.
 
@@ -233,16 +239,29 @@ confirmation and cannot authorize publication. The confirmation below is separat
 
 After running the tests above, use Forgejo Actions → **Confirm RC rollout** on
 `master`. The repository variable `FORGEHANDS_RC_ROLLOUT_CONFIRMATION=1` enables
-this manually dispatched, read-only job; only `FORGEHANDS_RC_PUBLISH_APPROVER`
+this manually dispatched job; only `FORGEHANDS_RC_PUBLISH_APPROVER`
 can confirm. Enter the tested RC tag, Git commit and OCI index digest, and only
 check **I tested this RC** if the tests and cleanup passed on the same running
 container. The job compares your inputs to Git, the release record and the
 published image for both architectures. It does not contact the deployment.
 This is your attestation, not a second run of the deployment tests.
-When the exact RC still carries an unambiguous release-ticket reference in its
-Git proposal commit, the confirmation output includes a `ticketUpdate` with
-the ticket URL and a comment you can review and paste. Check that the ticket is
-the original release request. The workflow never posts or closes an issue.
+By default a green confirmation only prints a `ticketUpdate` for an RC with an
+unambiguous release-ticket reference. To opt in to posting it, set
+`FORGEHANDS_RC_TICKET_FEEDBACK=1` in Forgejo Actions and provide
+`FORGEHANDS_RC_TICKET_FEEDBACK_TOKEN`, a separate issue-write credential for
+ForgeHands only. Keep the token out of app and agent environments. Enter the
+original issue number in `release_issue`; it must match the immutable proposal
+commit. The original, unchanged release command must still be on that issue and
+be authored by the authorized confirmation operator. A newer release command
+on the same ticket blocks automatic feedback.
+
+For a verified red result, leave `confirm_tested` unchecked and list only the
+failed checks from the isolated runner: `normal-delivery`, `revert-on-red` or
+`cleanup`, comma-separated. Do not report unverified runs as failures.
+The workflow posts the exact tag, commit, image digest and outcome, and closes
+the issue only for a green result. It leaves red issues open and exits with a
+failed status so the run cannot unlock Stable. It reads a lost write response
+back instead of blindly posting twice, and never reopens a closed issue.
 A rejected confirmation or ambiguous ticket reference produces no suggested
 comment. Older RCs may not carry the proposal metadata and still work normally.
 
