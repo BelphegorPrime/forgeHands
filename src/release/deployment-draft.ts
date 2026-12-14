@@ -110,22 +110,50 @@ export async function proposeDeploymentDraft(
     });
     if (update.status !== 'planned') return update;
 
+    return await reconcileDeploymentDraft(
+      { base: policy.base, source, path: policy.path, branch, title, body, content: update.file },
+      forge,
+    );
+  } catch {
+    return block('deployment_evidence_unavailable');
+  }
+}
+
+interface DeploymentDraftPlan {
+  base: string;
+  source: string;
+  path: string;
+  branch: string;
+  title: string;
+  body: string;
+  content: string;
+}
+
+/** Internal adapter reconciliation for a single-file proposal already validated by its caller. */
+export async function reconcileDeploymentDraft(
+  { base, source, path, branch, title, body, content }: DeploymentDraftPlan,
+  forge: DeploymentDraftForge,
+  beforeWrite: () => Promise<boolean> = async () => true,
+) {
+  try {
     const matchesBranch = (found: BranchEvidence | null): found is BranchEvidence =>
       !!found &&
       commit(found.sha) &&
       found.sha !== source &&
       found.parent === source &&
       found.changes.length === 1 &&
-      found.changes[0].path === policy.path &&
-      found.changes[0].mode === original.mode &&
-      found.changes[0].content === update.file;
+      found.changes[0].path === path &&
+      found.changes[0].mode === '100644' &&
+      found.changes[0].content === content;
+    if (!(await beforeWrite())) return block('deployment_authorization_changed');
     let observed = await forge.inspectBranch(branch);
     if (observed && !matchesBranch(observed)) return block('deployment_branch_conflict');
     if (!observed) {
-      if ((await forge.findPulls(branch, policy.base)).length) return block('deployment_draft_conflict');
-      if ((await forge.readTip(policy.base)) !== source) return block('deployment_base_moved');
+      if ((await forge.findPulls(branch, base)).length) return block('deployment_draft_conflict');
+      if ((await forge.readTip(base)) !== source) return block('deployment_base_moved');
+      if (!(await beforeWrite())) return block('deployment_authorization_changed');
       try {
-        await forge.createBranch(branch, source, policy.path, update.file);
+        await forge.createBranch(branch, source, path, content);
       } catch {
         // A lost response is ambiguous. Read back once; never try a second write.
       }
@@ -141,26 +169,27 @@ export async function proposeDeploymentDraft(
       pr.draft &&
       pr.head === branch &&
       pr.headSha === headSha &&
-      pr.base === policy.base &&
-      pr.repository === policy.repository &&
+      pr.base === base &&
+      pr.repository === forge.repository &&
       pr.title === title &&
       pr.body === body;
-    const existing = await forge.findPulls(branch, policy.base);
+    const existing = await forge.findPulls(branch, base);
     if (existing.length) {
       return existing.length === 1 && matchesDraft(existing[0])
         ? ({ status: 'already_open', pullRequest: existing[0].number, branch } as const)
         : block('deployment_draft_conflict');
     }
-    if ((await forge.readTip(policy.base)) !== source) return block('deployment_base_moved');
+    if ((await forge.readTip(base)) !== source) return block('deployment_base_moved');
     if ((await forge.inspectBranch(branch))?.sha !== headSha) return block('deployment_branch_moved');
+    if (!(await beforeWrite())) return block('deployment_authorization_changed');
     let acknowledged = false;
     try {
-      await forge.createDraft({ head: branch, base: policy.base, title, body });
+      await forge.createDraft({ head: branch, base: base, title, body });
       acknowledged = true;
     } catch {
       // Do not create a second PR if the first request reached the forge.
     }
-    const created = await forge.findPulls(branch, policy.base);
+    const created = await forge.findPulls(branch, base);
     return created.length === 1 && matchesDraft(created[0])
       ? ({ status: acknowledged ? 'opened' : 'already_open', pullRequest: created[0].number, branch } as const)
       : block('deployment_draft_unconfirmed');
