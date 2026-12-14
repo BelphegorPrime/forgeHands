@@ -11,10 +11,12 @@ import { createEnvironmentService, type EnvironmentService } from './environment
 import { createFileService, type FileService, type StateFiles } from './files.ts';
 import { createMigrationService } from './migrations.ts';
 import { createLogger, type StructuredLogger } from '../logging/logger.ts';
+import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import { fileSink, stdioSink, type FileSink } from '../logging/sink.ts';
 
 const fileService = Symbol('forgehands.files');
 const loggerService = Symbol('forgehands.logger');
+const scheduleService = Symbol('forgehands.schedule');
 const decisionClient = Symbol('ai.decision-client');
 const configService = Symbol('forgehands.config');
 const environmentService = Symbol('forgehands.environment');
@@ -184,6 +186,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const file: FileSink | null = config.log.file ? fileSink(config.log.file) : null;
   const logger = createLogger({ sink: file ?? stdioSink(), level: config.log.level });
   scope.register<StructuredLogger>(loggerService, { useValue: logger });
+  scope.register<ScheduleService>(scheduleService, { useValue: createScheduleService(config.timezone) });
   scope.register<DeliveryStore>(deliveryStore, {
     useFactory: instanceCachingFactory(
       (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
@@ -201,6 +204,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     deliveries: scope.resolve<DeliveryStore>(deliveryStore),
     jobs: scope.resolve<JobStore | null>(jobStore),
     logger: scope.resolve<StructuredLogger>(loggerService),
+    schedule: scope.resolve<ScheduleService>(scheduleService),
     /** Closes the log file, if one is configured. Call it once at shutdown, after the last log line. */
     closeLog: () => file?.close() ?? Promise.resolve(),
     watchConfig: (report: (message: string) => void = (message) => logger.info(message)) => watch(report),
