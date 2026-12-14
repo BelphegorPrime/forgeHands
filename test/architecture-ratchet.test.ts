@@ -140,7 +140,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 67: the dispatch pass moved to dispatch-pass.ts.
   // 68: the loop's timers and tick moved to dispatch-loop.ts.
   // 69: the round budget and the route choice moved to round-budget.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 69);
+  // 70: the operator's control writes moved to control-changes.ts (the CI outcome handlers kept the count at 69).
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 70);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.

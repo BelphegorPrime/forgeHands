@@ -16,6 +16,7 @@ import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
 import { DispatchLoop } from './dispatch-loop.ts';
 import { RoundBudget } from './round-budget.ts';
 import { CiOutcomes } from './ci-outcome.ts';
+import { ControlChanges } from './control-changes.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -60,13 +61,10 @@ import { agentBranch, isBotPull, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import { applyControl, controlBlocks } from './control.ts';
+import { controlBlocks } from './control.ts';
 import {
   type LimitOverrides,
-  type LimitRecord,
-  persistRuntimeLimits,
   type RuntimeLimitValues,
-  writeLimitRecord,
 } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
@@ -206,6 +204,8 @@ export class Dispatcher {
   private readonly roundBudget: RoundBudget;
   /** What a CI outcome does to its ticket (see ./ci-outcome.ts). */
   private readonly ciOutcomes: CiOutcomes;
+  /** The operator's pause, drain, resume and limit writes (see ./control-changes.ts). */
+  private readonly controlChanges: ControlChanges;
   /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
   private readonly loop: DispatchLoop;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
@@ -433,6 +433,19 @@ export class Dispatcher {
       noteTicket: (ticket, patch) => d.noteTicket(ticket, patch),
       roundLimit: (event) => d.roundLimit(event),
       handoverDeps: () => d.handoverDeps(),
+    });
+    this.controlChanges = new ControlChanges({
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      exclusive: (fn) => d.exclusive(fn),
+      tick: () => d.tick(),
     });
     this.loop = new DispatchLoop({
       get config() {
@@ -1583,49 +1596,17 @@ export class Dispatcher {
     // Serialize the observed label update with scheduler work, but never start a pass here.
     return this.exclusive(fn);
   }
-  async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
-    await this.exclusive(() => applyControl(this.jobs, action, scope, reason, this.now()));
-    // Acknowledge the durable write without waiting for upstream work in the next pass.
-    if (action === 'resume') this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+  // The operator's control writes live in ControlChanges (./control-changes.ts); these keep the names the HTTP and control callers use.
+  changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
+    return this.controlChanges.changeControl(action, scope, reason);
   }
 
-  async changeRuntimeLimits(override: { values: RuntimeLimitValues; minutes: number } | null, reason: string) {
-    await this.exclusive(async () => {
-      const at = this.now();
-      const entry = override
-        ? {
-            action: 'set' as const,
-            at,
-            actor: 'CONTROL_TOKEN' as const,
-            reason,
-            expires_at: at + override.minutes * 60000,
-            values: override.values,
-          }
-        : { action: 'clear' as const, at, actor: 'CONTROL_TOKEN' as const, reason };
-      await persistRuntimeLimits(this.jobs, entry);
-      this.logger.log?.('Control limits changed', entry);
-    });
-    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+  changeRuntimeLimits(override: { values: RuntimeLimitValues; minutes: number } | null, reason: string): Promise<void> {
+    return this.controlChanges.changeRuntimeLimits(override, reason);
   }
 
-  // Set or clear the limit override. The HTTP caller validates the values; a null override clears and ignores the TTL.
-  async changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {
-    await this.exclusive(async () => {
-      const at = this.now();
-      const entry: LimitRecord = overrides
-        ? {
-            action: 'set',
-            overrides,
-            expiresAt: at + expiresInMinutes * 60000,
-            changedAt: at,
-            actor: 'CONTROL_TOKEN',
-            reason,
-          }
-        : { action: 'clear', changedAt: at, actor: 'CONTROL_TOKEN', reason };
-      await writeLimitRecord(this.jobs, entry, at);
-      this.logger.log?.('Control limits changed', entry);
-    });
-    this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
+  changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {
+    return this.controlChanges.changeLimits(overrides, expiresInMinutes, reason);
   }
 
   // One pass of the loop: see DispatchPass (./dispatch-pass.ts).
