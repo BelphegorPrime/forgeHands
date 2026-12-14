@@ -6,9 +6,9 @@ For a quick operational reference, start at the [OKF knowledge index](knowledge/
 
 ## Rules of the project
 
-- **Zero runtime dependencies.** Use only Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/utils/glob.ts`.
+- **Prefer Node's standard library.** Use the existing runtime dependencies only where required; the service container reuses TSyringe. Prefer Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/utils/glob.ts`.
 - **Erasable TypeScript only.** Node strips the types and runs the files as they are; nothing is built. `tsconfig.json` enforces `erasableSyntaxOnly`: use `type`, `interface` and plain classes, and import with the `.ts` extension. Enums, namespaces and constructor parameter properties are not erasable, so they are out.
-- **Policy lives in ForgeHands' environment, never in the repository it acts on.** Routes, limits, `MERGE_POLICY` and who may trigger are environment variables. A file in the target repository could be changed by the very agent pull request it should restrain.
+- **Policy lives in operator-owned ForgeHands configuration, never in the repository it acts on.** Routes, limits, `MERGE_POLICY` and who may trigger come from environment settings or the trusted mounted config file. Do not mount that file from an agent checkout. Secrets stay in the environment.
 - **Text from the forge is untrusted input.** Issue and pull request text, comments and bot changelogs go into prompts between markers and are labelled as data. Only `ALLOWED_SENDERS` (else the sender of the label) can steer an agent.
 - **A human is mentioned only when one is needed** (`HUMAN_LOGIN`). Every new hand-over goes through `handOver` (`src/agent/handover.ts`, via `markForHuman`) or `remark`, so this stays in one place.
 - **The core talks to a forge only through the `Forge` interface** (`src/types/forge.ts`); forge specifics live in `src/forge/<name>/` (including provider-specific webhook normalizers), and writes go through the transport, where `DRY_RUN` is enforced. Where to add a forge: CONTRIBUTING.md.
