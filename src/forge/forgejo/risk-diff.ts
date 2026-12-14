@@ -187,7 +187,7 @@ export async function readForgejoRiskDiff(
     if (!end || end.mergeBase !== mergeBase || end.count !== count) return unknown;
     return { status: 'complete', head, mergeBase, changes };
   } catch {
-    // Transport errors may contain private repository details. Keep diagnostics generic.
-    return unknown;
+    // Report transport errors separately from incomplete evidence. Never return the exception.
+    return { status: 'unknown', reason: UNVERIFIED, readFailure: 'transport' };
   }
 }
