@@ -15,6 +15,7 @@ import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
 import { evaluatePullRisk } from './risk-assessment.ts';
+import { parseRiskEvidenceLines } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
 
 const PAGE = 50;
@@ -619,6 +620,55 @@ export class Merger {
       .sort((a, b) => a.at - b.at)
       .at(-1);
     return found ? (/concerns/i.test(found.text.slice(0, 200)) ? 'CONCERNS' : 'OK') : null;
+  }
+
+  // The trusted verdict for a risk record: the latest comment by an allowlisted reviewer that names exactly the record's own
+  // head, merge base and policy revision in the canonical evidence line. The allowlist is mandatory here; anything else is no verdict.
+  async riskSecurityReview(
+    repository: string,
+    number: number,
+    record: RiskRecord,
+  ): Promise<'OK' | 'CONCERNS' | null> {
+    const reviewers = this.config.securityReviewers;
+    if (!reviewers || reviewers.size === 0) return null;
+    let comments: Json;
+    try {
+      comments = await this.forge.listComments(repository, number, 100);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(comments)) return null;
+    const wanted = { head: record.head, mergeBase: record.mergeBase, policyRevision: record.policyRevision };
+    const found = (comments as Json[])
+      .filter((comment) =>
+        reviewers.has(String(comment.user?.login || comment.user?.username || '').toLowerCase()),
+      )
+      .map((comment) => {
+        const text = String(comment.body || '').slice(0, 2000);
+        const header = text.slice(0, 200);
+        // Only an uppercase OK or CONCERNS immediately at the top of the body is a verdict; two headers cancel each other out.
+        const verdicts = [...header.matchAll(/## Security review: (OK|CONCERNS)\b/g)].map((match) => match[1]);
+        const verdict =
+          /^## Security review: (?:OK|CONCERNS)\b/.test(header) && new Set(verdicts).size === 1 ? verdicts[0] : null;
+        return { at: Date.parse(comment.created_at), text, verdict };
+      })
+      .filter((entry) => {
+        if (!entry.verdict) return false;
+        const tuples = parseRiskEvidenceLines(entry.text);
+        const distinct = new Set(
+          tuples.map((tuple) => `${tuple.head}|${tuple.mergeBase ?? 'none'}|${tuple.policyRevision}`),
+        );
+        if (distinct.size !== 1) return false;
+        const [tuple] = tuples;
+        return (
+          tuple.head === wanted.head &&
+          tuple.mergeBase === wanted.mergeBase &&
+          tuple.policyRevision === wanted.policyRevision
+        );
+      })
+      .sort((a, b) => a.at - b.at)
+      .at(-1);
+    return found ? (found.verdict as 'OK' | 'CONCERNS') : null;
   }
 
   // Two keys: every protected file is also a `two_keys` file of the policy, a security review route exists and its comment for this very
