@@ -123,9 +123,10 @@ export class DeliveryCheck {
   private async issueScopeBaseline(job: Job): Promise<ScopeBaseline | undefined> {
     const { forge, config } = this.host;
     const repository = job.event.repository.full_name;
+    // GitLab now exposes the branch, the paged PR list and the issue reads this baseline needs, like Forgejo and Gitea.
     if (
       !config.forgeAccess ||
-      !forgeTraits(config).scopeBaseline ||
+      !(config.forge === 'gitlab' || forgeTraits(config).scopeBaseline) ||
       !scopeRepo(repository) ||
       !scopeNumber(job.event.issue.number)
     )
@@ -176,7 +177,7 @@ export class DeliveryCheck {
     if (
       !launch ||
       !config.forgeAccess ||
-      !forgeTraits(config).scopeBaseline ||
+      !(config.forge === 'gitlab' || forgeTraits(config).scopeBaseline) ||
       !scopeRepo(repository.full_name) ||
       !scopeNumber(ref.number) ||
       !job.conversation_id ||
@@ -226,10 +227,16 @@ export class DeliveryCheck {
   }
 
   async findScopeHandback(job: Job): Promise<string[] | null> {
-    // Other forges do not yet provide the same completeness guarantees.
-    if (!forgeTraits(this.host.config).scopeHandback) return null;
-    return detectScopeHandback(job, this.host.now(), this.host.jobs, this.host.forge, (current) =>
-      this.scopeDiscussion(current),
+    // Gitea does not provide the same completeness guarantees; GitLab and Forgejo do, each in its own discussion namespace.
+    const forge = this.host.config.forge;
+    if (forge !== 'forgejo' && forge !== 'gitlab') return null;
+    return detectScopeHandback(
+      job,
+      this.host.now(),
+      this.host.jobs,
+      this.host.forge,
+      (current) => this.scopeDiscussion(current),
+      forge !== 'gitlab',
     );
   }
 

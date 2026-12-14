@@ -1,5 +1,5 @@
 import type { Job } from '../types.ts';
-import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
+import type { Comment, Forge, Issue, PullRequest, Subject } from '../types/forge.ts';
 import type { JobStore } from '../store/jobs.ts';
 import { extendScopeFiles, parseScopeRequest } from './scope-request.ts';
 
@@ -60,10 +60,15 @@ function ambiguousRun(
   });
 }
 
-// Use Forgejo's adapter that exposes completeness. It deliberately accounts for Forgejo 17's unpaginated
-// response, and shares the same numbered discussion namespace for issues and pull requests.
-async function commentsOf(forge: Pick<Forge, 'listIssueCommentPage'>, repo: string, subject: number) {
-  const page = await forge.listIssueCommentPage?.(repo, subject, MAX_COMMENTS, 1);
+// Read the discussion as the kind it is: GitLab keeps issue and merge request notes in separate id spaces, while Forgejo answers
+// both kinds from the same numbered list. A forge without this completeness-exposing read cannot prove it saw everything.
+async function commentsOf(
+  forge: Pick<Forge, 'listDiscussionPage'>,
+  repo: string,
+  subject: number,
+  kind: Subject,
+) {
+  const page = await forge.listDiscussionPage?.(repo, subject, kind, MAX_COMMENTS, 1);
   return page?.hasMore === false && Array.isArray(page.comments) && page.comments.length <= MAX_COMMENTS
     ? page.comments
     : null;
@@ -73,8 +78,9 @@ export async function detectScopeHandback(
   job: Job,
   now: number,
   store: ReadStore,
-  forge: Pick<Forge, 'listIssueCommentPage'>,
+  forge: Pick<Forge, 'listDiscussionPage'>,
   discussionFor: (job: Job) => Promise<Discussion | null>,
+  sharedNamespace: boolean,
 ): Promise<string[] | null> {
   const login = loginOf(job.scope_launch?.login);
   const conversation = job.conversation_id;
@@ -96,8 +102,8 @@ export async function detectScopeHandback(
     const window = { start: started, end: finished };
     const repository = job.event.repository.full_name;
     const [issue, pull] = await Promise.all([
-      commentsOf(forge, repository, discussion.issue.number),
-      discussion.pull ? commentsOf(forge, repository, discussion.pull.number) : [],
+      commentsOf(forge, repository, discussion.issue.number, 'issue'),
+      discussion.pull ? commentsOf(forge, repository, discussion.pull.number, 'pull') : [],
     ]);
     if (
       !issue ||
@@ -111,32 +117,40 @@ export async function detectScopeHandback(
       return null;
 
     let report: string[] | null = null;
-    const seen = new Map<number, Comment>();
-    for (const comment of [...issue, ...pull]) {
-      if (!comment || typeof comment.body !== 'string') return null;
-      if (time(comment.id)) {
-        const previous = seen.get(comment.id);
-        if (previous) {
-          if (
-            previous.body !== comment.body ||
-            previous.created_at !== comment.created_at ||
-            previous.user?.login !== comment.user?.login
-          )
-            return null;
-          continue;
+    const seen = new Map<string, Comment>();
+    for (const [kind, comments] of [
+      ['issue', issue],
+      ['pull', pull],
+    ] as const) {
+      for (const comment of comments) {
+        if (!comment || typeof comment.body !== 'string') return null;
+        if (time(comment.id)) {
+          // Forgejo numbers issues and pull requests together, so the same comment can come back from both reads and is counted once.
+          // GitLab keeps them apart: equal ids are different notes and must never be merged.
+          const key = sharedNamespace ? String(comment.id) : kind + ':' + comment.id;
+          const previous = seen.get(key);
+          if (previous) {
+            if (
+              previous.body !== comment.body ||
+              previous.created_at !== comment.created_at ||
+              previous.user?.login !== comment.user?.login
+            )
+              return null;
+            continue;
+          }
+          seen.set(key, comment);
         }
-        seen.set(comment.id, comment);
+        if (!comment.body.includes('Needs files:')) continue;
+        const author = loginOf(comment.user?.login);
+        if (author && author !== login) continue;
+        const at = commentTime(comment.created_at);
+        if (at < started || at > finished) continue;
+        if (comment.body.length > 64_000) return null;
+        const request = parseScopeRequest(comment.body);
+        if (!request) continue;
+        if (!author || !Number.isFinite(at) || !time(comment.id) || report) return null;
+        report = request.paths;
       }
-      if (!comment.body.includes('Needs files:')) continue;
-      const author = loginOf(comment.user?.login);
-      if (author && author !== login) continue;
-      const at = commentTime(comment.created_at);
-      if (at < started || at > finished) continue;
-      if (comment.body.length > 64_000) return null;
-      const request = parseScopeRequest(comment.body);
-      if (!request) continue;
-      if (!author || !Number.isFinite(at) || !time(comment.id) || report) return null;
-      report = request.paths;
     }
 
     if (!report) return null;
