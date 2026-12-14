@@ -1023,3 +1023,62 @@ test('the inbox can trigger a digest with reminders off, and an answered questio
   await wait();
   assert.equal(channel.sent.length, 1);
 });
+
+test('a closed or unlabelled operator ticket leaves the digest after the inbox refresh', async () => {
+  const { dispatcher, channel } = await digestSetup();
+  clock = Date.parse('2026-11-17T09:00:00Z');
+  const created = new Date(clock - 2 * DAY).toISOString();
+  let state = 'labelled';
+  dispatcher.forgeLoginForToken = async () => 'openhands';
+  dispatcher.forge.listIssues = async () =>
+    state === 'closed'
+      ? []
+      : [
+          {
+            state: 'open',
+            number: 23,
+            title: 'Operator: rotate the registry token',
+            comments: 0,
+            created_at: created,
+            labels: state === 'labelled' ? [{ id: 7, name: 'needs:operator' }] : [],
+          },
+        ];
+  dispatcher.forge.getIssue = async (_repo, number) => ({ number, state: state === 'closed' ? 'closed' : 'open' });
+
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(dispatcher.operatorInboxWaiting().length, 1);
+  assert.equal(await dispatcher.sendDigest(clock), true);
+  await wait();
+  assert.equal(channel.sent.length, 1);
+  assert.match(
+    channel.sent[0].text,
+    /Operator inbox \(1\):\n#23 Operator: rotate the registry token \(Operator prerequisite · waiting 2 days\)/,
+  );
+  assert.match(channel.sent[0].text, /https:\/\/forge\.example\/owner\/hello\/issues\/23/);
+  assert.equal(await dispatcher.sendDigest(clock), false, 'the same local date never sends twice');
+
+  // A removed operator label clears the row on the next successful scan, and the empty digest stays silent.
+  clock += DAY;
+  state = 'unlabelled';
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(dispatcher.operatorInboxWaiting().length, 0);
+  await dispatcher.sendDigest(clock);
+  await wait();
+  assert.equal(channel.sent.length, 1);
+
+  clock += DAY;
+  state = 'labelled';
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(await dispatcher.sendDigest(clock), true);
+  await wait();
+  assert.equal(channel.sent.length, 2);
+
+  // A closed ticket is confirmed by the forge and leaves the next digest empty as well.
+  clock += DAY;
+  state = 'closed';
+  await dispatcher.refreshOperatorInbox();
+  assert.equal(dispatcher.operatorInboxWaiting().length, 0);
+  await dispatcher.sendDigest(clock);
+  await wait();
+  assert.equal(channel.sent.length, 2);
+});
