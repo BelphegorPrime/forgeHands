@@ -1,8 +1,8 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Advisory risk at the merge decision boundary: a snapshot is recorded and logged, never allowed to change the outcome.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { JobStore } from '../src/store/jobs.ts';
 import { prKey } from '../src/utils/keys.ts';
 import { API, approvedEvent, ctx, goodRoutes, mergerFor, repo } from './helpers/direct.ts';
@@ -293,4 +293,36 @@ test('different missing evidence on the same head is logged again instead of sha
 
   const refusals = lines.filter((line) => line.includes('not merged: ci_not_green'));
   assert.equal(refusals.length, 2, 'both evidence lists are logged for the same head and policy revision');
+});
+
+test('real Forgejo adapter reports a failed compare read but not an incomplete compare', async () => {
+  const plain = await mergerFor(routesFor());
+  const plainOutcome = await plain.merger.handle(approvedEvent());
+  assert.equal(plainOutcome, 'merged');
+
+  for (const fail of [true, false]) {
+    const routes = routesFor();
+    routes['GET ' + API + '/pulls/34'] = {
+      ...routes['GET ' + API + '/pulls/34'],
+      merge_base: MERGE_BASE,
+      changed_files: 1,
+    };
+    let reads = 0;
+    routes['GET ' + API + '/compare/' + MERGE_BASE + '...' + HEAD] = () => {
+      reads++;
+      if (fail) throw new Error('SYNTHETIC_PRIVATE_COMPARE_FAILURE');
+      return { files: [] }; // The adapter cannot establish completeness, but the read succeeded.
+    };
+    const risked = await mergerFor(routes, { MERGE_POLICY: JSON.stringify(policy()) });
+    const store = await ledger('forgejo-compare-' + fail + '.json');
+    risked.merger.ledger = store;
+    const lines = capture(risked.merger);
+
+    assert.equal(await risked.merger.handle(approvedEvent()), plainOutcome);
+    assert.deepEqual(risked.forgejo.wrote(), plain.forgejo.wrote());
+    assert.equal(reads, 1, 'uses the real adapter to read the pinned compare');
+    assert.equal(lines.filter((line) => line.includes('diff_read_failed')).length, fail ? 1 : 0);
+    assert.ok(!lines.some((line) => line.includes('SYNTHETIC_PRIVATE_COMPARE_FAILURE')));
+    assert.deepEqual(store.riskRecords.get(prKey(repo, 34)).missingEvidence, ['diff_unknown']);
+  }
 });
