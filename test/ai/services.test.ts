@@ -1,4 +1,3 @@
-import '../../src/ai/reflect.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { DecisionInput } from '../../src/ai/decision-client.ts';
