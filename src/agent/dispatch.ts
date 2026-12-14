@@ -24,6 +24,7 @@ import { E2eQuiesce } from './e2e-quiesce.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
 import { HumanTakeover } from './human-takeover.ts';
+import { DependencyWaits } from './dependency-waits.ts';
 import { PullEnd } from './pull-end.ts';
 import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
@@ -99,12 +100,6 @@ import { WaitKeeper } from './wait-keeper.ts';
 import { Workspace } from './workspace.ts';
 
 export { conversationCost, tokenUsage } from './run-states.ts';
-
-/** The dependency numbers that belong to this repository, for the ledger's local blockers. */
-function localDependencyNumbers(repository: string, dependencies: Issue[]): number[] {
-  const own = repository.toLowerCase();
-  return dependencies.filter((issue) => issue.dependencyRepository === own).map((issue) => issue.number);
-}
 
 /** The audit store takes a bounded lower-case token, never a free-form label, so a configured route label maps onto one deterministically. */
 function auditRouteToken(label: string): string {
@@ -218,6 +213,8 @@ export class Dispatcher {
   private readonly cloneBreakerPort: CloneBreakerPort;
   /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
   private readonly e2eQuiesce: E2eQuiesce;
+  /** The open dependencies and the operator waits of a ticket (see ./dependency-waits.ts). */
+  private readonly dependencyWaits: DependencyWaits;
   /** The human's own actions on a pull request start its rounds again (see ./human-takeover.ts). */
   private readonly humanTakeover: HumanTakeover;
   /** A ticket sent to the planner: its agent pull request is closed (see ./pull-end.ts). */
@@ -423,6 +420,9 @@ export class Dispatcher {
         loopRunning: () => d.loop.running(),
         api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
       }),
+    );
+    this.dependencyWaits = new DependencyWaits(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'ticketCleanup', 'operatorTickets'], {}),
     );
     this.humanTakeover = new HumanTakeover(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
@@ -848,50 +848,18 @@ export class Dispatcher {
     return this.operatorInboxRefresh.refresh();
   }
 
-  // The operator tickets for /status (waiting_for_human): the ones not closed yet, with their titles.
+  // The operator tickets for /status (waiting_for_human): see DependencyWaits (./dependency-waits.ts).
   operatorWaiting(): OperatorEntry[] {
-    return [...this.jobs.operatorTickets.values()].map((record) => ({
-      repository: record.repository,
-      issue: record.issue,
-      pr: null,
-      since: record.at,
-      reason: 'operator_prerequisite',
-      title: record.title,
-    }));
+    return this.dependencyWaits.operatorWaiting();
   }
 
-  // The open operator tickets an issue depends on. A failed read counts as none (the run is judged as it always was).
-  async operatorDependencies(repository: string, number: number): Promise<Issue[]> {
-    try {
-      const dependencies = await this.forge.dependencies(repository, number);
-      return (Array.isArray(dependencies) ? dependencies : []).filter(
-        (issue) =>
-          issue.state === 'open' && (issue.labels || []).some((label) => label.name === this.config.operatorLabel),
-      );
-    } catch (error) {
-      this.logger.error('could not read the dependencies of #' + number + ':', error.message);
-      return [];
-    }
+  operatorDependencies(repository: string, number: number): Promise<Issue[]> {
+    return this.dependencyWaits.operatorDependencies(repository, number);
   }
 
-  // A worker made an operator ticket for what it needs and its ticket depends on it: the ticket waits for it (no hand-back, no retry). The run is
-  // not a failed delivery; when the operator ticket is closed, onClosed starts the waiting job again like any other dependent.
-  async waitForOperator(job: Job, prerequisites: Issue[]): Promise<void> {
-    const repository = job.event.repository.full_name;
-    for (const issue of prerequisites) {
-      if (this.noteOperator(repository, issue.number, issue.title ?? ''))
-        this.tellOperator(repository, issue.number, issue.title ?? '', issue.html_url ?? null);
-    }
-    Object.assign(job, {
-      status: 'waiting',
-      waiting_for: prerequisites.map((issue) => issue.number),
-      waiting_for_local: localDependencyNumbers(repository, prerequisites),
-      started: undefined,
-      conversation_id: undefined,
-      finished: undefined,
-      result: undefined,
-    });
-    await this.jobs.persist(this.now());
+  // A worker made an operator ticket for what it needs: the ticket waits for it (see DependencyWaits, ./dependency-waits.ts).
+  waitForOperator(job: Job, prerequisites: Issue[]): Promise<void> {
+    return this.dependencyWaits.waitForOperator(job, prerequisites);
   }
 
   // The wire of the dispatcher's forge: every call it makes passes here (and below that, through the dry run gate of the transport).
@@ -927,29 +895,9 @@ export class Dispatcher {
     return this.merger.handle(event);
   }
 
-  // The open issues the given issue depends on. Without Forgejo access, or when the call fails, none: the issue is not held back.
-  // A 404 here is not a read error: the ticket's own read tells a deleted ticket (its waiting jobs are dropped, and a job of it is `deleted` when the
-  // caller looks again) from a ticket without dependencies (nothing to wait for). Only a 404 of the ticket itself counts as deleted.
-  async openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies> {
-    if (!this.config.forgeAccess) return [];
-    try {
-      const dependencies = await this.forge.dependencies(event.repository.full_name, number);
-      // An issue marked deleted in the forge (see LedgerSync) cannot be waited for, whatever the dependency list still says.
-      const open = (Array.isArray(dependencies) ? dependencies : []).filter(
-        (issue) =>
-          issue.state === 'open' && !this.jobs.isDeletedInForge(event.repository.full_name + '#' + issue.number),
-      );
-      const numbers: OpenDependencies = open.map((issue) => issue.number);
-      numbers.local = localDependencyNumbers(event.repository.full_name, open);
-      return numbers;
-    } catch (error) {
-      if (/HTTP 404\b/.test(error.message) && !('pull_request' in event && event.pull_request)) {
-        await this.ticketCleanup.checkAndDropDeleted(event.repository.full_name, number);
-        return [];
-      }
-      this.logger.error('could not read the dependencies of #' + number + ':', error.message);
-      return [];
-    }
+  // The open issues the given issue depends on (see DependencyWaits, ./dependency-waits.ts).
+  openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies> {
+    return this.dependencyWaits.openDependencies(event, number);
   }
 
   // The end-to-end quiesce lives in E2eQuiesce (./e2e-quiesce.ts); these keep the names the startup and the suite call.
