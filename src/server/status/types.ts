@@ -7,10 +7,14 @@ import type { E2eState } from '../../e2e/controller.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
 import type { Factory } from '../factory.ts';
 
+// The part a run plays, classified from the configured route kind (see issueRows); absent for a route that is unknown or has no role.
+export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';
+
 // A type alias, not an interface: it carries the internal fields `created` and `infra_wait`, which buildStatus strips, so it is not the published Run schema.
 export type Run = {
   label: string;
   kind: string;
+  role?: RunRole;
   status: string;
   result: string | undefined;
   conversation: null;
@@ -29,8 +33,8 @@ export type Run = {
   created: number;
   resumes: number | undefined;
   escalated_after: string | undefined;
-  // The run's tokens as OpenHands reported them when its conversations ended (see Dispatcher.countTokens); null when none were reported.
-  tokens: TokenTotals | null;
+  // The run's tokens as OpenHands reported them when its conversations ended (see Dispatcher.countTokens); omitted when none were reported.
+  tokens?: TokenTotals;
 };
 
 export interface Summary {
