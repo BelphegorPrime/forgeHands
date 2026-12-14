@@ -1,4 +1,4 @@
-import { META_UNCHANGED, type JobStore } from '../store/jobs.ts';
+import { META_UNCHANGED, type JobStore } from '../store/job-store.ts';
 import type { BreakerSnapshot, BreakerState, Logger, ProviderBreakerRecord } from '../types.ts';
 import * as machine from './breaker-machine.ts';
 import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';

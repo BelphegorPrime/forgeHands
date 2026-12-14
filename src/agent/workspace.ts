@@ -5,8 +5,8 @@
 // match the naming of ForgeHands are never touched, and nothing outside the directory is followed.
 import { lstat, readdir, realpath, rm, statfs } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { ACTIVE } from '../store/jobs.ts';
-import type { JobStore } from '../store/jobs.ts';
+import { ACTIVE } from '../store/job-store.ts';
+import type { JobStore } from '../store/job-store.ts';
 import type { Notify } from '../notify/index.ts';
 import { diskMessage } from '../notify/texts.ts';
 import { metrics } from '../metrics.ts';
