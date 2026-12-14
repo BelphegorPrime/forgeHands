@@ -20,6 +20,7 @@ import { DryLog, isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createReleasePlanForge } from '../forge/forgejo/release-plan.ts';
+import { createForgejoReleaseStatus } from '../forge/forgejo/release-status.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
@@ -158,6 +159,10 @@ export function createApp(
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
   const planForge = createReleasePlanForge(transport);
+  // Release evidence includes private Forgejo numbers, so never fetch it for public status.
+  const readReleases = createForgejoReleaseStatus(
+    createTransport({ ...config, timeoutMs: Math.min(config.timeoutMs, 2500) }, send),
+  );
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
@@ -379,6 +384,21 @@ export function createApp(
         );
       }
       const snapshot = status(showAll);
+      if (
+        config.mode === 'direct' &&
+        config.forge === 'forgejo' &&
+        config.statusToken &&
+        config.forgeAccess?.url === 'https://git.szb.marcel.codes' &&
+        config.allowedRepos.has('marcel/forgehands')
+      ) {
+        const enrollment = [...config.releaseRepos].find(([name]) => name.toLowerCase() === 'marcel/forgehands')?.[1];
+        if (enrollment) {
+          const target = enrollment.deployment?.repository.toLowerCase();
+          Object.assign(snapshot, {
+            releases: await readReleases(target && config.allowedRepos.has(target) ? target : undefined),
+          });
+        }
+      }
       if (statusPath === '/status.json') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
