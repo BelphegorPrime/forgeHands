@@ -53,13 +53,15 @@ export async function validateRcRolloutDispatch(
     RC_ROLLOUT_RUN_ID,
     RC_ROLLOUT_EVENT,
   } = env;
+  // The released repository is the one this workflow runs in; the confirmation is bound to it.
+  const repository = (FORGEJO_REPOSITORY ?? '').toLowerCase();
   need(
-    !extra && tag && commitSha && digest && rcRolloutConfirmationTitle({ tag, commitSha, digest }),
+    !extra && tag && commitSha && digest && rcRolloutConfirmationTitle({ repository, tag, commitSha, digest }),
     'invalid_rc_identity',
   );
   need(
     FORGEJO_SERVER_URL === 'https://git.szb.marcel.codes' &&
-      FORGEJO_REPOSITORY?.toLowerCase() === 'marcel/forgehands' &&
+      /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(repository) &&
       FORGEJO_TOKEN &&
       RC_WORKFLOW_REF === 'refs/heads/master' &&
       RC_ROLLOUT_EVENT === 'workflow_dispatch' &&

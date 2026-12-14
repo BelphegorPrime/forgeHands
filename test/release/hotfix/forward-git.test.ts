@@ -630,8 +630,14 @@ test('the exact patch tree on the wrong parent is not proof of the branch', asyn
 test('protected forward Git adapter accepts only ForgeHands, master and a new exact forward branch', async (t) => {
   const { remote, remoteDirectory, verifiedMerge, plan } = fixture(t);
   const repository = 'marcel/forgehands';
-  const options = { repository, token: 'forward-only-test', testLocalRemote: remoteDirectory };
-  assert.throws(() => createForgejoHotfixForwardGit({ ...options, repository: 'another/forgehands' }), /invalid/);
+  const options = {
+    origin: 'https://git.szb.marcel.codes',
+    repository,
+    token: 'forward-only-test',
+    testLocalRemote: remoteDirectory,
+  };
+  assert.throws(() => createForgejoHotfixForwardGit({ ...options, repository: '../forgehands' }), /invalid/);
+  assert.throws(() => createForgejoHotfixForwardGit({ ...options, origin: 'https://git.example/path' }), /invalid/);
   assert.throws(() => createForgejoHotfixForwardGit({ ...options, token: 'secret\nredirect' }), /invalid/);
   assert.throws(() => createForgejoHotfixForwardGit({ ...options, testLocalRemote: 'relative' }), /invalid/);
   remote('update-ref', 'refs/heads/master', verifiedMerge.defaultSha);

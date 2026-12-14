@@ -82,6 +82,7 @@ export function assessReleaseMerge(
     if (
       !validAutomatedRollout &&
       !isOperatorRolloutConfirmation(evidence.operatorRollout, {
+        repository,
         tag: String(evidence.tag),
         commitSha: evidence.commitSha,
         digest: evidence.digest,

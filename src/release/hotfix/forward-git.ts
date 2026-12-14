@@ -10,8 +10,7 @@ const maxPatchBytes = 1024 * 1024;
 
 type GitEndpoint = { kind: 'local'; url: string } | { kind: 'forgejo'; url: string; token: string };
 
-const forgejoRepository = 'marcel/forgehands';
-const forgejoRemote = 'https://git.szb.marcel.codes/' + forgejoRepository + '.git';
+const validRepo = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const validToken = /^[\x21-\x7e]{1,512}$/;
 
 function git(endpoint: GitEndpoint, cwd: string, args: string[], input?: string) {
@@ -71,19 +70,28 @@ export function createLocalHotfixForwardGit(binding: {
 
 /** Protected forward-port process only; no worker, stage or tag credentials. */
 export function createForgejoHotfixForwardGit(binding: {
+  /** The forge instance the repository lives on: an https origin with no path, query or credentials. */
+  origin: string;
   repository: string;
   token: string;
   testLocalRemote?: string;
 }): Pick<Writer, 'defaultTip' | 'ensureBranch'> {
+  const origin = URL.parse(binding.origin);
   if (
-    binding.repository !== forgejoRepository ||
+    origin?.protocol !== 'https:' ||
+    origin.pathname !== '/' ||
+    origin.username ||
+    origin.password ||
+    origin.search ||
+    origin.hash ||
+    !validRepo.test(binding.repository) ||
     !validToken.test(binding.token) ||
     (binding.testLocalRemote !== undefined && !isAbsolute(binding.testLocalRemote))
   )
     throw new Error('invalid Forgejo forward-port binding');
   const endpoint: GitEndpoint =
     binding.testLocalRemote === undefined
-      ? { kind: 'forgejo', url: forgejoRemote, token: binding.token }
+      ? { kind: 'forgejo', url: origin.origin + '/' + binding.repository + '.git', token: binding.token }
       : { kind: 'local', url: binding.testLocalRemote };
   return createForwardGit(binding.repository, endpoint, 'master');
 }

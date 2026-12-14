@@ -270,6 +270,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
       env.RC_ROLLOUT_RUN_ID && env.RC_WORKFLOW_REF === 'refs/heads/master' && env.RC_PUBLISH_APPROVER
         ? await readOperatorRolloutConfirmation(
             {
+              repository,
               api,
               token: FORGEJO_TOKEN,
               runId: env.RC_ROLLOUT_RUN_ID,
