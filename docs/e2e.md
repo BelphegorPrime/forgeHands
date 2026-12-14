@@ -278,6 +278,14 @@ proof before writing, reconciles duplicate requests, and can open a draft
 only. These helpers are not connected to a live workflow and cannot
 merge or deploy.
 
+A protected caller can use `runNpmPostPublication` with independent
+publication/CI confirmation, separate deployment approval, and
+`npmReleaseStatusJournal` in a private persistent directory. It records
+artifact failure or verification before attempting a deployment draft.
+If recording cannot be confirmed, the step stops. The status journal is
+for reporting only and never authorizes a retry or write. The shipped
+ForgeHands OCI workflow does not select this npm step.
+
 ## Protected hotfix publication (disabled by default)
 
 This follows the hotfix worker queue. It does not merge an open hotfix PR,
