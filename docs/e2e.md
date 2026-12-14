@@ -338,6 +338,19 @@ Forgejo contexts. Dispatch fields must match exactly. The job rechecks
 those contexts and the current tag before it trusts the artifact, and
 writes a bounded outcome to the step summary.
 
+To show those observations, opt in with `release.npmArtifactStatusDirectory`
+(`FORGEJO_NPM_ARTIFACT_STATUS_DIR` in the legacy environment). Mount the
+same protected journal read-only in the app, at the configured absolute
+path, readable with the app's UID. The runner must still have its own
+persistent write mount. Without `STATUS_TOKEN`, neither public status nor
+public metrics reads the journal. Status shows the latest recorded outcome
+and the counts by outcome; the Prometheus gauges are
+`forgehands_npm_artifact_journal_available` and
+`forgehands_npm_artifact_releases{result}`. No package name, token, integrity
+hash or path appears. Results are last observed, not proof that a tag is
+still current. The reader stops at 2,048 directory entries; retain or
+archive older observations outside this mount as needed.
+
 A draft is optional. Only set `propose_draft` with a separate
 `FORGEHANDS_NPM_DEPLOYMENT_APPROVAL` record for the same release plus
 `destination: { repository, base, file }`. The base and token come from
