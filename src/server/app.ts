@@ -1,3 +1,4 @@
+import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -164,6 +165,10 @@ export function createApp(
   });
   // Share the configured forge transport; the authenticated route below is the only caller.
   const readReleases = createForgejoReleaseStatus(transport);
+  const readNpmArtifacts =
+    config.mode === 'direct' && config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
+      ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
+      : undefined;
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
     const decision = decideStatusAccess(config, {
       authorization: req.headers.authorization,
@@ -360,6 +365,7 @@ export function createApp(
     ) {
       // With STATUS_TOKEN: `Authorization: Bearer <token>`, or basic auth with the token as password (so that a browser can open it).
       if (!authenticateStatus(req, res)) return;
+      const npmArtifacts = await readNpmArtifacts?.();
       if (req.url === '/metrics') {
         res.writeHead(200, {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -376,10 +382,33 @@ export function createApp(
               dispatcher.idleReporter.idleState(),
             ),
             ...(e2e?.gauges() ?? []),
+            ...(npmArtifacts
+              ? [
+                  {
+                    name: 'forgehands_npm_artifact_journal_available',
+                    labels: {},
+                    value: npmArtifacts.state === 'observed' ? 1 : 0,
+                  },
+                ]
+              : []),
+            ...(npmArtifacts?.state === 'observed'
+              ? [
+                  {
+                    name: 'forgehands_npm_artifact_releases',
+                    labels: { result: 'verified' },
+                    value: npmArtifacts.verified,
+                  },
+                  {
+                    name: 'forgehands_npm_artifact_releases',
+                    labels: { result: 'blocked' },
+                    value: npmArtifacts.blocked,
+                  },
+                ]
+              : []),
           ]),
         );
       }
-      const snapshot = status(showAll);
+      const snapshot = { ...status(showAll), ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}) };
       if (
         config.mode === 'direct' &&
         config.forge === 'forgejo' &&
