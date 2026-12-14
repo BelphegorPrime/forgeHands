@@ -139,6 +139,7 @@ export const configSections = {
     planProfile: ['FORGEJO_RELEASE_PLAN_PROFILE', 'text'],
     proposalFrom: ['FORGEJO_RELEASE_PROPOSAL_FROM', 'text'],
     repositories: ['RELEASE_REPOS', 'object'],
+    npmArtifactStatusDirectory: ['FORGEJO_NPM_ARTIFACT_STATUS_DIR', 'text'],
     allowedSenders: ['RELEASE_ALLOWED_SENDERS', 'list'],
   },
   hotfix: {
