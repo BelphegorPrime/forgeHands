@@ -24,6 +24,8 @@ import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
 import { HumanTakeover } from './human-takeover.ts';
 import { DependencyWaits } from './dependency-waits.ts';
+import { DeliveryAudit } from './delivery-audit.ts';
+import { JobOrigins } from './job-origins.ts';
 import { Approval } from './approval.ts';
 import { PullEnd } from './pull-end.ts';
 import { SameHeadReviews } from './same-head-review.ts';
@@ -39,7 +41,7 @@ import {
   isReleasePlanAgentJob,
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
-import type { AuditInput, AuditOutcome, AuditReasonCode, AuditScope, AuditSourceKey } from '../store/audit.ts';
+import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
@@ -60,7 +62,6 @@ import type {
   RouteKind,
 } from '../types.ts';
 import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
-import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
 import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
@@ -100,50 +101,6 @@ import { Workspace } from './workspace.ts';
 
 export { conversationCost, tokenUsage } from './run-states.ts';
 
-/** The audit store takes a bounded lower-case token, never a free-form label, so a configured route label maps onto one deterministically. */
-function auditRouteToken(label: string): string {
-  const token = label
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, 32);
-  return /^[a-z]/.test(token) ? token : 'route';
-}
-
-/** A numeric forge id from an event field that may be a number or a decimal string; anything else is dropped. */
-function auditEventNumber(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : undefined;
-  if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) return undefined;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
-}
-
-// The scope, correlation id and de-duplicating sourceKey of one delivery. Only numeric ids go in, so a repeated delivery derives the same eventId.
-function auditSubject(event: ForgeEvent): { scope: AuditScope; correlationId: string; sourceKey: AuditSourceKey } {
-  const repository = event.repository.full_name.toLowerCase();
-  const sourceKey: AuditSourceKey = { producer: 'forgejo', repository };
-  const comment = auditEventNumber(event.comment?.id) ?? auditEventNumber(event.same_head_review?.comment_id);
-  if (comment !== undefined) sourceKey.comment = comment;
-  const review = auditEventNumber(event.review?.id);
-  if (review !== undefined) sourceKey.review = review;
-  if (event.pull_request) {
-    const pullRequest = event.pull_request.number;
-    sourceKey.pullRequest = pullRequest;
-    return {
-      scope: { kind: 'pull_request', repository, pullRequest },
-      correlationId: prAuditCorrelation(repository, pullRequest),
-      sourceKey,
-    };
-  }
-  const issue = event.issue.number;
-  sourceKey.issue = issue;
-  return {
-    scope: { kind: 'ticket', repository, issue },
-    correlationId: ticketAuditCorrelation(repository, issue),
-    sourceKey,
-  };
-}
-
 /**
  * Starts OpenHands conversations for queued issues and keeps the load inside the configured limits. The clusters it owns live in their own
  * modules (see the fields below); this class wires them together and keeps the delegates the callers use.
@@ -164,8 +121,6 @@ export class Dispatcher {
   notifier: Notifier;
   /** The trace wrapper the webhook and dispatch spans go through; off unless an OTLP endpoint is configured. */
   readonly tracing: Tracing;
-  /** The webhook trace context and enqueue time of each job, taken by its first admitted start; never persisted. */
-  private jobOrigins = new WeakMap<Job, { context: Context | undefined; enqueuedAt: number }>();
   /** The workspace cleanup and the disk guard (WORKSPACE_CLEANUP_DIR); off unless that is set. */
   workspace: Workspace;
   /** Closes the tickets the forge has closed (LEDGER_SYNC_HOURS); off unless that is set. */
@@ -212,6 +167,10 @@ export class Dispatcher {
   private readonly cloneBreakerPort: CloneBreakerPort;
   /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
   private readonly e2eQuiesce: E2eQuiesce;
+  /** The audit of each delivery's decision, best effort (see ./delivery-audit.ts). */
+  private readonly deliveryAudit: DeliveryAudit;
+  /** The trace context and enqueue time of each job, taken by its first admitted start (see ./job-origins.ts). */
+  private readonly jobOrigins: JobOrigins;
   /** The reviewer's approval of a pull request (see ./approval.ts). */
   private readonly approval: Approval;
   /** The open dependencies and the operator waits of a ticket (see ./dependency-waits.ts). */
@@ -422,6 +381,8 @@ export class Dispatcher {
         api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
       }),
     );
+    this.deliveryAudit = new DeliveryAudit(livePorts(d, ['jobs', 'logger', 'now'], {}));
+    this.jobOrigins = new JobOrigins(livePorts(d, ['tracing', 'now'], {}));
     this.approval = new Approval(livePorts(d, ['config', 'forge', 'jobs', 'logger', 'merger'], {}));
     this.dependencyWaits = new DependencyWaits(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'ticketCleanup', 'operatorTickets'], {}),
@@ -770,33 +731,15 @@ export class Dispatcher {
     return this.sameHeadReviews.sameHeadReviewEligible(event);
   }
 
-  /**
-   * Best effort only: an audit failure or duplicate must never change whether a run starts, retries or is admitted.
-   * `safeAudit` swallows a throw or a refused input, and no call here adds an await.
-   */
-  private auditDelivery(
+  // Best effort: an audit write never changes whether a run starts (see DeliveryAudit, ./delivery-audit.ts).
+  auditDelivery(
     event: ForgeEvent,
     type: 'issue' | 'route',
     outcome: AuditOutcome,
     reasonCode: AuditReasonCode,
     routeLabel?: string,
   ): void {
-    const { scope, correlationId, sourceKey } = auditSubject(event);
-    const input: AuditInput = {
-      sourceKey,
-      correlationId,
-      repository: event.repository.full_name.toLowerCase(),
-      ...(event.pull_request ? { pullRequest: event.pull_request.number } : { issue: event.issue.number }),
-      ...(routeLabel !== undefined ? { route: auditRouteToken(routeLabel) } : {}),
-      scope,
-      actor: 'unknown',
-      source: 'forgejo',
-      type,
-      outcome,
-      reasonCode,
-      occurredAt: this.now(),
-    };
-    safeAudit(this.jobs, input, this.logger);
+    this.deliveryAudit.auditDelivery(event, type, outcome, reasonCode, routeLabel);
   }
 
   async enqueueOne(event: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
@@ -1173,17 +1116,13 @@ export class Dispatcher {
     return this.runLifecycle.failed(...args);
   }
 
-  // Reached from Scheduler (scheduler.ts): the origin of a queued job is taken once, so a retry or a recovered job starts a root of its own.
+  // Reached from Scheduler (scheduler.ts): the origin of a queued job is taken once (see JobOrigins, ./job-origins.ts).
   takeJobOrigin(job: Job): { context: Context | undefined; enqueuedAt: number } | undefined {
-    const origin = this.jobOrigins.get(job);
-    this.jobOrigins.delete(job);
-    return origin;
+    return this.jobOrigins.take(job);
   }
 
-  // A job added inside a webhook delivery remembers that delivery's trace and the moment it was enqueued. Nothing goes into the ledger.
   private rememberOrigin(job: Job): void {
-    const context = this.tracing.current();
-    if (context) this.jobOrigins.set(job, { context, enqueuedAt: this.now() });
+    this.jobOrigins.remember(job);
   }
 
   // Reached from other modules and from the tests; the work is done by Scheduler (scheduler.ts).
