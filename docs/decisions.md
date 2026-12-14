@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Several forge instances: config file, routing, ledger, identity (2026-12-14, #1412)
+
+The operator wants several forge servers at once (epic #1412). The instance list lives in the trusted config file (the code is in master from 2026-12-14). Each instance has its own URL, token and webhook secret; secrets stay in the environment. A repository is routed to its instance by an explicit map in the config. Ledger keys include the instance name, so the same owner/repo on two servers never collides, and the single current instance is migrated as `default`. The agent login and the human login are per instance. Release routes are allowed only on forges that support them: Forgejo today; Gitea and GitLab may follow later as a feature. Every call to a git server goes through a `Forge` method, including the release-plan and hotfix reads (the `Forge` interface is widened with optional methods; option A). A `Forge` is one client for one server of one kind, and the core knows only `Forge`, never the kind. Release stays on the Forgejo kind until the release plan is generalised. AGENTS.md states this rule.
+
 ## Cron is ForgeHands' own parser; semver is not used; TZ sets the schedule zone (2026-12-14)
 
 The operator does not adopt `semver` (release versions stay in `src/release/semver.ts`) and does not adopt `cron-parser` or `luxon`. Cron expressions are parsed by ForgeHands' own five-field parser in `src/schedule/cron.ts`, evaluated with `Intl` from the standard library. `TZ` (IANA name, UTC when unset) is the time zone of every schedule: the digest, the reminders and cron jobs. `NOTIFY_TIMEZONE` is removed: it is refused at start, and the digest uses `TZ` too (decided later the same day). These decisions supersede the approvals of `cron-parser`, `luxon` and `semver` from earlier in this file.
