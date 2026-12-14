@@ -26,7 +26,8 @@ jobs:
     container:
       image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
     steps:
-      - name: Fetch protected verifier
+      # The release repository is checked out at the commit of this run, so the verifier can compare its HEAD and master.
+      - name: Check out this repository at the run commit
         env:
           TOKEN: ${{ github.token }}
           SERVER: ${{ github.server_url }}
@@ -34,17 +35,33 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # The verifier later refuses any server other than the one its receipt names, so this only checks the shape.
+          [[ "$SERVER" =~ ^https://[a-z0-9.-]+(:[1-9][0-9]{0,4})?$ && "${REPO,,}" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates
           git init -q .
           git config --global --add safe.directory "$PWD"
-          git remote add origin "https://git.szb.marcel.codes/marcel/forgehands.git"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://git.szb.marcel.codes/marcel/forgehands.git.extraHeader \
+          git remote add origin "$SERVER/$REPO.git"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$SERVER/$REPO.git.extraHeader" \
             GIT_CONFIG_VALUE_0="Authorization: token $TOKEN" \
             git -c http.followRedirects=false fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
           test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
           git checkout -q --detach "$WORKFLOW_SHA"
+      # The verifier comes from ForgeHands' public mirror with no credential. It is pinned to one commit and refused otherwise, so
+      # the mirror is only a transport and a change to it cannot run unless ForgeHands pins it.
+      - name: Fetch the pinned verifier anonymously
+        env:
+          VERIFIER_PIN: __VERIFIER_PIN__
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIER_PIN" =~ ^[0-9a-f]{40}$ ]]
+          verifier=/tmp/forgehands-verifier
+          rm -rf "$verifier"
+          git init -q "$verifier"
+          GIT_TERMINAL_PROMPT=0 git -C "$verifier" -c protocol.version=2 fetch -q --depth 1 --no-tags \
+            https://github.com/BelphegorPrime/forgeHands.git "$VERIFIER_PIN"
+          git -C "$verifier" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$verifier" rev-parse HEAD)" = "$VERIFIER_PIN"
       - name: Verify stable base, staged metadata, and exact open pull request
         env:
           FORGEJO_TOKEN: ${{ github.token }}
@@ -62,5 +79,5 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$STAGE_RUN_ID" =~ ^[1-9][0-9]{0,15}$ ]]
-          node tools/hotfix/anchor-stage.ts
+          node /tmp/forgehands-verifier/tools/hotfix/anchor-stage.ts
           printf 'Hotfix staging run ID: %s\n' "$STAGE_RUN_ID" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
