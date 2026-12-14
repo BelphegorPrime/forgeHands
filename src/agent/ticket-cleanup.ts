@@ -7,6 +7,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
+import type { Workspace } from './workspace.ts';
 
 // What TicketCleanup reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
@@ -17,6 +18,7 @@ export interface TicketCleanupHost {
   jobs: JobStore;
   logger: Logger;
   now: () => number;
+  workspace: Workspace;
 }
 
 export class TicketCleanup {
@@ -170,6 +172,15 @@ export class TicketCleanup {
 
   // The issue ("repo#number") is closed in the forge: its jobs leave the waiting and failed lists of the status page (see JobStore.markClosed).
   async markClosed(ticket: string): Promise<boolean> {
+    // The workspace history copy goes even when the ledger has nothing left to mark: pruneHistory itself leaves a dry run alone.
+    const match = /^(.+?)#(\d+)$/.exec(ticket);
+    if (match) {
+      try {
+        await this.host.workspace.pruneHistory(match[1].toLowerCase(), Number(match[2]));
+      } catch (error) {
+        this.host.logger.error('could not prune the workspace history of ' + ticket + ':', error.message);
+      }
+    }
     if (isDry(this.host.config, repositoryOfKey(ticket)) || !this.host.jobs.markClosed(ticket)) return false;
     await this.host.jobs
       .persist(this.host.now())

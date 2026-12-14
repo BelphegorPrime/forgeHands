@@ -12,6 +12,7 @@ import { diskMessage } from '../notify/texts.ts';
 import { metrics } from '../metrics.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { workspaceName } from './prompt.ts';
+import { historyRepositoryDir } from './run-history.ts';
 
 const HOUR_MS = 3600000;
 const DAY_MS = 24 * HOUR_MS;
@@ -294,7 +295,8 @@ export class Workspace {
     const endedAt = (job: Job) => job.finished ?? job.created;
     const candidates: { name: string; path: string; reason: 'finished' | 'orphan' }[] = [];
     for (const name of names) {
-      // Anything that is not the name of a ForgeHands run is never touched.
+      // Anything that is not the name of a ForgeHands run is never touched. `.forgehands` holds the published run history and starts with a dot,
+      // so it must never match SCHEME: the cleanup would otherwise delete the history copy it is there to keep.
       if (!SCHEME.test(name)) continue;
       const path = join(root, name);
       let info: { isDirectory(): boolean; mtimeMs: number };
@@ -365,6 +367,40 @@ export class Workspace {
       }
     }
     return counts;
+  }
+
+  // A closed ticket's workspace history copy goes (with the temporary or previous copy a stopped publish left beside it); the ledger store under
+  // the history root stays. Nothing was published without a cleanup directory, and a dry run deletes nothing. Never throws.
+  async pruneHistory(repository: string, issue: number): Promise<void> {
+    const root = this.config.workspaceCleanupDir;
+    if (!root || this.dry) return;
+    let repositoryDir: string;
+    try {
+      repositoryDir = historyRepositoryDir(repository);
+    } catch (error) {
+      this.logger.error('workspace history: cannot prune #' + issue + ' of ' + repository + ':', errText(error));
+      return;
+    }
+    const parent = join(root, '.forgehands', 'history', repositoryDir);
+    const issueDir = join(parent, String(issue));
+    try {
+      await this.fs.rm(issueDir, { recursive: true, force: true });
+      let names: string[];
+      try {
+        names = await this.fs.readdir(parent);
+      } catch (error) {
+        // A history directory that was never published has nothing to prune.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        throw error;
+      }
+      // A publish swaps its rebuilt copy in whole, so a stopped one leaves `<issue>.tmp-*` or `<issue>.old-*` behind.
+      for (const name of names) {
+        if (name.startsWith(issue + '.tmp-') || name.startsWith(issue + '.old-'))
+          await this.fs.rm(join(parent, name), { recursive: true, force: true });
+      }
+    } catch (error) {
+      this.logger.error('workspace history: could not prune #' + issue + ' of ' + repository + ':', errText(error));
+    }
   }
 
   // One disk warning per day while the usage is at or above DISK_WARN_PERCENT, through the notifier (its channels only).
