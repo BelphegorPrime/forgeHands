@@ -406,6 +406,23 @@ export function renderStatus(status: Status): string {
     waiting +
     renderE2e(status) +
     renderReleases(status) +
+    (status.npm_artifacts
+      ? '<h2>npm artifact verification</h2><p>' +
+        (status.npm_artifacts.state === 'unavailable'
+          ? 'Status journal unavailable.'
+          : status.npm_artifacts.verified +
+            ' verified, ' +
+            status.npm_artifacts.blocked +
+            ' blocked. ' +
+            (status.npm_artifacts.latest
+              ? 'Latest observation: ' +
+                escape(status.npm_artifacts.latest.status) +
+                ' at ' +
+                escape(status.npm_artifacts.latest.observed_at) +
+                '.'
+              : 'No observations.')) +
+        '</p>'
+      : '') +
     renderSummary(status) +
     renderTiers(status) +
     '<h2>Tickets</h2>' +
