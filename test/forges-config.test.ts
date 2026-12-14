@@ -22,6 +22,33 @@ test('a config file without a forges list keeps the flat forge settings as one s
   assert.deepEqual(resolveForgeInstances(undefined, { FORGE_URL: 'https://git.example' }), []);
 });
 
+test('legacy HTTP and subpath URLs still work, but the same addresses are not accepted as named servers', () => {
+  for (const url of ['http://forgejo:3000', 'https://git.example/forge']) {
+    assert.equal(resolveForgeInstances(undefined, { ...env, FORGE_URL: url })[0]?.url, url);
+    assert.throws(
+      () =>
+        resolveForgeInstances(
+          [
+            {
+              name: 'default',
+              kind: 'forgejo',
+              url,
+              tokenEnv: 'FORGE_TOKEN',
+              webhookSecretEnv: 'FORGE_WEBHOOK_SECRET',
+            },
+          ],
+          env,
+        ),
+      /must use https|plain server address/,
+    );
+  }
+  assert.throws(
+    () => resolveForgeInstances(undefined, { ...env, FORGE_URL: 'http://user:pass@forgejo:3000' }),
+    /FORGE_URL/,
+  );
+  assert.throws(() => resolveForgeInstances(undefined, { ...env, FORGE_URL: 'file:///tmp/forge' }), /FORGE_URL/);
+});
+
 test('a forges list in the config file is read as a list and each server names its own secrets', () => {
   const file = decodeConfigDocument(
     parseConfigDocument(

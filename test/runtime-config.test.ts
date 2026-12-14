@@ -61,6 +61,26 @@ test('first start bootstraps missing defaults without persisting secrets or over
   assert.equal(a.config.port, 9090);
 });
 
+test('container startup with a mounted config keeps the legacy internal Forgejo HTTP address', async (t) => {
+  const { dir, file, env } = await fixture(t);
+  const deployedEnv = {
+    ...env,
+    FORGE_URL: 'http://forgejo:3000',
+    FORGE_TOKEN: 'disposable-fixture-forge-token',
+    OPENHANDS_API_URL: 'http://mock:8081',
+    OPENHANDS_API_KEY: 'disposable-fixture-agent-token',
+    ALLOWED_REPOS: 'fixture/e2e',
+  };
+  const first = createForgeHandsServices(deployedEnv);
+  assert.equal(first.config.mode, 'direct');
+  assert.equal(first.config.forgeAccess?.url, deployedEnv.FORGE_URL);
+  assert.ok((await readdir(dir)).includes('config.yaml'));
+  assert.ok(!(await readFile(file, 'utf8')).includes(deployedEnv.FORGE_TOKEN));
+  const restarted = createForgeHandsServices(deployedEnv);
+  assert.equal(restarted.config.mode, 'direct');
+  assert.equal(restarted.config.forgeAccess?.url, deployedEnv.FORGE_URL);
+});
+
 test('file settings load in direct mode and state stays together across service restarts', async (t) => {
   const { dir, file, env } = await fixture(t);
   const state = join(dir, 'state');
@@ -84,7 +104,10 @@ test('file settings load in direct mode and state stays together across service 
   assert.ok(jobs);
   await jobs.load();
   await deliveries.load();
-  assert.deepEqual(read.mock.calls.map(({ arguments: [path] }) => path), [jobs.file, deliveries.file]);
+  assert.deepEqual(
+    read.mock.calls.map(({ arguments: [path] }) => path),
+    [jobs.file, deliveries.file],
+  );
   assert.equal(config.mode, 'direct');
   assert.equal(config.runHistory, true);
   assert.equal(config.agentSecrets.FORGEJO_URL, 'https://forge.example');
