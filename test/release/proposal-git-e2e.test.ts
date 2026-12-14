@@ -9,12 +9,12 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { commitReleaseTag } from '../../src/release/commit-tag.ts';
-import { assessReleaseMerge } from '../../src/release/merge-evidence.ts';
 import { createApp } from '../../src/server/app.ts';
 import { DeliveryStore } from '../../src/store/deliveries.ts';
 import { signPayload } from '../../src/webhook/security.ts';
 import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
+import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
 import { build, quiet } from '../helpers/direct.ts';
 
 test('a signed release command opens one real Git proposal, checks a separately confirmed merge, and verifies the published image', async (t) => {
@@ -43,7 +43,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   const source = git(work, 'rev-parse', 'HEAD');
   git(work, 'push', '-q', '--tags', 'origin', 'master');
 
-  const repo = 'fixture/project';
+  const repo = 'marcel/forgehands';
   let posts = 0;
   let dispatches = 0;
   let runProposal: (date: string) => Promise<Record<string, string | number>>;
@@ -71,11 +71,11 @@ test('a signed release command opens one real Git proposal, checks a separately 
         return res.writeHead(204).end();
       }
       if (req.method === 'GET') {
-        assert.equal(req.url, '/api/v1/repos/fixture/project/pulls?state=open&limit=100');
+        assert.equal(req.url, '/api/v1/repos/' + repo + '/pulls?state=open&limit=100');
         return res.end(JSON.stringify(observed ? [observed] : []));
       }
       assert.equal(req.method, 'POST');
-      assert.equal(req.url, '/api/v1/repos/fixture/project/pulls');
+      assert.equal(req.url, '/api/v1/repos/' + repo + '/pulls');
       posts++;
       let data = '';
       for await (const chunk of req) data += String(chunk);
@@ -105,7 +105,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   const script = new URL('../../tools/rc-open-proposal.ts', import.meta.url).href;
   runProposal = async (date: string) => {
     const source = `import { openProposal } from ${JSON.stringify(script)};
-      try { console.log(JSON.stringify(await openProposal(process.argv.slice(1), ${JSON.stringify({ primary, repository: 'fixture/project', origin: bare })}))); }
+      try { console.log(JSON.stringify(await openProposal(process.argv.slice(1), ${JSON.stringify({ primary, repository: repo, origin: bare })}))); }
       catch (error) { console.log(JSON.stringify({ status: 'blocked', reason: error.message })); }`;
     const child = await promisify(execFile)(
       process.execPath,
@@ -117,7 +117,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
           ...process.env,
           RC_PROPOSAL_TOKEN: 'fixture',
           FORGEJO_SERVER_URL: primary,
-          FORGEJO_REPOSITORY: 'fixture/project',
+          FORGEJO_REPOSITORY: repo,
         },
       },
     );
@@ -203,29 +203,102 @@ test('a signed release command opens one real Git proposal, checks a separately 
   git(work, 'checkout', '-q', '--detach', source);
   assert.deepEqual(await runProposal(date), { status: 'already_open', pullRequest: 8, branch: ref });
 
-  // Simulate human fast-forward merge in the fixture; the proposal creator did not merge master.
-  git(bare, 'update-ref', 'refs/heads/master', sha, source);
+  // The protected runner gets the actual reviewed head from Forgejo. Model a
+  // distinct two-parent human merge so a tag on the PR head is observably wrong.
   const version = ref.slice('release/rc/'.length);
   const tag = 'v' + version;
-  const proposal = { repository: repo, pullRequest: remotePr.number, headSha: sha, tag };
-  const merge = { ...proposal, mergeSha: sha, merged: true, baseBranch: 'master' };
-  const policy = {
-    repository: repo,
-    defaultBranch: 'master',
-    tagPattern: 'v{version}',
-    prerelease: 'rc',
-    requiredChecks: [{ source: 'ci', name: 'image-e2e' }],
+  const mergeSha = git(work, 'commit-tree', sha + '^{tree}', '-p', source, '-p', sha, '-m', 'Merge reviewed RC');
+  git(work, 'push', '-q', 'origin', mergeSha + ':refs/heads/master');
+  assert.notEqual(mergeSha, sha);
+  assert.equal(git(work, 'rev-parse', mergeSha + '^2'), sha);
+  git(work, 'fetch', '-q', 'origin', 'master:refs/remotes/origin/master');
+  git(work, 'checkout', '-q', '--detach', sha); // Do not accidentally tag the worktree HEAD.
+
+  const primaryForge = 'https://git.szb.marcel.codes';
+  const forgeApi = '/api/v1/repos/' + repo + '/';
+  const mirrorApi = '/repos/BelphegorPrime/ForgeHands/actions/';
+  let forgeCheckState = 'success';
+  let armCheck = { conclusion: 'success', head_sha: mergeSha };
+  const send: typeof fetch = async (target, options) => {
+    const url = new URL(String(target));
+    assert.equal(options?.redirect, 'error');
+    if (url.origin === primaryForge) {
+      assert.equal(new Headers(options?.headers).get('authorization'), 'token fixture');
+      if (url.pathname === forgeApi + 'pulls/' + remotePr.number) {
+        return Response.json({
+          number: remotePr.number,
+          merged: true,
+          merge_commit_sha: mergeSha,
+          head: { ref, sha, repo: { full_name: repo } },
+          base: { ref: 'master', repo: { full_name: repo } },
+        });
+      }
+      assert.equal(url.pathname, forgeApi + 'commits/' + mergeSha + '/status');
+      return Response.json({
+        sha: mergeSha,
+        state: forgeCheckState,
+        total_count: 2,
+        statuses: ['ci / lint (push)', 'ci / test (push)'].map((context) => ({
+          context,
+          status: forgeCheckState,
+        })),
+      });
+    }
+    assert.equal(url.origin, 'https://api.github.com');
+    assert.equal(new Headers(options?.headers).has('authorization'), false);
+    if (url.pathname === mirrorApi + 'workflows/ghcr.yml/runs') {
+      assert.equal(url.searchParams.get('head_sha'), mergeSha);
+      assert.equal(url.searchParams.get('event'), 'push');
+      assert.equal(url.searchParams.get('branch'), 'master');
+      return Response.json({
+        total_count: 1,
+        workflow_runs: [
+          {
+            id: 100,
+            run_attempt: 2,
+            head_sha: mergeSha,
+            head_branch: 'master',
+            event: 'push',
+            status: 'completed',
+            conclusion: 'success',
+          },
+        ],
+      });
+    }
+    assert.equal(url.pathname, mirrorApi + 'runs/100/attempts/2/jobs');
+    return Response.json({
+      total_count: 4,
+      jobs: ['Test', 'Build image once', 'Isolated Forgejo E2E (amd64)', 'Isolated Forgejo E2E (arm64)'].map(
+        (name) => ({
+          name,
+          status: 'completed',
+          ...(name.endsWith('(arm64)') ? armCheck : { conclusion: 'success', head_sha: mergeSha }),
+        }),
+      ),
+    });
   };
-  const checks = [{ ...policy.requiredChecks[0], commitSha: sha, conclusion: 'success' }];
-  const gate = (confirmed: boolean, ci = checks) =>
-    assessReleaseMerge(policy, proposal, merge, ci, { ...merge, confirmed });
+  const verify = (approvedSha: string) =>
+    checkReleaseMerge([String(remotePr.number), approvedSha], {
+      cwd: work,
+      env: { FORGEJO_SERVER_URL: primaryForge, FORGEJO_REPOSITORY: repo, FORGEJO_TOKEN: 'fixture' },
+      send,
+    });
   const tags = pipelineGitTags(work, repo);
-  assert.equal((await commitReleaseTag(gate(false), tags)).status, 'blocked');
-  assert.equal((await commitReleaseTag(gate(true, [{ ...checks[0], commitSha: source }]), tags)).status, 'blocked');
+  await assert.rejects(verify(sha), /merge_not_verified/);
+  forgeCheckState = 'failure';
+  await assert.rejects(verify(mergeSha), /forgejo_merge_ci_not_green/);
+  forgeCheckState = 'success';
+  armCheck = { conclusion: 'skipped', head_sha: mergeSha };
+  assert.equal((await commitReleaseTag(await verify(mergeSha), tags)).status, 'blocked');
+  armCheck = { conclusion: 'success', head_sha: sha };
+  assert.equal((await commitReleaseTag(await verify(mergeSha), tags)).status, 'blocked');
   assert.equal(git(bare, 'tag', '--list'), 'v' + packageVersion);
-  assert.equal((await commitReleaseTag(gate(true), tags)).status, 'tagged');
-  assert.equal((await commitReleaseTag(gate(true), pipelineGitTags(work, repo))).status, 'already_tagged');
-  assert.equal(git(bare, 'rev-parse', 'refs/tags/' + tag), sha);
+
+  armCheck = { conclusion: 'success', head_sha: mergeSha };
+  assert.equal((await commitReleaseTag(await verify(mergeSha), tags)).status, 'tagged');
+  assert.equal((await commitReleaseTag(await verify(mergeSha), pipelineGitTags(work, repo))).status, 'already_tagged');
+  assert.equal(git(bare, 'rev-parse', 'refs/tags/' + tag), mergeSha);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/master'), mergeSha);
 
   const hash = (json: string) => 'sha256:' + createHash('sha256').update(json).digest('hex');
   const registry = new Map<string, string>();
@@ -235,7 +308,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
       os: 'linux',
       config: {
         Labels: {
-          'org.opencontainers.image.revision': sha,
+          'org.opencontainers.image.revision': mergeSha,
           'org.opencontainers.image.version': version,
         },
       },
@@ -247,7 +320,7 @@ test('a signed release command opens one real Git proposal, checks a separately 
   });
   const index = JSON.stringify({ manifests });
   registry.set('/manifests/' + version, index);
-  const published = await verifyPublishedRcImage(tag, sha, async (url) => {
+  const published = await verifyPublishedRcImage(tag, mergeSha, async (url) => {
     const path = new URL(String(url)).pathname;
     if (path === '/token') return Response.json({ token: 'fixture' });
     const data = registry.get(path.replace('/v2/belphegorprime/forgehands', ''));
