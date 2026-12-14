@@ -262,8 +262,17 @@ increasing delays, within a maximum of 60 minutes and without changing the
 requested version or integrity. It stops on mismatches, authorization errors,
 redirects, and responses with `Retry-After` rather than guessing when to retry.
 The waiting receipt also includes the configured repository and attempt count.
-There is no background scheduling, publication, persisted status or
-deployment integration.
+This command does not schedule background work, publish, or persist the
+result. A trusted caller can separately use `verifyAndStoreNpmRelease`
+with an already approved repository, tag, commit, version and expected
+integrity, a read-only tag adapter and a protected evidence directory.
+
+`planNpmDeployment` is an opt-in, read-only helper for that caller. It
+requires the configured target repository and a flat env file with one
+literal pin such as `APP_VERSION={version}` in `deployment.pin_pattern`.
+It rechecks the tag and saved proof and returns a candidate file against an
+exact target commit. It declines ambiguous pins and downgrades. Neither
+helper is connected to a live workflow or opens or merges a deployment PR.
 
 ## Protected hotfix publication (disabled by default)
 
