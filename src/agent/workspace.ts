@@ -6,7 +6,7 @@
 import { lstat, readdir, realpath, rm, statfs } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { ACTIVE } from '../store/job-store.ts';
-import type { JobStore } from '../store/job-store.ts';
+import type { JobStore, JobLedger } from '../store/job-store.ts';
 import type { Notify } from '../notify/index.ts';
 import { diskMessage } from '../notify/texts.ts';
 import { metrics } from '../metrics.ts';
@@ -78,7 +78,7 @@ const holds = (job: Job, name: string): boolean => {
 
 export class Workspace {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   fs: WorkspaceFs;
   logger: Logger;
   now: () => number;
@@ -99,7 +99,7 @@ export class Workspace {
 
   constructor(
     config: DirectConfig,
-    jobs: JobStore,
+    jobs: JobLedger,
     options: { fs?: WorkspaceFs; logger?: Logger; now?: () => number; notifier?: Notify } = {},
   ) {
     this.config = config;

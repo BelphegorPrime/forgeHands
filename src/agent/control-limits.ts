@@ -1,5 +1,5 @@
 import { configNumber } from '../config-decoders.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 
@@ -100,12 +100,12 @@ export function decodeRuntimeLimitRecord(value: unknown): RuntimeLimitRecord | n
   return { ...common, action: raw.action, expires_at: raw.expires_at, values };
 }
 
-export function activeRuntimeLimits(jobs: JobStore, now: number) {
+export function activeRuntimeLimits(jobs: JobLedger, now: number) {
   const last = jobs.meta.control_limits;
   return last?.action === 'set' && last.expires_at > now ? last : null;
 }
 
-export function runtimeLimitSnapshot(config: DirectConfig, jobs: JobStore, now: number) {
+export function runtimeLimitSnapshot(config: DirectConfig, jobs: JobLedger, now: number) {
   const active = activeRuntimeLimits(jobs, now);
   const configured = {
     max_concurrent: config.maxConcurrent,
@@ -124,7 +124,7 @@ export function runtimeLimitSnapshot(config: DirectConfig, jobs: JobStore, now: 
   };
 }
 
-export async function persistRuntimeLimits(jobs: JobStore, next: RuntimeLimitRecord) {
+export async function persistRuntimeLimits(jobs: JobLedger, next: RuntimeLimitRecord) {
   await jobs.commitMeta('control_limits', () => next, next.at);
 }
 
@@ -221,7 +221,7 @@ export const decodeLimitRecord: Decoder<LimitRecord> = (input) => {
 };
 
 /** The override that still applies at `now`; an expired record resolves to the configured limits before any cleanup runs. */
-export function activeLimitOverride(jobs: JobStore, now: number): Extract<LimitRecord, { action: 'set' }> | null {
+export function activeLimitOverride(jobs: JobLedger, now: number): Extract<LimitRecord, { action: 'set' }> | null {
   const record = jobs.meta.limit_override;
   return record?.action === 'set' && record.expiresAt > now ? record : null;
 }
@@ -232,7 +232,7 @@ function configuredTiers(config: DirectConfig): Record<string, number> {
 }
 
 /** Configured and effective limits, with the override's tiers replacing only the tiers it names. */
-export function limitsSnapshot(config: DirectConfig, jobs: JobStore, now: number): LimitsSnapshot {
+export function limitsSnapshot(config: DirectConfig, jobs: JobLedger, now: number): LimitsSnapshot {
   const tiers = configuredTiers(config);
   const configured = {
     max_concurrent: config.maxConcurrent,
@@ -252,6 +252,6 @@ export function limitsSnapshot(config: DirectConfig, jobs: JobStore, now: number
 }
 
 /** Store the latest override or its clear/expiry audit record; `commitMeta` restores the old value when the write fails. */
-export async function writeLimitRecord(jobs: JobStore, record: LimitRecord, now: number): Promise<void> {
+export async function writeLimitRecord(jobs: JobLedger, record: LimitRecord, now: number): Promise<void> {
   await jobs.commitMeta('limit_override', () => record, now);
 }

@@ -2,7 +2,7 @@
 // cycle of waits is broken so that no ticket waits for itself.
 
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
@@ -17,7 +17,7 @@ import { jobTicketKey, waitGraph } from './waits.ts';
 export interface WaitKeeperHost {
   config: DirectConfig;
   forge: Forge;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   now: () => number;
   tick(): Promise<void>;

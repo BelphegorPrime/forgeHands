@@ -10,7 +10,7 @@ import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import { type CronSchedule } from '../schedule/cron.ts';
 import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { botKey, repositoryOfKey } from '../utils/keys.ts';
 
@@ -31,7 +31,7 @@ const errText = (error: unknown): string => String((error as Error)?.message ?? 
 
 export class LedgerSync {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: SyncReads;
   logger: Logger;
   now: () => number;
@@ -51,7 +51,7 @@ export class LedgerSync {
 
   constructor(
     config: DirectConfig,
-    jobs: JobStore,
+    jobs: JobLedger,
     forge: SyncReads,
     logger: Logger,
     close: (ticket: string) => Promise<boolean>,

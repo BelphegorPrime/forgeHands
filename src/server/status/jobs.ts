@@ -1,7 +1,7 @@
 import { pendingEpics } from '../../agent/epic-sweep.ts';
 import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
-import type { JobStore } from '../../store/jobs.ts';
+import type { JobLedger, JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
 import { addTokens, roundCost, TOKEN_FIELDS } from '../../utils/usage.ts';
@@ -278,7 +278,7 @@ export type HumanWaitInput = {
 
 export function humanWaitRows(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   waiting: readonly HumanWaitInput[],
 ): Status['waiting_for_human'] {
   const closed = jobs.closedTickets();

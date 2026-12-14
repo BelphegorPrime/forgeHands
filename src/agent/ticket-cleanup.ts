@@ -2,7 +2,7 @@
 // conversations of runs that ended long ago are archived, then deleted.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
@@ -15,7 +15,7 @@ export interface TicketCleanupHost {
   api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number): Promise<Response>;
   config: DirectConfig;
   forge: Forge;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   now: () => number;
   workspace: Workspace;

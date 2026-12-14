@@ -15,7 +15,7 @@ import {
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
 import type { AuditEvent, AuditInput, AuditScope } from '../store/audit.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type {
   AttemptRecord,
@@ -90,7 +90,7 @@ function auditRouteToken(label: string): string {
 // so that a test that swaps the config or a fake keeps working.
 export interface SchedulerHost {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;

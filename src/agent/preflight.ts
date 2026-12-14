@@ -3,7 +3,7 @@ import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
@@ -690,7 +690,7 @@ export function ticketRevision(title: string, body: string): string {
 
 export interface PreflightDeps {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;
@@ -700,7 +700,7 @@ export interface PreflightDeps {
 
 export class TicketPreflight {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;

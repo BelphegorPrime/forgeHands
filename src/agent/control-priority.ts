@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForgeWithAccess } from '../forge/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Label } from '../types/forge.ts';
 import type { DirectConfig, Fetch } from '../types.ts';
 import { decodeRecord } from '../utils/decoder.ts';
@@ -83,7 +83,7 @@ function targetOf(choices: Map<string, number>, action: Action) {
 
 // What the operator's priority path reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
 interface Host {
-  jobs: JobStore;
+  jobs: JobLedger;
   now: () => number;
   applyQueuePriority<T>(fn: () => Promise<T>): Promise<T>;
 }

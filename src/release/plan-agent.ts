@@ -8,7 +8,7 @@ import { isDry } from '../dry.ts';
 import type { createTransport } from '../forge/index.ts';
 import { readCappedBody } from '../forge/knowledge.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger, Route } from '../types.ts';
 import { asRecord } from '../utils/records.ts';
 import { currentReleasePlan, publishReleasePlanAgentAnswer, releasePlanAgentInput } from './plan-generator.ts';
@@ -18,7 +18,7 @@ import { readSlot, reservePlanSlot } from './plan-slot.ts';
 // What the release plan agent reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
 export interface ReleasePlanHost {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   now: () => number;
   transport: ReturnType<typeof createTransport>;

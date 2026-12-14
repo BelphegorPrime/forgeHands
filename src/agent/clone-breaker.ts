@@ -4,7 +4,7 @@
 //
 // The durable record holds only the normalized failure class, the repository, the time and the conversation: never raw clone output, a clone
 // URL, or a secret. It lives in the ledger (meta.clone_breaker), so a restart keeps the hold, the single-trial claim and the one notification.
-import { META_UNCHANGED, type JobStore } from '../store/job-store.ts';
+import { META_UNCHANGED, type JobStore, type JobLedger } from '../store/job-store.ts';
 import * as machine from './breaker-machine.ts';
 import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
 import type {
@@ -52,11 +52,11 @@ const validClass = (value: unknown): value is CloneFailureClass =>
   (CLONE_FAILURE_CLASSES as readonly string[]).includes(String(value));
 
 export class CloneBreaker {
-  jobs: JobStore;
+  jobs: JobLedger;
   now: () => number;
   logger: Logger;
 
-  constructor(jobs: JobStore, now: () => number = Date.now, logger: Logger = console) {
+  constructor(jobs: JobLedger, now: () => number = Date.now, logger: Logger = console) {
     this.jobs = jobs;
     this.now = now;
     this.logger = logger;

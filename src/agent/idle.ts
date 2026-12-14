@@ -3,7 +3,7 @@
 import { isDry } from '../dry.ts';
 import type { Notifier } from '../notify/index.ts';
 import { idleMessage, stallMessage } from '../notify/texts.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, IdleCounts, IdleState, Logger } from '../types.ts';
 import { collectIdleBlockers, type IdleBlockersHost } from './idle-blockers.ts';
 import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';
@@ -15,7 +15,7 @@ import { cycleText, findCycles, jobTicketKey, waitGraph } from './waits.ts';
 // What IdleReporter reaches on the dispatcher. Read through the host on every call, so that a test that swaps the config or a fake keeps working.
 export interface IdleReporterHost extends IdleBlockersHost {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   lastStart: number;
   logger: Logger;
   notifier: Pick<Notifier, 'notify' | 'wants'>;

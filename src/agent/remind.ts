@@ -5,7 +5,7 @@ import { metrics } from '../metrics.ts';
 import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
 import { immediateMessage } from '../notify/texts.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';
@@ -44,7 +44,7 @@ export interface Waiting {
 // nothing but the list that /status shows until the next pass.
 export class Reminder {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   send: Fetch;
   logger: Logger;
   merger: Merger;
@@ -62,7 +62,7 @@ export class Reminder {
 
   constructor(
     config: DirectConfig,
-    jobs: JobStore,
+    jobs: JobLedger,
     send: Fetch,
     logger: Logger,
     merger: Merger,

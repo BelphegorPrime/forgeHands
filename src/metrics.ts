@@ -7,7 +7,7 @@ import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
-import type { JobStore } from './store/jobs.ts';
+import type { JobStore, JobLedger } from './store/jobs.ts';
 import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
 type Labels = Record<string, string>;
@@ -327,7 +327,7 @@ export const metrics = new Metrics();
 // (null while the cleanup is off, then no disk gauge is written).
 export function gaugeSamples(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   cooldowns: Map<string, number>,
   now: number,
   disk: { usedPercent: number | null; freeBytes: number | null } | null = null,

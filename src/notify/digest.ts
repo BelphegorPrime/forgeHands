@@ -1,7 +1,7 @@
 import { issueOfBranch, pullBranch } from '../utils/bot-rules.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge, PullRequest } from '../types/forge.ts';
 // The daily digest: what is for the human right now, read from the ledger, the reminder's list of waiting pull requests and the quota holds.
 // No message when there is nothing (the operator wants no "all fine" mail).
@@ -56,7 +56,7 @@ export function digestDue(
 
 export function collectDigest(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   waiting: WaitingPull[],
   cooldowns: Map<string, number>,
   now: number,
@@ -219,7 +219,7 @@ export type FixForge = Pick<Forge, 'agentLogin' | 'listPulls' | 'getPull' | 'pul
 // request and says so in the log; a pull request whose files cannot be read is left out of the count.
 export async function collectFixes(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   forge: FixForge,
   now: number,
   logger: { error(...args: unknown[]): void } = console,

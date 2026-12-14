@@ -1,4 +1,4 @@
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Config, Job, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 
@@ -6,7 +6,7 @@ import { ticketKey } from '../utils/keys.ts';
 // (setters recorded by Dispatcher.recordLabels); the highest counting value wins, negative included; 0 when none counts or nothing is configured.
 // A label added by someone else is ignored and logged once per issue, label and setter.
 // `now` is unused: the dedupe note takes the store's own clock, so a persist does not prune it.
-function priorityLabel(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, report: boolean) {
+function priorityLabel(job: Job, host: { config: Config; jobs: JobLedger; logger: Logger }, report: boolean) {
   const configured = host.config.priorityLabels;
   if (configured.size === 0) return null;
   const key = ticketKey(job.event.repository.full_name, job.event.issue.number);
@@ -49,7 +49,7 @@ function priorityLabel(job: Job, host: { config: Config; jobs: JobStore; logger:
   return best;
 }
 
-export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; logger: Logger }, _now: number): number {
+export function priorityOf(job: Job, host: { config: Config; jobs: JobLedger; logger: Logger }, _now: number): number {
   return priorityLabel(job, host, true)?.value ?? 0;
 }
 
@@ -58,7 +58,7 @@ export function priorityOf(job: Job, host: { config: Config; jobs: JobStore; log
 // ticket that waited long does not reach the level of a label. Nothing ages when no PRIORITY_LABELS are set.
 export function effectivePriority(
   job: Job,
-  host: { config: Config; jobs: JobStore; logger: Logger },
+  host: { config: Config; jobs: JobLedger; logger: Logger },
   now: number,
   report = true,
 ): number {
@@ -67,7 +67,7 @@ export function effectivePriority(
 
 export function priorityDetails(
   job: Job,
-  host: { config: Config; jobs: JobStore; logger: Logger },
+  host: { config: Config; jobs: JobLedger; logger: Logger },
   now: number,
   report = false,
 ) {
@@ -84,7 +84,7 @@ export function priorityDetails(
 // so a dependency of an urgent ticket is not queued behind routine work. A chain of waits passes the value on; the passes are capped so that
 // a cycle of waits ends. Only verified local dependencies inherit; the numeric wait list alone cannot identify a repository.
 export function inheritedPriorities(
-  host: { config: Config; jobs: JobStore; logger: Logger },
+  host: { config: Config; jobs: JobLedger; logger: Logger },
   now: number,
   report = true,
 ): Map<string, number> {

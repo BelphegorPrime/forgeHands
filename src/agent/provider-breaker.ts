@@ -1,4 +1,4 @@
-import { META_UNCHANGED, type JobStore } from '../store/job-store.ts';
+import { META_UNCHANGED, type JobStore, type JobLedger } from '../store/job-store.ts';
 import type { BreakerSnapshot, BreakerState, Logger, ProviderBreakerRecord } from '../types.ts';
 import * as machine from './breaker-machine.ts';
 import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
@@ -27,12 +27,12 @@ interface Change<T> {
 // One breaker per provider tier. The lifecycle is breaker-machine.ts; this class decides what a failure means (three conversations in
 // the window), keeps a record per tier and tells listeners about transitions once the ledger holds them.
 export class ProviderBreaker {
-  private jobs: JobStore;
+  private jobs: JobLedger;
   private now: () => number;
   private logger: Logger;
   private listeners = new Set<(from: BreakerState, to: BreakerState, tier: string) => void>();
 
-  constructor(jobs: JobStore, now: () => number = Date.now, logger: Logger = console) {
+  constructor(jobs: JobLedger, now: () => number = Date.now, logger: Logger = console) {
     this.jobs = jobs; this.now = now; this.logger = logger;
   }
 

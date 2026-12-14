@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { mentionOf, pullUrl } from '../notify/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, FindingRecord, Json, Logger } from '../types.ts';
 
@@ -116,14 +116,14 @@ export function ticketBody(reason: string, occurrences: FindingRecord[], planned
 // The recurring-findings counter of one ForgeHands process; its state is in the ledger (JobStore.findings and filedFindings).
 export class RecurringFindings {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;
   // Forges without createIssue: each is noted once, per process.
   noted = new Set<string>();
 
-  constructor(config: DirectConfig, jobs: JobStore, forge: Forge, logger: Logger, now: () => number = Date.now) {
+  constructor(config: DirectConfig, jobs: JobLedger, forge: Forge, logger: Logger, now: () => number = Date.now) {
     this.config = config;
     this.jobs = jobs;
     this.forge = forge;

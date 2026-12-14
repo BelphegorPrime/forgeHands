@@ -8,7 +8,7 @@
 // Reads: the epic and its sub-issues, at most EPIC_READS_PER_PASS epics a pass, the ones looked at longest ago first.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, EpicSweepRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
@@ -35,7 +35,7 @@ export function reviewRouteOf(config: DirectConfig): string | undefined {
 // branch is the one the events of the repository carry (null when the ledger has none of them).
 export function ledgerEpics(
   config: DirectConfig,
-  jobs: JobStore,
+  jobs: JobLedger,
   repository: string,
 ): { numbers: Set<number>; branch: string | null } {
   const name = repository.toLowerCase();
@@ -53,14 +53,14 @@ export function ledgerEpics(
 }
 
 // The runs of the epic review of an epic (the ledger's key "repo#n:<route>"); none when the config has no epic review route.
-function reviewRuns(config: DirectConfig, jobs: JobStore, key: string): Job[] {
+function reviewRuns(config: DirectConfig, jobs: JobLedger, key: string): Job[] {
   const route = reviewRouteOf(config);
   return route ? jobs.list().filter((job) => job.key === key + ':' + route) : [];
 }
 
 // Is the epic review due for this epic (its record says every sub-issue is closed) and not yet run since the last close? The status page shows
 // such an epic as "epic review pending". A review that is queued or running, or that is done since the last close, is not pending; a failed one is.
-export function reviewPending(config: DirectConfig, jobs: JobStore, record: EpicSweepRecord | undefined): boolean {
+export function reviewPending(config: DirectConfig, jobs: JobLedger, record: EpicSweepRecord | undefined): boolean {
   if (!record || record.deps === 0 || record.open.length) return false;
   const runs = reviewRuns(config, jobs, ticketKey(record.repository, record.issue));
   if (runs.some((job) => ACTIVE.has(job.status))) return false;
@@ -68,7 +68,7 @@ export function reviewPending(config: DirectConfig, jobs: JobStore, record: Epic
 }
 
 // The keys ("repo#n") of the epics whose review is pending now (see reviewPending).
-export function pendingEpics(config: DirectConfig, jobs: JobStore): Set<string> {
+export function pendingEpics(config: DirectConfig, jobs: JobLedger): Set<string> {
   const keys = new Set<string>();
   for (const [key, record] of jobs.epicSweeps) if (reviewPending(config, jobs, record)) keys.add(key);
   return keys;
@@ -77,7 +77,7 @@ export function pendingEpics(config: DirectConfig, jobs: JobStore): Set<string> 
 // The epic sweep of one repository. Returns true when the ledger changed (the caller persists it). Never throws: a failed read is logged and the
 // epic is looked at in the next pass.
 export async function sweepEpics(
-  deps: { config: DirectConfig; jobs: JobStore; forge: Forge; logger: Logger; now: number; hooks: EpicSweepHooks },
+  deps: { config: DirectConfig; jobs: JobLedger; forge: Forge; logger: Logger; now: number; hooks: EpicSweepHooks },
   repository: string,
 ): Promise<boolean> {
   const { config, jobs, forge, logger, now, hooks } = deps;

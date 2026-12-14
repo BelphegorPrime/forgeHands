@@ -1,5 +1,5 @@
 import { isDry } from '../dry.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { QueueEntry, QueueView } from '../types/queue.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';
@@ -11,7 +11,7 @@ import { localWaits } from './waits.ts';
 // the dispatcher, not the scheduler, so that a test that swaps the dispatcher's holdOf still changes the view.
 interface QueueHost {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   holdOf: Scheduler['holdOf'];
   orderQueued: Scheduler['orderQueued'];

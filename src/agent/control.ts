@@ -1,5 +1,5 @@
 import type { ControlAction, ControlEntry, ControlScope, Job } from '../types.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 
 export const CONTROL_ACTOR = 'CONTROL_TOKEN';
 
@@ -10,7 +10,7 @@ export function controlKey(scope: ControlScope): string {
 }
 
 export async function applyControl(
-  jobs: JobStore,
+  jobs: JobLedger,
   action: ControlAction,
   scope: ControlScope,
   reason: string,
@@ -34,10 +34,10 @@ function matches(scope: string, job: Job): boolean {
   if (scope.startsWith('route:')) return job.label === scope.slice('route:'.length);
   return false;
 }
-function activeRuns(jobs: JobStore, scope: string): number {
+function activeRuns(jobs: JobLedger, scope: string): number {
   return jobs.list().filter((job) => job.status === 'running' && matches(scope, job)).length;
 }
-export function controlBlocks(jobs: JobStore, job: Job): boolean {
+export function controlBlocks(jobs: JobLedger, job: Job): boolean {
   const records = jobs.meta.control ?? {};
   const scopes = ['global', 'repository:' + job.event.repository.full_name.toLowerCase(), 'route:' + job.label];
   return scopes.some((scope) => {
@@ -45,7 +45,7 @@ export function controlBlocks(jobs: JobStore, job: Job): boolean {
     return (action === 'drain' || action === 'pause') && matches(scope, job);
   });
 }
-export function controlSnapshot(jobs: JobStore): ControlEntry[] {
+export function controlSnapshot(jobs: JobLedger): ControlEntry[] {
   const records = jobs.meta.control ?? {};
   const keys = Object.keys(records)
     .filter((key) => key !== 'global')

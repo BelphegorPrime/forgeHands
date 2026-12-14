@@ -1,6 +1,6 @@
 import type { Status } from '../server/status.ts';
 import { humanWaitRows } from '../server/status.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import type { OperatorEntry } from './operator.ts';
@@ -11,7 +11,7 @@ import { jobTicketKey, localWaits, waitGraph } from './waits.ts';
 // What the blocker list reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally.
 export interface IdleBlockersHost {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   waitKeeper: Pick<WaitKeeper, 'forgeEdges'>;
   reminder: Pick<Reminder, 'waiting'>;
   operatorWaiting(): OperatorEntry[];

@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import { completedE2eRecord, type JobStore } from '../store/job-store.ts';
+import { completedE2eRecord, type JobStore, type JobLedger } from '../store/job-store.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
@@ -16,7 +16,7 @@ import { selectScenarios } from './scenarios.ts';
 export interface E2eDeps {
   config: DirectConfig;
   forge: Forge;
-  jobs: JobStore;
+  jobs: JobLedger;
   notifier: Notify;
   /** The ForgeHands version (package.json): the live result records the version it tested. */
   version: string;
@@ -75,7 +75,7 @@ type LedgerOptions = {
 // route of kind `issue`: the worker label, its escalation, the fallbacks), or under one label when a predicate names it. A run that was only
 // queued and never started is not a run.
 export function ledgerOf(
-  jobs: JobStore,
+  jobs: JobLedger,
   routes: Map<string, { kind?: string }>,
   dropQueued: (repository: string, issue: number) => Promise<number>,
   options: LedgerOptions = {},

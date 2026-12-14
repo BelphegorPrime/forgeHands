@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
 import { REVIEW_ESCALATE_LABEL } from '../types.ts';
@@ -59,7 +59,7 @@ export interface StuckHooks {
 // The same pass is the stuck-PR watchdog (STUCK_PR_MINUTES, see watchStuck): an agent pull request that nothing moves on from is blocked for a human.
 export class ReviewSweep {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   merger: Merger;
   enqueue: (event: ForgeEvent) => Promise<{ status: string }>;
@@ -77,7 +77,7 @@ export class ReviewSweep {
 
   constructor(
     config: DirectConfig,
-    jobs: JobStore,
+    jobs: JobLedger,
     forge: Forge,
     merger: Merger,
     enqueue: (event: ForgeEvent) => Promise<{ status: string }>,

@@ -1,5 +1,5 @@
 import { metrics } from '../metrics.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
@@ -73,7 +73,7 @@ export function quoteOf(text: string, secrets: string[] = []): string {
 
 export interface HandbackDeps {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;
@@ -89,7 +89,7 @@ export interface HandbackDeps {
 // one came before. Best effort: a failing forge call is logged, and the job is left as the step wrote it.
 export class HandbackRouter {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;

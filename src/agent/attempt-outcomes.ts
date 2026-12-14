@@ -1,4 +1,4 @@
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { issueOfBranch } from './bot.ts';
@@ -19,7 +19,7 @@ export interface IssueOutcome {
 // through their ai/issue-<n> branch (ai/revert-<n> is never a delivery), a
 // human merge is known only from the ticket job, and attempts join an issue
 // directly or through a linked pull request.
-export function attemptOutcomes(jobs: JobStore, now: number): IssueOutcome[] {
+export function attemptOutcomes(jobs: JobLedger, now: number): IssueOutcome[] {
   const outcomes = new Map<string, IssueOutcome>();
   const outcomeFor = (repository: string, issue: number): IssueOutcome => {
     const key = ticketKey(repository, issue);

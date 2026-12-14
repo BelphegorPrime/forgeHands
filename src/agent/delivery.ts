@@ -3,7 +3,7 @@
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
 import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
@@ -23,7 +23,7 @@ import { extendScopeFiles } from './scope-request.ts';
 export interface DeliveryCheckHost {
   config: DirectConfig;
   forge: Forge;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   now: () => number;
   forgeLoginForToken(

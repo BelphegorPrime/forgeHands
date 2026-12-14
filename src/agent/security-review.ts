@@ -1,5 +1,5 @@
 // The security review (a route of kind sensitive_review): a green commit that touches a protected path gets a second, read-only review.
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { Forge, PullRequest } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, MergeRule } from '../types.ts';
 import type { Merger } from './merge.ts';
@@ -11,7 +11,7 @@ import { riskEvidenceLine } from './risk-review-line.ts';
 export interface SecurityReviewHost {
   config: DirectConfig;
   forge: Forge;
-  jobs: JobStore;
+  jobs: JobLedger;
   logger: Logger;
   now: () => number;
   issueKey(event: ForgeEvent): string;

@@ -1,4 +1,4 @@
-import type { JobStore } from '../store/jobs.ts';
+import type { JobStore, JobLedger } from '../store/jobs.ts';
 import type { AttemptRecord } from '../types.ts';
 import { percentile } from '../utils/stats.ts';
 import { attemptOutcomes } from './attempt-outcomes.ts';
@@ -128,7 +128,7 @@ const canonicalCurrency = (value: string): string | null => {
 };
 
 function terminalAttempts(
-  jobs: JobStore,
+  jobs: JobLedger,
   now: number,
   allowedRepositories: Iterable<string> | undefined,
 ): AttemptRecord[] {
@@ -244,7 +244,7 @@ function dimensionGroups(
 }
 
 // The issue-level cohort, from the recorded merge, revert and reopen facts; kept out of the per-attempt groups so no model owns it.
-function cohort(jobs: JobStore, now: number, allowedRepositories: Iterable<string> | undefined): AttemptCohort {
+function cohort(jobs: JobLedger, now: number, allowedRepositories: Iterable<string> | undefined): AttemptCohort {
   const allowed =
     allowedRepositories === undefined ? null : new Set([...allowedRepositories].map((repo) => repo.toLowerCase()));
   const outcomes = attemptOutcomes(jobs, now).filter(
@@ -286,7 +286,7 @@ function currencies(attempts: AttemptRecord[], verifiedCompletions: number): Att
 // Bounded, read-only analytics of the retained attempts: separate groups per dimension (never a Cartesian product), the issue-level
 // delivery cohort apart from execution success, and spend per reported currency. `allowedRepositories` filters at publication.
 export function attemptAnalytics(
-  jobs: JobStore,
+  jobs: JobLedger,
   now: number,
   allowedRepositories?: Iterable<string>,
   labels: PublicAttemptLabels = {},
@@ -309,7 +309,7 @@ export function attemptAnalytics(
 
 // The Prometheus view: terminal attempts by configured route kind only, with the ratios and quantiles that are known.
 export function attemptKindMetrics(
-  jobs: JobStore,
+  jobs: JobLedger,
   now: number,
   allowedRepositories?: Iterable<string>,
 ): AttemptKindMetric[] {
