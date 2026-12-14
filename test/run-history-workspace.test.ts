@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import { Dispatcher } from '../src/agent/dispatch.ts';
 import { workspaceName } from '../src/agent/prompt.ts';
 import { historyRepositoryDir, historyRoot, RunHistory } from '../src/agent/run-history.ts';
 import { Workspace } from '../src/agent/workspace.ts';
@@ -98,6 +99,110 @@ async function putTicket(source: string, issue: number): Promise<void> {
 
 const target = (workspaceRoot: string, issue: number): string =>
   join(workspaceRoot, '.forgehands', 'history', repositoryDir, String(issue));
+
+// A real Dispatcher (and so the real scheduler start path) with only the forge and OpenHands calls faked, in the style of
+// test/run-history-parent.test.ts.
+async function startFixture(t: TestContext, extraEnv: Record<string, string> = {}) {
+  const base = await mkdtemp(join(tmpdir(), 'run-history-start-'));
+  t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+  const workspaceRoot = join(base, 'workspace');
+  await mkdir(workspaceRoot, { recursive: true });
+  const jobsFile = join(base, 'jobs.json');
+  const store = join(historyRoot(jobsFile), repositoryDir);
+  const errors: string[] = [];
+  const seen = { posted: false, issue: [] as string[], root: [] as string[] };
+  const send: typeof fetch = async (input, request) => {
+    const { hostname, pathname } = new URL(input instanceof Request ? input.url : String(input));
+    if (hostname === 'forge.example') {
+      if (pathname.endsWith('/issues/26')) return Response.json({ number: 26, state: 'open', body: 'Parent' });
+      if (pathname.endsWith('/issues/35')) return Response.json({ number: 35, state: 'open', body: 'Part of #26' });
+      return Response.json([]);
+    }
+    if (pathname === '/api/conversations' && request?.method === 'POST') {
+      seen.posted = true;
+      seen.issue = await readdir(target(workspaceRoot, 35)).catch(() => []);
+      seen.root = await readdir(join(target(workspaceRoot, 35), 'root')).catch(() => []);
+      return Response.json({ id: 'conv-started' });
+    }
+    return Response.json({ execution_status: 'running' });
+  };
+  const config = loadConfig(
+    baseEnv({
+      DATA_FILE: join(base, 'deliveries.json'),
+      TICKET_PREFLIGHT: '0',
+      WORKSPACE_CLEANUP_DIR: workspaceRoot,
+      RUN_HISTORY: '1',
+      ...extraEnv,
+    }),
+  ) as DirectConfig;
+  const jobs = new JobStore(jobsFile);
+  await jobs.load();
+  const dispatcher = new Dispatcher(
+    config,
+    jobs,
+    send,
+    {
+      error: (...args: unknown[]) => {
+        errors.push(String(args[0]));
+      },
+    },
+    () => NOW,
+  );
+  return {
+    base,
+    workspaceRoot,
+    store,
+    config,
+    jobs,
+    dispatcher,
+    errors,
+    seen,
+    start: async (): Promise<void> => {
+      const event = issueEvent(35);
+      event.issue.body = 'Part of #26';
+      assert.equal((await dispatcher.enqueue(event)).status, 'queued');
+      await dispatcher.tick();
+    },
+  };
+}
+
+test('a start publishes the issue and root digests before the conversation is created', async (t) => {
+  const f = await startFixture(t);
+  const issueDigest = digest(35, 10);
+  const rootDigest = digest(26, 20);
+  await put(f.store, 35, issueDigest);
+  await put(f.store, 26, rootDigest);
+
+  await f.start();
+
+  assert.ok(f.seen.posted, 'the conversation start is still made');
+  assert.deepEqual(f.seen.issue.sort(), [issueDigest.name, 'root'].sort());
+  assert.deepEqual(f.seen.root, [rootDigest.name]);
+});
+
+test('a start with RUN_HISTORY=0 leaves no workspace history', async (t) => {
+  const f = await startFixture(t, { RUN_HISTORY: '0' });
+  await put(f.store, 35, digest(35, 10));
+
+  await f.start();
+
+  assert.ok(f.seen.posted, 'the conversation start is still made');
+  await assert.rejects(lstat(join(f.workspaceRoot, '.forgehands')), { code: 'ENOENT' });
+});
+
+test('a failed publish is logged and the conversation still starts', async (t) => {
+  const f = await startFixture(t);
+  await mkdir(join(f.workspaceRoot, '.forgehands', 'history'), { recursive: true });
+  await writeFile(join(f.workspaceRoot, '.forgehands', 'history', repositoryDir), 'not a directory');
+
+  await f.start();
+
+  assert.ok(f.seen.posted, 'the conversation start is still made');
+  assert.ok(
+    f.errors.some((message) => message.startsWith('could not publish run history:')),
+    'the publish failure is logged',
+  );
+});
 
 test('publishes the issue digests and the root epic digests into their own directories', async (t) => {
   const { workspaceRoot, source, history } = await fixture(t);

@@ -32,7 +32,7 @@ import type {
 import { prKey, ticketKey } from '../utils/keys.ts';
 import { isExactSha } from '../utils/redact.ts';
 import { prAuditCorrelation, ticketAuditCorrelation } from './audit-context.ts';
-import { REVERT_BRANCH } from './bot.ts';
+import { issueOfBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import type { CloneBreaker } from './clone-breaker.ts';
 import { controlBlocks } from './control.ts';
@@ -49,6 +49,7 @@ import type { ProviderBreaker } from './provider-breaker.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
 import { parentHistoryContext } from './run-history-parent.ts';
+import type { RunHistory } from './run-history.ts';
 import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
 import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
@@ -102,6 +103,7 @@ export interface SchedulerHost {
   revertKeeper: Pick<RevertKeeper, 'reviewSource'>;
   securityReview: Pick<SecurityReview, 'startSecurityReview'>;
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
+  runHistory: Pick<RunHistory, 'publish'>;
   tracing: Tracing;
   takeJobOrigin(job: Job): { context: TraceSpan['context']; enqueuedAt: number } | undefined;
   api(
@@ -583,6 +585,24 @@ export class Scheduler {
     return 'waiting';
   }
 
+  // The issue a run's history is filed under, matching RunWatcher.captureHistory: a main-red event carries the pull request number in its
+  // synthetic issue, so only the exact recorded merge identifies the ticket.
+  private historyIssueOf(job: Job): number {
+    const event = job.event;
+    let issue = event.issue.number;
+    if ((this.host.config.routes.get(job.label)?.kind ?? 'issue') === 'main_red') {
+      const merge = this.host.jobs.merges.find(
+        (entry) =>
+          entry.repository.toLowerCase() === event.repository.full_name.toLowerCase() &&
+          entry.number === issue &&
+          entry.sha === event.ci?.commit_sha,
+      );
+      const ticket = issueOfBranch(merge?.branch ?? '') ?? 0;
+      if (Number.isSafeInteger(ticket) && ticket > 0) issue = ticket;
+    }
+    return issue;
+  }
+
   async startJob(job: Job, now: number): Promise<boolean> {
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
@@ -788,6 +808,20 @@ export class Scheduler {
     // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
     // only a name and is never created here; the first command of the trusted rule exports the path into the shell (OpenHands gives a secret only to commands that name it).
     const gitConfigGlobal = posix.join(this.host.config.workspaceDir, '.gitconfig.d', randomUUID() + '.gitconfig');
+    // RUN_HISTORY: refresh the workspace copy before the conversation starts, so the agent can read what earlier runs of this ticket
+    // and of its root epic did. The copy is a convenience: a failure is logged and the run starts anyway.
+    if (this.host.config.runHistory && this.host.config.workspaceCleanupDir && !job.event.bot && !dry) {
+      try {
+        await this.host.runHistory.publish({
+          workspaceRoot: this.host.config.workspaceCleanupDir,
+          repository: job.event.repository.full_name,
+          issue: this.historyIssueOf(job),
+          ...(job.root !== undefined ? { root: job.root } : {}),
+        });
+      } catch (error) {
+        this.host.logger.error('could not publish run history: ' + (error as Error).message);
+      }
+    }
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
       agent_profile_id: effective.profile,
