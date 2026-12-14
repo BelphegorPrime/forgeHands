@@ -552,3 +552,32 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 `TIER_WEEKLY_BUDGETS` (removed in 0.4.0) is no longer mentioned at start. Setting it does nothing.
 
 **Rollback.** Go back to the last 0.x release. It reads the same ledger.
+
+## Upgrading to 1.0.0: the ledger sync runs at a cron time
+
+**What changes.** `LEDGER_SYNC_HOURS` (default `6`, `0` = off) is now the hour step of the cron schedule `0 */N * * *` in `TZ`. With the default, the ledger sync runs at 00:00, 06:00, 12:00 and 18:00 in `TZ`. Before, it ran every N hours counted from the start. The first pass after a start is unchanged.
+
+- Only whole numbers from 0 to 23 are accepted. Before, values up to 720 were accepted. A value of 24 or more now **stops** the start with `LEDGER_SYNC_HOURS must be a whole number from 0 to 23`. A sync once a day cannot be set with this variable.
+- A step that does not divide 24 gives uneven runs. `7` runs at 00:00, 07:00, 14:00 and 21:00, and then not again until the next midnight.
+
+**What to do.**
+
+- Check `LEDGER_SYNC_HOURS` in the environment. If it is 24 or more, set a value from 1 to 23 (`12` runs at 00:00 and 12:00 in `TZ`), or `0` to switch the sync off.
+- Set `TZ` to the zone you want the runs in. Without it they run at UTC times.
+
+**Rollback.** Go back to the previous release and set `LEDGER_SYNC_HOURS` to its old value. That release accepts values up to 720 and runs every N hours from the start.
+
+## Upgrading to 1.0.0: one time zone, and the reminders at 08:00
+
+**What changes.**
+
+- **`NOTIFY_TIMEZONE` is removed.** The daily digest uses `TZ` now, the time zone of every schedule (for example `TZ=Europe/Berlin`). Before, the digest read `NOTIFY_TIMEZONE`, which defaulted to `UTC`. A start with `NOTIFY_TIMEZONE` still set **stops**, with a message that names `TZ`.
+- **The reminders run once a day at 08:00 in `TZ`.** Before, the pass for pull requests that wait for a human (`REMIND_AFTER_DAYS`) ran once every 24 hours, counted from its last run in memory. The time is fixed and cannot be set. The time of the last pass is kept in the ledger (`reminder_sent` in `jobs.json`), so a restart does not send a second round on the same day.
+
+**What to do.**
+
+- If you set `NOTIFY_TIMEZONE`, remove it and set `TZ` to the same zone. Without `TZ` the digest is in `UTC`, as before.
+- `TZ` also moves the digest for an installation that already sets `TZ` for other reasons. Check the send time of the digest after the upgrade.
+- The first reminder pass after a start runs as before. Afterwards a pass runs at the next 08:00 in `TZ`.
+
+**Rollback.** Go back to the previous release and set `NOTIFY_TIMEZONE` again. That release ignores `reminder_sent` and returns to the 24-hour rhythm.
