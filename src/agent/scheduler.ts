@@ -38,6 +38,8 @@ import type { CloneBreaker } from './clone-breaker.ts';
 import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
+import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
+import { managedReviewerSecrets } from './epic-reviewer-start.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -741,6 +743,27 @@ export class Scheduler {
       return true;
     }
     const dry = isDry(this.host.config, job.event.repository.full_name);
+    // A Git global config file of the run's own, so that two conversations of the same checkout never share what one writes with
+    // `git config --global` (a credential helper, an include, a URL rewrite). It lives outside every checkout: created before a
+    // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
+    // only a name and is never created here; the first command of the trusted rule exports the path into the shell (OpenHands gives a secret only to commands that name it).
+    const gitConfigGlobal = posix.join(this.host.config.workspaceDir, '.gitconfig.d', randomUUID() + '.gitconfig');
+    // A managed Epic review starts only when its reviewer's deploy key is verified and its allowlist can be built: otherwise the
+    // job stays queued for a human. This runs before the clone-trial claim so a hold neither claims a trial nor a provider lease.
+    const repository = job.event.repository.full_name;
+    const managed = job.event.type === 'epic.done' && this.host.config.epicManagedRepos.has(repository.toLowerCase());
+    let managedReviewer: { profile: string; secrets: Record<string, string> } | undefined;
+    if (managed) {
+      const identity = await verifyReviewerIdentity(this.host.config, repository);
+      const entry = this.host.config.epicReviewers.get(repository.trim().toLowerCase());
+      const secrets = entry ? managedReviewerSecrets(this.host.config, repository, gitConfigGlobal) : null;
+      if (!identity.ok || !entry || !secrets) {
+        const reason = identity.ok ? (entry ? 'reviewer key missing' : 'no reviewer configured') : identity.reason;
+        this.host.logger.error(job.key + ': managed Epic review held: ' + reason);
+        return false;
+      }
+      managedReviewer = { profile: entry.profile, secrets };
+    }
     // Only one start may be the half-open trial: claim it before the route is picked and any start side effect, so that a second job
     // in the same pass stays queued. A dry run starts nothing and admits nothing.
     const trial = !dry && this.host.cloneBreaker.holds() && this.host.cloneBreaker.trialReady();
@@ -833,11 +856,6 @@ export class Scheduler {
             this.host.secretValues(),
           )
         : '';
-    // A Git global config file of the run's own, so that two conversations of the same checkout never share what one writes with
-    // `git config --global` (a credential helper, an include, a URL rewrite). It lives outside every checkout: created before a
-    // clone it must not make the clone directory non-empty, and written after it must not land in the working tree. The path is
-    // only a name and is never created here; the first command of the trusted rule exports the path into the shell (OpenHands gives a secret only to commands that name it).
-    const gitConfigGlobal = posix.join(this.host.config.workspaceDir, '.gitconfig.d', randomUUID() + '.gitconfig');
     // RUN_HISTORY: refresh the workspace copy before the conversation starts, so the agent can read what earlier runs of this ticket
     // and of its root epic did. The copy is a convenience: a failure is logged and the run starts anyway.
     if (this.host.config.runHistory && this.host.config.workspaceCleanupDir && !job.event.bot && !dry) {
@@ -874,7 +892,7 @@ export class Scheduler {
     }
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
-      agent_profile_id: effective.profile,
+      agent_profile_id: managedReviewer ? managedReviewer.profile : effective.profile,
       max_iterations: route.maxIterations,
       tags: {
         source: 'forgehands',
@@ -916,24 +934,34 @@ export class Scheduler {
       },
     };
     if (route.maxBudget) body.max_budget_per_run = route.maxBudget;
-    // Built per start from the environment; never stored in the ledger.
-    // A route's own Forgejo token (the reviewer user) goes to its conversations only, as FORGEJO_TOKEN; no other conversation gets it.
-    const claimed = new Set(
-      [...this.host.config.routes.values()].map((entry) => entry.forgejoTokenSecret).filter(Boolean),
-    );
-    const own = route.forgejoTokenSecret ? this.host.config.agentSecrets[route.forgejoTokenSecret] : undefined;
-    const tokenSecret = forgeTraits(this.host.config).tokenSecret;
-    // GIT_CONFIG_GLOBAL always comes from ForgeHands: a configured value of that name is dropped so that the per-start path wins.
-    const secrets = [
-      ...Object.entries(this.host.config.agentSecrets || {}).filter(
-        ([name]) => name !== 'GIT_CONFIG_GLOBAL' && !claimed.has(name) && !(own && name === tokenSecret),
-      ),
-      ...(own ? [[tokenSecret, own] as [string, string]] : []),
-      ['GIT_CONFIG_GLOBAL', gitConfigGlobal] as [string, string],
-    ];
-    body.secrets = Object.fromEntries(
-      secrets.map(([name, value]) => [name, { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' }]),
-    );
+    // A managed Epic review gets its allowlist and nothing else: no agent secret and no route token is looked at.
+    if (managedReviewer) {
+      body.secrets = Object.fromEntries(
+        Object.entries(managedReviewer.secrets).map(([name, value]) => [
+          name,
+          { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' },
+        ]),
+      );
+    } else {
+      // Built per start from the environment; never stored in the ledger.
+      // A route's own Forgejo token (the reviewer user) goes to its conversations only, as FORGEJO_TOKEN; no other conversation gets it.
+      const claimed = new Set(
+        [...this.host.config.routes.values()].map((entry) => entry.forgejoTokenSecret).filter(Boolean),
+      );
+      const own = route.forgejoTokenSecret ? this.host.config.agentSecrets[route.forgejoTokenSecret] : undefined;
+      const tokenSecret = forgeTraits(this.host.config).tokenSecret;
+      // GIT_CONFIG_GLOBAL always comes from ForgeHands: a configured value of that name is dropped so that the per-start path wins.
+      const secrets = [
+        ...Object.entries(this.host.config.agentSecrets || {}).filter(
+          ([name]) => name !== 'GIT_CONFIG_GLOBAL' && !claimed.has(name) && !(own && name === tokenSecret),
+        ),
+        ...(own ? [[tokenSecret, own] as [string, string]] : []),
+        ['GIT_CONFIG_GLOBAL', gitConfigGlobal] as [string, string],
+      ];
+      body.secrets = Object.fromEntries(
+        secrets.map(([name, value]) => [name, { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' }]),
+      );
+    }
     const traceAttempt = () => {
       const origin = this.host.takeJobOrigin(job);
       const queueWait = origin?.context

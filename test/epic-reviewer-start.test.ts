@@ -1,9 +1,15 @@
+// @ts-nocheck -- the scheduler path is driven with the loose direct-mode fixtures, as the other tests in test/ do.
 import { test, type TestContext } from 'node:test';
 import { strict as assert } from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { loadConfig } from '../src/config.ts';
-import type { Config } from '../src/types.ts';
+import { Dispatcher } from '../src/agent/dispatch.ts';
+import type { Config, DirectConfig, Job } from '../src/types.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { managedReviewerSecrets } from '../src/agent/epic-reviewer-start.ts';
-import { env } from './helpers/direct.ts';
+import { ctx, env, event, fakeApi, starts } from './helpers/direct.ts';
 
 const REPO = 'owner/hello';
 const PROFILE = '11111111-1111-4111-8111-111111111111';
@@ -83,3 +89,192 @@ test('an unset reviewer key has no allowlist', (t) => {
   delete process.env[KEY_ENV];
   assert.equal(managedReviewerSecrets(config, REPO, GIT_CONFIG_GLOBAL), null);
 });
+
+// ---- Scheduler.startJob: a managed Epic review starts only with the verified reviewer allowlist
+
+const ROUTE_PROFILE = '66666666-6666-4666-8666-666666666666';
+const ROUTE_CONFIG = JSON.stringify({
+  'ai:ready': { profile: ROUTE_PROFILE, tier: 'free' },
+  'epic:done': { profile: ROUTE_PROFILE, tier: 'strong', max_iterations: 40, on: 'epic_done' },
+});
+const KEY_ID = 12;
+
+type Recorded = { method?: string; url?: string; headers: IncomingHttpHeaders; body: string };
+
+// A real Forgejo stand-in on 127.0.0.1 for the deploy-key metadata read.
+async function forgeServer(
+  t: TestContext,
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ url: string; requests: Recorded[] }> {
+  const requests: Recorded[] = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      requests.push({
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body: Buffer.concat(chunks).toString('utf8'),
+      });
+      handler(req, res);
+    });
+  });
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  return { url: `http://127.0.0.1:${address.port}`, requests };
+}
+
+function json(status: number, body: unknown) {
+  return (_req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  };
+}
+
+const key = (overrides: Record<string, unknown> = {}) => ({
+  id: KEY_ID,
+  read_only: true,
+  fingerprint: FINGERPRINT,
+  ...overrides,
+});
+
+async function setup(
+  t: TestContext,
+  forgeUrl: string,
+  extra: Record<string, string> = {},
+  patch?: (config: DirectConfig) => DirectConfig,
+): Promise<{ config: DirectConfig; jobs: JobStore; dispatcher: Dispatcher; logs: string[] }> {
+  const loaded = configure(t, { FORGE_URL: forgeUrl, LABEL_ROUTES: ROUTE_CONFIG, ...extra }) as DirectConfig;
+  const config = patch ? patch(loaded) : loaded;
+  const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
+  await jobs.load();
+  const logs: string[] = [];
+  const dispatcher = new Dispatcher(
+    config,
+    jobs,
+    fakeApi(),
+    { error: (...args: unknown[]) => logs.push(args.join(' ')) },
+    () => ctx.clock,
+  );
+  return { config, jobs, dispatcher, logs };
+}
+
+function seedEpic(jobs: JobStore, repository = REPO, type = 'epic.done'): Job {
+  const e = event('epic:done', 10, {
+    type,
+    epic: { children: [{ number: 11, title: 'Child' }] },
+    repository: {
+      full_name: repository,
+      clone_url: 'https://forge.example/' + repository + '.git',
+      default_branch: 'main',
+    },
+  });
+  return jobs.add({ key: repository + '#10:epic:done', label: 'epic:done', event: e, status: 'queued', created: ctx.clock });
+}
+
+// The hold must leave the job queued, post nothing and log one line that carries no key or token.
+async function held(
+  t: TestContext,
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+  expectedReason: string,
+  extra: Record<string, string> = {},
+  patch?: (config: DirectConfig) => DirectConfig,
+): Promise<{ server: { url: string; requests: Recorded[] }; logs: string[] }> {
+  const server = await forgeServer(t, handler);
+  const { jobs, dispatcher, logs } = await setup(t, server.url, extra, patch);
+  const job = seedEpic(jobs);
+  assert.equal(await dispatcher.startJob(job, ctx.clock), false);
+  assert.equal(starts().length, 0);
+  assert.equal(job.status, 'queued');
+  const lines = logs.filter((line) => line.includes(': managed Epic review held: '));
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].endsWith(': managed Epic review held: ' + expectedReason), 'got ' + lines[0]);
+  for (const secret of [KEY_VALUE, METADATA_TOKEN, FORGE_TOKEN_VALUE, AGENT_SECRET_VALUE]) {
+    assert.ok(!lines[0].includes(secret), 'the hold line must not carry ' + secret);
+  }
+  return { server, logs };
+}
+
+test('a verified reviewer key starts one managed Epic review with only the reviewer allowlist', async (t) => {
+  const server = await forgeServer(t, json(200, key()));
+  const { jobs, dispatcher } = await setup(t, server.url);
+  const job = seedEpic(jobs);
+  assert.equal(await dispatcher.startJob(job, ctx.clock), true);
+  assert.equal(starts().length, 1);
+  assert.equal(job.status, 'running');
+  const body = starts()[0].body;
+  assert.equal(body.agent_profile_id, PROFILE);
+  assert.deepEqual(Object.keys(body.secrets).sort(), ['EPIC_REVIEWER_SSH_KEY', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL'].sort());
+  assert.equal(body.secrets.EPIC_REVIEWER_SSH_KEY.value, KEY_VALUE);
+  assert.equal(body.secrets.FORGEJO_URL.value, server.url);
+  const serialized = JSON.stringify(body);
+  for (const secret of [FORGE_TOKEN_VALUE, METADATA_TOKEN, AGENT_SECRET_VALUE]) {
+    assert.ok(!serialized.includes(secret), 'the start body must not carry ' + secret);
+  }
+  assert.equal(server.requests.length, 1);
+  assert.equal(server.requests[0].method, 'GET');
+  assert.equal(server.requests[0].url, `/api/v1/repos/${REPO}/keys/${KEY_ID}`);
+  assert.equal(server.requests[0].headers.authorization, 'token ' + METADATA_TOKEN);
+});
+
+test('a managed repository with no reviewer entry stays queued', async (t) => {
+  await held(t, json(200, key()), 'no reviewer configured', { EPIC_REVIEWERS: '' });
+});
+
+test('a managed review without the metadata token stays queued', async (t) => {
+  await held(t, json(200, key()), 'no metadata token', {}, (config) => ({
+    ...config,
+    epicReviewerMetadataToken: null,
+  }));
+});
+
+test('a metadata answer of 403 keeps the managed review queued', async (t) => {
+  await held(t, json(403, {}), 'metadata unavailable');
+});
+
+test('a reviewer key that is not read-only keeps the managed review queued', async (t) => {
+  await held(t, json(200, key({ read_only: false })), 'key not read-only');
+});
+
+test('a reviewer key with a mismatched fingerprint keeps the managed review queued', async (t) => {
+  await held(t, json(200, key({ fingerprint: 'SHA256:' + 'a'.repeat(43) })), 'key mismatch');
+});
+
+// AGENT_SECRETS reaches a conversation under the forge-facing names (FORGE_TOKEN -> FORGEJO_TOKEN).
+const NORMAL_SECRET_KEYS = ['EXTRA_AGENT_SECRET', 'FORGEJO_TOKEN', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL'].sort();
+
+test('an unmanaged repository still gets the agent secrets and the route profile', async (t) => {
+  const server = await forgeServer(t, json(200, key()));
+  const { jobs, dispatcher } = await setup(t, server.url);
+  const job = seedEpic(jobs, 'owner/other');
+  assert.equal(await dispatcher.startJob(job, ctx.clock), true);
+  assert.equal(starts().length, 1);
+  const body = starts()[0].body;
+  assert.deepEqual(Object.keys(body.secrets).sort(), NORMAL_SECRET_KEYS);
+  assert.equal(body.agent_profile_id, ROUTE_PROFILE);
+  assert.equal(server.requests.length, 0, 'an unmanaged repository must not read key metadata');
+});
+
+test('a non-epic job still gets the agent secrets and the route profile', async (t) => {
+  const server = await forgeServer(t, json(200, key()));
+  const { jobs, dispatcher } = await setup(t, server.url);
+  const e = event('ai:ready', 10);
+  const job = jobs.add({ key: REPO + '#10:ai:ready', label: 'ai:ready', event: e, status: 'queued', created: ctx.clock });
+  assert.equal(await dispatcher.startJob(job, ctx.clock), true);
+  assert.equal(starts().length, 1);
+  const body = starts()[0].body;
+  assert.deepEqual(Object.keys(body.secrets).sort(), NORMAL_SECRET_KEYS);
+  assert.equal(body.agent_profile_id, ROUTE_PROFILE);
+  assert.equal(server.requests.length, 0, 'a non-epic job must not read key metadata');
+});
+
