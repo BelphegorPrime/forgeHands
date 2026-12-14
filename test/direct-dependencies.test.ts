@@ -423,3 +423,64 @@ test('a dependency added while dispatch intent is persisted prevents POST and a 
   assert.equal(accepted.outcome, 'accepted');
   assert.equal(accepted.causationId, laterIntent.eventId);
 });
+
+test('a dependency added while a start is being prepared defers the start and restarts after the last close', async () => {
+  let reads = 0;
+  let blockers = [];
+  const routes = {
+    // The early guard (the first read, while the ticket is enqueued) sees no edge; the late guard before the worker starts sees two.
+    ['GET ' + API + '/issues/2/dependencies']: () => (++reads === 1 ? [] : blockers),
+    ['GET ' + API + '/issues/1/blocks']: [issue(2, 'open')],
+    ['GET ' + API + '/issues/5/blocks']: [issue(2, 'open')],
+  };
+  const { dispatcher, jobs, forgejo } = await buildEpic(routes);
+  assert.equal((await dispatcher.enqueue(event('ai:ready', 2), { wake: false })).status, 'queued');
+  blockers = [issue(1, 'open', { dependencyRepository: repo }), issue(5, 'open', { dependencyRepository: repo })];
+  await dispatcher.tick();
+
+  assert.equal(reads, 2, 'the early guard read once and the start preparation read again');
+  assert.equal(starts().length, 0);
+  const job = jobs.list()[0];
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(job.waiting_for, [1, 5]);
+  assert.deepEqual(job.waiting_for_local, [1, 5]);
+  assert.equal(job.label, 'ai:ready', 'the original label, and so its route, is kept');
+  assert.equal(job.event.label, 'ai:ready');
+  assert.deepEqual(
+    forgejo.wrote().filter((call) => /\/comments$|\/labels$/.test(call)),
+    [],
+    'the wait posts no comment and writes no label',
+  );
+
+  blockers = [issue(1, 'closed'), issue(5, 'open')];
+  assert.equal(await dispatcher.onClosed(closedEvent(1)), 'nothing_ready');
+  assert.equal(starts().length, 0, 'another blocker still holds the start back');
+
+  blockers = [issue(1, 'closed'), issue(5, 'closed')];
+  assert.equal(await dispatcher.onClosed(closedEvent(5)), 'started #2');
+  await dispatcher.tick();
+  assert.equal(starts().length, 1, 'the last close starts exactly one conversation');
+
+  // The forge may deliver the same close again: the started job is not a waiting job anymore.
+  assert.equal(await dispatcher.onClosed(closedEvent(5)), 'nothing_ready');
+  await dispatcher.tick();
+  assert.equal(starts().length, 1, 'the repeated close starts nothing new');
+});
+
+test('a deleted ticket found by the late dependency check ends as deleted without a conversation', async () => {
+  let reads = 0;
+  const routes = {
+    // The early guard sees no blocker; the late check finds the dependency read gone, and the ticket read confirms the deletion.
+    ['GET ' + API + '/issues/2/dependencies']: () => (++reads === 1 ? [] : { __status: 404 }),
+    ['GET ' + API + '/issues/2']: { __status: 404 },
+  };
+  const { dispatcher, jobs } = await buildEpic(routes);
+  assert.equal((await dispatcher.enqueue(event('ai:ready', 2), { wake: false })).status, 'queued');
+  await dispatcher.tick();
+
+  assert.equal(reads, 2);
+  assert.equal(starts().length, 0);
+  const job = jobs.list()[0];
+  assert.equal(job.status, 'deleted');
+  assert.equal(job.result, 'deleted');
+});
