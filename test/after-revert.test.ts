@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { attemptOutcomes } from '../src/agent/attempt-outcomes.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '../src/agent/bot.ts';
+import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '../src/utils/bot-rules.ts';
 import { buildPrompt } from '../src/agent/prompt.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentBranch, issueOfBranch } from '../src/agent/bot.ts';
+import { agentBranch, issueOfBranch } from '../src/utils/bot-rules.ts';
 import { duration } from '../src/server/status/render.ts';
 import { addTokens, roundCost, sumTokens, TOKEN_FIELDS } from '../src/utils/usage.ts';
 import { ageText } from '../ui/src/factory-view.ts';

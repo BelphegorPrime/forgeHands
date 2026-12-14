@@ -1,5 +1,6 @@
 // Data shapes that the shared types in src/types.ts refer to. Each one is owned by the module that builds it, which re-exports it, so the
-// importers keep their paths. Declarations only: no imports and no logic, so this file depends on nothing and nothing cycles through it.
+// importers keep their paths. Declarations only, with one type import of the bot rules: no logic, and nothing at runtime, so no cycle runs through it.
+import type { BotRules } from '../utils/bot-rules.ts';
 
 export type RiskMode = 'advisory' | 'enforced';
 export type RiskSeverity = 'low' | 'elevated' | 'high';
@@ -63,4 +64,26 @@ export interface HotfixWorkerBinding {
 export interface ReleasePlanReview {
   digest: string;
   nonce: string;
+}
+
+export interface NormalizeOptions {
+  labelEvents?: boolean;
+  prLabels?: string[];
+  /** mainRed: the label of the route that reverts a merge after a red default branch (absent: no such route); revertOnRed: REVERT_ON_RED. */
+  ci?: { failure?: string; success?: string; mainRed?: string; revertOnRed?: boolean };
+  approved?: string;
+  pushes?: boolean;
+  /** REVIEW_WITHOUT_CI: a commit on an agent's or a bot's branch (a push, or a pull request opened or updated) is an event, to look for a repository without CI. */
+  branchPushes?: boolean;
+  /** VERDICT_SOURCE review or both: a native review (approved / rejected) is an event. */
+  reviews?: boolean;
+  /** Dependency bots (BOT_AUTHORS): their pull requests count like agent pull requests. `fixRounds` 0: a red commit and a round label start nothing. */
+  bots?: BotRules & { fixRounds: number };
+  /** COMMENT_RESTARTS and HUMAN_LOGIN: a comment of this login on an issue is an event (see normalizeComment). Absent: comments are ignored. */
+  comments?: { human: string };
+  reviewEpicComments?: boolean;
+  /** Comment mode with HUMAN_LOGIN: the native reviews of this login are events (approved, rejected and comment); nobody else's are. */
+  humanReviews?: { human: string };
+  /** The labels of the pull request before this event (the label memory of the dispatcher), or null when none is known. */
+  previousLabels?: string[] | null;
 }

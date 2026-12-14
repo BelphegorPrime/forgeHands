@@ -1,4 +1,4 @@
-import { agentBranch } from '../../agent/bot.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import type { HotfixWorkerBinding } from '../../types/contracts.ts';
 import { matchTag } from '../semver.ts';
 

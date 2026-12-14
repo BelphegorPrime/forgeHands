@@ -1,4 +1,5 @@
-import { type BotRules, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../agent/bot.ts';
+import type { NormalizeOptions } from '../types/contracts.ts';
+import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../utils/bot-rules.ts';
 import {
   decodeForgeCommitPrefix,
   decodeForgejoLabelSnapshot,
@@ -8,27 +9,7 @@ import {
 import type { BodyEditEvent, BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 
-export interface NormalizeOptions {
-  labelEvents?: boolean;
-  prLabels?: string[];
-  /** mainRed: the label of the route that reverts a merge after a red default branch (absent: no such route); revertOnRed: REVERT_ON_RED. */
-  ci?: { failure?: string; success?: string; mainRed?: string; revertOnRed?: boolean };
-  approved?: string;
-  pushes?: boolean;
-  /** REVIEW_WITHOUT_CI: a commit on an agent's or a bot's branch (a push, or a pull request opened or updated) is an event, to look for a repository without CI. */
-  branchPushes?: boolean;
-  /** VERDICT_SOURCE review or both: a native review (approved / rejected) is an event. */
-  reviews?: boolean;
-  /** Dependency bots (BOT_AUTHORS): their pull requests count like agent pull requests. `fixRounds` 0: a red commit and a round label start nothing. */
-  bots?: BotRules & { fixRounds: number };
-  /** COMMENT_RESTARTS and HUMAN_LOGIN: a comment of this login on an issue is an event (see normalizeComment). Absent: comments are ignored. */
-  comments?: { human: string };
-  reviewEpicComments?: boolean;
-  /** Comment mode with HUMAN_LOGIN: the native reviews of this login are events (approved, rejected and comment); nobody else's are. */
-  humanReviews?: { human: string };
-  /** The labels of the pull request before this event (the label memory of the dispatcher), or null when none is known. */
-  previousLabels?: string[] | null;
-}
+export type { NormalizeOptions } from '../types/contracts.ts';
 
 function allowedName(value: unknown, allowedRepos: Set<string>): string | null {
   const name = decodeForgeRepositoryName(value);

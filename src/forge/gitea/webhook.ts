@@ -1,4 +1,4 @@
-import { issueOfBranch, pullBranch } from '../../agent/bot.ts';
+import { issueOfBranch, pullBranch } from '../../utils/bot-rules.ts';
 import type { ForgeEvent, Json, NormalizedEvent } from '../../types.ts';
 import { type NormalizeOptions, normalizeEvent } from '../../webhook/events.ts';
 import { decodeForgeCommitPrefix, decodeForgeRepositoryName, decodePositiveForgeNumber } from '../payload-format.ts';

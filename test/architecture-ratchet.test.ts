@@ -77,8 +77,19 @@ test('the shared types in src/types.ts and src/types/ import no domain module, e
       (file) => file === 'src/types.ts' || file.startsWith('src/types/'),
       (edge) => !edge.to.startsWith('src/types') && !edge.to.startsWith('src/utils/'),
     ),
-    // The risk diff moved to the contracts; the webhook options are the next cut (the bot rules, step 2).
-    ['src/types/forge.ts -> src/webhook/events.ts'],
+    [],
+  );
+});
+
+test('nothing outside src/agent imports the agent bot shim; the naming lives in src/utils/bot-rules.ts', () => {
+  // Bot naming was in src/agent/bot.ts, so notify, webhook and release reached into the agent for a leaf function (step 2 of the migration).
+  // The shim stays for the agent's own imports; a new importer outside the agent fails here.
+  assert.deepEqual(
+    arrows(
+      (file) => !file.startsWith('src/agent/'),
+      (edge) => edge.to === 'src/agent/bot.ts',
+    ),
+    [],
   );
 });
 

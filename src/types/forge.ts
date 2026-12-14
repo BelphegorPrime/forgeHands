@@ -1,7 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { RiskDiff } from './contracts.ts';
 import type { Json, NormalizedEvent } from '../types.ts';
-import type { NormalizeOptions } from '../webhook/events.ts';
+import type { NormalizeOptions, RiskDiff } from './contracts.ts';
 
 /** The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). */
 export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab';

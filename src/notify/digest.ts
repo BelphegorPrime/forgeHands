@@ -1,4 +1,4 @@
-import { issueOfBranch, pullBranch } from '../agent/bot.ts';
+import { issueOfBranch, pullBranch } from '../utils/bot-rules.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
 import type { JobStore } from '../store/jobs.ts';

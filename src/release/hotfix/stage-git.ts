@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
-import { agentBranch } from '../../agent/bot.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import type { stageHotfixMetadata } from './stage-metadata.ts';
 import { readHotfixWorker } from './worker.ts';
 
