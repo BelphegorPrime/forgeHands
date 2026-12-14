@@ -8,6 +8,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { ticketKey } from '../utils/keys.ts';
+import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 import { agentBranch, pullBranch } from './bot.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
@@ -65,7 +66,6 @@ export const ESCALATE_LABEL = 'ai:escalate';
 export type Exists = (path: string) => Promise<boolean | null>;
 
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
-const FENCE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
 // A path: optional ./, slash-separated names, an extension that starts with a letter (so `1.5` or `v0.9.7` are no paths). Globs (`*`)
 // and folders do not match, so they are not checked.
 const PATH = /^(?:\.\/)?[\w@+.-]+(?:\/[\w@+.-]+)*\.[A-Za-z][A-Za-z0-9]*$/;
@@ -252,15 +252,15 @@ interface Heading {
 // The headings of the body, skipping those inside a fenced code block (a "# comment" in a shell block is not a heading).
 function headingsOf(lines: string[]): Heading[] {
   const found: Heading[] = [];
-  let fence: string | null = null;
+  let fence: FenceMark | null = null;
   lines.forEach((line, index) => {
-    const open = FENCE.exec(line);
     if (fence !== null) {
-      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) fence = null;
+      if (closesFence(line, fence)) fence = null;
       return;
     }
-    if (open) {
-      fence = open[1];
+    const opening = openingFence(line);
+    if (opening) {
+      fence = opening;
       return;
     }
     const heading = HEADING.exec(line);
@@ -293,14 +293,14 @@ function section(
 // The bodies of the closed fenced blocks of these lines (an unclosed block is not one).
 function fencedBlocks(lines: string[]): string[] {
   const blocks: string[] = [];
-  let open: { marker: string; text: string[] } | null = null;
+  let open: { fence: FenceMark; text: string[] } | null = null;
   for (const line of lines) {
-    const fence = FENCE.exec(line);
     if (open === null) {
-      if (fence) open = { marker: fence[1], text: [] };
+      const opening = openingFence(line);
+      if (opening) open = { fence: opening, text: [] };
       continue;
     }
-    if (fence && fence[1][0] === open.marker[0] && fence[1].length >= open.marker.length && !fence[2].trim()) {
+    if (closesFence(line, open.fence)) {
       blocks.push(open.text.join('\n'));
       open = null;
     } else open.text.push(line);
@@ -360,10 +360,10 @@ function relativeModuleReference(specifier: string): string | null {
 // an explicit relative module reference is accepted there too because its quotes identify it as a specifier.
 function interfaceCandidates(lines: string[], indexes: number[]): { path: string; line: number; source: string }[] {
   const found: { path: string; line: number; source: string }[] = [];
-  let fence: string | null = null;
+  let fence: FenceMark | null = null;
   for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
     const source = lines[index];
-    const open = FENCE.exec(source);
+    const opening = openingFence(source);
     const candidates = new Map<string, { path: string; at: number }>();
     const add = (candidate: string | null, at: number) => {
       if (!candidate) return;
@@ -393,7 +393,7 @@ function interfaceCandidates(lines: string[], indexes: number[]): { path: string
     }
 
     if (fence !== null) {
-      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) {
+      if (closesFence(source, fence)) {
         fence = null;
         continue;
       }
@@ -403,8 +403,8 @@ function interfaceCandidates(lines: string[], indexes: number[]): { path: string
         const path = stepPath(original, false);
         if (path) addPathCandidate(relativeModuleReference(original) ?? path, token.index);
       }
-    } else if (open) {
-      fence = open[1];
+    } else if (opening) {
+      fence = opening;
       continue;
     } else {
       const spans = [...source.matchAll(/`([^`\n]+)`/g)];
@@ -423,19 +423,19 @@ function interfaceCandidates(lines: string[], indexes: number[]): { path: string
 // Keep each body's line once even when nested Steps headings cover the same line.
 function stepPaths(lines: string[], indexes: number[]): { path: string; line: number; source: string }[] {
   const found: { path: string; line: number; source: string }[] = [];
-  let fence: string | null = null;
+  let fence: FenceMark | null = null;
   for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
     const source = lines[index];
-    const open = FENCE.exec(source);
+    const opening = openingFence(source);
     let paths: (string | null)[];
     if (fence !== null) {
-      if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !open[2].trim()) {
+      if (closesFence(source, fence)) {
         fence = null;
         continue;
       }
       paths = source.split(/[\s,;()<>"'|`]+/).map((token) => stepPath(token, true));
-    } else if (open) {
-      fence = open[1];
+    } else if (opening) {
+      fence = opening;
       continue;
     } else {
       const spans = [...source.matchAll(/`([^`\n]+)`/g)];
@@ -878,7 +878,10 @@ export class TicketPreflight {
               posted = true;
             }
           } catch (error) {
-            this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
+            this.logger.error(
+              repository + '#' + number + ': could not comment the pre-flight:',
+              (error as Error).message,
+            );
           }
         }
       } else {
@@ -894,7 +897,10 @@ export class TicketPreflight {
           );
           if (!dry) this.jobs.note(key, now);
         } catch (error) {
-          this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
+          this.logger.error(
+            repository + '#' + number + ': could not comment the pre-flight:',
+            (error as Error).message,
+          );
         }
       }
     }

@@ -1,15 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { PREFLIGHT_REJECTION, splitViolations, ticketRevision, ticketViolations } from '../src/agent/preflight.ts';
 import { preflightNoteLines } from '../src/agent/prompt.ts';
-import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
+import { JobStore } from '../src/store/jobs.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -169,6 +169,13 @@ test('rule 1 always rejects a path named in Steps but not listed in Files, whate
   assert.deepEqual(blockingRules(found), [1]);
   assert.deepEqual(blockingRules(found, []), [1]);
   assert.deepEqual(blockingRules(found, [1, 2, 3]), [1]);
+});
+
+test('a line with a backtick in its info string opens no fence, so the Steps paths after it are checked', async () => {
+  const body = ['## Steps', '```sh `cmd`', 'Change `src/b.ts`.', '## Files', '- `src/a.ts`'].join('\n');
+  const rule1 = (await ticketViolations(body)).filter(({ rule }) => rule === 1);
+  assert.equal(rule1.length, 1);
+  assert.match(rule1[0].text, /`src\/b\.ts` is named in Steps but not listed in Files/);
 });
 
 test('rule 1 reports normalized occurrences in body order without consulting branch existence', async () => {
@@ -561,7 +568,6 @@ test('a scope finding outranks a legacy one: ai:escalate, not the planner, and t
   assert.doesNotMatch(forge.comments[0].body, /planner/);
 });
 
-
 test('an edited ticket is a new revision and is commented again', async () => {
   const broken = ['## Steps', '1. Do it.'].join('\n');
   const { dispatcher, forge } = await build({ SPLIT_LABEL: 'ai:plan' });
@@ -857,16 +863,30 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   assert.equal(found[0].blockable, true);
   assert.equal(found[0].line, 4);
   assert.equal(found[0].source, '- `src/interfaces.ts`');
-  assert.match(found[0].text, /^line 4: `src\/interfaces\.ts` is named in Interfaces but not listed in Files: - \\`src\/interfaces\.ts\\`$/);
+  assert.match(
+    found[0].text,
+    /^line 4: `src\/interfaces\.ts` is named in Interfaces but not listed in Files: - \\`src\/interfaces\.ts\\`$/,
+  );
   assert.deepEqual(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/interfaces.ts`'])), []);
-  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']), async () => true)), [6]);
+  assert.deepEqual(
+    rulesOf(await ticketViolations(withInterfaces(['- `src/interfaces.ts`'], ['- `src/a.ts`']), async () => true)),
+    [6],
+  );
 
   const extensionless = withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/a.ts`']);
   const moduleFound = await ticketViolations(extensionless);
   assert.deepEqual(rulesOf(moduleFound), [6]);
   assert.match(moduleFound[0].text, /`\.\/knowledge\/rules` is named in Interfaces but not listed in Files/);
-  assert.deepEqual(await ticketViolations(withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`'])), []);
-  assert.deepEqual(await ticketViolations(withInterfaces(['- `./knowledge/rules`'], ['- `src/knowledge/rules.ts`'])), []);
+  assert.deepEqual(
+    await ticketViolations(
+      withInterfaces(["- import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`']),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await ticketViolations(withInterfaces(['- `./knowledge/rules`'], ['- `src/knowledge/rules.ts`'])),
+    [],
+  );
 
   const nonPaths = withInterfaces(
     [
@@ -882,8 +902,15 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   );
   assert.deepEqual(await ticketViolations(nonPaths), []);
 
-  assert.deepEqual(rulesOf(await ticketViolations(withInterfaces(["- import { x } from './src/example.js';"], ['- `src/example.ts`']))), [6]);
-  const sameLineDuplicate = await ticketViolations(withInterfaces(['- `./src/dup.ts` and `src/dup.ts`'], ['- `src/a.ts`']));
+  assert.deepEqual(
+    rulesOf(
+      await ticketViolations(withInterfaces(["- import { x } from './src/example.js';"], ['- `src/example.ts`'])),
+    ),
+    [6],
+  );
+  const sameLineDuplicate = await ticketViolations(
+    withInterfaces(['- `./src/dup.ts` and `src/dup.ts`'], ['- `src/a.ts`']),
+  );
   assert.deepEqual(rulesOf(sameLineDuplicate), [6]);
   const fencedRelative = await ticketViolations(withInterfaces(['```ts', './example.ts', '```'], ['- `src/a.ts`']));
   assert.deepEqual(rulesOf(fencedRelative), [6]);
@@ -900,7 +927,10 @@ test('rule 6 checks paths and explicit relative module references named in Inter
   const duplicates = withInterfaces(['- `src/dup.ts`', '- `src/dup.ts`'], ['- `src/a.ts`']);
   const duplicateFound = await ticketViolations(duplicates);
   assert.deepEqual(rulesOf(duplicateFound), [6, 6]);
-  assert.deepEqual(duplicateFound.map((violation) => violation.line), [4, 5]);
+  assert.deepEqual(
+    duplicateFound.map((violation) => violation.line),
+    [4, 5],
+  );
   // Rule 6 is a scope finding: it rejects even with TICKET_PREFLIGHT_BLOCK=none.
   assert.deepEqual(blockingRules(duplicateFound, []), [6, 6]);
 });
@@ -1442,7 +1472,10 @@ test('forgeHands#94: the test harnesses named in Steps but omitted from Files ar
   // The exists stub answers true for everything: an existing-but-unlisted path is still a scope gap.
   const found = await ticketViolations(FORGEHANDS_94, async () => true);
   assert.deepEqual(rulesOf(found), [1, 1]);
-  assert.deepEqual(found.map((violation) => violation.line), [11, 11]);
+  assert.deepEqual(
+    found.map((violation) => violation.line),
+    [11, 11],
+  );
   assert.match(found[0].text, /`test\/epic-gaps\.test\.ts` is named in Steps but not listed in Files/);
   assert.match(found[1].text, /`test\/epic-sweep\.test\.ts` is named in Steps but not listed in Files/);
   assert.ok(found.every((violation) => violation.scope === true));
@@ -1482,7 +1515,10 @@ test('a scope gap is reported with Files absent, Files empty, the path already o
   assert.deepEqual(rulesOf(await ticketViolations(unlisted, async () => true)), [1]);
   const duplicate = await ticketViolations(repeated, async () => true);
   assert.deepEqual(rulesOf(duplicate), [1, 1]);
-  assert.deepEqual(duplicate.map((violation) => violation.line), [2, 3]);
+  assert.deepEqual(
+    duplicate.map((violation) => violation.line),
+    [2, 3],
+  );
 });
 
 test('a local extensionless module is a scope gap until a listed source file has it; package, export and URL names are not gaps', async () => {
@@ -1504,13 +1540,20 @@ test('a local extensionless module is a scope gap until a listed source file has
     [6],
   );
   assert.deepEqual(
-    await ticketViolations(withInterfaces(["import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`'])),
+    await ticketViolations(
+      withInterfaces(["import { rules } from './knowledge/rules';"], ['- `src/knowledge/rules.ts`']),
+    ),
     [],
   );
   assert.deepEqual(
     await ticketViolations(
       withInterfaces(
-        ["- import fs from 'node:fs';", "- import pkg from '@scope/pkg';", '- export function foo() {}', '- https://example.com/a/b.ts'],
+        [
+          "- import fs from 'node:fs';",
+          "- import pkg from '@scope/pkg';",
+          '- export function foo() {}',
+          '- https://example.com/a/b.ts',
+        ],
         ['- `src/a.ts`'],
       ),
     ),
@@ -1544,15 +1587,22 @@ test('a mixed ticket with more than six scope gaps reports every gap with its or
   const found = await ticketViolations(body);
   assert.equal(found.length, 9);
   assert.deepEqual(rulesOf(found), [1, 1, 1, 1, 1, 6, 6, 6, 6]);
-  assert.deepEqual(found.map((violation) => violation.line), [2, 3, 4, 5, 6, 9, 10, 11, 12]);
+  assert.deepEqual(
+    found.map((violation) => violation.line),
+    [2, 3, 4, 5, 6, 9, 10, 11, 12],
+  );
   const sourceLines = body.split('\n');
   for (const violation of found) {
     assert.equal(violation.scope, true);
-    assert.match(violation.text, new RegExp('^line ' + violation.line + ': `src/(?:step|iface)-\\d\\.ts` is named in (?:Steps|Interfaces) but not listed in Files: '));
-    assert.ok(
-      violation.text.endsWith(sourceLines[violation.line - 1].replaceAll('`', '\\`')),
+    assert.match(
       violation.text,
+      new RegExp(
+        '^line ' +
+          violation.line +
+          ': `src/(?:step|iface)-\\d\\.ts` is named in (?:Steps|Interfaces) but not listed in Files: ',
+      ),
     );
+    assert.ok(violation.text.endsWith(sourceLines[violation.line - 1].replaceAll('`', '\\`')), violation.text);
   }
 });
 
@@ -1587,4 +1637,3 @@ test('forgeHands#224 dispatch replay: the rejection comments once, relabels, sta
   assert.equal(starts().length, 1);
   assert.equal(forge.comments.length, 1);
 });
-

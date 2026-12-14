@@ -1,19 +1,18 @@
 import type { Comment, Forge, Issue } from '../types/forge.ts';
+import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 import { isOperatorQuestionLine } from '../utils/markers.ts';
 
+// A question marker inside a fenced block is quoted text, not a question of the operator.
 function hasQuestionMarker(body: string): boolean {
-  let fence: { char: string; width: number } | undefined;
+  let fence: FenceMark | undefined;
   for (const raw of body.split(/\r?\n/)) {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw);
     if (fence) {
-      if (delimiter && delimiter[1][0] === fence.char && delimiter[1].length >= fence.width && !delimiter[2].trim()) {
-        fence = undefined;
-      }
-    } else if (delimiter && (delimiter[1][0] !== '`' || !delimiter[2].includes('`'))) {
-      fence = { char: delimiter[1][0], width: delimiter[1].length };
-    } else if (isOperatorQuestionLine(raw)) {
-      return true;
+      if (closesFence(raw, fence)) fence = undefined;
+      continue;
     }
+    const opening = openingFence(raw);
+    if (opening) fence = opening;
+    else if (isOperatorQuestionLine(raw)) return true;
   }
   return false;
 }

@@ -1,4 +1,5 @@
 import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 
 interface Ticket {
   title: string;
@@ -16,7 +17,6 @@ interface Item {
 }
 
 const listItem = /^( {0,3})(?:[-+*]|\d{1,9}[.)])([ \t]+)(\S.*)$/;
-const fenceStart = /^( {0,3})(`{3,}(?!`)([^`\n]*)|~{3,}(?!~)(.*))$/;
 const span = /(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)/g;
 const field =
   /(?:^|[ \t]+)(?:(Fix|Verify|Verification|Acceptance):|(\*\*|__)(Fix|Verify|Verification|Acceptance)(?::\2|\2:))/gi;
@@ -35,16 +35,14 @@ function sectionName(line: string): string {
     .toLowerCase();
 }
 
-function readFence(lines: string[], start: number, indent: number, opening: RegExpMatchArray): Fence {
-  const marker = opening[2].match(/^[`~]+/)![0];
-  const closing = new RegExp('^ {0,3}' + marker[0] + '{' + marker.length + ',}[ \\t]*$');
+function readFence(lines: string[], start: number, indent: number, opening: FenceMark, openingIndent: number): Fence {
   const command: string[] = [];
   for (let end = start + 1; end < lines.length; end++) {
     const line = lines[end];
     if (line.trim() && !line.startsWith(' '.repeat(indent))) return { command: '', end: end - 1, valid: false };
     const content = line.length < indent ? '' : line.slice(indent);
-    if (closing.test(content)) return { command: command.join('\n'), end, valid: true };
-    command.push(content.slice(Math.min(opening[1].length, content.match(/^ */)![0].length)));
+    if (closesFence(content, opening)) return { command: command.join('\n'), end, valid: true };
+    command.push(content.slice(Math.min(openingIndent, content.match(/^ */)![0].length)));
   }
   return { command: '', end: lines.length - 1, valid: false };
 }
@@ -62,9 +60,10 @@ function gapSections(lines: string[]): Item[][] {
     }
     const continuation = indent > 0 && line.startsWith(' '.repeat(indent));
     const content = continuation ? line.slice(indent) : line;
-    const opening = content.match(fenceStart);
+    const opening = openingFence(content);
     if (opening) {
-      const fence = readFence(lines, i, continuation ? indent : 0, opening);
+      const openingIndent = content.match(/^ */)![0].length;
+      const fence = readFence(lines, i, continuation ? indent : 0, opening, openingIndent);
       i = fence.end;
       if (continuation && item) {
         if (item.fence) item.invalid = true;

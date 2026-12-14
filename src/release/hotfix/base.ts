@@ -1,3 +1,4 @@
+import { closesFence, type FenceMark, openingFence } from '../../utils/markdown-fence.ts';
 import { compareSemVer, formatSemVer, matchTag, parseSemVer } from '../semver.ts';
 
 const maintenanceBranch = /^release\/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -11,21 +12,20 @@ export interface HotfixReleaseRef {
 }
 
 export type HotfixBranchEvidence =
-  | { kind: 'absent' }
-  | { kind: 'unknown' }
-  | { kind: 'present'; branch: string; tip: string; verifiedAncestor: string };
+  { kind: 'absent' } | { kind: 'unknown' } | { kind: 'present'; branch: string; tip: string; verifiedAncestor: string };
 
+// A Base line inside a fenced block is quoted text. The block rules are the shared ones, so this reads the body as the forges render it.
 export function hotfixBaseFromBody(body: string): string | null {
-  let fence: string | null = null;
+  let fence: FenceMark | null = null;
   let base: string | null = null;
   for (const line of body.split('\n')) {
     if (fence !== null) {
-      if (line.trim().startsWith(fence) && /^[`~]+$/.test(line.trim())) fence = null;
+      if (closesFence(line, fence)) fence = null;
       continue;
     }
-    const delimiter = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (delimiter) {
-      fence = delimiter;
+    const opening = openingFence(line);
+    if (opening) {
+      fence = opening;
       continue;
     }
     const candidate = /^ {0,3}Base:\s*(\S+)\s*$/i.exec(line)?.[1];

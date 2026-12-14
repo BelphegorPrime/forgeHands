@@ -1,4 +1,5 @@
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 
 function literalPath(path: string): boolean {
   return (
@@ -10,7 +11,7 @@ function literalPath(path: string): boolean {
 }
 
 function scanLines(lines: string[]) {
-  let fence: { marker: string; indent: number; openingLine: number } | undefined;
+  let fence: { mark: FenceMark; indent: number; openingLine: number } | undefined;
   let listIndent = 0;
   return lines.map((original, index) => {
     if (fence && fence.indent && /\S/.test(original) && !original.startsWith(' '.repeat(fence.indent))) {
@@ -18,8 +19,7 @@ function scanLines(lines: string[]) {
     }
     if (fence) {
       const openingLine = fence.openingLine;
-      const close = /^ {0,3}(`+|~+)[ \t]*$/.exec(original.slice(fence.indent))?.[1];
-      if (close && close[0] === fence.marker[0] && close.length >= fence.marker.length) fence = undefined;
+      if (closesFence(original.slice(fence.indent), fence.mark)) fence = undefined;
       return {
         plain: false,
         standalone: false,
@@ -39,9 +39,8 @@ function scanLines(lines: string[]) {
     } else if (!continued && /\S/.test(original)) {
       listIndent = 0;
     }
-    const open = /^ {0,3}(`{3,})([^`]*$)|^ {0,3}(~{3,})/.exec(line);
-    const marker = open?.[1] ?? open?.[3];
-    if (marker) fence = { marker, indent: listIndent, openingLine: index };
+    const opening = openingFence(line);
+    if (opening) fence = { mark: opening, indent: listIndent, openingLine: index };
     const plain = !fence && !continued && !/^(?: {0,3}>| {4}| {0,3}\t)/.test(original);
     return { plain, standalone: plain && !item, openFence: fence !== undefined, openingLine: fence?.openingLine };
   });
