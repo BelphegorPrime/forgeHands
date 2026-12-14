@@ -76,6 +76,8 @@ const METRICS = [
   'forgehands_merges_reverted_total',
   'forgehands_merges_total',
   'forgehands_notifications_total',
+  'forgehands_npm_artifact_journal_available',
+  'forgehands_npm_artifact_releases',
   'forgehands_nudges_total',
   'forgehands_openhands_api_errors_total',
   'forgehands_openhands_start_requests_total',
