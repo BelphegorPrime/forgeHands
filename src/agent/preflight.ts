@@ -23,6 +23,8 @@ import { agentBranch, pullBranch } from './bot.ts';
 // advisory: they never reject, and their notes go into the worker's prompt. The weaker form of rule 4 (a listed file is missing, but another
 // listed file exists or Steps say that files are created) is advisory only.
 // A scope rejection gets ESCALATE_LABEL (ai:escalate) and never the planner or BLOCKED_LABEL; a legacy rejection keeps its routing.
+// A scope rejection names every finding in source order; a mixed one caps only its legacy findings. Above 6000 characters it is posted in
+// numbered parts, each with the closing sentence, so nothing is cut.
 // Headings are read: Steps, Files (or "Exact files", the heading of WAIT_FOR_SAME_FILES) and Acceptance. A forge that cannot read files
 // makes rule 4 unknown, and unknown counts as no violation.
 // The pre-flight is skipped for a ticket that was worked on before (an issue run in the ledger) or whose pull request branch (ai/issue-<n>)
@@ -148,11 +150,98 @@ const CREATES =
   /\b(create|creates|created|creating|add|adds|added|adding|new|emit|emits|emitted|emitting|write|writes|written|writing|generate|generates|generated|generating|introduce|introduces|introduced|scaffold|scaffolds)\b/i;
 // The first segment of a URL-like path (forge.example/owner/repo): a host, not a folder.
 const HOST = /\.(com|org|net|io|dev|codes|local|example|app|de|eu)$/i;
-// The most violations a rejection comment names; the rest is counted ("and N more").
+// The most legacy violations a rejection comment names; the rest is counted ("and N more"). Scope findings are never capped.
 const LIST_LIMIT = 6;
+// The longest rejection comment a forge accepts, counting its prefix, part number and closing sentence.
+const COMMENT_LIMIT = 6000;
 // Pull requests read per page, and the pages read when a ticket's pull request is looked for.
 const PULL_PAGE = 50;
 const PULL_PAGES = 5;
+
+// A scope finding shows its source line, so the worker can find the text that named the missing file. Rule 5 has no line when Files is absent.
+function scopeFindingLine(violation: Violation): string {
+  const head = '- rule ' + violation.rule + ': ';
+  if (violation.line === undefined) return head + violation.text;
+  return head + 'line ' + violation.line + ': ' + violation.text.replace(/^line \d+: /, '');
+}
+
+// Every scope finding, grouped by rule and in source order within each rule. A rejection never hides one behind the six-entry cap.
+function scopeFindingLines(violations: Violation[]): string[] {
+  const order: number[] = [];
+  const byRule = new Map<number, Violation[]>();
+  for (const violation of violations) {
+    if (violation.scope !== true) continue;
+    const list = byRule.get(violation.rule);
+    if (list) list.push(violation);
+    else {
+      byRule.set(violation.rule, [violation]);
+      order.push(violation.rule);
+    }
+  }
+  return order.flatMap((rule) =>
+    (byRule.get(rule) as Violation[])
+      .slice()
+      .sort((a, b) => (a.line ?? Number.MAX_SAFE_INTEGER) - (b.line ?? Number.MAX_SAFE_INTEGER))
+      .map(scopeFindingLine),
+  );
+}
+
+// The legacy part of a mixed rejection keeps the old six-entry cap; the scope findings above are not counted in it.
+function legacyFindingLines(violations: Violation[]): string[] {
+  const legacy = violations.filter((violation) => violation.scope !== true);
+  const shown = legacy.slice(0, LIST_LIMIT).map((violation) => '- rule ' + violation.rule + ': ' + violation.text);
+  if (legacy.length > LIST_LIMIT) shown.push('- and ' + (legacy.length - LIST_LIMIT) + ' more');
+  return shown;
+}
+
+// One part of a scope rejection: the header keeps PREFLIGHT_REJECTION and adds the part number the reader needs.
+function partHeader(part: number, total: number): string {
+  return PREFLIGHT_REJECTION + ' (part ' + part + '/' + total + '), so no worker starts on it:\n';
+}
+
+// Packs whole findings into parts of at most COMMENT_LIMIT characters; a finding longer than a part is split so no text is lost.
+function packParts(lines: string[], total: number, closing: string): string[] {
+  const parts: string[] = [];
+  const queue = [...lines];
+  while (queue.length) {
+    const header = partHeader(parts.length + 1, total);
+    const room = COMMENT_LIMIT - header.length - closing.length;
+    if (room <= 0) throw new Error('the pre-flight comment header leaves no room for a finding');
+    let content = '';
+    while (queue.length) {
+      const line = queue[0];
+      const candidate = content ? content + '\n' + line : line;
+      if (candidate.length <= room) {
+        content = candidate;
+        queue.shift();
+      } else if (content) {
+        break;
+      } else {
+        content = line.slice(0, room);
+        const rest = line.slice(room);
+        if (rest) queue[0] = rest;
+        else queue.shift();
+        break;
+      }
+    }
+    parts.push(header + content + closing);
+  }
+  return parts;
+}
+
+// A scope rejection stays one comment when it fits; otherwise every part is numbered, so a reader can see that nothing was cut.
+function scopeComments(lines: string[], closing: string): string[] {
+  const single = PREFLIGHT_REJECTION + ', so no worker starts on it:\n' + lines.join('\n') + closing;
+  if (single.length <= COMMENT_LIMIT) return [single];
+  let total = 2;
+  let parts: string[] = [];
+  for (let attempt = 0; attempt < 100; attempt++) {
+    parts = packParts(lines, total, closing);
+    if (parts.length === total) break;
+    total = Math.max(2, parts.length);
+  }
+  return parts;
+}
 
 interface Heading {
   index: number;
@@ -769,32 +858,44 @@ export class TicketPreflight {
     );
 
     if (fresh) {
-      const shown = violations.slice(0, LIST_LIMIT).map((v) => '- rule ' + v.rule + ': ' + v.text);
-      if (violations.length > LIST_LIMIT) shown.push('- and ' + (violations.length - LIST_LIMIT) + ' more');
-      const rules = shown.join('\n');
       const next = scopeRejection
         ? 'The ticket gets the label ' + ESCALATE_LABEL + ' and no worker starts on it.'
         : split
           ? 'It goes back to the planner (' + split + ') to be written again.'
           : 'A human has to fix the ticket and set its label again.';
+      const closing = '\n' + next + ' This comment is written once per revision of the ticket.';
       // A scope rejection is a hand-off to ai:escalate, not to the human of BLOCKED_LABEL, so it carries no mention.
       const mention = scopeRejection || split ? '' : mentionOf(this.config);
-      try {
-        await this.forge.addComment(
-          repository,
-          number,
-          mention +
-            PREFLIGHT_REJECTION +
-            ', so no worker starts on it:\n' +
-            rules +
-            '\n' +
-            next +
-            ' This comment is written once per revision of the ticket.',
-          'issue',
-        );
-        if (!dry) this.jobs.note(key, now);
-      } catch (error) {
-        this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
+      if (scopeRejection) {
+        // All parts are tried in this call; the revision is marked after the first one lands, so a replay posts nothing.
+        const bodies = scopeComments([...scopeFindingLines(violations), ...legacyFindingLines(violations)], closing);
+        let posted = false;
+        for (const body of bodies) {
+          try {
+            await this.forge.addComment(repository, number, body, 'issue');
+            if (!dry && !posted) {
+              this.jobs.note(key, now);
+              posted = true;
+            }
+          } catch (error) {
+            this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
+          }
+        }
+      } else {
+        const shown = violations.slice(0, LIST_LIMIT).map((v) => '- rule ' + v.rule + ': ' + v.text);
+        if (violations.length > LIST_LIMIT) shown.push('- and ' + (violations.length - LIST_LIMIT) + ' more');
+        const rules = shown.join('\n');
+        try {
+          await this.forge.addComment(
+            repository,
+            number,
+            mention + PREFLIGHT_REJECTION + ', so no worker starts on it:\n' + rules + closing,
+            'issue',
+          );
+          if (!dry) this.jobs.note(key, now);
+        } catch (error) {
+          this.logger.error(repository + '#' + number + ': could not comment the pre-flight:', (error as Error).message);
+        }
       }
     }
 

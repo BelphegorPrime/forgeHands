@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Dispatcher } from '../src/agent/dispatch.ts';
-import { splitViolations, ticketRevision, ticketViolations } from '../src/agent/preflight.ts';
+import { PREFLIGHT_REJECTION, splitViolations, ticketRevision, ticketViolations } from '../src/agent/preflight.ts';
 import { preflightNoteLines } from '../src/agent/prompt.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
@@ -1007,7 +1007,7 @@ test('a rejected ticket without a pull request is routed to the planner and no p
   assert.deepEqual(forge.closed, []);
 });
 
-test('the rejection comment names at most six violations and counts the rest', async () => {
+test('the rejection comment shows every scope finding in source order', async () => {
   const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => '`src/x' + i + '.ts`');
   const broken = [
     '## Steps',
@@ -1028,9 +1028,102 @@ test('the rejection comment names at most six violations and counts the rest', a
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(result.status, 'ticket_rejected');
   const body = forge.comments[0].body;
-  assert.equal(body.split('\n').filter((line) => line.startsWith('- rule 1: ')).length, 6);
+  const lines = body.split('\n').filter((line) => line.startsWith('- rule 1: '));
+  assert.equal(lines.length, 8);
+  assert.deepEqual(
+    lines.map((line) => /`src\/x(\d+)\.ts`/.exec(line)?.[1]),
+    ['1', '2', '3', '4', '5', '6', '7', '8'],
+  );
+  assert.doesNotMatch(body, /- and \d+ more/);
+});
+
+test('a scope rejection over 6000 characters is split into numbered parts without losing findings', async () => {
+  const paths = Array.from({ length: 14 }, (_, i) => 'src/' + i + '-' + 'a'.repeat(230) + '.ts');
+  const broken = [
+    '## Steps',
+    ...paths.map((path, i) => i + 1 + '. Change `' + path + '`.'),
+    '## Files',
+    '- `src/listed.ts`',
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const { dispatcher, forge, jobs } = await build({ SPLIT_LABEL: 'ai:plan' }, ['ai:ready']);
+  const result = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(result.status, 'ticket_rejected');
+  assert.equal(forge.comments.length, 2);
+  const bodies = forge.comments.map((comment) => comment.body);
+  for (const [index, body] of bodies.entries()) {
+    assert.ok(body.length <= 6000, 'part ' + (index + 1) + ' is ' + body.length + ' characters');
+    assert.ok(body.startsWith(PREFLIGHT_REJECTION));
+    assert.match(body, new RegExp('\\(part ' + (index + 1) + '/2\\)'));
+    assert.match(
+      body,
+      /The ticket gets the label ai:escalate and no worker starts on it\. This comment is written once per revision of the ticket\.$/,
+    );
+  }
+  const joined = bodies.join('\n');
+  assert.equal(joined.split('\n').filter((line) => line.startsWith('- rule 1: ')).length, paths.length);
+  paths.forEach((path, i) => {
+    assert.ok(joined.includes('- rule 1: line ' + (i + 2) + ': `' + path + '`'), 'missing finding for ' + path);
+  });
+  assert.equal(jobs.noted('preflight:owner/hello#1:' + ticketRevision('T', broken)), true);
+  // Replaying the same revision posts nothing again.
+  forge.labels = ['ai:ready'];
+  await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(forge.comments.length, 2);
+});
+
+test('a mixed rejection shows every scope finding and caps only the legacy findings', async () => {
+  const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'src/y' + i + '.ts');
+  const broken = [
+    '## Steps',
+    '1. Change `src/scope.ts`.',
+    '2. Do it.',
+    '## Files',
+    ...names.map((name) => '- `' + name + '`'),
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '4' },
+    ['ai:ready'],
+    names,
+  );
+  const result = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(result.status, 'ticket_rejected');
+  const body = forge.comments[0].body;
+  assert.equal(body.split('\n').filter((line) => line.startsWith('- rule 1: ')).length, 1);
+  assert.equal(body.split('\n').filter((line) => line.startsWith('- rule 4: ')).length, 6);
   assert.match(body, /- and 2 more/);
-  assert.doesNotMatch(body, /- rule 1: line 2: `src\/x7\.ts`/);
+});
+
+test('a legacy rejection keeps the six-entry cap and the remainder count', async () => {
+  const names = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => 'src/z' + i + '.ts');
+  const broken = [
+    '## Steps',
+    '1. Do it.',
+    '## Files',
+    ...names.map((name) => '- `' + name + '`'),
+    '## Acceptance',
+    '```sh',
+    'npm test',
+    '```',
+  ].join('\n');
+  const { dispatcher, forge } = await build(
+    { SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '4' },
+    ['ai:ready'],
+    names,
+  );
+  const result = await dispatcher.enqueue(ticket('ai:ready', broken));
+  assert.equal(result.status, 'ticket_rejected');
+  const body = forge.comments[0].body;
+  assert.equal(body.split('\n').filter((line) => line.startsWith('- rule 4: ')).length, 6);
+  assert.match(body, /- and 2 more/);
+  assert.doesNotMatch(body, /`src\/z7\.ts`/);
 });
 
 test('the pre-flight counts its results and the rules it rejects', async () => {
