@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createStateFiles, type StateFiles } from '../runtime/files.ts';
+import { resolveFileService } from '../runtime/file-services.ts';
+import type { StateFiles } from '../runtime/files.ts';
 import {
   decodeLimitRecord,
   decodeRuntimeLimitRecord,
@@ -312,7 +313,7 @@ export class JobStore {
 
   private readonly files: StateFiles;
 
-  constructor(file: string, logger: Logger = console, files: StateFiles = createStateFiles()) {
+  constructor(file: string, logger: Logger = console, files: StateFiles = resolveFileService()) {
     this.files = files;
     this.file = file;
     this.logger = logger;

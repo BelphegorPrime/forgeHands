@@ -1,4 +1,5 @@
-import { createStateFiles, type StateFiles } from '../runtime/files.ts';
+import { resolveFileService } from '../runtime/file-services.ts';
+import type { StateFiles } from '../runtime/files.ts';
 import { decodeRecord } from '../utils/decoder.ts';
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -11,7 +12,7 @@ export class DeliveryStore {
 
   private readonly files: StateFiles;
 
-  constructor(file: string, files: StateFiles = createStateFiles()) {
+  constructor(file: string, files: StateFiles = resolveFileService()) {
     this.files = files;
     this.file = file;
   }
