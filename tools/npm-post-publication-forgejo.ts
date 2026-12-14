@@ -196,7 +196,19 @@ export async function runForgejoNpmPostPublication(
         return null;
       }
     };
-    return await stage(
+    const tag = {
+      async observe(repository: string, tag: string) {
+        if (repository !== binding.repository || tag !== binding.tag) return { kind: 'unknown' } as const;
+        const response = await get('tags/' + encodeURIComponent(tag));
+        if (response.status === 404) return { kind: 'absent' } as const;
+        const info = await readJson(response);
+        const oid = row(info?.commit)?.sha;
+        return info?.name === tag && typeof oid === 'string' && isSha(oid)
+          ? ({ kind: 'present', commitSha: oid } as const)
+          : ({ kind: 'unknown' } as const);
+      },
+    };
+    const result = await stage(
       {
         enabled: true,
         binding,
@@ -212,22 +224,53 @@ export async function runForgejoNpmPostPublication(
           destination.repository === approvedDestination?.repository &&
           destination.base === approvedDestination?.base &&
           destination.file === approvedDestination?.file,
-        tag: {
-          async observe(repository, tag) {
-            if (repository !== binding.repository || tag !== binding.tag) return { kind: 'unknown' } as const;
-            const response = await get('tags/' + encodeURIComponent(tag));
-            if (response.status === 404) return { kind: 'absent' } as const;
-            const info = await readJson(response);
-            const oid = row(info?.commit)?.sha;
-            return info?.name === tag && typeof oid === 'string' && isSha(oid)
-              ? ({ kind: 'present', commitSha: oid } as const)
-              : ({ kind: 'unknown' } as const);
-          },
-        },
+        tag,
         recordStatus: npmReleaseStatusJournal(FH_NPM_STATUS_DIR),
         verification: { send },
       },
     );
+    const timeout =
+      'phase' in result &&
+      result.phase === 'artifact' &&
+      result.status === 'blocked' &&
+      result.reason === 'npm_artifact_wait_timeout';
+    const draft =
+      'phase' in result &&
+      result.phase === 'deployment' &&
+      (result.status === 'opened' || result.status === 'already_open')
+        ? result.pullRequest
+        : undefined;
+    if (!timeout && draft === undefined) return result;
+    // Prepare a handover only. No source-ticket write credential is supplied to this workflow.
+    try {
+      if (!(await publication(binding))) return result;
+      const source = await resolveDeploymentSource(binding);
+      if (!source) return result;
+      const currentTag = await tag.observe(binding.repository, binding.tag);
+      if (currentTag.kind !== 'present' || currentTag.commitSha !== binding.commitSha) return result;
+      const issueUrl = new URL('/' + binding.repository + '/issues/' + source.issue, server).href;
+      const changelogUrl = new URL(
+        '/' + binding.repository + '/src/commit/' + binding.commitSha + '/CHANGELOG.md#L' + source.changelogLine,
+        server,
+      ).href;
+      const draftUrl =
+        draft !== undefined && deployment && Number.isSafeInteger(draft) && draft > 0
+          ? new URL('/' + deployment.repository + '/pulls/' + draft, server).href
+          : undefined;
+      if (!timeout && !draftUrl) return result;
+      return {
+        ...result,
+        handover: {
+          issueUrl,
+          changelogUrl,
+          releaseTag: binding.tag,
+          commitSha: binding.commitSha,
+          ...(draftUrl ? { draftUrl, action: 'review_deployment_draft' } : { action: 'check_registry_propagation' }),
+        },
+      };
+    } catch {
+      return result;
+    }
   } catch {
     return denied('npm_workflow_unavailable');
   }
