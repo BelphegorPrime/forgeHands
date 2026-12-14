@@ -80,7 +80,12 @@ test('file settings load in direct mode and state stays together across service 
     }),
   );
   const directEnv = { ...env, OPENHANDS_API_KEY: 'test-secret', AGENT_SECRETS: 'FORGE_URL' };
-  const { config, jobs, deliveries } = createForgeHandsServices(directEnv);
+  const { config, jobs, deliveries, files } = createForgeHandsServices(directEnv);
+  const read = t.mock.method(files, 'readText');
+  assert.ok(jobs);
+  await jobs.load();
+  await deliveries.load();
+  assert.deepEqual(read.mock.calls.map(({ arguments: [path] }) => path), [jobs.file, deliveries.file]);
   assert.equal(config.mode, 'direct');
   assert.equal(config.runHistory, true);
   assert.equal(config.agentSecrets.FORGEJO_URL, 'https://forge.example');
