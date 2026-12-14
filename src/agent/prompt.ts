@@ -6,6 +6,7 @@ import { agentBranch } from './bot.ts';
 import type { CheckFacts } from './checks.ts';
 import { checkFactsLines } from './checks.ts';
 import { isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from './operator.ts';
+import { riskEvidenceLine } from './risk-review-line.ts';
 
 const OPEN = '<<<UNTRUSTED_ISSUE_TEXT';
 const CLOSE = 'UNTRUSTED_ISSUE_TEXT>>>';
@@ -53,7 +54,9 @@ export function workspaceName(event: ForgeEvent): string {
             : 'round';
   const suffix =
     mode === 'sensitive'
-      ? '-security-' + sha
+      ? event.risk_review
+        ? '-risk-' + event.risk_review.head.slice(0, 8) + '-' + event.risk_review.policy_revision.slice(0, 8)
+        : '-security-' + sha
       : mode === 'review'
         ? (event.rereview ? '-rereview-' : '-review-') + sha
         : mode === 'fix'
@@ -258,6 +261,17 @@ function buildPullRequestPrompt(
         '). It BEGINS with the line `## Security review: OK` or `## Security review: CONCERNS`, names the commit ' +
         ci.commit_sha.slice(0, 8) +
         ', then one line per check with the command run and its result. CONCERNS names the file, the line and what has to change. Name what you could not verify as "not verified".',
+      ...(event.risk_review
+        ? [
+            '4. The comment must ALSO contain, on a line of its own, exactly `' +
+              riskEvidenceLine({
+                head: event.risk_review.head,
+                mergeBase: event.risk_review.merge_base,
+                policyRevision: event.risk_review.policy_revision,
+              }) +
+              '`. Copy it character for character; a comment without it is ignored.',
+          ]
+        : []),
       'You do not push, do not edit files, do not merge and you set or remove NO label: the approval is not yours to give. Use at most 25 tool calls.',
       ...MARKED(issue),
     ].join('\n');
