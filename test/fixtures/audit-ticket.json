@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 1,
+  "retainedFromSequence": 1,
+  "highWaterSequence": 10,
+  "events": [
+    {
+      "schemaVersion": 1,
+      "eventId": "1111111111111111111111111111111111111111111111111111111111111111",
+      "sequence": 1,
+      "correlationId": "marcel/forgehands#issue42",
+      "actor": "operator",
+      "source": "forgejo",
+      "type": "issue",
+      "outcome": "observed",
+      "reasonCode": "observed",
+      "occurredAt": "2026-01-02T00:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "2222222222222222222222222222222222222222222222222222222222222222",
+      "sequence": 2,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "dispatch",
+      "outcome": "accepted",
+      "reasonCode": "requested",
+      "occurredAt": "2026-01-02T01:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "attemptId": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+      "route": "marcel/forgehands#pr42",
+      "revision": "abcdef0123456789abcdef0123456789abcdef01"
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sequence": 3,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "review",
+      "outcome": "unknown",
+      "reasonCode": "requested",
+      "occurredAt": "2026-01-02T02:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "evidence": [
+        {
+          "kind": "review",
+          "id": 7
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "4444444444444444444444444444444444444444444444444444444444444444",
+      "sequence": 4,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "operator",
+      "source": "forgejo",
+      "type": "hold",
+      "outcome": "accepted",
+      "reasonCode": "policy",
+      "occurredAt": "2026-01-02T03:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "5555555555555555555555555555555555555555555555555555555555555555",
+      "sequence": 5,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "openhands",
+      "type": "retry",
+      "outcome": "accepted",
+      "reasonCode": "retry",
+      "occurredAt": "2026-01-02T04:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "6666666666666666666666666666666666666666666666666666666666666666",
+      "sequence": 6,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "operator",
+      "source": "forgejo",
+      "type": "hold",
+      "outcome": "rejected",
+      "reasonCode": "policy",
+      "occurredAt": "2026-01-02T05:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "7777777777777777777777777777777777777777777777777777777777777777",
+      "sequence": 7,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "review",
+      "outcome": "accepted",
+      "reasonCode": "accepted",
+      "occurredAt": "2026-01-02T06:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "evidence": [
+        {
+          "kind": "review",
+          "id": 9
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "8888888888888888888888888888888888888888888888888888888888888888",
+      "sequence": 8,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "resolution",
+      "outcome": "accepted",
+      "reasonCode": "accepted",
+      "occurredAt": "2026-01-02T07:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "revision": "abcdef0123456789abcdef0123456789abcdef01"
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "9999999999999999999999999999999999999999999999999999999999999999",
+      "sequence": 9,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "merge",
+      "outcome": "accepted",
+      "reasonCode": "completed",
+      "occurredAt": "2026-01-02T08:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "evidence": [
+        {
+          "kind": "pull_request",
+          "id": 42
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "eventId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sequence": 10,
+      "correlationId": "marcel/forgehands#pr42",
+      "actor": "agent",
+      "source": "forgejo",
+      "type": "revert",
+      "outcome": "accepted",
+      "reasonCode": "failed",
+      "occurredAt": "2026-01-02T09:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "pullRequest": 42,
+      "evidence": [
+        {
+          "kind": "pull_request",
+          "id": 43
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "kind": "corrupt_record",
+      "sequence": 3,
+      "time": "2026-01-02T02:00:00.000Z",
+      "repository": "marcel/forgehands",
+      "issue": 42,
+      "correlationId": "marcel/forgehands#pr42"
+    }
+  ]
+}
