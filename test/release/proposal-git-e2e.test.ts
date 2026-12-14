@@ -20,9 +20,9 @@ import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
 import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
 import { runDeploymentStep } from '../../tools/rc-propose-deployment.ts';
-import { recordThrough } from '../helpers/record-forge.ts';
 import { parseRolloutOutcome } from '../../tools/rc-rollout-ticket.ts';
 import { build, quiet } from '../helpers/direct.ts';
+import { recordThrough } from '../helpers/record-forge.ts';
 
 test('a signed release request binds the exact merge, artifact, deployment draft and ticket feedback', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'release-proposal-pipeline-'));
@@ -464,6 +464,8 @@ test('a signed release request binds the exact merge, artifact, deployment draft
       assert.match(input.title, /^WIP: /);
       assert.ok(input.body.includes(mergeSha));
       assert.ok(input.body.includes(published.digest));
+      assert.ok(input.body.includes(primaryForge + '/marcel/forgeHands/issues/12'));
+      assert.match(input.body, new RegExp('/src/commit/' + mergeSha + '/CHANGELOG[.]md#L[1-9][0-9]*'));
       deploymentPull = {
         number: 14,
         title: input.title,
@@ -526,8 +528,8 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   });
   assert.equal(deployCalls, 0);
   const draft = { status: 'already_open', pullRequest: 14, branch: deployRef };
-  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment), draft);
-  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment), draft);
+  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment, (...args) => git(work, ...args)), draft);
+  assert.deepEqual(await runDeploymentStep(deployEnv, submitDeployment, (...args) => git(work, ...args)), draft);
   assert.equal(deployWrites, 1);
   assert.equal(git(deployBare, 'rev-parse', 'refs/heads/main'), deployBase);
   assert.equal(git(deployBare, 'diff', '--name-only', deployBase, deployRef), deployFile);

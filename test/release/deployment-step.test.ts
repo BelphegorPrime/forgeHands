@@ -29,6 +29,15 @@ const env = {
   RC_CONFIRMED_MERGE: receipt.commitSha,
 };
 
+const source = 'c'.repeat(40);
+const git = (...args: string[]) => {
+  if (args[0] === 'rev-list') return receipt.commitSha + ' ' + source;
+  if (args[0] === 'diff') return ['CHANGELOG.md', 'openapi.yaml', 'package-lock.json', 'package.json'].join('\0');
+  if (args[1]?.endsWith(':CHANGELOG.md')) return '# Changelog\n\n## 1.0.0-rc.10';
+  assert.equal(args[0], 'show');
+  return 'chore: release ' + receipt.tag + '\n\nRelease intent: issue #8, comment 12; source ' + source + '.';
+};
+
 test('deployment step consumes only the verified receipt for this authorized confirmation', async () => {
   const never = async () => assert.fail('must not start the deployment writer');
   assert.deepEqual(await runDeploymentStep({ ...env, RC_DEPLOYMENT_DRAFT: '' }, never), { status: 'disabled' });
@@ -42,20 +51,40 @@ test('deployment step consumes only the verified receipt for this authorized con
   ])
     assert.equal((await runDeploymentStep({ ...env, ...changed }, never)).status, 'blocked');
 
-  const result = await runDeploymentStep(env, async (observed, policy, token) => {
-    assert.deepEqual(observed, receipt);
-    assert.deepEqual(policy, {
-      enabled: true,
-      repository: 'owner/infra',
-      base: 'main',
-      path: 'compose.yaml',
-      image: receipt.image,
-      previousPin: env.RC_DEPLOYMENT_PREVIOUS_PIN,
-    });
-    assert.equal(token, 'fixture-only');
-    return { status: 'opened', pullRequest: 1, branch: 'deploy/release/' + receipt.tag };
-  });
+  const result = await runDeploymentStep(
+    env,
+    async (observed, policy, token) => {
+      assert.deepEqual(observed, { ...receipt, source: { issue: 8, changelogLine: 3 } });
+      assert.deepEqual(policy, {
+        enabled: true,
+        repository: 'owner/infra',
+        base: 'main',
+        path: 'compose.yaml',
+        image: receipt.image,
+        previousPin: env.RC_DEPLOYMENT_PREVIOUS_PIN,
+      });
+      assert.equal(token, 'fixture-only');
+      return { status: 'opened', pullRequest: 1, branch: 'deploy/release/' + receipt.tag };
+    },
+    git,
+  );
   assert.equal(result.status, 'opened');
+});
+
+test('the writer is not called without the exact changelog and immutable request', async () => {
+  const never = async () => assert.fail('must not start the deployment writer');
+  for (const mismatch of ['headings', 'intent']) {
+    const altered = (...args: string[]) =>
+      mismatch === 'headings' && args[1]?.endsWith(':CHANGELOG.md')
+        ? '## 1.0.0-rc.100'
+        : mismatch === 'intent' && args[1] === '-s'
+          ? 'chore: release ' + receipt.tag
+          : git(...args);
+    assert.deepEqual(await runDeploymentStep(env, never, altered), {
+      status: 'blocked',
+      reason: 'deployment_release_source_not_verified',
+    });
+  }
 });
 
 test('release workflow places the optional deployment draft after the verified receipt', () => {
