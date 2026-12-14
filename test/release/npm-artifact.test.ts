@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { planNpmDeployment } from '../../tools/npm-release-deployment.ts';
+import { planNpmDeployment, proposeNpmDeploymentDraft } from '../../tools/npm-release-deployment.ts';
 import { readNpmReleaseProof, verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
 import { verifyConfiguredNpmRelease, waitForConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
 
@@ -331,4 +331,67 @@ test('the verified npm proof can prepare one immutable deployment diff, not publ
     }),
     { status: 'blocked', reason: 'npm_release_proof_changed' },
   );
+});
+
+test('npm deployment drafts need separate approval, have one exact diff and are idempotent', async (t) => {
+  const proofDirectory = await mkdtemp(join(tmpdir(), 'fh-npm-draft-'));
+  t.after(() => rm(proofDirectory, { recursive: true, force: true }));
+  const settings = JSON.parse(config);
+  const file = 'deploy/app.env';
+  const base = 'main';
+  const repository = 'team/infra';
+  settings['team/app'].deployment = { repository, file, pin_pattern: 'APP_VERSION={version}' };
+  const input = { proofDirectory, config: JSON.stringify(settings), binding, enabled: true };
+  const source = 'a'.repeat(40);
+  const sha = 'd'.repeat(40);
+  let liveTag = binding.commitSha;
+  const tag = { observe: async () => ({ kind: 'present', commitSha: liveTag }) as const };
+  await verifyAndStoreNpmRelease(proofDirectory, input.config, binding, tag, { send: fixture().send });
+  let writes = 0;
+  let branch: { sha: string; parent: string; changes: { path: string; mode: string; content: string }[] } | null = null;
+  let pull: { head: string; base: string; title: string; body: string } | null = null;
+  const forge = {
+    repository,
+    readTip: async () => source,
+    readFile: async () => ({ mode: '100644', content: 'APP_VERSION=2.0.0\n' }),
+    inspectBranch: async () => branch,
+    findPulls: async () => (pull ? [{ ...pull, repository, number: 7, headSha: sha, open: true, draft: true }] : []),
+    createBranch: async (_ref: string, parent: string, path: string, content: string) => {
+      writes++;
+      assert.equal(path, file);
+      assert.equal(content, 'APP_VERSION=' + version + '\n');
+      branch = { sha, parent, changes: [{ path, mode: '100644', content }] };
+    },
+    createDraft: async (pr: { head: string; base: string; title: string; body: string }) => {
+      writes++;
+      assert.match(pr.body, new RegExp(binding.commitSha));
+      assert.ok(pr.body.includes(integrity));
+      pull = pr;
+      throw new Error('test: lost response after draft creation');
+    },
+  };
+  assert.deepEqual(await proposeNpmDeploymentDraft(input, { forge, base }, tag, async () => false), {
+    status: 'blocked',
+    reason: 'npm_deployment_not_approved',
+  });
+  assert.equal(writes, 0);
+  let checks = 0;
+  assert.deepEqual(await proposeNpmDeploymentDraft(input, { forge, base }, tag, async () => ++checks < 3), {
+    status: 'blocked',
+    reason: 'deployment_authorization_changed',
+  });
+  assert.equal(writes, 0);
+  const approval = async (value: typeof binding, destination: { repository: string; base: string; file: string }) => {
+    assert.deepEqual(value, binding);
+    assert.deepEqual(destination, { base, file, repository });
+    return true;
+  };
+  const first = await proposeNpmDeploymentDraft(input, { forge, base }, tag, approval);
+  assert.equal(first.status, 'already_open');
+  assert.equal(writes, 2);
+  assert.deepEqual(await proposeNpmDeploymentDraft(input, { forge, base }, tag, approval), first);
+  assert.equal(writes, 2);
+  liveTag = 'e'.repeat(40);
+  assert.equal((await proposeNpmDeploymentDraft(input, { forge, base }, tag, approval)).status, 'blocked');
+  assert.equal(writes, 2);
 });
