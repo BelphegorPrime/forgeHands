@@ -17,6 +17,7 @@ export const REMOVED: Record<string, string> = {
   FORGEJO_URL: 'set FORGE_URL instead (and FORGE_URL in AGENT_SECRETS: the agent still gets it as FORGEJO_URL)',
   FORGEJO_TOKEN: 'set FORGE_TOKEN instead (and FORGE_TOKEN in AGENT_SECRETS: the agent still gets it as FORGEJO_TOKEN)',
   FORGEJO_WEBHOOK_SECRET: 'set FORGE_WEBHOOK_SECRET instead',
+  NOTIFY_TIMEZONE: 'set TZ instead: it is the time zone of the digest and of every other schedule',
   HUMAN_REVIEW_ROUNDS: 'a request for changes of HUMAN_LOGIN always starts a round; remove the variable',
   HANDBACK_HANDLING:
     'a run that hands its ticket back by a comment is always handled as a hand-back; remove the variable',

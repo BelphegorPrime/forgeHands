@@ -15,16 +15,6 @@ const decodeSmtpSecurity: Decoder<'starttls' | 'tls' | 'none'> = (value) =>
 const decodeAddress: Decoder<string> = (value) =>
   typeof value === 'string' && isAddress(value) ? { ok: true, value } : decodeIssue('invalid_format');
 
-const decodeNotifyTimezone: Decoder<string> = (value) => {
-  if (typeof value !== 'string') return decodeIssue('invalid_type');
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: value });
-  } catch {
-    return decodeIssue('invalid_format');
-  }
-  return { ok: true, value };
-};
-
 const decodeDigestTime: Decoder<string | null> = (value) =>
   value === null || (typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))
     ? { ok: true, value }
@@ -134,10 +124,6 @@ export function parseNotify(env: NodeJS.ProcessEnv): NotifyConfig {
   const digest = decodeDigestTime(get('NOTIFY_DIGEST') || null);
   if (!digest.ok) throw new Error('NOTIFY_DIGEST must be a time such as 08:00 (HH:MM)');
 
-  // NOTIFY_TIMEZONE still wins; without it the digest follows TZ, which is UTC when unset.
-  const timezone = decodeNotifyTimezone(get('NOTIFY_TIMEZONE') || get('TZ') || 'UTC');
-  if (!timezone.ok) throw new Error('NOTIFY_TIMEZONE must be an IANA time zone such as Europe/Berlin');
-
   const language = decodeNotifyLanguage((get('NOTIFY_LANGUAGE') || 'en').toLowerCase());
   if (!language.ok) throw new Error('NOTIFY_LANGUAGE must be en or de');
 
@@ -152,7 +138,6 @@ export function parseNotify(env: NodeJS.ProcessEnv): NotifyConfig {
     webhook,
     immediate,
     digest: digest.value,
-    timezone: timezone.value,
     language: language.value,
     humanMention,
   };

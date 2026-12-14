@@ -263,7 +263,7 @@ export class JobStore {
   labels = new Map<string, SeenLabels>(); // repo#issue -> { labels, seen }: the labels seen on the last event of an issue
   exhaustionSplits = new Map<string, true>();
   prioritySetters = new Map<string, Record<string, string>>();
-  /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in NOTIFY_TIMEZONE),
+  /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in TZ),
    * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
   ledgerMeta: LedgerMeta = {};
   /** Readers only: assigning a key does not compile (nested values are not frozen). Change a fact with `commitMeta`, which persists it and rolls it back on a failed write. */

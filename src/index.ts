@@ -41,7 +41,7 @@ if (config.mode === 'direct' && jobs) {
           '; immediate: ' +
           (config.notify.immediate.join(', ') || 'none') +
           '; digest: ' +
-          (config.notify.digest ? config.notify.digest + ' ' + config.notify.timezone : 'off')
+          (config.notify.digest ? config.notify.digest + ' ' + config.timezone : 'off')
         : 'no channel configured'),
   );
   logger.info(
