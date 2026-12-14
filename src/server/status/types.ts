@@ -11,6 +11,24 @@ import type { Factory } from '../factory.ts';
 // The part a run plays, classified from the configured route kind (see issueRows); absent for a route that is unknown or has no role.
 export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';
 
+// Usage summed from the ledger's job totals without rounding. A metric is present only when at least one job reported it;
+// an explicit zero is kept, and an empty bag is not created (see the sparse Job.tokens).
+export interface RunUsage {
+  tokens?: TokenTotals;
+  cost?: number;
+}
+
+// One kind's usage inside a ticket: RunUsage plus how many jobs it counts and how many reported tokens.
+export interface UsageBreakdown extends RunUsage {
+  runs: number;
+  reported: number;
+}
+
+// A ticket's usage. `runs` counts every job of the ticket (no status filter), `reported` those with at least one token field.
+export interface IssueRunUsage extends UsageBreakdown {
+  by_kind: Record<string, UsageBreakdown>;
+}
+
 // A type alias, not an interface: it carries the internal fields `created` and `infra_wait`, which buildStatus strips, so it is not the published Run schema.
 export type Run = {
   label: string;
@@ -163,7 +181,10 @@ export interface Status {
     merge_decision?: { reason: string; at: string };
     closed?: true;
     runs: Omit<Run, 'created' | 'infra_wait'>[];
-    usage: IssueUsage;
+    // The ticket's totals over every job, including unclassified and dry ones; the kind breakdown and the run counts stay additive.
+    usage?: IssueRunUsage;
+    // Totals of the classified runs only, by the role their configured route plays; omitted when no run has a role.
+    usage_by_role?: Partial<Record<RunRole, RunUsage>>;
   }[];
   // Bounded, read-only analytics of the retained attempts (see agent/attempt-analytics.ts): separate groups by effective route,
   // requested and actual model and configured task kind, the issue cohort, and spend per reported currency.

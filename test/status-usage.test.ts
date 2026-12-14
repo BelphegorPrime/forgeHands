@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
-import { issueRows } from '../src/server/status/jobs.ts';
+import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '../src/server/status/jobs.ts';
 import { expensiveIssues, issueUsage } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
 import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '../src/types.ts';
@@ -39,7 +39,7 @@ test('expensiveIssues lists open tickets with tokens, most first, at most the li
     title: issue,
     rounds: 1,
     ...(closed ? { closed } : {}),
-    usage: issueUsage([{ kind: 'issue', tokens, cost: null }]),
+    usage: { runs: 1, reported: tokens ? 1 : 0, by_kind: {}, ...(tokens ? { tokens } : {}) },
   });
   const list = expensiveIssues(
     [mk('r#1', t(10, 1)), mk('r#2', t(500, 1)), mk('r#3', t(900, 1), true), mk('r#4', null), mk('r#5', t(20, 1))],
@@ -70,11 +70,11 @@ const ROUTES = {
   'ai:main-red': { profile: PROFILE, tier: 'free', on: 'main_red' },
 };
 
-function eventOf(number: number): ForgeEvent {
+function eventOf(number: number, repository = repo): ForgeEvent {
   return {
     type: 'issues.labeled',
     source: 'forgejo',
-    repository: { full_name: repo, clone_url: null, html_url: null, default_branch: null },
+    repository: { full_name: repository, clone_url: null, html_url: null, default_branch: null },
     sender: { login: null },
     issue: { number, title: 'Ticket ' + number, body: '', html_url: null, comments: 0, labels: [] },
   };
@@ -100,22 +100,30 @@ type AddJob = {
   label: string;
   created: number;
   issue?: number;
+  repository?: string;
   status?: JobStatus;
   tokens?: TokenTotals;
+  cost?: number;
 };
 
 function addJob(jobs: JobStore, job: AddJob): void {
   const issue = job.issue ?? 7;
+  const repository = job.repository ?? repo;
   jobs.add({
-    key: `${repo}#${issue}:${job.label}`,
+    key: `${repository}#${issue}:${job.label}`,
     label: job.label,
     status: job.status ?? 'done',
     created: job.created,
     started: job.created,
-    event: eventOf(issue),
+    event: eventOf(issue, repository),
     ...(job.tokens ? { tokens: job.tokens } : {}),
+    ...(job.cost !== undefined ? { cost: job.cost } : {}),
   });
 }
+
+const closeTo = (actual: number | undefined, expected: number, message?: string): void => {
+  assert.ok(actual !== undefined && Math.abs(actual - expected) < 1e-12, message ?? `${actual} is not ${expected}`);
+};
 
 test('issueRows classifies every run role from the configured route kind', async () => {
   const { base, config, jobs } = await setup();
@@ -168,10 +176,11 @@ test('issueRows projects run tokens directly: sparse, zero kept, omitted when mi
     assert.equal(Object.hasOwn(run('ai:plan').tokens!, 'cache_read'), false, 'no zero-filled peer fields');
     assert.equal(Object.hasOwn(run('ai:review'), 'tokens'), false, 'an old job without tokens omits the field');
 
-    // The existing aggregation still counts only the runs that reported tokens, and sums them with missing fields as zero.
-    assert.deepEqual(issue.usage.tokens, { prompt: 12, completion: 3, cache_read: 0, cache_write: 0, reasoning: 0 });
-    assert.equal(issue.usage.runs, 3);
-    assert.equal(issue.usage.reported, 2);
+    // The ticket aggregate is sparse too: only reported fields, explicit zeros included, an absent field stays absent.
+    assert.deepEqual(issue.usage?.tokens, { prompt: 12, completion: 3 });
+    assert.equal(Object.hasOwn(issue.usage!.tokens!, 'cache_read'), false);
+    assert.equal(issue.usage?.runs, 3);
+    assert.equal(issue.usage?.reported, 2);
   } finally {
     await rm(base, { recursive: true, force: true });
   }
@@ -197,6 +206,177 @@ test('issueRows keeps per-round metrics distinct and the round count unchanged',
       'each round keeps its own tokens',
     );
     assert.equal(issue.rounds, 2, 'only the pull_request and ci_failure rounds count');
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('issueRows sums each job once, keeps zeros and leaves unclassified runs out of role totals', async () => {
+  const { base, config, jobs } = await setup();
+  try {
+    addJob(jobs, { label: 'ai:ready', created: NOW - 700, tokens: { prompt: 100, completion: 10, cache_read: 0 }, cost: 1.2345 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 650 });
+    addJob(jobs, { label: 'ai:plan', created: NOW - 600, tokens: { prompt: 50 }, cost: 0.0006 });
+    addJob(jobs, { label: 'ai:review', created: NOW - 500, tokens: { prompt: 0, reasoning: 0 }, cost: 0 });
+    addJob(jobs, { label: 'ai:main-red', created: NOW - 400, tokens: { prompt: 7 }, cost: 0.0006 });
+    addJob(jobs, { label: 'ai:unknown', created: NOW - 300, cost: 2 });
+    addJob(jobs, { label: 'ai:changes', created: NOW - 200, status: 'dry', tokens: { prompt: 1 }, cost: 0.0001 });
+    addJob(jobs, { label: 'ai:security', created: NOW - 100, tokens: {} });
+
+    const issue = issueRows({ config, jobs, now: NOW }).issues[0];
+    const usage = issue.usage!;
+
+    assert.deepEqual(usage.tokens, { prompt: 158, completion: 10, cache_read: 0, reasoning: 0 });
+    assert.equal(Object.hasOwn(usage.tokens!, 'cache_write'), false, 'a metric no job reported stays absent');
+    assert.equal(usage.tokens!.cache_read, 0, 'an explicit zero survives the sum');
+    closeTo(usage.cost, 3.2358, 'raw costs add up');
+    assert.equal(usage.runs, 8, 'every job counts once, including a dry one');
+    assert.equal(usage.reported, 5, 'only jobs with a token field are reported');
+
+    assert.equal(usage.by_kind.issue.runs, 4);
+    assert.equal(usage.by_kind.issue.reported, 2);
+    assert.deepEqual(usage.by_kind.issue.tokens, { prompt: 150, completion: 10, cache_read: 0 });
+    assert.equal(usage.by_kind.sensitive_review.reported, 0);
+    assert.equal(Object.hasOwn(usage.by_kind.sensitive_review, 'tokens'), false, 'an empty metric bag is omitted');
+
+    assert.deepEqual(issue.usage_by_role, {
+      planner: { tokens: { prompt: 50 }, cost: 0.0006 },
+      worker: { tokens: { prompt: 101, completion: 10, cache_read: 0 }, cost: 1.2346 },
+      reviewer: { tokens: { prompt: 0, reasoning: 0 }, cost: 0 },
+    });
+    assert.equal(Object.hasOwn(issue.usage_by_role!, 'security_review'), false, 'a role with no metric leaves no bag');
+    assert.equal(Object.hasOwn(issue.usage_by_role!, 'main_red'), false, 'an unclassified route has no role');
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('issueRows and the cost ranking keep raw precision instead of rounding early', async () => {
+  const { base, config, jobs } = await setup();
+  try {
+    addJob(jobs, { label: 'ai:ready', created: NOW - 200, tokens: { prompt: 1 }, cost: 0.0006 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 100, tokens: { prompt: 2 }, cost: 0.0006 });
+
+    const issue = issueRows({ config, jobs, now: NOW }).issues[0];
+    closeTo(issue.usage!.cost, 0.0012, 'sum of raw costs, not 0.002 from rounded parts');
+    closeTo(issue.usage_by_role!.worker!.cost, 0.0012);
+
+    const rows: CostRankingRow[] = [
+      { issue: 'r#9', issue_url: null, title: 'nine', usage: { cost: 0.0004 } },
+      { issue: 'r#1', issue_url: null, title: 'one', usage: { cost: 0.0003 } },
+    ];
+    assert.deepEqual(
+      mostExpensiveOpenIssues(rows).map((row) => row.issue),
+      ['r#9', 'r#1'],
+      'unrounded costs decide, a three-decimal round would make it a tie',
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('issueRows groups the same issue number in two repositories separately', async () => {
+  const { base, config, jobs } = await setup();
+  try {
+    addJob(jobs, { label: 'ai:ready', created: NOW - 200, repository: 'owner/hello', tokens: { prompt: 10 }, cost: 1 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 100, repository: 'other/repo', tokens: { prompt: 20 }, cost: 2 });
+
+    const issues = issueRows({ config, jobs, now: NOW }).issues;
+    const hello = issues.find((row) => row.issue === 'owner/hello#7')!;
+    const other = issues.find((row) => row.issue === 'other/repo#7')!;
+    assert.deepEqual(hello.usage!.tokens, { prompt: 10 });
+    assert.deepEqual(other.usage!.tokens, { prompt: 20 });
+    closeTo(hello.usage!.cost, 1);
+    closeTo(other.usage!.cost, 2);
+
+    assert.deepEqual(
+      mostExpensiveOpenIssues(issues).map((row) => [row.issue, row.cost, row.issue_url]),
+      [
+        ['other/repo#7', 2, null],
+        ['owner/hello#7', 1, null],
+      ],
+      'a real issue with no forge URL still ranks',
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('mostExpensiveOpenIssues excludes unknown cost, closed, deleted and synthetic rows and caps ties', () => {
+  const row = (issue: string, cost: number | undefined, extra: Partial<CostRankingRow> = {}): CostRankingRow => ({
+    issue,
+    issue_url: null,
+    title: issue,
+    ...(cost === undefined ? {} : { usage: { cost } }),
+    ...extra,
+  });
+  const ranked = mostExpensiveOpenIssues(
+    [
+      row('r#1', 5),
+      row('r#2', 10),
+      row('r#3', 10),
+      row('r#4', undefined),
+      row('r#5', 1, { closed: true }),
+      row('r#6', 2, { state: 'deleted in the forge' }),
+      row('r#7', 3, { state: 'deleted' }),
+      row('r#8', 0),
+      row('r!pr9', 100),
+      row('r#9', 4, { runs: [{ status: 'deleted' }, { status: 'running' }] }),
+    ],
+    3,
+  );
+  assert.deepEqual(
+    ranked.map((entry) => [entry.issue, entry.cost]),
+    [
+      ['r#2', 10],
+      ['r#3', 10],
+      ['r#1', 5],
+    ],
+    'ties by issue key, cap applied, explicit zero remains known but below the cap',
+  );
+  assert.equal(ranked[0].issue_url, null);
+  assert.deepEqual(mostExpensiveOpenIssues([]), [], 'an empty snapshot ranks nothing');
+});
+
+test('issueRows supplies the open-issue ranking without a forge read', async () => {
+  const { base, config, jobs } = await setup();
+  try {
+    addJob(jobs, { label: 'ai:ready', created: NOW - 900, issue: 9, cost: 50 });
+    jobs.markClosed('owner/hello#9');
+    addJob(jobs, { label: 'ai:ready', created: NOW - 800, issue: 10, cost: 40 });
+    jobs.markDeletedInForge('owner/hello#10', NOW);
+    addJob(jobs, { label: 'ai:ready', created: NOW - 700, issue: 11, status: 'deleted', cost: 30 });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 600, issue: 8 });
+    addJob(jobs, {
+      label: 'ai:ready',
+      created: NOW - 500,
+      issue: 7,
+      repository: 'other/repo',
+      tokens: { prompt: 2 },
+      cost: 2,
+    });
+    addJob(jobs, { label: 'ai:ready', created: NOW - 400, issue: 7, cost: 5 });
+    jobs.add({
+      key: 'owner/hello!pr7:ai:main-red:abcdef12',
+      label: 'ai:main-red',
+      status: 'done',
+      created: NOW - 300,
+      started: NOW - 300,
+      cost: 100,
+      event: eventOf(7),
+    });
+
+    const issues = issueRows({ config, jobs, now: NOW }).issues;
+    assert.deepEqual(
+      mostExpensiveOpenIssues(issues).map((row) => [row.issue, row.cost]),
+      [
+        ['owner/hello#7', 5],
+        ['other/repo#7', 2],
+      ],
+    );
+    assert.ok(issues.some((row) => row.issue === 'owner/hello!pr7'), 'the synthetic row is in the snapshot');
+    assert.ok(issues.some((row) => row.issue === 'owner/hello#9' && row.closed));
+    assert.ok(issues.some((row) => row.issue === 'owner/hello#11' && row.state === 'deleted'));
   } finally {
     await rm(base, { recursive: true, force: true });
   }

@@ -4,10 +4,20 @@ import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
-import { addTokens, roundCost } from '../../utils/usage.ts';
+import { addTokens, roundCost, TOKEN_FIELDS } from '../../utils/usage.ts';
 import { forgeItemUrl, issueLinksIn } from '../forge-links.ts';
 import { DAY_MS } from './shared.ts';
-import type { ExpensiveIssue, IssueUsage, Run, RunRole, Status, UsageSum } from './types.ts';
+import type {
+  ExpensiveIssue,
+  IssueRunUsage,
+  IssueUsage,
+  Run,
+  RunRole,
+  RunUsage,
+  Status,
+  UsageBreakdown,
+  UsageSum,
+} from './types.ts';
 
 const emptyUsage = (): UsageSum => ({ tokens: null, cost: null, runs: 0, reported: 0 });
 
@@ -33,8 +43,35 @@ export function issueUsage(
   return usage;
 }
 
-export const spent = (tokens: Partial<TokenTotals> | null): number =>
+export const spent = (tokens: Partial<TokenTotals> | null | undefined): number =>
   tokens ? (tokens.prompt || 0) + (tokens.completion || 0) + (tokens.reasoning || 0) : 0;
+
+const emptyBreakdown = (): UsageBreakdown => ({ runs: 0, reported: 0 });
+
+// Adds one job's raw totals to a sum. Only metrics the job actually reported count, an explicit zero included; returns whether any token field was reported.
+function addRunUsage(
+  sum: RunUsage,
+  tokens: Partial<TokenTotals> | null | undefined,
+  cost: number | undefined,
+): boolean {
+  let reported = false;
+  if (tokens) {
+    for (const field of TOKEN_FIELDS) {
+      const value = tokens[field];
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+      const total = (sum.tokens ||= {});
+      total[field] = (total[field] ?? 0) + value;
+      reported = true;
+    }
+  }
+  if (typeof cost === 'number' && Number.isFinite(cost)) sum.cost = (sum.cost ?? 0) + cost;
+  return reported;
+}
+
+function addBreakdown(sum: UsageBreakdown, tokens: Partial<TokenTotals> | null | undefined, cost: number | undefined): void {
+  sum.runs += 1;
+  if (addRunUsage(sum, tokens, cost)) sum.reported += 1;
+}
 
 // The ten open tickets with the most tokens; tickets without reported tokens are left out.
 export function expensiveIssues(
@@ -44,22 +81,59 @@ export function expensiveIssues(
     title: string;
     rounds: number;
     closed?: true;
-    usage: IssueUsage;
+    usage?: IssueRunUsage;
   }[],
   limit = 10,
 ): ExpensiveIssue[] {
   return issues
-    .filter((issue) => !issue.closed && spent(issue.usage.tokens) > 0)
-    .sort((a, b) => spent(b.usage.tokens) - spent(a.usage.tokens) || a.issue.localeCompare(b.issue))
+    .filter((issue) => !issue.closed && spent(issue.usage?.tokens) > 0)
+    .sort((a, b) => spent(b.usage?.tokens) - spent(a.usage?.tokens) || a.issue.localeCompare(b.issue))
     .slice(0, limit)
     .map((issue) => ({
       issue: issue.issue,
       issue_url: issue.issue_url,
       title: issue.title,
       rounds: issue.rounds,
-      tokens: spent(issue.usage.tokens),
-      cost: issue.usage.cost,
-      runs: issue.usage.runs,
+      tokens: spent(issue.usage?.tokens),
+      cost: issue.usage?.cost ?? null,
+      runs: issue.usage?.runs ?? 0,
+    }));
+}
+
+export interface CostRankingRow {
+  issue: string;
+  issue_url: string | null;
+  title: string;
+  closed?: true;
+  state?: string;
+  usage?: RunUsage;
+  runs?: { status: string }[];
+}
+
+export interface CostRankedIssue {
+  issue: string;
+  issue_url: string | null;
+  title: string;
+  cost: number;
+}
+
+// The ten open issue tickets with the highest known cost, without reading the forge again. A standalone pull request or a main-red
+// synthetic row has no issue key; a closed, deleted or unknown-cost ticket does not rank. Unrounded costs sort, ties by issue key.
+export function mostExpensiveOpenIssues(rows: readonly CostRankingRow[], limit = 10): CostRankedIssue[] {
+  return rows
+    .filter((row) => {
+      if (!row.issue.includes('#') || issueOfKey(row.issue) <= 0) return false;
+      if (row.closed || row.state === 'deleted' || row.state === 'deleted in the forge') return false;
+      if (row.runs && deletedTicket(row.runs)) return false;
+      return typeof row.usage?.cost === 'number' && Number.isFinite(row.usage.cost);
+    })
+    .sort((a, b) => (b.usage?.cost as number) - (a.usage?.cost as number) || a.issue.localeCompare(b.issue))
+    .slice(0, Math.max(0, limit))
+    .map((row) => ({
+      issue: row.issue,
+      issue_url: row.issue_url,
+      title: row.title,
+      cost: row.usage?.cost as number,
     }));
 }
 
@@ -127,7 +201,7 @@ const KIND_TEXT: Record<string, string> = {
 };
 
 // A ticket the forge reports deleted: some of its jobs were dropped for that, and none of its jobs is waiting, queued or running any more.
-const deletedTicket = (runs: Run[]): boolean =>
+const deletedTicket = (runs: { status: string }[]): boolean =>
   runs.some((run) => run.status === 'deleted') &&
   !runs.some((run) => run.status === 'waiting' || run.status === 'queued' || run.status === 'running');
 
@@ -300,6 +374,8 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       fixRounds: number;
       conflictRounds: number;
       last: number;
+      usage: IssueRunUsage;
+      roles: Partial<Record<RunRole, RunUsage>>;
     }
   >();
   for (const job of jobs.list()) {
@@ -343,6 +419,8 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       fixRounds: 0,
       conflictRounds: 0,
       last: 0,
+      usage: { runs: 0, reported: 0, by_kind: {} },
+      roles: {},
     };
     if (!pullTicket) entry.issueUrl ||= webUrl(job.event?.issue?.html_url);
     entry.prUrl ||=
@@ -357,6 +435,15 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
       entry.fixRounds += 1;
     if (run.kind === 'conflict' && !job.round_reset && !job.escalated_after && (run.started || run.status !== 'failed'))
       entry.conflictRounds += 1;
+    // Raw job totals, once per job: no rounded display value, no status filter. Only classified runs feed a role total.
+    addBreakdown(entry.usage, job.tokens, job.cost);
+    addBreakdown((entry.usage.by_kind[run.kind] ||= emptyBreakdown()), job.tokens, job.cost);
+    if (role) {
+      const roleUsage = (entry.roles[role] ||= {});
+      addRunUsage(roleUsage, job.tokens, job.cost);
+      // A reported job keeps its role; one with no metric at all does not leave an empty bag behind.
+      if (!roleUsage.tokens && roleUsage.cost === undefined) delete entry.roles[role];
+    }
     entry.runs.push(run);
     entry.last = Math.max(entry.last, job.finished || job.started || job.created);
     byIssue.set(base, entry);
@@ -435,7 +522,8 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
         ...(decision ? { merge_decision: { reason: decision.reason, at: new Date(decision.at).toISOString() } } : {}),
         ...(closed.has(entry.key) ? { closed: true as const } : {}),
         runs: entry.runs.map(({ created: _created, infra_wait: _infraWait, ...run }) => run),
-        usage: issueUsage(entry.runs.filter((run) => run.status !== 'dry')),
+        usage: entry.usage,
+        ...(Object.keys(entry.roles).length ? { usage_by_role: entry.roles } : {}),
         last: entry.last,
       };
     })
