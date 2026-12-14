@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "initial": {
+    "kind": "captured",
+    "repository": "fixture/catalog",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tickets": [
+      {
+        "number": 10,
+        "forgeState": "open",
+        "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "commentIds": []
+      },
+      {
+        "number": 20,
+        "forgeState": "closed",
+        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "commentIds": [
+          401
+        ]
+      }
+    ]
+  },
+  "reobserved": {
+    "kind": "captured",
+    "repository": "fixture/catalog",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tickets": [
+      {
+        "number": 10,
+        "forgeState": "open",
+        "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "commentIds": []
+      },
+      {
+        "number": 20,
+        "forgeState": "closed",
+        "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "commentIds": [
+          401
+        ]
+      }
+    ]
+  },
+  "review": {
+    "repository": "fixture/catalog",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "criteria": [
+      {
+        "ticket": 10,
+        "ids": [
+          "start",
+          "report"
+        ]
+      },
+      {
+        "ticket": 20,
+        "ids": [
+          "signed"
+        ]
+      }
+    ],
+    "facts": [
+      {
+        "fact": {
+          "id": "checked-decision",
+          "kind": "accepted-replacement",
+          "ticket": 10,
+          "criterion": "start",
+          "replacement": 20
+        },
+        "source": {
+          "kind": "comment",
+          "ticket": 20,
+          "commentId": 401
+        }
+      },
+      {
+        "fact": {
+          "id": "checked-head",
+          "kind": "criterion-met",
+          "ticket": 10,
+          "criterion": "start"
+        },
+        "source": {
+          "kind": "git-head",
+          "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  }
+}

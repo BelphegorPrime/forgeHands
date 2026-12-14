@@ -1,0 +1,10 @@
+{
+  "repository": "fixture/catalog",
+  "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "ticket": 10,
+  "related": 20,
+  "relationship": "partially-superseded",
+  "citations": [
+    "checked-decision"
+  ]
+}
