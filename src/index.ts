@@ -1,8 +1,6 @@
 import './ai/reflect.ts';
 import { readFileSync } from 'node:fs';
 import { createForgeHandsServices } from './runtime/services.ts';
-import { DeliveryStore } from './store/deliveries.ts';
-import { JobStore } from './store/jobs.ts';
 import { Dispatcher } from './agent/dispatch.ts';
 import { notifyChannels } from './notify/config.ts';
 import { createApp } from './server/app.ts';
@@ -13,7 +11,7 @@ import { createTracing } from './trace.ts';
 // Keep the version with the result of a deliberate live E2E run.
 const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
-const { config, files, watchConfig } = createForgeHandsServices();
+const { config, deliveries: store, jobs, watchConfig } = createForgeHandsServices();
 const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, console);
 if (config.dryRun)
   console.error(
@@ -21,12 +19,10 @@ if (config.dryRun)
       (config.dryRunRepos.size ? 'only for ' + [...config.dryRunRepos].join(', ') : 'all repositories') +
       ').',
   );
-const store = new DeliveryStore(config.dataFile, files);
 await store.load();
 let dispatcher: Dispatcher | null = null;
 let e2e: E2eController | null = null;
-if (config.mode === 'direct') {
-  const jobs = new JobStore(config.jobsFile, console, files);
+if (config.mode === 'direct' && jobs) {
   await jobs.load();
   if (config.statusPublic)
     console.error(
