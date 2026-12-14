@@ -54,10 +54,52 @@ export FIXTURE_TOKEN
 fixture() { "${compose[@]}" exec -T mock node /fixture/fixture.mjs "$1"; }
 fixture prepare
 fixture start
+config_digest() {
+  "${compose[@]}" exec -T forgehands node -e '
+    const assert = require("node:assert/strict");
+    const { readFileSync, statSync } = require("node:fs");
+    const { createHash } = require("node:crypto");
+    const path = "/app/data/config.json";
+    const bytes = readFileSync(path);
+    assert.deepEqual(JSON.parse(bytes), {
+      version: 1,
+      settings: { FORGE: "forgejo", HOST: "0.0.0.0", PORT: 8080, STATUS_PUBLIC: false }
+    });
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    console.log(createHash("sha256").update(bytes).digest("hex"));
+  '
+}
+boot_config=$(config_digest)
 "${compose[@]}" stop forgehands
 fixture checkpoint
 "${compose[@]}" start forgehands
 fixture finish
+test "$(config_digest)" = "$boot_config"
+# Prove a saved config is read by the running candidate, not merely by a CLI process.
+"${compose[@]}" exec -T forgehands node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync, renameSync, writeFileSync } from "node:fs";
+  import { setTimeout as sleep } from "node:timers/promises";
+  const path = "/app/data/config.json";
+  const config = JSON.parse(readFileSync(path));
+  const status = async () => {
+    const result = await fetch("http://127.0.0.1:8080/status.json", {
+      headers: { authorization: "Bearer " + process.env.STATUS_TOKEN },
+      signal: AbortSignal.timeout(2000)
+    });
+    assert.equal(result.status, 200);
+    return (await result.json()).limits.max_concurrent;
+  };
+  const initial = await status();
+  config.settings.MAX_CONCURRENT = initial === 2 ? 3 : 2;
+  writeFileSync(path + ".next", JSON.stringify(config), { flag: "wx", mode: 0o600 });
+  renameSync(path + ".next", path);
+  for (let n = 0; n < 40; n++) {
+    if (await status() === config.settings.MAX_CONCURRENT) process.exit(0);
+    await sleep(150);
+  }
+  assert.fail("the running image did not apply MAX_CONCURRENT from its mounted config");
+'
 
 if [[ -n "$coverage_dir" ]]; then
   # The Node process writes its final snapshot on graceful exit. The first snapshot survived the restart in the data volume.
