@@ -6,11 +6,11 @@ import { JobStore } from '../store/jobs.ts';
 import type { Config, DirectConfig } from '../types.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
-import { createFileService, type FileService } from './files.ts';
+import { registerFileService, resolveFileService } from './file-services.ts';
+import type { FileService } from './files.ts';
 import { createMigrationService } from './migrations.ts';
 
 const configService = Symbol('forgehands.config');
-const fileService = Symbol('forgehands.files');
 const environmentService = Symbol('forgehands.environment');
 const migrationService = Symbol('forgehands.migrations');
 const deliveryStore = Symbol('forgehands.delivery-store');
@@ -116,12 +116,12 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const snapshot = createEnvironmentService(env);
   const scope = container.createChildContainer();
   scope.register<EnvironmentService>(environmentService, { useValue: snapshot });
-  scope.register<FileService>(fileService, { useFactory: instanceCachingFactory(createFileService) });
+  registerFileService(scope);
   scope.register<MigrationService>(migrationService, {
     useFactory: instanceCachingFactory((scope) =>
       createMigrationService(
         scope.resolve<EnvironmentService>(environmentService),
-        scope.resolve<FileService>(fileService),
+        resolveFileService(scope),
       ),
     ),
   });
@@ -129,7 +129,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     useFactory: instanceCachingFactory((scope) =>
       createConfigService(
         scope.resolve<EnvironmentService>(environmentService),
-        scope.resolve<FileService>(fileService),
+        resolveFileService(scope),
         scope.resolve<MigrationService>(migrationService),
       ),
     ),
@@ -137,18 +137,18 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);
   scope.register<DeliveryStore>(deliveryStore, {
     useFactory: instanceCachingFactory(
-      (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
+      (scope) => new DeliveryStore(config.dataFile, resolveFileService(scope)),
     ),
   });
   const jobs = config.mode === 'direct' ? config.jobsFile : null;
   scope.register<JobStore | null>(jobStore, {
     useFactory: instanceCachingFactory((scope) =>
-      jobs === null ? null : new JobStore(jobs, console, scope.resolve<FileService>(fileService)),
+      jobs === null ? null : new JobStore(jobs, console, resolveFileService(scope)),
     ),
   });
   return Object.freeze({
     config,
-    files: scope.resolve<FileService>(fileService),
+    files: resolveFileService(scope),
     deliveries: scope.resolve<DeliveryStore>(deliveryStore),
     jobs: scope.resolve<JobStore | null>(jobStore),
     watchConfig: watch,
