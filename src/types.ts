@@ -126,9 +126,8 @@ export interface NotifyConfig {
   webhook: { url: string; auth: string | null } | null;
   /** Kinds that are sent at once (NOTIFY_IMMEDIATE); empty: none. */
   immediate: string[];
-  /** NOTIFY_DIGEST: HH:MM in `timezone`, or null for no digest. */
+  /** NOTIFY_DIGEST: HH:MM in TZ, or null for no digest. */
   digest: string | null;
-  timezone: string;
   language: NotifyLanguage;
   /** HUMAN_MENTION: false writes the hand-over comments without the @login, so that the forge sends no mail. */
   humanMention: boolean;

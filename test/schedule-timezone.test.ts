@@ -28,8 +28,11 @@ test('TZ refuses anything Intl cannot evaluate, with a message that names the va
   });
 });
 
-test('the digest follows TZ unless NOTIFY_TIMEZONE names its own zone', () => {
-  assert.equal(parseNotify({ TZ: 'Europe/Berlin' }).timezone, 'Europe/Berlin');
-  assert.equal(parseNotify({ TZ: 'Europe/Berlin', NOTIFY_TIMEZONE: 'America/New_York' }).timezone, 'America/New_York');
-  assert.equal(parseNotify({}).timezone, 'UTC');
+test('the digest follows TZ, and NOTIFY_TIMEZONE is refused as removed', () => {
+  assert.equal(parseNotify({ TZ: 'Europe/Berlin' }).digest, null);
+  assert.equal(loadConfig({ ...direct, TZ: 'Europe/Berlin' }).timezone, 'Europe/Berlin');
+  assert.throws(() => loadConfig({ ...direct, NOTIFY_TIMEZONE: 'Europe/Berlin' }), {
+    message:
+      'NOTIFY_TIMEZONE was removed in 1.0.0: set TZ instead: it is the time zone of the digest and of every other schedule (see docs/UPGRADING.md)',
+  });
 });

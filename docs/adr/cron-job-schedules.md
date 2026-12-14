@@ -9,7 +9,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 | Job                                | Setting, default                                   | Trigger today                                                                                           | Shape                                      |
 | ---------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Digest                             | `NOTIFY_DIGEST`, off                               | once a day at `HH:MM` in `NOTIFY_TIMEZONE`; the date of the last one is kept in the ledger              | time of day                                |
+| Digest                             | `NOTIFY_DIGEST`, off                               | once a day at `HH:MM` in `TZ`; the date of the last one is kept in the ledger              | time of day                                |
 | Reminder pass                      | `REMIND_AFTER_DAYS`, off                           | `0 8 * * *` in `TZ`, last run in the ledger (`reminder_sent`); `REMIND_AFTER_DAYS` is the age threshold | time of day (moved to cron in this change) |
 | Ledger sync                        | `LEDGER_SYNC_HOURS`, 6 (0 = off, 1 to 23) | cron `0 */N * * *` in `TZ`                                                              | interval                                   |
 | Review sweep (also the epic sweep) | `REVIEW_SWEEP_MINUTES`, 10 (0 = off, at most 1440) | every N minutes, a reconciler for lost or deferred events                                               | interval                                   |

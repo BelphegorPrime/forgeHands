@@ -150,7 +150,6 @@ export const configSections = {
     digestAt: ['NOTIFY_DIGEST', 'text'],
     immediate: ['NOTIFY_IMMEDIATE', 'list'],
     language: ['NOTIFY_LANGUAGE', 'text'],
-    timezone: ['NOTIFY_TIMEZONE', 'text'],
     webhookUrl: ['NOTIFY_WEBHOOK_URL', 'text'],
     mentionOperator: ['HUMAN_MENTION', 'flag'],
   },

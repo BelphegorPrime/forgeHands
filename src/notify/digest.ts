@@ -42,7 +42,7 @@ export function localClock(now: number, timeZone: string): { date: string; minut
   };
 }
 
-// Is it time for today's digest: the configured time of day has passed in NOTIFY_TIMEZONE and the last one was not sent today.
+// Is it time for today's digest: the configured time of day has passed in TZ and the last one was not sent today.
 export function digestDue(
   digest: string,
   timeZone: string,
@@ -156,7 +156,7 @@ export function collectDigest(
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([tier, until]) => ({
       tier,
-      back: localClock(until, config.notify.timezone).time + ' ' + config.notify.timezone,
+      back: localClock(until, config.timezone).time + ' ' + config.timezone,
     }));
   const merged = new Set(
     all.filter((job) => job.merged_at && job.merged_at >= now - DAY_MS).map((job) => job.key.split(':')[0]),

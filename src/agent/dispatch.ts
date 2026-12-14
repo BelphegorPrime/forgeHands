@@ -2566,10 +2566,11 @@ export class Dispatcher {
     };
   }
 
-  // Once a day, at NOTIFY_DIGEST in NOTIFY_TIMEZONE (the first pass after that time), one message with what is for the human; none when there is
+  // Once a day, at NOTIFY_DIGEST in TZ (the first pass after that time), one message with what is for the human; none when there is
   // nothing. The date of the last one is kept in the ledger, so a restart neither repeats the day nor skips it. A dry run, or a refused ledger write, keeps it in memory only.
   async sendDigest(now: number): Promise<boolean> {
-    const { digest, timezone, language } = this.config.notify;
+    const { digest, language } = this.config.notify;
+    const timezone = this.config.timezone;
     if (!digest || !this.notifier.wants('digest')) return false;
     const dry = isDry(this.config);
     const { due, date } = digestDue(digest, timezone, now, this.digestDone ?? this.jobs.meta.digest_sent);

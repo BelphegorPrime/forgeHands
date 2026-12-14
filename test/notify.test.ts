@@ -149,7 +149,6 @@ test('notifications are off by default: no channel, no immediate kind, no digest
     webhook: null,
     immediate: [],
     digest: null,
-    timezone: 'UTC',
     language: 'en',
     humanMention: true,
   });
@@ -164,7 +163,7 @@ test('SMTP and notification variables are validated and every error names its va
       SMTP_TO: 'a@example.org, b@example.org',
       NOTIFY_IMMEDIATE: 'handover, blocked',
       NOTIFY_DIGEST: '08:00',
-      NOTIFY_TIMEZONE: 'Europe/Berlin',
+      TZ: 'Europe/Berlin',
       NOTIFY_LANGUAGE: 'de',
       HUMAN_MENTION: '0',
     }),
@@ -177,7 +176,6 @@ test('SMTP and notification variables are validated and every error names its va
       ok.smtp.to,
       ok.immediate,
       ok.digest,
-      ok.timezone,
       ok.language,
       ok.humanMention,
     ],
@@ -188,7 +186,6 @@ test('SMTP and notification variables are validated and every error names its va
       ['a@example.org', 'b@example.org'],
       ['handover', 'blocked'],
       '08:00',
-      'Europe/Berlin',
       'de',
       false,
     ],
@@ -224,7 +221,7 @@ test('SMTP and notification variables are validated and every error names its va
   bad({ NOTIFY_IMMEDIATE: 'handover,loud' }, /NOTIFY_IMMEDIATE names loud/);
   bad({ NOTIFY_DIGEST: '8am' }, /NOTIFY_DIGEST/);
   bad({ NOTIFY_DIGEST: '24:00' }, /NOTIFY_DIGEST/);
-  bad({ NOTIFY_TIMEZONE: 'Mars/Base' }, /NOTIFY_TIMEZONE/);
+  bad({ TZ: 'Mars/Base' }, /TZ must be an IANA time zone/);
   bad({ NOTIFY_LANGUAGE: 'fr' }, /NOTIFY_LANGUAGE/);
   bad({ HUMAN_MENTION: '2' }, /HUMAN_MENTION/);
   assert.throws(() => loadConfig(env({ NOTIFY_IMMEDIATE: 'handover' })), /NOTIFY_IMMEDIATE needs a channel/);
@@ -694,7 +691,7 @@ const addJob = (jobs, number, extra = {}, title = 'ingressctl: resolve presets',
     event: { repository: { full_name: repo }, issue: { number, title }, pull_request: { number: pr } },
     ...extra,
   });
-const digestSetup = (extra) => dispatching({ NOTIFY_DIGEST: '08:00', NOTIFY_TIMEZONE: 'Europe/Berlin', ...extra });
+const digestSetup = (extra) => dispatching({ NOTIFY_DIGEST: '08:00', TZ: 'Europe/Berlin', ...extra });
 
 test('the digest goes out once a day at the time of the time zone, and not before', async () => {
   const { dispatcher, jobs, channel } = await digestSetup();
@@ -751,7 +748,7 @@ test('a restart neither sends the digest twice nor skips the day', async () => {
   // A process that was down at the time sends when it is up again the same day; one that starts after the next time sends once.
   const third = await dispatching({
     NOTIFY_DIGEST: '08:00',
-    NOTIFY_TIMEZONE: 'Europe/Berlin',
+    TZ: 'Europe/Berlin',
     JOBS_FILE: join(dir, 'other.json'),
   });
   addJob(third.jobs, 5, { blocked_at: clock - DAY });
