@@ -17,6 +17,7 @@ import type {
   Label,
   ListPullsOptions,
   MergeOptions,
+  PagedRead,
   PullRequest,
   ReleaseProposalTrigger,
   Review,
@@ -624,6 +625,53 @@ export class ForgejoForge implements Forge {
         undefined,
         256 * 1024,
       );
+    } catch {
+      return null;
+    }
+  }
+  // The hotfix stage starts its workflow through this and decides what the answer proves. Through the transport, so DRY_RUN stops it.
+  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: Json): Promise<Json | null> {
+    return this.call(repository, 'POST', '/actions/workflows/' + encodeURIComponent(workflow) + '/dispatches', {
+      ref,
+      inputs,
+      return_run_info: true,
+    });
+  }
+  // The hotfix mirror check reads these lists and verifies them itself: the total and the next-page link travel back with the body.
+  private async pagedRead(repository: string, path: string): Promise<PagedRead> {
+    let paging: { total: string | null; next: boolean } = { total: null, next: false };
+    const body = await this.call(repository, 'GET', path, undefined, 512 * 1024, (read) => {
+      paging = read;
+    });
+    return { body, total: paging.total, next: paging.next };
+  }
+  commitStatusPage(repository: string, sha: string, page: number, limit: number): Promise<PagedRead> {
+    return this.pagedRead(
+      repository,
+      '/commits/' + encodeURIComponent(sha) + '/status?page=' + page + '&limit=' + limit,
+    );
+  }
+  actionRunsOf(
+    repository: string,
+    { ref, headSha, workflowId, limit }: { ref: string; headSha: string; workflowId: string; limit: number },
+  ): Promise<PagedRead> {
+    const query = new URLSearchParams({
+      event: 'push',
+      ref,
+      head_sha: headSha,
+      workflow_id: workflowId,
+      page: '1',
+      limit: String(limit),
+    });
+    return this.pagedRead(repository, '/actions/runs?' + query.toString());
+  }
+  actionRunJobList(repository: string, runId: string): Promise<PagedRead> {
+    return this.pagedRead(repository, '/actions/runs/' + encodeURIComponent(runId) + '/jobs');
+  }
+  // The reviewer's deploy key; the caller checks that it is read-only and matches the configured fingerprint.
+  async deployKey(repository: string, keyId: number): Promise<Json | null> {
+    try {
+      return await this.call(repository, 'GET', '/keys/' + keyId, undefined, 64 * 1024);
     } catch {
       return null;
     }
