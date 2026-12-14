@@ -226,64 +226,81 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   const mirrorApi = '/repos/BelphegorPrime/ForgeHands/actions/';
   let forgeCheckState = 'success';
   let armCheck = { conclusion: 'success', head_sha: mergeSha };
-  const send: typeof fetch = async (target, options) => {
-    const url = new URL(String(target));
-    assert.equal(options?.redirect, 'error');
-    if (url.origin === primaryForge) {
-      assert.equal(new Headers(options?.headers).get('authorization'), 'token fixture');
-      if (url.pathname === forgeApi + 'pulls/' + remotePr.number) {
+  const mergeChecks =
+    (expected: {
+      merge: string;
+      head: string;
+      branch: string;
+      number: number;
+      forge: () => string;
+      arm: () => { conclusion: string; head_sha: string };
+    }): typeof fetch =>
+    async (target, options) => {
+      const url = new URL(String(target));
+      assert.equal(options?.redirect, 'error');
+      if (url.origin === primaryForge) {
+        assert.equal(new Headers(options?.headers).get('authorization'), 'token fixture');
+        if (url.pathname === forgeApi + 'pulls/' + expected.number) {
+          return Response.json({
+            number: expected.number,
+            merged: true,
+            merge_commit_sha: expected.merge,
+            head: { ref: expected.branch, sha: expected.head, repo: { full_name: repo } },
+            base: { ref: 'master', repo: { full_name: repo } },
+          });
+        }
+        assert.equal(url.pathname, forgeApi + 'commits/' + expected.merge + '/status');
         return Response.json({
-          number: remotePr.number,
-          merged: true,
-          merge_commit_sha: mergeSha,
-          head: { ref, sha, repo: { full_name: repo } },
-          base: { ref: 'master', repo: { full_name: repo } },
+          sha: expected.merge,
+          state: expected.forge(),
+          total_count: 2,
+          statuses: ['ci / lint (push)', 'ci / test (push)'].map((context) => ({
+            context,
+            status: expected.forge(),
+          })),
         });
       }
-      assert.equal(url.pathname, forgeApi + 'commits/' + mergeSha + '/status');
+      assert.equal(url.origin, 'https://api.github.com');
+      assert.equal(new Headers(options?.headers).has('authorization'), false);
+      if (url.pathname === mirrorApi + 'workflows/ghcr.yml/runs') {
+        assert.equal(url.searchParams.get('head_sha'), expected.merge);
+        assert.equal(url.searchParams.get('event'), 'push');
+        assert.equal(url.searchParams.get('branch'), 'master');
+        return Response.json({
+          total_count: 1,
+          workflow_runs: [
+            {
+              id: 100,
+              run_attempt: 2,
+              head_sha: expected.merge,
+              head_branch: 'master',
+              event: 'push',
+              status: 'completed',
+              conclusion: 'success',
+            },
+          ],
+        });
+      }
+      assert.equal(url.pathname, mirrorApi + 'runs/100/attempts/2/jobs');
       return Response.json({
-        sha: mergeSha,
-        state: forgeCheckState,
-        total_count: 2,
-        statuses: ['ci / lint (push)', 'ci / test (push)'].map((context) => ({
-          context,
-          status: forgeCheckState,
-        })),
-      });
-    }
-    assert.equal(url.origin, 'https://api.github.com');
-    assert.equal(new Headers(options?.headers).has('authorization'), false);
-    if (url.pathname === mirrorApi + 'workflows/ghcr.yml/runs') {
-      assert.equal(url.searchParams.get('head_sha'), mergeSha);
-      assert.equal(url.searchParams.get('event'), 'push');
-      assert.equal(url.searchParams.get('branch'), 'master');
-      return Response.json({
-        total_count: 1,
-        workflow_runs: [
-          {
-            id: 100,
-            run_attempt: 2,
-            head_sha: mergeSha,
-            head_branch: 'master',
-            event: 'push',
+        total_count: 4,
+        jobs: ['Test', 'Build image once', 'Isolated Forgejo E2E (amd64)', 'Isolated Forgejo E2E (arm64)'].map(
+          (name) => ({
+            name,
             status: 'completed',
-            conclusion: 'success',
-          },
-        ],
+            ...(name.endsWith('(arm64)') ? expected.arm() : { conclusion: 'success', head_sha: expected.merge }),
+          }),
+        ),
       });
-    }
-    assert.equal(url.pathname, mirrorApi + 'runs/100/attempts/2/jobs');
-    return Response.json({
-      total_count: 4,
-      jobs: ['Test', 'Build image once', 'Isolated Forgejo E2E (amd64)', 'Isolated Forgejo E2E (arm64)'].map(
-        (name) => ({
-          name,
-          status: 'completed',
-          ...(name.endsWith('(arm64)') ? armCheck : { conclusion: 'success', head_sha: mergeSha }),
-        }),
-      ),
-    });
-  };
+    };
+  const send = mergeChecks({
+    merge: mergeSha,
+    head: sha,
+    branch: ref,
+    number: remotePr.number,
+    forge: () => forgeCheckState,
+    arm: () => armCheck,
+  });
   const verify = (approvedSha: string) =>
     checkReleaseMerge([String(remotePr.number), approvedSha], {
       cwd: work,
@@ -572,6 +589,71 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   assert.equal(feedbackPosts, 1);
   assert.match(comments.at(-1)?.body ?? '', /Failed checks: normal-delivery, cleanup/);
   assert.equal(closes, 0);
+
+  // The actual RC this test proposed and tagged has green image-build CI but
+  // a recorded rollout failure. Use a valid Stable PR from that exact tree.
+  const stableVersion = version.split('-rc.')[0];
+  const stableTag = 'v' + stableVersion;
+  for (const name of names) {
+    const path = join(work, name);
+    const original = readFileSync(path, 'utf8');
+    const changed =
+      name === 'CHANGELOG.md'
+        ? '## ' + stableVersion + ' - Stable promotion\n\n' + original
+        : original.replaceAll(version, stableVersion);
+    writeFileSync(path, changed);
+  }
+  git(work, 'commit', '-qam', 'Stable proposal from tested RC tree');
+  const stableSha = git(work, 'rev-parse', 'HEAD');
+  git(work, 'update-ref', 'refs/remotes/origin/master', stableSha);
+  const stableChecks = mergeChecks({
+    merge: stableSha,
+    head: stableSha,
+    branch: 'release/stable/' + stableVersion,
+    number: 16,
+    forge: () => 'success',
+    arm: () => ({ conclusion: 'success', head_sha: stableSha }),
+  });
+  let confirmationReads = 0;
+  const stableGate = await checkReleaseMerge(['16', stableSha], {
+    cwd: work,
+    env,
+    send: async (target, options) => {
+      const url = new URL(String(target));
+      if (url.origin === 'https://ghcr.io' || url.pathname === forgeApi + 'releases/tags/' + tag)
+        return sendRollout(target, options);
+      if (url.origin === primaryForge && url.pathname === forgeApi + 'actions/runs/42') {
+        confirmationReads++;
+        assert.equal(new Headers(options?.headers).get('authorization'), 'token fixture');
+        const now = Date.now();
+        return Response.json({
+          id: 42,
+          repository: { full_name: repo, id: 7 },
+          trigger_user: author,
+          title: 'Confirm RC rollout ' + tag + ' ' + mergeSha + ' ' + published.digest,
+          prettyref: 'master',
+          commit_sha: stableSha,
+          workflow_id: 'rc-confirm-rollout.yaml',
+          event: 'workflow_dispatch',
+          trigger_event: 'workflow_dispatch',
+          is_ref_deleted: false,
+          is_fork_pull_request: false,
+          status: 'failure',
+          created: new Date(now - 20_000).toISOString(),
+          stopped: new Date(now - 10_000).toISOString(),
+          updated: new Date(now - 1_000).toISOString(),
+        });
+      }
+      return stableChecks(target, options);
+    },
+  });
+  assert.equal(confirmationReads, 1);
+  assert.deepEqual(stableGate, { status: 'blocked', reason: 'stable_post_rollout_e2e_missing' });
+  assert.deepEqual(await commitReleaseTag(stableGate, tags), { status: 'blocked', reason: 'release_gate_closed' });
+  assert.equal(git(bare, 'tag', '--list', stableTag), '');
+  assert.equal(git(bare, 'rev-parse', 'refs/tags/' + tag), mergeSha);
+  git(work, 'update-ref', 'refs/remotes/origin/master', mergeSha);
+  git(work, 'checkout', '-q', '--detach', mergeSha);
 
   const forgedMarker = (comments.at(-1)?.body ?? '').replace(':failed:normal-delivery:cleanup', ':passed');
   comments.push({ id: 60, body: forgedMarker, user: author });
