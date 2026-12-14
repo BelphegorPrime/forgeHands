@@ -135,7 +135,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 62: the run observer port (run-lifecycle.ts, #1423) is imported by the dispatcher.
   // 64: the push and body-edit reviews moved to push-review.ts; the dispatcher imports it and re-exports namesOnlyBody.
   // 65: the operator inbox refresh moved to operator-inbox-refresh.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 65);
+  // 66: the comment restarts and planner answers moved to comment-restarts.ts.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 66);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
