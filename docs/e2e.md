@@ -190,7 +190,7 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 Run with Node 26 and Git:
 
 ```sh
-node --test test/release/proposal-git-e2e.test.ts
+node --test test/release/proposal-git-e2e.test.ts test/release/stable-rollout-e2e.test.ts
 ```
 
 This test delivers a signed webhook to the real ForgeHands HTTP handler, opens
@@ -200,10 +200,22 @@ release verifier checks mock Forgejo and GitHub push CI for that exact merge.
 Wrong approval SHA, red Forgejo CI, skipped platform jobs, and green jobs for
 the proposal head cannot create a tag. With all checks green, a replay leaves
 exactly one tag on the merge commit, and mock OCI manifests for both platforms
-are verified against that commit.
+are verified against that commit. The same fixture then records a failed
+rollout for that RC. Even with green CI on the Stable merge, the failed native
+confirmation keeps the gate closed and no Stable tag is written.
 
-It does not exercise hosted workflow permissions, create a hosted release or
-deploy an image. The test-host rollout check below is separate.
+Use these checks for different parts of acceptance:
+
+| Check | Evidence to keep | What it does not prove |
+| --- | --- | --- |
+| Local release rehearsal above | Tested source commit and passing test output | Hosted workflow permissions or rollout |
+| Protected RC workflows, on an explicitly enrolled test repository | Original signed request, reviewed release PR, exact merge SHA, and read-back of the tag target | Running image or successful cleanup |
+| Isolated test-host rollout below | Runner JSON for the same tag, merge SHA and OCI index digest, with both scenarios and cleanup green | Permission to publish Stable |
+
+The hosted acceptance is operator-run. Do not send a test release command to
+the production repository to fill in missing evidence. If the protected release
+workflows are not enrolled for a dedicated fixture repository, record that
+part as unverified. A green local run is not a substitute.
 
 ### Run the RC rollout E2E from the test host
 
