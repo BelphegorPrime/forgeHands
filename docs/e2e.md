@@ -283,8 +283,31 @@ publication/CI confirmation, separate deployment approval, and
 `npmReleaseStatusJournal` in a private persistent directory. It records
 artifact failure or verification before attempting a deployment draft.
 If recording cannot be confirmed, the step stops. The status journal is
-for reporting only and never authorizes a retry or write. The shipped
+for reporting only and never authorizes a retry or write. The existing
 ForgeHands OCI workflow does not select this npm step.
+
+The separate **Verify published npm artifact** Forgejo workflow is manual,
+off by default, and runs its verifier from the protected ForgeHands master.
+To enroll it, an operator configures `FORGEHANDS_NPM_POST_PUBLISH=1`,
+`FORGEHANDS_NPM_OPERATOR`, `FORGEHANDS_NPM_RELEASE_REPOS` (the npm source
+policy), a source-scoped read-only secret `FORGEHANDS_NPM_READ_TOKEN`, and
+`FORGEHANDS_NPM_STATUS_DIR` (an existing mode-0700 directory on a persistent
+runner mount). The separately managed `FORGEHANDS_NPM_PUBLICATION_APPROVAL`
+must contain `repository`, `version`, `tag`, `commitSha`, `integrity`
+from trusted build evidence, and a nonempty `checks` array of required
+Forgejo contexts. Dispatch fields must match exactly. The job rechecks
+those contexts and the current tag before it trusts the artifact, and
+writes a bounded outcome to the step summary.
+
+A draft is optional. Only set `propose_draft` with a separate
+`FORGEHANDS_NPM_DEPLOYMENT_APPROVAL` record for the same release plus
+`destination: { repository, base, file }`. The base and token come from
+`FORGEHANDS_NPM_DEPLOYMENT_BASE` and `FORGEHANDS_NPM_DEPLOYMENT_TOKEN`;
+grant that token access only to the enrolled target. Keep the two
+approval records in operator-managed settings, not repository files,
+dispatch text or build logs. An existing tag, a green commit, or the
+draft checkbox alone is insufficient. Neither workflow approves a merge,
+publishes npm packages, or runs a deployment.
 
 ## Protected hotfix publication (disabled by default)
 
