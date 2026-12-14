@@ -1,4 +1,4 @@
-import { readCappedBody } from '../../forge/knowledge.ts';
+import type { Forge } from '../../types/forge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
 import {
@@ -8,16 +8,21 @@ import {
   readHotfixStageReceipt,
 } from './stage-receipt.ts';
 
-const project = 'marcel/forgehands';
-const path = '/api/v1/repos/' + project + '/actions/workflows/hotfix-stage-anchor.yaml/dispatches';
+const validRepo = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
+const workflow = 'hotfix-stage-anchor.yaml';
+// The stage workflow runs on the protected default branch of the repository being staged.
+const ref = 'master';
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 const unknown = { status: 'dispatch_unconfirmed' } as const;
 
 export interface HotfixStageDispatch {
   enabled: boolean;
   dryRun: boolean;
-  /** A dedicated Actions staging-service token, never the worker or publish credential. */
-  stageToken: string;
+  /**
+   * The forge of the repository, with the forge's configured token. Operator decision (2026-12-14): the staging dispatch uses the same
+   * credential as the other hotfix calls, so a forge without `dispatchWorkflow` cannot stage.
+   */
+  forge: Required<Pick<Forge, 'dispatchWorkflow'>>;
 }
 
 export async function dispatchVerifiedHotfixStage(
@@ -27,14 +32,8 @@ export async function dispatchVerifiedHotfixStage(
     reviewedSha: string;
     directory: string;
   },
-  send: typeof fetch = fetch,
 ) {
-  if (
-    input.enabled !== true ||
-    input.dryRun !== false ||
-    input.repository !== project ||
-    !/^[\x21-\x7e]{1,512}$/.test(input.stageToken)
-  )
+  if (input.enabled !== true || input.dryRun !== false || !validRepo.test(input.repository))
     return blocked('hotfix_stage_dispatch_disabled');
   const receipt = await readHotfixStageReceipt(input.directory, input.repository, input.pullNumber);
   const inputs = receipt && encodeHotfixStageDispatch(receipt);
@@ -49,27 +48,11 @@ export async function dispatchVerifiedHotfixStage(
   }
   if (claim !== 'claimed') return blocked('hotfix_stage_dispatch_slot_unavailable');
 
-  // Forgejo's 201 names a run, not successful attestation or permission to publish.
-  // Never resend an uncertain POST; reconcile in Forgejo Actions using the receipt digest in the run title.
+  // The forge's answer names a run, not successful attestation or permission to publish.
+  // Never resend an uncertain start; reconcile in Forgejo Actions using the receipt digest in the run title.
   try {
-    const response = await send(new URL(path, 'https://git.szb.marcel.codes'), {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-      headers: {
-        authorization: 'token ' + input.stageToken,
-        accept: 'application/json',
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ ref: 'master', inputs, return_run_info: true }),
-    });
-    if (response.status !== 201) {
-      void response.body?.cancel().catch(() => undefined);
-      return unknown;
-    }
-    const body = await readCappedBody(response, 16 * 1024);
-    if (!body) return unknown;
-    const decoded = decodeRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)));
+    const answer = await input.forge.dispatchWorkflow(input.repository, workflow, ref, inputs);
+    const decoded = decodeRecord(answer);
     if (!decoded.ok || typeof decoded.value.id !== 'number' || !nativeHotfixStageRunId(String(decoded.value.id)))
       return unknown;
     const runId = String(decoded.value.id);

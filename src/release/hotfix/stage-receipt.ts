@@ -63,7 +63,10 @@ export function decodeHotfixStageDispatch(value: string, digest: string): Hotfix
   try {
     const row = decodeRecord(JSON.parse(value));
     if (!row.ok || typeof row.value.pullNumber !== 'number' || !positive(row.value.pullNumber)) return null;
-    const canonical = parseReceipt(value, 'marcel/forgehands', row.value.pullNumber);
+    // The repository is the one the receipt's own binding names (readHotfixWorker validates it), not a constant.
+    const repository = readHotfixWorker(row.value.binding)?.repository;
+    if (!repository) return null;
+    const canonical = parseReceipt(value, repository, row.value.pullNumber);
     if (!canonical || JSON.stringify(canonical) !== value) return null;
     return canonical;
   } catch {

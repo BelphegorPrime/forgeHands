@@ -84,8 +84,6 @@ export function parseEpicReviewers(
   }
   const metadataToken = (env.EPIC_REVIEWER_METADATA_TOKEN || '').trim();
   if (!metadataToken) throw new Error('EPIC_REVIEWER_METADATA_TOKEN is required with EPIC_REVIEWERS');
-  if (forgeToken !== undefined && metadataToken === forgeToken)
-    throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from FORGE_TOKEN');
   for (const { keySecret } of reviewers.values()) {
     if (metadataToken === secretEnv[keySecret])
       throw new Error('EPIC_REVIEWER_METADATA_TOKEN must differ from ' + keySecret);

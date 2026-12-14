@@ -30,6 +30,14 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: hotfix stages, forge tokens and the reviewer metadata token
+
+- **A release repository needs the hotfix stage workflow.** When `FORGEJO_HOTFIX_STAGE_ROUTE` is set, ForgeHands refuses to start if a release repository has no `.forgejo/workflows/hotfix-stage-anchor.yaml` on its default branch. Add that workflow to each release repository before you start the new version. Then the refusal does not apply.
+- **The hotfix stage starts with `FORGE_TOKEN`.** The stage workflow is started with the main forge token, which needs permission to dispatch workflows on each release repository. No deployment variable names a separate staging token, so there is nothing to remove.
+- **`EPIC_REVIEWER_METADATA_TOKEN` may equal `FORGE_TOKEN`.** ForgeHands no longer refuses this setting. The token must still differ from every `key_secret` value, and that check still applies. Keep a separate token if you want the reviewer's metadata access apart from the main token.
+- **Before you upgrade,** nothing needs backing up; the ledger format does not change.
+- **Rollback.** An older release does not check for the stage workflow, so a rollback needs no change to the workflow files.
+
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
 - **The ledger is version 7.** A hold that a risk gate adds in `enforced` mode now also records the pull request's merge base (`risk_merge_base`) and the policy revision (`risk_policy_revision`). Both fields come as a pair, or not at all. Holds written before the upgrade and holds of other kinds keep their shape. Version 6 files load unchanged and are saved as version 7 on the next write.

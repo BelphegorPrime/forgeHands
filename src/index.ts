@@ -3,7 +3,8 @@ import { createForgeHandsServices } from './runtime/services.ts';
 import { Dispatcher } from './agent/dispatch.ts';
 import { notifyChannels } from './notify/config.ts';
 import { createApp } from './server/app.ts';
-import { createForge, createTransport } from './forge/index.ts';
+import { createConfiguredForge, createForge, createTransport } from './forge/index.ts';
+import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
 import { E2eController } from './e2e/controller.ts';
 import { createTracing } from './trace.ts';
 
@@ -62,6 +63,9 @@ if (config.mode === 'direct' && jobs) {
           ' GB'
       : 'workspace cleanup: off (WORKSPACE_CLEANUP_DIR is not set)',
   );
+  // Hotfix staging starts its workflow in every release repository; a repository without it refuses the start here, not at dispatch.
+  if (config.hotfixStageRoute)
+    await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
   dispatcher = new Dispatcher(config, jobs, fetch, logger, Date.now, undefined, tracing);
   // The end-to-end suite (E2E_REPO): off unless a test repository is named. It drives the test repository through the same forge client.
   if (config.e2e.repository || jobs.meta.e2e?.running)

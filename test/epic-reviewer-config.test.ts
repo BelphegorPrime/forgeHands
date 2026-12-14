@@ -51,12 +51,7 @@ test('Epic reviewers parse on Forgejo and Gitea with a lower-cased repository ke
     const config = readDirect(base({ FORGE: forge, EPIC_REVIEWERS: reviewers(' Owner/Repo ', ENTRY) }));
     assert.deepEqual(
       config.epicReviewers,
-      new Map([
-        [
-          'owner/repo',
-          { profile: PROFILE, keySecret: 'REVIEWER_KEY', keyId: 12, fingerprint: FINGERPRINT },
-        ],
-      ]),
+      new Map([['owner/repo', { profile: PROFILE, keySecret: 'REVIEWER_KEY', keyId: 12, fingerprint: FINGERPRINT }]]),
     );
   }
 });
@@ -164,14 +159,14 @@ test('EPIC_REVIEWER_METADATA_TOKEN is required when EPIC_REVIEWERS is non-empty'
   throwsWithoutSecret(values as Record<string, string>, /EPIC_REVIEWER_METADATA_TOKEN is required with EPIC_REVIEWERS/);
 });
 
-test('EPIC_REVIEWER_METADATA_TOKEN must differ from FORGE_TOKEN', () => {
-  throwsWithoutSecret(
+test('EPIC_REVIEWER_METADATA_TOKEN may equal FORGE_TOKEN (operator decision, 2026-12-14)', () => {
+  const config = readDirect(
     base({
       EPIC_REVIEWERS: reviewers('owner/repo', ENTRY),
       EPIC_REVIEWER_METADATA_TOKEN: FORGE_TOKEN_VALUE,
     }),
-    /EPIC_REVIEWER_METADATA_TOKEN must differ from FORGE_TOKEN/,
   );
+  assert.equal(config.epicReviewerMetadataToken, FORGE_TOKEN_VALUE);
 });
 
 test('EPIC_REVIEWER_METADATA_TOKEN must differ from the reviewers key secret', () => {

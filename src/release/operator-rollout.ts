@@ -2,7 +2,6 @@ import { readCappedBody } from '../forge/knowledge.ts';
 import { decodeRecord } from '../utils/decoder.ts';
 
 const forge = 'https://git.szb.marcel.codes';
-const project = 'marcel/forgehands';
 const maxAgeMs = 24 * 60 * 60 * 1000;
 const issued = new WeakSet<object>();
 const object = (value: unknown) => {
@@ -14,7 +13,8 @@ const positive = (value: unknown): value is number =>
 const commit = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const timestamp = (value: unknown) => (typeof value === 'string' ? Date.parse(value) : NaN);
 
-type Candidate = { tag: string; commitSha: string; digest: string };
+/** The released repository, which the confirmation and its run must belong to. */
+type Candidate = { repository: string; tag: string; commitSha: string; digest: string };
 
 export function rcRolloutConfirmationTitle(candidate: Candidate): string | null {
   const { tag, commitSha, digest } = candidate;
@@ -32,6 +32,7 @@ export function isOperatorRolloutConfirmation(value: unknown, candidate: Candida
   return (
     !!row &&
     issued.has(row) &&
+    row.repository === candidate.repository &&
     row.tag === candidate.tag &&
     row.commitSha === candidate.commitSha &&
     row.digest === candidate.digest
@@ -44,7 +45,8 @@ export async function readOperatorRolloutConfirmation(
   send: typeof fetch = fetch,
   now = () => Date.now(),
 ) {
-  const { api, token, runId, operator, workflowSha, tag, commitSha, digest } = input;
+  const { api, token, runId, operator, workflowSha, tag, commitSha, digest, repository: project } = input;
+  if (!/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(project)) return null;
   const title = rcRolloutConfirmationTitle(input);
   const number = Number(runId);
   if (
@@ -121,7 +123,15 @@ export async function readOperatorRolloutConfirmation(
       return null;
     const last = await read();
     if (!last || JSON.stringify(last) !== JSON.stringify(first)) return null;
-    const proof = Object.freeze({ tag, commitSha, digest, runId: number, operator, confirmedAt: first.created });
+    const proof = Object.freeze({
+      repository: project,
+      tag,
+      commitSha,
+      digest,
+      runId: number,
+      operator,
+      confirmedAt: first.created,
+    });
     issued.add(proof);
     return proof;
   } catch {
