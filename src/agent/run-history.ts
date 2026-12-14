@@ -259,7 +259,7 @@ interface HistoryOptions {
   api: (method: string, path: string, body: undefined, repository: string) => Promise<Response>;
   logger: { error: (message: string) => void };
   secrets: () => string[];
-  ticketSource?: () => TicketSnapshotSource;
+  ticketSource?: () => TicketSnapshotSource | undefined;
 }
 
 function component(value: string, pattern: RegExp): string {
@@ -440,14 +440,15 @@ export class RunHistory {
       .catch(() => this.options.logger.error('could not enrich run history digest'));
     const snapshot = install
       .then(async (path) => {
-        if (!path || !this.options.ticketSource) return;
+        const source = this.options.ticketSource?.();
+        if (!path || !source) return;
         const dir = dirname(path);
         if (this.snapshots.has(dir) || this.snapshots.size >= 4) return;
         this.snapshots.add(dir);
         const temp = join(dir, '.ticket-' + randomUUID());
         try {
           const record = await collectTicketSnapshot(
-            this.options.ticketSource(),
+            source,
             run.repository,
             run.issue,
             run.finished,
