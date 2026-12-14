@@ -3,12 +3,14 @@ import { parseDocument, stringify } from 'yaml';
 import { configSections, type SettingKind } from './config-schema.ts';
 import type { FileService } from './files.ts';
 
-type ConfigFile = { dataDirectory?: string; settings: NodeJS.ProcessEnv };
+export type ConfigFile = { dataDirectory?: string; settings: NodeJS.ProcessEnv };
+export type ConfigDocument = Record<string, unknown> & { version: number };
+export const CONFIG_VERSION = 1;
 type Values = Record<string, unknown>;
 type AcceptSeed = (key: string, value: string) => boolean;
 const schema: Record<string, Record<string, readonly [string, SettingKind]>> = configSections;
 
-function record(value: unknown): value is Values {
+export function record(value: unknown): value is Values {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -52,8 +54,8 @@ function seedValue(kind: SettingKind, value: string): unknown {
   }
 }
 
-export function initialConfig(env: Readonly<NodeJS.ProcessEnv>, accept: AcceptSeed): string {
-  const shape: Values = { version: 1 };
+export function initialConfig(env: Readonly<NodeJS.ProcessEnv>, accept: AcceptSeed): ConfigDocument {
+  const shape: ConfigDocument = { version: 1 };
   const safeDefaults: Record<string, unknown> = {
     FORGE: 'forgejo',
     HOST: '0.0.0.0',
@@ -83,14 +85,18 @@ export function initialConfig(env: Readonly<NodeJS.ProcessEnv>, accept: AcceptSe
     }
     if (Object.keys(group).length > 0) shape[section] = group;
   }
+  return shape;
+}
+
+export function writeConfigDocument(document: ConfigDocument): string {
   return (
-    '# ForgeHands settings. Credentials stay in the environment.\n' + stringify(shape, { aliasDuplicateObjects: false })
+    '# ForgeHands settings. Credentials stay in the environment.\n' +
+    stringify(document, { aliasDuplicateObjects: false })
   );
 }
 
-export function readConfigFile(files: FileService, path: string, initial?: string): ConfigFile {
+export function parseConfigDocument(text: string): ConfigDocument {
   let raw: unknown;
-  const text = files.readConfigText(path, initial);
   try {
     const document = parseDocument(text, { version: '1.2', schema: 'core', uniqueKeys: true });
     if (document.errors.length || document.warnings.length) throw new Error();
@@ -101,7 +107,13 @@ export function readConfigFile(files: FileService, path: string, initial?: strin
       'FORGEHANDS_CONFIG_FILE must contain one valid YAML document without duplicate keys, aliases or custom tags',
     );
   }
-  if (!record(raw) || raw.version !== 1) throw new Error('FORGEHANDS_CONFIG_FILE requires version: 1');
+  if (!record(raw) || typeof raw.version !== 'number' || !Number.isSafeInteger(raw.version) || raw.version < 1)
+    throw new Error('FORGEHANDS_CONFIG_FILE requires version: 1 or a later supported integer schema version');
+  return { ...raw, version: raw.version };
+}
+
+export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
+  if (raw.version !== CONFIG_VERSION) throw new Error('FORGEHANDS_CONFIG_FILE requires version: ' + CONFIG_VERSION);
   let dataDirectory: string | undefined;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
@@ -127,4 +139,8 @@ export function readConfigFile(files: FileService, path: string, initial?: strin
     }
   }
   return { dataDirectory, settings };
+}
+
+export function readConfigFile(files: FileService, path: string): ConfigFile {
+  return decodeConfigDocument(parseConfigDocument(files.readConfigText(path)));
 }

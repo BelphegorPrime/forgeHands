@@ -1,62 +1,81 @@
-import { initialConfig } from './config-file.ts';
+import {
+  CONFIG_VERSION,
+  type ConfigDocument,
+  decodeConfigDocument,
+  parseConfigDocument,
+  writeConfigDocument,
+} from './config-file.ts';
 import type { EnvironmentService } from './environment.ts';
+import { ConfigFileMissing, type FileService } from './files.ts';
+import { ConfigFilesV1 } from './migrations/1-to-config-files.ts';
+import type { MigrationStep } from './migrations/step.ts';
 
-const secretNames = [
-  'FORGE_WEBHOOK_SECRET',
-  'OPENHANDS_WEBHOOK_SECRET',
-  'FORGE_TOKEN',
-  'OPENHANDS_API_KEY',
-  'STATUS_TOKEN',
-  'CONTROL_TOKEN',
-  'PRIORITY_CONTROL_FORGE_TOKEN',
-  'EPIC_REVIEWER_METADATA_TOKEN',
-  'SMTP_PASSWORD',
-  'SMTP_USER',
-  'NOTIFY_WEBHOOK_AUTH',
-];
+// Register supported steps explicitly rather than executing arbitrary scripts from the mounted volume.
+const productionSteps = [new ConfigFilesV1()];
 
-function configuredSecrets(env: Readonly<NodeJS.ProcessEnv>): Set<string> {
-  const names = new Set(secretNames);
-  for (const raw of (env.AGENT_SECRETS || '').split(',')) {
-    const name = raw.trim();
-    // These are explicit URL aliases, not credentials.
-    if (name && name !== 'FORGE_URL' && name !== 'FORGEJO_URL') names.add(name);
+export function planConfigMigration(
+  source: ConfigDocument | null,
+  environment: EnvironmentService,
+  steps: readonly MigrationStep[],
+  target: number,
+) {
+  const versions = new Map<number, MigrationStep>();
+  const ids = new Set<string>();
+  for (const step of steps) {
+    if (
+      !Number.isSafeInteger(step.fromVersion) ||
+      step.fromVersion < 0 ||
+      !Number.isSafeInteger(step.toVersion) ||
+      step.toVersion !== step.fromVersion + 1 ||
+      !step.id ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(step.date) ||
+      versions.has(step.fromVersion) ||
+      ids.has(step.id)
+    )
+      throw new Error('invalid or duplicate ForgeHands configuration migration step');
+    ids.add(step.id);
+    versions.set(step.fromVersion, step);
   }
-  try {
-    const reviewers = JSON.parse(env.EPIC_REVIEWERS || '{}') as Record<string, { key_secret?: string }> | null;
-    for (const reviewer of Object.values(reviewers ?? {})) {
-      if (typeof reviewer?.key_secret === 'string') names.add(reviewer.key_secret);
+
+  let version = source?.version ?? 0;
+  if (version > target)
+    throw new Error('FORGEHANDS_CONFIG_FILE requires version: ' + target + '; newer schemas cannot be downgraded');
+  let document = source ? structuredClone(source) : null;
+  const applied: string[] = [];
+  while (version < target) {
+    const step = versions.get(version);
+    if (!step) throw new Error('missing ForgeHands configuration migration from version ' + version);
+    document = step.apply(document, environment);
+    if (document.version !== step.toVersion)
+      throw new Error('ForgeHands configuration migration returned the wrong version');
+    applied.push(step.id);
+    version = document.version;
+  }
+  if (!document) throw new Error('missing ForgeHands configuration document');
+  return { document, applied };
+}
+
+export function createMigrationService(source: EnvironmentService, files: FileService) {
+  function load(path: string) {
+    let previous: string;
+    try {
+      previous = files.readConfigText(path);
+    } catch (error) {
+      if (!(error instanceof ConfigFileMissing)) throw error;
+      const { document } = planConfigMigration(null, source, productionSteps, CONFIG_VERSION);
+      // The file service publishes only if absent, then reads the actual winner.
+      previous = files.readConfigText(path, writeConfigDocument(document));
     }
-  } catch {
-    // Invalid route config will be diagnosed by the normal startup validator.
+    const before = parseConfigDocument(previous);
+    const { document, applied } = planConfigMigration(before, source, productionSteps, CONFIG_VERSION);
+    const file = decodeConfigDocument(document);
+    return {
+      file,
+      // Delay any upgrade of an existing document until the full app config has been validated.
+      commit: () => {
+        if (applied.length > 0) files.replaceMigratedConfig(path, previous, writeConfigDocument(document));
+      },
+    };
   }
-  return names;
-}
-
-function credentialsInAddress(key: string, value: string): boolean {
-  if (!/(?:_URL|_ENDPOINT)$/.test(key) || !value) return false;
-  try {
-    const url = new URL(value);
-    return Boolean(url.username || url.password || url.search || url.hash);
-  } catch {
-    // Keep an invalid endpoint in the environment so startup can report it without persisting it.
-    return true;
-  }
-}
-
-/** First migration: seed a missing v1 file from existing ordinary settings. No existing file is rewritten. */
-export function createMigrationService(source: EnvironmentService) {
-  function configV1(): string {
-    const env = source.values;
-    const secretKeys = configuredSecrets(env);
-    const secretValues = [...secretKeys].map((key) => env[key]).filter((x): x is string => Boolean(x));
-    return initialConfig(
-      env,
-      (key, value) =>
-        !secretKeys.has(key) &&
-        !credentialsInAddress(key, value) &&
-        !secretValues.some((secret) => value === secret || (secret.length >= 8 && value.includes(secret))),
-    );
-  }
-  return { configV1 };
+  return { load };
 }

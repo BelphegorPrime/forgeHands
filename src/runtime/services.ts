@@ -4,7 +4,7 @@ import { loadConfig } from './config/load.ts';
 import { DeliveryStore } from '../store/deliveries.ts';
 import { JobStore } from '../store/jobs.ts';
 import type { Config, DirectConfig } from '../types.ts';
-import { readConfigFile } from './config-file.ts';
+import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
 import { createFileService, type FileService } from './files.ts';
 import { createMigrationService } from './migrations.ts';
@@ -39,9 +39,8 @@ function configFromFile(
   files: FileService,
   path: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-  initial?: string,
+  file: ConfigFile,
 ): NodeJS.ProcessEnv {
-  const file = readConfigFile(files, path, initial);
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
@@ -58,8 +57,10 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   const environment = source.values;
   const name = environment.FORGEHANDS_CONFIG_FILE;
   const path = name === undefined ? null : resolve(name || '/app/data/config.yaml');
-  let effective = path ? configFromFile(files, path, environment, migrations.configV1()) : environment;
+  const startup = path ? migrations.load(path) : null;
+  let effective = path && startup ? configFromFile(files, path, environment, startup.file) : environment;
   const config = loadConfig(effective, console, environment);
+  startup?.commit();
   let stop: (() => void) | undefined;
 
   function watch(report: (message: string) => void = console.info): () => void {
@@ -73,7 +74,7 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
     }
     const change = () => {
       try {
-        const next = configFromFile(files, path, environment);
+        const next = configFromFile(files, path, environment, readConfigFile(files, path));
         const changed = [...new Set([...Object.keys(effective), ...Object.keys(next)])].filter(
           (k) => effective[k] !== next[k],
         );
@@ -118,7 +119,10 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   scope.register<FileService>(fileService, { useFactory: instanceCachingFactory(createFileService) });
   scope.register<MigrationService>(migrationService, {
     useFactory: instanceCachingFactory((scope) =>
-      createMigrationService(scope.resolve<EnvironmentService>(environmentService)),
+      createMigrationService(
+        scope.resolve<EnvironmentService>(environmentService),
+        scope.resolve<FileService>(fileService),
+      ),
     ),
   });
   scope.register(configService, {

@@ -8,6 +8,7 @@ import {
   linkSync,
   openSync,
   readSync,
+  renameSync,
   realpathSync,
   rmSync,
   statSync,
@@ -55,24 +56,21 @@ export function stateDirectory(path: string): string {
 
 const MAX_CONFIG_BYTES = 256 * 1024;
 
-function bootstrap(path: string, defaults: string): void {
-  if (Buffer.byteLength(defaults) > MAX_CONFIG_BYTES)
-    throw new Error('FORGEHANDS_CONFIG_FILE is missing and its seed exceeds 256 KiB');
+export class ConfigFileMissing extends Error {
+  constructor() {
+    super('FORGEHANDS_CONFIG_FILE is missing');
+  }
+}
+
+function stageConfig(path: string, text: string, publish: (temp: string) => void): void {
+  if (Buffer.byteLength(text) > MAX_CONFIG_BYTES) throw new Error('FORGEHANDS_CONFIG_FILE exceeds 256 KiB');
   const temp = join(dirname(resolve(path)), '.forgehands-config-' + randomUUID() + '.tmp');
   let fd: number | undefined;
   try {
     fd = openSync(temp, 'wx', 0o600);
-    writeFileSync(fd, defaults);
+    writeFileSync(fd, text);
     fsyncSync(fd);
-    try {
-      linkSync(temp, path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    }
-  } catch {
-    throw new Error(
-      'FORGEHANDS_CONFIG_FILE is missing and could not be created; mount its existing directory writable for the first start',
-    );
+    publish(temp);
   } finally {
     if (fd !== undefined) {
       closeSync(fd);
@@ -85,13 +83,45 @@ function bootstrap(path: string, defaults: string): void {
   }
 }
 
+function bootstrap(path: string, defaults: string): void {
+  try {
+    stageConfig(path, defaults, (temp) => {
+      try {
+        linkSync(temp, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    });
+  } catch {
+    throw new Error(
+      'FORGEHANDS_CONFIG_FILE is missing and could not be created; mount its existing directory writable for the first start',
+    );
+  }
+}
+
+function replaceMigratedConfig(path: string, previous: string, migrated: string): void {
+  // A concurrent edit must not knowingly be overwritten. Configuration lives on an operator-owned volume.
+  const verify = () => {
+    if (readConfigText(path) !== previous) throw new Error('configuration changed during migration; restart to retry');
+  };
+  verify();
+  // Save exact source bytes once under a unique private name before publishing a different document.
+  const backup = path + '.before-migration-' + randomUUID() + '.bak';
+  stageConfig(backup, previous, (temp) => linkSync(temp, backup));
+  stageConfig(path, migrated, (temp) => {
+    verify();
+    renameSync(temp, path);
+  });
+}
+
 function readConfigText(path: string, defaults?: string): string {
   let fd: number | undefined;
   try {
     try {
       fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     } catch (error) {
-      if (defaults === undefined || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (defaults === undefined) throw new ConfigFileMissing();
       bootstrap(path, defaults);
       fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     }
@@ -115,6 +145,7 @@ function readConfigText(path: string, defaults?: string): string {
 
 export interface FileService extends StateFiles {
   readConfigText(path: string, defaults?: string): string;
+  replaceMigratedConfig(path: string, previous: string, migrated: string): void;
   stateDirectory(path: string): string;
   watch(path: string, change: () => void): () => void;
 }
@@ -123,6 +154,7 @@ export function createFileService(): FileService {
   return {
     ...createStateFiles(),
     readConfigText,
+    replaceMigratedConfig,
     stateDirectory,
     watch(path, change) {
       // Stat polling observes both in-place edits and editors that replace the file by renaming it.
