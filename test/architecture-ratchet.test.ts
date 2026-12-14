@@ -139,7 +139,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 66 again: the epic review request and start moved to epic-review.ts, and their plan-completion import moved with them.
   // 67: the dispatch pass moved to dispatch-pass.ts.
   // 68: the loop's timers and tick moved to dispatch-loop.ts.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 68);
+  // 69: the round budget and the route choice moved to round-budget.ts.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 69);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.

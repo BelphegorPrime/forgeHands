@@ -14,6 +14,7 @@ import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
 import { EpicReviews } from './epic-review.ts';
 import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
 import { DispatchLoop } from './dispatch-loop.ts';
+import { RoundBudget } from './round-budget.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -88,7 +89,7 @@ import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { RunHistory } from './run-history.ts';
-import { isUnstartedDependencyWait, ROUND_KINDS, TERMINAL } from './run-states.ts';
+import { ROUND_KINDS, TERMINAL } from './run-states.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -201,6 +202,8 @@ export class Dispatcher {
   private readonly epicReviews: EpicReviews;
   /** The release flow's view of the dispatcher (see releaseFlowPort in ./composition.ts). */
   private readonly releaseHost: ReleaseFlowHost;
+  /** Round budgets and route choice (see ./round-budget.ts). */
+  private readonly roundBudget: RoundBudget;
   /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
   private readonly loop: DispatchLoop;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
@@ -383,6 +386,22 @@ export class Dispatcher {
       tick: () => d.tick(),
     });
     this.releaseHost = releaseFlowPort(this);
+    this.roundBudget = new RoundBudget({
+      get config() {
+        return d.config;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get scheduler() {
+        return d.scheduler;
+      },
+      get providerBreaker() {
+        return d.providerBreaker;
+      },
+      issueKey: (event) => d.issueKey(event),
+      route: (label) => d.route(label),
+    });
     this.loop = new DispatchLoop({
       get config() {
         return d.config;
@@ -660,17 +679,52 @@ export class Dispatcher {
     return ticketKeyOf(event);
   }
 
-  // Follow-up rounds allowed on the work of this event: MAX_ROUNDS per issue, BOT_FIX_ROUNDS per bot pull request.
   roundLimit(event: ForgeEvent): number {
-    return event.bot ? this.config.botFixRounds : this.config.maxRounds;
+    return this.roundBudget.roundLimit(event);
   }
 
   limitFor(event: ForgeEvent, kind: RouteKind | undefined): number {
-    return kind === 'conflict' ? this.config.conflictRounds : this.roundLimit(event);
+    return this.roundBudget.limitFor(event, kind);
   }
 
   usedFor(event: ForgeEvent, kind: RouteKind | undefined): number {
-    return kind === 'conflict' ? this.conflictRoundsOf(event) : this.rounds(event);
+    return this.roundBudget.usedFor(event, kind);
+  }
+
+  parallelReview(job: Job, event: ForgeEvent): boolean {
+    return this.roundBudget.parallelReview(job, event);
+  }
+
+  rounds(event: ForgeEvent): number {
+    return this.roundBudget.rounds(event);
+  }
+
+  conflictRoundsOf(event: ForgeEvent): number {
+    return this.roundBudget.conflictRoundsOf(event);
+  }
+
+  roundKindOf(job: Job): RouteKind | undefined {
+    return this.roundBudget.roundKindOf(job);
+  }
+
+  countsAsRound(job: Job): boolean {
+    return this.roundBudget.countsAsRound(job);
+  }
+
+  escalationTarget(job: Job): Route | undefined {
+    return this.roundBudget.escalationTarget(job);
+  }
+
+  tierOf(job: Job): string | undefined {
+    return this.roundBudget.tierOf(job);
+  }
+
+  holdsCiOutcome(job: Job, event: ForgeEvent): boolean {
+    return this.roundBudget.holdsCiOutcome(job, event);
+  }
+
+  effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
+    return this.roundBudget.effectiveRoute(job, now);
   }
 
   static labelsOf(payload: Json, allowedRepos: Set<string>): { key: string; labels: string[] } | null {
@@ -1094,103 +1148,6 @@ export class Dispatcher {
   }
 
   // A review of the same commit by another reviewer route: it pushes nothing, so the reviewers of one commit run side by side.
-  parallelReview(job: Job, event: ForgeEvent): boolean {
-    return (
-      this.config.routes.get(job.label)?.kind === 'ci_success' &&
-      this.config.routes.get(event.label ?? '')?.kind === 'ci_success' &&
-      !!event.ci &&
-      job.event.ci?.commit_sha === event.ci.commit_sha
-    );
-  }
-
-  rounds(event: ForgeEvent): number {
-    return this.countRounds(event, false);
-  }
-
-  conflictRoundsOf(event: ForgeEvent): number {
-    return this.countRounds(event, true);
-  }
-
-  private countRounds(event: ForgeEvent, conflict: boolean): number {
-    const base = this.issueKey(event) + ':';
-    return this.jobs.list().filter((job) => job.key.startsWith(base) && this.countsForBudget(job, conflict)).length;
-  }
-
-  roundKindOf(job: Job): RouteKind | undefined {
-    return this.config.routes.get(job.label)?.kind;
-  }
-
-  // A failure escalation (stage B) is an extra try on the same commit and does not spend either budget.
-  countsAsRound(job: Job): boolean {
-    return (
-      ROUND_KINDS.has(this.roundKindOf(job)) &&
-      !job.round_reset &&
-      !job.failure_escalation &&
-      !job.round_without_commit &&
-      !job.scopeHandback
-    );
-  }
-
-  private countsForBudget(job: Job, conflict: boolean): boolean {
-    return (
-      this.countsAsRound(job) &&
-      (this.roundKindOf(job) === 'conflict') === conflict &&
-      !!(job.started || job.status === 'queued' || job.status === 'running')
-    );
-  }
-
-  // The round this job is: the rounds of its issue that come before it in the ledger (oldest first), plus itself. Only the ledger is read, so it is the same before
-  // and after the start. A round whose route has "escalate_to" runs with the profile and tier of that route from ESCALATE_FROM_ROUND on.
-  escalationTarget(job: Job): Route | undefined {
-    const own = this.config.routes.get(job.label);
-    if (!own?.escalateTo) return undefined;
-    const target = this.config.routes.get(own.escalateTo);
-    // An issue run is escalated only by checkDelivery (no delivery twice): from then on the job is `escalated` and runs on the target.
-    if (!job.event.pull_request) return own.kind === 'issue' && job.escalated ? target : undefined;
-    if (!ROUND_KINDS.has(own.kind)) return undefined;
-    if (job.escalated) return target;
-    const base = this.issueKey(job.event) + ':';
-    const all = this.jobs.list();
-    const before = all
-      .slice(0, all.indexOf(job))
-      .filter((other) => other.key.startsWith(base) && this.countsForBudget(other, own.kind === 'conflict')).length;
-    return before + 1 >= this.config.escalateFromRound ? target : undefined;
-  }
-
-  // The tier a job runs in (or will run in): the one of the escalation target for an escalated round.
-  tierOf(job: Job): string | undefined {
-    if (job.fell_back) return this.config.routes.get(job.fell_back)?.tier;
-    return (this.escalationTarget(job) ?? this.config.routes.get(job.label))?.tier;
-  }
-
-  // Whether another job of the issue keeps a CI outcome back (see releaseDeferred): an agent that works or is about to work on it will push
-  // again. A kept outcome, a review that may run beside it and a job that never started because it waits on open dependencies do not:
-  // such a job may wait for a ticket that only closes after this pull request is reviewed.
-  holdsCiOutcome(job: Job, event: ForgeEvent): boolean {
-    return !job.waiting_for_run && !this.parallelReview(job, event) && !isUnstartedDependencyWait(job);
-  }
-
-  // The route a job starts with: the escalation target or its own route; when the tier of that is on a quota hold and the route has a
-  // "fallback_to" whose tier is free, the fallback route (profile and tier; the limits, branch, kind and prompt stay those of the own route).
-  effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
-    const base = this.escalationTarget(job) ?? this.route(job.label);
-    const breakerHeld = !this.providerBreaker.canStart(base.tier);
-    if (base.fallbackTo && (breakerHeld || (this.scheduler.cooldowns.get(base.tier) || 0) > now)) {
-      const fallback = this.config.routes.get(base.fallbackTo);
-      if (
-        fallback &&
-        this.providerBreaker.canStart(fallback.tier) &&
-        (this.scheduler.cooldowns.get(fallback.tier) || 0) <= now
-      ) {
-        const providerFallback = breakerHeld || this.scheduler.providerHoldActive(base.tier, now);
-        return providerFallback
-          ? { route: fallback, fellBack: base.fallbackTo, providerFallback }
-          : { route: fallback, fellBack: base.fallbackTo };
-      }
-    }
-    return { route: base };
-  }
-
   // The wire of the dispatcher's forge: every call it makes passes here (and below that, through the dry run gate of the transport).
   forgejoCall(
     event: { repository: { full_name: string } },
