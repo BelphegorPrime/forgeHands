@@ -4,18 +4,60 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import { workspaceName } from '../src/agent/prompt.ts';
 import { historyRepositoryDir, historyRoot, RunHistory } from '../src/agent/run-history.ts';
+import { Workspace } from '../src/agent/workspace.ts';
+import { loadConfig } from '../src/config.ts';
+import { JobStore } from '../src/store/jobs.ts';
+import type { DirectConfig, ForgeEvent } from '../src/types.ts';
 
 const repository = 'owner/hello';
 const repositoryDir = historyRepositoryDir(repository);
+const NOW = Date.parse('2026-11-18T12:00:00Z');
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const quietLog = { error() {} };
 
-async function fixture(t: TestContext): Promise<{
+// The settings every fixture starts from; the cleanup makes no forge calls.
+const baseEnv = (extra: Record<string, string> = {}): Record<string, string> => ({
+  FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
+  OPENHANDS_API_URL: 'http://openhands:8000/',
+  OPENHANDS_API_KEY: 'k'.repeat(24),
+  ALLOWED_REPOS: repository,
+  LABEL_ROUTES: JSON.stringify({
+    'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' },
+  }),
+  FORGE_TOKEN: 'tok',
+  FORGE_URL: 'https://forge.example',
+  ...extra,
+});
+
+const issueEvent = (number: number): ForgeEvent => ({
+  type: 'issues.labeled',
+  source: 'forgejo',
+  label: 'ai:ready',
+  delivery_id: 'delivery' + number,
+  repository: { full_name: repository, clone_url: null, html_url: null, default_branch: 'main' },
+  sender: { login: 'marcel' },
+  issue: { number, title: 'Task ' + number, body: 'Do it', html_url: null, comments: 0, labels: ['ai:ready'] },
+});
+
+async function fixture(
+  t: TestContext,
+  extraEnv: Record<string, string> = {},
+): Promise<{
+  base: string;
   workspaceRoot: string;
   source: string;
+  jobsFile: string;
   history: RunHistory;
+  config: DirectConfig;
+  jobs: JobStore;
 }> {
   const base = await mkdtemp(join(tmpdir(), 'run-history-workspace-'));
   t.after(() => rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+  const workspaceRoot = join(base, 'workspace');
+  await mkdir(workspaceRoot, { recursive: true });
   const jobsFile = join(base, 'jobs.json');
   const history = new RunHistory({
     jobsFile,
@@ -25,7 +67,12 @@ async function fixture(t: TestContext): Promise<{
     logger: { error: () => {} },
     secrets: () => [],
   });
-  return { workspaceRoot: join(base, 'workspace'), source: join(historyRoot(jobsFile), repositoryDir), history };
+  const config = loadConfig(
+    baseEnv({ DATA_FILE: join(base, 'deliveries.json'), WORKSPACE_CLEANUP_DIR: workspaceRoot, ...extraEnv }),
+  ) as DirectConfig;
+  const jobs = new JobStore(jobsFile);
+  await jobs.load();
+  return { base, workspaceRoot, source: join(historyRoot(jobsFile), repositoryDir), jobsFile, history, config, jobs };
 }
 
 const digest = (index: number, minutes: number) => ({
@@ -142,3 +189,75 @@ test('rejects an issue or root that is not a positive integer', async (t) => {
   }
   await assert.rejects(history.publish({ workspaceRoot, repository, issue: 7, root: 0 }), /invalid history target/);
 });
+
+test('cleanup removes an old finished run directory and leaves .forgehands alone', async (t) => {
+  const { workspaceRoot, config, jobs } = await fixture(t);
+  const event = issueEvent(5);
+  jobs.add({
+    key: 'owner/hello#5:ai:ready',
+    label: 'ai:ready',
+    event,
+    status: 'done',
+    created: NOW - 2 * DAY,
+    finished: NOW - 13 * HOUR,
+  });
+  const runDir = join(workspaceRoot, workspaceName(event));
+  await mkdir(runDir, { recursive: true });
+  await writeFile(join(runDir, 'file.txt'), 'x');
+  const historyCopy = join(workspaceRoot, '.forgehands', 'history', repositoryDir, '7');
+  await mkdir(historyCopy, { recursive: true });
+  await writeFile(join(historyCopy, 'digest.md'), '# Run history\n');
+
+  const counts = await new Workspace(config, jobs, { now: () => NOW, logger: quietLog }).cleanup(NOW);
+
+  assert.equal(counts.cleaned, 1);
+  await assert.rejects(lstat(runDir), { code: 'ENOENT' });
+  assert.match(await readFile(join(historyCopy, 'digest.md'), 'utf8'), /# Run history/);
+});
+
+test('pruneHistory removes an issue copy and its temporary siblings, not another issue', async (t) => {
+  const { workspaceRoot, config, jobs } = await fixture(t);
+  const parent = join(workspaceRoot, '.forgehands', 'history', repositoryDir);
+  for (const name of ['7', '7.tmp-dead', '7.old-dead', '8']) {
+    await mkdir(join(parent, name), { recursive: true });
+    await writeFile(join(parent, name, 'digest.md'), '# Run history\n');
+  }
+
+  await new Workspace(config, jobs, { now: () => NOW, logger: quietLog }).pruneHistory(repository, 7);
+
+  for (const name of ['7', '7.tmp-dead', '7.old-dead'])
+    await assert.rejects(lstat(join(parent, name)), { code: 'ENOENT' });
+  assert.match(await readFile(join(parent, '8', 'digest.md'), 'utf8'), /# Run history/);
+});
+
+test('pruneHistory removes nothing without a cleanup directory or in a dry run', async (t) => {
+  const envs: Record<string, string>[] = [{ WORKSPACE_CLEANUP_DIR: '' }, { DRY_RUN: '1' }];
+  for (const extraEnv of envs) {
+    const { workspaceRoot, config, jobs } = await fixture(t, extraEnv);
+    const historyCopy = join(workspaceRoot, '.forgehands', 'history', repositoryDir, '7');
+    await mkdir(historyCopy, { recursive: true });
+    await writeFile(join(historyCopy, 'digest.md'), '# Run history\n');
+
+    await new Workspace(config, jobs, { now: () => NOW, logger: quietLog }).pruneHistory(repository, 7);
+
+    assert.match(await readFile(join(historyCopy, 'digest.md'), 'utf8'), /# Run history/);
+  }
+});
+
+test('pruneHistory leaves the ledger store under the history root', async (t) => {
+  const { workspaceRoot, source, config, jobs } = await fixture(t);
+  const store = join(source, '7');
+  await mkdir(store, { recursive: true });
+  await writeFile(join(store, 'conversation-abc.md'), '# Run history\n');
+  await writeFile(join(store, 'ticket.json'), '{"version":1}\n');
+  const historyCopy = join(workspaceRoot, '.forgehands', 'history', repositoryDir, '7');
+  await mkdir(historyCopy, { recursive: true });
+  await writeFile(join(historyCopy, 'conversation-abc.md'), '# Run history\n');
+
+  await new Workspace(config, jobs, { now: () => NOW, logger: quietLog }).pruneHistory(repository, 7);
+
+  await assert.rejects(lstat(historyCopy), { code: 'ENOENT' });
+  assert.match(await readFile(join(store, 'conversation-abc.md'), 'utf8'), /# Run history/);
+  assert.equal(await readFile(join(store, 'ticket.json'), 'utf8'), '{"version":1}\n');
+});
+
