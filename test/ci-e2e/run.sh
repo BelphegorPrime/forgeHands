@@ -58,17 +58,18 @@ config_digest() {
   "${compose[@]}" exec -T forgehands node -e '
     const assert = require("node:assert/strict");
     const { readFileSync, statSync } = require("node:fs");
+    const { parse } = require("yaml");
     const { createHash } = require("node:crypto");
-    const path = "/app/data/config.json";
+    const path = "/app/data/config.yaml";
     const bytes = readFileSync(path);
-    const config = JSON.parse(bytes);
+    const config = parse(bytes.toString("utf8"));
     assert.equal(config.version, 1);
-    assert.equal(config.settings.FORGE, "forgejo");
-    assert.equal(config.settings.STATUS_PUBLIC, false);
-    assert.equal(config.settings.ALLOWED_REPOS, process.env.ALLOWED_REPOS);
-    assert.equal(config.settings.RUN_HISTORY, process.env.RUN_HISTORY);
+    assert.equal(config.forge.kind, "forgejo");
+    assert.equal(config.server.publicStatus, false);
+    assert.deepEqual(config.forge.allowedRepos, process.env.ALLOWED_REPOS.split(","));
+    assert.equal(config.runHistory.enabled, process.env.RUN_HISTORY === "1");
     for (const key of ["FORGE_TOKEN", "OPENHANDS_API_KEY", "FORGE_WEBHOOK_SECRET", "STATUS_TOKEN"]) {
-      assert(!Object.hasOwn(config.settings, key));
+      assert(!bytes.includes(key));
       assert(!bytes.includes(process.env[key]));
     }
     assert.equal(statSync(path).mode & 0o777, 0o600);
@@ -86,8 +87,9 @@ test "$(config_digest)" = "$boot_config"
   import assert from "node:assert/strict";
   import { readFileSync, renameSync, writeFileSync } from "node:fs";
   import { setTimeout as sleep } from "node:timers/promises";
-  const path = "/app/data/config.json";
-  const config = JSON.parse(readFileSync(path));
+  import { parse, stringify } from "yaml";
+  const path = "/app/data/config.yaml";
+  const config = parse(readFileSync(path, "utf8"));
   const status = async () => {
     const result = await fetch("http://127.0.0.1:8080/status.json", {
       headers: { authorization: "Bearer " + process.env.STATUS_TOKEN },
@@ -97,11 +99,12 @@ test "$(config_digest)" = "$boot_config"
     return (await result.json()).limits.max_concurrent;
   };
   const initial = await status();
-  config.settings.MAX_CONCURRENT = initial === 2 ? 3 : 2;
-  writeFileSync(path + ".next", JSON.stringify(config), { flag: "wx", mode: 0o600 });
+  config.scheduler ??= {};
+  config.scheduler.maxConcurrent = initial === 2 ? 3 : 2;
+  writeFileSync(path + ".next", stringify(config), { flag: "wx", mode: 0o600 });
   renameSync(path + ".next", path);
   for (let n = 0; n < 40; n++) {
-    if (await status() === config.settings.MAX_CONCURRENT) process.exit(0);
+    if (await status() === config.scheduler.maxConcurrent) process.exit(0);
     await sleep(150);
   }
   assert.fail("the running image did not apply MAX_CONCURRENT from its mounted config");
