@@ -817,8 +817,50 @@ const GIT_AUTH_RULE: string = [
   'Authenticate per command with the literal environment reference `$FORGEJO_TOKEN`, for example `git -c http.extraHeader="Authorization: token $FORGEJO_TOKEN" clone …`, or write only with `git config --local` inside the clone.',
   'If a clone fails, that is a blocker: report it (the command and the error line without secrets) and do not change any Git configuration to get past it.',
 ].join('\n');
+export type HistoryRunKind = 'worker' | 'planner' | 'review OK' | 'review NOT OK' | 'round' | 'CI fix' | 'epic review';
+
+export type PromptHistory = {
+  dir: string;
+  counts: Partial<Record<HistoryRunKind, number>>;
+  current: 'worker' | 'round' | 'ci_fix' | 're_review' | 'planner_handback' | 'epic_review';
+};
+
+// Fixed order of the union, so the sentence reads the same however the caller built counts.
+const HISTORY_RUN_KINDS: HistoryRunKind[] = [
+  'worker',
+  'planner',
+  'review OK',
+  'review NOT OK',
+  'round',
+  'CI fix',
+  'epic review',
+];
+
+const HISTORY_START_LINE: Partial<Record<PromptHistory['current'], string>> = {
+  round: 'Start with the last review digest and the last round digest.',
+  ci_fix: 'Start with the last review digest and the last round digest.',
+  re_review: 'Start with the digest of the previous review.',
+  planner_handback: 'Start with the digest of the failed worker run.',
+  epic_review: 'Start with the digests of the sub-issues (under root/).',
+};
+
+// Renders only counts, labels and the caller's absolute path: digest text never enters the prompt.
+export function historyBlockLines(history: PromptHistory | undefined): string[] {
+  if (!history) return [];
+  const named = HISTORY_RUN_KINDS.filter((kind) => (history.counts[kind] ?? 0) > 0);
+  const total = named.reduce((sum, kind) => sum + (history.counts[kind] ?? 0), 0);
+  if (!total) return [];
+  const lines = [
+    `Earlier runs of this ticket: ${total} (${named.join(', ')}). Their digests are in ${history.dir}/; read them only when you need what was tried or found before, instead of exploring again.`,
+  ];
+  const start = HISTORY_START_LINE[history.current];
+  if (start) lines.push('', start);
+  return lines;
+}
+
 // `checks`: the check result of the pull request's head as ForgeHands read it (checkFacts); null when CHECKS_FROM_CI is off.
 // `notes`: the advisory findings of the ticket pre-flight (preflightNoteLines); empty when there are none or the pre-flight is off.
+// `history`: counts of earlier runs and the directory their digests live in; optional so default prompts stay byte-identical.
 export function buildPrompt(
   event: ForgeEvent,
   config: DirectConfig,
@@ -826,10 +868,12 @@ export function buildPrompt(
   notes: string[] = [],
   laterReview?: LaterReviewContext,
   revert: RevertContext | null = null,
+  history?: PromptHistory,
 ): string {
-  return isManagedEpic(event, config)
-    ? buildVariantPrompt(event, config, checks, notes, laterReview, revert)
-    : buildVariantPrompt(event, config, checks, notes, laterReview, revert) + '\n' + GIT_AUTH_RULE;
+  const block = historyBlockLines(history).join('\n');
+  const variant =
+    buildVariantPrompt(event, config, checks, notes, laterReview, revert) + (block ? '\n\n' + block : '');
+  return isManagedEpic(event, config) ? variant : variant + '\n' + GIT_AUTH_RULE;
 }
 
 function buildVariantPrompt(
