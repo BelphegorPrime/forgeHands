@@ -6,6 +6,8 @@ import { type ConfirmedNpmRelease, readNpmReleaseProof } from './npm-release-evi
 import { forgejoDeploymentDraft } from './rc-deployment-forgejo.ts';
 import { gitDeploymentDraft } from './rc-deployment-git.ts';
 
+export type NpmReleaseSource = { issue: number; changelogLine: number };
+
 interface FileSnapshot {
   commit: string;
   mode: string;
@@ -26,7 +28,13 @@ const pinTemplate = /^([A-Z][A-Z0-9_]*=)\{version\}$/;
 
 /** Produces a reviewable update for one configured env-file pin, with no write capability. */
 export async function planNpmDeployment(
-  input: { enabled: boolean; proofDirectory: string; config: string | undefined; binding: ConfirmedNpmRelease },
+  input: {
+    enabled: boolean;
+    proofDirectory: string;
+    config: string | undefined;
+    binding: ConfirmedNpmRelease;
+    source?: NpmReleaseSource;
+  },
   tag: Parameters<typeof readNpmReleaseProof>[3],
   readSnapshot: (repository: string, file: string) => Promise<FileSnapshot>,
 ) {
@@ -128,6 +136,16 @@ export async function proposeNpmDeploymentDraft(
     });
     if (update.status !== 'planned') return update;
     const { release } = update;
+    const source = input.source;
+    if (
+      source &&
+      (!Number.isSafeInteger(source.issue) ||
+        source.issue < 1 ||
+        !Number.isSafeInteger(source.changelogLine) ||
+        source.changelogLine < 1)
+    )
+      return block('npm_release_source_not_verified');
+    const sourceRepo = 'https://git.szb.marcel.codes/' + release.repository;
     return await reconcileDeploymentDraft(
       {
         base,
@@ -138,6 +156,17 @@ export async function proposeNpmDeploymentDraft(
         body: [
           'Source: ' + release.repository + ' at ' + release.tag,
           'Release commit: ' + release.commitSha,
+          ...(source
+            ? [
+                'Release issue: ' + sourceRepo + '/issues/' + source.issue,
+                'Changelog: ' +
+                  sourceRepo +
+                  '/src/commit/' +
+                  release.commitSha +
+                  '/CHANGELOG.md#L' +
+                  source.changelogLine,
+              ]
+            : []),
           'Verified package: ' + release.package + '@' + release.version,
           'SHA-512 SRI: ' + release.integrity,
           '',

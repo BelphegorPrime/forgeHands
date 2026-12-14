@@ -1,6 +1,7 @@
 import { parseReleaseRepos } from '../src/config.ts';
 import { parseSemVer, renderTag } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
+import type { NpmReleaseSource } from './npm-release-deployment.ts';
 import type { ConfirmedNpmRelease } from './npm-release-evidence.ts';
 import { npmReleaseStatusJournal, runNpmPostPublication } from './npm-release-stage.ts';
 
@@ -52,6 +53,23 @@ async function readJson(response: Response) {
   } finally {
     reader.releaseLock();
   }
+}
+
+function exactReleaseSource(text: string, version: string, issue: number): NpmReleaseSource | null {
+  const match = '## ' + version;
+  const lines = text.split(/\r?\n/);
+  const headings = lines.flatMap((line, index) =>
+    line === match || line.startsWith(match + ' - ') || line.startsWith(match + ' (') ? [index] : [],
+  );
+  if (headings.length !== 1) return null;
+  const start = headings[0] + 1;
+  const end = lines.findIndex((line, index) => index >= start && line.startsWith('## '));
+  const markers = lines
+    .slice(start, end === -1 ? lines.length : end)
+    .filter((line) => /^\s*Release issue:/i.test(line));
+  // The marker is a machine-readable line immediately after the heading and any blank lines, not inside a code block.
+  const first = lines.slice(start, end === -1 ? lines.length : end).find((line) => line.trim());
+  return markers.length === 1 && first === 'Release issue: #' + issue ? { issue, changelogLine: start } : null;
 }
 
 /** Manually dispatched, protected Forgejo runner. Release approvals come from operator-managed settings, not dispatch text. */
@@ -132,6 +150,7 @@ export async function runForgejoNpmPostPublication(
     const approvedDestination = row(deploymentApproval?.destination);
     const base = env.FH_NPM_DEPLOYMENT_BASE;
     const token = env.FH_NPM_DEPLOYMENT_TOKEN;
+    const issue = enrollment?.sourceIssue;
     const deploymentEnabled = env.FH_NPM_REQUEST_DRAFT === 'true';
     const deployment = policy.deployment;
     if (
@@ -146,6 +165,37 @@ export async function runForgejoNpmPostPublication(
     )
       return denied('npm_deployment_approval_mismatch');
 
+    const resolveDeploymentSource = async (target: ConfirmedNpmRelease) => {
+      if (!same(enrollment, target) || typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue < 1)
+        return null;
+      try {
+        const response = await readJson(await get('contents/CHANGELOG.md?ref=' + target.commitSha));
+        if (
+          response?.path !== 'CHANGELOG.md' ||
+          response.type !== 'file' ||
+          response.encoding !== 'base64' ||
+          typeof response.content !== 'string' ||
+          typeof response.size !== 'number' ||
+          response.size < 1 ||
+          response.size > 256 * 1024
+        )
+          return null;
+        const encoded = response.content.replace(/\r?\n/g, '');
+        const bytes = Buffer.from(encoded, 'base64');
+        if (bytes.length !== response.size || bytes.toString('base64') !== encoded) return null;
+        const changelog = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const source = exactReleaseSource(changelog, target.version, issue);
+        if (!source) return null;
+        const ticket = await readJson(await get('issues/' + issue));
+        return ticket?.number === issue &&
+          (ticket.state === 'open' || ticket.state === 'closed') &&
+          ticket.pull_request == null
+          ? source
+          : null;
+      } catch {
+        return null;
+      }
+    };
     return await stage(
       {
         enabled: true,
@@ -156,6 +206,7 @@ export async function runForgejoNpmPostPublication(
       },
       {
         confirmPublication: publication,
+        resolveDeploymentSource,
         confirmDeployment: async (target, destination) =>
           same(deploymentApproval, target) &&
           destination.repository === approvedDestination?.repository &&
