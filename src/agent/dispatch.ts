@@ -53,6 +53,7 @@ import {
 } from '../types.ts';
 import { prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { prAuditCorrelation, safeAudit, ticketAuditCorrelation } from './audit-context.ts';
+import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
@@ -172,6 +173,7 @@ export class Dispatcher {
   forge: Forge;
   transport: ReturnType<typeof createTransport>;
   dry: DryLog;
+  private readonly openhands: OpenHandsApi;
   reminder: Reminder;
   notifier: Notifier;
   /** The trace wrapper the webhook and dispatch spans go through; off unless an OTLP endpoint is configured. */
@@ -253,6 +255,7 @@ export class Dispatcher {
     );
     this.lastStart = now();
     this.dry = new DryLog(logger);
+    this.openhands = createOpenHandsApi(config, send, this.dry);
     this.transport = createTransport(config, send, this.dry);
     this.forge = createForge(config, (repository, method, path, body, maxBytes, readTotalCount) =>
       this.forgejoCall({ repository: { full_name: repository } }, method, path, body, maxBytes, readTotalCount),
@@ -2640,9 +2643,8 @@ export class Dispatcher {
     this.sweep.stop();
   }
 
-  // Every OpenHands call passes here. A write of a dry run (DRY_RUN) is stopped: logged, never sent (the body can hold secrets, so it is not
-  // logged), and answered with a stand-in. `repository` says whose dry run applies; without it any dry run does. Reads are real.
-  async api(
+  // Every OpenHands call passes the gate in ./openhands.ts (dry runs stop its writes there).
+  api(
     method: string,
     path: string,
     body?: unknown,
@@ -2650,28 +2652,7 @@ export class Dispatcher {
     timeoutMs = this.config.timeoutMs,
     traceparent?: string,
   ): Promise<Response> {
-    if (isWrite(method) && isDry(this.config, repository)) {
-      this.dry.record('OpenHands', method, path);
-      return new Response('{}', { status: 200 });
-    }
-    const headers: Record<string, string> = {
-      'X-Session-API-Key': this.config.apiKey,
-      'content-type': 'application/json',
-    };
-    // The conversation start is the only call that carries the trace of its own start span; no other endpoint or baggage is touched.
-    if (traceparent && method === 'POST' && path === '/api/conversations') headers.traceparent = traceparent;
-    const response = await this.send(this.config.apiUrl + path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
-    }).catch((error) => {
-      metrics.apiError('openhands', null);
-      throw error;
-    });
-    if (!response.ok) metrics.apiError('openhands', response.status);
-    return response;
+    return this.openhands(method, path, body, repository, timeoutMs, traceparent);
   }
 
   // Each tick caller gets a fresh pass after earlier gated work settles.
