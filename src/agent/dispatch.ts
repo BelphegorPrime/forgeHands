@@ -58,6 +58,7 @@ import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
 import {
+  expireControlLimits,
   type LimitOverrides,
   type LimitRecord,
   persistRuntimeLimits,
@@ -1672,36 +1673,8 @@ export class Dispatcher {
     }
     let changed = false;
     const now = this.now();
-    const lastLimitOverride = this.jobs.meta.control_limits;
-    if (lastLimitOverride?.action === 'set' && lastLimitOverride.expires_at <= now) {
-      const expired = {
-        action: 'expire' as const,
-        at: now,
-        actor: lastLimitOverride.actor,
-        reason: lastLimitOverride.reason,
-      };
-      try {
-        await persistRuntimeLimits(this.jobs, expired);
-        this.logger.log?.('Control limits expired', expired);
-      } catch {
-        this.logger.error('Control limits expiry could not be saved');
-      }
-    }
-    const limitOverride = this.jobs.meta.limit_override;
-    if (limitOverride?.action === 'set' && limitOverride.expiresAt <= now) {
-      const expired: LimitRecord = {
-        action: 'expire',
-        changedAt: now,
-        actor: 'CONTROL_TOKEN',
-        reason: limitOverride.reason,
-      };
-      try {
-        await writeLimitRecord(this.jobs, expired, now);
-        this.logger.log?.('Control limits expired', expired);
-      } catch {
-        this.logger.error('Control limits expiry could not be saved');
-      }
-    }
+    // Limits whose time is up go back to their defaults before anything else reads them (see ./control-limits.ts).
+    await expireControlLimits(this.jobs, this.logger, now);
     if (this.config.runHistory) void this.runHistory.prune(now, this.config.runHistoryDays);
     // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
     await this.workspace.poll();

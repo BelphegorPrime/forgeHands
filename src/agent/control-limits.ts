@@ -255,3 +255,44 @@ export function limitsSnapshot(config: DirectConfig, jobs: JobLedger, now: numbe
 export async function writeLimitRecord(jobs: JobLedger, record: LimitRecord, now: number): Promise<void> {
   await jobs.commitMeta('limit_override', () => record, now);
 }
+
+/**
+ * Puts back the defaults of a runtime limit whose time is up (set by the control API or the limit override). A failed save is logged and
+ * the pass goes on, as before: the next pass tries again.
+ */
+export async function expireControlLimits(
+  jobs: JobLedger,
+  logger: { error(...args: unknown[]): void; log?(...args: unknown[]): void },
+  now: number,
+): Promise<void> {
+  const lastLimitOverride = jobs.meta.control_limits;
+  if (lastLimitOverride?.action === 'set' && lastLimitOverride.expires_at <= now) {
+    const expired = {
+      action: 'expire' as const,
+      at: now,
+      actor: lastLimitOverride.actor,
+      reason: lastLimitOverride.reason,
+    };
+    try {
+      await persistRuntimeLimits(jobs, expired);
+      logger.log?.('Control limits expired', expired);
+    } catch {
+      logger.error('Control limits expiry could not be saved');
+    }
+  }
+  const limitOverride = jobs.meta.limit_override;
+  if (limitOverride?.action === 'set' && limitOverride.expiresAt <= now) {
+    const expired: LimitRecord = {
+      action: 'expire',
+      changedAt: now,
+      actor: 'CONTROL_TOKEN',
+      reason: limitOverride.reason,
+    };
+    try {
+      await writeLimitRecord(jobs, expired, now);
+      logger.log?.('Control limits expired', expired);
+    } catch {
+      logger.error('Control limits expiry could not be saved');
+    }
+  }
+}
