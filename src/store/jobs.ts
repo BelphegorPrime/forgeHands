@@ -58,20 +58,20 @@ import {
 } from '../types.ts';
 import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
+import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import {
   AUDIT_GAP_KINDS,
   AUDIT_SCHEMA_VERSION,
-  decodeAuditEvent,
-  projectAudit,
-  reconcileAudit,
-  retainAudit,
   type AuditEvent,
   type AuditGap,
   type AuditGapKind,
   type AuditInput,
   type AuditSnapshot,
+  decodeAuditEvent,
+  projectAudit,
+  reconcileAudit,
+  retainAudit,
 } from './audit.ts';
-import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -358,6 +358,26 @@ export class JobStore {
     };
   }
 
+  /** Policy-aborted dispatches must not reuse the intent identity if the same job starts after its dependency closes. */
+  policyDeferredDispatches(repository: string): Set<string> {
+    const ids = new Set<string>();
+    const repo = repository.toLowerCase();
+    for (const events of [this.auditEvents, this.pendingAuditEvents]) {
+      for (const event of events) {
+        if (
+          event.repository === repo &&
+          event.type === 'dispatch' &&
+          event.source === 'openhands' &&
+          event.outcome === 'rejected' &&
+          event.reasonCode === 'policy' &&
+          event.attemptId
+        )
+          ids.add(event.attemptId);
+      }
+    }
+    return ids;
+  }
+
   /** Bounded, payload-free diagnostics from this process; never a substitute for the committed snapshot. */
   auditDiagnostics(): AuditDiagnostic[] {
     return this.auditDiagnosticsLog.map((diagnostic) => ({ ...diagnostic }));
@@ -410,9 +430,7 @@ export class JobStore {
           const event = decodeAuditEvent(row);
           if (!event) {
             const unsupported =
-              isObject(row) &&
-              typeof row.schemaVersion === 'number' &&
-              row.schemaVersion !== AUDIT_SCHEMA_VERSION;
+              isObject(row) && typeof row.schemaVersion === 'number' && row.schemaVersion !== AUDIT_SCHEMA_VERSION;
             if (unsupported) {
               gaps.push({ kind: 'unsupported_record' });
               this.noteAuditDiagnostic('load_unsupported');
