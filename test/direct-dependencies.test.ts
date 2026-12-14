@@ -378,3 +378,48 @@ test('only a dependency that is still open holds the ai:close review back, and E
   );
   assert.equal(await other.dispatcher.onClosed(closedEvent(11)), 'nothing_ready');
 });
+
+test('a dependency added while dispatch intent is persisted prevents POST and a later start gets new audit evidence', async () => {
+  let blockers = [];
+  let addDuringIntent = true;
+  const { dispatcher, jobs } = await buildEpic({
+    ['GET ' + API + '/issues/2/dependencies']: () => blockers,
+    ['GET ' + API + '/issues/1/blocks']: [issue(2, 'open')],
+  });
+  const persist = jobs.persist.bind(jobs);
+  jobs.persist = async (...args) => {
+    await persist(...args);
+    if (
+      addDuringIntent &&
+      jobs.auditSnapshot().events.some((entry) => entry.type === 'dispatch' && entry.outcome === 'intent')
+    ) {
+      addDuringIntent = false;
+      blockers = [issue(1, 'open')];
+    }
+  };
+  assert.equal((await dispatcher.enqueue(event('ai:ready', 2), { wake: false })).status, 'queued');
+  await dispatcher.tick();
+
+  const job = jobs.list().find((entry) => entry.event.issue.number === 2);
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(job.waiting_for, [1]);
+  assert.equal(job.attempts ?? 0, 0);
+  assert.equal(starts().length, 0);
+  const dispatchEvents = () => jobs.auditSnapshot().events.filter((entry) => entry.type === 'dispatch');
+  const [intent, rejected] = dispatchEvents();
+  assert.equal(intent.outcome, 'intent');
+  assert.equal(rejected.outcome, 'rejected');
+  assert.equal(rejected.reasonCode, 'policy');
+  assert.equal(rejected.causationId, intent.eventId);
+  assert.ok(!jobs.auditSnapshot().gaps.some((gap) => gap.kind === 'unpaired_intent'));
+
+  blockers = [issue(1, 'closed')];
+  assert.equal(await dispatcher.onClosed(closedEvent(1)), 'started #2');
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  const [, , laterIntent, accepted] = dispatchEvents();
+  assert.equal(laterIntent.outcome, 'intent');
+  assert.notEqual(laterIntent.attemptId, intent.attemptId);
+  assert.equal(accepted.outcome, 'accepted');
+  assert.equal(accepted.causationId, laterIntent.eventId);
+});
