@@ -1,0 +1,79 @@
+name: Verify published npm artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Enrolled source repository (owner/name)"
+        required: true
+      version:
+        description: "Exact published version"
+        required: true
+      tag:
+        description: "Exact published Git tag"
+        required: true
+      merge_sha:
+        description: "Exact reviewed merge commit"
+        required: true
+      integrity:
+        description: "Independent build SHA-512 SRI"
+        required: true
+      propose_draft:
+        description: "Request a separately approved deployment draft"
+        type: boolean
+        default: false
+
+concurrency:
+  group: forgehands-npm-post-publication
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_NPM_POST_PUBLISH == '1' && github.actor == vars.FORGEHANDS_NPM_OPERATOR
+    runs-on: docker
+    timeout-minutes: 75
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected verifier
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "${SERVER}/${REPO}.git"
+          git -c http.followRedirects=false -c "http.${SERVER}/${REPO}.git.extraHeader=Authorization: token $CHECKOUT_TOKEN" fetch -q --no-tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Verify the approved npm artifact and report the outcome
+        env:
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          FH_NPM_EVENT: ${{ github.event_name }}
+          FH_NPM_REF: ${{ github.ref }}
+          FH_NPM_ACTOR: ${{ github.actor }}
+          FH_NPM_POST_PUBLISH: ${{ vars.FORGEHANDS_NPM_POST_PUBLISH }}
+          FH_NPM_OPERATOR: ${{ vars.FORGEHANDS_NPM_OPERATOR }}
+          FH_NPM_PUBLICATION_APPROVAL: ${{ vars.FORGEHANDS_NPM_PUBLICATION_APPROVAL }}
+          FH_NPM_READ_TOKEN: ${{ secrets.FORGEHANDS_NPM_READ_TOKEN }}
+          RELEASE_REPOS: ${{ vars.FORGEHANDS_NPM_RELEASE_REPOS }}
+          FH_NPM_STATUS_DIR: ${{ vars.FORGEHANDS_NPM_STATUS_DIR }}
+          FH_NPM_DEPLOYMENT_APPROVAL: ${{ vars.FORGEHANDS_NPM_DEPLOYMENT_APPROVAL }}
+          FH_NPM_DEPLOYMENT_BASE: ${{ vars.FORGEHANDS_NPM_DEPLOYMENT_BASE }}
+          FH_NPM_DEPLOYMENT_TOKEN: ${{ secrets.FORGEHANDS_NPM_DEPLOYMENT_TOKEN }}
+          FH_NPM_REPO: ${{ inputs.repository }}
+          FH_NPM_VERSION: ${{ inputs.version }}
+          FH_NPM_TAG: ${{ inputs.tag }}
+          FH_NPM_SHA: ${{ inputs.merge_sha }}
+          FH_NPM_SRI: ${{ inputs.integrity }}
+          FH_NPM_REQUEST_DRAFT: ${{ inputs.propose_draft }}
+        run: |
+          set -euo pipefail
+          node tools/npm-post-publication-forgejo.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
