@@ -135,7 +135,7 @@ test('a review of a bot pull request that asks for changes is handed to a human 
     key: 'owner/hello!pr34:ci:success:abcdef01',
     event: botEvent('success'),
   });
-  await asked.dispatcher.checkVerdict(job);
+  await asked.dispatcher.deliveryCheck.checkVerdict(job);
   assert.deepEqual(asked.forgejo.wrote(), ['POST /issues/34/comments', 'POST /issues/34/labels']);
   assert.match(
     asked.forgejo.calls.find((call) => call.path.endsWith('/comments')).body.body,
@@ -143,7 +143,7 @@ test('a review of a bot pull request that asks for changes is handed to a human 
   );
   // with BOT_FIX_ROUNDS the changes label is the reviewer's way to ask for a round: nothing to do here
   const fixed = await buildVerdict(prWith(['ai:changes']), { ...BOT, BOT_FIX_ROUNDS: '1' });
-  await fixed.dispatcher.checkVerdict(
+  await fixed.dispatcher.deliveryCheck.checkVerdict(
     fixed.jobs.add({ ...reviewJob(), event: botEvent('success', {}, { ...BOT_RULES, fixRounds: 1 }) }),
   );
   assert.deepEqual(fixed.forgejo.wrote(), []);
@@ -151,7 +151,9 @@ test('a review of a bot pull request that asks for changes is handed to a human 
 
 test('ForgeHands does not update the branch of a bot pull request', async () => {
   const { dispatcher, jobs, forgejo } = await buildVerdict({}, BOT);
-  await dispatcher.checkBranchAfterRun(jobs.add({ ...reviewJob(), status: 'done', event: botEvent('success') }));
+  await dispatcher.branchRefresher.checkBranchAfterRun(
+    jobs.add({ ...reviewJob(), status: 'done', event: botEvent('success') }),
+  );
   assert.deepEqual(forgejo.calls, []);
   const pr = {
     number: 34,
@@ -161,7 +163,11 @@ test('ForgeHands does not update the branch of a bot pull request', async () => 
     head: { ref: 'renovate/lodash-4.x', sha: 'cafe' },
     labels: [],
   };
-  const outcome = await dispatcher.refreshPull({ repository: { full_name: repo }, sender: {} }, pr, 'new');
+  const outcome = await dispatcher.branchRefresher.refreshPull(
+    { repository: { full_name: repo }, sender: {} },
+    pr,
+    'new',
+  );
   assert.deepEqual(outcome, { changed: false, deferred: false });
   assert.deepEqual(forgejo.calls, []);
 });

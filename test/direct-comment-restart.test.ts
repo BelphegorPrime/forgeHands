@@ -128,7 +128,7 @@ test('an issue without a failed run starts nothing: never ran, running, queued, 
   await t.dispatcher.tick();
   assert.equal(t.jobs.list().at(-1).status, 'done');
   assert.equal(await postComment(t, { id: 803 }), 'no_failed_run', 'done');
-  t.dispatcher.cooldowns.set('strong', ctx.clock + 3600000); // the planner's tier is out of quota: its run stays queued
+  t.dispatcher.scheduler.cooldowns.set('strong', ctx.clock + 3600000); // the planner's tier is out of quota: its run stays queued
   await t.dispatcher.enqueue(event('ai:plan', 26));
   assert.equal(await postComment(t, { id: 804 }), 'run_active', 'queued (the planner, the latest run)');
   assert.equal(starts().length, 1, 'nothing started by the comments');
@@ -193,7 +193,7 @@ test('the restarted run goes through the quota fallback of its route like any ne
   });
   await t.dispatcher.enqueue(event('ai:ready', 26));
   await endLast(t);
-  t.dispatcher.cooldowns.set('free', ctx.clock + 3600000);
+  t.dispatcher.scheduler.cooldowns.set('free', ctx.clock + 3600000);
   assert.equal(await postComment(t, { id: 1101 }), 'queued');
   await t.dispatcher.tick();
   const again = starts().at(-1);

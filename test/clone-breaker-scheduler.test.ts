@@ -181,7 +181,7 @@ test('an open breaker holds the queued jobs of every route, without touching the
   assert.deepEqual(plan.event.issue.labels, ['ai:plan'], 'a held job keeps its labels');
   assert.deepEqual(ready.event.issue.labels, ['ai:ready']);
   assert.equal(t.jobs.list('queued').length, 2);
-  assert.equal(t.dispatcher.idleState().reasons.clone_breaker, 2);
+  assert.equal(t.dispatcher.idleReporter.idleState().reasons.clone_breaker, 2);
   assert.match(idleLines().at(-1), /2 held \(clone breaker\)/);
 });
 

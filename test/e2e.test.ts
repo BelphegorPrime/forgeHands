@@ -1511,7 +1511,7 @@ test('the dispatcher drops the queued runs of a closed ticket and leaves its run
       quiet,
       () => 1000,
     );
-    assert.equal(await dispatcher.dropQueuedOf('owner/hello', 5), 1);
+    assert.equal(await dispatcher.ticketCleanup.dropQueuedOf('owner/hello', 5), 1);
     assert.equal(jobs.list().find((job) => job.key === 'owner/hello#5:ai:ready').status, 'deleted');
     assert.equal(
       jobs.list().find((job) => job.key === 'owner/hello#5:ai:escalate').status,
@@ -1523,7 +1523,7 @@ test('the dispatcher drops the queued runs of a closed ticket and leaves its run
       'queued',
       'another ticket is left alone',
     );
-    assert.equal(await dispatcher.dropQueuedOf('owner/hello', 5), 0, 'nothing is left to drop');
+    assert.equal(await dispatcher.ticketCleanup.dropQueuedOf('owner/hello', 5), 0, 'nothing is left to drop');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -2181,7 +2181,7 @@ for (const mode of ['expiry', 'start']) {
       dispatcher.scheduler.cooldowns.set('free', until + 60000);
       const ledger = ledgerOf(jobs, config.routes, async () => 0, {
         now: () => now,
-        providerHoldOf: (row, at) => dispatcher.providerHoldOf(row, at),
+        providerHoldOf: (row, at) => dispatcher.scheduler.providerHoldOf(row, at),
       });
       now = from + 2000;
       let [row] = ledger.runsStateOf(repository, 7);
@@ -2194,7 +2194,7 @@ for (const mode of ['expiry', 'start']) {
         assert.equal(starts, 1);
       } else {
         now = until;
-        assert.equal(dispatcher.holdOf(job, now)?.reason, 'quota');
+        assert.equal(dispatcher.scheduler.holdOf(job, now)?.reason, 'quota');
       }
       [row] = ledger.runsStateOf(repository, 7);
       assert.equal(row.status, mode === 'start' ? 'running' : 'queued');

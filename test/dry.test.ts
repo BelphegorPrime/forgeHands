@@ -159,7 +159,7 @@ test('dry run: a failure report and an archive write nothing', async () => {
     conversation_id: 'c1',
   });
   await dispatcher.runWatcher.reportFailure(job, 'error');
-  assert.equal(await dispatcher.archiveOld(clock + 10 * 86400000), false);
+  assert.equal(await dispatcher.ticketCleanup.archiveOld(clock + 10 * 86400000), false);
   assert.equal(job.archived, undefined);
   assert.deepEqual(dry.writes(), []);
   assert.equal(dispatcher.dry.writes.length, 1);

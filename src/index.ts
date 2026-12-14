@@ -73,8 +73,8 @@ if (config.mode === 'direct' && jobs) {
       version,
       logger,
       dropQueued: (repository, number) =>
-        dispatcher ? dispatcher.dropQueuedOf(repository, number) : Promise.resolve(0),
-      providerHoldOf: (job, now) => dispatcher?.providerHoldOf(job, now),
+        dispatcher ? dispatcher.ticketCleanup.dropQueuedOf(repository, number) : Promise.resolve(0),
+      providerHoldOf: (job, now) => dispatcher?.scheduler.providerHoldOf(job, now),
       quiesce: (repository, tickets, pulls) => dispatcher!.quiesceE2eJobs(repository, tickets, pulls),
       exempt: (repository, number) => dispatcher?.exemptE2eTicket(repository, number),
     });

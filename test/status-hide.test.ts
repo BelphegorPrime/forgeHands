@@ -102,8 +102,8 @@ test('/status.json returns the hidden count, and ?all=1 returns every ticket (th
     operatorWaiting: () => [],
     operatorInboxWaiting: () => [],
     workspace: { state: () => null, enabled: false },
-    cooldowns: new Map(),
-    idleState: () => null,
+    scheduler: { cooldowns: new Map() },
+    idleReporter: { idleState: () => null },
   };
   const server = createApp(
     t.config,

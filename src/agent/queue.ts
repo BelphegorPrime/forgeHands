@@ -7,14 +7,13 @@ import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
 import { localWaits } from './waits.ts';
 
-// What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls go through
-// the dispatcher, not the scheduler, so that a test that swaps the dispatcher's holdOf still changes the view.
+// What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls read the
+// scheduler member at call time, so that a test that replaces the scheduler's holdOf still changes the view.
 interface QueueHost {
   config: DirectConfig;
   jobs: JobLedger;
   logger: Logger;
-  holdOf: Scheduler['holdOf'];
-  orderQueued: Scheduler['orderQueued'];
+  scheduler: Pick<Scheduler, 'holdOf' | 'orderQueued'>;
 }
 
 function waitedFor(issues: number[] | undefined, what: string): string | null {
@@ -31,7 +30,7 @@ function safeUrl(link: string | null | undefined): string | null {
 
 function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string, number[]>): string | null {
   const repository = job.event.repository.full_name.toLowerCase();
-  const hold = host.holdOf(job, now, true);
+  const hold = host.scheduler.holdOf(job, now, true);
   if (hold?.reason === 'control') {
     const control = host.jobs.meta.control;
     return ['global', 'repository:' + repository, 'route:' + job.label].some(
@@ -107,6 +106,6 @@ export function buildQueue(host: QueueHost, repository: string, now: number): Qu
       else candidates.push(job);
     }
   }
-  view.startable = host.orderQueued(candidates, now, inherit).map((job) => describe(job, null));
+  view.startable = host.scheduler.orderQueued(candidates, now, inherit).map((job) => describe(job, null));
   return view;
 }

@@ -266,7 +266,7 @@ test('a resumed round that stops stuck again starts once on the escalate_to prof
   assert.equal(starts(t).at(-1).body.max_iterations, 90, 'with the limit of the own route');
   assert.equal(dispatcherRounds(t), 1, 'the fresh run does not use up a round');
   assert.equal(
-    await t.dispatcher.escalateFailure(job, 'stuck'),
+    await t.dispatcher.runLifecycle.escalateFailure(job, 'stuck'),
     false,
     'a second escalation on the same head is refused',
   );
@@ -304,7 +304,11 @@ test('escalation is once per head commit: a push starts a new one, and a round i
   await t.dispatcher.tick();
   assert.equal(t.jobs.list().length, 2);
   t.forge.head = SHA2;
-  assert.equal(await t.dispatcher.escalateFailure(job, 'stuck'), true, 'the new head commit gets its own fresh run');
+  assert.equal(
+    await t.dispatcher.runLifecycle.escalateFailure(job, 'stuck'),
+    true,
+    'the new head commit gets its own fresh run',
+  );
   assert.equal(t.jobs.list().at(-1).key, 'owner/hello#26:ai:changes:' + SHA2.slice(0, 8));
 });
 

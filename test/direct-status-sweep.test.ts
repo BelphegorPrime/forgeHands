@@ -130,10 +130,10 @@ test('the sweep marks tickets the forge reports closed, leaves open ones, and a 
   add(2, 'ai:ready', 'failed', { result: 'max_iterations' });
   add(3, 'ai:ready', 'failed', { result: 'error' });
   add(4, 'ai:ready', 'done', { result: 'finished' }); // fine, not looked at
-  assert.equal(await dispatcher.sweepClosed(ctx.clock), true);
+  assert.equal(await dispatcher.ticketCleanup.sweepClosed(ctx.clock), true);
   const marked = (number) => jobs.list().find((job) => job.key.startsWith('owner/hello#' + number + ':')).archived_view;
   assert.deepEqual([1, 2, 3, 4].map(marked), [true, undefined, undefined, undefined]);
-  assert.equal(await dispatcher.sweepClosed(ctx.clock + 1000), false, 'once a day');
+  assert.equal(await dispatcher.ticketCleanup.sweepClosed(ctx.clock + 1000), false, 'once a day');
 });
 
 test('the sweep reads at most 20 issues per pass and the next pass goes on', async () => {
@@ -141,9 +141,9 @@ test('the sweep reads at most 20 issues per pass and the next pass goes on', asy
   for (let n = 1; n <= 25; n++) routes['GET ' + API + '/issues/' + n] = issue(n, 'closed');
   const { jobs, dispatcher, add } = await closedSetup(routes);
   for (let n = 1; n <= 25; n++) add(n, 'ai:ready', 'failed', { result: 'error' });
-  await dispatcher.sweepClosed(ctx.clock);
+  await dispatcher.ticketCleanup.sweepClosed(ctx.clock);
   assert.equal(jobs.list().filter((job) => job.archived_view).length, 20);
-  await dispatcher.sweepClosed(ctx.clock + 3600000);
+  await dispatcher.ticketCleanup.sweepClosed(ctx.clock + 3600000);
   assert.equal(jobs.list().filter((job) => job.archived_view).length, 25);
 });
 
@@ -155,7 +155,7 @@ test('the sweep runs with the pass at start and does nothing without forge acces
   const offline = await closedSetup();
   offline.dispatcher.config = { ...offline.config, forgeAccess: null };
   offline.add(1, 'ai:ready', 'failed', { result: 'error' });
-  assert.equal(await offline.dispatcher.sweepClosed(ctx.clock), false);
+  assert.equal(await offline.dispatcher.ticketCleanup.sweepClosed(ctx.clock), false);
 });
 
 async function seedConflictSweepSetup() {
@@ -258,7 +258,7 @@ test('the closed-ticket sweep ignores conflict rounds reset by a human', async (
   assert.ok(controlJobs.every((job) => job.round_reset === undefined));
 
   const before = forgejo.calls.length;
-  assert.equal(await dispatcher.sweepClosed(ctx.clock), true);
+  assert.equal(await dispatcher.ticketCleanup.sweepClosed(ctx.clock), true);
   const issueReads = (number) =>
     forgejo.calls.slice(before).filter(({ method, path }) => method === 'GET' && path === API + '/issues/' + number);
   assert.equal(issueReads(resetNumber).length, 0, 'reset history alone must not trigger an issue read');
@@ -293,7 +293,7 @@ test('the closed-ticket sweep ignores reset fix rounds but still checks failed o
   });
 
   const before = forgejo.calls.length;
-  assert.equal(await dispatcher.sweepClosed(ctx.clock), true);
+  assert.equal(await dispatcher.ticketCleanup.sweepClosed(ctx.clock), true);
   const calls = forgejo.calls.slice(before);
   for (const [index, { number, status, checked }] of cases.entries()) {
     const reads = calls.filter(({ method, path }) => method === 'GET' && path === issuePath(number));

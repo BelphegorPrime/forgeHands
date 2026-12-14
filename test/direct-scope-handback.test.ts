@@ -88,7 +88,7 @@ test('tick persists only the normalized identity for the actual worker token, ev
   // Only reviews may configure route tokens today; pin the existing scheduler mapping defensively.
   dispatcher.config.routes.get('ai:ready').forgejoTokenSecret = 'ROUTE_TOKEN';
   dispatcher.config.routes.get('ai:backup').forgejoTokenSecret = 'BACKUP_TOKEN';
-  dispatcher.cooldowns.set('cheap', ctx.clock + 100_000);
+  dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 100_000);
   const job = add();
   await dispatcher.tick();
   assert.equal(job.status, 'running');

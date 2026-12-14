@@ -49,12 +49,12 @@ test('every kind of run on a pull request clones into a directory of its own, an
 test('a review run that ends without a verdict is run once more, then marked for a human', async () => {
   const { dispatcher, jobs, forgejo } = await buildVerdict(prWith([]));
   const job = jobs.add(reviewJob());
-  await dispatcher.checkVerdict(job);
+  await dispatcher.deliveryCheck.checkVerdict(job);
   assert.equal(job.status, 'queued');
   assert.equal(job.verdict_retry, 1);
   assert.equal(job.conversation_id, undefined);
   assert.deepEqual(forgejo.wrote(), []);
-  await dispatcher.checkVerdict(job);
+  await dispatcher.deliveryCheck.checkVerdict(job);
   assert.deepEqual(forgejo.wrote(), ['POST /issues/34/comments', 'POST /issues/34/labels']);
   assert.match(
     forgejo.calls.find((call) => call.path.endsWith('/comments')).body.body,
@@ -202,7 +202,7 @@ async function verdictAttempt(labels, { reviewOnly = false, retry = false } = {}
     reviewVerdict: null,
   });
   ctx.states[job.conversation_id] = 'finished';
-  if (reviewOnly) await dispatcher.checkVerdict(job);
+  if (reviewOnly) await dispatcher.deliveryCheck.checkVerdict(job);
   else await dispatcher.tick();
   assert.ok(forgejo.calls.some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')));
   const attempts = jobs.listAttempts(ctx.clock);
@@ -226,7 +226,7 @@ test('checking the same review attempt again keeps its first recorded verdict', 
   assert.equal(attempt.reviewVerdict, 'approved');
   const previousCalls = forgejo.calls.length;
   Object.assign(routes, prWith(['ai:changes']));
-  await dispatcher.checkVerdict(job);
+  await dispatcher.deliveryCheck.checkVerdict(job);
   assert.ok(
     forgejo.calls.slice(previousCalls).some(({ method, path }) => method === 'GET' && path.endsWith('/pulls/34')),
   );

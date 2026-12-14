@@ -268,8 +268,8 @@ test('the sweep of closed tickets does not log a 404 again and again: the ledger
   const t = await setup();
   addJob(t, 40, 'failed', { finished: clock, result: 'error' });
   t.fg.gone.add(40);
-  await t.dispatcher.sweepClosed(clock);
-  await t.dispatcher.sweepClosed(clock + 2 * 86400000);
+  await t.dispatcher.ticketCleanup.sweepClosed(clock);
+  await t.dispatcher.ticketCleanup.sweepClosed(clock + 2 * 86400000);
   assert.equal(logs.filter((line) => line.includes('could not read #40')).length, 0);
 });
 

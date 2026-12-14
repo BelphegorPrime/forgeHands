@@ -70,7 +70,7 @@ export function runWatcherPort(d: Dispatcher): RunWatcherHost {
       return d.now;
     },
     get cooldowns() {
-      return d.cooldowns;
+      return d.scheduler.cooldowns;
     },
     get runHistory() {
       return d.runHistory;
