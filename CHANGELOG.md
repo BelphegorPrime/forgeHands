@@ -2,6 +2,27 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## 1.0.0-rc.10
+
+### Added
+
+- **Opt-in release automation for Forgejo.** A signed request can lead to a release proposal and draft PR. The protected tag step requires separate approval and green checks for the exact merged commit, including both image architectures. Publication is not enabled by upgrading. An optional isolated OpenHands profile can help draft release notes without a provider key in ForgeHands.
+- **Hotfixes from the affected release line.** The opt-in workflow verifies the stable Git base, keeps unrelated master changes out, and separates patch publication and forward-porting to master.
+- **Protected npm artifact verification.** Enrolled repositories can wait for an exact version, verify an independently pinned SHA-512 digest, and record durable proof. An optional deployment draft updates one configured pin only after separate approval.
+- **Repository queues and operator controls.** Inspect queue order by repository and use guarded priority controls, scoped pause and drain, and expiring runtime limits when configured.
+- **Run diagnostics.** Optional OTLP trace export, redacted run-history context, ticket usage summaries, and bounded review-risk evidence make runs easier to inspect.
+
+### Fixed
+
+- A new dependency discovered during start preparation defers the worker without leaving an open start record.
+- A cached self-dependency is removed only when a fresh, complete Forgejo dependency read proves it stale. Real and ambiguous dependencies are kept.
+- Provider recovery uses a single trial per tier and does not clear manual ticket holds.
+
+### Release verification
+
+- The isolated release test exercises the signed request through tagging in temporary Git. Wrong commit evidence, failed checks, or a missing architecture prevent tagging.
+- Before a live rollout, follow the [operator-run release candidate check](docs/e2e.md#operator-run-release-candidate-rollout-check) against the exact published digest. This draft and the isolated CI tests are not evidence of a deployed rollout.
+
 ## 1.0.0-rc.9
 
 ### Added
