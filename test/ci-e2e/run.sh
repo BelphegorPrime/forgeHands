@@ -61,10 +61,16 @@ config_digest() {
     const { createHash } = require("node:crypto");
     const path = "/app/data/config.json";
     const bytes = readFileSync(path);
-    assert.deepEqual(JSON.parse(bytes), {
-      version: 1,
-      settings: { FORGE: "forgejo", HOST: "0.0.0.0", PORT: 8080, STATUS_PUBLIC: false }
-    });
+    const config = JSON.parse(bytes);
+    assert.equal(config.version, 1);
+    assert.equal(config.settings.FORGE, "forgejo");
+    assert.equal(config.settings.STATUS_PUBLIC, false);
+    assert.equal(config.settings.ALLOWED_REPOS, process.env.ALLOWED_REPOS);
+    assert.equal(config.settings.RUN_HISTORY, process.env.RUN_HISTORY);
+    for (const key of ["FORGE_TOKEN", "OPENHANDS_API_KEY", "FORGE_WEBHOOK_SECRET", "STATUS_TOKEN"]) {
+      assert(!Object.hasOwn(config.settings, key));
+      assert(!bytes.includes(process.env[key]));
+    }
     assert.equal(statSync(path).mode & 0o777, 0o600);
     console.log(createHash("sha256").update(bytes).digest("hex"));
   '

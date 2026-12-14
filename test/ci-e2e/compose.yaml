@@ -40,7 +40,6 @@ services:
       TICKET_PREFLIGHT: "0"
       RUN_HISTORY: "1"
       RUN_HISTORY_PARENT_CONTEXT: "1"
-      FORGEHANDS_CONFIG_FILE: /app/data/config.json
       NODE_V8_COVERAGE: "${FIXTURE_V8_COVERAGE:-}"
     volumes:
       - forge-work:/app/data
