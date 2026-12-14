@@ -10,10 +10,48 @@ import { IdleReporter } from './idle.ts';
 import { RunWatcher, type RunWatcherHost } from './run-watcher.ts';
 import { Scheduler, type SchedulerHost } from './scheduler.ts';
 import { RunLifecycle } from './run-lifecycle.ts';
+import type { ReleaseFlowHost } from './release-flow.ts';
 import { pollReleasePlanAgent } from '../release/plan-agent.ts';
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
+// The release flow reads the dispatcher through this port (see ./release-flow.ts): the same members, each read at call time.
+export function releaseFlowPort(d: Dispatcher): ReleaseFlowHost {
+  return {
+    get config() {
+      return d.config;
+    },
+    get jobs() {
+      return d.jobs;
+    },
+    get logger() {
+      return d.logger;
+    },
+    get now() {
+      return d.now;
+    },
+    get forge() {
+      return d.forge;
+    },
+    get scheduler() {
+      return d.scheduler;
+    },
+    get cloneBreaker() {
+      return d.cloneBreaker;
+    },
+    get providerBreaker() {
+      return d.providerBreaker;
+    },
+    api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
+    route: (label) => d.route(label),
+    exclusive: (fn) => d.exclusive(fn),
+    enqueueOne: (event, options) => d.enqueueOne(event, options),
+    issueKey: (event) => d.issueKey(event),
+    isPlannerLabel: (label) => d.isPlannerLabel(label),
+    tick: () => d.tick(),
+  };
+}
+
 export function runWatcherPort(d: Dispatcher): RunWatcherHost {
   return {
     get config() {

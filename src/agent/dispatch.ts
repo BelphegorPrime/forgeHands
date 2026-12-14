@@ -13,7 +13,7 @@ import { MergedTickets } from './merged-tickets.ts';
 import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
 import { EpicReviews } from './epic-review.ts';
 export { namesOnlyBody } from './push-review.ts';
-import { composeCollaborators } from './composition.ts';
+import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
 import { ReviewIntake } from './review-intake.ts';
 import { Notifier, pullUrl } from '../notify/index.ts';
@@ -22,7 +22,6 @@ import { immediateMessage } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
 import { hotfixWorkerEvent, readHotfixWorker } from '../release/hotfix/worker.ts';
 import {
-  addReleasePlanAgentJob,
   isReleasePlanAgentJob,
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
@@ -82,7 +81,7 @@ import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
 import { TicketPreflight } from './preflight.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
-import { enqueueRelease, enqueueReleasePlanAgent, stageHeldHotfix } from './release-flow.ts';
+import { enqueueRelease, enqueueReleasePlanAgent, type ReleaseFlowHost, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
 import { ReviewSweep } from './review-sweep.ts';
@@ -201,6 +200,8 @@ export class Dispatcher {
   private readonly commentRestarts: CommentRestarts;
   /** The review of an epic once its sub-issues are closed (see ./epic-review.ts). */
   private readonly epicReviews: EpicReviews;
+  /** The release flow's view of the dispatcher (see releaseFlowPort in ./composition.ts). */
+  private readonly releaseHost: ReleaseFlowHost;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
   private readonly mergedTickets: MergedTickets;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
@@ -380,6 +381,7 @@ export class Dispatcher {
       isEpic: (repository, issue) => d.isEpic(repository, issue),
       tick: () => d.tick(),
     });
+    this.releaseHost = releaseFlowPort(this);
     this.mergedTickets = new MergedTickets({
       get config() {
         return d.config;
@@ -677,16 +679,16 @@ export class Dispatcher {
     input: Pick<Parameters<typeof planHeldHotfix>[0], 'repository' | 'issue' | 'commentId' | 'evidence'>,
     label: string,
   ) {
-    return stageHeldHotfix(this, input, label);
+    return stageHeldHotfix(this.releaseHost, input, label);
   }
 
   // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
   enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
-    return enqueueRelease(this, event, evidence);
+    return enqueueRelease(this.releaseHost, event, evidence);
   }
 
   enqueueReleasePlanAgent(repository: string, issue: number) {
-    return enqueueReleasePlanAgent(this, repository, issue);
+    return enqueueReleasePlanAgent(this.releaseHost, repository, issue);
   }
 
   // A green commit starts every review route (on: ci_success), once per commit each: a second reviewer is a second route. The event names
@@ -1921,7 +1923,7 @@ export class Dispatcher {
   }
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']> {
     const start = async () => {
-      if (isReleasePlanAgentJob(job)) return startReleasePlanAgent(this, job, now);
+      if (isReleasePlanAgentJob(job)) return startReleasePlanAgent(this.releaseHost, job, now);
       const route = this.config.routes.get(job.label);
       const secrets = this.config.agentSecrets;
       const hasWorkerToken = Boolean(
