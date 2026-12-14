@@ -323,6 +323,11 @@ export interface Forge {
   addDependency(repository: string, number: number, dependsOn: number): Promise<void>;
   /** Open issues of the repository that carry this label (the epic sweep finds epics the ledger does not know). Absent where the forge has no such list. */
   issuesWithLabel?(repository: string, label: string, limit: number): Promise<Issue[]>;
+  /**
+   * One page (1-based, `limit` rows) of the labels the repository has, as the forge sends them: the caller checks the shape. Absent where
+   * ForgeHands cannot list labels; the queue priority path then refuses to act on a label it cannot find.
+   */
+  labelInventoryPage?(repository: string, page: number, limit: number): Promise<unknown>;
 
   // Comments and labels (issues and pull requests alike)
   listComments(repository: string, number: number, limit: number, on?: Subject, page?: number): Promise<Comment[]>;

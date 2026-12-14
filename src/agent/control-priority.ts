@@ -1,5 +1,5 @@
 import { isDry } from '../dry.ts';
-import { createForge, createTransport } from '../forge/index.ts';
+import { createConfiguredForge, createForgeWithAccess } from '../forge/index.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { Label } from '../types/forge.ts';
 import type { DirectConfig, Fetch } from '../types.ts';
@@ -94,9 +94,9 @@ export function createQueuePriorityOperator(config: DirectConfig, host: Host, se
   const primary = config.forgeAccess;
   const choices = writeablePriorityLabels(config);
   if (!enrollment || !primary || !choices.size) return null;
-  const transport = createTransport({ ...config, forgeAccess: { url: primary.url, token: enrollment.token } }, send);
-  const forge = createForge(config, transport);
-  const primaryForge = createForge(config, createTransport(config, send));
+  // The enrollment identity writes the priority labels; the configured forge reads the ticket and its state.
+  const forge = createForgeWithAccess(config, { url: primary.url, token: enrollment.token }, send);
+  const primaryForge = createConfiguredForge(config, send);
   const capability = {
     raise: targetOf(choices, 'raise') !== null,
     lower: targetOf(choices, 'lower') !== null,
@@ -150,7 +150,7 @@ export function createQueuePriorityOperator(config: DirectConfig, host: Host, se
             // Search a bounded, authenticated repository inventory. Never create a label implicitly.
             const inventory: unknown[] = [];
             for (let page = 1; page <= 10; page++) {
-              const rows = await transport(repository, 'GET', '/labels?limit=50&page=' + page, undefined, 256000);
+              const rows = await forge.labelInventoryPage?.(repository, page, 50);
               if (!Array.isArray(rows) || rows.length > 50) return bad(502, 'priority_labels_unverified');
               inventory.push(...rows);
               if (rows.length < 50) break;

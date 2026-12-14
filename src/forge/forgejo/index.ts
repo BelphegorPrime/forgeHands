@@ -480,6 +480,10 @@ export class ForgejoForge implements Forge {
       (await this.call(repository, 'POST', '/labels', { name, color }))
     );
   }
+  // The page is capped in bytes: a larger answer is not a label list the core can rely on.
+  labelInventoryPage(repository: string, page: number, limit: number): Promise<Json> {
+    return this.call(repository, 'GET', '/labels?limit=' + limit + '&page=' + page, undefined, 256000);
+  }
   labelsOf(repository: string, number: number): Promise<Label[]> {
     return this.call(repository, 'GET', '/issues/' + number + '/labels');
   }

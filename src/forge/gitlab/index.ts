@@ -633,6 +633,10 @@ export class GitlabForge implements Forge {
       await this.call(repository, 'POST', '/labels', { name, color: color.startsWith('#') ? color : '#' + color });
     return { id: name, name };
   }
+  // GitLab pages labels with per_page; the page is capped in bytes like the Forgejo one.
+  labelInventoryPage(repository: string, page: number, limit: number): Promise<Json> {
+    return this.call(repository, 'GET', '/labels?per_page=' + limit + '&page=' + page, undefined, 256000);
+  }
   async labelsOf(repository: string, number: number, on: Subject = 'pull'): Promise<Label[]> {
     return labelsOfJson((await this.call(repository, 'GET', this.base(number, on)))?.labels);
   }

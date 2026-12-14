@@ -28,6 +28,17 @@ export function createForge(config: Pick<Config, 'forge'>, call: Transport): For
       : new ForgejoForge(call);
 }
 
+// A forge of the configured server that acts with another credential (the priority enrollment, the identity check of a token). The
+// forge boundary builds the wire, so the callers never see a transport.
+export function createForgeWithAccess(config: ForgeConfig, access: ForgeAccess, send: Fetch, dry?: DryLog): Forge {
+  return createForge(config, createTransport({ ...config, forgeAccess: access }, send, dry));
+}
+
+// The forge with the configured credential, on a wire of its own (a caller that keeps its own dry-run view passes it).
+export function createConfiguredForge(config: ForgeConfig, send: Fetch, dry?: DryLog): Forge {
+  return createForge(config, createTransport(config, send, dry));
+}
+
 // The paths an agent calls itself, for the prompts: they need no connection, only the kind of forge.
 export function agentApi(config: Pick<Config, 'forge'>, repository: string): AgentApi {
   return config.forge === 'gitlab'

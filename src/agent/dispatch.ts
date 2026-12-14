@@ -5,7 +5,7 @@ import type { Context } from '@opentelemetry/api';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
-import { createForge, createTransport } from '../forge/index.ts';
+import { createForge, createForgeWithAccess, createTransport } from '../forge/index.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
@@ -1340,10 +1340,7 @@ export class Dispatcher {
       const authenticated =
         !fresh && token === access.token
           ? this.forge
-          : createForge(
-              this.config,
-              createTransport({ ...this.config, forgeAccess: { ...access, token } }, this.send, this.dry),
-            );
+          : createForgeWithAccess(this.config, { ...access, token }, this.send, this.dry);
       return (await authenticated.agentLogin?.())?.trim().toLowerCase() || undefined;
     } catch (error) {
       if (logFailure) this.logger.error('could not resolve configured forge identity:', error.message);
