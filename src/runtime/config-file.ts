@@ -3,7 +3,12 @@ import { parseDocument, stringify } from 'yaml';
 import { configSections, type SettingKind } from './config-schema.ts';
 import type { FileService } from './files.ts';
 
-export type ConfigFile = { dataDirectory?: string; settings: NodeJS.ProcessEnv };
+export type ConfigFile = {
+  dataDirectory?: string;
+  settings: NodeJS.ProcessEnv;
+  /** The top-level forges list as written; parseForgeInstances checks it once the environment is known. */
+  forges?: unknown;
+};
 export type ConfigDocument = Record<string, unknown> & { version: number };
 export const CONFIG_VERSION = 1;
 type Values = Record<string, unknown>;
@@ -115,9 +120,16 @@ export function parseConfigDocument(text: string): ConfigDocument {
 export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
   if (raw.version !== CONFIG_VERSION) throw new Error('FORGEHANDS_CONFIG_FILE requires version: ' + CONFIG_VERSION);
   let dataDirectory: string | undefined;
+  let forges: unknown;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
     if (section === 'version') continue;
+    // A list cannot be flattened into one environment variable, so the forge servers are read as a list of their own.
+    if (section === 'forges') {
+      if (!Array.isArray(group)) throw new Error('forges must be a list of forge servers');
+      forges = group;
+      continue;
+    }
     if (!Object.hasOwn(schema, section) || !record(group))
       throw new Error('FORGEHANDS_CONFIG_FILE contains an unsupported section or an invalid section value');
     const properties = schema[section]!;
@@ -138,7 +150,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       settings[envName] = encoded;
     }
   }
-  return { dataDirectory, settings };
+  return { dataDirectory, settings, forges };
 }
 
 export function readConfigFile(files: FileService, path: string): ConfigFile {

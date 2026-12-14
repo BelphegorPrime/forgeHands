@@ -89,3 +89,25 @@ export class ForgeRegistry {
     return [...this.forges.keys()];
   }
 }
+
+/**
+ * The forge servers the operator configured. A file without a forges list keeps the single server of the flat settings, named default, so
+ * an existing install needs no change. Without a URL and token there is no server to name, and the flat settings report that instead.
+ */
+export function resolveForgeInstances(forges: unknown, env: NodeJS.ProcessEnv): ForgeInstance[] {
+  if (forges !== undefined) return parseForgeInstances(forges, env);
+  if (!env.FORGE_URL || !env.FORGE_TOKEN) return [];
+  const kind = (env.FORGE || 'forgejo').trim().toLowerCase();
+  return parseForgeInstances(
+    [
+      {
+        name: 'default',
+        kind,
+        url: env.FORGE_URL,
+        tokenEnv: 'FORGE_TOKEN',
+        webhookSecretEnv: 'FORGE_WEBHOOK_SECRET',
+      },
+    ],
+    env,
+  );
+}
