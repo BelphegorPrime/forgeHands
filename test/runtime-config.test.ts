@@ -70,6 +70,7 @@ test('container startup with a mounted config keeps the legacy internal Forgejo 
     OPENHANDS_API_URL: 'http://mock:8081',
     OPENHANDS_API_KEY: 'disposable-fixture-agent-token',
     ALLOWED_REPOS: 'fixture/e2e',
+    LABEL_ROUTES: '{"ai:ready":{"profile":"11111111-1111-4111-8111-111111111111"}}',
   };
   const first = createForgeHandsServices(deployedEnv);
   assert.equal(first.config.mode, 'direct');
