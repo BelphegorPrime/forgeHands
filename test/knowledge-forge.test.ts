@@ -626,10 +626,7 @@ test(
   'live smoke: pinned AGENTS.md read succeeds, one byte limit is refused',
   smokeForge === undefined ? { skip: 'KNOWLEDGE_SMOKE_FORGE is not set' } : {},
   async () => {
-    assert.ok(
-      SMOKE_KINDS.includes(smokeForge),
-      'KNOWLEDGE_SMOKE_FORGE must be forgejo, gitea or gitlab (got ' + JSON.stringify(smokeForge) + ')',
-    );
+    assert.ok(SMOKE_KINDS.includes(smokeForge), 'KNOWLEDGE_SMOKE_FORGE must be forgejo, gitea or gitlab');
     const kind = smokeForge;
     const url = process.env.FORGE_URL ?? process.env.FORGEJO_URL;
     const token = process.env.FORGE_TOKEN ?? process.env.FORGEJO_TOKEN;
@@ -656,8 +653,18 @@ test(
 
     const text = await forge.readKnowledgeFile(repository, 'AGENTS.md', tip, 262144);
     assert.ok(typeof text === 'string' && text.length > 0, 'AGENTS.md at ' + tip + ' was not read');
-    assert.equal(await forge.readKnowledgeFile(repository, 'AGENTS.md', tip, 1), null);
-    assert.equal(await forge.readKnowledgeFile(repository, 'AGENTS.md', 'a'.repeat(40), 262144), null);
-    assert.equal(await forge.readKnowledgeFile(repository, 'does-not-exist.md', tip, 262144), null);
+    // Assert a boolean so a failed check never prints the returned file's contents.
+    assert.ok(
+      (await forge.readKnowledgeFile(repository, 'AGENTS.md', tip, 1)) === null,
+      'one-byte limit must refuse the file',
+    );
+    assert.ok(
+      (await forge.readKnowledgeFile(repository, 'AGENTS.md', 'a'.repeat(40), 262144)) === null,
+      'unknown commit must refuse the file',
+    );
+    assert.ok(
+      (await forge.readKnowledgeFile(repository, 'does-not-exist.md', tip, 262144)) === null,
+      'missing path must refuse the file',
+    );
   },
 );
