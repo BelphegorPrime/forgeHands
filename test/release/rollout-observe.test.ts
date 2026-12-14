@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { isBoundRolloutObservation } from '../../src/release/rollout-observation.ts';
-import { observeDeployedRc } from '../../tools/rc-rollout-observe.ts';
+import { inspectDeployedRcOutcome, observeDeployedRc } from '../../tools/rc-rollout-observe.ts';
 
 const tag = 'v1.2.3-rc.2';
 const commitSha = 'a'.repeat(40);
@@ -11,7 +11,19 @@ const id = 'b'.repeat(64);
 const now = Date.parse('2026-12-01T10:00:00Z');
 const hash = (body: string) => 'sha256:' + createHash('sha256').update(body).digest('hex');
 
-function fixture(mode?: 'old' | 'restart' | 'wrong-platform' | 'cleanup-failed' | 'duplicate' | 'tag-only' | 'paused') {
+function fixture(
+  mode?:
+    | 'old'
+    | 'restart'
+    | 'wrong-platform'
+    | 'cleanup-failed'
+    | 'duplicate'
+    | 'tag-only'
+    | 'paused'
+    | 'scenario-failed'
+    | 'failure-and-restart'
+    | 'inconclusive',
+) {
   const values = new Map<string, () => Response>();
   const entries = [];
   const configs: string[] = [];
@@ -55,7 +67,9 @@ function fixture(mode?: 'old' | 'restart' | 'wrong-platform' | 'cleanup-failed' 
           Running: true,
           Paused: mode === 'paused',
           Restarting: false,
-          StartedAt: new Date(now - (reads === 2 && mode === 'restart' ? 100 : 1000)).toISOString(),
+          StartedAt: new Date(
+            now - (reads === 2 && (mode === 'restart' || mode === 'failure-and-restart') ? 100 : 1000),
+          ).toISOString(),
         },
         Platform: 'linux',
         Image: mode === 'wrong-platform' ? configs[0] : configs[1],
@@ -74,7 +88,12 @@ function fixture(mode?: 'old' | 'restart' | 'wrong-platform' | 'cleanup-failed' 
         finishedAt: now + 8,
         error: null,
         results: [
-          { scenario: 'delivery', ok: true, cleanup: mode === 'cleanup-failed' ? 'failed' : 'ok' },
+          {
+            scenario: 'delivery',
+            ok: mode === 'inconclusive' ? null : mode !== 'scenario-failed' && mode !== 'failure-and-restart',
+            cleanup: mode === 'cleanup-failed' ? 'failed' : 'ok',
+            reason: 'sensitive fixture detail must not be reported',
+          },
           { scenario: mode === 'duplicate' ? 'delivery' : 'revert', ok: true, cleanup: 'ok' },
         ],
       };
@@ -110,5 +129,32 @@ test('no proof is issued for a restart, stale remote result, duplicate scenario 
   for (const mode of ['old', 'restart', 'cleanup-failed', 'duplicate'] as const) {
     const { input, host, deps } = fixture(mode);
     assert.equal(await observeDeployedRc(input, host, deps), null);
+  }
+});
+
+test('verified failures identify only the failed scenario or cleanup and cannot satisfy stable gating', async () => {
+  for (const [mode, reason] of [
+    ['scenario-failed', 'scenario_failed'],
+    ['cleanup-failed', 'cleanup_failed'],
+  ] as const) {
+    const { input, host, deps, counts } = fixture(mode);
+    const outcome = await inspectDeployedRcOutcome(input, host, deps);
+    assert.deepEqual(outcome, {
+      status: 'failed',
+      tag,
+      commitSha,
+      digest: input.digest,
+      runId: 'runner-generated-id',
+      failures: [{ scenario: 'delivery', reason }],
+    });
+    assert.equal(isBoundRolloutObservation(outcome), false);
+    assert.deepEqual(counts(), [2, 1]);
+  }
+});
+
+test('restart during a failed suite, inconclusive scenarios and stale runs are not attributed to the RC', async () => {
+  for (const mode of ['failure-and-restart', 'inconclusive', 'old', 'duplicate'] as const) {
+    const { input, host, deps } = fixture(mode);
+    assert.deepEqual(await inspectDeployedRcOutcome(input, host, deps), { status: 'unverified' });
   }
 });

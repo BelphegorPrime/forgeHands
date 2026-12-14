@@ -12,12 +12,15 @@ import { commitReleaseTag } from '../../src/release/commit-tag.ts';
 import { createApp } from '../../src/server/app.ts';
 import { DeliveryStore } from '../../src/store/deliveries.ts';
 import { signPayload } from '../../src/webhook/security.ts';
+import { validateRcRolloutDispatch } from '../../tools/rc-confirm-rollout.ts';
 import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
 import { checkReleaseMerge } from '../../tools/rc-merge-check.ts';
+import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
+import { parseRolloutOutcome } from '../../tools/rc-rollout-ticket.ts';
 import { build, quiet } from '../helpers/direct.ts';
 
-test('a signed release command opens one real Git proposal, checks a separately confirmed merge, and verifies the published image', async (t) => {
+test('a signed release command opens one real Git proposal, checks a separately confirmed merge, and prepares verified rollout feedback for its source ticket', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'release-proposal-pipeline-'));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const bare = join(root, 'forge.git');
@@ -320,12 +323,136 @@ test('a signed release command opens one real Git proposal, checks a separately 
   });
   const index = JSON.stringify({ manifests });
   registry.set('/manifests/' + version, index);
-  const published = await verifyPublishedRcImage(tag, mergeSha, async (url) => {
-    const path = new URL(String(url)).pathname;
+  const sendRegistry: typeof fetch = async (target) => {
+    const url = new URL(String(target));
+    assert.equal(url.origin, 'https://ghcr.io');
+    const path = url.pathname;
     if (path === '/token') return Response.json({ token: 'fixture' });
     const data = registry.get(path.replace('/v2/belphegorprime/forgehands', ''));
     assert.ok(data);
     return new Response(data, { headers: { 'docker-content-digest': hash(data) } });
-  });
+  };
+  const published = await verifyPublishedRcImage(tag, mergeSha, sendRegistry);
   assert.equal(published.digest, hash(index));
+
+  // Exercise the real record and rollout entry points on the tag produced above,
+  // not a separately hand-seeded Git identity or a forged green result.
+  let receipt: Record<string, unknown> | undefined;
+  let creates = 0;
+  let feedbackPosts = 0;
+  let closes = 0;
+  let issueState = 'open';
+  const issuePath = forgeApi + 'issues/12';
+  const issueWriter = { id: 8, login: 'release-feedback' };
+  const author = { id: 1, login: 'release-operator' };
+  const comments = [{ id: 51, body: '/forgehands release', user: author }];
+  const sendRollout: typeof fetch = async (target, options) => {
+    const url = new URL(String(target));
+    if (url.origin === 'https://ghcr.io') {
+      assert.notEqual(new Headers(options?.headers).get('authorization'), 'token fixture');
+      return sendRegistry(target, options);
+    }
+    assert.equal(url.origin, primaryForge);
+    const authorization = new Headers(options?.headers).get('authorization');
+    if (url.pathname === '/api/v1/user' || url.pathname.startsWith(forgeApi + 'issues/')) {
+      assert.equal(authorization, 'token feedback-fixture');
+      if (url.pathname === '/api/v1/user') return Response.json(issueWriter);
+      if (url.pathname === issuePath) {
+        if (options?.method === 'PATCH') {
+          assert.deepEqual(JSON.parse(String(options.body)), { state: 'closed' });
+          assert.equal(++closes, 1);
+          issueState = 'closed';
+          throw new Error('injected lost response after closing');
+        }
+        assert.equal(options?.method, 'GET');
+        return Response.json({ number: 12, state: issueState });
+      }
+      assert.equal(url.pathname, issuePath + '/comments');
+      if (options?.method === 'POST') {
+        feedbackPosts += 1;
+        const { body } = JSON.parse(String(options.body));
+        comments.push({ id: 70 + feedbackPosts, body, user: issueWriter });
+        throw new Error('injected lost response after posting');
+      }
+      assert.equal(options?.method, 'GET');
+      return Response.json(comments);
+    }
+    assert.equal(authorization, 'token fixture');
+    if (options?.method === 'POST') {
+      assert.equal(url.pathname, forgeApi + 'releases');
+      assert.equal(++creates, 1);
+      receipt = { ...JSON.parse(String(options.body)), id: 5 };
+      return Response.json(receipt, { status: 201 });
+    }
+    assert.equal(url.pathname, forgeApi + 'releases/tags/' + tag);
+    return receipt ? Response.json(receipt) : new Response(null, { status: 404 });
+  };
+  const env = {
+    FORGEJO_SERVER_URL: primaryForge,
+    FORGEJO_REPOSITORY: repo,
+    FORGEJO_TOKEN: 'fixture',
+    RC_WORKFLOW_REF: 'refs/heads/master',
+    RC_WORKFLOW_ACTOR: 'release-operator',
+    RC_PUBLISH_APPROVER: 'release-operator',
+    RC_WORKFLOW_SHA: mergeSha,
+    RC_ROLLOUT_RUN_ID: '42',
+    RC_ROLLOUT_EVENT: 'workflow_dispatch',
+  };
+  const attest = (digest: string) => validateRcRolloutDispatch([tag, mergeSha, digest], env, work, sendRollout);
+  git(work, 'fetch', '-q', '--tags', 'origin');
+  git(work, 'checkout', '-q', '--detach', mergeSha);
+  await assert.rejects(attest(published.digest), { message: 'verified_rc_receipt_required' });
+  const recordInput = {
+    api: new URL(forgeApi, primaryForge),
+    token: 'fixture',
+    tag,
+    commitSha: mergeSha,
+    image: published.image,
+    digest: published.digest,
+  };
+  assert.equal((await recordVerifiedPrerelease(recordInput, sendRollout)).status, 'recorded');
+  assert.equal((await recordVerifiedPrerelease(recordInput, sendRollout)).status, 'already_recorded');
+  await assert.rejects(attest(hash('other-image')), { message: 'deployed_image_does_not_match_rc' });
+  const confirmed = await attest(published.digest);
+  assert.equal(confirmed.status, 'confirmed');
+  assert.equal(confirmed.ticketUpdate?.proposalCommit, sha);
+  assert.equal(confirmed.ticketUpdate?.issueUrl, primaryForge + '/' + repo + '/issues/12');
+  assert.ok(confirmed.ticketUpdate?.comment.includes(mergeSha));
+  assert.ok(confirmed.ticketUpdate?.comment.includes(published.digest));
+  assert.equal(creates, 1);
+  assert.throws(() => parseRolloutOutcome('true', 'cleanup'), /invalid_rollout_outcome/);
+  assert.throws(() => parseRolloutOutcome('false', '@someone'), /invalid_rollout_outcome/);
+  assert.equal(feedbackPosts, 0);
+  assert.equal(closes, 0);
+
+  const feedbackEnv = {
+    ...env,
+    RC_TICKET_FEEDBACK: '1',
+    RC_TICKET_FEEDBACK_TOKEN: 'feedback-fixture',
+    RC_FEEDBACK_ISSUE: '12',
+  };
+  const report = (config = feedbackEnv, outcome = parseRolloutOutcome('true', undefined)) =>
+    validateRcRolloutDispatch([tag, mergeSha, published.digest], config, work, sendRollout, outcome);
+  await assert.rejects(report({ ...feedbackEnv, RC_FEEDBACK_ISSUE: '15' }), /rollout_ticket_not_authorized/);
+  comments.push({ id: 52, body: '/forgehands release', user: author });
+  await assert.rejects(report(), /release_ticket_command_not_verified/);
+  comments.pop();
+  assert.equal(feedbackPosts, 0);
+
+  const failed = parseRolloutOutcome('false', 'normal-delivery,cleanup');
+  assert.equal((await report(feedbackEnv, failed)).status, 'failed');
+  assert.equal((await report(feedbackEnv, failed)).ticketStatus, 'failure_recorded');
+  assert.equal(issueState, 'open');
+  assert.equal(feedbackPosts, 1);
+  assert.match(comments.at(-1)?.body ?? '', /Failed checks: normal-delivery, cleanup/);
+  assert.equal(closes, 0);
+
+  const forgedMarker = (comments.at(-1)?.body ?? '').replace(':failed:normal-delivery:cleanup', ':passed');
+  comments.push({ id: 60, body: forgedMarker, user: author });
+  assert.equal((await report()).ticketStatus, 'closed');
+  assert.equal((await report()).ticketStatus, 'already_closed');
+  assert.equal((await report(feedbackEnv, failed)).ticketStatus, 'already_closed');
+  assert.equal(issueState, 'closed');
+  assert.equal(closes, 1);
+  assert.equal(feedbackPosts, 2);
 });
