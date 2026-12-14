@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { runnerForge } from '../../src/release/runner-forge.ts';
-import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
 import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix/publication-forgejo.ts';
 import { verifyHotfixStageAnchor } from '../../src/release/hotfix/stage-anchor.ts';
 import { createHotfixStageGit } from '../../src/release/hotfix/stage-git.ts';
@@ -113,7 +112,14 @@ export async function anchorHotfixStage({
   // The runner's forge token reads the forge (AGENTS.md): the same client as the service, without its dry run.
   const forge = runnerForge(transport.origin, FORGEJO_TOKEN, send);
   const gitTransport = createHotfixStageGit({ ...transport, directory: cwd, binding });
-  const reads = hotfixReads(forge);
+  // A forge without the hotfix reads cannot run the stage, so it is refused before any read.
+  if (!forge.releaseByTag || !forge.actionRun || !forge.actionRunJobs) throw new Error('hotfix_forge_unsupported');
+  const reads = {
+    getPull: forge.getPull.bind(forge),
+    releaseByTag: forge.releaseByTag.bind(forge),
+    actionRun: forge.actionRun.bind(forge),
+    actionRunJobs: forge.actionRunJobs.bind(forge),
+  };
   const readPublished = createForgejoHotfixPublicationReader(transport, reads);
   const readPull = async (number: number): Promise<PullRequest | null> => {
     try {

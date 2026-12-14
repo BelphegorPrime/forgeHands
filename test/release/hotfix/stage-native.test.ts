@@ -29,6 +29,7 @@ const receipt = {
 };
 const inputs = encodeHotfixStageDispatch(receipt)!;
 const expected = {
+  repository: 'marcel/forgehands',
   runId: '43',
   pullNumber: 1168,
   reviewedSha: head,

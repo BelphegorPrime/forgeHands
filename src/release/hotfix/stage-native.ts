@@ -2,7 +2,6 @@ import { decodeRecord } from '../../utils/decoder.ts';
 import type { Forge } from '../../types/forge.ts';
 import { decodeHotfixStageDispatch } from './stage-receipt.ts';
 
-const project = 'marcel/forgehands';
 const maxAgeMs = 7 * 24 * 60 * 60_000;
 const oid = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s) && /[1-9a-f]/.test(s);
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
@@ -19,6 +18,8 @@ export function nativeHotfixStageRunId(value: string) {
 /** The stage result crosses runner boundaries through Forgejo's native immutable dispatch inputs and successful first job. */
 export async function readNativeHotfixStage(
   input: {
+    /** The repository the protected runner operates on; the run, its jobs and the receipt must all belong to it. */
+    repository: string;
     runId: string;
     pullNumber: number;
     reviewedSha: string;
@@ -29,8 +30,9 @@ export async function readNativeHotfixStage(
   forge: Required<Pick<Forge, 'actionRun' | 'actionRunJobs'>>,
   now = () => Date.now(),
 ) {
-  const { runId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit } = input;
+  const { repository, runId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit } = input;
   if (
+    !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(repository) ||
     !nativeHotfixStageRunId(runId) ||
     !positive(pullNumber) ||
     !oid(reviewedSha) ||
@@ -41,7 +43,7 @@ export async function readNativeHotfixStage(
   const id = Number(runId);
 
   async function readRun() {
-    const row = object(await forge.actionRun(project, runId));
+    const row = object(await forge.actionRun(repository, runId));
     const repo = object(row?.repository);
     const actor = object(row?.trigger_user);
     const created = timestamp(row?.created);
@@ -61,7 +63,7 @@ export async function readNativeHotfixStage(
       !trustedWorkflowCommit(row.commit_sha) ||
       !positive(repo?.id) ||
       typeof repo.full_name !== 'string' ||
-      repo.full_name.toLowerCase() !== project ||
+      repo.full_name.toLowerCase() !== repository ||
       !positive(actor?.id) ||
       actor.login !== stageService ||
       !(created <= stopped && stopped <= updated && updated <= time && time - stopped <= maxAgeMs) ||
@@ -85,7 +87,13 @@ export async function readNativeHotfixStage(
     )
       return null;
     const receipt = decodeHotfixStageDispatch(args.receipt, args.receipt_digest);
-    if (!receipt || receipt.pullNumber !== pullNumber || receipt.reviewedSha !== reviewedSha) return null;
+    if (
+      !receipt ||
+      receipt.binding.repository !== repository ||
+      receipt.pullNumber !== pullNumber ||
+      receipt.reviewedSha !== reviewedSha
+    )
+      return null;
     return {
       receipt,
       stageSha: row.commit_sha,
@@ -101,7 +109,7 @@ export async function readNativeHotfixStage(
   try {
     const first = await readRun();
     if (!first) return null;
-    const list = await forge.actionRunJobs(project, runId);
+    const list = await forge.actionRunJobs(repository, runId);
     const job = Array.isArray(list) && list.length === 1 ? object(list[0]) : null;
     if (
       !positive(job?.id) ||

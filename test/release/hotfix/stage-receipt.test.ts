@@ -75,46 +75,39 @@ test('rejects shared paths, redirected files and oversized receipts', async (t) 
 test('only a durable exact receipt can dispatch; lost responses never start a second run', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'fh-stage-dispatch-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  // A start whose answer is lost must never be sent again: the forge records every attempt and then fails.
+  const attempts: Array<{ repository: string; workflow: string; ref: string; inputs: Record<string, any> }> = [];
+  const lost = {
+    dispatchWorkflow: async (repository: string, workflow: string, ref: string, inputs: Record<string, any>) => {
+      attempts.push({ repository, workflow, ref, inputs });
+      throw new Error('test response lost after queueing');
+    },
+  };
   const input = {
     enabled: true,
     dryRun: false,
-    stageToken: 'staging-fixture-only',
+    forge: lost,
     repository: binding.repository,
     pullNumber: evidence.pullNumber,
     reviewedSha: evidence.reviewedSha,
     directory,
   };
-  const attempts: Array<{ target: string; options?: RequestInit }> = [];
-  const lost: typeof fetch = async (target, options) => {
-    attempts.push({ target: String(target), options });
-    throw new Error('test response lost after queueing');
-  };
-  assert.equal((await dispatchVerifiedHotfixStage(input, lost)).status, 'blocked');
+  assert.equal((await dispatchVerifiedHotfixStage(input)).status, 'blocked');
   assert.equal(await writeHotfixStageReceipt(directory, evidence), true);
-  assert.equal((await dispatchVerifiedHotfixStage({ ...input, enabled: false }, lost)).status, 'blocked');
-  assert.equal((await dispatchVerifiedHotfixStage({ ...input, dryRun: true }, lost)).status, 'blocked');
-  assert.equal(
-    (await dispatchVerifiedHotfixStage({ ...input, repository: 'another/forgehands' }, lost)).status,
-    'blocked',
-  );
-  assert.equal((await dispatchVerifiedHotfixStage({ ...input, reviewedSha: 'b'.repeat(40) }, lost)).status, 'blocked');
+  assert.equal((await dispatchVerifiedHotfixStage({ ...input, enabled: false })).status, 'blocked');
+  assert.equal((await dispatchVerifiedHotfixStage({ ...input, dryRun: true })).status, 'blocked');
+  assert.equal((await dispatchVerifiedHotfixStage({ ...input, repository: 'another/forgehands' })).status, 'blocked');
+  assert.equal((await dispatchVerifiedHotfixStage({ ...input, reviewedSha: 'b'.repeat(40) })).status, 'blocked');
   assert.equal(attempts.length, 0);
-  const two = await Promise.all([dispatchVerifiedHotfixStage(input, lost), dispatchVerifiedHotfixStage(input, lost)]);
+  const two = await Promise.all([dispatchVerifiedHotfixStage(input), dispatchVerifiedHotfixStage(input)]);
   assert.deepEqual(two.map(({ status }) => status).sort(), ['dispatch_already_attempted', 'dispatch_unconfirmed']);
   assert.equal(attempts.length, 1);
-  assert.equal((await dispatchVerifiedHotfixStage(input, lost)).status, 'dispatch_already_attempted');
+  assert.equal((await dispatchVerifiedHotfixStage(input)).status, 'dispatch_already_attempted');
   assert.equal(attempts.length, 1);
-  const [{ target, options }] = attempts;
-  assert.equal(
-    target,
-    'https://git.szb.marcel.codes/api/v1/repos/marcel/forgehands/actions/workflows/hotfix-stage-anchor.yaml/dispatches',
-  );
-  assert.equal(options?.method, 'POST');
-  assert.equal(options?.redirect, 'error');
-  assert.equal(new Headers(options?.headers).get('authorization'), 'token staging-fixture-only');
-  const { ref, inputs, return_run_info: withRun } = JSON.parse(String(options?.body));
+  const [{ repository, workflow, ref, inputs }] = attempts;
+  assert.equal(repository, binding.repository);
+  assert.equal(workflow, 'hotfix-stage-anchor.yaml');
   assert.equal(ref, 'master');
-  assert.equal(withRun, true);
   assert.deepEqual(decodeHotfixStageDispatch(inputs.receipt, inputs.receipt_digest), {
     ...evidence,
     kind: 'forgehands-hotfix-stage',
