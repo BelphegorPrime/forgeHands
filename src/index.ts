@@ -1,4 +1,3 @@
-import './ai/reflect.ts';
 import { readFileSync } from 'node:fs';
 import { createForgeHandsServices } from './runtime/services.ts';
 import { Dispatcher } from './agent/dispatch.ts';
