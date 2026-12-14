@@ -56,9 +56,9 @@ import type { Workspace } from './workspace.ts';
 
 // The audit store takes only a canonical UUID for an attemptId, so the stable job identity and attempt ordinal are hashed into a
 // version-4 shape. `job.id` is random per store, so it cannot be the input: a restart must reproduce the same evidence.
-function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number): string {
+function auditAttemptId(job: Pick<Job, 'key' | 'created'>, ordinal: number, policyDeferrals = 0): string {
   const hex = createHash('sha256')
-    .update(job.key + '@' + job.created + '-a' + ordinal, 'utf8')
+    .update(job.key + '@' + job.created + '-a' + ordinal + (policyDeferrals ? '-d' + policyDeferrals : ''), 'utf8')
     .digest('hex');
   return (
     hex.slice(0, 8) +
@@ -104,7 +104,14 @@ export interface SchedulerHost {
   waitKeeper: Pick<WaitKeeper, 'filesBlockers'>;
   tracing: Tracing;
   takeJobOrigin(job: Job): { context: TraceSpan['context']; enqueuedAt: number } | undefined;
-  api(method: string, path: string, body?: unknown, repository?: string, timeoutMs?: number, traceparent?: string): Promise<Response>;
+  api(
+    method: string,
+    path: string,
+    body?: unknown,
+    repository?: string,
+    timeoutMs?: number,
+    traceparent?: string,
+  ): Promise<Response>;
   abandonCloneTrial(owner: string): Promise<boolean>;
   admitCloneTrial(owner: string): Promise<boolean>;
   confirmCloneTrial(owner: string, conversation: string): Promise<boolean>;
@@ -206,7 +213,7 @@ export class Scheduler {
     attemptId: string,
     revision: string | undefined,
     outcome: 'intent' | 'accepted' | 'rejected',
-    reasonCode: 'requested' | 'accepted' | 'failed',
+    reasonCode: 'requested' | 'accepted' | 'failed' | 'policy',
     causationId?: string,
   ): AuditInput | undefined {
     const repository = (job.event.repository?.full_name ?? '').toLowerCase();
@@ -250,6 +257,7 @@ export class Scheduler {
     revision: string | undefined,
     intent: AuditEvent,
     outcome: 'accepted' | 'rejected',
+    reason: 'failed' | 'policy' = 'failed',
   ): void {
     const input = this.dispatchAuditInput(
       job,
@@ -257,7 +265,7 @@ export class Scheduler {
       attemptId,
       revision,
       outcome,
-      outcome === 'accepted' ? 'accepted' : 'failed',
+      outcome === 'accepted' ? 'accepted' : reason,
       intent.eventId,
     );
     if (input) this.recordDispatchAudit(input);
@@ -886,16 +894,6 @@ export class Scheduler {
       const reviewer = job.event.same_head_review
         ? await this.host.forgeLoginForToken(body.secrets[forgeTraits(this.host.config).tokenSecret]?.value)
         : undefined;
-      // The late guard covers worker starts, not planner runs (a planner keeps its own snapshot read above): an edge added while the
-      // job was queued is a normal wait that onClosed restarts, never a start attempt or an escalation.
-      if (!this.host.isPlannerLabel(job.label) && (await this.deferOnOpenDependencies(job)) !== 'clear') {
-        if (trial) await this.host.abandonCloneTrial(job.id);
-        // This attempt did not start: drop its fallback and planner snapshot, but keep `escalated` because that round was already counted.
-        delete job.fell_back;
-        delete job.deps_before;
-        delete job.local_parent_deps;
-        return true;
-      }
       // In particular, do not replay this job's own unconfirmed reservation after an ambiguous POST.
       // claim() can recover that owner, but here the previous request may already have reached OpenHands.
       const admission = this.host.providerBreaker.canStart(effective.tier)
@@ -907,11 +905,17 @@ export class Scheduler {
         return false;
       }
       providerTrial = admission === 'trial';
-      const attempt = traceAttempt();
-      jobSpan = attempt.jobSpan;
       // Commit the intent before the POST, so a process that dies mid-start leaves a durable intent without an outcome
       // (an `unpaired_intent` gap) instead of losing the evidence. A dry run returned above and writes no dispatch audit.
-      auditAttempt = auditAttemptId(job, (job.attempts ?? 0) + 1);
+      const ordinal = (job.attempts ?? 0) + 1;
+      const lateDependencyCheck = !this.host.isPlannerLabel(job.label);
+      auditAttempt = auditAttemptId(job, ordinal);
+      if (lateDependencyCheck && route.kind === 'issue' && !job.event.pull_request && this.host.config.forgeAccess) {
+        const deferrals = this.host.jobs.policyDeferredDispatches(job.event.repository.full_name);
+        for (let skipped = 1; deferrals.has(auditAttempt); skipped++) {
+          auditAttempt = auditAttemptId(job, ordinal, skipped);
+        }
+      }
       auditRoute = auditRouteToken(fellBack ?? (target && route.escalateTo ? route.escalateTo : (job.label ?? '')));
       auditRevision = [roundStartHead, job.event.ci?.commit_sha].find((sha) => isExactSha(sha));
       const intent = this.dispatchAuditInput(job, auditRoute, auditAttempt, auditRevision, 'intent', 'requested');
@@ -925,6 +929,20 @@ export class Scheduler {
           }
         }
       }
+      // Check after provider admission and the durable intent. If clear, there is no further asynchronous work before POST.
+      if (lateDependencyCheck && (await this.deferOnOpenDependencies(job)) !== 'clear') {
+        if (intentEvent)
+          this.recordDispatchOutcome(job, auditRoute, auditAttempt, auditRevision, intentEvent, 'rejected', 'policy');
+        // No request was sent. Cancel only the leases this invocation actually acquired.
+        if (providerTrial) await this.host.providerBreaker.abandon(effective.tier, job.id).catch(() => undefined);
+        if (trial) await this.host.abandonCloneTrial(job.id).catch(() => undefined);
+        delete job.fell_back;
+        delete job.deps_before;
+        delete job.local_parent_deps;
+        return true;
+      }
+      const attempt = traceAttempt();
+      jobSpan = attempt.jobSpan;
       let created: Json;
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
       const startSpan = this.host.tracing.start('openhands.start', jobSpan.context, this.host.now());
