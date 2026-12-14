@@ -1078,6 +1078,36 @@ components:
           risk_assessments,
         ]
       properties:
+        releases:
+          description: Recent read-only primary Forgejo release evidence. Present only in authenticated status for an enrolled ForgeHands repository. Not release approval.
+          type: object
+          required: [available, rows]
+          properties:
+            available: { type: boolean }
+            rows:
+              type: array
+              maxItems: 12
+              items:
+                type: object
+                required: [version, state, commit, pull_request, digest, deployment, rollout]
+                properties:
+                  version: { type: string }
+                  state: { enum: [preparing, waiting_for_merge, waiting_for_tag, tagged, artifact_recorded, deployment_proposed] }
+                  commit: { type: [string, "null"] }
+                  pull_request: { type: [integer, "null"] }
+                  digest: { type: [string, "null"] }
+                  deployment:
+                    type: [object, "null"]
+                    required: [repository, pull_request]
+                    properties:
+                      repository: { type: string }
+                      pull_request: { type: integer }
+                  rollout:
+                    type: [object, "null"]
+                    required: [run, result]
+                    properties:
+                      run: { type: integer }
+                      result: { enum: [passed, confirmation_failed] }
         control: { $ref: "#/components/schemas/StatusControlSnapshot" }
         generated: &statusGenerated { type: string }
         limits: &statusLimits
