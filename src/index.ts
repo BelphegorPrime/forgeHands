@@ -13,7 +13,7 @@ import { createTracing } from './trace.ts';
 // Keep the version with the result of a deliberate live E2E run.
 const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
-const { config, files } = createForgeHandsServices();
+const { config, files, watchConfig } = createForgeHandsServices();
 const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, console);
 if (config.dryRun)
   console.error(
@@ -87,10 +87,12 @@ if (config.mode === 'direct') {
 }
 const server = createApp(config, store, fetch, console, dispatcher, e2e);
 
+const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {
   console.log('ForgeHands (' + config.mode + ' mode) listening on ' + config.host + ':' + config.port);
 });
 const shutdown = () => {
+  stopConfigWatch();
   dispatcher?.stop();
   server.close();
   void tracing.shutdown();
