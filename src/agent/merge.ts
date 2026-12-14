@@ -14,7 +14,7 @@ import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
-import { evaluatePullRisk } from './risk-assessment.ts';
+import { evaluatePullRiskDetailed } from './risk-assessment.ts';
 import { parseRiskEvidenceLines } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
 
@@ -198,7 +198,7 @@ export class Merger {
 
   // Returns the outcome as a status string; nothing here throws. Every outcome is reported (see report): a merge, or the reason it did not merge.
   async handle(event: ForgeEvent, regraced = false): Promise<string> {
-    const seen: { sha: string | null; risk?: RiskRecord } = { sha: null };
+    const seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null } = { sha: null };
     const outcome = await this.decide(event, regraced, seen);
     this.report(event.repository.full_name, event.pull_request?.number ?? 0, outcome, seen.sha, seen.risk);
     return outcome;
@@ -238,7 +238,11 @@ export class Merger {
   }
 
   // The decision of handle, without the report. `seen.sha` is set once the head commit is known.
-  async decide(event: ForgeEvent, regraced: boolean, seen: { sha: string | null; risk?: RiskRecord }): Promise<string> {
+  async decide(
+    event: ForgeEvent,
+    regraced: boolean,
+    seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null },
+  ): Promise<string> {
     const repository = event.repository.full_name;
     const policy = this.config.mergePolicy.get(repository.toLowerCase());
     if (!policy || !this.config.forgeAccess) return 'no_merge_policy';
@@ -298,7 +302,12 @@ export class Merger {
       const ci = await this.ciGreen(repository, sha);
       if (!ci) return metrics.refused('ci_not_green');
       const changed = await this.changedFiles(repository, number);
-      const protectedFiles = changed.filter((name) => policy.deny.some((pattern) => pattern.test(name)));
+      // Only in enforced risk mode do the verified diff paths join the classification. A path the provider's diff proves (both sides of a
+      // rename) counts too; the union can only add files, so it never makes the legacy result weaker. Advisory, or a diff that could not
+      // be verified (paths null), keeps exactly the changed list.
+      const riskPaths = policy.risk?.mode === 'enforced' ? (seen.paths ?? null) : null;
+      const files = riskPaths === null ? changed : [...new Set([...changed, ...riskPaths])];
+      const protectedFiles = files.filter((name) => policy.deny.some((pattern) => pattern.test(name)));
       // Forgejo refuses to merge a pull request titled as work in progress (and reports it as not mergeable). Approved and green is
       // the end of the work in progress, for a human as much as for ForgeHands: the marker goes before either merges it. Only after
       // the title is clean does `mergeable` say anything about conflicts, so look at the pull request again.
@@ -415,14 +424,15 @@ export class Merger {
     }
   }
 
-  // The advisory risk record of this head: explanatory data for the decision log and the ledger, never a gate. A read, a failed
+  // The advisory risk record of this head: explanatory data for the decision log and the ledger, never a gate. The verified diff paths
+  // are handed to the decision in `seen.paths`, transiently: they are never serialised into the record or the ledger. A read, a failed
   // assessment or a failed write is logged and the merge goes on exactly as without a risk policy.
   async recordRisk(
     repository: string,
     number: number,
     pr: PullRequest,
     policy: { risk?: RiskPolicy },
-    seen: { risk?: RiskRecord },
+    seen: { risk?: RiskRecord; paths?: string[] | null },
   ): Promise<void> {
     if (!policy.risk) return;
     const key = prKey(repository, number);
@@ -433,18 +443,19 @@ export class Merger {
       this.logger.error(
         'advisory risk of ' + repository + '#' + number + ' failed: ' + code + ' (the decision is unchanged)',
       );
-    let record: RiskRecord;
+    let detailed: { record: RiskRecord; paths: string[] | null };
     try {
-      record = await evaluatePullRisk(this.forge, repository, pr, policy.risk, this.now(), logFailure);
+      detailed = await evaluatePullRiskDetailed(this.forge, repository, pr, policy.risk, this.now(), logFailure);
     } catch {
       logFailure('assessment_failed');
       return;
     }
     // A newer look at the same pull request owns the snapshot; this slower one must not overwrite it or log it as current.
     if (this.riskEpoch.get(key) !== epoch) return;
-    seen.risk = record;
+    seen.risk = detailed.record;
+    seen.paths = detailed.paths;
     if (!this.ledger) return;
-    this.ledger.setRiskRecord(record);
+    this.ledger.setRiskRecord(detailed.record);
     try {
       await this.ledger.persist(this.now());
     } catch {
