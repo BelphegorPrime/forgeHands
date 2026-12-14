@@ -8,10 +8,10 @@ import type { Forge } from '../forge/index.ts';
 import { createForge, createForgeWithAccess, createTransport } from '../forge/index.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
-import { collectDigest, collectFixes, digestDue } from '../notify/digest.ts';
+import { DailyDigest } from '../notify/daily-digest.ts';
 import { mentionOf, Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import { digestIsEmpty, digestMessage, immediateMessage } from '../notify/texts.ts';
+import { immediateMessage } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
 import { hotfixWorkerEvent, readHotfixWorker } from '../release/hotfix/worker.ts';
 import {
@@ -196,7 +196,7 @@ export class Dispatcher {
   /** RECURRING_REASON_MIN: counts the NOT OK points of the changes rounds and files a check ticket for a recurring one. See src/agent/recurring.ts. */
   recurring: RecurringFindings;
   /** The digest of this local date is done in memory only: in a dry run (the ledger is not written), or after the ledger refused the date. */
-  digestDone: string | undefined;
+  readonly digest: DailyDigest;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
   e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
@@ -283,6 +283,20 @@ export class Dispatcher {
             job.event.ci?.commit_sha === sha,
         );
     this.notifier = notifier ?? Notifier.fromConfig(config, send, logger);
+    this.digest = new DailyDigest({
+      config: () => this.config,
+      jobs: () => this.jobs,
+      forge: () => this.forge,
+      logger: () => this.logger,
+      notifier: () => this.notifier,
+      waiting: () => [...this.reminder.waiting.values()],
+      cooldowns: () => this.scheduler.cooldowns,
+      inbox: () => this.operatorInboxWaiting(),
+      inboxStillStarting: (now) =>
+        this.inboxStartedAt !== undefined &&
+        now - this.inboxStartedAt < 30 * 60_000 &&
+        !this.operatorInbox.initialSnapshotReady(),
+    });
     this.merger.notifier = this.notifier;
     this.reminder = new Reminder(config, jobs, send, logger, this.merger, this.dry);
     this.reminder.notifier = this.notifier;
@@ -2403,51 +2417,9 @@ export class Dispatcher {
 
   // Once a day, at NOTIFY_DIGEST in TZ (the first pass after that time), one message with what is for the human; none when there is
   // nothing. The date of the last one is kept in the ledger, so a restart neither repeats the day nor skips it. A dry run, or a refused ledger write, keeps it in memory only.
-  async sendDigest(now: number): Promise<boolean> {
-    const { digest, language } = this.config.notify;
-    const timezone = this.config.timezone;
-    if (!digest || !this.notifier.wants('digest')) return false;
-    const dry = isDry(this.config);
-    const { due, date } = digestDue(digest, timezone, now, this.digestDone ?? this.jobs.meta.digest_sent);
-    if (!due) return false;
-    try {
-      const data = collectDigest(
-        this.config,
-        this.jobs,
-        [...this.reminder.waiting.values()],
-        this.scheduler.cooldowns,
-        now,
-        this.operatorInboxWaiting(),
-      );
-      // A startup refresh is asynchronous. Do not mark an otherwise empty digest as done before the inbox
-      // has had a chance to discover work. Bound the delay so a permanently unavailable forge cannot hold it.
-      if (
-        digestIsEmpty(data) &&
-        this.inboxStartedAt !== undefined &&
-        now - this.inboxStartedAt < 30 * 60_000 &&
-        !this.operatorInbox.initialSnapshotReady()
-      )
-        return false;
-      // The follow-up figure is read from the forge only when a digest goes out: it is shown in a digest and never sends one by itself.
-      if (!digestIsEmpty(data)) data.fixes = await collectFixes(this.config, this.jobs, this.forge, now, this.logger);
-      const message = digestMessage(language, data, this.config.allowedRepos.size > 1);
-      if (message) this.notifier.notify(message);
-    } catch (error) {
-      this.logger.error('could not build the digest:', error.message);
-      return false;
-    }
-    if (dry) {
-      this.digestDone = date;
-      return false;
-    }
-    // The message is out; if the ledger refuses the date, keep it in memory so this process does not send the day's digest twice.
-    try {
-      await this.jobs.commitMeta('digest_sent', () => date, now);
-    } catch (error) {
-      this.logger.error('persist failed:', error.message);
-      this.digestDone = date;
-    }
-    return true;
+  // The daily digest lives in ../notify/daily-digest.ts; this keeps the entry point the tick and the tests use.
+  sendDigest(now: number): Promise<boolean> {
+    return this.digest.send(now);
   }
 
   async start(intervalMs = this.config.pollMs): Promise<void> {
