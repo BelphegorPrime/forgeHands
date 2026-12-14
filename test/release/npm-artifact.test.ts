@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { planNpmDeployment, proposeNpmDeploymentDraft } from '../../tools/npm-release-deployment.ts';
 import { readNpmReleaseProof, verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
+import { npmReleaseStatusJournal, runNpmPostPublication } from '../../tools/npm-release-stage.ts';
 import { verifyConfiguredNpmRelease, waitForConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
 
 const name = '@team/app';
@@ -394,4 +395,105 @@ test('npm deployment drafts need separate approval, have one exact diff and are 
   liveTag = 'e'.repeat(40);
   assert.equal((await proposeNpmDeploymentDraft(input, { forge, base }, tag, approval)).status, 'blocked');
   assert.equal(writes, 2);
+});
+
+test('protected npm stage reports bounded failures and requires persisted verification and separate draft approval', async (t) => {
+  const proofDirectory = await mkdtemp(join(tmpdir(), 'fh-npm-stage-'));
+  t.after(() => rm(proofDirectory, { recursive: true, force: true }));
+  const input = { proofDirectory, config, binding, enabled: true, deployment: { base: 'main', token: 'fixture' } };
+  const phases: string[] = [];
+  let approved = false;
+  let deployApproved = false;
+  const fixtureRun = fixture();
+  const runtime: Parameters<typeof runNpmPostPublication>[1] = {
+    confirmPublication: async (target) => {
+      assert.deepEqual(target, binding);
+      return approved;
+    },
+    confirmDeployment: async () => deployApproved,
+    recordStatus: async (target, outcome) => {
+      assert.deepEqual(target, binding);
+      phases.push(outcome.phase + ':' + outcome.status);
+    },
+    tag: { observe: async () => ({ kind: 'present', commitSha: binding.commitSha }) as const },
+    verification: { send: fixtureRun.send },
+    propose: async (inbound, _target, _tag, mayCreate) => {
+      assert.deepEqual(inbound.binding, binding);
+      assert.equal(phases.at(-1), 'artifact:verified');
+      if (!(await mayCreate(binding, { repository: 'team/infra', base: 'main', file: 'app.env' })))
+        return { status: 'blocked', reason: 'npm_deployment_not_approved' };
+      return { status: 'opened', pullRequest: 12, branch: 'fixture' };
+    },
+  };
+  assert.deepEqual(await runNpmPostPublication({ ...input, enabled: false }, runtime), { status: 'disabled' });
+  assert.deepEqual(await runNpmPostPublication(input, runtime), {
+    phase: 'artifact',
+    status: 'blocked',
+    reason: 'npm_publication_not_confirmed',
+  });
+  assert.deepEqual(fixtureRun.requests, []);
+  approved = true;
+  const badRegistry = {
+    ...runtime,
+    verification: { send: fixture(valid, 'wrong bytes').send },
+    propose: async () => assert.fail('damaged artifact cannot reach deployment'),
+  };
+  assert.deepEqual(await runNpmPostPublication(input, badRegistry), {
+    phase: 'artifact',
+    status: 'blocked',
+    reason: 'npm_tarball_integrity_mismatch',
+  });
+  const badStore = {
+    ...runtime,
+    recordStatus: async () => {
+      throw new Error('test: storage unavailable');
+    },
+    propose: async () => assert.fail('cannot proceed without durable artifact status'),
+  };
+  assert.deepEqual(await runNpmPostPublication(input, badStore), {
+    status: 'blocked',
+    reason: 'npm_status_write_unconfirmed',
+  });
+  assert.deepEqual(await runNpmPostPublication(input, runtime), {
+    phase: 'deployment',
+    status: 'blocked',
+    reason: 'npm_deployment_not_approved',
+  });
+  deployApproved = true;
+  assert.deepEqual(await runNpmPostPublication(input, runtime), {
+    phase: 'deployment',
+    status: 'opened',
+    pullRequest: 12,
+  });
+  assert.equal(fixtureRun.requests.length, 2, 'repeat attempts reuse the exact durable proof');
+  assert.deepEqual(phases, [
+    'artifact:blocked',
+    'artifact:blocked',
+    'artifact:verified',
+    'deployment:blocked',
+    'artifact:verified',
+    'deployment:opened',
+  ]);
+});
+
+test('npm workflow status persists per release without storing credentials or config', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'fh-npm-status-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await npmReleaseStatusJournal(directory)(binding, { phase: 'artifact', status: 'verified' });
+  await npmReleaseStatusJournal(directory)(binding, { phase: 'deployment', status: 'opened', pullRequest: 12 });
+  const files = await readdir(directory);
+  assert.equal(files.length, 2);
+  assert.equal(files[0].split('.')[0], files[1].split('.')[0]);
+  const phases = [];
+  for (const file of files) {
+    const path = join(directory, file);
+    const raw = await readFile(path, 'utf8');
+    assert.equal(raw.includes(binding.integrity), false);
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+    phases.push(JSON.parse(raw).phase);
+  }
+  assert.deepEqual(phases.sort(), ['artifact', 'deployment']);
+  await assert.rejects(npmReleaseStatusJournal('.')(binding, { phase: 'artifact', status: 'verified' }), {
+    message: 'npm_status_directory_invalid',
+  });
 });
