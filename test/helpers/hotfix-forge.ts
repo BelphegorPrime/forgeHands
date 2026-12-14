@@ -1,5 +1,4 @@
 import { ForgejoForge, forgejoTransport } from '../../src/forge/forgejo/index.ts';
-import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
 
 // The hotfix flow reads and writes through the Forgejo client on the test's fake wire, with the configured token (AGENTS.md).
 export function forgejoOn(send: typeof fetch, token = 'fixture-only', url = 'https://git.szb.marcel.codes') {
@@ -9,5 +8,5 @@ export function forgejoOn(send: typeof fetch, token = 'fixture-only', url = 'htt
 }
 
 export function hotfixForgeOn(send: typeof fetch, token = 'fixture-only', url = 'https://git.szb.marcel.codes') {
-  return hotfixReads(forgejoOn(send, token, url));
+  return forgejoOn(send, token, url);
 }

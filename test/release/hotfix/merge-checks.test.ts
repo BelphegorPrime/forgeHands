@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import { createForge, createTransport } from '../../../src/forge/index.ts';
+import { GitHubForge, githubTransport } from '../../../src/forge/github/index.ts';
 import { createHotfixMergeChecks } from '../../../src/release/hotfix/merge-checks.ts';
 
 const sha = '1a'.repeat(20);
@@ -185,27 +187,41 @@ async function fixture(t: { after: (callback: () => void | Promise<void>) => voi
   const binding = {
     origin: 'https://forge.example',
     repository: repo,
-    forgejoToken: 'fixture-forgejo',
     forgejoWorkflowId: nativeWorkflow,
     forgejoWorkflowName: 'ci',
     forgejoJobs: nativeNames,
     mirror,
-    githubToken: 'fixture-github',
     githubWorkflowId: workflow,
     githubJobs: greenGithub().map(({ name }) => name),
     releaseBranch: branch,
   };
-  const reader = createHotfixMergeChecks(binding, (input, init) => {
-    assert.ok(input instanceof URL);
+  // The forges build their own requests; this seam only checks the origin and the safety options, then answers from the local server.
+  const send = (input: string | URL | Request, init?: RequestInit) => {
+    const target = new URL(input instanceof Request ? input.url : String(input));
     assert.ok(
-      (input.origin === binding.origin && input.pathname.startsWith('/api/v1/repos/' + repo + '/')) ||
-        (input.origin === 'https://api.github.com' && input.pathname.startsWith('/repos/' + mirror + '/actions/')),
+      (target.origin === binding.origin && target.pathname.startsWith('/api/v1/repos/' + repo + '/')) ||
+        (target.origin === 'https://api.github.com' && target.pathname.startsWith('/repos/' + mirror + '/actions/')),
     );
     assert.equal(init?.redirect, 'error');
     assert.ok(init?.signal);
-    return fetch('http://127.0.0.1:' + address.port + input.pathname + input.search, init);
-  });
-  return { reader, binding, state, calls };
+    return fetch('http://127.0.0.1:' + address.port + target.pathname + target.search, init);
+  };
+  const source = createForge(
+    { forge: 'forgejo' },
+    createTransport(
+      {
+        forge: 'forgejo',
+        forgeAccess: { url: binding.origin, token: 'fixture-forgejo' },
+        timeoutMs: 10_000,
+        dryRun: false,
+        dryRunRepos: new Set(),
+      },
+      send,
+    ),
+  );
+  const mirrorForge = new GitHubForge(githubTransport({ token: 'fixture-github', timeoutMs: 10_000 }, send));
+  const reader = createHotfixMergeChecks(binding, source, mirrorForge);
+  return { reader, binding, state, calls, source, mirrorForge };
 }
 
 test('reads exact Forgejo contexts and the exact GitHub workflow attempt after a maintenance merge', async (t) => {
@@ -236,9 +252,16 @@ test('rejects unknown repository and bad policy before calling either provider',
   const { reader, binding, calls } = await fixture(t);
   await assert.rejects(reader.readChecks('other/source', sha), unavailable);
   await assert.rejects(reader.readChecks(repo, '0'.repeat(40)), unavailable);
-  assert.throws(() => createHotfixMergeChecks({ ...binding, origin: 'https://example.test/other/' }), unavailable);
-  assert.throws(() => createHotfixMergeChecks({ ...binding, githubJobs: ['A', 'A'] }), unavailable);
-  assert.throws(() => createHotfixMergeChecks({ ...binding, forgejoJobs: [] }), unavailable);
+  const { source, mirrorForge } = await fixture(t);
+  assert.throws(
+    () => createHotfixMergeChecks({ ...binding, origin: 'https://example.test/other/' }, source, mirrorForge),
+    unavailable,
+  );
+  assert.throws(
+    () => createHotfixMergeChecks({ ...binding, githubJobs: ['A', 'A'] }, source, mirrorForge),
+    unavailable,
+  );
+  assert.throws(() => createHotfixMergeChecks({ ...binding, forgejoJobs: [] }, source, mirrorForge), unavailable);
   assert.deepEqual(calls, []);
 });
 

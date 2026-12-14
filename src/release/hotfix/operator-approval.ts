@@ -3,7 +3,6 @@ import type { Forge } from '../../types/forge.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
 import { readHotfixWorker } from './worker.ts';
 
-const project = 'marcel/forgehands';
 const workflow = 'hotfix-publish.yaml';
 const ttlMs = 15 * 60_000;
 const oid = (value: string) => /^[0-9a-f]{40}$/.test(value) && /[1-9a-f]/.test(value);
@@ -58,7 +57,7 @@ export async function readHotfixOperatorApproval(
     input.enabled !== true ||
     !title ||
     (stage !== undefined && (!nativeHotfixStageRunId(stage.runId) || !positive(stage.completionTime))) ||
-    binding?.repository !== project ||
+    !binding ||
     tag !== 'v' + binding.nextVersion ||
     !oid(fixSha) ||
     !oid(publishedBaseSha) ||
@@ -68,7 +67,8 @@ export async function readHotfixOperatorApproval(
     !/^[a-z0-9][a-z0-9_.-]{0,79}$/.test(operator)
   )
     return null;
-  const fetchRun = () => forge.actionRun(project, runId);
+  const repository = binding.repository;
+  const fetchRun = () => forge.actionRun(repository, runId);
   function matchesInputs(value: unknown) {
     if (typeof value !== 'string' || value.length > 64 * 1024) return false;
     const payload = record(JSON.parse(value));
@@ -106,7 +106,7 @@ export async function readHotfixOperatorApproval(
       !matchesInputs(run.event_payload) ||
       !positive(repo?.id) ||
       typeof repo.full_name !== 'string' ||
-      repo.full_name.toLowerCase() !== project ||
+      repo.full_name.toLowerCase() !== repository ||
       !positive(actor?.id) ||
       actor.login !== operator ||
       (stage !== undefined && created < stage.completionTime) ||
@@ -119,7 +119,7 @@ export async function readHotfixOperatorApproval(
   try {
     const first = await readRun();
     if (!first) return null;
-    const jobs = await forge.actionRunJobs(project, runId);
+    const jobs = await forge.actionRunJobs(repository, runId);
     const job = Array.isArray(jobs) && jobs.length === 1 ? record(jobs[0]) : null;
     if (
       !positive(job?.id) ||
@@ -136,7 +136,7 @@ export async function readHotfixOperatorApproval(
     return Object.freeze({
       confirmed: true,
       confirmedBy: operator,
-      repository: project,
+      repository,
       issue: binding.issue,
       commentId: binding.commentId,
       releaseBranch: binding.branch,

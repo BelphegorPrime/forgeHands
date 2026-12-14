@@ -15,6 +15,7 @@ import { createHotfixStageGit } from '../../../src/release/hotfix/stage-git.ts';
 import { stageHotfixMetadata } from '../../../src/release/hotfix/stage-metadata.ts';
 import { encodeHotfixStageDispatch, readHotfixStageReceipt } from '../../../src/release/hotfix/stage-receipt.ts';
 import type { PullRequest } from '../../../src/types/forge.ts';
+import type { Json } from '../../../src/types.ts';
 import { anchorHotfixStage } from '../../../tools/hotfix/anchor-stage.ts';
 import { publishHotfix, recordHotfixImage } from '../../../tools/hotfix/publish.ts';
 
@@ -151,22 +152,28 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
   assert.equal(advanceCalls, 0);
   targetRepo = 'marcel/forgeHands';
   let stagePost = 0;
-  const withStageDispatch = { ...stageInput, dispatch: { enabled: true, dryRun: false, stageToken: 'stage-only' } };
-  const submit: typeof fetch = async (_url, init) => {
-    stagePost++;
-    assert.equal(remoteGit('rev-parse', issueRef), reviewedSha);
-    const receipt = await readHotfixStageReceipt(receiptsDirectory, binding.repository, 16);
-    assert.ok(receipt);
-    assert.deepEqual(JSON.parse(String(init?.body)).inputs, encodeHotfixStageDispatch(receipt));
-    return Response.json({ id: 43, run_number: 39, jobs: ['attest'] }, { status: 201 });
+  // The stage start goes through the forge's dispatchWorkflow, with the forge's own credential (the operator decision of 2026-12-14).
+  const forge = {
+    dispatchWorkflow: async (repository: string, workflow: string, ref: string, inputs: Json) => {
+      stagePost++;
+      assert.equal(repository, binding.repository);
+      assert.equal(workflow, 'hotfix-stage-anchor.yaml');
+      assert.equal(ref, 'master');
+      assert.equal(remoteGit('rev-parse', issueRef), reviewedSha);
+      const receipt = await readHotfixStageReceipt(receiptsDirectory, binding.repository, 16);
+      assert.ok(receipt);
+      assert.deepEqual(inputs, encodeHotfixStageDispatch(receipt));
+      return { id: 43, run_number: 39, jobs: ['attest'] };
+    },
   };
-  assert.deepEqual(await stageHotfixMetadata(withStageDispatch, submit), {
+  const withStageDispatch = { ...stageInput, dispatch: { enabled: true, dryRun: false, forge } };
+  assert.deepEqual(await stageHotfixMetadata(withStageDispatch), {
     status: 'staged',
     commit: reviewedSha,
     alreadyPresent: false,
     dispatch: { status: 'dispatched', runId: '43' },
   });
-  assert.deepEqual(await stageHotfixMetadata(withStageDispatch, submit), {
+  assert.deepEqual(await stageHotfixMetadata(withStageDispatch), {
     status: 'staged',
     commit: reviewedSha,
     alreadyPresent: true,
@@ -457,35 +464,58 @@ test('render the exact stable patch, prove the reviewed metadata and forward onl
       },
     },
   };
-  assert.equal((await confirmHotfixDispatch(publishInput, { ...runtime, enabled: false })).status, 'blocked');
-  assert.equal((await confirmHotfixDispatch(publishInput, { ...runtime, dryRun: true })).status, 'blocked');
-  assert.deepEqual(await confirmHotfixDispatch({ ...publishInput, pullNumber: 17 }, runtime), {
-    status: 'blocked',
-    reason: 'hotfix_stage_receipt_unverified',
-  });
-  assert.deepEqual(await confirmHotfixDispatch({ ...publishInput, reviewedSha: wrongHead }, runtime), {
-    status: 'blocked',
-    reason: 'hotfix_stage_receipt_unverified',
-  });
+  assert.equal(
+    (await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, { ...runtime, enabled: false }))
+      .status,
+    'blocked',
+  );
+  assert.equal(
+    (await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, { ...runtime, dryRun: true }))
+      .status,
+    'blocked',
+  );
+  assert.deepEqual(
+    await confirmHotfixDispatch({ ...publishInput, repository: binding.repository, pullNumber: 17 }, runtime),
+    {
+      status: 'blocked',
+      reason: 'hotfix_stage_receipt_unverified',
+    },
+  );
+  assert.deepEqual(
+    await confirmHotfixDispatch({ ...publishInput, repository: binding.repository, reviewedSha: wrongHead }, runtime),
+    {
+      status: 'blocked',
+      reason: 'hotfix_stage_receipt_unverified',
+    },
+  );
   assert.equal(approvalReads, 2); // Only Stage lookups for the missing/wrong PR identity; no Publish approval reads.
-  assert.deepEqual(await confirmHotfixDispatch(publishInput, runtime), {
+  assert.deepEqual(await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, runtime), {
     status: 'blocked',
     reason: 'hotfix_publication_approval_unverified',
   });
   approvedMerge = mergedSha;
   observedCheckSha = defaultSha;
-  assert.deepEqual(await confirmHotfixDispatch(publishInput, runtime), {
+  assert.deepEqual(await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, runtime), {
     status: 'blocked',
     reason: 'hotfix_publication_ci_unverified',
   });
   observedCheckSha = mergedSha;
   assert.equal(writes, 0);
   assert.equal(remoteGit('tag', '--list', 'v1.2.4'), '');
-  assert.equal((await confirmHotfixDispatch(publishInput, runtime)).status, 'already_tagged');
-  assert.equal((await confirmHotfixDispatch(publishInput, runtime)).status, 'already_tagged');
+  assert.equal(
+    (await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, runtime)).status,
+    'already_tagged',
+  );
+  assert.equal(
+    (await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, runtime)).status,
+    'already_tagged',
+  );
   assert.equal(remoteGit('rev-parse', tagRef), mergedSha);
   remoteGit('update-ref', tagRef, defaultSha, mergedSha); // Test conflict only in an isolated bare repository.
-  assert.deepEqual(await confirmHotfixDispatch(publishInput, runtime), { status: 'blocked', reason: 'tag_conflict' });
+  assert.deepEqual(await confirmHotfixDispatch({ ...publishInput, repository: binding.repository }, runtime), {
+    status: 'blocked',
+    reason: 'tag_conflict',
+  });
   assert.equal(remoteGit('rev-parse', tagRef), defaultSha);
   assert.equal(writes, 1);
   // The actual workflow entry point, with real create-only Git transport and native Forgejo/GitHub responses.

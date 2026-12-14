@@ -9,7 +9,8 @@ type TagRuntime = Parameters<typeof confirmHotfixTag>[1];
 
 /** Protected runner entry: no consumer-controlled approval callback is accepted. */
 export async function confirmHotfixDispatch(
-  selection: Omit<Candidate, 'binding' | 'publishedBaseSha' | 'fixSha'>,
+  /** The repository the protected runner operates on: its receipt and its stage run must belong to it. */
+  selection: Omit<Candidate, 'binding' | 'publishedBaseSha' | 'fixSha'> & { repository: string },
   runtime: Omit<TagRuntime, 'readApproval'> & {
     evidence:
       | { kind: 'local'; directory: string }
@@ -21,7 +22,7 @@ export async function confirmHotfixDispatch(
     now?: () => number;
   },
 ) {
-  const { pullNumber, workflowSha, reviewedSha, mergeSha } = selection;
+  const { pullNumber, workflowSha, reviewedSha, mergeSha, repository } = selection;
   if (runtime.enabled !== true || runtime.dryRun !== false)
     return { status: 'blocked', reason: 'hotfix_publication_not_enabled' } as const;
   const { evidence, forge, now } = runtime;
@@ -29,13 +30,13 @@ export async function confirmHotfixDispatch(
     return { status: 'blocked', reason: 'hotfix_stage_receipt_unverified' } as const;
   const native =
     evidence.kind === 'forgejo'
-      ? await readNativeHotfixStage({ ...evidence, pullNumber, reviewedSha }, forge, now)
+      ? await readNativeHotfixStage({ ...evidence, repository, pullNumber, reviewedSha }, forge, now)
       : null;
   const receipt =
     evidence.kind === 'forgejo'
       ? native?.receipt
-      : await readHotfixStageReceipt(evidence.directory, 'marcel/forgehands', pullNumber);
-  if (!receipt || receipt.reviewedSha !== reviewedSha)
+      : await readHotfixStageReceipt(evidence.directory, repository, pullNumber);
+  if (!receipt || receipt.reviewedSha !== reviewedSha || receipt.binding.repository !== repository)
     return { status: 'blocked', reason: 'hotfix_stage_receipt_unverified' } as const;
   const { binding, publishedBaseSha, fixSha } = receipt;
   const candidate = { ...selection, binding, publishedBaseSha, fixSha };
