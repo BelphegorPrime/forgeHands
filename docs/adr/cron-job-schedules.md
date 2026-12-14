@@ -28,7 +28,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 **Fits with a limit: a fixed frequency.**
 
-- **Ledger sync.** `0 */6 * * *` is the default. A step in the hour field counts from midnight, and every day starts again at 00:00. `0 */7 * * *` therefore runs at 00, 07, 14 and 21 o'clock, and the gap from 21:00 to 00:00 is three hours, every day. An interval that does not divide 24 cannot be a cron expression. Keep `LEDGER_SYNC_HOURS` for those values, or accept the divisors of 24 only.
+- **Ledger sync.** `0 */6 * * *` is the default. A step in the hour field counts from midnight, so a step that does not divide 24, such as `0 */7 * * *` (00, 07, 14, 21 o'clock, then a three-hour gap to midnight), gives uneven runs. That is the operator's choice, not a reason to keep the interval: once the setting takes cron expressions, the operator decides which fits.
 - **Review sweep.** `*/10 * * * *` works for divisors of 60 only. Its setting goes up to 1440 minutes, so most values would need the interval form. Keep it as an interval unless an operator needs a fixed slot.
 
 **Not a schedule.** These react to state and do not run on a clock:
@@ -47,7 +47,7 @@ ForgeHands runs its periodic work on fixed intervals (`setInterval` with a first
 
 1. Start with the digest. It is the clearest case, and its current setting already has the right shape.
 2. The reminder pass follows (done in this change), with its last run in the ledger.
-3. Keep the ledger sync and the review sweep as intervals. Revisit them only if an operator asks for fixed times.
+3. The ledger sync and the review sweep keep their settings. An operator may write a cron expression for them once that form is offered; the choice is theirs.
 4. Do not change the reaction loops.
 
 Each step is one pull request with its own tests, README section and `openapi.yaml` check if a status field changes.
