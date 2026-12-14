@@ -13,6 +13,7 @@ import { MergedTickets } from './merged-tickets.ts';
 import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
 import { EpicReviews } from './epic-review.ts';
 import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
+import { DispatchLoop } from './dispatch-loop.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -158,9 +159,7 @@ export class Dispatcher {
   send: Fetch;
   logger: Logger;
   now: () => number;
-  current: Promise<void> | null = null;
   private exclusiveTail: Promise<void> = Promise.resolve();
-  timer: NodeJS.Timeout | undefined;
   merger: Merger;
   forge: Forge;
   transport: ReturnType<typeof createTransport>;
@@ -202,6 +201,8 @@ export class Dispatcher {
   private readonly epicReviews: EpicReviews;
   /** The release flow's view of the dispatcher (see releaseFlowPort in ./composition.ts). */
   private readonly releaseHost: ReleaseFlowHost;
+  /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
+  private readonly loop: DispatchLoop;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
   private readonly dispatchPass: DispatchPass;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
@@ -229,8 +230,6 @@ export class Dispatcher {
   private readonly operatorInbox: OperatorInbox;
   /** Reads the inbox from the forge on its schedule (see ./operator-inbox-refresh.ts). */
   private readonly operatorInboxRefresh: OperatorInboxRefresh;
-  private inboxTimer?: NodeJS.Timeout;
-  private inboxStartedAt?: number;
   runWatcher: RunWatcher;
   /** The port the pass observes a running job through (see ./run-lifecycle.ts). */
   readonly runLifecycle: RunLifecycle;
@@ -384,6 +383,38 @@ export class Dispatcher {
       tick: () => d.tick(),
     });
     this.releaseHost = releaseFlowPort(this);
+    this.loop = new DispatchLoop({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get workspace() {
+        return d.workspace;
+      },
+      get ledgerSync() {
+        return d.ledgerSync;
+      },
+      get sweep() {
+        return d.sweep;
+      },
+      get scheduler() {
+        return d.scheduler;
+      },
+      exclusive: (fn) => d.exclusive(fn),
+      pass: () => d.pass(),
+      refreshOperatorInbox: () => d.refreshOperatorInbox(),
+    });
     this.dispatchPass = new DispatchPass({
       get config() {
         return d.config;
@@ -543,8 +574,8 @@ export class Dispatcher {
       cooldowns: () => this.scheduler.cooldowns,
       inbox: () => this.operatorInboxWaiting(),
       inboxStillStarting: (now) =>
-        this.inboxStartedAt !== undefined &&
-        now - this.inboxStartedAt < 30 * 60_000 &&
+        this.loop.inboxStartedAt() !== undefined &&
+        now - this.loop.inboxStartedAt()! < 30 * 60_000 &&
         !this.operatorInbox.initialSnapshotReady(),
     });
     this.merger.notifier = this.notifier;
@@ -1222,7 +1253,7 @@ export class Dispatcher {
 
   // Only interrupted-fixture startup recovery calls this, before intake and before touching its branches.
   async quiesceE2eJobs(repository: string, tickets: readonly number[], pulls: readonly number[]): Promise<void> {
-    if (this.timer || this.current || this.cloneBreakerHydrated || this.e2eQuiescing)
+    if (this.loop.running() || this.cloneBreakerHydrated || this.e2eQuiescing)
       throw new Error('E2E quiescence requires startup before dispatch');
     const selected = this.ticketCleanup.e2eJobs(repository, tickets, pulls);
     if (!selected.length) return;
@@ -1628,32 +1659,12 @@ export class Dispatcher {
     return this.digest.send(now);
   }
 
-  async start(intervalMs = this.config.pollMs): Promise<void> {
-    if (this.scheduler.clearQuotaHolds(this.now())) await this.jobs.persist(this.now());
-    this.timer = setInterval(
-      () => this.tick().catch((error) => this.logger.error('dispatch failed:', error.message)),
-      intervalMs,
-    );
-    this.timer.unref?.();
-    this.workspace.start();
-    this.ledgerSync.start();
-    this.sweep.start();
-    if (this.config.forgeAccess && this.forge.listIssues && !this.inboxTimer) {
-      this.inboxStartedAt = this.now();
-      void this.refreshOperatorInbox();
-      this.inboxTimer = setInterval(() => void this.refreshOperatorInbox(), 60_000);
-      this.inboxTimer.unref?.();
-    }
-    return this.tick();
+  // The loop's timers and its tick: see DispatchLoop (./dispatch-loop.ts).
+  start(intervalMs = this.config.pollMs): Promise<void> {
+    return this.loop.start(intervalMs);
   }
   stop(): void {
-    clearInterval(this.timer);
-    clearInterval(this.inboxTimer);
-    this.inboxTimer = undefined;
-    this.inboxStartedAt = undefined;
-    this.workspace.stop();
-    this.ledgerSync.stop();
-    this.sweep.stop();
+    this.loop.stop();
   }
 
   // Every OpenHands call passes the gate in ./openhands.ts (dry runs stop its writes there).
@@ -1669,15 +1680,12 @@ export class Dispatcher {
   }
 
   // Each tick caller gets a fresh pass after earlier gated work settles.
-  async tick(): Promise<void> {
-    return this.exclusive(async () => {
-      this.current = this.pass();
-      try {
-        await this.current;
-      } finally {
-        this.current = null;
-      }
-    });
+  tick(): Promise<void> {
+    return this.loop.tick();
+  }
+  /** The pass that is running now, if any (tests and the e2e quiesce wait for it). */
+  currentPass(): Promise<void> | null {
+    return this.loop.currentPass();
   }
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.exclusiveTail.then(fn, fn);

@@ -159,11 +159,11 @@ test('a durable resume requests a fresh pass without waiting for the upstream st
     await Promise.all([resumed, arrived]);
     assert.equal(jobs.meta.control.global.action, 'resume');
     assert.equal(job.status, 'queued');
-    assert.ok(dispatcher.current, 'the resume pass should still be waiting for the POST');
+    assert.ok(dispatcher.currentPass(), 'the resume pass should still be waiting for the POST');
   } finally {
     release();
   }
-  await dispatcher.current;
+  await dispatcher.currentPass();
   assert.equal(starts().length, 1);
   assert.equal(job.status, 'running');
 });
@@ -213,7 +213,7 @@ test('a failed upstream start is logged without rejecting the saved resume', { t
   await dispatcher.changeControl('resume', {}, 'ready');
   assert.equal(jobs.meta.control.global.action, 'resume');
   assert.match(await logged.promise, /503/);
-  await dispatcher.current;
+  await dispatcher.currentPass();
   assert.equal(starts().length, 1);
 });
 

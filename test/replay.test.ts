@@ -189,13 +189,13 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       const response = await post(...args);
       await Promise.allSettled(pendingPushCleanup);
       // A pass the webhook started reads the fake clock when it audits: finish it before a step advances the clock again.
-      while (state.dispatcher.current) await state.dispatcher.current.catch(() => {});
+      while (state.dispatcher.currentPass()) await state.dispatcher.currentPass()!.catch(() => {});
       return response;
     };
   };
   await boot();
   const drain = async () => {
-    while (state.dispatcher.current) await state.dispatcher.current.catch(() => {});
+    while (state.dispatcher.currentPass()) await state.dispatcher.currentPass()!.catch(() => {});
   };
   const apply = async (step) => {
     const issue = world.issues[step.number];
