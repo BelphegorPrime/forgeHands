@@ -316,7 +316,7 @@ export interface Forge {
   /** Opens a closed issue again (REVERT_RETRIES). */
   reopenIssue(repository: string, number: number): Promise<void>;
   /** Issues `number` depends on. */
-  dependencies(repository: string, number: number): Promise<Issue[]>;
+  dependencies(repository: string, number: number, pagination?: { page: number; limit: number }): Promise<Issue[]>;
   /** Issues that depend on `number`. */
   blocks(repository: string, number: number): Promise<Issue[]>;
   /** Makes issue `number` wait for `dependsOn`. */
