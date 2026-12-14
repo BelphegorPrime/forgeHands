@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { verifyConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
+import { verifyConfiguredNpmRelease, waitForConfiguredNpmRelease } from '../../tools/verify-npm-release.ts';
 
 const name = '@team/app';
 const version = '2.1.0-rc.2';
@@ -105,4 +105,91 @@ test('missing version, transport failure and oversized metadata or archive stay 
   );
   const oversized = fixture(valid, 'x'.repeat(16 * 1024 * 1024 + 1));
   await assert.rejects(verifyConfiguredNpmRelease(args, config, oversized.send), { message: 'npm_tarball_too_large' });
+});
+
+test('opt-in wait retries publication lag and temporary HTTP failure using one pinned artifact', async () => {
+  const calls: string[] = [];
+  const waits: number[] = [];
+  let time = 0;
+  const result = await waitForConfiguredNpmRelease(args, config, undefined, {
+    now: () => time,
+    delay: async (ms) => {
+      waits.push(ms);
+      time += ms;
+    },
+    send: async (input) => {
+      calls.push(String(input));
+      switch (calls.length) {
+        case 1:
+          return new Response(null, { status: 404 });
+        case 2:
+          return new Response(null, { status: 503 });
+        case 3:
+          return Response.json(valid);
+        default:
+          return new Response(new Uint8Array(blob));
+      }
+    },
+  });
+  assert.deepEqual(result, {
+    status: 'verified',
+    kind: 'npm',
+    package: name,
+    version,
+    integrity,
+    repository: 'team/app',
+    attempts: 3,
+  });
+  assert.deepEqual(waits, [30_000, 60_000]);
+  assert.deepEqual(calls, [...Array(3).fill(registry + '/@team%2Fapp/' + version), archiveUrl]);
+});
+
+test('budget exhaustion and a late success do not return verified or start another request', async () => {
+  let calls = 0;
+  await assert.rejects(
+    waitForConfiguredNpmRelease(args, config, 30_000, {
+      now: () => 0,
+      delay: async () => assert.fail('must not sleep through the deadline'),
+      send: async () => {
+        calls++;
+        return new Response(null, { status: 404 });
+      },
+    }),
+    { message: 'npm_artifact_wait_timeout' },
+  );
+  assert.equal(calls, 1);
+  let time = 0;
+  const { send } = fixture();
+  await assert.rejects(
+    waitForConfiguredNpmRelease(args, config, 30_000, {
+      now: () => time,
+      send: async (input, init) => {
+        const res = await send(input, init);
+        if (String(input) === archiveUrl) time = 30_001;
+        return res;
+      },
+    }),
+    { message: 'npm_artifact_wait_timeout' },
+  );
+});
+
+test('wait fails immediately on integrity, authorization, redirects and explicit retry-after', async () => {
+  const opts = { delay: async () => assert.fail('must not retry') };
+  const { send } = fixture(valid, 'changed bytes');
+  await assert.rejects(waitForConfiguredNpmRelease(args, config, undefined, { ...opts, send }), {
+    message: 'npm_tarball_integrity_mismatch',
+  });
+  for (const [status, headers] of [
+    [401, {}],
+    [302, {}],
+    [503, { 'retry-after': '90' }],
+  ] as const) {
+    await assert.rejects(
+      waitForConfiguredNpmRelease(args, config, undefined, {
+        ...opts,
+        send: async () => new Response(null, { status, headers }),
+      }),
+      { message: 'npm_registry_unavailable' },
+    );
+  }
 });
