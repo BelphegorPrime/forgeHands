@@ -205,3 +205,13 @@ test('the hotfix tools and the record writer call the forge only through Forge m
     'tools/rc-rollout-ticket.ts',
   ]);
 });
+
+test('forge API paths are built only in src/forge/, except the known check of an operator rollout URL', () => {
+  // A path names the API of one git server. Building it outside src/forge/ bypasses the Forge boundary and its dry run (AGENTS.md).
+  // operator-rollout.ts compares a URL's path to the release API and sends nothing; it stays listed until that check moves to the forge.
+  const apiPath = /\/api\/v1|\/api\/v4|api\.github\.com/;
+  assert.deepEqual(
+    files.filter((file) => !file.startsWith('src/forge/') && apiPath.test(text.get(file) ?? '')).sort(),
+    ['src/release/operator-rollout.ts'],
+  );
+});
