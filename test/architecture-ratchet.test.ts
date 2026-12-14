@@ -137,7 +137,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 65: the operator inbox refresh moved to operator-inbox-refresh.ts.
   // 66: the comment restarts and planner answers moved to comment-restarts.ts.
   // 66 again: the epic review request and start moved to epic-review.ts, and their plan-completion import moved with them.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 66);
+  // 67: the dispatch pass moved to dispatch-pass.ts.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 67);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.

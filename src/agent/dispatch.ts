@@ -12,6 +12,7 @@ import { namesOnlyBody, PushReview } from './push-review.ts';
 import { MergedTickets } from './merged-tickets.ts';
 import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
 import { EpicReviews } from './epic-review.ts';
+import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -58,7 +59,6 @@ import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
 import { applyControl, controlBlocks } from './control.ts';
 import {
-  expireControlLimits,
   type LimitOverrides,
   type LimitRecord,
   persistRuntimeLimits,
@@ -99,7 +99,6 @@ export { conversationCost, tokenUsage } from './run-states.ts';
 
 // Starts OpenHands conversations for queued issues and keeps the load inside the configured limits.
 // Webhook actions that report a change of an issue's or pull request's labels (Forgejo and Gitea send the whole new label list).
-const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
 /** Open dependency numbers; `local` records the ones verified to belong to this repository. */
@@ -203,6 +202,8 @@ export class Dispatcher {
   private readonly epicReviews: EpicReviews;
   /** The release flow's view of the dispatcher (see releaseFlowPort in ./composition.ts). */
   private readonly releaseHost: ReleaseFlowHost;
+  /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
+  private readonly dispatchPass: DispatchPass;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
   private readonly mergedTickets: MergedTickets;
   /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
@@ -383,6 +384,76 @@ export class Dispatcher {
       tick: () => d.tick(),
     });
     this.releaseHost = releaseFlowPort(this);
+    this.dispatchPass = new DispatchPass({
+      get config() {
+        return d.config;
+      },
+      get forge() {
+        return d.forge;
+      },
+      get jobs() {
+        return d.jobs;
+      },
+      get logger() {
+        return d.logger;
+      },
+      get now() {
+        return d.now;
+      },
+      get providerBreaker() {
+        return d.providerBreaker;
+      },
+      get cloneBreaker() {
+        return d.cloneBreaker;
+      },
+      get runHistory() {
+        return d.runHistory;
+      },
+      get workspace() {
+        return d.workspace;
+      },
+      get runLifecycle() {
+        return d.runLifecycle;
+      },
+      get waitKeeper() {
+        return d.waitKeeper;
+      },
+      get scheduler() {
+        return d.scheduler;
+      },
+      get idleReporter() {
+        return d.idleReporter;
+      },
+      get branchRefresher() {
+        return d.branchRefresher;
+      },
+      get merger() {
+        return d.merger;
+      },
+      get ticketCleanup() {
+        return d.ticketCleanup;
+      },
+      get epicGaps() {
+        return d.epicGaps;
+      },
+      get reminder() {
+        return d.reminder;
+      },
+      get revertKeeper() {
+        return d.revertKeeper;
+      },
+      get cloneBreakerHydrated() {
+        return d.cloneBreakerHydrated;
+      },
+      set cloneBreakerHydrated(value: boolean) {
+        d.cloneBreakerHydrated = value;
+      },
+      markStarted: (now) => {
+        d.lastStart = now;
+      },
+      startJob: (job, now, lock) => d.startJob(job, now, lock),
+      sendDigest: (now) => d.sendDigest(now),
+    });
     this.mergedTickets = new MergedTickets({
       get config() {
         return d.config;
@@ -1665,61 +1736,9 @@ export class Dispatcher {
     this.tick().catch((error) => this.logger.error('dispatch failed:', error.message));
   }
 
-  async pass(): Promise<void> {
-    await this.providerBreaker.advance();
-    if (!this.cloneBreakerHydrated) {
-      this.cloneBreakerHydrated = true;
-      await this.cloneBreaker.hydrate();
-    }
-    let changed = false;
-    const now = this.now();
-    // Limits whose time is up go back to their defaults before anything else reads them (see ./control-limits.ts).
-    await expireControlLimits(this.jobs, this.logger, now);
-    if (this.config.runHistory) void this.runHistory.prune(now, this.config.runHistoryDays);
-    // The disk guard is read first: a hold set here keeps the queued jobs waiting in the loop below.
-    await this.workspace.poll();
-    for (const job of this.jobs.list('running')) {
-      if (await this.runLifecycle.observe(job, now)) changed = true;
-    }
-    for (const job of this.jobs.list('queued')) {
-      if (isReleasePlanAgentJob(job) && !this.config.routes.has(job.label)) {
-        Object.assign(job, { status: 'failed', result: 'release_plan_disabled', finished: now });
-        changed = true;
-      }
-    }
-    for (const job of this.jobs.list(true).filter((entry) => entry.status === 'waiting' && entry.waiting_for_run)) {
-      if (await this.scheduler.releaseDeferred(job, now)) changed = true;
-    }
-    this.waitKeeper.depReads = 0;
-    await this.waitKeeper.reconcileStaleSelfWaits();
-    if (await this.waitKeeper.breakWaitCycles()) changed = true;
-    if (await this.waitKeeper.refreshLocalPriorityWaits()) changed = true;
-    // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
-    const tried = new Set<string>();
-    let started = 0;
-    for (;;) {
-      const job = this.scheduler.pickNext(now, tried);
-      if (!job) break;
-      tried.add(job.id);
-      if (await this.startJob(job, now, DISPATCH_LOCK_HELD)) changed = true;
-      if (job.started === now) started += 1;
-    }
-    if (started) this.lastStart = now;
-    this.idleReporter.reportIdle(now, started);
-    this.idleReporter.checkStall(now);
-    await this.idleReporter.checkIdleAlert(now, started);
-    if (await this.branchRefresher.refreshMoved(now)) changed = true;
-    // Two-key merges on hold (TWO_KEYS_HOLD_MINUTES): the due ones are looked at, the merge comes when the hold has ended.
-    if (await this.merger.recheckHolds()) changed = true;
-    if (await this.ticketCleanup.archiveOld(now)) changed = true;
-    if (await this.ticketCleanup.deleteOld(now)) changed = true;
-    if (await this.ticketCleanup.sweepClosed(now)) changed = true;
-    if (await this.epicGaps.sweep(now)) changed = true;
-    if (await this.reminder.run(now)) changed = true;
-    if (await this.sendDigest(now)) changed = true;
-    if (await this.revertKeeper.checkRevertRate(now)) changed = true;
-    if (await this.revertKeeper.checkReruns(now)) changed = true;
-    if (changed) await this.jobs.persist(this.now());
+  // One pass of the loop: see DispatchPass (./dispatch-pass.ts).
+  pass(): Promise<void> {
+    return this.dispatchPass.run();
   }
 
   // A ticket was sent to the planner (an epic label): its original agent pull request is closed (the branch stays), because the slices
