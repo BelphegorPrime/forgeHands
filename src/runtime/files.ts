@@ -56,6 +56,8 @@ export function stateDirectory(path: string): string {
 const MAX_CONFIG_BYTES = 256 * 1024;
 
 function bootstrap(path: string, defaults: string): void {
+  if (Buffer.byteLength(defaults) > MAX_CONFIG_BYTES)
+    throw new Error('FORGEHANDS_CONFIG_FILE is missing and its seed exceeds 256 KiB');
   const temp = join(dirname(resolve(path)), '.forgehands-config-' + randomUUID() + '.tmp');
   let fd: number | undefined;
   try {

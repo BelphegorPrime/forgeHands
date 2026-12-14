@@ -3,10 +3,15 @@ import { container, instanceCachingFactory } from 'tsyringe';
 import { loadConfig } from '../config.ts';
 import type { Config, DirectConfig } from '../types.ts';
 import { readConfigFile } from './config-file.ts';
+import { createEnvironmentService, type EnvironmentService } from './environment.ts';
 import { createFileService, type FileService } from './files.ts';
+import { createMigrationService } from './migrations.ts';
 
 const configService = Symbol('forgehands.config');
-const fileService = Symbol('forgehands.state-files');
+const fileService = Symbol('forgehands.files');
+const environmentService = Symbol('forgehands.environment');
+const migrationService = Symbol('forgehands.migrations');
+type MigrationService = ReturnType<typeof createMigrationService>;
 
 // The scheduler and history read these fields from the same object on each operation.
 // Routes, identity, security policy and persisted paths have startup-only consumers.
@@ -28,14 +33,11 @@ function applyField<K extends keyof DirectConfig>(current: DirectConfig, next: D
 function configFromFile(
   files: FileService,
   path: string,
-  environment: NodeJS.ProcessEnv,
-  create: boolean,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  initial?: string,
 ): NodeJS.ProcessEnv {
-  const file = readConfigFile(files, path, create);
-  const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), file.settings);
-  for (const [key, value] of Object.entries(environment)) {
-    if (value !== undefined) effective[key] = value;
-  }
+  const file = readConfigFile(files, path, initial);
+  const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
     throw new Error('dataDirectory cannot be combined with DATA_FILE or JOBS_FILE');
@@ -47,11 +49,11 @@ function configFromFile(
   return effective;
 }
 
-function createConfigService(environment: NodeJS.ProcessEnv, files: FileService) {
+function createConfigService(source: EnvironmentService, files: FileService, migrations: MigrationService) {
+  const environment = source.values;
   const name = environment.FORGEHANDS_CONFIG_FILE;
   const path = name ? resolve(name) : null;
-  if (name !== undefined && !path) throw new Error('FORGEHANDS_CONFIG_FILE must not be empty');
-  let effective = path ? configFromFile(files, path, environment, true) : environment;
+  let effective = path ? configFromFile(files, path, environment, migrations.configV1()) : environment;
   const config = loadConfig(effective, console, environment);
   let stop: (() => void) | undefined;
 
@@ -66,7 +68,7 @@ function createConfigService(environment: NodeJS.ProcessEnv, files: FileService)
     }
     const change = () => {
       try {
-        const next = configFromFile(files, path, environment, false);
+        const next = configFromFile(files, path, environment);
         const changed = [...new Set([...Object.keys(effective), ...Object.keys(next)])].filter(
           (k) => effective[k] !== next[k],
         );
@@ -105,12 +107,22 @@ function createConfigService(environment: NodeJS.ProcessEnv, files: FileService)
 }
 
 export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
-  const snapshot = { ...env };
+  const snapshot = createEnvironmentService(env);
   const scope = container.createChildContainer();
+  scope.register<EnvironmentService>(environmentService, { useValue: snapshot });
   scope.register<FileService>(fileService, { useFactory: instanceCachingFactory(createFileService) });
+  scope.register<MigrationService>(migrationService, {
+    useFactory: instanceCachingFactory((scope) =>
+      createMigrationService(scope.resolve<EnvironmentService>(environmentService)),
+    ),
+  });
   scope.register(configService, {
     useFactory: instanceCachingFactory((scope) =>
-      createConfigService(snapshot, scope.resolve<FileService>(fileService)),
+      createConfigService(
+        scope.resolve<EnvironmentService>(environmentService),
+        scope.resolve<FileService>(fileService),
+        scope.resolve<MigrationService>(migrationService),
+      ),
     ),
   });
   const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);

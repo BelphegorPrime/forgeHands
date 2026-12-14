@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import type { FileService } from './files.ts';
 
 // Explicit allowlist: this file is for settings, not for direct or dynamically named secrets.
-const fileSettings = new Set([
+export const fileSettings: ReadonlySet<string> = new Set([
   'AGENT_SECRETS',
   'ALLOWED_REPOS',
   'ALLOWED_SENDERS',
@@ -152,11 +152,9 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const defaults = { version: 1, settings: { FORGE: 'forgejo', HOST: '0.0.0.0', PORT: 8080, STATUS_PUBLIC: false } };
-
-export function readConfigFile(files: FileService, path: string, create: boolean): ConfigFile {
+export function readConfigFile(files: FileService, path: string, initial?: string): ConfigFile {
   let raw: unknown;
-  const text = files.readConfigText(path, create ? JSON.stringify(defaults, null, 2) + '\n' : undefined);
+  const text = files.readConfigText(path, initial);
   try {
     raw = JSON.parse(text);
   } catch {
