@@ -209,8 +209,18 @@ export interface LogConfig {
   file: string | null;
 }
 
+/** Dedicated, opt-in GitLab preparation connection; never forwarded to an ordinary worker. */
+export interface LegacyReleasePreparationConfig {
+  endpoint: string;
+  apiKey: string;
+  profile: string;
+  deploymentIsolationConfirmed: boolean;
+  repository: string;
+  from: number;
+}
+
 export interface DirectConfig extends BaseConfig {
-  legacyReleasePreparation?: import('./release/legacy-scheduler.ts').LegacySchedulerOptions;
+  legacyReleasePreparation?: LegacyReleasePreparationConfig;
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;
