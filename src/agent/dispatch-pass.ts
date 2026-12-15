@@ -89,7 +89,7 @@ export class DispatchPass {
       if (await this.host.scheduler.releaseDeferred(job, now)) changed = true;
     }
     this.host.waitKeeper.depReads = 0;
-    await this.host.waitKeeper.reconcileStaleSelfWaits();
+    await this.host.waitKeeper.reconcileCachedSelfWaits();
     if (await this.host.waitKeeper.breakWaitCycles()) changed = true;
     if (await this.host.waitKeeper.refreshLocalPriorityWaits()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.

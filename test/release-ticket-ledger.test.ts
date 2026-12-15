@@ -67,7 +67,6 @@ test('an old release ticket directory is imported once and is not read again aft
   await chmod(legacy, 0o700);
   const name = oldKey('default', repo, 'v1.2.0', sha) + '.json';
   const old = {
-    version: 1,
     state: 'awaiting_artifact',
     repository: repo,
     tag: 'v1.2.0',
