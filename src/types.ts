@@ -227,6 +227,8 @@ export interface DirectConfig extends BaseConfig {
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
+  /** Provider block release (see provider-blocks.ts): switch, sweep limit per pass, quiet minutes after the last provider failure, releases per block. */
+  providerBlocks: { release: boolean; sweepLimit: number; quietMs: number; maxReleases: number };
   /** RELEASE_SUGGESTION=1: the planner may suggest a release in its comment and with the release-suggested label. Off by default. */
   releaseSuggestion: boolean;
   /** Public model identifiers for aggregate attempt analytics. Empty by default. */

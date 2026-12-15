@@ -112,6 +112,7 @@ const config = (extra = {}) => ({
   blockedLabel: 'ai:blocked',
   dryRun: false,
   dryRunRepos: new Set(),
+  providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 2 },
   ...extra,
 });
 
@@ -311,6 +312,25 @@ test('a job that ran on its fallback route releases the block of the fallback ti
     fake.labels.map((label) => label.name),
     ['ai:ready'],
   );
+});
+
+test('PROVIDER_BLOCK_RELEASE off records no new block and sweeps nothing, and keeps the records already in the ledger', async () => {
+  const job = exhaustedJob();
+  const off = { providerBlocks: { release: false, sweepLimit: 5, quietMs: 0, maxReleases: 2 } };
+  // A block recorded while the release was on is kept, untouched, even though its tier has recovered.
+  await handOver(job);
+  const recorded = JSON.stringify(jobs.meta.provider_blocks);
+  tier.recoveredAt = t0 + 500;
+  const before = fake.calls.length;
+  assert.equal(await blocks(off).sweep(), false);
+  assert.equal(fake.calls.length, before);
+  assert.equal(JSON.stringify(jobs.meta.provider_blocks), recorded);
+  // A new hand-over with the switch off records nothing, even though the label add is ForgeHands' own.
+  const other = exhaustedJob();
+  const mark = await blocks(off).watermark(other);
+  fake.add('ai:blocked', 'forgehands', t0 + 2);
+  assert.equal(await blocks(off).record(other, 'free', mark), false);
+  assert.equal(Object.values(jobs.meta.provider_blocks).length, 1);
 });
 
 test('a block survives a restart: the reloaded ledger releases it once', async () => {
