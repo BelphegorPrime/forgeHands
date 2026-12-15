@@ -1,4 +1,5 @@
 import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
+import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -226,6 +227,15 @@ export function createApp(
         res.writeHead(answer.status, answer.headers);
         return res.end(answer.body);
       }
+    }
+    // The decision inbox list: the status token or session reads it, never a control token (decision-inbox.ts). Off, the route does not exist.
+    if (req.method === 'GET' && pathname === '/api/decisions') {
+      if (!dispatcher || !config.decisionInbox) return json(res, 404, { error: 'not_found' });
+      if (!authenticateStatus(req, res)) return;
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const query = parseDecisionQuery(search);
+      if (!query.ok) return json(res, 400, { error: query.error });
+      return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
     }
     if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });

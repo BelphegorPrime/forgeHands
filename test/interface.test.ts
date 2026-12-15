@@ -56,6 +56,8 @@ const METRICS = [
   'forgehands_control_state',
   'forgehands_conversations_deleted_total',
   'forgehands_decisions_total',
+  'forgehands_decision_inbox_oldest_pending_age_seconds',
+  'forgehands_decision_inbox_pending',
   'forgehands_deleted_tickets_total',
   'forgehands_dry_run_writes_total',
   'forgehands_epic_gaps_total',

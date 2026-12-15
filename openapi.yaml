@@ -577,6 +577,41 @@ paths:
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/decisions:
+    get:
+      operationId: listDecisions
+      summary: Read one page of the decision inbox
+      description: >-
+        Typed decisions of the inbox, newest first, with the ID as the tie-break. `view=pending` (default) lists the decisions that
+        still wait for an answer, `view=history` the answered and ended ones. Read-only: it never answers a decision (an answer is
+        a comment of HUMAN_LOGIN on the issue, or the control API). Needs the status token or a status session, as /status.json does.
+        Exists only with DECISION_INBOX=1; otherwise it answers 404. Reasons of resolutions, actors and audit markers are never listed.
+      security: *statusSecurity
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [pending, history], default: pending }
+        - name: repository
+          in: query
+          schema: { type: string, example: owner/repo }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [retry_handback] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        "200":
+          description: One page of items, with the page, the limit and the total of the filtered view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionPage" }
+        "400": { description: "invalid_query, invalid_view, invalid_repository, invalid_kind, invalid_page or invalid_limit." }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -844,6 +879,68 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    DecisionOption:
+      type: object
+      required: [id, label, consequence]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        consequence: { type: string }
+    DecisionItem:
+      type: object
+      required: [id, version, repository, issue, pr, issue_url, pr_url, kind, status, reason, scope, options, recommendation, risk, provenance, evidence, createdAt, expiresAt, stale, resolvable]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        repository: { type: string }
+        issue: { type: integer, minimum: 1 }
+        pr: { type: [integer, "null"] }
+        issue_url: { type: [string, "null"], description: The forge's own address of the issue, built by ForgeHands; never from evidence text. }
+        pr_url: { type: [string, "null"] }
+        kind: { type: string, enum: [retry_handback] }
+        status: { type: string, enum: [pending, resolved, rejected, deferred, expired, stale] }
+        reason: { type: string, description: The fixed reason code of the hand-back, not forge text. }
+        scope: { type: string }
+        options:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionOption" }
+        recommendation: { type: string }
+        risk: { type: string, enum: [low, medium, high] }
+        provenance: { type: string }
+        evidence:
+          type: array
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string }
+              id: { type: string }
+              sha: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        stale: { type: boolean, description: Durable stale result; an unverified head is not reported as fresh. }
+        resolvable: { type: boolean, description: Workflow eligibility, not the viewer's permission. }
+    DecisionPage:
+      type: object
+      required: [items, page, limit, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionItem" }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    DecisionInboxSnapshot:
+      type: object
+      required: [enabled, pending_count, oldest_pending_age_seconds, items]
+      properties:
+        enabled: { type: boolean }
+        pending_count: { type: integer, minimum: 0 }
+        oldest_pending_age_seconds: { type: integer, minimum: 0, description: Zero when nothing is pending or the inbox is off. }
+        items:
+          type: array
+          description: The first bounded page of pending items (at most 25).
+          items: { $ref: "#/components/schemas/DecisionItem" }
     AuditTimeline:
       type: object
       required: [events, gaps, retainedFromSequence, highWaterSequence, nextCursor]
@@ -1172,8 +1269,11 @@ components:
           expensive,
           most_expensive_open_issues,
           risk_assessments,
+          decision_inbox,
         ]
       properties:
+        decision_inbox:
+          $ref: "#/components/schemas/DecisionInboxSnapshot"
         npm_artifacts:
           description: Observed npm verification outcomes from the explicitly mounted read-only journal. Authenticated status only; not release approval.
           oneOf:

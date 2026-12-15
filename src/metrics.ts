@@ -7,6 +7,7 @@ import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
+import { decisionGauges } from './server/decision-inbox.ts';
 import type { JobLedger } from './store/jobs.ts';
 import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
@@ -111,6 +112,9 @@ const GAUGES: Record<string, string> = {
   forgehands_control_state: 'Dispatch state by scope (0 running, 1 draining, 2 drained, 3 paused).',
   forgehands_jobs: 'Jobs in the ledger (it keeps 30 days), by status and route kind.',
   forgehands_jobs_waiting: 'Jobs that wait for a dependency or for a running agent to finish.',
+  forgehands_decision_inbox_pending: 'Decisions of the inbox that wait for an answer (0 while DECISION_INBOX is off).',
+  forgehands_decision_inbox_oldest_pending_age_seconds:
+    'Age in seconds of the oldest pending decision of the inbox (0 when none).',
   forgehands_queued_jobs: 'Jobs waiting for a free slot, by repository.',
   forgehands_workspace_disk_used_percent:
     'Used share of the filesystem of WORKSPACE_CLEANUP_DIR, in percent (absent while the cleanup is off).',
@@ -348,6 +352,13 @@ export function gaugeSamples(
         value: all.filter((job) => job.status === status && kindOf(job.label) === kind).length,
       });
   }
+  const decisions = decisionGauges(config, jobs.listDecisions(), now);
+  samples.push({ name: 'forgehands_decision_inbox_pending', labels: {}, value: decisions.pending });
+  samples.push({
+    name: 'forgehands_decision_inbox_oldest_pending_age_seconds',
+    labels: {},
+    value: decisions.oldestAgeSeconds,
+  });
   samples.push({
     name: 'forgehands_jobs_waiting',
     labels: {},
