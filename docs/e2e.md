@@ -185,6 +185,65 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 - A run of the suite is not a test of the agent's quality: the tickets are small, and a model that does not deliver fails scenario 1 for reasons that are not ForgeHands' bug. Read the reason before you blame the code.
 - The `main` restore commits trigger CI on the test repository each time: that is the price of the REST-only cleanup.
 
+### Verify isolated GitLab release preparation
+
+This operator check covers the optional GitLab label-to-private-draft path
+(#363/#364). It is **not** the signed Forgejo RC flow, the RC10 rollout check,
+or authorization for Stable. Do not run it against a production project.
+
+1. Use a disposable GitLab project and a dedicated ForgeHands deployment with
+   an empty, persistent ledger. Use an existing separately isolated OpenHands
+   test service with its own profile and key. Confirm it receives no secrets,
+   checkout or mounted production data and cannot run tools or reach your
+   forge, deployment system or artifact registry. Use harmless synthetic commits.
+2. In the test project, record a protected default-branch SHA and an existing
+   ancestor tag, for example `v1.2.3`. The branch needs at least one and no more
+   than 60 commits after that tag. Use a GitLab read identity that can read the
+   branch, tags, issues and dependency links; an inaccessible dependency read
+   is a blocked case, not evidence that there are no dependencies.
+3. Enroll only the test project in the allowlists and
+   [opt in to GitLab preparation](../README.md#isolated-gitlab-release-preparation-off-by-default)
+   with a fresh cutoff, a private persistent preparation directory, and a
+   test-only label configured as an `on: release` route. Configure native
+   Issues events for the test project using the
+   [GitLab webhook setup](../README.md#gitlab-setup). Do not use global dry run for
+   the isolated positive case; it intentionally prevents any preparation start.
+4. As an approved human, open an unlabelled issue titled `Release patch`.
+   Add only the test release label in a second action. In GitLab's delivery
+   view, verify the authenticated issue update contains a complete before/after
+   label delta adding exactly that label. A label present on issue creation
+   or a later snapshot is not the positive case.
+5. Check the dedicated OpenHands service for exactly one preparation session
+   and the regular service for none. Verify the queue reports
+   `release held: private draft ready for review` and the private
+   `draft-*.json` has the same project and issue, version `1.2.4`, exact
+   baseline and source SHAs, and one result for every commit in the range.
+   The queue can be read with a status bearer token through
+   `GET /api/queue?repository=group/test-project`. There must be no new
+   branch, tag, merge request, publication or deployment.
+
+For the negative cases, use fresh fixture requests after the previous isolated
+session is confirmed terminal and the previous issue no longer reserves
+admission. Do not release an unresolved reservation merely to continue a test.
+
+| Check | Expected result |
+| --- | --- |
+| Redeliver the same native event within its validity window, and restart ForgeHands with the same test state | No second start; the saved draft still refers to the same issue and SHAs. |
+| Submit while an issue dependency is open, or pause the test project | No isolated or regular worker starts while blocked. |
+| Use an unauthorized test actor or omit the native positive label event | No preparation session is created. |
+| In a separate disposable run, simulate losing the isolated start response after receipt | One start request at most; no automatic retry after restart or source issue closure. A new request for the same project waits until the unresolved reservation is reconciled. |
+
+For the last row, use a test-only controlled endpoint or fault injection; a
+normal success is not a substitute for an ambiguous response. If the fixture
+cannot exercise this case, record it as untested in the real environment.
+
+Record the tested ForgeHands commit or image digest, test issue and delivery
+references, baseline and source SHAs, resolved version, observed start counts,
+and which rows passed. Do not attach bearer keys, full webhook payloads,
+model prompts or private draft text. Stop the disposable scheduler and verify
+its isolated sessions are inactive before dismantling the fixture. The test
+never requires triggering a release or changing a production configuration.
+
 ### Rehearse release proposal through tagging without a live release
 
 Run with Node 26 and Git:
