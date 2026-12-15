@@ -58,6 +58,113 @@ test('one verified delivery cannot be admitted concurrently under two ticket key
   assert.deepEqual(starts(), []);
 });
 
+test('one active legacy release holds the repository slot across restart, not other repositories', async () => {
+  const otherRepo = 'owner/other';
+  const options = {
+    ...config,
+    ALLOWED_REPOS: repo + ',' + otherRepo,
+    RELEASE_REPOS: JSON.stringify({ [repo]: {}, [otherRepo]: {} }),
+  };
+  const { dispatcher } = await build(options);
+  const responses = await Promise.all([
+    dispatcher.enqueueRelease(request(), evidence()),
+    dispatcher.enqueueRelease(request(851), evidence(851, 'marcel', 'delivery-2')),
+  ]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), ['queued', 'release_repository_busy']);
+  const reboot = await build(options);
+  assert.equal(
+    (await reboot.dispatcher.enqueueRelease(request(851), evidence(851, 'marcel', 'delivery-2'))).status,
+    'release_repository_busy',
+  );
+  const otherRequest = request(851);
+  otherRequest.repository.full_name = otherRepo;
+  assert.equal(
+    (
+      await reboot.dispatcher.enqueueRelease(otherRequest, {
+        ...evidence(851, 'marcel', 'delivery-2'),
+        repository: otherRepo,
+      })
+    ).status,
+    'queued',
+  );
+  reboot.dispatcher.forge.blocks = async () => [];
+  await reboot.dispatcher.onClosed({ ...request(), type: 'issues.closed', action: 'closed' });
+  assert.equal(reboot.jobs.list().find((job) => job.event.issue.number === 850).result, 'release_request_closed');
+  const afterClose = await build(options);
+  assert.equal(
+    (await afterClose.dispatcher.enqueueRelease(request(851), evidence(851, 'marcel', 'delivery-2'))).status,
+    'queued',
+  );
+  assert.equal((await afterClose.dispatcher.enqueueRelease(request(), evidence())).status, 'release_replay');
+  await afterClose.dispatcher.tick();
+  assert.equal(afterClose.jobs.list(true).length, 2);
+  assert.deepEqual(starts(), []);
+});
+
+test('a missed issue-close event is recovered without cancelling ordinary queued work', async () => {
+  const { dispatcher } = await build(config);
+  assert.equal((await dispatcher.enqueueRelease(request(), evidence())).status, 'queued');
+  assert.equal((await dispatcher.enqueue(event('ai:ready', 853), { wake: false })).status, 'queued');
+  const reboot = await build(config);
+  const reads = [];
+  reboot.dispatcher.forge.getIssue = async (repo, issue) => {
+    reads.push(issue);
+    return { number: issue, state: 'closed' };
+  };
+  assert.equal(await reboot.dispatcher.ticketCleanup.sweepClosed(ctx.clock), true);
+  assert.deepEqual(reads, [850]);
+  assert.equal(reboot.jobs.list().find((job) => job.event.issue.number === 850).result, 'release_request_closed');
+  assert.equal(reboot.jobs.list().find((job) => job.event.issue.number === 853).status, 'queued');
+  assert.equal(
+    (await reboot.dispatcher.enqueueRelease(request(851), evidence(851, 'marcel', 'delivery-2'))).status,
+    'queued',
+  );
+});
+
+test('a restored running release reserves its slot even when its label is retired', async () => {
+  const { dispatcher, jobs } = await build(config);
+  assert.equal((await dispatcher.enqueueRelease(request(), evidence())).status, 'queued');
+  Object.assign(jobs.list()[0], { status: 'running', conversation_id: 'former-release', started: ctx.clock });
+  await jobs.persist(ctx.clock);
+  const nextLabel = 'ai:release-again';
+  const options = {
+    ...config,
+    LABEL_ROUTES: JSON.stringify({ [nextLabel]: { profile: WORKER, tier: 'free', on: 'release' } }),
+  };
+  const reboot = await build(options);
+  const newRequest = { ...request(851), label: nextLabel, native_label_added: nextLabel };
+  const newProof = { ...evidence(851, 'marcel', 'delivery-2'), label: nextLabel };
+  assert.equal((await reboot.dispatcher.enqueueRelease(newRequest, newProof)).status, 'release_repository_busy');
+  Object.assign(reboot.jobs.list()[0], { status: 'done', finished: ctx.clock });
+  await reboot.jobs.persist(ctx.clock);
+  assert.equal((await reboot.dispatcher.enqueueRelease(newRequest, newProof)).status, 'queued');
+  assert.deepEqual(starts(), []);
+});
+
+test('release provenance, even malformed on disk, cannot become an issue worker after route remapping', async () => {
+  const { dispatcher } = await build(config);
+  assert.equal((await dispatcher.enqueueRelease(request(), evidence())).status, 'queued');
+  const file = join(ctx.dir, 'jobs.json');
+  const disk = JSON.parse(await readFile(file, 'utf8'));
+  delete disk.jobs[0].heldRelease; // pre-existing version of the ledger
+  disk.jobs[0].releaseAuthorization = null;
+  await writeFile(file, JSON.stringify(disk));
+  const options = {
+    ...config,
+    HUMAN_LOGIN: 'other',
+    LABEL_ROUTES: JSON.stringify({ [label]: { profile: WORKER, tier: 'free', on: 'issue' } }),
+  };
+  const reboot = await build(options);
+  assert.equal(reboot.jobs.list()[0].releaseAuthorization, undefined);
+  assert.equal(reboot.jobs.list()[0].heldRelease, true);
+  await reboot.jobs.persist(ctx.clock);
+  const secondBoot = await build(options);
+  assert.equal(secondBoot.jobs.list()[0].heldRelease, true);
+  await secondBoot.dispatcher.tick();
+  assert.deepEqual(starts(), []);
+  assert.equal(secondBoot.jobs.list()[0].status, 'queued');
+});
+
 test('generic and synthetic enqueue pathways cannot grant authorization or enqueue a release', async () => {
   const { dispatcher, jobs } = await build(config);
   for (const forged of [
@@ -109,6 +216,10 @@ test('incomplete or mismatched evidence does not grant authorization or write to
 test('denial removes only the unauthorized release label and comments once', async () => {
   const { dispatcher, jobs } = await build(config);
   const writes = [];
+  dispatcher.forge.labelsOf = async () => [
+    { id: 64, name: label },
+    { id: 65, name: 'unrelated' },
+  ];
   dispatcher.forge.removeLabel = async (...args) => {
     writes.push(['removeLabel', ...args]);
   };
@@ -122,7 +233,7 @@ test('denial removes only the unauthorized release label and comments once', asy
     writes.map(([method]) => method),
     ['removeLabel', 'addComment'],
   );
-  assert.deepEqual(writes[0].slice(1), [repo, 850, { id: label, name: label }, 'issue']);
+  assert.deepEqual(writes[0].slice(1), [repo, 850, { id: 64, name: label }, 'issue']);
   assert.match(writes[1][3], /not authorized/);
   assert.deepEqual(jobs.list(), []);
   assert.deepEqual(starts(), []);

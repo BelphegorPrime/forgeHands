@@ -157,6 +157,13 @@ test('queue reports dry-run and release states without unsafe ticket URLs', asyn
     buildQueue(dispatcher, repository, clock()).waiting.find((row) => row.issue === 80)?.reason,
     'release held',
   );
+  release.heldRelease = true;
+  dispatcher.config.routes.set('release', dispatcher.config.routes.get('ai:ready')!);
+  const projection = buildQueue(dispatcher, repository, clock());
+  const held = projection.waiting.find((row) => row.issue === 80);
+  assert.equal(held?.reason, 'release held');
+  assert.equal(held?.kind, 'release');
+  assert.ok(!projection.startable.some((row) => row.issue === 80));
 });
 
 test('a read-only queue projection does not normalize elapsed clone breaker state in the ledger', async () => {
