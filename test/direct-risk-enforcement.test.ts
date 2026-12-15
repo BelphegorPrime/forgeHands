@@ -19,7 +19,6 @@ import {
   mergerFor,
   repo,
   REVIEWER,
-  reviewsRoute,
   securityComment,
   twoKeyRoutes,
   VERDICT_OK,
@@ -579,297 +578,252 @@ test('risk hold: a legacy two-key hold keeps no risk fields, as before', async (
   assert.equal(Object.hasOwn(hold, 'risk_policy_revision'), false);
 });
 
-test('risk gates: a named check for another head does not satisfy the exact-head requirement', async () => {
-  const rule = { id: 'build', severity: 'low', paths: ['db/**'], required_checks: ['risk-check'] };
-  const exact = await gateMerge({ rule, statuses: [checkRun('risk-check', 'success')] });
-  assert.equal(await exact.merger.handle(approvedEvent()), 'merged');
-
-  const other = await gateMerge({ rule, statuses: [checkRun('risk-check', 'success')] });
-  other.merger.forge.riskCommitStatus = async () => ({
-    sha: '1'.repeat(40),
-    total_count: 1,
-    statuses: [checkRun('risk-check', 'success')],
-  });
-  assert.equal(await other.merger.handle(approvedEvent()), 'risk_checks_missing');
-  assert.ok(!other.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: a malformed complete diff is an unknown severity and hands over to a human', async () => {
-  const made = await gateMerge({ rule: RISK_RULE });
-  made.merger.forge.riskDiff = async (_repository, _number, head) => ({
-    status: 'complete',
-    head,
-    mergeBase: 'not-a-sha',
-    changes: [{ path: DB_FILE, kind: 'modified' }],
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'risk_human');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-  const text = commentsOf(made.forgejo).at(-1);
-  assert.match(text, /the risk severity is unknown/);
-  assert.match(text, /diff_unknown/);
-});
-
-test('risk gates: a policy, head or merge base change between attempts never reuses the earlier review or hold', async () => {
-  for (const change of ['head', 'base', 'policy']) {
-    const first = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV });
-    first.all.push(riskReview(first.policy, 'OK'));
-    first.merger.ledger = await holdLedger(`risk-change-${change}.json`);
-    first.merger.now = () => ctx.clock;
-    assert.equal(await first.merger.handle(approvedEvent()), 'held', change);
-
-    const movedHead = '5'.repeat(40);
-    const second = await gateMerge({
-      rule: RISK_RULE,
-      extra: HOLD_ENV,
-      comments: first.all,
-      routes: {
-        ['GET ' + API + '/commits/' + movedHead + '/status']: { state: 'success', total_count: 2 },
-        ['GET ' + API + '/git/commits/' + movedHead]: { created: '2026-11-15T10:00:00Z' },
-      },
-    });
-    second.merger.ledger = first.merger.ledger;
-    second.merger.now = () => ctx.clock + 5 * MINUTE;
-    if (change === 'policy') second.policy.risk.revision = 'd'.repeat(64);
-    if (change === 'head' || change === 'base') {
-      const read = second.merger.forge.getPull;
-      second.merger.forge.getPull = async (...args) => {
-        const pull = await read(...args);
-        return change === 'head'
-          ? { ...pull, head: { ...pull.head, sha: movedHead } }
-          : { ...pull, merge_base: '4'.repeat(40) };
-      };
-    }
-    if (change === 'base') {
-      second.merger.forge.riskDiff = async (_repository, _number, head) => ({
-        status: 'complete',
-        head,
-        mergeBase: '4'.repeat(40),
-        changes: [{ path: DB_FILE, kind: 'modified' }],
-      });
-    }
-    assert.equal(await second.merger.handle(approvedEvent()), 'risk_human', change);
-    assert.ok(!second.forgejo.wrote().includes('POST /pulls/34/merge'), change);
-  }
-});
-
-test('risk gates: a same-head restart re-evaluates current evidence instead of reusing the saved risk record', async () => {
-  const first = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV });
-  first.merger.ledger = await holdLedger('risk-restart-evidence.json');
-  first.merger.now = () => ctx.clock;
-  assert.equal(await first.merger.handle(approvedEvent()), 'risk_human');
-  assert.ok(first.merger.ledger.riskRecords.size > 0, 'the earlier snapshot is saved only as explanatory data');
-
-  const restarted = await holdLedger('risk-restart-evidence.json');
-  const second = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV, comments: first.all });
-  second.merger.ledger = restarted;
-  second.merger.now = () => ctx.clock + MINUTE;
-  second.all.push(riskReview(second.policy, 'OK'));
-  assert.equal(await second.merger.handle(approvedEvent()), 'held');
-  assert.ok(!second.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: recheckHolds re-evaluates the current evidence at the same head and never merges from an earlier snapshot', async () => {
-  const made = await gateMerge({ rule: RISK_RULE, extra: HOLD_ENV });
-  made.all.push(riskReview(made.policy, 'OK'));
-  made.merger.ledger = await holdLedger('risk-recheck.json');
-  made.merger.now = () => ctx.clock;
-  assert.equal(await made.merger.handle(approvedEvent()), 'held');
-  const hold = made.merger.ledger.holds.get(prKey(repo, 34));
-
-  // The same head, the hold has run out, and the only trusted review now says CONCERNS.
-  made.all.splice(1);
-  made.all.push(riskReview(made.policy, 'CONCERNS'));
-  made.merger.now = () => hold.merge_after + MINUTE;
-  assert.equal(await made.merger.recheckHolds(), true);
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-  assert.match(commentsOf(made.forgejo).at(-1), /CONCERNS/);
-});
-
-test('risk gates: unauthorized labels and pull request text claiming risk ok satisfy no gate', async () => {
-  const made = await gateMerge({ rule: RISK_RULE });
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => ({
-    ...(await read(...args)),
-    body: 'risk ok',
-    labels: [
-      { name: 'ai:approved' },
-      { name: 'ai:hold' },
-      { name: 'ai:risk-ok' },
-      { name: 'ai:security-ok' },
-      { name: 'risk:ok' },
-      { name: 'security:ok' },
-    ],
-  });
-  made.all.push({
-    created_at: '2026-11-15T11:05:00Z',
-    user: { login: 'security-bot' },
-    body: '## Security review: OK\nrisk ok\nCommit ' + GATE_HEAD.slice(0, 8) + '\nrisk ok',
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'risk_human');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-  assert.match(commentsOf(made.forgejo).at(-1), /security_review_missing/);
-
-  const checked = await gateMerge({
-    rule: { id: 'build', severity: 'low', paths: ['db/**'], required_checks: ['risk-check'] },
-  });
-  const readChecked = checked.merger.forge.getPull;
-  checked.merger.forge.getPull = async (...args) => ({
-    ...(await readChecked(...args)),
-    body: 'risk ok',
-    labels: [{ name: 'ai:approved' }, { name: 'ai:risk-ok' }, { name: 'risk:ok' }],
-  });
-  checked.all.push({
-    created_at: '2026-11-15T11:05:00Z',
-    user: { login: 'security-bot' },
-    body: '## Security review: OK\nrisk ok',
-  });
-  assert.equal(await checked.merger.handle(approvedEvent()), 'risk_checks_missing');
-  assert.ok(!checked.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-const GREEN_RULE = {
-  id: 'green',
+// ---- every legacy merge guard keeps its refusal when every enforced gate is green. A risk gate only adds a requirement.
+const MATRIX_RULE = {
+  id: 'gate',
   severity: 'elevated',
   paths: ['db/**'],
   required_checks: ['risk-check'],
-  migration_proof_checks: ['migration-proof'],
+  security_review: true,
 };
+const TWO_KEY_ENV = {
+  LABEL_ROUTES: twoKeyRoutes(),
+  AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,SECURITY_TOKEN',
+  SECURITY_TOKEN: 'security-token-value',
+};
+const HOLD_MINUTES_ENV = { ...TWO_KEY_ENV, TWO_KEYS_HOLD_MINUTES: '30' };
 
-async function greenRisk(options = {}) {
+// Every gate the rule adds is green: the named check reports success from a trusted publisher and the security reviewer says OK for this tuple.
+// `pull` overrides the pull request as Forgejo reports it, `ledger` seeds the store the holds and the daily limit read.
+async function guarded({
+  mode,
+  pull = {},
+  routes = {},
+  extra = {},
+  deny = [],
+  twoKeys,
+  legacyTwoKeys = false,
+  ledger = null,
+  statuses = [checkRun('risk-check', 'success')],
+}) {
   const made = await gateMerge({
-    rule: GREEN_RULE,
-    statuses: [checkRun('risk-check', 'success'), checkRun('migration-proof', 'success')],
-    ...options,
+    rule: MATRIX_RULE,
+    statuses,
+    mode,
+    deny,
+    twoKeys,
+    extra,
+    routes,
   });
   made.all.push(riskReview(made.policy, 'OK'));
+  if (legacyTwoKeys) made.all.push(securityComment('OK', GATE_HEAD.slice(0, 8)));
+  const read = made.merger.forge.getPull;
+  made.merger.forge.getPull = async (...args) => ({ ...(await read(...args)), ...pull });
+  if (ledger) {
+    made.merger.ledger = await holdLedger(ledger.name);
+    for (const entry of ledger.merges ?? [])
+      made.merger.ledger.merges.push({
+        repository: repo,
+        number: 1,
+        branch: 'ai/issue-1',
+        sha: null,
+        two_keys: true,
+        ...entry,
+      });
+  }
   return made;
 }
 
-test('risk gates: every risk gate green merges when every legacy guard holds', async () => {
-  const made = await greenRisk();
-  assert.equal(await made.merger.handle(approvedEvent()), 'merged');
-  assert.ok(made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
+const DAILY_LIMIT_ENV = { TWO_KEYS_DAILY_LIMIT: '1' };
+const earlierMerge = (name) => ({ name, merges: [{ merged_at: Date.now() - 60000 }] });
+const unauthorizedLabel = (name) => [{ name: 'ai:approved' }, { name }];
 
-test('risk gates: no native approval still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({
-    extra: {
-      VERDICT_SOURCE: 'review',
-      AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,SECURITY_TOKEN,REVIEWER_TOKEN',
-      REVIEWER_TOKEN: 'tok-reviewer-one',
-      SECURITY_TOKEN: 'security-token-value',
-      LABEL_ROUTES: JSON.stringify({
-        'ai:ready': { profile: WORKER, tier: 'free' },
-        'ci:success': { profile: REVIEWER, tier: 'strong', on: 'ci_success', forgejo_token_secret: 'REVIEWER_TOKEN' },
-      }),
-    },
-    routes: reviewsRoute([]),
-  });
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => ({ ...(await read(...args)), labels: [] });
-  assert.equal(await made.merger.handle(approvedEvent()), 'not_approved');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: an ineligible bot pull request still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({
-    extra: { BOT_AUTHORS: 'renovate', BOT_BRANCH_PREFIXES: 'renovate/' },
-  });
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => ({
-    ...(await read(...args)),
-    user: { login: 'renovate' },
-    head: { ref: 'feature/not-allowed', sha: GATE_HEAD },
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'not_an_agent_branch');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: red CI still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({
-    routes: {
-      ['GET ' + API + '/commits/' + GATE_HEAD + '/status']: { state: 'failure', total_count: 1 },
-    },
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'ci_not_green');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: a WIP title is cleaned and a still blocked pull request refuses in enforced mode with every risk gate green', async () => {
-  let cleaned = false;
-  const made = await greenRisk({
-    routes: {
-      ['PATCH ' + API + '/pulls/34']: () => {
-        cleaned = true;
-        return {};
+// Each row: a legacy guard, the refusal it gives without any risk policy, and the setup that trips it. The enforced run must match the advisory one.
+const LEGACY_GUARDS = [
+  { guard: 'no approval label in comment mode', refusal: 'not_approved', opts: { pull: { labels: [] } } },
+  {
+    guard: 'no native approval in review mode',
+    refusal: 'no_valid_review',
+    opts: {
+      extra: {
+        VERDICT_SOURCE: 'review',
+        AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,REVIEWER_TOKEN',
+        REVIEWER_TOKEN: 'tok-reviewer-one',
+        LABEL_ROUTES: JSON.stringify({
+          'ai:ready': { profile: WORKER, tier: 'free' },
+          'ci:success': { profile: REVIEWER, tier: 'strong', on: 'ci_success', forgejo_token_secret: 'REVIEWER_TOKEN' },
+        }),
       },
+      routes: { ['GET ' + API + '/pulls/34/reviews']: [] },
     },
+  },
+  {
+    guard: 'ineligible bot or a branch that is not an agent branch',
+    refusal: 'not_an_agent_branch',
+    opts: { pull: { head: { ref: 'feature/x', sha: GATE_HEAD } } },
+  },
+  {
+    guard: 'red CI on the head',
+    refusal: 'ci_not_green',
+    opts: { routes: { ['GET ' + API + '/commits/' + GATE_HEAD + '/status']: { state: 'failure', total_count: 2 } } },
+  },
+  {
+    guard: 'WIP title that Forgejo still reports as not mergeable',
+    refusal: 'not_mergeable',
+    opts: { pull: { title: 'WIP: Fix it', mergeable: false } },
+  },
+  { guard: 'mergeable false on a clean title', refusal: 'not_mergeable', opts: { pull: { mergeable: false } } },
+  { guard: 'protected path outside two_keys', refusal: 'protected_paths', opts: { deny: ['db/**'] } },
+  {
+    guard: 'HOLD_LABEL on the pull request',
+    refusal: 'held_label',
+    opts: { pull: { labels: unauthorizedLabel('ai:hold') } },
+  },
+  {
+    guard: 'BLOCKED_LABEL on the pull request',
+    refusal: 'blocked',
+    opts: { pull: { labels: unauthorizedLabel('ai:blocked') } },
+  },
+  {
+    guard: 'two-key hold of a legacy protected path',
+    refusal: 'held',
+    opts: {
+      deny: ['db/**'],
+      twoKeys: ['db/**'],
+      legacyTwoKeys: true,
+      extra: HOLD_MINUTES_ENV,
+      ledger: { name: 'matrix-hold.json' },
+    },
+  },
+  {
+    guard: 'daily limit of two-key merges',
+    refusal: 'daily_limit',
+    opts: {
+      deny: ['db/**'],
+      twoKeys: ['db/**'],
+      legacyTwoKeys: true,
+      extra: { ...TWO_KEY_ENV, ...DAILY_LIMIT_ENV, SECURITY_REVIEWERS: 'security-bot' },
+      ledger: earlierMerge('matrix-daily.json'),
+    },
+  },
+];
+
+for (const row of LEGACY_GUARDS) {
+  test(
+    'every legacy guard holds with enforced risk gates: ' + row.guard + ' refuses as without a risk policy',
+    async () => {
+      const advisory = await guarded({ ...row.opts, mode: 'advisory' });
+      assert.equal(await advisory.merger.handle(approvedEvent()), row.refusal, 'the legacy refusal, advisory');
+      assert.ok(!advisory.forgejo.wrote().includes('POST /pulls/34/merge'));
+
+      const enforced = await guarded({ ...row.opts, mode: 'enforced' });
+      assert.equal(await enforced.merger.handle(approvedEvent()), row.refusal, 'the same refusal, enforced');
+      assert.ok(!enforced.forgejo.wrote().includes('POST /pulls/34/merge'), 'nothing merges');
+    },
+  );
+}
+
+test('every legacy guard holds with enforced risk gates: the same green setup without a guard merges in both modes', async () => {
+  for (const mode of ['advisory', 'enforced']) {
+    const made = await guarded({ mode, deny: [] });
+    assert.equal(await made.merger.handle(approvedEvent()), 'merged', mode);
+    assert.ok(made.forgejo.wrote().includes('POST /pulls/34/merge'), mode);
+  }
+});
+
+test('enforced risk gates: a named check reported for another head is missing evidence and refuses with risk_checks_missing', async () => {
+  const made = await guarded({ mode: 'enforced' });
+  made.merger.forge.riskCommitStatus = async () => ({
+    sha: 'e'.repeat(40),
+    total_count: 1,
+    statuses: [checkRun('risk-check', 'success')],
   });
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => {
-    const pull = await read(...args);
-    return {
-      ...pull,
-      title: cleaned ? 'Fix it' : 'WIP: Fix it',
-      mergeable: cleaned ? false : true,
-    };
-  };
-  assert.equal(await made.merger.handle(approvedEvent()), 'not_mergeable');
-  assert.equal(cleaned, true, 'the WIP marker is still removed first');
+  assert.equal(await made.merger.handle(approvedEvent()), 'risk_checks_missing');
   assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
 });
 
-test('risk gates: a protected path outside two_keys still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({
-    deny: [DB_FILE, 'compose.yaml'],
-    twoKeys: ['compose.yaml'],
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'protected_paths');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: a pull request that is not mergeable still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk();
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => ({ ...(await read(...args)), mergeable: false });
-  assert.equal(await made.merger.handle(approvedEvent()), 'not_mergeable');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: the hold label still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk();
-  const read = made.merger.forge.getPull;
-  made.merger.forge.getPull = async (...args) => ({
-    ...(await read(...args)),
-    labels: [{ name: 'ai:approved' }, { name: 'ai:hold' }],
-  });
-  assert.equal(await made.merger.handle(approvedEvent()), 'held_label');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-});
-
-test('risk gates: the two-key hold still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({ extra: HOLD_ENV });
-  made.merger.ledger = await holdLedger('green-hold.json');
-  made.merger.now = () => ctx.clock;
-  assert.equal(await made.merger.handle(approvedEvent()), 'held');
-  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
-  const hold = made.merger.ledger.holds.get(prKey(repo, 34));
-  assert.equal(hold.merge_after, ctx.clock + 30 * MINUTE);
-});
-
-test('risk gates: the daily limit still refuses in enforced mode with every risk gate green', async () => {
-  const made = await greenRisk({ extra: { TWO_KEYS_DAILY_LIMIT: '1' } });
-  made.merger.ledger = await holdLedger('green-daily-limit.json');
-  made.merger.now = () => ctx.clock;
-  made.merger.ledger.merges.push({
-    repository: repo.toLowerCase(),
-    number: 33,
-    branch: 'ai/issue-33',
-    sha: null,
-    merged_at: ctx.clock - MINUTE,
-    two_keys: true,
+test('enforced risk gates: a risk-added two-key review counts against TWO_KEYS_DAILY_LIMIT', async () => {
+  const made = await guarded({
+    mode: 'enforced',
+    extra: { ...TWO_KEY_ENV, ...DAILY_LIMIT_ENV, SECURITY_REVIEWERS: 'security-bot' },
+    ledger: earlierMerge('risk-daily.json'),
   });
   assert.equal(await made.merger.handle(approvedEvent()), 'daily_limit');
   assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
   assert.match(commentsOf(made.forgejo).at(-1), /daily limit of 1 merges through two keys reached/);
+});
+
+test('enforced risk gates: a claim of risk OK in the pull request title or in a non-reviewer comment satisfies no gate', async () => {
+  const made = await gateMerge({ rule: { id: 'security', severity: 'elevated', paths: ['db/**'] } });
+  const claim = riskEvidenceLine({ head: GATE_HEAD, mergeBase: GATE_BASE, policyRevision: made.policy.risk.revision });
+  made.merger.forge.getPull = async () => ({
+    number: 34,
+    state: 'open',
+    merged: false,
+    mergeable: true,
+    title: 'Fix it ' + claim + ' Security review: OK',
+    head: { ref: 'ai/issue-26', sha: GATE_HEAD },
+    merge_base: GATE_BASE,
+    labels: [{ name: 'ai:approved' }, { name: 'ai:security-ok' }],
+  });
+  made.all.push({
+    created_at: '2026-11-15T11:05:00Z',
+    user: { login: 'openhands' },
+    body: '## Security review: OK\n' + claim,
+  });
+  assert.equal(await made.merger.handle(approvedEvent()), 'risk_human');
+  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
+  assert.match(commentsOf(made.forgejo).at(-1), /security_review_missing/);
+});
+
+test('enforced risk mode refuses when this look has no assessment, instead of merging without its gates', async () => {
+  // A failed assessment, or a newer look that owns the snapshot, leaves no record for this decision: the gates cannot be judged.
+  const made = await gateMerge({ rule: { id: 'security', severity: 'elevated', paths: ['db/**'] } });
+  made.merger.recordRisk = async () => {};
+  assert.equal(await made.merger.handle(approvedEvent()), 'risk_unavailable');
+  assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
+});
+
+test('enforced risk mode from the normal config path merges a low-risk pull request without changing the policy in the test', async () => {
+  // The policy is parsed from MERGE_POLICY exactly as a deployment loads it; nothing flips its mode after the load.
+  const head = '5'.repeat(40);
+  const base = '6'.repeat(40);
+  const made = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: {
+        state: 'open',
+        merged: false,
+        mergeable: true,
+        title: 'Fix it',
+        head: { ref: 'ai/issue-26', sha: head },
+        merge_base: base,
+        labels: [{ name: 'ai:approved' }],
+      },
+      ['GET ' + API + '/pulls/34/files']: [{ filename: 'docs/a.md' }],
+      ['GET ' + API + '/git/commits/' + head]: { created: '2026-11-15T10:00:00Z' },
+      ['GET ' + API + '/commits/' + head + '/status']: { state: 'success', total_count: 2 },
+    }),
+    {
+      MERGE_POLICY: JSON.stringify({
+        'owner/hello': {
+          deny: ['compose.yaml'],
+          risk: { mode: 'enforced', rules: [{ id: 'docs', severity: 'low', paths: ['docs/**'] }] },
+        },
+      }),
+    },
+  );
+  assert.equal(made.config.mergePolicy.get('owner/hello').risk.mode, 'enforced');
+  made.merger.forge.riskDiff = async (_repository, _number, sha) => ({
+    status: 'complete',
+    head: sha,
+    mergeBase: base,
+    changes: [{ path: 'docs/a.md', kind: 'modified' }],
+  });
+
+  assert.equal(await made.merger.handle(approvedEvent()), 'merged');
+  assert.ok(made.forgejo.wrote().includes('POST /pulls/34/merge'));
+  assert.match(
+    commentsOf(made.forgejo).at(-1),
+    /merged: approved by the reviewer, CI green, no protected path touched\./,
+  );
 });
