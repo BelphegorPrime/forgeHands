@@ -1,4 +1,4 @@
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Config, Job, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 

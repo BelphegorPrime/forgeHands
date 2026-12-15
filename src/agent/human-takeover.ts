@@ -9,7 +9,7 @@ import { ROUND_KINDS } from './run-states.ts';
 export interface HumanTakeoverHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list' | 'persist' | 'reviewRounds'>;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;

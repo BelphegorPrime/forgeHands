@@ -7,7 +7,7 @@ import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
-import type { JobStore, JobLedger } from './store/jobs.ts';
+import type { JobLedger } from './store/jobs.ts';
 import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
 type Labels = Record<string, string>;

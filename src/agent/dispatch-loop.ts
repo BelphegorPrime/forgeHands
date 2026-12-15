@@ -10,7 +10,7 @@ import type { Workspace } from './workspace.ts';
 export interface DispatchLoopHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   readonly workspace: Workspace;

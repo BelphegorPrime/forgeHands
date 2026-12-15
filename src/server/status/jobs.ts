@@ -1,7 +1,7 @@
 import { pendingEpics } from '../../agent/epic-sweep.ts';
 import { behindBlocked, blockedTickets, stalledTickets } from '../../agent/stuck.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
-import type { JobLedger, JobStore } from '../../store/jobs.ts';
+import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, Job, TokenTotals } from '../../types.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../../utils/keys.ts';
 import { addTokens, roundCost, TOKEN_FIELDS } from '../../utils/usage.ts';

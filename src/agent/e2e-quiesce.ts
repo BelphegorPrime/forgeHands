@@ -11,7 +11,7 @@ import type { TicketCleanup } from './ticket-cleanup.ts';
 /** What the end-to-end quiesce needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface E2eQuiesceHost {
   readonly config: DirectConfig;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list' | 'persist'>;
   readonly ticketCleanup: TicketCleanup;
   readonly runWatcher: RunWatcher;
   readonly e2eTickets: Set<string>;

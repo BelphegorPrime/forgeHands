@@ -6,7 +6,7 @@
 import { reviewPending } from '../agent/epic-sweep.ts';
 import type { TicketPreflight } from '../agent/preflight.ts';
 import { metrics } from '../metrics.ts';
-import type { JobLedger, JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, EpicGapRecord, StalledRecord, StuckRecord } from '../types.ts';
 import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { forgeItemUrl, issueLinksIn } from './forge-links.ts';

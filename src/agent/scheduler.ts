@@ -17,7 +17,7 @@ import {
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
 import type { AuditEvent, AuditInput, AuditScope, AuditSnapshot } from '../store/audit.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type {
   AttemptRecord,
@@ -156,7 +156,7 @@ function auditRouteToken(label: string): string {
 export interface SchedulerHost {
   sendLegacyPreparation?: typeof fetch;
   config: DirectConfig;
-  jobs: JobLedger & Pick<JobStore, 'auditSnapshot'>;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;

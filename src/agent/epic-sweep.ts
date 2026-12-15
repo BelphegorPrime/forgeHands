@@ -8,7 +8,7 @@
 // Reads: the epic and its sub-issues, at most EPIC_READS_PER_PASS epics a pass, the ones looked at longest ago first.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, EpicSweepRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';

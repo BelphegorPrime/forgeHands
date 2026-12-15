@@ -24,7 +24,7 @@ export function labelsOfPayload(payload: Json, allowedRepos: Set<string>): { key
 /** What the label tracking needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface LabelTrackingHost {
   readonly config: DirectConfig;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'clearPrioritySetter' | 'getLabels' | 'list' | 'persist' | 'setLabels' | 'setPrioritySetter'>;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;

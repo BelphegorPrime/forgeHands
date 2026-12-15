@@ -5,7 +5,7 @@ import { metrics } from '../metrics.ts';
 import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY, pullUrl } from '../notify/index.ts';
 import { immediateMessage } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Fetch, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';

@@ -7,7 +7,7 @@ import type { Scheduler } from '../agent/scheduler.ts';
 import { isDry } from '../dry.ts';
 import { readCappedBody } from '../forge/knowledge.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger, Route } from '../types.ts';
 import { asRecord } from '../utils/records.ts';

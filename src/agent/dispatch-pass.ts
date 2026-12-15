@@ -1,5 +1,5 @@
 import type { Forge } from '../forge/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { expireControlLimits } from './control-limits.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
@@ -25,7 +25,7 @@ export const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
 export interface DispatchPassHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: JobLedger;
   readonly logger: Logger;
   readonly now: () => number;
   readonly providerBreaker: ProviderBreaker;

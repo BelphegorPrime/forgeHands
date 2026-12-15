@@ -11,7 +11,7 @@ import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
 import { completeReleasePlanReview } from '../release/plan-completion.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Comment, Forge } from '../types/forge.ts';
 import type { DirectConfig, EpicGapRecord, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';

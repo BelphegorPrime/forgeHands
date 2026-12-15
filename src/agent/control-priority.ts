@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForgeWithAccess } from '../forge/index.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Label } from '../types/forge.ts';
 import type { DirectConfig, Fetch } from '../types.ts';
 import { decodeRecord } from '../utils/decoder.ts';

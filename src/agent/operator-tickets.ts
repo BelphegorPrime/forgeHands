@@ -7,7 +7,7 @@ import { ticketKey } from '../utils/keys.ts';
 /** What the operator tickets need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface OperatorTicketsHost {
   readonly config: DirectConfig;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'operatorTickets' | 'persist'>;
   readonly logger: Logger;
   readonly notifier: Notifier;
   readonly now: () => number;

@@ -9,7 +9,7 @@ import { ticketKey } from '../utils/keys.ts';
 export interface EpicReviewsHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'add' | 'list' | 'note' | 'noted' | 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;

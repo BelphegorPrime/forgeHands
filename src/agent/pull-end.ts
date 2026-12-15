@@ -8,7 +8,7 @@ import { agentBranch, pullBranch } from './bot.ts';
 export interface PullEndHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list' | 'persist' | 'remove'>;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;

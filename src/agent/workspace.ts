@@ -6,7 +6,7 @@
 import { lstat, readdir, realpath, rm, statfs } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { ACTIVE } from '../store/job-store.ts';
-import type { JobStore, JobLedger } from '../store/job-store.ts';
+import type { JobLedger } from '../store/job-store.ts';
 import type { Notify } from '../notify/index.ts';
 import { diskMessage } from '../notify/texts.ts';
 import { metrics } from '../metrics.ts';

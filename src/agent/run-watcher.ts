@@ -6,7 +6,7 @@ import { forgeTraits } from '../forge/traits.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, Route, TokenTotals } from '../types.ts';
 import { TOKEN_FIELDS } from '../utils/usage.ts';
@@ -61,7 +61,7 @@ export const PROVIDER_FALLBACK_LIMIT = 8;
 // so that a test that swaps the config or a fake keeps working.
 export interface RunWatcherHost {
   config: DirectConfig;
-  jobs: JobLedger & Pick<JobStore, 'auditSnapshot'>;
+  jobs: JobLedger;
   forge: Forge;
   logger: Logger;
   now: () => number;
@@ -103,7 +103,7 @@ export interface RunWatcherHost {
     onMarked?: () => void,
   ): Promise<void>;
   tell(kind: string, event: ForgeEvent, facts?: Partial<Facts>): void;
-  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void;
+  noteTicket(ticket: string, patch: Parameters<JobLedger['noteTicket']>[1]): void;
   issueKey(event: ForgeEvent): string;
   route(label: string): Route;
   tierOf(job: Job): string | undefined;

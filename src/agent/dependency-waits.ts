@@ -17,7 +17,7 @@ function localDependencyNumbers(repository: string, dependencies: Issue[]): numb
 export interface DependencyWaitsHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'isDeletedInForge' | 'operatorTickets' | 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   readonly ticketCleanup: Pick<TicketCleanup, 'checkAndDropDeleted'>;

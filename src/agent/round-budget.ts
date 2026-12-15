@@ -7,7 +7,7 @@ import { isUnstartedDependencyWait, ROUND_KINDS } from './run-states.ts';
 /** What the round budget and the route choice need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface RoundBudgetHost {
   readonly config: DirectConfig;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list'>;
   readonly scheduler: Scheduler;
   readonly providerBreaker: ProviderBreaker;
   issueKey(event: ForgeEvent): string;

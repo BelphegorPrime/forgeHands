@@ -49,7 +49,7 @@ function auditSubject(event: ForgeEvent): { scope: AuditScope; correlationId: st
 
 /** What the audit needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface DeliveryAuditHost {
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'recordAudit'>;
   readonly logger: Logger;
   readonly now: () => number;
 }
