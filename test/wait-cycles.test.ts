@@ -10,6 +10,7 @@ import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { metrics } from '../src/metrics.ts';
 import { Notifier } from '../src/notify/index.ts';
+import { buildStatus } from '../src/server/status.ts';
 import { JobStore } from '../src/store/jobs.ts';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -418,6 +419,10 @@ test('a fresh Forgejo read removes only the stale self-edge, persists it and nev
   assert.deepEqual(job.waiting_for_local, [173, 160]);
   assert.equal(job.status, 'waiting');
   assert.deepEqual(t.dispatcher.idleReporter.idleState().cycles, []);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
+  const row = status.issues.find((entry) => entry.issue === repo + '#174');
+  assert.equal(row.state, 'waiting for #173, #160');
+  assert.deepEqual(row.runs[0].waiting_for, [173, 160]);
   assert.deepEqual(started(t), []);
   const reloaded = new JobStore(t.ledgerPath);
   await reloaded.load();
@@ -529,4 +534,16 @@ test('a failed self-edge check is not repeated within ten minutes and is retried
   await t.dispatcher.tick();
   assert.ok(t.fg.depReads[174] > 1, 'retried once the period is over');
   assert.deepEqual(job.waiting_for, [173]);
+});
+
+test('a self-edge that a complete Forgejo read confirms stays in the waits and is reported as a cycle', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [174, 173];
+  await t.dispatcher.tick();
+  assert.deepEqual(job.waiting_for, [174, 173]);
+  assert.deepEqual(job.waiting_for_local, [174, 173]);
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(started(t), []);
+  assert.equal(t.dispatcher.idleReporter.idleState().cycles.length, 1);
 });
