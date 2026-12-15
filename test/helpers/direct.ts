@@ -431,7 +431,14 @@ export function fakeForgejo(routes) {
     if (route === undefined) return { ok: false, status: 404 };
     const value = typeof route === 'function' ? route(u, body) : route;
     if (value && value.__status) return { ok: false, status: value.__status };
-    return { ok: true, status: 200, json: async () => value };
+    // The body and headers are there too: a capped read (the timeline of a label history) reads the stream, not json().
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: new Blob([JSON.stringify(value ?? null)]).stream(),
+      json: async () => value,
+    };
   };
   const wrote = () =>
     calls.filter((call) => call.method !== 'GET').map((call) => call.method + ' ' + call.path.replace(API, ''));
@@ -590,12 +597,12 @@ export const rateLimitError = (seconds) => ({
   classification: { kind: 'rate_limit', retryable: true },
   detail: 'litellm.RateLimitError: OpenAIException - {"error":{"message":"quota","retry_after":' + seconds + '}}',
 });
-export async function buildQuota(events, file = 'jobs.json') {
+export async function buildQuota(events, file = 'jobs.json', routes = prWith([])) {
   const config = loadConfig(env(withCi()));
   const jobs = new JobStore(join(ctx.dir, file));
   await jobs.load();
   const api = fakeApi();
-  const forgejo = fakeForgejo(prWith([]));
+  const forgejo = fakeForgejo(routes);
   const send = async (url, request) => {
     const u = new URL(url);
     if (String(url).startsWith('https://forge.example/')) return forgejo.send(url, request);

@@ -37,6 +37,8 @@ test('releasing provider-owned labels is off by default, dry-run safe, and has n
   assert.equal(
     await new ProviderRecovery({
       isDry: () => false,
+      quietMs: 0,
+      maxReleases: 2,
       now: () => 300,
       port: { observe: never, releaseReceipt: never, commitOwnedRelease: never },
     }).release(block),
@@ -46,15 +48,22 @@ test('releasing provider-owned labels is off by default, dry-run safe, and has n
     await new ProviderRecovery({
       enabled: true,
       isDry: () => true,
+      quietMs: 0,
+      maxReleases: 2,
       now: () => 300,
       port: { observe: never, releaseReceipt: never, commitOwnedRelease: never },
     }).release(block),
     'disabled',
   );
   assert.equal(
-    await new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, port: { observe: never } }).release(
-      block,
-    ),
+    await new ProviderRecovery({
+      enabled: true,
+      isDry: () => false,
+      now: () => 300,
+      quietMs: 0,
+      maxReleases: 2,
+      port: { observe: never },
+    }).release(block),
     'unsupported',
   );
 });
@@ -164,6 +173,8 @@ for (const [name, change] of retained) {
     const recovery = new ProviderRecovery({
       enabled: true,
       isDry: () => false,
+      quietMs: 0,
+      maxReleases: 2,
       now: () => 300,
       port: {
         releaseReceipt: async () => 'missing',
@@ -183,6 +194,8 @@ test('unreadable audit evidence and a concurrent manual re-assertion never autho
   const recovery = new ProviderRecovery({
     enabled: true,
     isDry: () => false,
+    quietMs: 0,
+    maxReleases: 2,
     now: () => 300,
     port: {
       releaseReceipt: async () => 'missing',
@@ -219,7 +232,8 @@ test('retry submits the same owned-release identity after an ambiguous response 
       throw new Error('response lost after commit');
     },
   };
-  const make = () => new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, port });
+  const make = () =>
+    new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, quietMs: 0, maxReleases: 2, port });
   assert.equal(await make().release(block), 'retry');
   assert.equal(await make().release(block), 'already_released');
   assert.equal(queueAdds, 1);

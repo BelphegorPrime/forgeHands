@@ -340,7 +340,8 @@ if (mode === 'serve') {
       assert.equal(files.length, 1);
       const digest = await readFile(join(dir, files[0]), 'utf8');
       const conversationHeader = 'Conversation: ' + step.id;
-      const lines = digest.split('\n');
+      // The digest writes its metadata as an indented Markdown code block.
+      const lines = digest.split('\n').map((line) => line.trimStart());
       assert.deepEqual(lines.filter((line) => line.startsWith('Conversation: ')), [conversationHeader]);
       for (const field of [
         'Repository: fixture/e2e',

@@ -447,6 +447,8 @@ export class Dispatcher {
     this.providerBlocks = new ProviderBlocks(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
         breaker: d.providerBreaker,
+        handOverTarget: (target, text, options) => d.handOverTarget(target, text, options),
+        markForHuman: (event, text, reason) => d.markForHuman(event, text, reason),
       }),
     );
     this.mergedTickets = new MergedTickets(

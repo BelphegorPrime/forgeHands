@@ -15,6 +15,7 @@ import {
 } from '../src/agent/infra-failure.ts';
 import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
 import {
+  API,
   buildQuota,
   commentsOf,
   ctx,
@@ -25,6 +26,7 @@ import {
   falling,
   quiet,
   reviewJob,
+  starts,
 } from './helpers/direct.ts';
 
 const worker = () => ({
@@ -154,6 +156,58 @@ test('a provider failure after the three retries is retried every two hours and 
   assert.equal(job.infra_retry, 5);
   assert.deepEqual(reasons, ['infrastructure']);
   assert.deepEqual(recorded, ['free']);
+});
+
+// A released provider block starts its job again on the next tick: the release runs in the dispatch pass after the start, so the job waits one tick.
+test('a released provider block starts its job again on the next tick', async () => {
+  const labels = [{ id: 86, name: 'ai:blocked' }];
+  const timeline = [];
+  const entry = (id, body, login) => ({
+    id,
+    type: 'label',
+    body,
+    created_at: new Date(ctx.clock).toISOString(),
+    label: { id: 86, name: 'ai:blocked' },
+    user: { login },
+  });
+  const t = await buildQuota([], 'jobs.json', {
+    ['GET /api/v1/user']: { login: 'ForgeHands' },
+    ['GET ' + API + '/issues/26/timeline']: (u) => (u.searchParams.get('page') === '1' ? timeline : []),
+    ['GET ' + API + '/issues/26/labels']: () => labels,
+    ['DELETE ' + API + '/issues/26/labels/86']: () => {
+      labels.length = 0;
+      timeline.push(entry(timeline.length + 1, '', 'ForgeHands'));
+      return {};
+    },
+  });
+  const { dispatcher, jobs } = t;
+  // The job ran out of provider retries; its hand-over added the blocked label and the run watcher records the block.
+  const job = jobs.add({
+    ...worker(),
+    status: 'failed',
+    result: 'error',
+    attempts: 0,
+    infra_retry: 5,
+    infra_kind: 'provider',
+  });
+  const mark = await dispatcher.providerBlocks.watermark(job);
+  timeline.push(entry(timeline.length + 1, '1', 'ForgeHands'));
+  labels.push({ id: 86, name: 'ai:blocked' });
+  assert.equal(await dispatcher.providerBlocks.record(job, 'free', mark), true);
+  // The tier recovers after the block was set; the breaker itself has its own tests.
+  ctx.clock += 60000;
+  const recoveredAt = ctx.clock - 1000;
+  dispatcher.providerBreaker.recoveryClosedAt = () => recoveredAt;
+
+  await dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.infra_retry, 0);
+  assert.deepEqual(labels, []);
+  assert.equal(starts().length, 0, 'the release itself starts nothing');
+
+  await dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.equal(starts().length, 1);
 });
 
 test('unknown error still uses the ordinary retry', async () => {

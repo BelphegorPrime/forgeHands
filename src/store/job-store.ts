@@ -840,7 +840,8 @@ function isProviderBlock(value: unknown): value is ProviderBlockRecord {
     string(value.label) &&
     string(value.actor) &&
     positiveInt(value.addId) &&
-    positiveInt(value.addedAt)
+    positiveInt(value.addedAt) &&
+    (value.releases === undefined || notNegative(value.releases))
   );
 }
 function isProviderRelease(value: unknown): value is ProviderReleaseRecord {
@@ -871,7 +872,8 @@ function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
     Array.isArray(value.failures) &&
     value.failures.every(
       (failure: Json) => isObject(failure) && string(failure.conversation) && notNegative(failure.at),
-    )
+    ) &&
+    (value.last_failure_at === undefined || notNegative(value.last_failure_at))
   );
 }
 
