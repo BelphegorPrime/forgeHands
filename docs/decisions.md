@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The decision inbox is built before its live fixture exists (2026-12-15, #1513, #445)
+
+The operator releases #445 from its open prerequisite #1513 (a writable disposable Forgejo fixture). #445 and the chain after it (#446 to #449, #463, #465, #466, #467) are implemented against fake forge APIs. The live acceptance smoke steps of #445 are not run and stay open until a fixture exists; the operator records the result when one does. The steps of #446 to #449 that need an enabled staging service also stay open. The inbox remains opt-in (`DECISION_INBOX=1`).
+
 ## Cost is reported as token use per model; money is secondary (2026-12-15, #322, #1277)
 
 ForgeHands does not calculate money. Tokens are the primary figure everywhere: the dashboard and the status snapshot show token counts, per model (the configured `agent.llm.model` of each attempt), and sorting and the "most expensive" ranking use tokens. Money is secondary. A reported cost is kept in the ledger only where it arrives with the token counts of the same LLM request or metrics read; ForgeHands adds no source, read or calculation for it. Where it is shown, it comes after the tokens and is never the headline or the sort key. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
