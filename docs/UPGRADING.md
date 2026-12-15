@@ -700,3 +700,11 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - Test repositories that only the old suite used may be archived. ForgeHands no longer creates or cleans them.
 
 **Rollback.** Go back to the previous release and set the `E2E_*` values again if you still want the old suite. Its last-run record was dropped on the first save of this release, so its status starts empty.
+
+## Upgrading to the next release: tokens instead of money (additive)
+
+- **Nothing to configure, nothing to migrate.** The change is additive. The ledger keeps every field it had; no record is rewritten and no version of the ledger changes.
+- **The dashboard shows tokens, not money.** The Cost columns and the "Run cost" card are now Tokens, and "Most expensive open tickets" is "Most tokens in open tickets". If you read a dollar figure from the dashboard, read the token totals instead.
+- **New fields in `/status.json` and `/api/dashboard` (additive).** `summary[repo].last_7_days.tokens` and `last_30_days.tokens` give the tokens a window spent (`prompt`, `completion`, `reasoning`, `total`); `attempt_analytics.dimensions.requested_model[].spent` gives the tokens each configured model spent. A counter no run reported is `null`, never `0`. `expensive` is the ranking the dashboard uses.
+- **Kept as reported.** `cost` in the summary, the run and the ticket usage, and `most_expensive_open_issues` stay in the data with the currency undeclared. Nothing is converted or summed into a headline figure. A script that totals `cost` keeps working; it just no longer matches the dashboard.
+- **The server-rendered status table** has a Tokens column in place of Cost.
