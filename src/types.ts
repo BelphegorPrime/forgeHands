@@ -227,6 +227,8 @@ export interface DirectConfig extends BaseConfig {
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
+  /** RELEASE_SUGGESTION=1: the planner may suggest a release in its comment and with the release-suggested label. Off by default. */
+  releaseSuggestion: boolean;
   /** Public model identifiers for aggregate attempt analytics. Empty by default. */
   attemptPublicModels?: ReadonlySet<string>;
   mergePolicy: Map<string, MergeRule>;

@@ -30,6 +30,7 @@ import {
   ticketPreflightOf,
 } from './operations.ts';
 import { httpUrl, positiveInt, switchDefault, switchOff, wholeOf } from './primitives.ts';
+import { parseReleaseSuggestion } from './release-suggestion.ts';
 import { parseRepoWeights, parseRoutes } from './routes.ts';
 import { parseTracing } from './tracing.ts';
 import { parseCron } from '../../schedule/cron.ts';
@@ -224,6 +225,7 @@ export function parseDirectConfig(
       forwarded: agentSecrets,
     }),
     routes,
+    releaseSuggestion: parseReleaseSuggestion(env, routes),
     attemptPublicModels: new Set(
       (env.ATTEMPT_PUBLIC_MODELS ?? '')
         .split(',')

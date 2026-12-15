@@ -6,8 +6,9 @@ import { forgeTraits } from '../forge/traits.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
+import { plannerRefusedLabels } from '../release/suggestion.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import type { Forge } from '../types/forge.ts';
+import type { Forge, Label } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, Route, TokenTotals } from '../types.ts';
 import { TOKEN_FIELDS } from '../utils/usage.ts';
 import { type AttemptUsage, parseAttemptUsage } from './attempt-usage.ts';
@@ -739,6 +740,7 @@ export class RunWatcher {
     try {
       const issue = await forge.getIssue(repository, number);
       if (issue?.state !== 'open' || !Array.isArray(issue.labels)) return false;
+      await this.refusePlannerReleaseLabels(job, issue.labels);
       const labels = issue.labels.map((entry) => entry?.name);
       if (
         !labels.includes(job.label) ||
@@ -833,6 +835,30 @@ export class RunWatcher {
     }
     await jobs.persist(now);
     return true;
+  }
+
+  // A planner may not set a release or hotfix label, or a release route, on its ticket: only a human starts a release. A label it added
+  // during its run is taken off again; one that was on the ticket when the run started is left alone.
+  async refusePlannerReleaseLabels(job: Job, current: Label[]): Promise<void> {
+    const { config, forge } = this.host;
+    const baseline = job.event.issue.labels;
+    // Without the labels the run started with, a label on the ticket cannot be told apart from an added one: refuse nothing.
+    if (!Array.isArray(baseline)) return;
+    const before = new Set(baseline);
+    const refused = plannerRefusedLabels(config.releaseTickets ?? null, config.routes);
+    const repository = job.event.repository.full_name;
+    const number = job.event.issue.number;
+    for (const label of current) {
+      if (!refused.has(label?.name) || before.has(label.name)) continue;
+      try {
+        await forge.removeLabel(repository, number, label, 'issue');
+        this.host.logger.error(
+          job.key + ': the planner set the label ' + label.name + ', which only a human may set; it was removed',
+        );
+      } catch (error) {
+        this.host.logger.error(job.key + ': could not remove the label ' + label.name + ':', error.message);
+      }
+    }
   }
 
   // A positive no-split report is not silence. Re-read before swapping labels so an intervening hold or manual reroute wins.

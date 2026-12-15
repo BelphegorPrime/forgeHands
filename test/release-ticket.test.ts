@@ -52,6 +52,7 @@ function world(overrides = {}) {
     releases: new Map(),
     statuses: [{ context: 'ci', status: 'success' }],
     issueLabels: new Map(),
+    openIssues: [],
     comments: [],
     closed: [],
     writes: [],
@@ -98,6 +99,17 @@ function fakeForge(state) {
       state.writes.push(['closeIssue', number]);
       state.closed.push(number);
     },
+    removeLabel: async (_repo, number, label) => {
+      state.writes.push(['removeLabel', number, label.name]);
+      state.issueLabels.set(
+        number,
+        (state.issueLabels.get(number) ?? []).filter((name) => name !== label.name),
+      );
+    },
+    issuesWithLabel: async (_repo, label) =>
+      [...state.issueLabels]
+        .filter(([number, names]) => state.openIssues.includes(number) && names.includes(label))
+        .map(([number, names]) => ({ number, state: 'open', labels: names.map((name) => ({ id: name, name })) })),
   };
   return ticketForgeOf(forge);
 }
@@ -351,4 +363,69 @@ test('a merged pull request becomes a trigger only for allowed repositories with
     normalizeMergedPull({ ...payload, pull_request: { ...payload.pull_request, merge_commit_sha: 'xyz' } }, allowed),
     null,
   );
+});
+
+test('a tagged release takes the release-suggested label off the open ticket and the issues it closes', async (t) => {
+  const state = world({
+    issueLabels: new Map([
+      [40, ['ai:plan', 'release-suggested']],
+      [41, ['release-suggested']],
+    ]),
+    openIssues: [40],
+  });
+  const directory = await journalDirectory(t);
+  const result = await handleTicketMerge(input(state, { directory, merge: merge({ closingIssues: [41] }) }));
+  assert.deepEqual(result, { status: 'released' });
+  assert.equal(state.tags.get('v1.2.0'), sha);
+  assert.deepEqual(
+    state.writes.filter((write) => write[0] === 'removeLabel'),
+    [
+      ['removeLabel', 40, 'release-suggested'],
+      ['removeLabel', 41, 'release-suggested'],
+    ],
+  );
+  assert.deepEqual(state.issueLabels.get(40), ['ai:plan']);
+  assert.deepEqual(state.issueLabels.get(41), []);
+});
+
+test('a release-suggested label on a ticket does not change the outcome of a merge', async (t) => {
+  const plain = world({ openIssues: [] });
+  const suggested = world({ issueLabels: new Map([[41, ['release-suggested']]]), openIssues: [41] });
+  const directory = await journalDirectory(t);
+  const decide = (state) =>
+    prepareTicketRelease(input(state, { directory, merge: merge({ closingIssues: [41] }) }), fakeForge(state));
+  const before = await decide(plain);
+  const after = await decide(suggested);
+  assert.equal(before.status, 'plan');
+  assert.deepEqual(after, before);
+  assert.deepEqual(await handleTicketMerge(input(suggested, { directory, merge: merge({ closingIssues: [41] }) })), {
+    status: 'released',
+  });
+});
+
+test('a release already recorded as released still clears the release-suggested label', async (t) => {
+  const state = world({
+    issueLabels: new Map([[41, ['release-suggested']]]),
+    openIssues: [],
+  });
+  const directory = await journalDirectory(t);
+  const journal = new TicketJournal(directory);
+  await journal.write('default', { state: 'released', repository: repo, tag: 'v1.2.0', commitSha: sha });
+  const result = await executeTicketRelease(
+    {
+      kind: 'release',
+      repository: repo,
+      pullRequest: 7,
+      mergeCommitSha: sha,
+      tag: 'v1.2.0',
+      version: '1.2.0',
+      prerelease: false,
+      body: 'Notes',
+      ticket: null,
+      closes: [41],
+    },
+    { forge: fakeForge(state), journal, instance: 'default', logger: quiet },
+  );
+  assert.deepEqual(result, { status: 'already_released', tag: 'v1.2.0' });
+  assert.deepEqual(state.writes, [['removeLabel', 41, 'release-suggested']]);
 });

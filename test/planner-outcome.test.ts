@@ -48,6 +48,10 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
       labels = labels.filter((label) => label.id !== 2);
       return {};
     },
+    ['DELETE ' + API + '/issues/26/labels/12']: () => {
+      labels = labels.filter((label) => label.id !== 12);
+      return {};
+    },
   });
   const api = fakeApi();
   const send = async (url, request) => {
@@ -583,3 +587,35 @@ for (const [description, labels] of [
     assert.deepEqual(run.forge.wrote(), []);
   });
 }
+
+test('a planner that sets the release label on its ticket has it taken off again', async () => {
+  const run = await startPlanner();
+  run.setLabels([
+    { id: 2, name: 'ai:plan' },
+    { id: 12, name: 'release' },
+  ]);
+  run.setComments([plannerComment('No split needed.\nThis fits in one change.')]);
+  await run.finish();
+  assert.ok(run.forge.wrote().includes('DELETE /issues/26/labels/12'));
+  assert.equal(
+    run.forge.calls.filter((call) => call.method === 'DELETE' && call.path.endsWith('/labels/12')).length,
+    1,
+  );
+});
+
+test('a release-suggested label on a planner ticket starts no run and ForgeHands writes nothing for a suggestion', async () => {
+  const run = await startPlanner();
+  run.setDependencies([issue(27, 'open')]);
+  run.setLabels([
+    { id: 2, name: 'ai:plan' },
+    { id: 13, name: 'release-suggested' },
+  ]);
+  run.setComments([
+    plannerComment('Release suggestion: release minor\nReason: the status page gets a new optional switch.'),
+  ]);
+  await run.finish();
+  await run.labelWebhook();
+  await run.tick();
+  assert.equal(starts().length, 1);
+  assert.deepEqual(run.forge.wrote(), []);
+});

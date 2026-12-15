@@ -1,8 +1,9 @@
-import type { Forge } from '../types/forge.ts';
+import type { Forge, Label } from '../types/forge.ts';
 import type { ReleaseRepoSettings } from '../types.ts';
 import type { MergedPullEvent } from '../webhook/merged-pull.ts';
 import { compareSemVer, formatSemVer, matchTag, parseSemVer, renderTag, type SemVer } from './semver.ts';
 import { latestVersion } from './semver.ts';
+import { RELEASE_SUGGESTED_LABEL } from './suggestion.ts';
 import type { TicketJournal } from './ticket-journal.ts';
 
 export type TicketKind = 'release' | 'hotfix';
@@ -18,6 +19,8 @@ export interface TicketPlan {
   body: string;
   /** The ticket to close after a successful release: the closing issue that carries the same release or hotfix label. */
   ticket: number | null;
+  /** Every issue the pull request closes: the release-suggested label comes off them once the tag is confirmed. */
+  closes: number[];
 }
 
 export type TicketDecision = { status: 'plan'; plan: TicketPlan } | { status: 'ignored' | 'blocked'; reason: string };
@@ -58,11 +61,13 @@ export type TicketForge = Required<
     | 'addComment'
     | 'closeIssue'
   >
->;
+> &
+  // Optional: without them the release still runs, and the suggestion label is simply not cleared.
+  Partial<Pick<Forge, 'removeLabel' | 'issuesWithLabel'>>;
 
 export function ticketForgeOf(forge: Forge): TicketForge | null {
   const { getRepository, readFile, listTags, commitStatusPage, labelsOf, tagCommit, createTag } = forge;
-  const { releaseByTag, createRelease, addComment, closeIssue } = forge;
+  const { releaseByTag, createRelease, addComment, closeIssue, removeLabel, issuesWithLabel } = forge;
   if (
     !getRepository ||
     !readFile ||
@@ -89,6 +94,8 @@ export function ticketForgeOf(forge: Forge): TicketForge | null {
     createRelease: createRelease.bind(forge),
     addComment: addComment.bind(forge),
     closeIssue: closeIssue.bind(forge),
+    removeLabel: removeLabel?.bind(forge),
+    issuesWithLabel: issuesWithLabel?.bind(forge),
   };
 }
 
@@ -154,6 +161,7 @@ export async function prepareTicketRelease(input: TicketInput, forge: TicketForg
       prerelease: v.prerelease.length > 0,
       body: section.value + '\n\nCommit: ' + merge.mergeCommitSha,
       ticket: await closingTicket(forge, merge, labels),
+      closes: merge.closingIssues,
     },
   };
 }
@@ -310,7 +318,10 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
   } catch {
     return { status: 'blocked', reason: 'journal_unavailable' };
   }
-  if (record?.state === 'released') return { status: 'already_released', tag };
+  if (record?.state === 'released') {
+    await clearReleaseSuggestions(forge, plan, deps.logger);
+    return { status: 'already_released', tag };
+  }
 
   const existing = await forge.tagCommit(repository, tag);
   if (existing !== null && existing !== mergeCommitSha) return { status: 'blocked', reason: 'tag_conflict' };
@@ -347,6 +358,7 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
     if (confirmed === null) return { status: 'blocked', reason: 'release_unconfirmed' };
   }
   await journal.write(instance, { state: 'released', repository, tag, commitSha: mergeCommitSha });
+  await clearReleaseSuggestions(forge, plan, deps.logger);
 
   // The feedback is best effort: the release exists already, so a failed comment or close never undoes it.
   const note = `${plan.kind === 'hotfix' ? 'Hotfix' : 'Release'} ${tag} is published at ${mergeCommitSha}.`;
@@ -360,6 +372,37 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
     await forge.closeIssue(repository, plan.ticket).catch((error) => deps.logger.error('ticket close failed', error));
   }
   return { status: 'released', tag };
+}
+
+// A release that is tagged has realized the planner's suggestion, so the informational label comes off. It is taken from the open
+// tickets that carry it and from the issues this pull request closes. Best effort: the tag already exists, so a failure only logs.
+async function clearReleaseSuggestions(forge: TicketForge, plan: TicketPlan, logger: ExecuteDeps['logger']) {
+  if (!forge.removeLabel) return;
+  const { removeLabel } = forge;
+  const candidates = new Map<number, Label[]>();
+  try {
+    if (forge.issuesWithLabel) {
+      for (const issue of await forge.issuesWithLabel(plan.repository, RELEASE_SUGGESTED_LABEL, 100))
+        candidates.set(issue.number, issue.labels ?? []);
+    }
+  } catch (error) {
+    logger.error('release suggestion lookup failed', error);
+  }
+  for (const number of plan.closes) {
+    if (candidates.has(number)) continue;
+    try {
+      candidates.set(number, await forge.labelsOf(plan.repository, number));
+    } catch (error) {
+      logger.error('release suggestion lookup failed', error);
+    }
+  }
+  for (const [number, labels] of candidates) {
+    const label = labels.find((entry) => entry?.name === RELEASE_SUGGESTED_LABEL);
+    if (!label) continue;
+    await removeLabel(plan.repository, number, label, 'issue').catch((error) =>
+      logger.error('release suggestion label removal failed', error),
+    );
+  }
 }
 
 export interface TicketMergeInput {
