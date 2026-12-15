@@ -92,6 +92,20 @@ The audit timeline is part of the operational ledger (`JOBS_FILE`) under its top
 
 **What a record may hold.** Audit rows use closed, policy-independent codes and bounded identifiers only: actor, source, event and reason codes, scope, route and stage tokens, numeric forge ids, canonical UUIDs and exact commit or digest values. `sourceKey` is used only to derive `eventId` and is never persisted. Prompts, issue titles and bodies, comments, review text, raw errors, credentials and credential-bearing URLs are not copied into an audit record, and a value that fails validation is rejected rather than stored or logged. Correlation IDs are persisted inside events for linking, but they are never used as Prometheus metric labels.
 
+### Run history
+
+With `RUN_HISTORY=1` (see the `RUN_HISTORY` row of the configuration table) ForgeHands writes one Markdown digest per confirmed conversation it sees end or interrupt, in `history/` beside `JOBS_FILE`. A digest holds the run's header (repository, issue, pull request, label, kind, tier) and a bounded summary of its events, redacted before it is written. It is not a transcript: a worker run can take around a million tokens, its digest a few kilobytes. The digest does not depend on the OpenHands conversation, so deleting conversations with `DELETE_AFTER_DAYS` leaves it in place. `RUN_HISTORY_DAYS` (default `90`, `0` for unlimited) prunes the old digests.
+
+When `WORKSPACE_CLEANUP_DIR` is set, the digests of a ticket and of its root epic are copied before a run into `<WORKSPACE_DIR>/.forgehands/history/<owner>__<repo>/<issue>/`, the directory shared with the agents, and removed when the ticket closes. The agents only read these files; they have no OpenHands API key. The prompt names that directory and the counts per kind, not the digest content, so a later run (a follow-up round, a re-review, a planner after a hand-back, an epic review) reads what it needs on demand.
+
+Set `RUN_HISTORY=1` to turn it on; the default is off and changes nothing else. To compare what it did to the tokens per run kind, save a `/status.json` (or copy the ledger file) and compare two date ranges, for example before and after enabling it:
+
+```sh
+node scripts/token-compare.mjs status.json --before 2026-12-01..2026-12-10 --after 2026-12-11..2026-12-20
+```
+
+Each range is two UTC dates, both inclusive. A run belongs to a range by its start, and a run without a start or without token counters is skipped. A run's tokens are its prompt, completion and reasoning counters (cache counters are left out, a missing counter counts as zero). The output has one line per kind and range, the `before` line first: `worker before n=3 median=300 p75=400`, with `n`, the median (mean of the two middle values for an even `n`) and the nearest-rank p75, rounded to whole numbers. A kind without runs in a range shows `n=0 median=- p75=-`. The script reads both file shapes and exits with code 2 and one line on stderr for a missing file, invalid JSON, a bad range or a missing `--before` or `--after`.
+
 ### Attempt telemetry
 
 In Direct Mode, ForgeHands records one attempt for each OpenHands conversation it successfully creates for a job. Dry runs, failed creates and resumes of the same conversation do not add records. Existing conversations started before attempt capture was introduced are not backfilled. The watcher finishes the original record when a conversation ends definitively or is replaced by a quota, error or infrastructure retry. A retry or escalation that starts a new conversation gets a separate record. When a planner finishes without delivery and is queued for one retry, the same ledger save records the original conversation as finished with `no_delivery`, so a restart cannot leave that attempt unfinished. Usage that OpenHands does not report stays `null`; an explicit zero is not treated as missing. See [OpenHands usage fields](#openhands-usage-fields) for the source of each value.
