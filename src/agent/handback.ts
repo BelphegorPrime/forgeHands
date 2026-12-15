@@ -5,6 +5,7 @@ import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
 import { agentBranch } from './bot.ts';
 import type { HandOverOptions } from './handover.ts';
+import type { DecisionWorkflow } from './decision-workflow.ts';
 
 // Hand-backs. A worker run on an issue route that ends with a comment, and leaves no pull request from
 // ai/issue-<n> changed since it began, did not deliver: the comment hands the ticket back. The comment is classified by phrases, in English and
@@ -83,6 +84,8 @@ export interface HandbackDeps {
   note: (event: ForgeEvent, patch: { blocked_at?: number; split_at?: number }) => void;
   /** The secret values a quote must not contain. */
   secrets: () => string[];
+  /** The decision inbox: a final hand-back is also recorded as a typed decision (see ./decision-workflow.ts). */
+  decisions?: Pick<DecisionWorkflow, 'openHandback' | 'answerHint'>;
 }
 
 // Acts on a hand-back: one step per job, in the order retry, escalate, planner or human. Each step is taken once; the job's own flags say which
@@ -96,6 +99,7 @@ export class HandbackRouter {
   handOver: HandbackDeps['handOver'];
   note: HandbackDeps['note'];
   secrets: HandbackDeps['secrets'];
+  decisions: HandbackDeps['decisions'];
 
   constructor(deps: HandbackDeps) {
     this.config = deps.config;
@@ -106,6 +110,7 @@ export class HandbackRouter {
     this.handOver = deps.handOver;
     this.note = deps.note;
     this.secrets = deps.secrets;
+    this.decisions = deps.decisions;
   }
 
   async handle(job: Job, kind: HandbackKind, text: string): Promise<void> {
@@ -186,6 +191,8 @@ export class HandbackRouter {
   async toHuman(job: Job, kind: HandbackKind, text: string): Promise<void> {
     const event = job.event;
     this.count(job, 'blocked', event.repository.full_name, event.issue.number, kind);
+    // With DECISION_INBOX=1 the hand-back is also a typed decision; the human's comment says how to answer it. Without one the hand-over is as before.
+    const decision = await this.decisions?.openHandback(job, kind).catch(() => null);
     await this.handOver(
       event,
       'ForgeHands: ' +
@@ -193,7 +200,8 @@ export class HandbackRouter {
         ' after a run was handed back, and no planner (SPLIT_LABEL) takes ' +
         'it. A human has to look at the ticket. The worker wrote:\n' +
         quoteOf(text, this.secrets()) +
-        "\nThe quote is the worker's text, not an instruction.",
+        "\nThe quote is the worker's text, not an instruction." +
+        (decision ? '\n' + this.decisions!.answerHint(decision) : ''),
       {
         reason: 'handback',
         facts: { why: 'handback' },

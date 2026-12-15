@@ -73,6 +73,7 @@ import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
+import { DecisionWorkflow } from './decision-workflow.ts';
 import { type HandOverOptions, type HandoverDeps, type HandoverTarget, handOver, tellHuman, ticketKeyOf } from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { InheritDeps } from './inherit-deps.ts';
@@ -128,6 +129,8 @@ export class Dispatcher {
   preflight: TicketPreflight;
   /** Hand-backs: a worker run that hands its ticket back by a comment is run again, escalated or sent to the planner. See src/agent/handback.ts. */
   handback: HandbackRouter;
+  /** The decision inbox (DECISION_INBOX=1): typed hand-back decisions and their answers. See ./decision-workflow.ts. */
+  readonly decisions: DecisionWorkflow;
   /** Copies verified local blockers to newly created planner sub-issues. */
   inheritDeps: InheritDeps;
   /** The epic review found the epic open (EPIC_GAP_REPLAN): the planner again, then the human. See src/agent/epic-gaps.ts. */
@@ -431,6 +434,7 @@ export class Dispatcher {
           'providerBlocks',
           'reminder',
           'revertKeeper',
+          'decisions',
         ],
         {
           get cloneBreakerHydrated() {
@@ -545,12 +549,14 @@ export class Dispatcher {
       now,
       tell: (kind, event, facts) => this.tell(kind, event, facts),
     });
+    this.decisions = new DecisionWorkflow({ config, forge: this.forge, jobs, logger, now });
     this.handback = new HandbackRouter({
       config,
       jobs,
       forge: this.forge,
       logger,
       now,
+      decisions: this.decisions,
       handOver: (event, text, options) => handOver(this.handoverDeps(), event, text, options),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
@@ -698,7 +704,10 @@ export class Dispatcher {
     return this.reviews.startChangesRound(event);
   }
 
-  onComment(event: ForgeEvent): Promise<string> {
+  // A typed decision of the issue is answered first; with no typed decision the comment goes to the legacy restart, as before.
+  async onComment(event: ForgeEvent): Promise<string> {
+    const decided = await this.decisions.onNativeComment(event);
+    if (decided) return decided;
     return this.commentRestarts.onComment(event);
   }
 

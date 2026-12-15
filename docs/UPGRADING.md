@@ -99,6 +99,12 @@ ForgeHands no longer has a webhook mode. The mode forwarded signed issue events 
 - **Before you upgrade,** nothing needs backing up; the ledger format does not change.
 - **Rollback.** An older release does not check for the stage workflow, so a rollback needs no change to the workflow files.
 
+## Upgrading to the decision inbox (opt-in)
+
+- **Off by default.** `DECISION_INBOX` is unset or `0` after the upgrade, and then no hand-back changes. Set `DECISION_INBOX=1` only on a Forgejo instance (`FORGE=forgejo`) with `HUMAN_LOGIN` set; any other value, or the missing login, stops the start.
+- **What it adds.** A final hand-back of an issue run is also recorded as a decision in the ledger (`decisions` section of `JOBS_FILE`). `HUMAN_LOGIN` answers it with a `/decision` comment on the issue. The ledger gets a new section; back up `jobs.json` before the first start with the switch on (see the audit section above).
+- **Disabling it.** Set `DECISION_INBOX=0` and restart. Decisions still pending stay in the ledger and are not answered or expired by the tick any more; the hand-over comments that named them still stand, and the human can handle the tickets as before.
+
 ## Upgrading to the audit trail: the timeline, its routes and retention
 
 - **The audit is part of the ledger.** The timeline is the top-level `audit` object of `JOBS_FILE` (normally `jobs.json`). It is not a second file. A ledger that predates the audit loads with an empty timeline and an explicit `legacy` gap. Nothing is rebuilt from the jobs, so no history is invented for the time before the upgrade.

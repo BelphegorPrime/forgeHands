@@ -336,6 +336,8 @@ export interface DirectConfig extends BaseConfig {
   commentRestarts: number;
   /** PLAN_ANSWER_RESTARTS: a planner that finished without sub-issues starts again on a comment of HUMAN_LOGIN (0: off). See Dispatcher.planAnswer. */
   planAnswerRestarts: number;
+  /** DECISION_INBOX=1: a final hand-back is recorded as a decision that HUMAN_LOGIN answers with /decision on the issue (default off). */
+  decisionInbox: boolean;
   /** STALL_ALERT_MINUTES: a notification when nothing has started for this long while work waits on a hold that is not a dependency (0 = off). */
   stallAlertMinutes: number;
   /** IDLE_ALERT_HOURS (0 = off): hours without a start before the idle alarm. */

@@ -1,4 +1,5 @@
 import type { Forge } from '../forge/index.ts';
+import type { DecisionWorkflow } from './decision-workflow.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { expireControlLimits } from './control-limits.ts';
@@ -44,6 +45,7 @@ export interface DispatchPassHost {
   readonly providerBlocks: Pick<ProviderBlocks, 'sweep'>;
   readonly reminder: Reminder;
   readonly revertKeeper: RevertKeeper;
+  readonly decisions: Pick<DecisionWorkflow, 'reconcile'>;
   cloneBreakerHydrated: boolean;
   markStarted(now: number): void;
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']>;
@@ -88,6 +90,8 @@ export class DispatchPass {
       .filter((entry) => entry.status === 'waiting' && entry.waiting_for_run)) {
       if (await this.host.scheduler.releaseDeferred(job, now)) changed = true;
     }
+    // Expiry and the queueing of confirmed retries run before the queued jobs start, so a retry starts in the same pass.
+    await this.host.decisions.reconcile();
     this.host.waitKeeper.depReads = 0;
     await this.host.waitKeeper.reconcileCachedSelfWaits();
     if (await this.host.waitKeeper.breakWaitCycles()) changed = true;
