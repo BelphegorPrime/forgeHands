@@ -18,7 +18,10 @@ type TicketResult = TicketIdentity & { digest: string; outcome: RolloutOutcome }
 type ArtifactResult = TicketIdentity & {
   outcome: { kind: 'artifact_timeout' } | { kind: 'deployment_proposed'; repository: string; pullRequest: number };
 };
-type TicketFeedback = TicketResult | ArtifactResult;
+type MergeCiResult = TicketIdentity & {
+  outcome: { kind: 'merge_ci_blocked'; pullRequest: number };
+};
+type TicketFeedback = TicketResult | ArtifactResult | MergeCiResult;
 
 const row = (value: unknown) => {
   const decoded = decodeRecord(value);
@@ -65,6 +68,8 @@ export async function publishRolloutTicket(
   const outcome = proof.outcome;
   const digest = 'digest' in proof ? proof.digest : undefined;
   const deployment = outcome.kind === 'deployment_proposed' ? outcome : undefined;
+  const mergeCi = outcome.kind === 'merge_ci_blocked' ? outcome : undefined;
+  need(!mergeCi || (Number.isSafeInteger(mergeCi.pullRequest) && mergeCi.pullRequest > 0), 'invalid_release_pr');
   need(
     (outcome.kind !== 'passed' && outcome.kind !== 'failed') || (digest && /^sha256:[a-f0-9]{64}$/.test(digest)),
     'rollout_ticket_not_authorized',
@@ -163,8 +168,11 @@ export async function publishRolloutTicket(
           ? 'RC rollout failed. Operator action required; this issue remains open.'
           : deployment
             ? 'Verified artifact: a deployment pull request is ready for human review. Nothing was merged or deployed.'
-            : 'The release image did not appear within 60 minutes. Check the registry or publishing run and retry the same verified release. This issue remains open.',
-      'Tag: `' + proof.tag + '`',
+            : mergeCi
+              ? 'The required CI for the exact release merge was still not verified after the wait window. No release tag was created by this check. Review the CI results before retrying.'
+              : 'The release image did not appear within 60 minutes. Check the registry or publishing run and retry the same verified release. This issue remains open.',
+      (mergeCi ? 'Candidate: `' : 'Tag: `') + proof.tag + '`',
+      ...(mergeCi ? ['Release PR: ' + origin + '/marcel/forgehands/pulls/' + mergeCi.pullRequest] : []),
       'Git commit: `' + proof.commitSha + '`',
       ...(digest ? ['Image digest: `' + digest + '`'] : []),
       'Forgejo run: `' + proof.runId + '`',
@@ -181,6 +189,7 @@ export async function publishRolloutTicket(
     }
     need((await comments()).length === 1, 'rollout_ticket_comment_unconfirmed');
   }
+  if (mergeCi) return 'merge_ci_feedback_recorded';
   if (outcome.kind === 'failed') return 'failure_recorded';
   if (outcome.kind !== 'passed') return 'artifact_feedback_recorded';
   if ((await issue()) === 'closed') return 'already_closed';
