@@ -28,6 +28,7 @@ import {
   readCappedBody,
 } from '../knowledge.ts';
 import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
+import { readGitlabReleaseRange } from './release-range.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 
 export interface GitlabConfig {
@@ -507,6 +508,9 @@ export class GitlabForge implements Forge {
       }
     }
     throw new Error('incomplete_gitlab_tag_history');
+  }
+  readVerifiedReleaseRange(repository: string, baselineTag: string) {
+    return readGitlabReleaseRange(this.call, repository, baselineTag);
   }
   async getReleaseIssue(repository: string, number: number): Promise<Issue> {
     const issue = await this.call(repository, 'GET', '/issues/' + number);
