@@ -1019,6 +1019,14 @@ export class Dispatcher {
     return this.controlChanges.changeRuntimeLimits(override, reason);
   }
 
+  /** A control action the server refused after authentication is audited (see ControlChanges.recordRefusal). */
+  recordControlRefusal(
+    action: 'drain' | 'pause' | 'resume' | 'limits_set',
+    scope?: { repository?: string; route?: string },
+  ): Promise<void> {
+    return this.controlChanges.recordRefusal(action, scope);
+  }
+
   changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {
     return this.controlChanges.changeLimits(overrides, expiresInMinutes, reason);
   }

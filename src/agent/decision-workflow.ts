@@ -11,6 +11,7 @@ import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { HandbackKind } from './handback.ts';
 import { ACTIVE_STATUSES } from './run-states.ts';
+import { decisionAuditInput } from './operator-audit.ts';
 
 export const DECISION_OPTIONS = ['retry', 'reject', 'defer'] as const;
 export type DecisionChoice = (typeof DECISION_OPTIONS)[number];
@@ -43,7 +44,10 @@ export interface ResolveInput {
 export interface DecisionWorkflowDeps {
   config: Pick<DirectConfig, 'decisionInbox' | 'humanLogin' | 'blockedLabel'>;
   forge: Forge;
-  jobs: Pick<JobLedger, 'createDecision' | 'getDecision' | 'listDecisions' | 'updateDecision' | 'list' | 'persist'>;
+  jobs: Pick<
+    JobLedger,
+    'createDecision' | 'getDecision' | 'listDecisions' | 'updateDecision' | 'list' | 'persist' | 'recordAudit'
+  >;
   logger: Logger;
   now: () => number;
   /** A nonce for the audit marker; a test passes a fixed value. */
@@ -170,7 +174,7 @@ export class DecisionWorkflow {
     const option = input.option as DecisionChoice;
     const reason = input.reason.trim();
     // A repeated answer (a second webhook or request) is the same answer, whatever version it names now.
-    if (current.resolution && current.status !== 'deferred' && current.resolution.option === option) {
+    if (current.resolution && current.resolution.option === option) {
       return { outcome: 'duplicate', record: current };
     }
     if (current.status !== 'pending' && current.status !== 'deferred')
@@ -205,6 +209,7 @@ export class DecisionWorkflow {
     }
     metrics.inc('forgehands_decisions_total', { event: option });
     const record = result.record;
+    await this.audit(decisionAuditInput(record, option, now));
     // The audit comment of a control answer is written after it is persisted; a failed write is retried by reconcile.
     if (nonce !== undefined) await this.auditComment(record, nonce, reason);
     if (option === 'retry') await this.continueRetry(record.id);
@@ -296,7 +301,20 @@ export class DecisionWorkflow {
       { status: 'expired' },
       this.deps.now(),
     );
-    if (result.ok) metrics.inc('forgehands_decisions_total', { event: 'expired' });
+    if (result.ok) {
+      metrics.inc('forgehands_decisions_total', { event: 'expired' });
+      await this.audit(decisionAuditInput(record, 'expired', this.deps.now()));
+    }
+  }
+
+  // The audit of a transition: best effort, so a failing audit write never changes the decision. It is persisted at once, with its state.
+  private async audit(input: ReturnType<typeof decisionAuditInput>): Promise<void> {
+    try {
+      this.deps.jobs.recordAudit(input);
+      await this.deps.jobs.persist(this.deps.now());
+    } catch (error) {
+      this.deps.logger.error('audit record of a decision failed:', (error as Error).message);
+    }
   }
 
   // The checks a retry needs right before it is accepted and again before it is queued: the head of the branch, an open issue, no hold.

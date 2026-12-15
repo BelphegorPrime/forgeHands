@@ -5,6 +5,7 @@ import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
 import { agentBranch } from './bot.ts';
 import type { HandOverOptions } from './handover.ts';
+import { handoverAuditInput } from './operator-audit.ts';
 import type { DecisionWorkflow } from './decision-workflow.ts';
 
 // Hand-backs. A worker run on an issue route that ends with a comment, and leaves no pull request from
@@ -193,6 +194,7 @@ export class HandbackRouter {
     this.count(job, 'blocked', event.repository.full_name, event.issue.number, kind);
     // With DECISION_INBOX=1 the hand-back is also a typed decision; the human's comment says how to answer it. Without one the hand-over is as before.
     const decision = await this.decisions?.openHandback(job, kind).catch(() => null);
+    await this.auditHandover(job);
     await this.handOver(
       event,
       'ForgeHands: ' +
@@ -210,6 +212,19 @@ export class HandbackRouter {
       },
     );
     this.finish(job);
+  }
+
+  // The hand-over is an audit event of the ticket (best effort: a failing audit write never changes the hand-over).
+  async auditHandover(job: Job): Promise<void> {
+    try {
+      const event = job.event;
+      this.jobs.recordAudit(
+        handoverAuditInput(event.repository.full_name, event.issue.number, job.key, job.started ?? 0, this.now()),
+      );
+      await this.jobs.persist(this.now());
+    } catch (error) {
+      this.logger.error('audit record of a hand-over failed:', (error as Error).message);
+    }
   }
 
   // Takes the trigger label of the job off the issue and puts `name` on it.

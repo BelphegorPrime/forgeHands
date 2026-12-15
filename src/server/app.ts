@@ -342,7 +342,10 @@ export function createApp(
         const body = recordFields(decoded.ok ? decoded.value : null);
         if (limitsAction) {
           const mutation = readLimitsMutation(body, config);
-          if ('error' in mutation) return json(res, 400, mutation.error);
+          if ('error' in mutation) {
+            await dispatcher.recordControlRefusal('limits_set');
+            return json(res, 400, mutation.error);
+          }
           try {
             await dispatcher.changeLimits(mutation.overrides, mutation.minutes, mutation.reason);
             return json(res, 200, limitsSnapshot(config, dispatcher.jobs, dispatcher.now()));
@@ -362,15 +365,19 @@ export function createApp(
           reason.includes(config.controlToken) ||
           (repository !== undefined && route !== undefined) ||
           Object.keys(body).some((key) => key !== 'reason' && key !== 'repository' && key !== 'route')
-        )
+        ) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_body' });
+        }
         const repo = typeof repository === 'string' ? repository.trim().toLowerCase() : '';
         const label = typeof route === 'string' ? route : '';
         if (
           (repository !== undefined && !config.allowedRepos.has(repo)) ||
           (route !== undefined && !config.routes.has(label))
-        )
+        ) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_scope' });
+        }
         const scope = repo ? { repository: repo } : label ? { route: label } : {};
         try {
           await dispatcher.changeControl(controlAction, scope, trimmed);
