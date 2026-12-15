@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { formatTokenCount, roleLabel, spentOf, sumSpent, tokenRanking, tokenRows } from '../ui/src/run-usage.ts';
+import {
+  formatTokenCount,
+  modelTokenRows,
+  roleLabel,
+  spentOf,
+  sumSpent,
+  tokenRanking,
+  tokenRows,
+} from '../ui/src/run-usage.ts';
 
 test('formatTokenCount shows a dash for a count nobody reported and keeps an explicit zero', () => {
   assert.equal(formatTokenCount(undefined), '—');
@@ -75,4 +83,18 @@ test('tokenRanking keeps the ranked rows with their tokens in order and tolerate
   assert.deepEqual(tokenRanking(null), []);
   assert.deepEqual(tokenRanking({ not: 'a list' }), []);
   assert.deepEqual(tokenRanking([row, { issue: 'broken', tokens: 'many' }]), [row]);
+});
+
+test('modelTokenRows lists each model with its attempts and spent tokens, a dash without a report, and drops a malformed group', () => {
+  const rows = modelTokenRows([
+    { value: 'model-a', samples: 3, spent: { prompt: 1200, completion: 300, reasoning: null, total: 1500 } },
+    { value: 'model-b', samples: 1, spent: null },
+    { value: 42, samples: 1, spent: null },
+    { value: 'model-c' },
+  ]);
+  assert.deepEqual(rows, [
+    { model: 'model-a', attempts: '3', prompt: '1,200', completion: '300', reasoning: '—', total: '1,500' },
+    { model: 'model-b', attempts: '1', prompt: '—', completion: '—', reasoning: '—', total: '—' },
+  ]);
+  assert.deepEqual(modelTokenRows(undefined), []);
 });

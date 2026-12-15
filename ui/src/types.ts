@@ -36,6 +36,13 @@ export interface ExpensiveIssue {
   runs: number;
 }
 
+/** One requested model of the attempt analytics: its attempts and the tokens they spent (null when none reported). */
+export interface AttemptModelGroup {
+  value: string;
+  samples: number;
+  spent: SpentTokens | null;
+}
+
 export interface RevertRate {
   merges: number;
   reverted: number;
@@ -266,6 +273,8 @@ export interface DashboardStatus {
     }
   >;
   issues: Issue[];
+  /** Terminal attempts of the last 30 days; the requested-model groups carry the tokens each model spent. Absent on an older response. */
+  attempt_analytics?: { dimensions: { requested_model: AttemptModelGroup[] } };
   /** The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. */
   expensive: ExpensiveIssue[];
   /** The ten open issue tickets with the highest known cost, most first; kept as reported, not shown on the dashboard. */

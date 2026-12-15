@@ -30,7 +30,15 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
-import { formatTokenCount, roleLabel, spentOf, sumSpent, tokenRanking, tokenRows } from './run-usage.ts';
+import {
+  formatTokenCount,
+  modelTokenRows,
+  roleLabel,
+  spentOf,
+  sumSpent,
+  tokenRanking,
+  tokenRows,
+} from './run-usage.ts';
 import type {
   CloneBreakerStatus,
   DashboardStatus,
@@ -432,6 +440,7 @@ function App() {
   };
   const matchesProject = (issue: Issue) => project === 'all' || issueRepository(issue) === project;
   const expensive = tokenRanking(status?.expensive);
+  const modelRows = modelTokenRows(status?.attempt_analytics?.dimensions.requested_model);
   const waitingForProject =
     status?.waiting_for_human.filter((entry) => project === 'all' || entry.repository === project) ?? [];
   const operatorTickets =
@@ -745,6 +754,52 @@ function App() {
 
           {page === 'repositories' && (
             <div className="section-grid">
+              <Card className="panel summary-panel" id="tokens-per-model">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Tokens per model</CardTitle>
+                    <p className="panel-subtitle">
+                      Terminal attempts of the last 30 days by configured model; a model not on the public list is
+                      unknown
+                    </p>
+                  </div>
+                </CardHeader>
+                <CardContent className="table-content">
+                  {modelRows.length ? (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Model</TableHead>
+                          <TableHead className="align-right">Attempts</TableHead>
+                          <TableHead className="align-right">Prompt</TableHead>
+                          <TableHead className="align-right">Completion</TableHead>
+                          <TableHead className="align-right">Reasoning</TableHead>
+                          <TableHead className="align-right">Tokens</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {modelRows.map((row) => (
+                          <TableRow key={row.model}>
+                            <TableCell>{row.model}</TableCell>
+                            <TableCell className="align-right">{row.attempts}</TableCell>
+                            <TableCell className="align-right">{row.prompt}</TableCell>
+                            <TableCell className="align-right">{row.completion}</TableCell>
+                            <TableCell className="align-right">{row.reasoning}</TableCell>
+                            <TableCell className="align-right">
+                              <strong>{row.total}</strong>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  ) : (
+                    <div className="empty-repositories">
+                      <Layers3 size={20} />
+                      <span>No attempt has reported tokens yet</span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
               <Card className="panel summary-panel" id="repositories">
                 <CardHeader className="panel-header">
                   <div>

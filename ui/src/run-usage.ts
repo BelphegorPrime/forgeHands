@@ -92,3 +92,30 @@ export function tokenRanking(value: unknown): TokenRow[] {
       Number.isFinite(row.tokens),
   );
 }
+
+export interface ModelTokenRow {
+  model: string;
+  attempts: string;
+  prompt: string;
+  completion: string;
+  reasoning: string;
+  total: string;
+}
+
+// The attempts of each requested model with the tokens they spent, as the snapshot sends them; a model no attempt reported tokens for shows dashes, and a malformed group is dropped.
+export function modelTokenRows(value: unknown): ModelTokenRow[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((group) => typeof group?.value === 'string' && typeof group?.samples === 'number')
+    .map((group) => {
+      const spent = (group.spent ?? null) as SpentTokens | null;
+      return {
+        model: group.value,
+        attempts: formatTokenCount(group.samples),
+        prompt: formatTokenCount(spent?.prompt ?? null),
+        completion: formatTokenCount(spent?.completion ?? null),
+        reasoning: formatTokenCount(spent?.reasoning ?? null),
+        total: formatTokenCount(spent?.total ?? null),
+      };
+    });
+}
