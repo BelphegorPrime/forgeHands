@@ -12,6 +12,7 @@ type PreparationIdentity = Readonly<{
   baseline: string;
   version: string;
   changesDigest: string;
+  scope?: string;
 }>;
 
 type LaunchResult = { status: 'started'; conversationId: string } | { status: 'invalid_input' | 'unconfirmed' };
@@ -33,7 +34,7 @@ export async function beginReleasePreparation(
   revalidate: () => Promise<boolean>,
   launch: (attemptId: string) => Promise<LaunchResult>,
 ) {
-  const { repository, issue, actor, deliveryId, source, baseline, version, changesDigest } = identity;
+  const { repository, issue, actor, deliveryId, source, baseline, version, changesDigest, scope } = identity;
   if (
     !isAbsolute(directory) ||
     normalize(directory) !== directory ||
@@ -48,6 +49,7 @@ export async function beginReleasePreparation(
     !sha(baseline) ||
     baseline === source ||
     !/^[a-f0-9]{64}$/.test(changesDigest) ||
+    (scope !== undefined && !/^[a-f0-9]{64}$/.test(scope)) ||
     !/^[0-9A-Za-z.+-]{1,100}$/.test(version)
   )
     return blocked('release_preparation_identity_invalid');
@@ -64,7 +66,9 @@ export async function beginReleasePreparation(
     '-' +
     attemptKey.slice(20, 32);
   // Store neither ticket text, bearer credentials nor delivery IDs in the receipt.
-  const binding = digest(JSON.stringify([attemptKey, source, baseline, version, changesDigest]));
+  const binding = digest(
+    JSON.stringify([attemptKey, source, baseline, version, changesDigest, ...(scope ? [scope] : [])]),
+  );
   const attempt = 'preparation-' + attemptKey;
   try {
     return await withPrivatePlanDirectory(directory, async () => {

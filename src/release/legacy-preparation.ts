@@ -10,6 +10,8 @@ export interface LegacyPreparationHost {
   forge: Parameters<typeof validateLegacyReleaseStart>[2];
   directory: string;
   transport: ReleasePreparationTransport | null;
+  scope?: string;
+  canProceed?(): boolean;
   /** Trusted adapter: prove a complete bounded range against the current protected branch and selected tag. */
   readVerifiedRange(
     repository: string,
@@ -33,7 +35,8 @@ function changesDigest(changes: ReleasePreparationInput['changes']) {
 export async function beginLegacyReleaseForReview(host: LegacyPreparationHost, job: Job) {
   const { config, forge, transport } = host;
   const repo = job.event.repository.full_name.toLowerCase();
-  if (!transport || isDry(config, repo)) return block('legacy_release_preparation_disabled');
+  if (!transport || host.canProceed?.() === false || isDry(config, repo))
+    return block('legacy_release_preparation_disabled');
   try {
     const checked = await validateLegacyReleaseStart(job, config, forge);
     if (checked.status !== 'ready') return checked;
@@ -63,13 +66,15 @@ export async function beginLegacyReleaseForReview(host: LegacyPreparationHost, j
         source: input.source,
         version: input.version,
         changesDigest: digest,
+        scope: host.scope,
       },
       async () => {
-        if (isDry(config, plan.repository)) return false;
+        if (host.canProceed?.() === false || isDry(config, plan.repository)) return false;
         const fresh = await validateLegacyReleaseStart(job, config, forge);
         if (fresh.status !== 'ready' || JSON.stringify(fresh.plan) !== JSON.stringify(plan)) return false;
         const current = await readRange();
         return (
+          host.canProceed?.() !== false &&
           current?.baselineTag === baselineTag &&
           current.baseline === input.baseline &&
           current.source === input.source &&
@@ -77,7 +82,10 @@ export async function beginLegacyReleaseForReview(host: LegacyPreparationHost, j
           changesDigest(current.changes) === digest
         );
       },
-      (attemptId) => transport.start(input, attemptId),
+      (attemptId) =>
+        host.canProceed?.() === false
+          ? Promise.resolve({ status: 'invalid_input' } as const)
+          : transport.start(input, attemptId),
     );
     return result.status === 'started' ? { ...result, input } : result;
   } catch {
