@@ -1,175 +1,140 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+#!/usr/bin/env node
+// Compares the tokens per run of two date ranges, from a saved /status.json or from the ledger file.
+// Usage: node scripts/token-compare.mjs <file> --before YYYY-MM-DD..YYYY-MM-DD --after YYYY-MM-DD..YYYY-MM-DD
+import { readFile as readFileFromDisk } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const TOKEN_FIELDS = ['prompt', 'completion', 'cache_read', 'cache_write', 'reasoning'];
-const SUM_FIELDS = ['prompt', 'completion', 'reasoning'];
+const DAY_MS = 86_400_000;
+const RANGE = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
+// The counters that make up a run's tokens here; cache counters are left out, as the status page does for a run's spend.
+const SPENT_FIELDS = ['prompt', 'completion', 'reasoning'];
 
-function parseDay(text) {
-  if (typeof text !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
-  const time = Date.parse(text + 'T00:00:00.000Z');
-  if (!Number.isFinite(time)) return null;
-  return new Date(time).toISOString().slice(0, 10) === text ? time : null;
+// A usage error is reported in one line and exits with code 2, so a script run in a pipeline can tell it from a crash.
+export class UsageError extends Error {}
+
+// Two UTC dates, both days inclusive; returns the half-open interval [from, to) in epoch milliseconds.
+export function parseRange(text) {
+  const match = RANGE.exec(text ?? '');
+  if (!match) throw new UsageError(`a range is two dates YYYY-MM-DD..YYYY-MM-DD, got "${text}"`);
+  const from = Date.parse(`${match[1]}T00:00:00Z`);
+  const to = Date.parse(`${match[2]}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || new Date(from).toISOString().slice(0, 10) !== match[1])
+    throw new UsageError(`"${text}" is not a pair of real dates`);
+  if (to < from) throw new UsageError(`"${text}" ends before it starts`);
+  return { from, to: to + DAY_MS };
 }
 
-export function parseRange(value) {
-  if (typeof value !== 'string') return null;
-  const parts = value.split('..');
-  if (parts.length !== 2) return null;
-  const start = parseDay(parts[0]);
-  const end = parseDay(parts[1]);
-  if (start === null || end === null || start > end) return null;
-  return { start, endExclusive: end + DAY_MS };
+// The tokens of a run: the sum of its spent counters, a missing one counts as 0. A run with no such counter is left out, as is one without tokens.
+export function spentTokens(tokens) {
+  if (!tokens || typeof tokens !== 'object') return null;
+  const reported = SPENT_FIELDS.filter((field) => Number.isFinite(tokens[field]));
+  if (!reported.length) return null;
+  return SPENT_FIELDS.reduce((sum, field) => sum + (Number.isFinite(tokens[field]) ? tokens[field] : 0), 0);
 }
 
-export function parseArgs(argv) {
-  const args = { file: undefined, before: undefined, after: undefined };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === '--before' || arg === '--after') {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
-        throw new Error('missing value for ' + arg);
-      }
-      args[arg.slice(2)] = value;
-      index += 1;
-    } else if (arg.startsWith('--')) {
-      throw new Error('unknown option: ' + arg);
-    } else if (args.file === undefined) {
-      args.file = arg;
-    } else {
-      throw new Error('unexpected argument: ' + arg);
-    }
+// The runs of a saved status snapshot (issues[].runs[]) or of a ledger (jobs[], label as the kind); the file is told apart by its top-level key.
+export function runsOf(data) {
+  if (Array.isArray(data?.issues)) {
+    return data.issues.flatMap((issue) =>
+      (Array.isArray(issue?.runs) ? issue.runs : []).map((run) => ({
+        kind: run?.kind,
+        started: run?.started,
+        tokens: run?.tokens,
+      })),
+    );
   }
-  if (args.file === undefined) throw new Error('missing file argument');
-  if (args.before === undefined) throw new Error('missing --before range');
-  if (args.after === undefined) throw new Error('missing --after range');
-  return args;
-}
-
-function finiteNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value);
-}
-
-export function tokenSum(tokens) {
-  if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) return null;
-  if (!TOKEN_FIELDS.some((field) => finiteNumber(tokens[field]))) return null;
-  let total = 0;
-  for (const field of SUM_FIELDS) {
-    if (finiteNumber(tokens[field])) total += tokens[field];
+  if (Array.isArray(data?.jobs)) {
+    return data.jobs.map((job) => ({ kind: job?.label, started: job?.started, tokens: job?.tokens }));
   }
-  return total;
+  throw new UsageError('the file is neither a saved /status.json (issues) nor a ledger (jobs)');
 }
 
-function statusRuns(document) {
-  const runs = [];
-  if (!Array.isArray(document.issues)) return runs;
-  for (const issue of document.issues) {
-    if (!issue || typeof issue !== 'object' || !Array.isArray(issue.runs)) continue;
-    for (const run of issue.runs) {
-      if (!run || typeof run !== 'object') continue;
-      const kind = typeof run.kind === 'string' ? run.kind : undefined;
-      const started = typeof run.started === 'string' ? Date.parse(run.started) : NaN;
-      const tokens = tokenSum(run.tokens);
-      if (kind === undefined || !Number.isFinite(started) || tokens === null) continue;
-      runs.push({ kind, started, tokens });
-    }
+// A start is an ISO string in a status file and epoch milliseconds in a ledger; anything else is no start.
+function startedMs(value) {
+  const ms = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Keeps the runs that have a start and tokens and fall in the range, as { kind, tokens }.
+export function runsInRange(runs, range) {
+  const kept = [];
+  for (const run of runs) {
+    const started = startedMs(run.started);
+    const tokens = spentTokens(run.tokens);
+    if (started === null || tokens === null || typeof run.kind !== 'string') continue;
+    if (started >= range.from && started < range.to) kept.push({ kind: run.kind, tokens });
   }
-  return runs;
+  return kept;
 }
 
-function ledgerRuns(document) {
-  const runs = [];
-  if (!Array.isArray(document.jobs)) return runs;
-  for (const job of document.jobs) {
-    if (!job || typeof job !== 'object') continue;
-    const kind = typeof job.label === 'string' ? job.label : undefined;
-    const started = finiteNumber(job.started) ? job.started : NaN;
-    const tokens = tokenSum(job.tokens);
-    if (kind === undefined || !Number.isFinite(started) || tokens === null) continue;
-    runs.push({ kind, started, tokens });
-  }
-  return runs;
-}
-
-export function runsFromDocument(document) {
-  if (!document || typeof document !== 'object' || Array.isArray(document)) {
-    throw new Error('expected a JSON object');
-  }
-  if ('issues' in document) return statusRuns(document);
-  if ('jobs' in document) return ledgerRuns(document);
-  throw new Error('expected a status file (issues) or a ledger (jobs)');
-}
-
-export function median(values) {
-  if (values.length === 0) return null;
+// n, the median (mean of the two middle values for an even n) and the nearest-rank p75, all rounded to whole numbers.
+export function summarize(values) {
   const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  const n = sorted.length;
+  if (n === 0) return { n: 0, median: null, p75: null };
+  const middle = Math.floor(n / 2);
+  const median = n % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  return { n, median: Math.round(median), p75: Math.round(sorted[Math.ceil(0.75 * n) - 1]) };
 }
 
-export function p75(values) {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const rank = Math.ceil(0.75 * sorted.length);
-  return sorted[rank - 1];
-}
+const shown = (value) => (value === null ? '-' : String(value));
 
-const inRange = (time, range) => time >= range.start && time < range.endExclusive;
-
-export function compareRuns(runs, before, after) {
-  const beforeRuns = runs.filter((run) => inRange(run.started, before));
-  const afterRuns = runs.filter((run) => inRange(run.started, after));
-  const kinds = [...new Set([...beforeRuns, ...afterRuns].map((run) => run.kind))].sort();
+// One line per kind and range, kinds in alphabetical order, the before line first; a kind without runs in a range shows n=0.
+export function compareLines(runs, before, after) {
+  const kinds = [...new Set([...before, ...after].map((run) => run.kind))].sort();
   const lines = [];
   for (const kind of kinds) {
-    for (const [name, selected] of [
-      ['before', beforeRuns],
-      ['after', afterRuns],
+    for (const [label, rows] of [
+      ['before', before],
+      ['after', after],
     ]) {
-      const values = selected.filter((run) => run.kind === kind).map((run) => run.tokens);
-      if (values.length === 0) {
-        lines.push(`${kind} ${name} n=0 median=- p75=-`);
-      } else {
-        lines.push(
-          `${kind} ${name} n=${values.length} median=${Math.round(median(values))} p75=${Math.round(p75(values))}`,
-        );
-      }
+      const stats = summarize(rows.filter((run) => run.kind === kind).map((run) => run.tokens));
+      lines.push(`${kind} ${label} n=${stats.n} median=${shown(stats.median)} p75=${shown(stats.p75)}`);
     }
   }
   return lines;
 }
 
-export function main(argv) {
+// Parses the arguments, reads the file through the given reader and prints the comparison; returns the exit code.
+export async function main(argv, io = { readFile: readFileFromDisk, stdout: process.stdout, stderr: process.stderr }) {
   try {
-    const args = parseArgs(argv);
-    const before = parseRange(args.before);
-    if (before === null) throw new Error('bad --before range: ' + args.before);
-    const after = parseRange(args.after);
-    if (after === null) throw new Error('bad --after range: ' + args.after);
+    const [file, ...rest] = argv;
+    if (!file || file.startsWith('--'))
+      throw new UsageError('usage: token-compare.mjs <file> --before RANGE --after RANGE');
+    const flags = new Map();
+    for (let i = 0; i < rest.length; i += 2) {
+      const name = rest[i];
+      if (!['--before', '--after'].includes(name) || rest[i + 1] === undefined)
+        throw new UsageError(`unknown or incomplete argument "${name}"`);
+      flags.set(name, rest[i + 1]);
+    }
+    if (!flags.has('--before') || !flags.has('--after')) throw new UsageError('--before and --after are both required');
+    const before = parseRange(flags.get('--before'));
+    const after = parseRange(flags.get('--after'));
     let text;
     try {
-      text = readFileSync(args.file, 'utf8');
+      text = await io.readFile(file, 'utf8');
     } catch {
-      throw new Error('cannot read file: ' + args.file);
+      throw new UsageError(`cannot read ${file}`);
     }
-    let document;
+    let data;
     try {
-      document = JSON.parse(text);
+      data = JSON.parse(text);
     } catch {
-      throw new Error('invalid JSON in ' + args.file);
+      throw new UsageError(`${file} is not valid JSON`);
     }
-    const lines = compareRuns(runsFromDocument(document), before, after);
-    if (lines.length > 0) process.stdout.write(lines.join('\n') + '\n');
+    const runs = runsOf(data);
+    const lines = compareLines(runs, runsInRange(runs, before), runsInRange(runs, after));
+    io.stdout.write(lines.length ? lines.join('\n') + '\n' : '');
     return 0;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(message.replace(/\s+/g, ' ').trim() + '\n');
+    if (!(error instanceof UsageError)) throw error;
+    io.stderr.write(`token-compare: ${error.message}\n`);
     return 2;
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = main(process.argv.slice(2));
+// Runs only as a script, so importing the functions reads neither the clock nor a file.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await main(process.argv.slice(2));
 }
