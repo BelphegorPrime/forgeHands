@@ -4,7 +4,7 @@ import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger, ProviderBlockRecord } from '../types.ts';
 import type { PullRequest } from '../types/forge.ts';
-import { targetOf } from './handover.ts';
+import { type HandOverOptions, type HandoverTarget, targetOf } from './handover.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import {
   type OwnedProviderBlock,
@@ -30,6 +30,8 @@ export interface ProviderBlocksHost {
   breaker: Pick<ProviderBreaker, 'snapshot' | 'recoveryClosedAt'>;
   logger: Logger;
   now: () => number;
+  // The hand-over of the dispatcher (handOver through the dispatcher's deps): it writes the comment and puts the blocked label back.
+  handOverTarget: (target: HandoverTarget, text: string, options: HandOverOptions) => Promise<boolean>;
 }
 
 // Records the provider blocks ForgeHands puts on tickets and releases them once their tier has recovered. A block is owned only when
@@ -209,12 +211,14 @@ export class ProviderBlocks implements ProviderRecoveryPort {
     block: Readonly<OwnedProviderBlock>;
     revision: string;
     idempotencyKey: string;
-  }): Promise<'released' | 'already_released' | 'precondition_changed' | 'unconfirmed'> {
+  }): Promise<'released' | 'already_released' | 'precondition_changed' | 'handed_over' | 'unconfirmed'> {
     const { block, revision, idempotencyKey } = input;
     const { forge, jobs, logger } = this.host;
     const current = await this.observe(block);
     if (!current) return 'unconfirmed';
     if (current.revision !== revision) return 'precondition_changed';
+    // The newest label event we observed: any change by someone else with a later id was made after this point.
+    const watermark = current.latest?.id ?? block.addId;
     try {
       const target = (await forge.labelsOf(block.repository, block.number, block.subject)).find(
         (label) => label.name === block.label,
@@ -231,8 +235,44 @@ export class ProviderBlocks implements ProviderRecoveryPort {
       logger.error('provider block: the label could not be removed:', (error as Error)?.message);
       return 'unconfirmed';
     }
+    // The forge cannot compare and delete, so a human may have acted between the read and the removal. Checked after the removal.
+    if (await this.humanChangedSince(block, watermark)) return this.handBack(block, idempotencyKey);
     await this.finish(block, idempotencyKey);
     return 'released';
+  }
+
+  // Whether anyone other than the authenticated ForgeHands account changed the label after the watermark. An unreadable history counts
+  // as a change: the ticket then goes to a human rather than back to the queue.
+  private async humanChangedSince(block: Readonly<OwnedProviderBlock>, watermark: number): Promise<boolean> {
+    const { forge, logger } = this.host;
+    try {
+      const events = await forge.labelEvents?.(block.repository, block.number, block.subject);
+      if (!events) return true;
+      return events.some((event) => event.id > watermark && event.actor !== block.actor);
+    } catch (error) {
+      logger.error('provider block: the label history could not be read after the removal:', (error as Error)?.message);
+      return true;
+    }
+  }
+
+  // A human changed the ticket in the window. The blocked label is put back and the ticket is handed over, so the human's change is not
+  // silently overridden; the release is not recorded, and the block is dropped by the caller.
+  private async handBack(block: Readonly<OwnedProviderBlock>, idempotencyKey: string): Promise<'handed_over'> {
+    const { jobs, handOverTarget, logger } = this.host;
+    const job = jobs.list().find((entry) => entry.id === block.job);
+    const target = job?.event
+      ? targetOf(job.event)
+      : { repository: block.repository, number: block.number, pullRequest: block.subject === 'pull' };
+    const marked = await handOverTarget(
+      target,
+      'ForgeHands: a provider block was being released, but the label was changed by a person at the same time. The ticket is handed back to you.',
+      { reason: 'blocked' },
+    );
+    if (!marked)
+      logger.error('provider block: the hand-back of', block.repository + '#' + block.number, 'did not complete');
+    const now = this.host.now();
+    await jobs.commitMeta('provider_releases', (draft) => without(draft, idempotencyKey), now);
+    return 'handed_over';
   }
 
   // The queue handoff: the recovered job waits again with its infrastructure budget reset, and the release is recorded in the same write.

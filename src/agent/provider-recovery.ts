@@ -49,7 +49,7 @@ export interface ProviderRecoveryPort {
     block: Readonly<OwnedProviderBlock>;
     revision: string;
     idempotencyKey: string;
-  }): Promise<'released' | 'already_released' | 'precondition_changed' | 'unconfirmed'>;
+  }): Promise<'released' | 'already_released' | 'precondition_changed' | 'handed_over' | 'unconfirmed'>;
 }
 
 /** The key of one release: the same block (and label add receipt) always maps to the same key, so a retried release is recognised. */
@@ -130,7 +130,8 @@ export class ProviderRecovery {
 
       const result = await port.commitOwnedRelease({ block, revision, idempotencyKey });
       if (result === 'released' || result === 'already_released') return result;
-      return result === 'precondition_changed' ? 'retained' : 'retry';
+      // A human changed the ticket in the window: the block is decided against, and the ticket is with the human.
+      return result === 'precondition_changed' || result === 'handed_over' ? 'retained' : 'retry';
     } catch {
       return 'retry';
     }
