@@ -30,6 +30,12 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: provider block settings (optional)
+
+- **Nothing to do.** Four settings are new: `PROVIDER_BLOCK_RELEASE` (default `1`), `PROVIDER_BLOCK_SWEEP_LIMIT` (default `5`, 1 to 20), `PROVIDER_BLOCK_QUIET_MINUTES` (default `120`, 0 to 10080) and `PROVIDER_BLOCK_MAX_RELEASES` (default `2`, 1 to 5). The defaults keep the behaviour of the current release: the release stays on, and five blocks are swept per pass.
+- **Switching the release off.** `PROVIDER_BLOCK_RELEASE=0` records no new provider block and releases none. The blocks already in the ledger are kept untouched, so a later switch back on resumes them. Until then a ticket with a provider block stays with the human.
+- **Invalid values stop the start.** A value outside its range, or one that is not a whole number (`PROVIDER_BLOCK_RELEASE` takes only `0` or `1`), stops the start with a message that names the variable.
+
 ## Upgrading to the next release: run history directories are lower-case
 
 Run history directories are now named with the owner and the repository in lower case, whatever casing the forge or your configuration used. Before, `Marcel/ForgeHands` and `marcel/forgehands` could each get a directory of their own. Digests written before the upgrade stay where they are, but ForgeHands reads only the lower-case directory, so an old directory with capitals in its name is no longer read, and its digests are no longer shown to new runs or pruned by retention. Merge them once, in `history/` beside `JOBS_FILE` and in `.forgehands/history/` of `WORKSPACE_DIR` if you use the workspace copy:

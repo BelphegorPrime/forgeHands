@@ -1,8 +1,8 @@
 import { dirname, isAbsolute, normalize } from 'node:path';
 import { configNumber, decodeBinaryFlag } from '../../config-decoders.ts';
 import { SCENARIO_NAMES } from '../../e2e/scenarios.ts';
-import type { E2eConfig } from '../../types.ts';
-import { REPO, positiveInt, switchDefault } from './primitives.ts';
+import type { DirectConfig, E2eConfig } from '../../types.ts';
+import { REPO, positiveInt, switchDefault, wholeOf } from './primitives.ts';
 
 // DELETE_AFTER_DAYS and DELETE_FAILED_AFTER_DAYS: whole days, 0 = off (DELETE_FAILED_AFTER_DAYS: 0 means the DELETE_AFTER_DAYS value).
 export function deleteDays(value: string | undefined, name: string): number {
@@ -53,6 +53,17 @@ export function diskFreeGbOf(value: string | undefined): number {
   const decoded = configNumber(0, 100000, false)(value);
   if (!decoded.ok) throw new Error('DISK_MIN_FREE_GB must be a number of gigabytes between 0 and 100000');
   return decoded.value;
+}
+
+// PROVIDER_BLOCK_RELEASE is a 0/1 switch (on by default). The sweep limit, quiet minutes and releases per block are whole numbers
+// within the bounds the README gives; the quiet minutes are returned as milliseconds.
+export function providerBlocksOf(env: NodeJS.ProcessEnv): DirectConfig['providerBlocks'] {
+  return {
+    release: switchDefault(env.PROVIDER_BLOCK_RELEASE, true, 'PROVIDER_BLOCK_RELEASE'),
+    sweepLimit: positiveInt(env.PROVIDER_BLOCK_SWEEP_LIMIT, 5, 'PROVIDER_BLOCK_SWEEP_LIMIT', 20) as number,
+    quietMs: wholeOf(env.PROVIDER_BLOCK_QUIET_MINUTES, 120, 'PROVIDER_BLOCK_QUIET_MINUTES', 10080) * 60000,
+    maxReleases: positiveInt(env.PROVIDER_BLOCK_MAX_RELEASES, 2, 'PROVIDER_BLOCK_MAX_RELEASES', 5) as number,
+  };
 }
 
 // OPERATOR_LABEL: a label name of at most 50 characters (Forgejo's limit) without a comma (the label lists of the prompts are comma separated).

@@ -23,6 +23,7 @@ import {
   operatorLabelOf,
   parseE2e,
   parseRunHistory,
+  providerBlocksOf,
   remindDays,
   revertRateAlertOf,
   reviewSwitch,
@@ -226,6 +227,7 @@ export function parseDirectConfig(
     }),
     routes,
     releaseSuggestion: parseReleaseSuggestion(env, routes),
+    providerBlocks: providerBlocksOf(env),
     attemptPublicModels: new Set(
       (env.ATTEMPT_PUBLIC_MODELS ?? '')
         .split(',')
