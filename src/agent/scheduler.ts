@@ -759,6 +759,7 @@ export class Scheduler {
         job.event.repository.full_name !== this.host.config.legacyReleasePreparation.repository ||
         job.created <= this.host.config.legacyReleasePreparation.from ||
         job.legacyReleasePrepared ||
+        job.legacyReleaseStop ||
         (job.next_try && job.next_try > now)
       )
         return false;
@@ -777,9 +778,20 @@ export class Scheduler {
         },
         job,
       );
-      if (outcome === 'prepared') job.legacyReleasePrepared = true;
-      // The persisted native admission stays queued and owns the release slot; never hand it to the ordinary watcher.
-      job.next_try = this.host.now() + (outcome === 'pending' ? 30_000 : 60_000);
+      if (outcome.status === 'deferred') return false;
+      if (outcome.status === 'prepared') job.legacyReleasePrepared = true;
+      if (outcome.status === 'stop') job.legacyReleaseStop = outcome.reason;
+      if (outcome.status === 'retry' || outcome.status === 'pending') {
+        const polling = outcome.status === 'pending';
+        const field = polling ? 'legacyReleasePolls' : 'legacyReleaseChecks';
+        const limit = polling ? 10 : 3;
+        const previous = job[field] ?? 0;
+        job[field] = Number.isSafeInteger(previous) && previous >= 0 ? Math.min(previous + 1, limit) : limit;
+        if (job[field] >= limit) job.legacyReleaseStop = polling ? 'poll_limit' : 'read_limit';
+      }
+      // Preserve the quarantine/slot, including on uncertain starts, and never tell RunWatcher about this session.
+      if (job.legacyReleaseStop || job.legacyReleasePrepared) delete job.next_try;
+      else job.next_try = this.host.now() + (outcome.status === 'pending' ? 30_000 : 60_000);
       return true;
     }
     // A direct call must not bypass a control hold.

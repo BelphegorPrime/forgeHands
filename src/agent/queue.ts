@@ -40,7 +40,21 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
       ? 'paused by control API'
       : 'held by control API';
   }
-  if (isHeldRelease(host.config, job)) return 'release held';
+  if (isHeldRelease(host.config, job)) {
+    switch (job.legacyReleaseStop) {
+      case 'unverified':
+        return 'release held: request validation failed; operator review needed';
+      case 'start_unconfirmed':
+        return 'release held: start not confirmed; check isolated worker before requesting again';
+      case 'draft_invalid':
+        return 'release held: draft missing or invalid; operator review needed';
+      case 'read_limit':
+        return 'release held: read retry limit reached; operator review needed';
+      case 'poll_limit':
+        return 'release held: preparation did not finish in time; check isolated worker';
+    }
+    return job.legacyReleasePrepared ? 'release held: private draft ready for review' : 'release held';
+  }
   if (job.status === 'waiting') {
     return (
       waitedFor(blockers.get(repository + '#' + job.event.issue.number), 'waiting behind blocked ticket') ??
