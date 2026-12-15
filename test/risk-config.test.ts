@@ -152,8 +152,6 @@ const enforced = (rule, extra = {}) => ({ mode: 'enforced', rules: [rule], ...ex
 const reviewPrerequisite = 'MERGE_POLICY: risk of owner/hello can request a security review and needs ';
 const publishersPrerequisite =
   'MERGE_POLICY: risk of owner/hello names checks and needs trusted_check_publishers: the dedicated CI account logins whose check statuses count (never the pull request worker)';
-const inactive =
-  'MERGE_POLICY: risk mode "enforced" of owner/hello is not active yet; set "mode": "advisory" or omit it';
 const reviewer = { SECURITY_REVIEWERS: 'security-test-bot' };
 const dedicatedSensitive = () => {
   const routes = JSON.parse(sensitiveRoutes());
@@ -210,17 +208,20 @@ for (const field of ['required_checks', 'migration_proof_checks']) {
   });
 }
 
-test('risk startup: enforced is never active, even with no gates or all prerequisites satisfied', () => {
-  assert.throws(() => loadStartupRisk(enforced(lowRule)), { message: inactive });
-  assert.throws(
-    () =>
-      loadStartupRisk(enforced({ ...fullRule, severity: 'high' }, { trusted_check_publishers: ['ci-test-bot'] }), {
-        ...reviewer,
-        ...fakeToken,
-        LABEL_ROUTES: JSON.stringify(dedicatedSensitive()),
-      }),
-    { message: inactive },
+test('risk startup: enforced starts with no gates, and with every prerequisite of its gates satisfied', () => {
+  const plain = loadStartupRisk(enforced(lowRule));
+  assert.equal(plain.mergePolicy.get('owner/hello').risk.mode, 'enforced');
+  const complete = loadStartupRisk(
+    enforced({ ...fullRule, severity: 'high' }, { trusted_check_publishers: ['ci-test-bot'] }),
+    {
+      ...reviewer,
+      ...fakeToken,
+      LABEL_ROUTES: JSON.stringify(dedicatedSensitive()),
+    },
   );
+  const risk = complete.mergePolicy.get('owner/hello').risk;
+  assert.equal(risk.mode, 'enforced');
+  assert.deepEqual(risk.trustedCheckPublishers, ['ci-test-bot']);
 });
 
 test('MERGE_POLICY risk: revision ignores false gates and repeated deny entries, but follows deny precedence', () => {

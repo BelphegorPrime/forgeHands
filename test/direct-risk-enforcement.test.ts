@@ -783,3 +783,47 @@ test('enforced risk mode refuses when this look has no assessment, instead of me
   assert.equal(await made.merger.handle(approvedEvent()), 'risk_unavailable');
   assert.ok(!made.forgejo.wrote().includes('POST /pulls/34/merge'));
 });
+
+test('enforced risk mode from the normal config path merges a low-risk pull request without changing the policy in the test', async () => {
+  // The policy is parsed from MERGE_POLICY exactly as a deployment loads it; nothing flips its mode after the load.
+  const head = '5'.repeat(40);
+  const base = '6'.repeat(40);
+  const made = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: {
+        state: 'open',
+        merged: false,
+        mergeable: true,
+        title: 'Fix it',
+        head: { ref: 'ai/issue-26', sha: head },
+        merge_base: base,
+        labels: [{ name: 'ai:approved' }],
+      },
+      ['GET ' + API + '/pulls/34/files']: [{ filename: 'docs/a.md' }],
+      ['GET ' + API + '/git/commits/' + head]: { created: '2026-11-15T10:00:00Z' },
+      ['GET ' + API + '/commits/' + head + '/status']: { state: 'success', total_count: 2 },
+    }),
+    {
+      MERGE_POLICY: JSON.stringify({
+        'owner/hello': {
+          deny: ['compose.yaml'],
+          risk: { mode: 'enforced', rules: [{ id: 'docs', severity: 'low', paths: ['docs/**'] }] },
+        },
+      }),
+    },
+  );
+  assert.equal(made.config.mergePolicy.get('owner/hello').risk.mode, 'enforced');
+  made.merger.forge.riskDiff = async (_repository, _number, sha) => ({
+    status: 'complete',
+    head: sha,
+    mergeBase: base,
+    changes: [{ path: 'docs/a.md', kind: 'modified' }],
+  });
+
+  assert.equal(await made.merger.handle(approvedEvent()), 'merged');
+  assert.ok(made.forgejo.wrote().includes('POST /pulls/34/merge'));
+  assert.match(
+    commentsOf(made.forgejo).at(-1),
+    /merged: approved by the reviewer, CI green, no protected path touched\./,
+  );
+});
