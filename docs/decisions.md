@@ -126,9 +126,9 @@ Agents read compact, redacted digests of earlier runs from files that ForgeHands
 
 A ticket with a known open dependency keeps waiting and starts automatically when the last blocker closes; the guard is checked again just before the worker starts. `ai:escalate` is for scope gaps in the ticket body only.
 
-## Phase 1 does not wait for the Phase 3 workflow engine (2026-12-06, #183, #188)
+## Phase 1 does not wait for the Phase 3 workflow engine (2026-12-06, #188)
 
-#188 (audit trail, replay) ships with current routing and run provenance and leaves workflow revision and stage unset; #183 (risk gates) uses existing mechanisms (exact-head named CI checks, the independent security review, the human hand-off) and stays advisory, with no existing merge guard relaxed. Workflow-specific parts follow with #177/#178.
+#188 (audit trail, replay) ships with current routing and run provenance and leaves workflow revision and stage unset. Workflow-specific parts follow with #177/#178. The part about #183 staying advisory is superseded by "Enforced risk mode is active" (2026-12-15, #1389).
 
 ## #175 owns the shared decision contract (2026-12-06, #175, #162)
 
