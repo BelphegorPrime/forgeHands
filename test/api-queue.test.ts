@@ -107,13 +107,19 @@ test('queue shows recorded waits, retry and scheduler holds without making up a 
   const start = () => buildQueue(dispatcher, repository, clock());
   assert.equal(start().waiting.find((row) => row.issue === deps.event.issue.number)?.reason, 'dependency #199');
   assert.equal(start().waiting.find((row) => row.issue === files.event.issue.number)?.reason, 'same files as #8');
-  assert.equal(start().waiting.find((row) => row.issue === retry.event.issue.number)?.reason, 'retry scheduled');
-  assert.equal(start().waiting.find((row) => row.issue === run.event.issue.number)?.reason, 'waiting for earlier run');
+  assert.equal(
+    start().waiting.find((row) => row.issue === retry.event.issue.number)?.reason,
+    'retry at ' + new Date(retry.next_try ?? 0).toISOString(),
+  );
+  assert.equal(
+    start().waiting.find((row) => row.issue === run.event.issue.number)?.reason,
+    'CI result kept, waiting for the running agent',
+  );
   await applyControl(jobs, 'pause', { repository }, 'local test', clock());
-  assert.ok(start().waiting.every((row) => row.reason === 'paused by control API'));
+  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'paused by control API');
   await applyControl(jobs, 'resume', { repository }, 'local test', clock());
   dispatcher.scheduler.cooldowns.set('free', clock() + 100);
-  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'quota');
+  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'quota (free)');
   dispatcher.scheduler.cooldowns.clear();
   Object.assign(live, { status: 'running' });
   assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'global limit');

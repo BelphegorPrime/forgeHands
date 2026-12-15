@@ -83,7 +83,7 @@ test('status counts infrastructure retries separately and keeps queued retries a
     body.issues.find((issue: { issue: string }) => issue.issue === 'owner/hello#1').state,
     /^queued: waiting for infrastructure retry$/,
   );
-  assert.match(html, /Review \/ error retries<\/th><th>Infrastructure failures<\/th><th>Cost/);
+  assert.match(html, /Review \/ error retries<\/th><th>Infrastructure failures<\/th><th>Tokens/);
   assert.match(html, /<td>2 \/ 4<\/td><td>3<\/td>/);
   for (const view of [json, html]) assert.doesNotMatch(view, /private-conversation|private-failure-detail/);
 });

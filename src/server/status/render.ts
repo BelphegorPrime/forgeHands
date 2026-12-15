@@ -63,14 +63,14 @@ function renderSummary(status: Status): string {
         sum.error_retries +
         '</td><td>' +
         sum.infra_failures +
-        '</td><td>$' +
-        sum.cost.toFixed(2) +
+        '</td><td>' +
+        (sum.tokens?.total ?? '-') +
         '</td></tr>'
       );
     }),
   );
   return (
-    '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Rounds without commit</th><th>Review / error retries</th><th>Infrastructure failures</th><th>Cost</th></tr>\n' +
+    '<table><tr><th>Repository</th><th>Window</th><th>Merged (no human)</th><th>Reverted merges</th><th>Blocked</th><th>Split</th><th>Median / p90 to merge</th><th>Rounds per merged</th><th>Rounds without commit</th><th>Review / error retries</th><th>Infrastructure failures</th><th>Tokens</th></tr>\n' +
     rows.join('\n') +
     '</table>'
   );

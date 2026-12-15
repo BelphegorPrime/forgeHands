@@ -50,6 +50,7 @@ import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import type { AuditEvent, AuditGap, AuditInput, AuditSnapshot } from './audit.ts';
 import { AuditLedger, type AuditDiagnostic } from './audit-ledger.ts';
 import { DecisionLedger, type DecisionResult } from './decision-ledger.ts';
+import { isTicketRecord, type TicketRecord } from './release-tickets.ts';
 export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
 export type { DecisionResult } from './decision-ledger.ts';
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
@@ -122,6 +123,10 @@ export type LedgerMeta = {
   idle_alert?: { since: number | null; alerted: boolean };
   control_limits?: RuntimeLimitRecord;
   limit_override?: LimitRecord;
+  /** The state of each ticket release, keyed by a hash of its instance, repository, tag and merge commit (see release/ticket-journal.ts). */
+  release_tickets?: Record<string, TicketRecord>;
+  /** When the release ticket state of the old `.release-tickets` directory was imported; set once, so the directory is never read again. */
+  release_tickets_imported?: number;
 };
 
 // A copy a commit may change freely. A record keyed by a name taken from outside stays prototype-less, so a name such as `__proto__` stays plain data.
@@ -908,6 +913,7 @@ const META: Collection = {
     for (const [name, valid] of [
       ['provider_blocks', isProviderBlock],
       ['provider_releases', isProviderRelease],
+      ['release_tickets', isTicketRecord],
     ] as const) {
       const raw_map = raw[name];
       if (!isObject(raw_map)) continue;
@@ -919,6 +925,12 @@ const META: Collection = {
       }
       if (Object.keys(kept).length) Object.assign(store.ledgerMeta, { [name]: kept });
     }
+    if (
+      typeof raw.release_tickets_imported === 'number' &&
+      Number.isSafeInteger(raw.release_tickets_imported) &&
+      raw.release_tickets_imported >= 0
+    )
+      store.ledgerMeta.release_tickets_imported = raw.release_tickets_imported;
     if (raw.control_limits !== undefined) {
       const limits = decodeRuntimeLimitRecord(raw.control_limits);
       if (limits) store.ledgerMeta.control_limits = limits;
@@ -1291,12 +1303,14 @@ export type JobLedger = Pick<
   | 'clearPrioritySetter'
   | 'closedTickets'
   | 'commitMeta'
+  | 'createDecision'
   | 'dedupe'
   | 'epicGaps'
   | 'epicSweeps'
   | 'file'
   | 'filedFindings'
   | 'findings'
+  | 'getDecision'
   | 'getLabels'
   | 'goneChecks'
   | 'hasExhaustionSplit'
@@ -1307,6 +1321,7 @@ export type JobLedger = Pick<
   | 'labels'
   | 'list'
   | 'listAttempts'
+  | 'listDecisions'
   | 'load'
   | 'markClosed'
   | 'markDeletedInForge'
@@ -1335,4 +1350,5 @@ export type JobLedger = Pick<
   | 'stalled'
   | 'stuck'
   | 'updateAttempt'
+  | 'updateDecision'
 >;

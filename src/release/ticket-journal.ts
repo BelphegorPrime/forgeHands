@@ -1,154 +1,103 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { JobLedger } from '../store/job-store.ts';
+import { isTicketRecord, type TicketRecord } from '../store/release-tickets.ts';
 
-/**
- * The state of one ticket release, kept until a restart: "tagged" once the tag exists, "released" once the release is read back.
- * With an artifact check the release waits in "awaiting_artifact" and ends in one of the artifact or deployment states below.
- * It lives in its own private directory, like the held intents, because the job ledger holds worker jobs only.
- */
-export type TicketState =
-  | 'tagged'
-  | 'released'
-  | 'awaiting_artifact'
-  | 'artifact_verified'
-  | 'artifact_timeout'
-  | 'artifact_mismatch'
-  | 'deployment_proposed'
-  | 'deployment_blocked';
-
-/** States of a release whose tag and release are on the forge: a replayed delivery changes nothing in any of them. */
-export const releasedStates: ReadonlySet<TicketState> = new Set<TicketState>([
-  'released',
-  'awaiting_artifact',
-  'artifact_verified',
-  'artifact_timeout',
-  'artifact_mismatch',
-  'deployment_proposed',
-  'deployment_blocked',
-]);
-
-export interface TicketRecord {
-  state: TicketState;
-  repository: string;
-  tag: string;
-  commitSha: string;
-  updatedAt: number;
-  /** The version of the release (no leading v), kept with the wait so that a restart needs no other read. */
-  version?: string;
-  /** The release pull request the feedback and the deployment link go to. */
-  pullRequest?: number;
-  /** Epoch milliseconds after which a missing artifact is a timeout (awaiting_artifact only). */
-  deadline?: number;
-  /** Why the state was reached, one fixed word (artifact_timeout, deployment_blocked, ...). Never forge text. */
-  reason?: string;
-  /** The deployment pull request, once it is opened or found. */
-  deployment?: { repository: string; pullRequest: number };
-}
-
-const states: ReadonlySet<string> = new Set<string>(['tagged', ...releasedStates]);
+export { releasedStates, type TicketRecord, type TicketState } from '../store/release-tickets.ts';
 
 const maxRecordBytes = 4096;
 
-// A record is what this module wrote: a known state, the release it names, and only the optional fields of this version.
-function parseRecord(text: string): TicketRecord {
-  const row = JSON.parse(text) as TicketRecord;
-  if (
-    typeof row !== 'object' ||
-    row === null ||
-    !states.has(row.state) ||
-    typeof row.repository !== 'string' ||
-    typeof row.tag !== 'string' ||
-    typeof row.commitSha !== 'string' ||
-    (row.deadline !== undefined && !Number.isSafeInteger(row.deadline)) ||
-    (row.pullRequest !== undefined && !Number.isSafeInteger(row.pullRequest))
-  )
-    throw new Error('ticket record is not valid');
-  return row;
-}
-
+/**
+ * The state of the ticket releases. It lives in the job ledger (meta.release_tickets), because a restart must continue
+ * from it and the ledger is the state that survives one. A release ticket written by an older version in the
+ * `.release-tickets` directory is imported once, on first use, and the directory is not written again.
+ */
 export class TicketJournal {
-  private readonly directory: string;
+  // Only the two members the journal uses: the ledger's meta and its commit.
+  private readonly jobs: Pick<JobLedger, 'meta' | 'commitMeta'>;
+  private readonly legacyDirectory: string | undefined;
+  private imported: Promise<void> | null = null;
 
-  constructor(directory: string) {
-    this.directory = directory;
+  constructor(jobs: Pick<JobLedger, 'meta' | 'commitMeta'>, legacyDirectory?: string) {
+    this.jobs = jobs;
+    this.legacyDirectory = legacyDirectory;
   }
 
-  private slot(instance: string, repository: string, tag: string, commitSha: string): string {
-    const key = createHash('sha256').update([instance, repository, tag, commitSha].join('\n')).digest('hex');
-    return join(this.directory, key + '.json');
+  /** The ledger key of one release: a hash of the instance, repository, tag and merge commit, so the same tag on two instances never collides. */
+  private key(instance: string, repository: string, tag: string, commitSha: string): string {
+    return createHash('sha256').update([instance, repository, tag, commitSha].join('\n')).digest('hex');
   }
 
-  /** The record for one release, or null. Throws when the directory is missing, not private or the record is unreadable: the caller blocks. */
+  /** The record for one release, or null. Throws when the ledger or an old record cannot be read: the caller blocks. */
   async read(instance: string, repository: string, tag: string, commitSha: string): Promise<TicketRecord | null> {
-    await this.checkDirectory();
-    const file = this.slot(instance, repository, tag, commitSha);
-    let text: string;
-    try {
-      const info = await stat(file);
-      if (!info.isFile() || info.size > maxRecordBytes) throw new Error('invalid ticket record');
-      text = await readFile(file, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
-    const row = parseRecord(text);
+    await this.ready();
+    const row = this.jobs.meta.release_tickets?.[this.key(instance, repository, tag, commitSha)];
+    if (row === undefined) return null;
     if (row.repository !== repository || row.tag !== tag || row.commitSha !== commitSha)
       throw new Error('ticket record does not match its release');
-    return row;
+    return structuredClone(row);
   }
 
-  /**
-   * Every record of this instance that still waits for its artifact. The directory is read completely or the call throws: a
-   * record that cannot be read is not silently skipped.
-   */
+  /** Every record of this instance that still waits for its artifact. */
   async waiting(instance: string): Promise<TicketRecord[]> {
-    await this.checkDirectory();
-    const names = await readdir(this.directory);
+    await this.ready();
     const rows: TicketRecord[] = [];
-    for (const name of names) {
-      if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
-      const file = join(this.directory, name);
-      const info = await stat(file);
-      if (!info.isFile() || info.size > maxRecordBytes) throw new Error('invalid ticket record');
-      const row = parseRecord(await readFile(file, 'utf8'));
-      if (this.slot(instance, row.repository, row.tag, row.commitSha) !== file) continue;
-      if (row.state === 'awaiting_artifact') rows.push(row);
+    for (const [key, row] of Object.entries(this.jobs.meta.release_tickets ?? {})) {
+      if (row.state !== 'awaiting_artifact') continue;
+      if (this.key(instance, row.repository, row.tag, row.commitSha) !== key) continue;
+      rows.push(structuredClone(row));
     }
     return rows;
   }
 
-  /** Writes the state atomically: a temporary file is synced and renamed over the record. */
+  /** Writes the state through the ledger: the change is on disk when the call resolves, and a failed write is rolled back by the ledger. */
   async write(instance: string, record: Omit<TicketRecord, 'updatedAt'>): Promise<void> {
-    await this.checkDirectory();
-    const body = JSON.stringify({ version: 1, ...record, updatedAt: Date.now() }) + '\n';
-    if (Buffer.byteLength(body) > maxRecordBytes) throw new Error('ticket record too large');
-    const file = this.slot(instance, record.repository, record.tag, record.commitSha);
-    const temp = join(this.directory, '.' + randomUUID() + '.tmp');
-    const handle = await open(temp, 'wx', 0o600);
-    try {
-      await handle.writeFile(body);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    try {
-      await rename(temp, file);
-    } finally {
-      await unlink(temp).catch(() => undefined);
-    }
-    const dir = await open(this.directory, constants.O_RDONLY | constants.O_DIRECTORY);
-    try {
-      await dir.sync();
-    } finally {
-      await dir.close();
-    }
+    await this.ready();
+    const now = Date.now();
+    const row: TicketRecord = { ...record, updatedAt: now };
+    if (Buffer.byteLength(JSON.stringify(row)) > maxRecordBytes) throw new Error('ticket record too large');
+    const key = this.key(instance, record.repository, record.tag, record.commitSha);
+    await this.jobs.commitMeta('release_tickets', (draft) => ({ ...draft, [key]: row }), now);
   }
 
-  private async checkDirectory(): Promise<void> {
-    const info = await stat(this.directory).catch(() => null);
-    if (!info?.isDirectory()) throw new Error('ticket journal directory is missing');
-    if (info.mode & 0o077) throw new Error('ticket journal directory is not private');
+  // The import runs once per process and is retried after a failure, so a release never writes over state it has not read.
+  private ready(): Promise<void> {
+    this.imported ??= this.importLegacy().catch((error: unknown) => {
+      this.imported = null;
+      throw error;
+    });
+    return this.imported;
   }
+
+  private async importLegacy(): Promise<void> {
+    if (this.jobs.meta.release_tickets_imported !== undefined) return;
+    const rows = this.legacyDirectory ? await readLegacy(this.legacyDirectory) : new Map<string, TicketRecord>();
+    const now = Date.now();
+    if (rows.size > 0) {
+      await this.jobs.commitMeta('release_tickets', (draft) => ({ ...draft, ...Object.fromEntries(rows) }), now);
+    }
+    await this.jobs.commitMeta('release_tickets_imported', () => now, now);
+  }
+}
+
+// The old records are named by their key. A missing directory has nothing to import; an unreadable record throws, so the release is blocked
+// instead of silently losing the state of a release that is waiting for its artifact.
+async function readLegacy(directory: string): Promise<Map<string, TicketRecord>> {
+  const rows = new Map<string, TicketRecord>();
+  const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (names === null) return rows;
+  for (const name of names) {
+    if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
+    const file = join(directory, name);
+    const info = await stat(file);
+    if (!info.isFile() || info.size > maxRecordBytes) throw new Error('invalid ticket record');
+    const row: unknown = JSON.parse(await readFile(file, 'utf8'));
+    if (!isTicketRecord(row)) throw new Error('ticket record is not valid');
+    rows.set(name.slice(0, -'.json'.length), row);
+  }
+  return rows;
 }

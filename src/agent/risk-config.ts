@@ -177,7 +177,8 @@ export function parseRiskPolicy(
   return { mode, revision, rules, trustedCheckPublishers };
 }
 
-// Explain missing prerequisites before refusing enforcement. A complete configuration still cannot activate it.
+// An enforced policy starts only with the operator-owned prerequisites its gates need: a named reviewer list and a dedicated security review route,
+// and the trusted check publishers when checks are named. Each missing one is a startup error that names it.
 export function assertRiskStartup(
   policy: Map<string, MergeRule>,
   ctx: { securityReviewers: Set<string> | null; routes: Map<string, Route> },
@@ -204,8 +205,5 @@ export function assertRiskStartup(
           repository +
           ' names checks and needs trusted_check_publishers: the dedicated CI account logins whose check statuses count (never the pull request worker)',
       );
-    throw new Error(
-      'MERGE_POLICY: risk mode "enforced" of ' + repository + ' is not active yet; set "mode": "advisory" or omit it',
-    );
   }
 }

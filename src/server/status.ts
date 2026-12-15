@@ -4,6 +4,7 @@ import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts
 import { notifyChannels } from '../notify/config.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
+import { decisionInboxSnapshot } from './decision-inbox.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
 import type { StatusInputs } from './status/inputs.ts';
@@ -95,6 +96,7 @@ export function buildStatus(inputs: StatusInputs): Status {
     },
     ...breakersSection(config, jobs, now),
     summary: summarySection(config, jobs, now),
+    decision_inbox: decisionInboxSnapshot(config, jobs.listDecisions(), now),
     attempt_analytics: attemptAnalytics(jobs, now, config.allowedRepos, {
       routes: new Set(config.routes.keys()),
       models: config.attemptPublicModels,
