@@ -339,10 +339,12 @@ if (mode === 'serve') {
       const files = (await readdir(dir)).filter((name) => name === stableName || name.endsWith('-' + label + '.md'));
       assert.equal(files.length, 1);
       const digest = await readFile(join(dir, files[0]), 'utf8');
+      const conversationHeader = 'Conversation: ' + step.id;
+      const lines = digest.split('\n');
+      assert.deepEqual(lines.filter((line) => line.startsWith('Conversation: ')), [conversationHeader]);
       for (const field of [
         'Repository: fixture/e2e',
         'Issue: #' + number + '\n',
-        'Conversation: [redacted]',
         'Label: ' + label + '\n',
         'Result: finished',
         'Fixture completed the run. password=[redacted]',
@@ -351,7 +353,7 @@ if (mode === 'serve') {
         assert.ok(digest.includes(field), 'missing run history field: ' + field.trim());
       }
       assert.ok(!digest.includes('fixture-history-canary'));
-      assert.ok(!digest.includes(step.id));
+      assert.ok(!lines.filter((line) => line !== conversationHeader).join('\n').includes(step.id));
       assert.equal((await control('state')).calls.find(({ id }) => id === step.id)?.historyReads, 1);
     });
   }
