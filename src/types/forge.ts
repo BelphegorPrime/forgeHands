@@ -399,6 +399,10 @@ export interface Forge {
   pullsByHead?(repository: string, head: string): Promise<Json[]>;
   /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
   createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
+  /** The commit a tag points at, or null when the tag does not exist. Throws on any other failure. */
+  tagCommit?(repository: string, tag: string): Promise<string | null>;
+  /** Creates a lightweight tag at a full commit id. Throws when the forge refuses; the caller reads the tag back to confirm it. */
+  createTag?(repository: string, tag: string, commitSha: string): Promise<void>;
   /** Publishes a release for a tag at a commit (not a draft). Throws when the forge refuses; the caller reads the release back to confirm it. */
   createRelease?(
     repository: string,

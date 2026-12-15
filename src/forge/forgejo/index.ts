@@ -710,6 +710,20 @@ export class ForgejoForge implements Forge {
   ): Promise<void> {
     await this.call(repository, 'POST', '/pulls', input);
   }
+  async tagCommit(repository: string, tag: string): Promise<string | null> {
+    let answer: Json;
+    try {
+      answer = await this.call(repository, 'GET', '/tags/' + encodeURIComponent(tag));
+    } catch (error) {
+      if (/HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+    const sha = (answer as { commit?: { sha?: unknown } } | null)?.commit?.sha;
+    return typeof sha === 'string' ? sha : null;
+  }
+  async createTag(repository: string, tag: string, commitSha: string): Promise<void> {
+    await this.call(repository, 'POST', '/tags', { tag_name: tag, target: commitSha, message: '' });
+  }
   async createRelease(
     repository: string,
     input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
