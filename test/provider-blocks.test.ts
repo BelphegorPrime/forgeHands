@@ -79,8 +79,8 @@ function breaker() {
     snapshot() {
       return { state: this.recoveredAt === null ? 'open' : 'closed', since: null, retry_at: null, trial_until: null };
     },
-    recoveryClosedAt(tier) {
-      return tier === 'free' ? this.recoveredAt : null;
+    recoveryClosedAt() {
+      return this.recoveredAt;
     },
   };
 }
@@ -105,7 +105,10 @@ afterEach(async () => {
 });
 
 const config = (extra = {}) => ({
-  routes: new Map([['ai:ready', { tier: 'free', profile: 'worker' }]]),
+  routes: new Map([
+    ['ai:ready', { tier: 'free', profile: 'worker' }],
+    ['ai:fallback', { tier: 'backup', profile: 'worker' }],
+  ]),
   blockedLabel: 'ai:blocked',
   dryRun: false,
   dryRunRepos: new Set(),
@@ -293,4 +296,40 @@ test('no block is recorded when the forge cannot give the label history before t
   const mark = await blocks().watermark(job);
   assert.equal(mark, null);
   assert.equal(await blocks().record(job, 'free', 0), false);
+});
+
+test('a job that ran on its fallback route releases the block of the fallback tier', async () => {
+  const job = exhaustedJob();
+  Object.assign(job, { fell_back: 'ai:fallback' });
+  const mark = await blocks().watermark(job);
+  fake.add('ai:blocked', 'forgehands', t0);
+  assert.equal(await blocks().record(job, 'backup', mark), true);
+  tier.recoveredAt = t0 + 500;
+  assert.equal(await blocks().sweep(), true);
+  assert.equal(job.status, 'queued');
+  assert.deepEqual(
+    fake.labels.map((label) => label.name),
+    ['ai:ready'],
+  );
+});
+
+test('a block survives a restart: the reloaded ledger releases it once', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  await jobs.persist(clock);
+  const reloaded = new JobStore(jobs.file, quiet);
+  await reloaded.load();
+  tier.recoveredAt = t0 + 500;
+  const host = new ProviderBlocks({
+    config: config(),
+    forge: fake.forge,
+    jobs: reloaded,
+    breaker: tier,
+    logger: quiet,
+    now: () => clock,
+  });
+  assert.equal(await host.sweep(), true);
+  assert.equal(reloaded.list().find((entry) => entry.id === job.id).status, 'queued');
+  assert.equal(reloaded.meta.provider_blocks, undefined);
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 1);
 });

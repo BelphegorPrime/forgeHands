@@ -17,6 +17,12 @@ import {
 // Each release reads the forge, so a backlog is worked off over several passes rather than in one long one.
 export const PROVIDER_BLOCK_SWEEP_LIMIT = 5;
 
+// The map without one key; an empty map becomes undefined so that the ledger key is removed.
+function without<T>(map: Record<string, T> | undefined, key: string): Record<string, T> | undefined {
+  const { [key]: _gone, ...rest } = map ?? {};
+  return Object.keys(rest).length ? rest : undefined;
+}
+
 export interface ProviderBlocksHost {
   config: DirectConfig;
   forge: Forge;
@@ -131,14 +137,7 @@ export class ProviderBlocks implements ProviderRecoveryPort {
       const { block } = record;
       const labels = await this.host.forge.labelsOf(block.repository, block.number, block.subject);
       if (labels.some((label) => label.name === block.label)) {
-        await this.host.jobs.commitMeta(
-          'provider_releases',
-          (draft) => {
-            const { [key]: _gone, ...rest } = draft ?? {};
-            return Object.keys(rest).length ? rest : undefined;
-          },
-          this.host.now(),
-        );
+        await this.host.jobs.commitMeta('provider_releases', (draft) => without(draft, key), this.host.now());
         return 'missing';
       }
       // The label is gone after the intent: the removal happened, so only the queue handoff may be missing.
@@ -170,6 +169,8 @@ export class ProviderBlocks implements ProviderRecoveryPort {
       const snapshot = breaker.snapshot(block.tier);
       const closedAt = breaker.recoveryClosedAt(block.tier);
       const route = config.routes.get(block.route);
+      // A job that ran on its fallback route failed on that route's tier, so the block belongs to that tier.
+      const fellBack = job?.fell_back ? config.routes.get(job.fell_back) : undefined;
       const held = job ? (jobs.activeByKey(job.key)?.id ?? block.job) !== block.job : false;
       const subject = {
         repository: block.repository,
@@ -180,7 +181,7 @@ export class ProviderBlocks implements ProviderRecoveryPort {
         route: block.route,
         open,
         held,
-        routeEligible: route?.tier === block.tier,
+        routeEligible: route?.tier === block.tier || fellBack?.tier === block.tier,
         // The handover is still this job's only while the job is failed: a job a human re-queued no longer owns the block.
         providerHandoverJob: job?.status === 'failed' ? job.id : null,
       };
@@ -265,23 +266,9 @@ export class ProviderBlocks implements ProviderRecoveryPort {
   private async drop(key: string, released: boolean): Promise<void> {
     const { jobs } = this.host;
     const now = this.host.now();
-    await jobs.commitMeta(
-      'provider_blocks',
-      (draft) => {
-        const { [key]: _gone, ...rest } = draft ?? {};
-        return Object.keys(rest).length ? rest : undefined;
-      },
-      now,
-    );
+    await jobs.commitMeta('provider_blocks', (draft) => without(draft, key), now);
     if (released) {
-      await jobs.commitMeta(
-        'provider_releases',
-        (draft) => {
-          const { [key]: _gone, ...rest } = draft ?? {};
-          return Object.keys(rest).length ? rest : undefined;
-        },
-        now,
-      );
+      await jobs.commitMeta('provider_releases', (draft) => without(draft, key), now);
     }
   }
 }
