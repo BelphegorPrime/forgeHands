@@ -210,6 +210,7 @@ export interface LogConfig {
 }
 
 export interface DirectConfig extends BaseConfig {
+  legacyReleasePreparation?: import('./release/legacy-scheduler.ts').LegacySchedulerOptions;
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;
@@ -804,6 +805,8 @@ export interface Job {
   releaseAuthorization?: ReleaseAuthorization;
   /** A release admission stays quarantined even when its proof is invalid or its former label route is repurposed. */
   heldRelease?: true;
+  /** A private preparation draft exists; this is never publication approval. */
+  legacyReleasePrepared?: true;
   /** Internally staged; never supplied by a webhook or ticket. */
   hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
