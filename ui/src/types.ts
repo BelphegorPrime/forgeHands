@@ -292,4 +292,49 @@ export interface DashboardStatus {
     reason_links: Record<string, string>;
   }[];
   factory: FactoryStatus;
+  /** The decision inbox (DECISION_INBOX=1). Absent from older servers; empty while the feature is off. */
+  decision_inbox?: DecisionInboxSnapshot;
+}
+
+export interface DecisionOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface DecisionItem {
+  id: string;
+  version: number;
+  repository: string;
+  issue: number;
+  pr: number | null;
+  issue_url: string | null;
+  pr_url: string | null;
+  kind: string;
+  status: 'pending' | 'resolved' | 'rejected' | 'deferred' | 'expired' | 'stale';
+  reason: string;
+  scope: string;
+  options: DecisionOption[];
+  recommendation: string;
+  risk: string;
+  provenance: string;
+  evidence: { type: string; id: string; sha?: string }[];
+  createdAt: string;
+  expiresAt: string;
+  stale: boolean;
+  resolvable: boolean;
+}
+
+export interface DecisionPage {
+  items: DecisionItem[];
+  page: number;
+  limit: number;
+  total: number;
+}
+
+export interface DecisionInboxSnapshot {
+  enabled: boolean;
+  pending_count: number;
+  oldest_pending_age_seconds: number;
+  items: DecisionItem[];
 }

@@ -5,6 +5,7 @@ import {
   CircleDashed,
   ClipboardCheck,
   Clock3,
+  Inbox,
   Coins,
   GitPullRequest,
   HeartPulse,
@@ -21,6 +22,7 @@ import { decodeJsonText } from '../../src/utils/json-decoder.ts';
 import { ControlPanel } from './components/control-panel.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
+import { DecisionInboxPanel } from './components/decision-inbox.tsx';
 import { QueuePanel } from './components/queue-view.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
@@ -52,12 +54,13 @@ import type {
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
-type Page = 'overview' | 'tickets' | 'waiting' | 'repositories' | 'health' | 'queue';
+type Page = 'overview' | 'tickets' | 'waiting' | 'decisions' | 'repositories' | 'health' | 'queue';
 
 const pageNames: Record<Page, string> = {
   overview: 'Overview',
   tickets: 'Tickets',
   waiting: 'Waiting for human',
+  decisions: 'Decisions',
   repositories: 'Repositories',
   health: 'Factory health',
   queue: 'Queue',
@@ -510,6 +513,11 @@ function App() {
         <a className={'nav-item ' + (page === 'waiting' ? 'active' : '')} href="#/waiting">
           <UserRound size={17} /> Waiting for human <span>{waitingForProject.length}</span>
         </a>
+        {status?.decision_inbox?.enabled && (
+          <a className={'nav-item ' + (page === 'decisions' ? 'active' : '')} href="#/decisions">
+            <Inbox size={17} /> Decisions <span>{status.decision_inbox.pending_count}</span>
+          </a>
+        )}
         <a className={'nav-item ' + (page === 'repositories' ? 'active' : '')} href="#/repositories">
           <Layers3 size={17} /> Repositories <span>{visibleEntries.length}</span>
         </a>
@@ -936,6 +944,7 @@ function App() {
             </>
           )}
           {page === 'queue' && <QueuePanel repositories={projects} generated={status?.generated} />}
+          {page === 'decisions' && <DecisionInboxPanel snapshot={status?.decision_inbox} repositories={projects} />}
 
           {page === 'tickets' && (
             <Card className="panel tickets-panel" id="tickets">

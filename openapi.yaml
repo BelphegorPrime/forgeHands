@@ -1443,6 +1443,7 @@ components:
           factory,
         ]
       properties:
+        decision_inbox: { $ref: "#/components/schemas/DecisionInboxSnapshot" }
         control: { $ref: "#/components/schemas/ControlSnapshot" }
         generated: *statusGenerated
         limits: *statusLimits
