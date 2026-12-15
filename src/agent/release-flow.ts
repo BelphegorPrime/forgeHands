@@ -8,7 +8,7 @@ import type { DirectConfig, ForgeEvent, Logger, ReleaseAuthorization } from '../
 import type { JobLedger } from '../store/jobs.ts';
 import type { ReleasePlanHost } from '../release/plan-agent.ts';
 import { addReleasePlanAgentJob } from '../release/plan-agent.ts';
-import { denyRelease, releaseDecision } from './release-admission.ts';
+import { denyRelease, isHeldRelease, releaseDecision } from './release-admission.ts';
 
 // The release and hotfix entries of the dispatcher, as functions over a narrow host. The dispatcher keeps its methods and delegates here,
 // so the webhook and HTTP callers do not change. The admitted release events are shared with enqueueOne through `admittedReleases`.
@@ -148,6 +148,7 @@ export async function enqueueRelease(
   host: ReleaseFlowHost,
   event: ForgeEvent,
   evidence: ReleaseAuthorization,
+  recordDenial?: () => Promise<void>,
 ): Promise<{ status: string }> {
   if (
     event.type !== 'issues.labeled' ||
@@ -161,7 +162,8 @@ export async function enqueueRelease(
     !Number.isSafeInteger(evidence.issue) ||
     evidence.issue < 1 ||
     !evidence.login ||
-    evidence.login !== event.sender?.login?.toLowerCase() ||
+    typeof event.sender?.login !== 'string' ||
+    evidence.login !== event.sender.login.toLowerCase() ||
     !evidence.deliveryId.trim()
   )
     return { status: 'release_not_confirmed' };
@@ -174,6 +176,7 @@ export async function enqueueRelease(
     const decision = releaseDecision(host.config, authorization);
     if (decision === 'ignore') return { status: 'release_ignored' };
     if (decision === 'unauthorized') {
+      await recordDenial?.();
       await denyRelease(host, authorization);
       return { status: 'release_denied' };
     }
@@ -189,6 +192,13 @@ export async function enqueueRelease(
     )
       return { status: 'release_replay' };
     if (host.jobs.activeByKey(host.issueKey(copy) + ':' + label)) return { status: 'duplicate_job' };
+    const repo = repository.toLowerCase();
+    if (
+      host.jobs
+        .list(true)
+        .some((job) => job.event.repository.full_name.toLowerCase() === repo && isHeldRelease(host.config, job))
+    )
+      return { status: 'release_repository_busy' };
 
     admittedReleases.set(copy, authorization);
     try {

@@ -658,8 +658,8 @@ export class Dispatcher {
   }
 
   // Only the authenticated webhook boundary may call this entry. Admission does not start a conversation.
-  enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization): Promise<{ status: string }> {
-    return enqueueRelease(this.releaseHost, event, evidence);
+  enqueueRelease(event: ForgeEvent, evidence: ReleaseAuthorization, recordDenial?: () => Promise<void>) {
+    return enqueueRelease(this.releaseHost, event, evidence, recordDenial);
   }
 
   enqueueReleasePlanAgent(repository: string, issue: number) {

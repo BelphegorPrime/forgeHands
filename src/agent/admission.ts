@@ -144,7 +144,7 @@ export class Admission {
     const route = this.host.config().routes.get(label);
     if (!route) throw new Error('no route for label ' + label);
     if (route.kind === 'release_plan') return { status: 'ignored' };
-    if (route.kind === 'release' && !authorization) return { status: 'release_not_admitted' };
+    if ((route.kind === 'release') !== Boolean(authorization)) return { status: 'release_not_admitted' };
     await this.host.humanTookOver(event);
     // A body edit asks for a second review of the same head, which the one-job-per-commit rule would drop.
     const key = event.same_head_review
@@ -266,7 +266,7 @@ export class Admission {
       label,
       event: { ...event, label },
       status: open.length ? 'waiting' : 'queued',
-      ...(authorization ? { releaseAuthorization: authorization } : {}),
+      ...(authorization ? { releaseAuthorization: authorization, heldRelease: true as const } : {}),
       ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
       ...(root !== event.issue.number ? { root } : {}),
       created: this.host.now(),

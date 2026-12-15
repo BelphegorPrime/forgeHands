@@ -1,8 +1,9 @@
 import { isDry } from '../dry.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { QueueEntry, QueueView } from '../types/queue.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';
+import { isHeldRelease } from './release-admission.ts';
 import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
 import { localWaits } from './waits.ts';
@@ -39,6 +40,7 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
       ? 'paused by control API'
       : 'held by control API';
   }
+  if (isHeldRelease(host.config, job)) return 'release held';
   if (job.status === 'waiting') {
     return (
       waitedFor(blockers.get(repository + '#' + job.event.issue.number), 'waiting behind blocked ticket') ??
@@ -48,7 +50,6 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
       (job.waiting_for_run ? 'waiting for earlier run' : 'waiting for scheduler')
     );
   }
-  if (host.config.routes.get(job.label)?.kind === 'release') return 'release held';
   if (!host.config.routes.has(job.label)) return 'route unavailable';
   if (isDry(host.config, repository)) return 'dry run';
   if (job.next_try && job.next_try > now) return 'retry scheduled';
@@ -90,7 +91,7 @@ export function buildQueue(host: QueueHost, repository: string, now: number): Qu
       issue: issue.number,
       title: issue.title || 'Ticket #' + issue.number,
       url: safeUrl(issue.html_url),
-      kind: host.config.routes.get(job.label)?.kind ?? 'issue',
+      kind: isHeldRelease(host.config, job) ? 'release' : (host.config.routes.get(job.label)?.kind ?? 'issue'),
       priority: Math.max(source.value, inherited),
       priority_source: inherited > source.value ? null : source.label,
       root: job.root ?? issue.number,
