@@ -11,8 +11,29 @@ export interface Summary {
   infra_failures: number;
   infra_by_kind: Record<string, number>;
   cost: number;
+  /** Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported a counter. */
+  tokens: SpentTokens | null;
   /** Merges ForgeHands made in the window whose revert was merged; ratio 0 to 1, null without merges. */
   revert_rate: RevertRate;
+}
+
+/** Tokens spent (prompt, completion, reasoning); a counter nobody reported is null, and so is the total when none did. */
+export interface SpentTokens {
+  prompt: number | null;
+  completion: number | null;
+  reasoning: number | null;
+  total: number | null;
+}
+
+/** One open ticket of the token ranking; `tokens` is prompt + completion + reasoning. */
+export interface ExpensiveIssue {
+  issue: string;
+  issue_url: string | null;
+  title: string;
+  rounds: number;
+  tokens: number;
+  cost: number | null;
+  runs: number;
 }
 
 export interface RevertRate {
@@ -245,7 +266,9 @@ export interface DashboardStatus {
     }
   >;
   issues: Issue[];
-  /** The ten open issue tickets with the highest known cost, most first; empty when none has a cost. */
+  /** The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. */
+  expensive: ExpensiveIssue[];
+  /** The ten open issue tickets with the highest known cost, most first; kept as reported, not shown on the dashboard. */
   most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
   /** Bounded, newest-first last-assessed risk snapshots under the current policy revision. */
   risk_assessments: RiskAssessment[];

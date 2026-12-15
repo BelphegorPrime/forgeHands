@@ -6,6 +6,7 @@ import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
+import type { SpentTokens } from '../../utils/usage.ts';
 import type { Factory } from '../factory.ts';
 
 // The part a run plays, classified from the configured route kind (see issueRows); absent for a route that is unknown or has no role.
@@ -70,6 +71,9 @@ export interface Summary {
   error_retries: number;
   infra_failures: number;
   infra_by_kind: Record<string, number>;
+  // Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Shown in place of money.
+  tokens: SpentTokens | null;
+  // The reported cost, kept as data only: it arrives with the token read and is never summed into a headline figure.
   cost: number;
 }
 

@@ -1284,6 +1284,7 @@ components:
           summary,
           issues,
           risk_assessments,
+          expensive,
           most_expensive_open_issues,
           waiting_for_human,
           factory,
@@ -1318,8 +1319,12 @@ components:
                     last_7_days: *tierWindow
                     last_30_days: *tierWindow
         issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        expensive:
+          description: The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. The dashboard ranks by this.
+          type: array
+          items: { $ref: "#/components/schemas/ExpensiveIssue" }
         most_expensive_open_issues:
-          description: The ten open issue tickets with the highest known cost, most first. Always an array, empty when no open ticket has a cost.
+          description: The ten open issue tickets with the highest known cost, most first. Kept as reported data; the dashboard does not rank or show money. Always an array, empty when no open ticket has a cost.
           type: array
           items:
             type: object
@@ -1350,6 +1355,7 @@ components:
           error_retries,
           infra_failures,
           infra_by_kind,
+          tokens,
           cost,
           revert_rate,
         ]
@@ -1370,7 +1376,20 @@ components:
         error_retries: { type: number }
         infra_failures: { type: number }
         infra_by_kind: { type: object, additionalProperties: { type: number } }
-        cost: { type: number }
+        tokens:
+          description: Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Additive; replaces money on the dashboard.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [prompt, completion, reasoning, total]
+              properties:
+                prompt: { type: [number, "null"] }
+                completion: { type: [number, "null"] }
+                reasoning: { type: [number, "null"] }
+                total: { type: [number, "null"] }
+        cost:
+          description: The reported cost, kept as data; not a headline figure on the dashboard.
+          type: number
         revert_rate: { $ref: "#/components/schemas/RevertRate" }
     RevertRate:
       type: object

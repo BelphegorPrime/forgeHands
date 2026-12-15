@@ -30,7 +30,7 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
-import { expensiveRanking, formatRunCost, roleLabel, tokenRows } from './run-usage.ts';
+import { formatTokenCount, roleLabel, spentOf, sumSpent, tokenRanking, tokenRows } from './run-usage.ts';
 import type {
   CloneBreakerStatus,
   DashboardStatus,
@@ -60,12 +60,6 @@ function hashPage(): Page {
   return Object.hasOwn(pageNames, value) ? (value as Page) : 'overview';
 }
 
-const money = (amount: number) =>
-  new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 2,
-  }).format(amount);
 const shortDate = (value: string | null) =>
   value
     ? new Intl.DateTimeFormat(undefined, {
@@ -210,9 +204,7 @@ function RiskAssessments({ assessments, project }: { assessments: RiskAssessment
             </TableHeader>
             <TableBody>
               {visible.map((assessment) => (
-                <TableRow
-                  key={assessment.repository + '#' + assessment.pull_request + '@' + assessment.head}
-                >
+                <TableRow key={assessment.repository + '#' + assessment.pull_request + '@' + assessment.head}>
                   <TableCell>
                     <span className="repo-name">
                       {assessment.repository} #{assessment.pull_request}
@@ -303,8 +295,8 @@ function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
   );
 }
 
-// One block of counters with its cost; a dash marks a value no run reported, so an unknown cost never reads as zero.
-function UsageList({ title, tokens, cost }: { title: string; tokens?: RunTokens | null; cost?: number | null }) {
+// One block of counters; a dash marks a value no run reported, so an unknown count never reads as zero.
+function UsageList({ title, tokens }: { title: string; tokens?: RunTokens | null }) {
   return (
     <div className="usage-block">
       <strong>{title}</strong>
@@ -315,10 +307,6 @@ function UsageList({ title, tokens, cost }: { title: string; tokens?: RunTokens 
             <dd>{row.value}</dd>
           </div>
         ))}
-        <div>
-          <dt>Cost</dt>
-          <dd>{formatRunCost(cost)}</dd>
-        </div>
       </dl>
     </div>
   );
@@ -330,16 +318,15 @@ function UsageDetail({ issue }: { issue: Issue }) {
   const roles = Object.entries(issue.usage_by_role ?? {}) as [RunRole, RunUsage][];
   return (
     <div className="usage-detail">
-      <UsageList title="Ticket total" tokens={issue.usage.tokens} cost={issue.usage.cost} />
+      <UsageList title="Ticket total" tokens={issue.usage.tokens} />
       {roles.map(([role, usage]) => (
-        <UsageList key={role} title={roleLabel(role)} tokens={usage.tokens} cost={usage.cost} />
+        <UsageList key={role} title={roleLabel(role)} tokens={usage.tokens} />
       ))}
       {issue.runs.map((run, index) => (
         <UsageList
           key={index}
           title={`${run.label} · ${run.kind}${run.role ? ' · ' + roleLabel(run.role) : ''}`}
           tokens={run.tokens}
-          cost={run.cost}
         />
       ))}
     </div>
@@ -444,7 +431,7 @@ function App() {
     return match ? match[1] : '';
   };
   const matchesProject = (issue: Issue) => project === 'all' || issueRepository(issue) === project;
-  const expensive = expensiveRanking(status?.most_expensive_open_issues);
+  const expensive = tokenRanking(status?.expensive);
   const waitingForProject =
     status?.waiting_for_human.filter((entry) => project === 'all' || entry.repository === project) ?? [];
   const operatorTickets =
@@ -455,16 +442,18 @@ function App() {
   const waitingForHuman = new Set(
     status?.waiting_for_human.map((entry) => entry.repository.toLowerCase() + '#' + entry.issue),
   );
+  const tokenSums: NonNullable<Summary['tokens']>[] = [];
   const totals = visibleEntries.reduce(
     (result, [, repository]) => {
       const summary: Summary = repository[windowKey];
       result.merged += summary.merged;
       result.blocked += summary.blocked;
-      result.cost += summary.cost;
+      if (summary.tokens) tokenSums.push(summary.tokens);
       return result;
     },
-    { merged: 0, blocked: 0, cost: 0 },
+    { merged: 0, blocked: 0 },
   );
+  const spent = sumSpent(tokenSums);
   const visibleIssues =
     listedIssues(status?.issues ?? []).filter(
       (issue) =>
@@ -637,8 +626,8 @@ function App() {
               />
               <Metric
                 icon={Coins}
-                label="Run cost"
-                value={money(totals.cost)}
+                label="Tokens spent"
+                value={formatTokenCount(spent?.total ?? null)}
                 detail={windowKey === 'last_7_days' ? 'Across the last 7 days' : 'Across the last 30 days'}
                 tone="tone-rose"
               />
@@ -719,8 +708,10 @@ function App() {
               <Card className="panel overview-expensive">
                 <CardHeader className="panel-header">
                   <div>
-                    <CardTitle>Most expensive open tickets</CardTitle>
-                    <p className="panel-subtitle">Known cost of the open tickets, most first</p>
+                    <CardTitle>Most tokens in open tickets</CardTitle>
+                    <p className="panel-subtitle">
+                      Tokens spent (prompt, completion, reasoning) by the open tickets, most first
+                    </p>
                   </div>
                 </CardHeader>
                 <CardContent className="attention-content">
@@ -737,11 +728,11 @@ function App() {
                           <strong>{entry.issue}</strong>
                           <small>{entry.title || 'Untitled ticket'}</small>
                         </span>
-                        <Badge variant="secondary">{formatRunCost(entry.cost)}</Badge>
+                        <Badge variant="secondary">{formatTokenCount(entry.tokens)} tokens</Badge>
                       </a>
                     ))
                   ) : (
-                    <div className="attention-empty">No open ticket has a known cost yet</div>
+                    <div className="attention-empty">No open ticket has reported tokens yet</div>
                   )}
                 </CardContent>
               </Card>
@@ -775,7 +766,7 @@ function App() {
                           <TableHead>Rounds without commit</TableHead>
                           <TableHead>Retries</TableHead>
                           <TableHead>Infrastructure failures</TableHead>
-                          <TableHead className="align-right">Cost</TableHead>
+                          <TableHead className="align-right">Tokens</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -801,7 +792,13 @@ function App() {
                                 {summary.review_retries} / {summary.error_retries}
                               </TableCell>
                               <TableCell>{summary.infra_failures}</TableCell>
-                              <TableCell className="align-right">{money(summary.cost)}</TableCell>
+                              <TableCell className="align-right">
+                                {formatTokenCount(summary.tokens?.total ?? null)}
+                                <span className="table-muted">
+                                  {' '}
+                                  ({formatTokenCount(summary.tokens?.prompt ?? null)} prompt)
+                                </span>
+                              </TableCell>
                             </TableRow>
                           );
                         })}
@@ -926,7 +923,7 @@ function App() {
                         <TableHead>Current runs</TableHead>
                         <TableHead>Rounds</TableHead>
                         <TableHead>Last started</TableHead>
-                        <TableHead className="align-right">Cost</TableHead>
+                        <TableHead className="align-right">Tokens</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -982,7 +979,9 @@ function App() {
                             <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
                             <TableCell className="align-right">
                               <details className="usage-details">
-                                <summary>{formatRunCost(issue.usage?.cost ?? null)}</summary>
+                                <summary>
+                                  {formatTokenCount(spentOf(issue.usage?.tokens)?.total ?? null)} tokens
+                                </summary>
                                 <UsageDetail issue={issue} />
                               </details>
                             </TableCell>

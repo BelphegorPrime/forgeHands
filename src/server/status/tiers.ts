@@ -4,7 +4,7 @@ import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
 import { percentile } from '../../utils/stats.ts';
-import { addTokens, roundCost } from '../../utils/usage.ts';
+import { addTokens, roundCost, spentTokens } from '../../utils/usage.ts';
 import { FIX_ROUND_KINDS } from './jobs.ts';
 import { DAY_MS } from './shared.ts';
 import type { Summary, TierStats, TierTokens } from './types.ts';
@@ -72,6 +72,7 @@ function summarize(
       infra_by_kind: Object.fromEntries(
         INFRA_KINDS.map((kind) => [kind, fresh.reduce((sum, job) => sum + (job.infra_failures?.[kind] ?? 0), 0)]),
       ),
+      tokens: spentTokens(fresh.map((job) => job.tokens)),
       cost: roundCost(fresh.reduce((sum, job) => sum + (job.cost || 0), 0)),
     };
   }
