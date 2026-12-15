@@ -76,6 +76,10 @@ function forgejo({ pull = false } = {}) {
 function breaker() {
   return {
     recoveredAt: null,
+    failedAt: null,
+    lastFailureAt() {
+      return this.failedAt;
+    },
     snapshot() {
       return { state: this.recoveredAt === null ? 'open' : 'closed', since: null, retry_at: null, trial_until: null };
     },
@@ -91,6 +95,8 @@ let jobs;
 let clock;
 let fake;
 let tier;
+// What ProviderBlocks hands over to a human: the event, the text and the reason, one entry per hand-over.
+let handedOver;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'provider-blocks-'));
@@ -98,6 +104,7 @@ beforeEach(async () => {
   clock = t0 + 1000;
   fake = forgejo();
   tier = breaker();
+  handedOver = [];
 });
 
 afterEach(async () => {
@@ -112,17 +119,21 @@ const config = (extra = {}) => ({
   blockedLabel: 'ai:blocked',
   dryRun: false,
   dryRunRepos: new Set(),
+  providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 2 },
   ...extra,
 });
 
-function blocks(extra = {}) {
+function blocks(extra = {}, ledger = jobs) {
   return new ProviderBlocks({
     config: config(extra),
     forge: fake.forge,
-    jobs,
+    jobs: ledger,
     breaker: tier,
     logger: quiet,
     now: () => clock,
+    markForHuman: async (event, text, reason) => {
+      handedOver.push({ event, text, reason });
+    },
   });
 }
 
@@ -320,16 +331,104 @@ test('a block survives a restart: the reloaded ledger releases it once', async (
   const reloaded = new JobStore(jobs.file, quiet);
   await reloaded.load();
   tier.recoveredAt = t0 + 500;
-  const host = new ProviderBlocks({
-    config: config(),
-    forge: fake.forge,
-    jobs: reloaded,
-    breaker: tier,
-    logger: quiet,
-    now: () => clock,
-  });
+  const host = blocks({}, reloaded);
   assert.equal(await host.sweep(), true);
   assert.equal(reloaded.list().find((entry) => entry.id === job.id).status, 'queued');
   assert.equal(reloaded.meta.provider_blocks, undefined);
   assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 1);
+});
+
+test('a provider block is not released while its tier had a provider failure inside the quiet period', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  tier.recoveredAt = t0 + 500;
+  tier.failedAt = t0 + 600;
+  const quieter = { providerBlocks: { release: true, sweepLimit: 5, quietMs: 1000, maxReleases: 2 } };
+  clock = t0 + 1500;
+  assert.equal(await blocks(quieter).sweep(), false, 'the last failure was 900 ms ago');
+  assert.equal(job.status, 'failed');
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 0);
+  assert.ok(Object.values(jobs.meta.provider_blocks).length === 1, 'the block stays for the next pass');
+
+  clock = t0 + 1600;
+  assert.equal(await blocks(quieter).sweep(), true, 'the quiet period has passed since the last failure');
+  assert.equal(job.status, 'queued');
+  assert.equal(jobs.meta.provider_blocks, undefined);
+});
+
+test('a provider block released maxReleases times stays with a human: the release over the cap is refused and handed over', async () => {
+  const job = exhaustedJob();
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    const at = t0 + 10000 * cycle;
+    await handOver(job, { at });
+    tier.recoveredAt = at + 500;
+    clock = at + 1000;
+    assert.equal(await blocks().sweep(), true, 'release ' + cycle + ' is within the cap');
+    assert.equal(job.status, 'queued');
+    job.status = 'failed';
+  }
+  assert.equal(job.provider_releases, 2);
+  assert.equal(handedOver.length, 0);
+
+  const at = t0 + 30000;
+  await handOver(job, { at });
+  tier.recoveredAt = at + 500;
+  clock = at + 1000;
+  assert.equal(await blocks().sweep(), true, 'the block is dropped once a human has it');
+  assert.equal(job.status, 'failed', 'the third release is refused');
+  assert.ok(
+    fake.labels.some((label) => label.name === 'ai:blocked'),
+    'the label stays on the ticket',
+  );
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 2);
+  assert.equal(jobs.meta.provider_blocks, undefined);
+  assert.equal(handedOver.length, 1);
+  assert.equal(handedOver[0].reason, 'infrastructure');
+  assert.equal(handedOver[0].event, job.event);
+});
+
+test('a provider block released maxReleases times keeps its release count across a restart and is then refused', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  tier.recoveredAt = t0 + 500;
+  clock = t0 + 1000;
+  assert.equal(
+    await blocks({ providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 1 } }).sweep(),
+    true,
+  );
+  await jobs.persist(clock);
+
+  const reloaded = new JobStore(jobs.file, quiet);
+  await reloaded.load();
+  const again = reloaded.list().find((entry) => entry.id === job.id);
+  assert.equal(again.provider_releases, 1, 'the job keeps the count of its releases');
+  again.status = 'failed';
+  fake.add('ai:blocked', 'forgehands', t0 + 20000);
+  assert.equal(await blocks({}, reloaded).record(again, 'free', 0), true);
+  const recorded = Object.values(reloaded.meta.provider_blocks)[0];
+  assert.equal(recorded.releases, 1, 'the new block carries the count');
+
+  tier.recoveredAt = t0 + 20500;
+  clock = t0 + 21000;
+  assert.equal(
+    await blocks({ providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 1 } }, reloaded).sweep(),
+    true,
+  );
+  assert.equal(again.status, 'failed', 'the second release is over the cap');
+  assert.equal(handedOver.length, 1);
+});
+
+test('a recovery from before the block was added does not release it, and the block is kept rather than dropped', async () => {
+  tier.recoveredAt = t0 + 500;
+  const job = exhaustedJob();
+  await handOver(job, { at: t0 + 1000 });
+  clock = t0 + 2000;
+  assert.equal(await blocks().sweep(), false, 'the recovery at +500 is older than the block at +1000');
+  assert.equal(job.status, 'failed');
+  assert.equal(Object.values(jobs.meta.provider_blocks).length, 1, 'the block is not dropped as retained');
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 0);
+
+  tier.recoveredAt = t0 + 1500;
+  assert.equal(await blocks().sweep(), true, 'a recovery after the block releases it');
+  assert.equal(job.status, 'queued');
 });

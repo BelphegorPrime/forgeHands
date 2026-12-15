@@ -51,6 +51,12 @@ export class ProviderBreaker {
       : null;
   }
 
+  /** When the tier last had a provider failure (epoch ms), or null. Provider blocks wait for a quiet period after it. */
+  lastFailureAt(tier: string): number | null {
+    const at = this.read(tier).last_failure_at;
+    return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= this.now() ? at : null;
+  }
+
   canStart(tier: string): boolean {
     const snapshot = this.snapshot(tier);
     return snapshot.state === 'closed' || (snapshot.state === 'half_open' && snapshot.trial_until === null);
@@ -151,6 +157,7 @@ export class ProviderBreaker {
         // The admitted trial itself failed: reopen with a fresh hold. Any other conversation: an older in-flight run or an unconfirmed claim, no change.
         if (record.trial && record.trial.conversation === conversation) {
           machine.reopen(record, now, TIMING);
+          record.last_failure_at = now;
           transitions.push([tier, 'half_open', 'open']);
           return { write: true, result: true, onRefused: false };
         }
@@ -159,6 +166,7 @@ export class ProviderBreaker {
       // closed: count failures toward the threshold.
       if (record.failures.some((entry) => entry.conversation === conversation)) return { write: changed, result: false };
       record.failures.push({ conversation, at: now });
+      record.last_failure_at = now;
       if (new Set(record.failures.map((entry) => entry.conversation)).size >= PROVIDER_BREAKER_MIN_CONVERSATIONS) {
         machine.trip(record, now, TIMING);
         transitions.push([tier, 'closed', 'open']);

@@ -215,6 +215,8 @@ export function parseDirectConfig(
   return {
     ...common,
     tracing: parseTracing(env),
+    // Placeholder until the provider block settings are parsed from the environment: release on, no quiet period, two releases.
+    providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 2 },
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,
     legacyReleasePreparation: readLegacySchedulerOptions(env, secretEnv, common, {

@@ -830,3 +830,21 @@ test('a provider trial that cannot be trusted reopens like a clone trial: its ow
     assert.equal(breaker.snapshot('tier-a').state, 'open');
   }
 });
+
+test('the time of the last provider failure of a tier is kept, including a late failure while open, and survives a restart', async () => {
+  await fresh();
+  assert.equal(breaker.lastFailureAt('tier-a'), null);
+  await breaker.reportFailure('tier-a', 'conv-1');
+  t += 1000;
+  await breaker.reportFailure('tier-a', 'conv-2');
+  assert.equal(breaker.lastFailureAt('tier-a'), t);
+  assert.equal(breaker.lastFailureAt('tier-b'), null);
+
+  await breaker.reportFailure('tier-a', 'conv-3');
+  assert.equal(breaker.snapshot('tier-a').state, 'open');
+  assert.equal(breaker.lastFailureAt('tier-a'), t, 'the failure that opened the tier is the last one counted');
+
+  const reopened = new JobStore(file, quiet);
+  await reopened.load();
+  assert.equal(new ProviderBreaker(reopened, () => t, quiet).lastFailureAt('tier-a'), t);
+});

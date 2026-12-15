@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import type { DirectConfig, Job, Logger, ProviderBlockRecord } from '../types.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger, ProviderBlockRecord } from '../types.ts';
 import type { PullRequest } from '../types/forge.ts';
 import { targetOf } from './handover.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
@@ -27,9 +27,11 @@ export interface ProviderBlocksHost {
   config: DirectConfig;
   forge: Forge;
   jobs: JobLedger;
-  breaker: Pick<ProviderBreaker, 'snapshot' | 'recoveryClosedAt'>;
+  breaker: Pick<ProviderBreaker, 'snapshot' | 'recoveryClosedAt' | 'lastFailureAt'>;
   logger: Logger;
   now: () => number;
+  /** The one way to hand a ticket to a human (the dispatcher's markForHuman, which goes through handOver). */
+  markForHuman: (event: ForgeEvent, text: string, reason: string) => Promise<void>;
 }
 
 // Records the provider blocks ForgeHands puts on tickets and releases them once their tier has recovered. A block is owned only when
@@ -42,11 +44,14 @@ export class ProviderBlocks implements ProviderRecoveryPort {
   constructor(host: ProviderBlocksHost) {
     this.host = host;
     // The release is on in every instance: it writes only when the forge gives the complete evidence, and a dry-run repository never writes.
+    const { quietMs, maxReleases } = host.config.providerBlocks;
     this.recovery = new ProviderRecovery({
       enabled: true,
       isDry: (repository) => isDry(host.config, repository),
       now: host.now,
       port: this,
+      quietMs,
+      maxReleases,
     });
   }
 
@@ -99,6 +104,8 @@ export class ProviderBlocks implements ProviderRecoveryPort {
         actor,
         addId: latest.id,
         addedAt: latest.at,
+        // The job's earlier releases carry over: the cap counts a job's releases, not one block's.
+        releases: job.provider_releases ?? 0,
       };
       const key = providerReleaseKey(block);
       await jobs.commitMeta('provider_blocks', (draft) => ({ ...draft, [key]: block }), this.host.now());
@@ -110,21 +117,48 @@ export class ProviderBlocks implements ProviderRecoveryPort {
   }
 
   // One pass: the recorded blocks whose tier has recovered are released, at most PROVIDER_BLOCK_SWEEP_LIMIT per pass. A block that the
-  // release decides against (retained, or no longer eligible) is dropped; one that could not be confirmed stays and is tried again.
+  // release decides against (retained, or over its releases) is dropped; one that could not be confirmed stays and is tried again.
   async sweep(): Promise<boolean> {
-    const { jobs, breaker, logger } = this.host;
+    const { jobs, logger } = this.host;
+    const now = this.host.now();
     const due = Object.entries(jobs.meta.provider_blocks ?? {})
-      .filter(([, block]) => breaker.recoveryClosedAt(block.tier) !== null)
+      .filter(([, block]) => this.due(block, now))
       .slice(0, PROVIDER_BLOCK_SWEEP_LIMIT);
     let changed = false;
     for (const [key, block] of due) {
       const outcome = await this.recovery.release(block);
       if (outcome === 'retry' || outcome === 'disabled' || outcome === 'unsupported') continue;
       logger.log?.('provider block ' + block.repository + '#' + block.number + ': ' + outcome);
+      if (outcome === 'capped') await this.handBack(block);
       await this.drop(key, outcome === 'released' || outcome === 'already_released');
       changed = true;
     }
     return changed;
+  }
+
+  // Only a recovery that came after the block was added counts, and only once the tier has been quiet for quietMs since its last
+  // provider failure. A block not due is kept as it is: an older recovery says nothing about this block.
+  private due(block: ProviderBlockRecord, now: number): boolean {
+    const { breaker, config } = this.host;
+    const closedAt = breaker.recoveryClosedAt(block.tier);
+    if (closedAt === null || closedAt <= block.addedAt) return false;
+    const lastFailureAt = breaker.lastFailureAt(block.tier);
+    return lastFailureAt === null || now - lastFailureAt >= config.providerBlocks.quietMs;
+  }
+
+  // The release cap is reached: the ticket goes to a human through the usual hand-over, and ForgeHands stops releasing it.
+  private async handBack(block: ProviderBlockRecord): Promise<void> {
+    const { jobs, logger, markForHuman } = this.host;
+    const job = jobs.list().find((entry) => entry.id === block.job);
+    if (!job) {
+      logger.error('provider block: no job for the release cap of', block.repository + '#' + block.number);
+      return;
+    }
+    const text =
+      'ForgeHands: the provider outage blocked this ticket again after ' +
+      (block.releases ?? 0) +
+      ' automatic releases; a person decides how it continues.';
+    await markForHuman(job.event, text, 'infrastructure');
   }
 
   // The durable receipt of a release: a release that was confirmed before the restart is not repeated.
@@ -168,6 +202,7 @@ export class ProviderBlocks implements ProviderRecoveryPort {
       const actor = (await forge.agentLogin?.()) ?? null;
       const snapshot = breaker.snapshot(block.tier);
       const closedAt = breaker.recoveryClosedAt(block.tier);
+      const lastFailureAt = breaker.lastFailureAt(block.tier);
       const route = config.routes.get(block.route);
       // A job that ran on its fallback route failed on that route's tier, so the block belongs to that tier.
       const fellBack = job?.fell_back ? config.routes.get(job.fell_back) : undefined;
@@ -186,12 +221,12 @@ export class ProviderBlocks implements ProviderRecoveryPort {
         providerHandoverJob: job?.status === 'failed' ? job.id : null,
       };
       const revision = createHash('sha256')
-        .update(JSON.stringify([subject, latest, closedAt, snapshot.state, actor, job?.status ?? null]))
+        .update(JSON.stringify([subject, latest, closedAt, lastFailureAt, snapshot.state, actor, job?.status ?? null]))
         .digest('hex');
       return {
         current: true,
         revision,
-        recovery: { tier: block.tier, state: snapshot.state, closedAt },
+        recovery: { tier: block.tier, state: snapshot.state, closedAt, lastFailureAt },
         subject,
         authenticatedActor: actor,
         latest: latest
@@ -243,6 +278,7 @@ export class ProviderBlocks implements ProviderRecoveryPort {
     if (job) {
       Object.assign(job, {
         status: 'queued',
+        provider_releases: (job.provider_releases ?? 0) + 1,
         infra_retry: 0,
         infra_since: undefined,
         infra_kind: undefined,
