@@ -875,6 +875,7 @@ export class Dispatcher {
       ...Object.values(this.config.agentSecrets || {}),
       this.config.forgeAccess?.token,
       this.config.epicReviewerMetadataToken,
+      this.config.legacyReleasePreparation?.apiKey,
       ...reviewerKeys,
     ].filter((value): value is string => typeof value === 'string' && value.length > 0);
   }

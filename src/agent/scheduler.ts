@@ -4,6 +4,7 @@ import type { TraceSpan, Tracing } from '../trace.ts';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
 import { isHeldRelease } from './release-admission.ts';
 import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
@@ -153,6 +154,7 @@ function auditRouteToken(label: string): string {
 // What Scheduler reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
 export interface SchedulerHost {
+  sendLegacyPreparation?: typeof fetch;
   config: DirectConfig;
   jobs: JobLedger & Pick<JobStore, 'auditSnapshot'>;
   forge: Forge;
@@ -748,8 +750,38 @@ export class Scheduler {
   async startJob(job: Job, now: number): Promise<boolean> {
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
-    // A legacy release admission is not execution approval, including after a route change.
-    if (isHeldRelease(this.host.config, job)) return false;
+    // A held release never reaches the ordinary route or RunWatcher. This path can only prepare a private draft.
+    if (isHeldRelease(this.host.config, job)) {
+      if (
+        !this.host.config.legacyReleasePreparation ||
+        !this.host.sendLegacyPreparation ||
+        !job.heldRelease ||
+        job.event.repository.full_name !== this.host.config.legacyReleasePreparation.repository ||
+        job.created <= this.host.config.legacyReleasePreparation.from ||
+        job.legacyReleasePrepared ||
+        (job.next_try && job.next_try > now)
+      )
+        return false;
+      const configAtStart = this.host.config;
+      const canProceed = () =>
+        this.host.config === configAtStart &&
+        this.host.jobs.list('queued').includes(job) &&
+        this.holdOf(job, this.host.now(), true) === null;
+      if (!canProceed()) return false;
+      const outcome = await advanceLegacyRelease(
+        {
+          config: this.host.config,
+          forge: this.host.forge,
+          send: this.host.sendLegacyPreparation,
+          canProceed,
+        },
+        job,
+      );
+      if (outcome === 'prepared') job.legacyReleasePrepared = true;
+      // The persisted native admission stays queued and owns the release slot; never hand it to the ordinary watcher.
+      job.next_try = this.host.now() + (outcome === 'pending' ? 30_000 : 60_000);
+      return true;
+    }
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) {
       this.noteControlGate(job, true, now);

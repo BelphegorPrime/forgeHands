@@ -126,6 +126,7 @@ export function runWatcherPort(d: Dispatcher): RunWatcherHost {
 // time, so a replaced member is seen the same way it was before.
 export function schedulerPort(d: Dispatcher): SchedulerHost {
   return {
+    sendLegacyPreparation: (...args) => d.send(...args),
     get config() {
       return d.config;
     },
