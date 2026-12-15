@@ -2,6 +2,18 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Only the end-to-end suite of the GitHub pipeline is an end-to-end test (2026-12-15, #9)
+
+The old scenario suite (`src/e2e/`, its run route and its status) is removed. The end-to-end tests are the ones that run in the GitHub pipeline (`test/ci-e2e/run.sh`, run by `.github/workflows/ghcr.yml` against the built image). Nothing else is called an end-to-end test in code, docs or status. The removal is tracked in its own ticket; until it lands, the old suite is not extended.
+
+## Hotfix tickets are not gated by an end-to-end result (2026-12-15, #9)
+
+A final release needs a green end-to-end result on its last candidate. A hotfix does not: it follows the rule above, and the staging gate is skipped as decided. The operator confirmed this rule on 2026-12-15.
+
+## A release without an end-to-end suite gets one short comment (2026-12-15, #9)
+
+On a repository that has no end-to-end suite, a release ticket gets one short comment that no end-to-end result is checked. It is not silent. The comment is written once per release.
+
 ## Hotfix tickets skip the staging gate (2026-12-15)
 
 The operator accepts that a ticket hotfix (`RELEASE_TICKETS=1`, `HOTFIX_TICKET_LABEL`) is released on a merge with the required checks green and an authorized merger, without the staging workflow of `docs/e2e.md`. The operator judges the faster emergency path more correct than the staged one for urgent dependency bumps. The weaker protection is accepted knowingly. The pull request that carries the hotfix label must itself bring the version bump and the changelog section; ForgeHands does not write version numbers. Release candidates are not hotfixes and use the release label.
