@@ -279,6 +279,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
             {
               repository,
               api,
+              forgeOrigin: origin.origin,
               token: FORGEJO_TOKEN,
               runId: env.RC_ROLLOUT_RUN_ID,
               operator: env.RC_PUBLISH_APPROVER,
