@@ -486,6 +486,97 @@ paths:
         "400": { description: A single repository parameter is required. }
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "404": { description: Queue is unavailable or repository is not allowed. }
+  /api/audit:
+    get:
+      operationId: getAuditTimeline
+      summary: Read one page of the private audit timeline
+      description: >-
+        Reads the audit timeline in sequence order, a page at a time. Needs STATUS_TOKEN (bearer or the signed status session).
+        Without a status token the timeline is closed with 403, even when STATUS_PUBLIC is set; public status never carries audit
+        records. Only the closed fields of an event are returned (no prompt, issue or comment text, no review text, no credentials).
+        A cursor is signed with the status token and bound to the filters and to the high-water sequence of its first page.
+      security: *statusSecurity
+      parameters:
+        - { $ref: "#/components/parameters/AuditRepository" }
+        - { $ref: "#/components/parameters/AuditFrom" }
+        - { $ref: "#/components/parameters/AuditTo" }
+        - { $ref: "#/components/parameters/AuditCorrelation" }
+        - { $ref: "#/components/parameters/AuditLimit" }
+        - { $ref: "#/components/parameters/AuditCursor" }
+      responses:
+        "200":
+          description: A page of events, the gaps that concern the repository, and the cursor of the next page (null on the last page).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditTimeline" }
+        "400": { description: "An unknown or repeated parameter, a malformed value, a reversed range, a page size outside 1 to 100, or a cursor that is malformed, tampered or used with another filter (invalid_cursor)." }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured. STATUS_PUBLIC does not open the audit." }
+        "405": { description: Only GET is allowed. }
+        "409": { description: "cursor_expired: events after the cursor were pruned by retention. cursor_stale: the cursor is ahead of the ledger." }
+  /api/audit/export:
+    get:
+      operationId: exportAuditTimeline
+      summary: Export the audit timeline as paginated NDJSON
+      description: >-
+        The same events and filters as /api/audit, one JSON event per line, as an attachment named forgehands-audit.ndjson.
+        The continuation cursor is in the X-Next-Cursor header (absent on the last page). Needs STATUS_TOKEN, as /api/audit does.
+      security: *statusSecurity
+      parameters:
+        - { $ref: "#/components/parameters/AuditRepository" }
+        - { $ref: "#/components/parameters/AuditFrom" }
+        - { $ref: "#/components/parameters/AuditTo" }
+        - { $ref: "#/components/parameters/AuditCorrelation" }
+        - { $ref: "#/components/parameters/AuditLimit" }
+        - { $ref: "#/components/parameters/AuditCursor" }
+      responses:
+        "200":
+          description: One AuditEvent JSON object per line.
+          headers:
+            X-Next-Cursor: { description: "The cursor of the next page; absent on the last page.", schema: { type: string } }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        "400": { description: Same as /api/audit. }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
+        "409": { description: Same as /api/audit. }
+  /api/audit/replay:
+    get:
+      operationId: replayAuditTicket
+      summary: Replay one ticket from the retained audit evidence
+      description: >-
+        Projects the recorded state of one ticket as of an event (as_of_event) or a UTC time (as_of), or as of the latest
+        retained event when neither is given. Read-only: no agent, forge call or write runs, and nothing is restored. Incomplete
+        history and non-replayable external results are marked in the answer. Needs STATUS_TOKEN.
+      security: *statusSecurity
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          schema: { type: string, example: owner/repo }
+        - name: issue
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: as_of_event
+          in: query
+          description: The eventId (64 hex characters or a UUID) of the last event to include.
+          schema: { type: string }
+        - name: as_of
+          in: query
+          description: A UTC time in the form 2026-01-02T12:00:00Z. Not combined with as_of_event.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The replayed state, the events up to the boundary, completeness and gap markers.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: A missing or malformed selector, or both as_of_event and as_of. }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
+        "404": { $ref: "#/components/responses/NotFound" }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -663,6 +754,42 @@ components:
         Standard Webhooks HMAC-SHA256 over `webhook-id.webhook-timestamp.raw-body`, sent as
         `v1,<base64 signature>`. The timestamp must be within five minutes of server time.
   parameters:
+    AuditRepository:
+      name: repository
+      in: query
+      required: false
+      description: The owner/repository identifier (case-insensitive).
+      schema: { type: string, example: owner/repo }
+    AuditFrom:
+      name: from
+      in: query
+      required: false
+      description: Inclusive lower bound, UTC, ending in Z.
+      schema: { type: string, format: date-time }
+    AuditTo:
+      name: to
+      in: query
+      required: false
+      description: Inclusive upper bound, UTC, ending in Z. Not before from.
+      schema: { type: string, format: date-time }
+    AuditCorrelation:
+      name: correlation
+      in: query
+      required: false
+      description: "The correlation of a ticket (owner/repo#<issue>), of a pull request (owner/repo#pr<number>) or a UUID."
+      schema: { type: string }
+    AuditLimit:
+      name: limit
+      in: query
+      required: false
+      description: Page size, 1 to 100. Default 50.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    AuditCursor:
+      name: cursor
+      in: query
+      required: false
+      description: The nextCursor (or X-Next-Cursor) of the previous page, unchanged.
+      schema: { type: string }
     ShowAll:
       name: all
       in: query
@@ -717,6 +844,20 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    AuditTimeline:
+      type: object
+      required: [events, gaps, retainedFromSequence, highWaterSequence, nextCursor]
+      properties:
+        events:
+          type: array
+          items: { type: object, additionalProperties: true }
+        gaps:
+          type: array
+          description: "Bounded markers of incomplete history (legacy, corrupt_record, unsupported_record, missing_sequence, unpaired_intent, write_failed)."
+          items: { type: object, additionalProperties: true }
+        retainedFromSequence: { type: integer }
+        highWaterSequence: { type: integer }
+        nextCursor: { type: [string, "null"] }
     QueueEntry:
       type: object
       additionalProperties: false

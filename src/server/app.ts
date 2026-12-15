@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
+import { answerAudit } from './audit.ts';
 import {
   controlReason,
   limitsSnapshot,
@@ -206,6 +207,26 @@ export function createApp(
       return json(res, 200, { status: 'ok' });
     }
     const pathname = req.url?.split('?')[0];
+    if (pathname === '/api/audit' || pathname === '/api/audit/export' || pathname === '/api/audit/replay') {
+      // The private audit timeline has its own gate (see audit.ts): it is never served by public status.
+      if (!dispatcher) return json(res, 404, { error: 'not_found' });
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const answer = answerAudit(
+        { config, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
+        {
+          method: req.method ?? '',
+          pathname,
+          search,
+          authorization: req.headers.authorization,
+          cookie: req.headers.cookie,
+          forwardedProto: req.headers['x-forwarded-proto'],
+        },
+      );
+      if (answer) {
+        res.writeHead(answer.status, answer.headers);
+        return res.end(answer.body);
+      }
+    }
     if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
