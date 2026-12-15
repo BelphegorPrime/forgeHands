@@ -320,6 +320,15 @@ export interface Forge {
   /** Issues `number` depends on. */
   dependencies(repository: string, number: number, pagination?: { page: number; limit: number }): Promise<Issue[]>;
   /** Strict release snapshots: reject malformed, inaccessible and incomplete evidence instead of treating it as empty. */
+  readVerifiedReleaseRange?(
+    repository: string,
+    baselineTag: string,
+  ): Promise<{
+    baselineTag: string;
+    baseline: string;
+    source: string;
+    changes: readonly { sha: string; subject: string }[];
+  } | null>;
   getReleaseIssue?(repository: string, number: number): Promise<Issue>;
   releaseDependencies?(repository: string, number: number): Promise<readonly { state: 'open' | 'closed' }[]>;
   /** Issues that depend on `number`. */
