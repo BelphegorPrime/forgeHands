@@ -34,9 +34,50 @@ export interface TierStats {
   merged_share: number | null;
 }
 
+/** The part a run plays, from the configured route kind; absent for a route without a role. */
+export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';
+
+/** Token counters one run reported. A counter no run reported is absent; an explicit 0 is a value. */
+export interface RunTokens {
+  prompt?: number;
+  completion?: number;
+  cache_read?: number;
+  cache_write?: number;
+  reasoning?: number;
+}
+
+/** The five counters of a ticket's total, each summed over its runs (zero-filled, never absent). */
+export interface TokenTotals {
+  prompt: number;
+  completion: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+}
+
+/** Sums over the runs that reported them; `tokens` and `cost` are null when no run did (never 0). */
+export interface UsageSum {
+  tokens: TokenTotals | null;
+  cost: number | null;
+  runs: number;
+  reported: number;
+}
+
+/** Sums of one role's runs; a counter or cost no run of the role reported is absent. */
+export interface RunUsage {
+  tokens?: RunTokens;
+  cost?: number;
+}
+
+/** A ticket's usage over every job of it, with the same sums per route kind. */
+export interface IssueUsage extends UsageSum {
+  by_kind: Record<string, UsageSum>;
+}
+
 export interface Run {
   label: string;
   kind: string;
+  role?: RunRole;
   status: string;
   result?: string;
   conversation: string | null;
@@ -44,6 +85,7 @@ export interface Run {
   started: string | null;
   finished: string | null;
   cost: number | null;
+  tokens?: RunTokens;
 }
 
 export interface Issue {
@@ -63,6 +105,10 @@ export interface Issue {
   merge_decision?: { reason: string; at: string };
   closed?: true;
   runs: Run[];
+  /** Missing on an older status response; the usage of every job of the ticket otherwise. */
+  usage?: IssueUsage;
+  /** Totals of the classified runs by role; absent when no run has a role. */
+  usage_by_role?: Partial<Record<RunRole, RunUsage>>;
 }
 
 /** The factory health section of /status.json (see src/server/factory.ts). Counts by action, kind, reason or result count from `since`. */
@@ -199,6 +245,8 @@ export interface DashboardStatus {
     }
   >;
   issues: Issue[];
+  /** The ten open issue tickets with the highest known cost, most first; empty when none has a cost. */
+  most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
   /** Bounded, newest-first last-assessed risk snapshots under the current policy revision. */
   risk_assessments: RiskAssessment[];
   waiting_for_human: {

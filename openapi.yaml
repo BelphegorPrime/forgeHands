@@ -1143,6 +1143,7 @@ components:
           summary,
           issues,
           risk_assessments,
+          most_expensive_open_issues,
           waiting_for_human,
           factory,
         ]
@@ -1176,6 +1177,17 @@ components:
                     last_7_days: *tierWindow
                     last_30_days: *tierWindow
         issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        most_expensive_open_issues:
+          description: The ten open issue tickets with the highest known cost, most first. Always an array, empty when no open ticket has a cost.
+          type: array
+          items:
+            type: object
+            required: [issue, issue_url, title, cost]
+            properties:
+              issue: { type: string }
+              issue_url: { type: [string, "null"] }
+              title: { type: string }
+              cost: { type: number }
         risk_assessments:
           description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
           type: array
@@ -1269,6 +1281,10 @@ components:
         started: { type: [string, "null"] }
         finished: { type: [string, "null"] }
         cost: { type: [number, "null"] }
+        role:
+          type: string
+          enum: [planner, worker, reviewer, security_review]
+        tokens: { $ref: "#/components/schemas/RunTokens" }
     StatusRun:
       $ref: "#/components/schemas/Run"
       type: object
@@ -1319,6 +1335,15 @@ components:
             at: { type: string }
         closed: { const: true }
         runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
+        usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage_by_role:
+          type: object
+          additionalProperties: false
+          properties:
+            planner: { $ref: "#/components/schemas/RunUsage" }
+            worker: { $ref: "#/components/schemas/RunUsage" }
+            reviewer: { $ref: "#/components/schemas/RunUsage" }
+            security_review: { $ref: "#/components/schemas/RunUsage" }
     StatusIssue:
       $ref: "#/components/schemas/Issue"
       type: object
