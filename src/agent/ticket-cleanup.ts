@@ -7,6 +7,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
+import { hasLegacyReleaseReservation } from './release-admission.ts';
 import type { Workspace } from './workspace.ts';
 
 // What TicketCleanup reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
@@ -181,7 +182,29 @@ export class TicketCleanup {
         this.host.logger.error('could not prune the workspace history of ' + ticket + ':', error.message);
       }
     }
-    if (isDry(this.host.config, repositoryOfKey(ticket)) || !this.host.jobs.markClosed(ticket)) return false;
+    if (isDry(this.host.config, repositoryOfKey(ticket))) return false;
+    let cancelledRelease = false;
+    if (match) {
+      // A confirmed issue close is the operator's way to cancel a held legacy release.
+      // Keep its evidence for replay protection; never kill a running job or modify other routes.
+      for (const job of this.host.jobs.list(true)) {
+        if (
+          (job.status === 'waiting' || job.status === 'queued') &&
+          job.key.toLowerCase().split(':')[0] === ticket.toLowerCase() &&
+          !job.conversation_id &&
+          hasLegacyReleaseReservation(job)
+        ) {
+          const now = this.host.now();
+          clipProviderRetryWait(job, now);
+          Object.assign(job, { status: 'deleted', finished: now, result: 'release_request_closed' });
+          delete job.waiting_for;
+          delete job.waiting_for_files;
+          cancelledRelease = true;
+        }
+      }
+    }
+    const archived = this.host.jobs.markClosed(ticket);
+    if (!archived && !cancelledRelease) return false;
     await this.host.jobs
       .persist(this.host.now())
       .catch((error) => this.host.logger.error('persist failed:', error.message));
@@ -198,10 +221,16 @@ export class TicketCleanup {
       if (!job.key.split(':')[0].includes('!'))
         tickets.set(job.key.split(':')[0], [...(tickets.get(job.key.split(':')[0]) || []), job]);
     const candidates = [...tickets].filter(([ticket, list]) => {
+      const heldRelease = list.some(
+        (job) =>
+          (job.status === 'waiting' || job.status === 'queued') &&
+          !job.conversation_id &&
+          hasLegacyReleaseReservation(job),
+      );
       if (
         isDry(this.host.config, repositoryOfKey(ticket)) ||
         list.every((job) => job.archived_view) ||
-        list.some((job) => job.status === 'running' || job.status === 'queued')
+        (!heldRelease && list.some((job) => job.status === 'running' || job.status === 'queued'))
       )
         return false;
       const checked = this.closedChecked.get(ticket);
@@ -212,6 +241,7 @@ export class TicketCleanup {
       const rounds = countedKinds.filter((kind) => kind === 'pull_request' || kind === 'ci_failure').length;
       const conflictRounds = countedKinds.filter((kind) => kind === 'conflict').length;
       return (
+        heldRelease ||
         list.some((job) => job.status === 'failed' || job.status === 'waiting') ||
         rounds >= this.host.config.maxRounds ||
         conflictRounds >= this.host.config.conflictRounds

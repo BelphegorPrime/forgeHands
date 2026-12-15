@@ -4,6 +4,7 @@ import type { TraceSpan, Tracing } from '../trace.ts';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { isHeldRelease } from './release-admission.ts';
 import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
@@ -747,8 +748,8 @@ export class Scheduler {
   async startJob(job: Job, now: number): Promise<boolean> {
     // The dispatch attempt is timed from entry, but a span is emitted only after the eligibility and route checks below pass.
     const candidateAt = this.host.now();
-    // Release starts stay held until the follow-up ticket validates and serializes them.
-    if (this.host.config.routes.get(job.label)?.kind === 'release') return false;
+    // A legacy release admission is not execution approval, including after a route change.
+    if (isHeldRelease(this.host.config, job)) return false;
     // A direct call must not bypass a control hold.
     if (controlBlocks(this.host.jobs, job)) {
       this.noteControlGate(job, true, now);
