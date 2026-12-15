@@ -1,7 +1,7 @@
 {
   "name": "forgehands",
-  "version": "1.0.0-rc.10",
-  "description": "Forgejo to OpenHands Automation webhook bridge",
+  "version": "1.0.0-rc.9",
+  "description": "Forge (Forgejo, Gitea, GitLab) to OpenHands bridge: runs labelled tickets through pull requests to merge",
   "type": "module",
   "private": true,
   "engines": {
