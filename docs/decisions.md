@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Hotfix tickets skip the staging gate (2026-12-15)
+
+The operator accepts that a ticket hotfix (`RELEASE_TICKETS=1`, `HOTFIX_TICKET_LABEL`) is released on a merge with the required checks green and an authorized merger, without the staging workflow of `docs/e2e.md`. The operator judges the faster emergency path more correct than the staged one for urgent dependency bumps. The weaker protection is accepted knowingly. The pull request that carries the hotfix label must itself bring the version bump and the changelog section; ForgeHands does not write version numbers. Release candidates are not hotfixes and use the release label.
+
 ## Release and hotfix tags are written by ForgeHands with the forge token (2026-12-15)
 
 The operator chose Option A for the release and hotfix flow. A merge that ends a release or hotfix ticket makes ForgeHands itself create the tag and the forge release, in the repository the webhook event came from. The target is never taken from a payload or configuration field, and the repository must be in `ALLOWED_REPOS` and `RELEASE_REPOS`. The writes use the same forge token as the other calls to that forge (`FORGE_TOKEN`, or the instance's token in multi-instance mode). No separate tag token is introduced. The operator accepts that this token can now create tags and releases in every release repository, as it already can create and merge pull requests. The tag-only CI secret path (`FORGEHANDS_RC_TAG_TOKEN`) and the ForgeHands-repository RC workflows are superseded once the new flow replaces them. The mirror and the container image are optional per repository. The README, `openapi.yaml` and `docs/UPGRADING.md` follow when the flow is implemented.
