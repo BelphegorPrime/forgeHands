@@ -286,6 +286,37 @@ moved since confirmation, start a new confirmation on the current protected
 commit. RC releases do not use this input. Stable still requires its usual
 publish flags, a separate confirmation and green CI on the exact merge commit.
 
+### Record the isolated release acceptance
+
+For the Epic #3 acceptance (issue #98), record the hosted and test-host results
+separately. A rehearsal on an older RC is useful, but cannot prove a newer RC.
+If a hosted step is not enrolled for your fixture repository, mark it
+`not verified` rather than running a test release in production.
+
+Copy this checklist to the acceptance issue. Link only evidence reviewers are
+authorized to see; never paste credentials, environment dumps, or raw logs.
+
+```text
+Candidate tag:
+Full release merge SHA:
+OCI index digest:
+Hosted test repository and original signed release request:
+Reviewed release PR:
+Exact-merge CI links (Forgejo, GitHub if required by the release policy):
+Tag target read-back (must equal the release merge SHA):
+Test-host runner JSON (same tag, SHA and index digest):
+  normal-delivery: passed / failed / not verified
+  revert-on-red: passed / failed / not verified
+  cleanup: passed / failed / not verified
+Rollout confirmation run and feedback on the original release issue:
+Failed-rollout gate evidence (test fixture; no Stable tag or publication):
+```
+
+Record only observed results. Prefer the runner's sanitized JSON over a pasted
+log. A locally simulated gate failure is not hosted proof; label it accordingly
+if that is all you have. A green result can support the separate confirmation
+step above, but is not itself permission to publish Stable.
+
 ### Verify a published npm artifact
 
 With an npm `artifact_check` enrolled in `RELEASE_REPOS`, an operator or a
