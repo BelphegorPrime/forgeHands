@@ -5,6 +5,8 @@ import type { NpmReleaseSource } from './npm-release-deployment.ts';
 import type { ConfirmedNpmRelease } from './npm-release-evidence.ts';
 import { npmReleaseStatusJournal, runNpmPostPublication } from './npm-release-stage.ts';
 
+import { publishNpmTimeoutTicket } from './npm-timeout-ticket.ts';
+
 const server = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
 const denied = (reason: string) => ({ status: 'blocked', reason }) as const;
@@ -241,7 +243,7 @@ export async function runForgejoNpmPostPublication(
         ? result.pullRequest
         : undefined;
     if (!timeout && draft === undefined) return result;
-    // Prepare a handover only. No source-ticket write credential is supplied to this workflow.
+    // The summary remains available even when dedicated ticket feedback is off or unconfirmed.
     try {
       if (!(await publication(binding))) return result;
       const source = await resolveDeploymentSource(binding);
@@ -258,11 +260,40 @@ export async function runForgejoNpmPostPublication(
           ? new URL('/' + deployment.repository + '/pulls/' + draft, server).href
           : undefined;
       if (!timeout && !draftUrl) return result;
+      let ticketFeedback: string | undefined;
+      if (timeout && env.FH_NPM_TIMEOUT_FEEDBACK === '1') {
+        const writer = env.FH_NPM_TIMEOUT_TICKET_TOKEN;
+        if (!writer || !/^[\x21-\x7e]+$/.test(writer) || writer === FH_NPM_READ_TOKEN || writer === token) {
+          ticketFeedback = 'writer_not_configured';
+        } else {
+          try {
+            ticketFeedback = await publishNpmTimeoutTicket(
+              root,
+              binding,
+              source.issue,
+              changelogUrl,
+              writer,
+              async () => {
+                if (!(await publication(binding))) return false;
+                const freshSource = await resolveDeploymentSource(binding);
+                if (freshSource?.issue !== source.issue || freshSource.changelogLine !== source.changelogLine)
+                  return false;
+                const freshTag = await tag.observe(binding.repository, binding.tag);
+                return freshTag.kind === 'present' && freshTag.commitSha === binding.commitSha;
+              },
+              send,
+            );
+          } catch {
+            ticketFeedback = 'unconfirmed';
+          }
+        }
+      }
       return {
         ...result,
         handover: {
           issueUrl,
           changelogUrl,
+          ...(ticketFeedback ? { ticketFeedback } : {}),
           releaseTag: binding.tag,
           commitSha: binding.commitSha,
           ...(draftUrl ? { draftUrl, action: 'review_deployment_draft' } : { action: 'check_registry_propagation' }),
