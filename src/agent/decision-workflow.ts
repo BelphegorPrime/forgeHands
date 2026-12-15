@@ -1,0 +1,437 @@
+// The decision inbox (DECISION_INBOX=1). A final hand-back to a human is also recorded as a typed decision: the ticket's human may answer it
+// with `/decision <id> <version> <retry|reject|defer> <reason>` on the issue, or the control API answers it. Only an answer of HUMAN_LOGIN on
+// the forge (re-read by server event ID) or an authenticated control call can resolve one; the forge text of a comment is never obeyed.
+// The decision is persisted before anything runs. A retry is queued only after its audit is confirmed on the forge, and only once.
+import { createHash, randomBytes } from 'node:crypto';
+import { metrics } from '../metrics.ts';
+import type { JobLedger } from '../store/jobs.ts';
+import type { DecisionActor, DecisionRecord, DecisionRequest } from '../types/decision.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
+import { agentBranch } from './bot.ts';
+import type { HandbackKind } from './handback.ts';
+import { decisionAuditInput } from './operator-audit.ts';
+import { ACTIVE_STATUSES } from './run-states.ts';
+
+export const DECISION_OPTIONS = ['retry', 'reject', 'defer'] as const;
+export type DecisionChoice = (typeof DECISION_OPTIONS)[number];
+
+/** A decision that nobody answers is kept for this long, then it expires. An expiry applies no option. */
+export const DECISION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/** The policy the server derives for a hand-back decision; a change of it makes an old decision stale. */
+export const HANDBACK_POLICY = 'handback/1';
+const HEAD = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+const REASON_MAX = 500;
+const COMMAND = /^\/decision (\S+) (\d+) (retry|reject|defer) (.+)$/;
+const HOLD_LABEL = 'ai:hold';
+
+/** A result of resolve: accepted (durable), duplicate (the same answer again), or a refusal with a machine-readable reason. */
+export type ResolveOutcome =
+  | { outcome: 'accepted' | 'duplicate'; record: DecisionRecord }
+  | {
+      outcome: 'conflict' | 'stale' | 'blocked' | 'expired' | 'invalid' | 'not_found' | 'unavailable';
+      reason: string;
+      record?: DecisionRecord;
+    };
+
+export interface ResolveInput {
+  id: string;
+  expectedVersion: number;
+  option: string;
+  reason: string;
+}
+
+export interface DecisionWorkflowDeps {
+  config: Pick<DirectConfig, 'decisionInbox' | 'humanLogin' | 'blockedLabel'>;
+  forge: Forge;
+  jobs: Pick<
+    JobLedger,
+    'createDecision' | 'getDecision' | 'listDecisions' | 'updateDecision' | 'list' | 'persist' | 'recordAudit'
+  >;
+  logger: Logger;
+  now: () => number;
+  /** A nonce for the audit marker; a test passes a fixed value. */
+  nonce?: () => string;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+const isWriting = (job: Job): boolean => ACTIVE_STATUSES.has(job.status);
+
+/** The decision ID of one hand-back: stable for the same run and kind, so a replayed hand-back finds the same decision. */
+export function handbackDecisionId(repository: string, number: number, job: Job, kind: HandbackKind): string {
+  return 'hb_' + sha(['handback', repository, number, job.key, job.started ?? 0, kind].join('|')).slice(0, 24);
+}
+
+/** The audit marker that the forge comment of a control answer carries. It is a hash of the persisted nonce, never the nonce itself. */
+export function auditMarker(nonce: string): string {
+  return sha('forgehands-decision|' + nonce).slice(0, 32);
+}
+
+function validInput(input: ResolveInput): string | null {
+  if (typeof input.id !== 'string' || input.id.length < 1 || input.id.length > 200) return 'id';
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) return 'expectedVersion';
+  if (!(DECISION_OPTIONS as readonly string[]).includes(input.option)) return 'option';
+  if (typeof input.reason !== 'string') return 'reason';
+  const reason = input.reason.trim();
+  if (reason.length < 1 || reason.length > REASON_MAX) return 'reason';
+  if (/[\u0000-\u001f\u007f]/.test(reason)) return 'reason';
+  return null;
+}
+
+export class DecisionWorkflow {
+  private readonly deps: DecisionWorkflowDeps;
+  private readonly busy = new Set<string>();
+
+  constructor(deps: DecisionWorkflowDeps) {
+    this.deps = deps;
+  }
+
+  get enabled(): boolean {
+    return this.deps.config.decisionInbox;
+  }
+
+  /**
+   * Records the hand-back of an issue run as a retry decision. Only an issue run whose branch has a head sha gets one: without it the
+   * decision could not be checked later, so the hand-back stays a plain read-only human hand-over. Returns the decision, or null.
+   */
+  async openHandback(job: Job, kind: HandbackKind): Promise<DecisionRecord | null> {
+    if (!this.enabled || job.event.pull_request || job.event.bot) return null;
+    const repository = job.event.repository.full_name;
+    const number = job.event.issue.number;
+    let head: string | null;
+    try {
+      head = await this.deps.forge.branchTip(repository, agentBranch(number));
+    } catch (error) {
+      this.deps.logger.error(
+        repository + '#' + number + ': no decision, the branch head is unknown:',
+        (error as Error).message,
+      );
+      return null;
+    }
+    if (!head || !HEAD.test(head)) return null;
+    const now = this.deps.now();
+    const id = handbackDecisionId(repository, number, job, kind);
+    const request: DecisionRequest = {
+      id,
+      kind: 'retry_handback',
+      repository,
+      issue: number,
+      branch: agentBranch(number),
+      head,
+      evidence: [{ type: 'run', id: job.key, sha: head }],
+      scope: 'issue:' + repository + '#' + number,
+      options: [
+        {
+          id: 'retry',
+          label: 'Retry',
+          consequence: 'The ticket goes back to its route once more, as a fresh run on the branch head.',
+        },
+        {
+          id: 'reject',
+          label: 'Reject',
+          consequence: 'Nothing runs. The ticket stays with the human.',
+        },
+        {
+          id: 'defer',
+          label: 'Defer',
+          consequence:
+            'Nothing changes and the ticket stays with the human. An unanswered decision expires after seven days and applies no option.',
+        },
+      ],
+      recommended: 'defer',
+      risk: 'medium',
+      policyVersion: HANDBACK_POLICY,
+      reason: 'handback:' + kind,
+      provenance: 'run:' + job.key,
+      createdAt: iso(now),
+      expiresAt: iso(now + DECISION_WINDOW_MS),
+    };
+    const result = await this.deps.jobs.createDecision(request, now);
+    if (result.ok) {
+      metrics.inc('forgehands_decisions_total', { event: 'opened' });
+      return result.record;
+    }
+    // The same hand-back twice: the decision of the first is the one that counts.
+    return result.reason === 'exists' ? (result.current ?? null) : null;
+  }
+
+  /**
+   * Resolves a decision. The option is checked against the record's current version; a repeated answer is a duplicate, a different answer
+   * to a closed decision is a conflict. A retry is checked against the live forge before it is accepted.
+   */
+  async resolve(input: ResolveInput, actor: DecisionActor): Promise<ResolveOutcome> {
+    if (!this.enabled) return { outcome: 'not_found', reason: 'disabled' };
+    const bad = validInput(input);
+    if (bad) return { outcome: 'invalid', reason: bad };
+    const current = this.deps.jobs.getDecision(input.id);
+    if (!current) return { outcome: 'not_found', reason: 'unknown' };
+    const now = this.deps.now();
+    if ((current.status === 'pending' || current.status === 'deferred') && Date.parse(current.expiresAt) <= now) {
+      await this.expire(current);
+      return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(input.id)! };
+    }
+    const option = input.option as DecisionChoice;
+    const reason = input.reason.trim();
+    // A repeated answer (a second webhook or request) is the same answer, whatever version it names now.
+    if (current.resolution && current.resolution.option === option) {
+      return { outcome: 'duplicate', record: current };
+    }
+    if (current.status !== 'pending' && current.status !== 'deferred')
+      return { outcome: 'conflict', reason: 'closed', record: current };
+    if (current.version !== input.expectedVersion) return { outcome: 'stale', reason: 'version', record: current };
+    if (option === 'retry') {
+      const blocker = await this.retryBlocker(current);
+      if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
+    }
+    const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
+    const nonce = actor.type === 'control_token' ? (this.deps.nonce?.() ?? randomBytes(16).toString('hex')) : undefined;
+    const resolvedAt = iso(now);
+    const result = await this.deps.jobs.updateDecision(
+      current.id,
+      current.version,
+      {
+        status,
+        resolution: {
+          option,
+          reason,
+          actor,
+          resolvedAt,
+          ...(nonce !== undefined && { audit: nonce }),
+        },
+        continuation: { state: option === 'retry' ? 'claimed' : 'none', updatedAt: resolvedAt },
+      },
+      now,
+    );
+    if (!result.ok) {
+      if (result.reason === 'stale_version') return { outcome: 'stale', reason: 'version', record: result.current };
+      return { outcome: 'unavailable', reason: 'not_persisted' };
+    }
+    metrics.inc('forgehands_decisions_total', { event: option });
+    const record = result.record;
+    await this.audit(decisionAuditInput(record, option, now));
+    // The audit comment of a control answer is written after it is persisted; a failed write is retried by reconcile.
+    if (nonce !== undefined) await this.auditComment(record, nonce, reason);
+    if (option === 'retry') await this.continueRetry(record.id);
+    return { outcome: 'accepted', record: this.deps.jobs.getDecision(record.id) ?? record };
+  }
+
+  /** Expiry is applied by the tick: an unanswered decision is expired, and no option is taken. */
+  async reconcile(): Promise<void> {
+    if (!this.enabled) return;
+    for (const record of this.deps.jobs.listDecisions()) {
+      if (
+        (record.status === 'pending' || record.status === 'deferred') &&
+        Date.parse(record.expiresAt) <= this.deps.now()
+      )
+        await this.expire(record);
+      else if (record.status === 'resolved' && record.continuation.state === 'claimed')
+        await this.continueRetry(record.id);
+    }
+  }
+
+  /**
+   * A comment of the forge: `/decision` answers a typed decision of the issue. Returns a status for the webhook answer, or null when the
+   * issue has no typed decision and the comment goes to the legacy comment restart as before.
+   */
+  async onNativeComment(event: ForgeEvent): Promise<string | null> {
+    if (!this.enabled || !event.comment) return null;
+    const repository = event.repository.full_name;
+    const number = event.issue.number;
+    const typed = this.deps.jobs
+      .listDecisions()
+      .filter((record) => record.repository === repository && record.issue === number);
+    // An issue without a typed decision keeps the legacy comment restart.
+    if (!typed.length) return null;
+    const human = this.deps.config.humanLogin?.toLowerCase();
+    const login = String(event.comment.login || '').toLowerCase();
+    if (!human || login !== human) return 'decision_not_the_human';
+    // Without a known agent identity the author cannot be told from ForgeHands: fail closed.
+    let agent: string | null = null;
+    try {
+      agent = (await this.deps.forge.agentLogin?.()) ?? null;
+    } catch {
+      agent = null;
+    }
+    if (!agent) return 'decision_unverified';
+    if (agent === login) return 'decision_not_the_human';
+    // The comment is read again from the forge by its ID: the webhook payload is not trusted for the text or the author.
+    let comments: { id?: number; body: string; user?: { login?: string } }[];
+    try {
+      comments = await this.deps.forge.listComments(repository, number, 100);
+    } catch (error) {
+      this.deps.logger.error(
+        repository + '#' + number + ': could not re-read a comment for a decision:',
+        (error as Error).message,
+      );
+      return 'decision_unverified';
+    }
+    const found = comments.find((entry) => String(entry.id) === String(event.comment!.id));
+    if (!found || String(found.user?.login || '').toLowerCase() !== human) return 'decision_not_the_human';
+    // Any other comment of the operator leaves the typed hand-back alone: it neither restarts the legacy run nor answers the decision.
+    const match = COMMAND.exec(String(found.body ?? '').trim());
+    if (!match || match[4].includes('@') || match[4].includes('\n')) return 'decision_waiting';
+    const [, id, version, option, reason] = match;
+    if (!typed.some((record) => record.id === id)) return 'decision_unknown';
+    const result = await this.resolve(
+      { id, expectedVersion: Number(version), option, reason },
+      { type: 'forge_human', login: human },
+    );
+    if ('reason' in result) return 'decision_' + result.reason;
+    return 'decision_' + result.outcome;
+  }
+
+  /** Text that tells the human how to answer, for the hand-over comment (the id and version are ours, not the forge's). */
+  answerHint(record: DecisionRecord): string {
+    return (
+      'Decision ' +
+      record.id +
+      ' (version ' +
+      record.version +
+      '): answer on this issue as ' +
+      (this.deps.config.humanLogin ?? 'the operator') +
+      ' with `/decision ' +
+      record.id +
+      ' ' +
+      record.version +
+      ' <retry|reject|defer> <reason>`. Retry starts one fresh run; defer is the default and changes nothing.'
+    );
+  }
+
+  private async expire(record: DecisionRecord): Promise<void> {
+    const result = await this.deps.jobs.updateDecision(
+      record.id,
+      record.version,
+      { status: 'expired' },
+      this.deps.now(),
+    );
+    if (result.ok) {
+      metrics.inc('forgehands_decisions_total', { event: 'expired' });
+      await this.audit(decisionAuditInput(record, 'expired', this.deps.now()));
+    }
+  }
+
+  // The audit of a transition: best effort, so a failing audit write never changes the decision. It is persisted at once, with its state.
+  private async audit(input: ReturnType<typeof decisionAuditInput>): Promise<void> {
+    try {
+      this.deps.jobs.recordAudit(input);
+      await this.deps.jobs.persist(this.deps.now());
+    } catch (error) {
+      this.deps.logger.error('audit record of a decision failed:', (error as Error).message);
+    }
+  }
+
+  // The checks a retry needs right before it is accepted and again before it is queued: the head of the branch, an open issue, no hold.
+  private async retryBlocker(record: DecisionRecord): Promise<string | null> {
+    const repository = record.repository;
+    try {
+      const head = await this.deps.forge.branchTip(repository, record.branch);
+      if (head !== record.head) return 'head_changed';
+      const issue = await this.deps.forge.getIssue(repository, record.issue);
+      if (!issue || issue.state !== 'open' || issue.pull_request) return 'issue_not_open';
+      const names = (Array.isArray(issue.labels) ? issue.labels : []).map((label) => label?.name);
+      if (names.includes(HOLD_LABEL)) return 'held';
+    } catch {
+      return 'forge_unavailable';
+    }
+    return null;
+  }
+
+  // The audit comment of a control answer: the option, the reason and a fixed actor name, and the marker. Its failure keeps the retry
+  // unconfirmed, which reconcile retries, and never reaches the caller as a failed answer.
+  private async auditComment(record: DecisionRecord, nonce: string, reason: string): Promise<boolean> {
+    const body =
+      'ForgeHands recorded decision ' +
+      record.id +
+      ' as `' +
+      record.resolution?.option +
+      '` by the control API (actor: control_token). Reason: ' +
+      reason.replace(/@/g, '@​') +
+      '\n<!-- forgehands-decision-audit:' +
+      auditMarker(nonce) +
+      ' -->';
+    try {
+      await this.deps.forge.addComment(record.repository, record.issue, body, 'issue');
+      return true;
+    } catch (error) {
+      this.deps.logger.error(
+        record.repository + '#' + record.issue + ': the audit comment of ' + record.id + ' failed:',
+        (error as Error).message,
+      );
+      return false;
+    }
+  }
+
+  // Confirms the audit (for a control answer), then queues the retry once: the job of the hand-back goes back into the queue, and the
+  // continuation records that it did. A restart in between is repaired here, since the state is on the ledger.
+  private async continueRetry(id: string): Promise<void> {
+    if (this.busy.has(id)) return;
+    this.busy.add(id);
+    try {
+      const record = this.deps.jobs.getDecision(id);
+      if (!record || record.status !== 'resolved' || record.continuation.state !== 'claimed') return;
+      // A control answer is confirmed by its audit comment on the forge; until then nothing is queued (fail closed).
+      if (record.resolution?.actor.type === 'control_token') {
+        const nonce = record.resolution.audit;
+        if (!nonce) return;
+        if (!(await this.auditConfirmed(record, nonce))) {
+          const posted = await this.auditComment(record, nonce, record.resolution.reason);
+          if (!posted || !(await this.auditConfirmed(record, nonce))) return;
+        }
+      }
+      const blocker = await this.retryBlocker(record);
+      if (blocker) {
+        this.deps.logger.error(record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + blocker);
+        return;
+      }
+      const jobKey = record.evidence[0]?.id;
+      const job = this.deps.jobs.list().find((entry) => entry.key === jobKey);
+      if (!job) return this.setContinuation(id, { state: 'failed' });
+      if (isWriting(job) || job.status === 'queued')
+        return this.setContinuation(id, { state: 'resumed', jobId: job.key });
+      if (job.status !== 'failed' || job.result !== 'handback') return this.setContinuation(id, { state: 'failed' });
+      Object.assign(job, {
+        status: 'queued',
+        handback_retry: undefined,
+        handback_push: undefined,
+        started: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+      });
+      await this.deps.jobs.persist(this.deps.now());
+      await this.setContinuation(id, { state: 'resumed', jobId: job.key });
+      metrics.inc('forgehands_decisions_total', { event: 'resumed' });
+    } finally {
+      this.busy.delete(id);
+    }
+  }
+
+  private async auditConfirmed(record: DecisionRecord, nonce: string): Promise<boolean> {
+    const marker = 'forgehands-decision-audit:' + auditMarker(nonce);
+    try {
+      const agent = (await this.deps.forge.agentLogin?.()) ?? null;
+      if (!agent) return false;
+      const comments = await this.deps.forge.listComments(record.repository, record.issue, 100);
+      return comments.some(
+        (entry) => String(entry.body ?? '').includes(marker) && String(entry.user?.login || '').toLowerCase() === agent,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async setContinuation(
+    id: string,
+    continuation: { state: 'resumed' | 'failed'; jobId?: string },
+  ): Promise<void> {
+    const current = this.deps.jobs.getDecision(id);
+    if (!current) return;
+    await this.deps.jobs.updateDecision(
+      id,
+      current.version,
+      { continuation: { ...continuation, updatedAt: iso(this.deps.now()) } },
+      this.deps.now(),
+    );
+  }
+}

@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const DAY = 86400000;
@@ -71,7 +72,7 @@ async function build(extra) {
     if (path.includes('/files')) return reply([{ filename: '.forgejo/workflows/ci.yml' }]);
     return reply({});
   };
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => clock) };
 }
 const reminders = () => posts.filter((post) => post.path.endsWith('/comments')).map((post) => post.body.body);
 

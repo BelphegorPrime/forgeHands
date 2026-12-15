@@ -1,14 +1,15 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
+
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { historyRoot, RunHistory } from '../src/agent/run-history.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { historyRoot, RunHistory } from '#src/agent/run-history.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import { env, event } from './helpers/direct.ts';
 
 const now = Date.parse('2026-12-11T08:00:00Z');
@@ -152,7 +153,8 @@ test('prune expires only digests completed strictly before the retention cutoff,
   );
   assert.equal(stored.length, 3);
   const [expired, atCutoff, fresh] = runs.map(
-    ({ finished }) => stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
+    ({ finished }) =>
+      stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
   );
   assert.ok(expired && atCutoff && fresh);
 
@@ -214,7 +216,7 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
     }
     return json({});
   };
-  const dispatcher = new Dispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
   const capture = dispatcher.runHistory.capture.bind(dispatcher.runHistory);
   dispatcher.runHistory.capture = (...args) => {
     const write = capture(...args);
@@ -449,31 +451,12 @@ test('retention uses the finished time for stable digests and keeps compatible s
   const { root, history } = await fakeStore(t);
   const groups = { ...snapshot, repository: 'Some/GitLab/repo', finished: now - 60 * 60 * 1_000 };
   await history.capture(groups).complete;
-  const path = join(root, 'Some__GitLab__repo', '26', filename(snapshot.conversationId));
+  // The directory is lower-case, as for every casing of the repository; the digest keeps the name as the forge reported it.
+  const path = join(root, 'some__gitlab__repo', '26', filename(snapshot.conversationId));
   await history.prune(now, 1);
   assert.match(await readFile(path, 'utf8'), /Repository: Some\/GitLab\/repo/);
   await history.prune(now + 2 * 24 * 60 * 60_000, 1);
   await assert.rejects(lstat(path), { code: 'ENOENT' });
-});
-
-test('interrupted E2E cleanup records confirmed inactive conversations before clearing their jobs', async (t) => {
-  const { dispatcher, add, captured, eventsRead, root, jobs } = await dispatcherFixture(t);
-  add('paused-by-cleanup', 'running');
-  add('already-completed', 'finished');
-  add('gone-before-cleanup', '404');
-  add(undefined, 'idle', 'ai:ready', undefined, 'queued');
-  await dispatcher.quiesceE2eJobs('owner/hello', [26], []);
-  await Promise.all(captured);
-  assert.equal(jobs.list().filter((job) => job.status === 'deleted').length, 4);
-  assert.equal(captured.length, 3);
-  assert.equal(eventsRead.length, 2);
-  assert.doesNotMatch(eventsRead.join(' '), /gone-before-cleanup/);
-  const names = ['paused-by-cleanup', 'already-completed', 'gone-before-cleanup'];
-  const outcomes = ['interrupted', 'finished', 'deleted'];
-  for (const [i, id] of names.entries()) {
-    const file = target(root, { ...snapshot, conversationId: id });
-    assert.match(await readFile(file, 'utf8'), new RegExp('Result: ' + outcomes[i]));
-  }
 });
 
 test('failed create requests without a conversation ID never write a run digest', async (t) => {

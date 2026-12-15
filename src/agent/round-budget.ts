@@ -1,8 +1,8 @@
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Route, RouteKind } from '../types.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
-import type { Scheduler } from './scheduler.ts';
 import { isUnstartedDependencyWait, ROUND_KINDS } from './run-states.ts';
+import type { Scheduler } from './scheduler.ts';
 
 /** What the round budget and the route choice need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface RoundBudgetHost {

@@ -1,6 +1,6 @@
-import { validNpmStatusDirectory } from '../../release/npm-status.ts';
-import { decodeJsonConfigObject } from '../../config-decoders.ts';
+import { decodeConfigLogin, decodeJsonConfigObject, decodePlainConfigObject } from '../../config-decoders.ts';
 import { parseCommentTime } from '../../release/held-intent.ts';
+import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
 import type { ReleaseFieldContext, ReleaseRepoSettings } from '../../types.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
@@ -16,7 +16,7 @@ function releaseField(repository: string, field: string): ReleaseFieldContext {
 }
 
 // RELEASE_REPOS: {"owner/repo": {"tag_pattern": "v{version}", "version_files": ["package.json"], "changelog_path": "CHANGELOG.md",
-// "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}}}. Opt-in only: a repository
+// "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}, "gitops": {...}}}. Opt-in only: a repository
 // without an entry gets no release settings, and loading them starts no route. Every error names the repository and field, never the value.
 export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
   const repos = new Map<string, ReleaseRepoSettings>();
@@ -72,14 +72,76 @@ export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseR
     const deployment = parseReleaseDeployment(entry.deployment, releaseField(key, 'deployment'), (repository) =>
       REPO.test(repository.toLowerCase()),
     );
+    // A pin changes only after the artifact is proven, and the template must name the artifact's own line, so nothing else of a file moves.
+    if (deployment !== undefined) {
+      if (artifact === undefined)
+        releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
+      if (deployment.repository.toLowerCase() === key)
+        releaseError(key, 'deployment.repository', 'must differ from the repository');
+      const pinOk =
+        artifact.kind === 'container'
+          ? deployment.pinPattern === 'image: ' + artifact.image + ':{version}'
+          : /^[A-Z][A-Z0-9_]*=\{version\}$/.test(deployment.pinPattern);
+      if (!pinOk)
+        releaseError(
+          key,
+          'deployment.pin_pattern',
+          artifact.kind === 'container'
+            ? 'must be "image: <artifact_check image>:{version}" with one {version}'
+            : 'must be NAME={version}, one environment variable line with one {version}',
+        );
+    }
+
+    const requiredChecks = parseRequiredChecks(entry.required_checks, key);
+    const gitops = parseReleaseGitops(entry.gitops, key);
+    if (gitops !== undefined && (deployment === undefined || artifact === undefined))
+      releaseError(key, 'gitops', 'needs deployment and artifact_check');
 
     const settings: ReleaseRepoSettings = { tagPattern, versionFiles, changelogPath, prereleaseIdentifier };
+    if (requiredChecks !== undefined) settings.requiredChecks = requiredChecks;
     if (upgradeNotesPath !== undefined) settings.upgradeNotesPath = upgradeNotesPath;
     if (artifact !== undefined) settings.artifact = artifact;
     if (deployment !== undefined) settings.deployment = deployment;
+    if (gitops !== undefined) settings.gitops = gitops;
     repos.set(key, settings);
   }
   return repos;
+}
+
+// gitops is opt-in outcome observation: exactly one status_publisher login, no wildcard, list or credential field.
+function parseReleaseGitops(value: unknown, key: string): { statusPublisher: string } | undefined {
+  if (value === undefined) return undefined;
+  const decoded = decodePlainConfigObject(value);
+  if (!decoded.ok) releaseError(key, 'gitops', 'must be an object with only status_publisher');
+  const record = decoded.value;
+  for (const field of Object.keys(record))
+    if (field !== 'status_publisher') releaseError(key, 'gitops', 'unknown key; only status_publisher is allowed');
+  const raw = record.status_publisher;
+  const login = typeof raw === 'string' ? decodeConfigLogin(raw) : null;
+  if (login === null || !login.ok)
+    releaseError(key, 'gitops.status_publisher', 'must be one nonempty Forge account login, not a wildcard or list');
+  return { statusPublisher: login.value.toLowerCase() };
+}
+
+// required_checks: commit-status contexts that must be green at the merge commit. Absent refuses a ticket release; [] is an explicit "no gate".
+function parseRequiredChecks(value: unknown, key: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !Array.isArray(value) ||
+    value.length > 32 ||
+    !value.every((name) => typeof name === 'string' && name.length > 0 && name.length <= 255) ||
+    new Set(value).size !== value.length
+  )
+    releaseError(key, 'required_checks', 'must be an array of distinct, non-empty status context names (at most 32)');
+  return value as string[];
+}
+
+// RELEASE_TICKET_LABEL and HOTFIX_TICKET_LABEL name the labels of a release or hotfix ticket. They are operator settings, never repository text.
+function parseTicketLabel(value: string | undefined, fallback: string, name: string): string {
+  const label = value === undefined || value === '' ? fallback : value;
+  if (label.length > 50 || !/^[\w][\w ./:-]*$/.test(label) || label.trim() !== label)
+    throw new Error(name + ' must be 1 to 50 characters: letters, digits, spaces, and . / : - _ ');
+  return label;
 }
 
 export function parseReleaseIntake(
@@ -100,6 +162,29 @@ export function parseReleaseIntake(
     throw new Error('FORGEJO_RELEASE_COMMAND_RECORD must be 1 or 0');
   const releaseCommandRecord = releaseCommandRecordValue === '1';
   const releaseRepos = parseReleaseRepos(env.RELEASE_REPOS);
+  const ticketsValue = env.RELEASE_TICKETS || '0';
+  if (ticketsValue !== '0' && ticketsValue !== '1') throw new Error('RELEASE_TICKETS must be 1 or 0');
+  const releaseTickets =
+    ticketsValue === '1'
+      ? {
+          releaseLabel: parseTicketLabel(env.RELEASE_TICKET_LABEL, 'release', 'RELEASE_TICKET_LABEL'),
+          hotfixLabel: parseTicketLabel(env.HOTFIX_TICKET_LABEL, 'hotfix', 'HOTFIX_TICKET_LABEL'),
+        }
+      : null;
+  if (releaseTickets) {
+    // The deployment proposal writes to the deployment repository, so it must be one ForgeHands acts on, like the release repository.
+    for (const [key, settings] of releaseRepos)
+      if (settings.deployment && !allowedRepos.has(settings.deployment.repository.toLowerCase()))
+        throw new Error(
+          'RELEASE_REPOS[' + key + '].deployment.repository: must also be in ALLOWED_REPOS (RELEASE_TICKETS=1)',
+        );
+    if (forge !== 'forgejo') throw new Error('RELEASE_TICKETS needs Forgejo');
+    if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
+      throw new Error('RELEASE_TICKETS needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS');
+    if (releaseTickets.releaseLabel === releaseTickets.hotfixLabel)
+      throw new Error('RELEASE_TICKET_LABEL and HOTFIX_TICKET_LABEL must differ');
+    if (!forgeUrl || !forgeToken) throw new Error('RELEASE_TICKETS needs FORGE_URL and FORGE_TOKEN');
+  }
   const npmArtifactStatusDirectory = env.FORGEJO_NPM_ARTIFACT_STATUS_DIR || null;
   if (npmArtifactStatusDirectory && (forge !== 'forgejo' || !validNpmStatusDirectory(npmArtifactStatusDirectory)))
     throw new Error('FORGEJO_NPM_ARTIFACT_STATUS_DIR needs a normalized absolute directory and Forgejo');
@@ -176,6 +261,7 @@ export function parseReleaseIntake(
     releaseRepos,
     releaseAllowedSenders,
     releaseCommandRecord,
+    releaseTickets,
     releaseHoldFrom,
     releaseProposalFrom,
     releasePlanFrom,

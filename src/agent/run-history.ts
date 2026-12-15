@@ -146,6 +146,7 @@ function pushed(command: string, observation: Fields | undefined): string | unde
 export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[], secrets?: string[]): string {
   const clean = (value: string): string => redact(value, secrets).replace(/[\uD800-\uDFFF]/gu, '\uFFFD');
   const short = (value: string): string => clip(singleLine(clean(value)), 256);
+  const conversation = (value: string): string => (/^[A-Za-z0-9-]{1,64}$/.test(value) ? value : short(value));
   const header = [
     '# Run history',
     '',
@@ -161,7 +162,8 @@ export function buildDigest(run: RunHistorySnapshot, events: readonly unknown[],
         `Finished: ${iso(run.finished)}`,
         `Result: ${short(run.result)}`,
         ...(run.outcome === undefined ? [] : [`Outcome: ${short(run.outcome)}`]),
-        ...(run.conversationId === undefined ? [] : [`Conversation: ${short(run.conversationId)}`]),
+        // A conversation ID is an identifier, not a secret: the generic long-token rule would hide it, so a plain ID stays readable.
+        ...(run.conversationId === undefined ? [] : [`Conversation: ${conversation(run.conversationId)}`]),
       ].join('\n'),
     ),
   ].join('\n');
@@ -291,9 +293,12 @@ async function isPrivateDir(path: string): Promise<boolean> {
 export function historyRepositoryDir(repository: string): string {
   const parts = repository.split('/');
   if (parts.length < 2) throw new Error('invalid history repository');
+  // Forges match repository names without regard to case, so one repository gets one directory whatever casing a webhook or the config used.
   // Escape underscore runs and boundary underscores so two repository paths cannot share a bucket.
   const ownerRepo = parts
-    .map((part) => component(part, COMPONENT).replace(/^_+|_+$|__+/g, (match) => '%5F'.repeat(match.length)))
+    .map((part) =>
+      component(part.toLowerCase(), COMPONENT).replace(/^_+|_+$|__+/g, (match) => '%5F'.repeat(match.length)),
+    )
     .join('__');
   if (Buffer.byteLength(ownerRepo) > 255) throw new Error('history repository component too long');
   return ownerRepo;

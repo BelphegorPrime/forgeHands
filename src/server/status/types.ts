@@ -1,12 +1,13 @@
-import type { NpmArtifactStatus } from '../../release/npm-status.ts';
 import type { AttemptAnalytics } from '../../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits.ts';
 import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
-import type { E2eState } from '../../e2e/controller.ts';
+import type { NpmArtifactStatus } from '../../release/npm-status.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
+import type { SpentTokens } from '../../utils/usage.ts';
+import type { DecisionInboxSnapshot } from '../decision-inbox.ts';
 import type { Factory } from '../factory.ts';
 
 // The part a run plays, classified from the configured route kind (see issueRows); absent for a route that is unknown or has no role.
@@ -71,6 +72,9 @@ export interface Summary {
   error_retries: number;
   infra_failures: number;
   infra_by_kind: Record<string, number>;
+  // Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Shown in place of money.
+  tokens: SpentTokens | null;
+  // The reported cost, kept as data only: it arrives with the token read and is never summed into a headline figure.
   cost: number;
 }
 
@@ -150,6 +154,8 @@ export interface RiskAssessment {
 export interface Status {
   npm_artifacts?: NpmArtifactStatus;
   generated: string;
+  // The decision inbox (DECISION_INBOX=1): the pending count, the oldest pending age and the first page of pending items; empty while it is off.
+  decision_inbox: DecisionInboxSnapshot;
   limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
   // The durable clone breaker at this request (see agent/clone-breaker.ts): open holds every new start, half_open admits one trial.
   clone_breaker: CloneBreakerStatus;
@@ -222,8 +228,6 @@ export interface Status {
   workspace: WorkspaceState | null;
   // Only while work waits and nothing could start (the last dispatch pass): since when, what holds it back, and the tiers of the quota holds.
   idle?: { since: string; reasons: IdleCounts; quota_tiers: string[]; cycles: string[] };
-  // The end-to-end suite (E2E_REPO): null while it is off. Added by the server, which owns the controller (see app.ts).
-  e2e?: E2eState | null;
   // The factory health section: what the dashboard shows about the watchdogs, merge decisions, hand-backs, pre-flight, epic review and deletions (see factory.ts).
   factory: Factory;
 }

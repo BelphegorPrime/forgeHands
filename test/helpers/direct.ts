@@ -1,25 +1,26 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The setup the direct-mode tests share: environment, fake APIs, builders and the state each test starts from.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../../src/server/app.ts';
-import { DeliveryStore } from '../../src/store/deliveries.ts';
-import { JobStore } from '../../src/store/jobs.ts';
-import { Dispatcher } from '../../src/agent/dispatch.ts';
-import { loadConfig } from '../../src/config.ts';
-import { buildPrompt } from '../../src/agent/prompt.ts';
-import { normalizeEvent } from '../../src/webhook/events.ts';
-import { Merger } from '../../src/agent/merge.ts';
-import { globToRegExp } from '../../src/utils/glob.ts';
-import { buildStatus, renderStatus } from '../../src/server/status.ts';
-import { normalizeGiteaEvent } from '../../src/forge/gitea/webhook.ts';
-import { metrics as tierMetrics } from '../../src/metrics.ts';
-import { parseDeclaredFiles } from '../../src/agent/files.ts';
-import { pathsOverlap } from '../../src/utils/path-overlap.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { parseDeclaredFiles } from '#src/agent/files.js';
+import { Merger } from '#src/agent/merge.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
+import { metrics as tierMetrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { globToRegExp } from '#src/utils/glob.js';
+import { pathsOverlap } from '#src/utils/path-overlap.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 // The state the tests share, reset before every test: the temporary directory, the fake clock and what the fakes saw.
 export const ctx = {
@@ -90,7 +91,7 @@ export async function build(extra) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   return { config, jobs, dispatcher };
 }
 export const event = (label, number = 1, extra = {}) => ({
@@ -119,7 +120,7 @@ beforeEach(async () => {
 afterEach(() => rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
 export async function webhook(config, dispatcher) {
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   let n = 0;
@@ -224,7 +225,7 @@ export async function buildWatched(extra) {
           : { id: 77 };
     return { ok: true, status: 200, json: async () => labels };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const finish = async (state) => {
     await dispatcher.tick();
     ctx.states[jobs.list().at(-1).conversation_id] = state;
@@ -263,7 +264,7 @@ export async function buildDelivery({
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => ctx.clock);
   if (hold) dispatcher.scheduler.cooldowns.set(hold, ctx.clock + 24 * 3600000); // the tier of the route is out of quota: the job starts on its fallback
   await dispatcher.enqueue(event(label, 26));
   await dispatcher.tick();
@@ -321,7 +322,7 @@ export async function buildSensitive(files, { comments = [], extra = {} } = {}) 
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 // ---- who gets the next free slot: weights between repositories, the oldest ticket within one
 export async function buildQueue(extra, tickets, file = 'jobs.json') {
@@ -341,7 +342,7 @@ export async function buildQueue(extra, tickets, file = 'jobs.json') {
       created: created++,
     });
   }
-  return { jobs, dispatcher: new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
+  return { jobs, dispatcher: createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
 }
 // One job at a time: the order in which the tickets start.
 export async function startOrder(dispatcher, jobs, count) {
@@ -399,20 +400,30 @@ export const runPayload = (
 });
 export const ciEvent = (outcome, extra) =>
   normalizeEvent('action_run_' + outcome, runPayload(outcome, extra), new Set([repo]), [], { ci: CI_ROUTES });
-// the commit status of Forgejo and the calls made to it
+// the Forgejo of buildCi answers every call with `status`; its pull request head follows the CI event being enqueued so the
+// helper keeps modelling a current head without every caller passing one.
 export async function buildCi(status, extra = {}) {
   const config = loadConfig(env(withCi(extra)));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
   const forgejo = [];
+  let head = 'abcdef0123456789';
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
-    forgejo.push({ method: request.method, path: new URL(url).pathname });
+    const path = new URL(url).pathname;
+    forgejo.push({ method: request.method, path });
+    if (path.endsWith('/pulls/34')) return { ok: true, status: 200, json: async () => ({ head: { sha: head } }) };
     if (status === 'error') return { ok: false, status: 500 };
     return { ok: true, status: 200, json: async () => status };
   };
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const enqueue = dispatcher.enqueue.bind(dispatcher);
+  dispatcher.enqueue = async (event, options) => {
+    if (event?.ci?.commit_sha) head = event.ci.commit_sha;
+    return enqueue(event, options);
+  };
+  return { config, jobs, forgejo, dispatcher };
 }
 export const MERGE = { 'owner/hello': { deny: ['compose.yaml', '.github/**', 'docs/**/*.secret'] } };
 export const withMerge = (extra = {}) => withCi({ MERGE_POLICY: JSON.stringify(MERGE), ...extra });
@@ -431,7 +442,14 @@ export function fakeForgejo(routes) {
     if (route === undefined) return { ok: false, status: 404 };
     const value = typeof route === 'function' ? route(u, body) : route;
     if (value && value.__status) return { ok: false, status: value.__status };
-    return { ok: true, status: 200, json: async () => value };
+    // The body and headers are there too: a capped read (the timeline of a label history) reads the stream, not json().
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      body: new Blob([JSON.stringify(value ?? null)]).stream(),
+      json: async () => value,
+    };
   };
   const wrote = () =>
     calls.filter((call) => call.method !== 'GET').map((call) => call.method + ' ' + call.path.replace(API, ''));
@@ -506,18 +524,25 @@ export function wipThenClean(turnsTrueAt) {
   });
   return { routes, reads: () => reads };
 }
-// the Forgejo of buildCi answers every call with `status`; this one answers the pull request with its head commit
-export async function buildCiWithHead(head, status = { state: 'success', total_count: 1 }) {
-  const config = loadConfig(env(withCi()));
+// the Forgejo of buildCi answers every call with `status`; this one answers the pull request with its head commit, which may
+// be a function when the head moves between events.
+export async function buildCiWithHead(head, status = { state: 'success', total_count: 1 }, extra = {}) {
+  const config = loadConfig(env(withCi(extra)));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
+  const current = () => (typeof head === 'function' ? head() : head);
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
-    return { ok: true, status: 200, json: async () => (path.endsWith('/pulls/34') ? { head: { sha: head } } : status) };
+    if (path.endsWith('/pulls/34')) {
+      const sha = current();
+      if (!sha) return { ok: false, status: 503 };
+      return { ok: true, status: 200, json: async () => ({ head: { sha } }) };
+    }
+    return { ok: true, status: 200, json: async () => status };
   };
-  return { jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 // ---- epic flow: issues wait for their dependencies, an epic is reviewed when its last dependency closes
 export const withEpic = (extra = {}) => ({
@@ -535,7 +560,7 @@ export async function buildEpic(routes, extra = {}) {
   const forgejo = fakeForgejo(routes);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 export const issue = (number, state, extra = {}) => ({ number, state, title: 'Sub ' + number, labels: [], ...extra });
 export const closedEvent = (number) =>
@@ -555,7 +580,7 @@ export async function buildVerdict(routes, extra = {}) {
   const forgejo = fakeForgejo(routes);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 export const reviewJob = () => ({
   key: 'owner/hello#26:ci:success:abcdef01',
@@ -590,12 +615,12 @@ export const rateLimitError = (seconds) => ({
   classification: { kind: 'rate_limit', retryable: true },
   detail: 'litellm.RateLimitError: OpenAIException - {"error":{"message":"quota","retry_after":' + seconds + '}}',
 });
-export async function buildQuota(events, file = 'jobs.json') {
+export async function buildQuota(events, file = 'jobs.json', routes = prWith([])) {
   const config = loadConfig(env(withCi()));
   const jobs = new JobStore(join(ctx.dir, file));
   await jobs.load();
   const api = fakeApi();
-  const forgejo = fakeForgejo(prWith([]));
+  const forgejo = fakeForgejo(routes);
   const send = async (url, request) => {
     const u = new URL(url);
     if (String(url).startsWith('https://forge.example/')) return forgejo.send(url, request);
@@ -605,7 +630,7 @@ export async function buildQuota(events, file = 'jobs.json') {
         : { ok: true, status: 200, json: async () => ({ items: events }) };
     return api(url, request);
   };
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 // ---- finished runs are archived after a while, with their tags
 export const DAY = 86400000;
@@ -634,7 +659,7 @@ export async function buildArchive(extra = {}, conversations = {}) {
       }),
     };
   };
-  return { config, jobs, patches, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, patches, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 export const endedJob = (id, finished, status = 'done') => ({
   key: 'owner/hello#' + id + ':ai:ready',
@@ -700,7 +725,7 @@ export async function buildBranches(pulls, routes = {}, extra = {}) {
   const forgejo = fakeForgejo({ ['GET ' + API + '/pulls']: pulls, ...routes });
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 export const pushPayload = (over = {}) => ({
   ref: 'refs/heads/main',
@@ -881,10 +906,10 @@ export async function reviewApp(extra = {}, routes = {}, reviews = []) {
   const forgejo = fakeForgejo(goodRoutes({ ...unlabelled, ...reviewsRoute(reviews), ...routes }));
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = async (name, payload, id) => {
     const raw = Buffer.from(JSON.stringify(payload));
@@ -994,7 +1019,7 @@ export async function buildSameFiles(routes, extra = {}) {
   const forgejo = fakeForgejo({ ['GET ' + API + '/pulls']: [], ...routes });
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { config, jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 // A ticket sent to the planner ends the work on its original pull request.
 export async function buildSplit(routes, extra = {}) {
@@ -1022,7 +1047,7 @@ export async function buildComments(extra = {}) {
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const notices = () =>
     forgejo.calls.filter(
       (c) => c.method === 'POST' && c.path.endsWith('/comments') && c.body.body.includes('COMMENT_RESTARTS='),
@@ -1044,7 +1069,7 @@ export async function postComment(
   } = {},
 ) {
   const store = new DeliveryStore(t.config.dataFile);
-  const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
+  const server = createApp(t.config, store, fetch, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = JSON.stringify({

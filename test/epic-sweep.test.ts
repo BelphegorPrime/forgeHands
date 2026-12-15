@@ -2,21 +2,22 @@
 // The epic sweep (REVIEW_SWEEP_MINUTES, src/agent/epic-sweep.ts): an open epic whose sub-issues are all closed and that had no epic review since
 // the last close gets its epic_done review, once per default-branch head. Also: the closed event of any sender (HUMAN_LOGIN included) and the
 // epic that carries another label (ai:changes) start it, and /status shows such an epic as "epic review pending".
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildFactory } from '../src/server/factory.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { buildFactory } from '#src/server/factory.js';
+import { buildStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const REVIEWER = '44444444-4444-4444-8444-444444444444';
@@ -101,7 +102,7 @@ async function build(extra = {}, notifier) {
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
   const logger = { error: (...args) => logs.push(args.join(' ')) };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, forgejo, dispatcher };
 }
 
@@ -264,7 +265,7 @@ test('a closed event that the server accepts from any sender starts the review (
   const t = await build({ ALLOWED_SENDERS: 'someone-else' });
   run(t, KEY + ':ai:plan', 'ai:plan', 'done', clock - 2 * HOUR);
   const store = new DeliveryStore(t.config.dataFile);
-  const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
+  const server = createApp(t.config, store, fetch, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const raw = JSON.stringify({
     action: 'closed',

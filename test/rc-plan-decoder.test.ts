@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeRcJournalEntry, decodeRcPlan } from '../src/release/plan-decoder.ts';
+import { decodeRcJournalEntry, decodeRcPlan } from '#src/release/plan-decoder.js';
 
 const valid = {
   repository: 'Team/App',

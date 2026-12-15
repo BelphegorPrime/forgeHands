@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The ticket watchdog (TICKET_STALL_MINUTES, ReviewSweep.watchStalled): an open ticket whose last run ended without a delivery is started once more,
 // the second time the human is called; the parent-comment hand-back itself is covered in direct.test.ts.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { stallLine } from '../src/agent/review-sweep.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { stallLine } from '#src/agent/review-sweep.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';
@@ -92,7 +93,7 @@ function build(extra = {}, ticket = {}) {
       return { ok: true, status: 201, json: async () => ({ id: 1, name: 'x' }) };
     return { ok: false, status: 404 };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   return {
     config,
     jobs,
@@ -258,18 +259,6 @@ test('a run that ended less than TICKET_STALL_MINUTES ago, an epic, or a closed 
   seed(closed.jobs);
   assert.equal(await closed.dispatcher.sweep.watchStalled(repo, [], clock), 0);
   assert.equal(ticketJobs(closed.jobs).length, 1);
-});
-
-test('a ticket the end-to-end suite created is left alone by the ticket watchdog, and a record it had goes', async () => {
-  const t = build();
-  seed(t.jobs);
-  t.jobs.stalled.set(repo + '#26', { repository: repo, issue: 26, run: 'old', restarts: 1, human: false, at: clock });
-  t.dispatcher.exemptE2eTicket(repo, 26);
-  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1, 'the record goes');
-  assert.equal(ticketJobs(t.jobs).length, 1, 'no run is started');
-  assert.equal(t.jobs.stalled.size, 0);
-  assert.deepEqual(t.comments(), [], 'no human is called');
-  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 0);
 });
 
 test('when the human takes the blocked label off, the ticket is looked at afresh and started once more', async () => {

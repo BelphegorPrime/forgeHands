@@ -2,8 +2,8 @@
 // CI outcomes that are not acted on at once: cancelled, recovered, stale or kept while an agent works.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildStatus } from '../src/server/status.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { buildStatus } from '#src/server/status.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   buildCi,
   buildCiWithHead,
@@ -44,7 +44,8 @@ test('a failed CI run whose commit is pending or green again starts nothing', as
     assert.equal(jobs.list().length, 0);
   }
   const red = await buildCi({ state: 'failure', total_count: 1 });
-  assert.equal((await red.dispatcher.enqueue(ciEvent('failure'))).status, 'queued');
+  // This case only asserts admission. Do not schedule a background pass against the shared test context.
+  assert.equal((await red.dispatcher.enqueue(ciEvent('failure'), { wake: false })).status, 'queued');
   // the commit recovers while the job is queued: dropped right before it starts
   const green = await buildCi({ state: 'success', total_count: 1 });
   const event = ciEvent('failure');
@@ -70,7 +71,7 @@ test('a CI outcome of a commit that is no longer the head of the pull request st
   assert.equal((await stale.dispatcher.enqueue(ciEvent('success'))).status, 'stale_run');
   assert.equal(starts().length, 0);
   const current = await buildCiWithHead('abcdef0123456789', { state: 'failure', total_count: 1 });
-  assert.equal((await current.dispatcher.enqueue(ciEvent('failure'))).status, 'queued');
+  assert.equal((await current.dispatcher.enqueue(ciEvent('failure'), { wake: false })).status, 'queued');
 });
 
 test('a CI outcome that arrives while an agent works on the issue is kept and acted on when that run ends', async () => {

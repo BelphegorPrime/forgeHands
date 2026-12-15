@@ -1,17 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Token metrics: the tokens of a run's conversations (OpenHands' stats, every LLM call of every usage id) are counted when the run ends, per
 // repository, the tier it really ran on, the route kind and the type; the ledger keeps the totals and /status.json the 7-day sums per tier.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher, tokenUsage } from '../src/agent/dispatch.ts';
-import { conversationCost } from '../src/agent/run-states.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { buildStatus, issueUsage } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher, tokenUsage } from '#src/agent/dispatch.js';
+import { conversationCost } from '#src/agent/run-states.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus, issueUsage } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const CHANGES = '44444444-4444-4444-8444-444444444444';
@@ -91,7 +93,7 @@ async function setup(sendForge = forgeSend, overrides = {}) {
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? sendForge(url, request) : oh.send(url, request);
   const logger = { error() {} };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh, send };
 }
 
@@ -237,7 +239,7 @@ test('a continued run adds only the tokens that came after its continuation', as
   await reloaded.load();
   const job = reloaded.jobs.get(original.id);
   assert.ok(job);
-  const dispatcher = new Dispatcher(t.config, reloaded, t.send, { error() {} }, () => clock);
+  const dispatcher = createDispatcher(t.config, reloaded, t.send, { error() {} }, () => clock);
 
   const highWater = { prompt: 100, completion: 10 };
   const checkUnchanged = (reasoning) => {
@@ -309,7 +311,7 @@ test('a new conversation after an error starts its own count; the first one is k
   assert.equal(tokens('prompt'), 0);
   assert.equal(tokens('completion'), 0);
 
-  const dispatcher = new Dispatcher(t.config, reloaded, t.send, { error() {} }, () => clock);
+  const dispatcher = createDispatcher(t.config, reloaded, t.send, { error() {} }, () => clock);
   await dispatcher.tick(); // replay after restart
   assert.deepEqual(job.tokens, first);
   t.oh.usage[conversation] = { default: { token_usages: [{ prompt_tokens: 32 }] } };

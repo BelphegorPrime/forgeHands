@@ -4,7 +4,11 @@ export type Json = any;
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
 
-export type Fetch = typeof fetch;
+/** A fetch request. `timeoutMs` bounds each attempt (see utils/resilient-fetch.ts) and replaces a hand-made AbortSignal.timeout. */
+export type FetchInit = RequestInit & { timeoutMs?: number };
+
+/** The HTTP client of the application: the resilient wrapper around the global fetch, or a double in a test. */
+export type Fetch = (input: string | URL | Request, init?: FetchInit) => Promise<Response>;
 
 export interface Logger {
   error: (...args: unknown[]) => void;
@@ -179,6 +183,8 @@ export interface BaseConfig {
   releaseAllowedSenders: Set<string>;
   /** Forgejo command observation only; it confers no release authorization and starts no work. */
   releaseCommandRecord: boolean;
+  /** RELEASE_TICKETS=1: a merged pull request with the release or hotfix label creates its tag and release. Null when off. */
+  releaseTickets?: { releaseLabel: string; hotfixLabel: string } | null;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
   /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
@@ -225,6 +231,10 @@ export interface DirectConfig extends BaseConfig {
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
+  /** Provider block release (see provider-blocks.ts): switch, sweep limit per pass, quiet minutes after the last provider failure, releases per block. */
+  providerBlocks: { release: boolean; sweepLimit: number; quietMs: number; maxReleases: number };
+  /** RELEASE_SUGGESTION=1: the planner may suggest a release in its comment and with the release-suggested label. Off by default. */
+  releaseSuggestion: boolean;
   /** Public model identifiers for aggregate attempt analytics. Empty by default. */
   attemptPublicModels?: ReadonlySet<string>;
   mergePolicy: Map<string, MergeRule>;
@@ -261,6 +271,10 @@ export interface DirectConfig extends BaseConfig {
   updateBranches: boolean;
   /** REVIEW_WITHOUT_CI: a pull request in a repository without any workflow file is reviewed without waiting for a green CI run. */
   reviewWithoutCi: boolean;
+  /** CLOSE_PULL_ON_CLOSED_TICKET: a CI event of an agent pull request whose ticket is closed closes that pull request, with a comment; its branch stays. */
+  closePullOnClosedTicket: boolean;
+  /** BRANCH_CLEANUP_MINUTES (0 = off, at most 1440): how often a sweep deletes the branches of merged agent pull requests (see BranchCleanup). */
+  branchCleanupMinutes: number;
   /** CHECKS_FROM_CI: the forge's check result of the head is given to the reviewer as data, and a failed head never gets an OK verdict (see agent/checks.ts). */
   checksFromCi: boolean;
   waitForSameFiles: boolean;
@@ -330,6 +344,8 @@ export interface DirectConfig extends BaseConfig {
   commentRestarts: number;
   /** PLAN_ANSWER_RESTARTS: a planner that finished without sub-issues starts again on a comment of HUMAN_LOGIN (0: off). See Dispatcher.planAnswer. */
   planAnswerRestarts: number;
+  /** DECISION_INBOX=1: a final hand-back is recorded as a decision that HUMAN_LOGIN answers with /decision on the issue (default off). */
+  decisionInbox: boolean;
   /** STALL_ALERT_MINUTES: a notification when nothing has started for this long while work waits on a hold that is not a dependency (0 = off). */
   stallAlertMinutes: number;
   /** IDLE_ALERT_HOURS (0 = off): hours without a start before the idle alarm. */
@@ -374,21 +390,8 @@ export interface DirectConfig extends BaseConfig {
   epicReviewerMetadataToken: string | null;
   pollMs: number;
   jobsFile: string;
-  /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */
-  e2e: E2eConfig;
   /** RECURRING_REASON_MIN (0 = off, at most 50): how many NOT OK points with the same normalized reason in 14 days file a ticket for a check. See src/agent/recurring.ts. */
   recurringReasonMin: number;
-}
-
-/** E2E_REPO, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
-export interface E2eConfig {
-  repository: string | null;
-  /** E2E_SCENARIOS: the names to run; null means every scenario that is not experimental. */
-  scenarios: string[] | null;
-  /** E2E_TIMEOUT_MINUTES: the time one scenario may take, cleanup not included. A wait for a run counts it from the start of the run. */
-  timeoutMinutes: number;
-  /** E2E_QUEUE_MINUTES: how long a run of the suite's ticket may wait in the queue before the wait fails (queued_too_long). */
-  queueMinutes: number;
 }
 
 export type Config = DirectConfig;
@@ -467,35 +470,38 @@ export interface ProviderBreakerRecord {
   failures: ProviderFailureRecord[];
   /** Persisted only when a confirmed half-open recovery trial succeeds. */
   recovered_at?: number;
+  /** When the tier last had a provider failure, open or closed: a block waits for a quiet period after it. */
+  last_failure_at?: number;
 }
 
-/** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
-export interface E2eRecord {
-  version: string;
-  trigger: 'start' | 'manual';
-  started: number;
-  finished: number;
-  /** Set when the suite could not run at all (the scenarios are then not in `results`). */
-  error: string | null;
-  results: ScenarioResult[];
-}
-
-export interface E2eRunningRecord {
-  version: string;
+/**
+ * A provider block ForgeHands owns: the blocked label it added after a job's provider retries ran out. Only the exact label event
+ * ForgeHands wrote qualifies for a release, so the label and its add receipt (`addId`, `addedAt`) are kept with it.
+ */
+export interface ProviderBlockRecord {
   repository: string;
-  trigger: 'start' | 'manual';
-  started: number;
-  firstTicket: number;
-  defaultBranch: string;
-  startTree: string; // Baseline commit SHA.
-  scenario: string | null;
+  number: number;
+  subject: 'issue' | 'pull';
+  job: string;
+  tier: string;
+  route: string;
+  /** The pull request's head when the subject is a pull request; null for an issue. */
+  head: string | null;
+  label: string;
+  /** The forge login that added the label: the authenticated ForgeHands account. */
+  actor: string;
+  addId: number;
+  addedAt: number;
+  /** Releases the job had before this block was recorded; a release over `providerBlocks.maxReleases` is refused. */
+  releases?: number;
 }
 
-export interface E2eInterruptedRecord extends E2eRunningRecord {
-  interrupted: number; // Epoch milliseconds.
+/** One release of a provider block: `intent` is written before the label is removed, `released` once the job is queued again. */
+export interface ProviderReleaseRecord {
+  state: 'intent' | 'released';
+  at: number;
+  block: ProviderBlockRecord;
 }
-
-export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
   full_name: string;
@@ -899,6 +905,8 @@ export interface Job {
   infra_since?: number;
   /** Infrastructure retries used so far (see infraBackoff): they cost no round and no escalation step. */
   infra_retry?: number;
+  /** Provider blocks of this job that were released so far (see ProviderBlockRecord.releases). */
+  provider_releases?: number;
   /** Kind of the last infrastructure failure (provider, clone or ci). */
   infra_kind?: string;
   /** Infrastructure failures by kind, for /status. */
@@ -988,8 +996,10 @@ export interface ReleaseFieldContext {
   repository: string;
   field: string;
 }
+/** How the artifact is checked after the tag: `timeoutMinutes` is how long to wait for it (absent: 60). */
 export type ReleaseArtifact =
-  { kind: 'container'; image: string; tagForms?: string[] } | { kind: 'npm'; package: string; registry: string };
+  | { kind: 'container'; image: string; tagForms?: string[]; timeoutMinutes?: number }
+  | { kind: 'npm'; package: string; registry: string; timeoutMinutes?: number };
 export interface ReleaseDeployment {
   repository: string;
   file: string;
@@ -1004,4 +1014,8 @@ export interface ReleaseRepoSettings {
   upgradeNotesPath?: string;
   artifact?: ReleaseArtifact;
   deployment?: ReleaseDeployment;
+  /** Opt-in GitOps outcome observation: trusts only this lowercase Forge account login as status_publisher. */
+  gitops?: { statusPublisher: string };
+  /** Commit-status contexts that must be green at the merge commit before a ticket release. Absent refuses the release; [] states that no gate is wanted. */
+  requiredChecks?: string[];
 }

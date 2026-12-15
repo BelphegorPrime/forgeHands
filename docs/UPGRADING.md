@@ -2,6 +2,24 @@
 
 The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each section covers one release, oldest first, and says what changes for an operator. [CHANGELOG.md](../CHANGELOG.md) lists everything else.
 
+## The backend is compiled (unreleased)
+
+The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
+
+## Unreleased: open pull requests of closed tickets are closed
+
+A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.
+
+## Unreleased: stricter HTTP input checks
+
+Three checks now refuse what they used to accept. Most clients are unaffected.
+
+- **WebSocket key.** `GET /dashboard/ws` (and any other WebSocket upgrade) answers `400` unless `Sec-WebSocket-Key` is the standard form: 24 base64 characters ending in `==`, decoding to 16 bytes. A key without the `==` padding, or with a character such as `-` or `*`, is refused. A client that follows RFC 6455 already sends this form.
+- **JSON content type.** A webhook POST, or any other request that checks it, with a media type such as `application/jsonp` now gets `415` (`expected_json`). Only `application/json`, in any letter case and optionally followed by `;` and parameters, is accepted. Check any tool that sent a longer type; it must send `application/json`.
+- **Dashboard asset path.** `/assets/.` and `/assets/..` (and `/assets/...`) get `404` with no file read. Dashboard assets are never requested by these names.
+
+Nothing else changes: the routes, the status codes and the authentication stay as they were.
+
 ## Removing startup E2E runs
 
 Remove `E2E_ON_START` from your deployment. ForgeHands ignores the old variable and no longer starts a new suite at startup. The former default scenarios run against isolated test services before the release image is published. Keep `E2E_REPO` only if you want to run the live suite manually. Historical startup results remain readable.
@@ -30,6 +48,52 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: provider block settings (optional)
+
+- **Nothing to do.** Four settings are new: `PROVIDER_BLOCK_RELEASE` (default `1`), `PROVIDER_BLOCK_SWEEP_LIMIT` (default `5`, 1 to 20), `PROVIDER_BLOCK_QUIET_MINUTES` (default `120`, 0 to 10080) and `PROVIDER_BLOCK_MAX_RELEASES` (default `2`, 1 to 5). The defaults keep the behaviour of the current release: the release stays on, and five blocks are swept per pass.
+- **Switching the release off.** `PROVIDER_BLOCK_RELEASE=0` records no new provider block and releases none. The blocks already in the ledger are kept untouched, so a later switch back on resumes them. Until then a ticket with a provider block stays with the human.
+- **Invalid values stop the start.** A value outside its range, or one that is not a whole number (`PROVIDER_BLOCK_RELEASE` takes only `0` or `1`), stops the start with a message that names the variable.
+
+## Upgrading to the next release: run history directories are lower-case
+
+Run history directories are now named with the owner and the repository in lower case, whatever casing the forge or your configuration used. Before, `Marcel/ForgeHands` and `marcel/forgehands` could each get a directory of their own. Digests written before the upgrade stay where they are, but ForgeHands reads only the lower-case directory, so an old directory with capitals in its name is no longer read, and its digests are no longer shown to new runs or pruned by retention. Merge them once, in `history/` beside `JOBS_FILE` and in `.forgehands/history/` of `WORKSPACE_DIR` if you use the workspace copy:
+
+```sh
+cd /path/to/history
+for d in *[A-Z]*; do
+  [ -d "$d" ] || continue
+  lower=$(printf '%s' "$d" | tr 'A-Z' 'a-z')
+  mkdir -p "$lower" && cp -an "$d"/. "$lower"/
+done
+```
+
+Check the copy, then remove the old directories. Digests are named by a hash of the conversation, so files of the two directories do not collide. Digests from before this change may show `Conversation: [redacted]`; they are not rewritten. New digests show the conversation ID.
+
+## Upgrading to the next release: release and hotfix tickets (opt-in)
+
+- **New switches, all off by default.** `RELEASE_TICKETS=1` enables the ticket flow, `RELEASE_TICKET_LABEL` (default `release`) and `HOTFIX_TICKET_LABEL` (default `hotfix`) name the labels. Nothing changes without `RELEASE_TICKETS=1`.
+- **State in the ledger.** The release state is kept in the job ledger (`JOBS_FILE`), not in a directory. No directory is needed before you enable the flow. See the next section for an older `.release-tickets` directory.
+- **Required checks.** A repository in `RELEASE_REPOS` that should release by ticket needs `required_checks` listing its commit-status contexts. Without it the release is refused. `[]` states that no gate is wanted.
+- **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
+- **The RC workflows stay.** They are not removed in this release; the ticket flow does not replace them yet.
+
+## Upgrading to the next release: release ticket state is in the ledger
+
+The state of each release ticket (tagged, released, waiting for the artifact, deployment proposed) is kept in the job ledger in `meta.release_tickets`, not in the directory `DATA_FILE` + `.release-tickets`. The ledger is the file a restart reads, so the state now survives a restart like the other ledger facts.
+
+- **Automatic import, once.** On first use the release ticket records of an existing `DATA_FILE` + `.release-tickets` directory are copied into the ledger. The ledger then records that the import is done (`meta.release_tickets_imported`), and ForgeHands never reads or writes that directory again.
+- **A record that cannot be read blocks.** If a file in the old directory is not a valid release record, the release is blocked with `journal_unavailable` and nothing is tagged. Fix or remove that file, then retry the merge or wait for the next delivery.
+- **Clean up after the first start.** Once the first start has imported the records (`meta.release_tickets_imported` is set in the ledger), the `.release-tickets` directory is no longer needed and can be deleted. ForgeHands does not write to it again.
+- **No directory to create.** A missing `.release-tickets` directory no longer blocks a release.
+
+## Upgrading to the next release: the artifact wait and the deployment proposal (opt-in)
+
+- **Only with `artifact_check`.** A repository without `artifact_check` in `RELEASE_REPOS` releases exactly as before: no wait, no pull request.
+- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The release state in the job ledger gets the new states `awaiting_artifact` and the ones after it (see the README release section).
+- **Deployment pull requests.** With `deployment` set as well, a found artifact opens one pull request in the deployment repository, titled `feat(<stack>): <name> v<version>`. It is never merged by ForgeHands; review and merge it as before. The `pin_pattern` must now name the artifact's own line: `image: <artifact_check image>:{version}` for a container, `NAME={version}` for npm. Any other pattern stops the start with a `RELEASE_REPOS[...]` message. `deployment` without `artifact_check` also stops the start.
+- **Allowed repositories.** With `RELEASE_TICKETS=1`, the deployment repository must be in `ALLOWED_REPOS`, or the start stops.
+- **Token.** The deployment branch and pull request use the same forge token as the tag and release, in the deployment repository.
+
 ## Upgrading to the next release: the webhook mode is removed
 
 ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.
@@ -52,6 +116,35 @@ ForgeHands no longer has a webhook mode. The mode forwarded signed issue events 
 - **`EPIC_REVIEWER_METADATA_TOKEN` may equal `FORGE_TOKEN`.** ForgeHands no longer refuses this setting. The token must still differ from every `key_secret` value, and that check still applies. Keep a separate token if you want the reviewer's metadata access apart from the main token.
 - **Before you upgrade,** nothing needs backing up; the ledger format does not change.
 - **Rollback.** An older release does not check for the stage workflow, so a rollback needs no change to the workflow files.
+
+## Upgrading to the decision inbox (opt-in)
+
+The decision inbox is off after the upgrade and changes nothing until you set `DECISION_INBOX=1`. Turn it on in a staging instance first, and only then in production.
+
+- **Default and switch.** `DECISION_INBOX=0` (or unset) keeps every hand-back as before: a comment and the blocked label for the human. `DECISION_INBOX=1` records a final hand-back of an issue run as a typed retry decision as well. Any other value stops the start. The switch needs `FORGE=forgejo` and `HUMAN_LOGIN`; on another forge, or without the login, the start stops with a message that names the missing piece.
+- **Who answers.** Only `HUMAN_LOGIN` answers, with a comment on the affected issue that is exactly `/decision <id> <version> <retry|reject|defer> <reason>`. The comment reaches ForgeHands through the signed **Issue comment** webhook you already have (the same subscription as `COMMENT_RESTARTS`); ForgeHands then reads the comment again from Forgejo by its ID. Comments of anybody else, of the agent's own login, quoted commands and commands with mentions are not answers. Keep the webhook signing secret and `HUMAN_LOGIN` as they are.
+- **The API answer.** `POST /api/decisions/resolve` also answers a decision. It needs `CONTROL_TOKEN`, which is the control bearer staged outside `AGENT_SECRETS` by #263. Use the same value only for this route: with `DECISION_INBOX=1` the start stops if `CONTROL_TOKEN` equals the forge token, the webhook secret, the OpenHands key, the status token or a value of `AGENT_SECRETS`. Do not put `CONTROL_TOKEN` in `AGENT_SECRETS`, in a prompt, in a file the agents can read, or in the dashboard: the dashboard never asks for it and never stores it. The route accepts the bearer only (no cookie, no query parameter, no basic auth), refuses any browser request (an `Origin` header, or a cross-site or same-site `Sec-Fetch-Site`) with 403 and sends no CORS headers. Keep it on private ingress, as the status page is.
+- **Native review and merge authority.** A decision never reviews, approves, merges or removes `ai:hold`, and it never puts a route label back on the issue. A retry is one fresh run of the hand-back's route on the branch head that was recorded; a pull request still goes through the native reviews, the two-key and protected-path rules and the required checks, exactly as before. A decision that refers to a pull request is shown read-only with a link to the forge.
+- **Checks before a retry.** Just before a retry is accepted and again before it is queued, ForgeHands reads the branch head and the issue. A changed head, a closed issue or `ai:hold` refuses the retry and queues nothing. A forge that cannot be read does the same. The run queues once per decision; a restart is repaired from the ledger.
+- **Outstanding decisions when you turn it off.** `DECISION_INBOX=0` stops the decision workflow at once: no pending decision is answered, expired or resumed, and the answering comments are ignored, so a `/decision` comment becomes an ordinary comment of the human again. The decisions stay in the ledger (the `decisions` section of `JOBS_FILE`). A hand-back comment that named a decision still stands, and the human handles that ticket as before. Turning the switch back on picks the pending decisions up again; a decision whose window of seven days has passed is expired on the first tick.
+- **Ledger.** The decisions are a section of `JOBS_FILE` (`jobs.json`), written with the same atomic rename as the rest of the ledger. A ledger without that section loads as before. Stop ForgeHands, or drain and stop it (see "Deploying without interrupting runs"), and copy `jobs.json` before the first start with the switch on. Rolling back to a release without the inbox needs that copy: that build runs no decision workflow, so restore the file taken before the upgrade if decisions were in flight.
+- **What the pending count and age mean.** The dashboard's **Decisions** page, `/api/decisions`, `/status.json` (`decision_inbox`) and the gauges `forgehands_decision_inbox_pending` and `forgehands_decision_inbox_oldest_pending_age_seconds` count the decisions that wait for an answer (pending and deferred, not expired). The age is that of the oldest of them, since its creation. Zero means nothing waits, and zero is also the value while the switch is off.
+- **Check it safely.** After the upgrade, with `STATUS_TOKEN` set, `curl -fsS -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/api/decisions?view=pending&limit=1"` returns 200 and one page, and the same request without the token returns 401. With the switch off the route answers 404. The request is read-only; it changes nothing. The answer route with an empty body and the control bearer answers 400, and without a bearer 401; do not send a valid body to test it.
+
+## Upgrading to the audit trail: the timeline, its routes and retention
+
+- **The audit is part of the ledger.** The timeline is the top-level `audit` object of `JOBS_FILE` (normally `jobs.json`). It is not a second file. A ledger that predates the audit loads with an empty timeline and an explicit `legacy` gap. Nothing is rebuilt from the jobs, so no history is invented for the time before the upgrade. The file is ledger version 7 (the same version as the risk holds below). A version 6 file loads unchanged and is saved as version 7 on the first write after the upgrade, so a rollback to a build that reads only version 6 needs the backup taken before that first write.
+- **Before you upgrade,** stop ForgeHands, or drain and stop it (see "Deploying without interrupting runs" in the README), and copy `jobs.json`. Keep that copy until the new version has run for a while.
+- **Retention is bounded.** The timeline keeps at most 10,000 events and at most 8 MiB of serialized JSON, drops events older than 30 days, and keeps at most 256 gap markers. The oldest events go first, and the sequence numbers are never reused, so a rotated prefix shows up as missing history, not as renumbered history. There is no setting for these bounds in this release.
+- **Storage growth.** The audit part of the file is at most about 8 MiB. Watch the size of `jobs.json` and the `gaps` list of `/api/audit`, not a metric labelled with correlation identifiers. Correlation identifiers are never Prometheus labels.
+- **Crash windows.** A write is one atomic rename: after a crash the file holds either the previous complete state or the new one. Events staged but not yet renamed are lost with the crash, and their loss is not recorded, because the process that would record it is gone. A conversation start whose answer was lost stays an intent without an outcome; after a restart it shows as an `unpaired_intent` gap until a matching outcome is committed. A failed write that the process survives is recorded as a `write_failed` gap on the next successful write.
+- **Incomplete history is marked, not repaired.** Gaps (`legacy`, `corrupt_record`, `unsupported_record`, `missing_sequence`, `unpaired_intent`, `write_failed`) tell a reader that the timeline is incomplete. Replay reports them; it never fills them in, and it never writes to the ledger.
+- **Trust boundary.** The timeline is a local file with the same trust as the rest of the ledger. Anyone who can write the data directory can change or delete events. There are no signatures, hash chains or remote copies, so the audit is not tamper-proof and must not be presented as forensic evidence.
+- **Schema evolution.** Each event carries `schemaVersion: 1`. An event with a schema version this build does not know is kept only as an `unsupported_record` gap, never read with fields dropped. A ledger written by a newer ForgeHands stops the start instead of being rewritten.
+- **Backup and recovery.** Back up the whole ledger from a stopped or drained instance, with the ForgeHands version that wrote it. Restoring a backup restores jobs and audit together; restoring only the audit is not supported. An optional checksum (for example `sha256sum jobs.json > jobs.json.sha256`) detects a damaged copy. It does not make the file tamper-proof, because a checksum stored beside the file can be rewritten with it.
+- **Rollback.** An older build refuses a ledger written by a newer one. To roll back, stop ForgeHands, restore the backup taken before the upgrade and start the older version. Jobs and audit events recorded after the upgrade are lost with that restore. Audit records are never replayed into the live state, and a replay never changes a job.
+- **Operator acts in the timeline.** Hand-overs to a human, decision answers and expiries, and accepted or refused control actions (drain, pause, resume, limit set or clear) are now events of the timeline. Each is keyed so that a restart adds no second event. A control event names no ticket, and no event holds an operator's reason or a worker's comment. Expect more events per ticket after the upgrade; the 30-day and 10,000-event bounds are unchanged.
+- **Check the read-only endpoint.** After the upgrade, with `STATUS_TOKEN` set, `curl -fsS -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/api/audit?limit=1"` returns 200 and one page. The same request without the token returns 401, and without `STATUS_TOKEN` in the environment the route returns 403, even with `STATUS_PUBLIC=1`. Public status never carries audit records.
 
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
@@ -611,3 +704,40 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - The first reminder pass after a start runs as before. Afterwards a pass runs at the next 08:00 in `TZ`.
 
 **Rollback.** Go back to the previous release and set `NOTIFY_TIMEZONE` again. That release ignores `reminder_sent` and returns to the 24-hour rhythm.
+
+## Upgrading to the next release: the planner's release suggestion (opt-in)
+
+- **New switch, off by default.** `RELEASE_SUGGESTION=1` lets the planner (route `ai:plan`) suggest a release or hotfix in its comment. `0` (the default) changes nothing: the planner suggests nothing.
+- **Create the label first.** In each repository that should show suggestions, create the label `release-suggested` before you set `RELEASE_SUGGESTION=1`. ForgeHands does not create it, and the planner cannot set a label that does not exist.
+- **Tagging clears it.** Once a ticket release is tagged, ForgeHands removes `release-suggested` from every open ticket in that repository that carries it. The planner's ticket is not linked to the release pull request, so the clearing is repository-wide.
+- **Withdrawn suggestions stay.** A suggestion that a human decides against is not cleared automatically. Remove the label by hand.
+- **No change to releases.** The label starts no run and no release decision reads it. A release still starts only when a human merges a pull request with the release or hotfix label.
+
+## Upgrading to the next release: the old end-to-end scenario suite and the RC rollout check are removed
+
+**What changes.**
+
+- **The `E2E_*` settings are removed.** `E2E_REPO`, `E2E_SCENARIOS`, `E2E_TIMEOUT_MINUTES` and `E2E_QUEUE_MINUTES` are no longer read and have no effect.
+- **`POST /e2e/run` is gone.** It answers `404` like any unknown route.
+- **The status has no `e2e` section.** `/status`, `/status.json` and `/api/dashboard` drop the field, and the `forgehands_e2e_*` metrics are no longer exported.
+- **The ledger keeps the old record unread.** An older `jobs.json` with `meta.e2e` still loads. The record is ignored and dropped on the next save; no migration is needed.
+- **The RC rollout check is removed.** `tools/rc-rollout-e2e.ts` and its operator step in `docs/e2e.md` are gone. The RC workflows in `.forgejo/workflows/rc-*.yaml` are unchanged.
+- **No end-to-end result is a release gate.** A final or hotfix release is gated by the required checks of the merge commit and by the verified RC. The **Confirm RC rollout** workflow still records an operator's result, but no release reads it, and the publish workflow no longer reads its `rollout_run_id` input.
+- The end-to-end tests that remain are the isolated ones in the GitHub pipeline (`test/ci-e2e/run.sh`, run by `.github/workflows/ghcr.yml`). They are unchanged.
+
+**What to do.**
+
+- Remove `E2E_REPO`, `E2E_SCENARIOS`, `E2E_TIMEOUT_MINUTES` and `E2E_QUEUE_MINUTES` from your environment and from any trusted config file.
+- Remove any script or dashboard that calls `POST /e2e/run`, reads `e2e` from `/status.json` or `/api/dashboard`, or scrapes `forgehands_e2e_*`.
+- Do not run `tools/rc-rollout-e2e.ts`. Check RC and stable releases by their required checks and the verified RC receipt.
+- Test repositories that only the old suite used may be archived. ForgeHands no longer creates or cleans them.
+
+**Rollback.** Go back to the previous release and set the `E2E_*` values again if you still want the old suite. Its last-run record was dropped on the first save of this release, so its status starts empty.
+
+## Upgrading to the next release: tokens instead of money (additive)
+
+- **Nothing to configure, nothing to migrate.** The change is additive. The ledger keeps every field it had; no record is rewritten and no version of the ledger changes.
+- **The dashboard shows tokens, not money.** The Cost columns and the "Run cost" card are now Tokens, and "Most expensive open tickets" is "Most tokens in open tickets". If you read a dollar figure from the dashboard, read the token totals instead.
+- **New fields in `/status.json` and `/api/dashboard` (additive).** `summary[repo].last_7_days.tokens` and `last_30_days.tokens` give the tokens a window spent (`prompt`, `completion`, `reasoning`, `total`); `attempt_analytics.dimensions.requested_model[].spent` gives the tokens each configured model spent. A counter no run reported is `null`, never `0`. `expensive` is the ranking the dashboard uses.
+- **Kept as reported.** `cost` in the summary, the run and the ticket usage, and `most_expensive_open_issues` stay in the data with the currency undeclared. Nothing is converted or summed into a headline figure. A script that totals `cost` keeps working; it just no longer matches the dashboard.
+- **The server-rendered status table** has a Tokens column in place of Cost.

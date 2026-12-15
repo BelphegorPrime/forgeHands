@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { test } from 'node:test';
-import { attachWebSocket } from '../src/server/websocket.ts';
+import { attachWebSocket } from '#src/server/websocket.js';
 
 const KEY = Buffer.alloc(16, 1).toString('base64');
 
@@ -81,7 +81,12 @@ function maskedFrame(opcode: number, payload: Buffer): Buffer {
 
 test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
   const server = createServer();
-  attachWebSocket(server, '/dashboard/ws', () => true, () => '{"snapshot":true}');
+  attachWebSocket(
+    server,
+    '/dashboard/ws',
+    () => true,
+    () => '{"snapshot":true}',
+  );
   const port = await listen(server);
   t.after(() => {
     server.closeAllConnections?.();
@@ -95,6 +100,10 @@ test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
   const badKey = await upgrade(port, { 'Sec-WebSocket-Key': 'not-a-16-byte-key' });
   assert.equal(badKey.response, 'HTTP/1.1 400 Bad Request');
   badKey.socket.destroy();
+
+  const urlSafeKey = await upgrade(port, { 'Sec-WebSocket-Key': 'AQE-AQEBAQEBAQEBAQEBAQ==' });
+  assert.equal(urlSafeKey.response, 'HTTP/1.1 400 Bad Request');
+  urlSafeKey.socket.destroy();
 
   const badUpgrade = await upgrade(port, { Upgrade: 'h2c' });
   assert.equal(badUpgrade.response, 'HTTP/1.1 400 Bad Request');
@@ -131,7 +140,12 @@ test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
 test('WebSocket handshake authorizes, sends snapshots and handles client frames', async (t) => {
   const server = createServer();
   let authorized = true;
-  attachWebSocket(server, '/dashboard/ws', () => authorized, () => '{"snapshot":"' + 'x'.repeat(65536) + '"}');
+  attachWebSocket(
+    server,
+    '/dashboard/ws',
+    () => authorized,
+    () => '{"snapshot":"' + 'x'.repeat(65536) + '"}',
+  );
   const port = await listen(server);
   t.after(() => {
     server.closeAllConnections?.();

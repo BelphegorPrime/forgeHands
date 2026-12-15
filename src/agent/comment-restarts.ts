@@ -1,10 +1,10 @@
+import type { Forge } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
-import type { Forge } from '../forge/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
-import { handOver, targetOf, type HandoverDeps } from './handover.ts';
+import { type HandoverDeps, handOver, targetOf } from './handover.ts';
 import { ACTIVE_STATUSES } from './run-states.ts';
 
 /** What the comment restarts and the planner answers need from the dispatcher, read at call time (see ./push-review.ts). */

@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { GitlabForge } from '../src/forge/gitlab/index.ts';
-import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { GitlabForge } from '#src/forge/gitlab/index.js';
+import { agentApi, createForge, createTransport } from '#src/forge/index.js';
 
 const repo = 'group/sub/hello';
 const allowed = new Set([repo]);
@@ -119,7 +119,7 @@ test('FORGE=gitlab is accepted and picks the GitLab implementation, webhook path
   assert.equal(config.forge, 'gitlab');
   assert.equal(createForge(config, async () => null).webhookPath, '/webhooks/gitlab');
   assert.equal(createForge(config, async () => null).kind, 'gitlab');
-  assert.throws(() => loadConfig(env({ FORGE: 'github' })), /FORGE must be forgejo, gitea or gitlab/);
+  assert.throws(() => loadConfig(env({ FORGE: 'bitbucket' })), /FORGE must be forgejo, gitea, gitlab or github/);
 });
 
 test('the GitLab webhook token is compared in constant time on hashes, and a missing, empty or wrong one is refused', () => {
@@ -465,10 +465,7 @@ test('listing merge requests maps the states, and closed includes merged, newest
   assert.equal(open.calls[0][1], '/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=50');
   const paged = recorder({});
   await new GitlabForge(paged.call).listPulls(repo, { state: 'all', limit: 50, page: 2 });
-  assert.equal(
-    paged.calls[0][1],
-    '/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=50&page=2',
-  );
+  assert.equal(paged.calls[0][1], '/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=50&page=2');
 });
 
 test('files of a merge request come from /diffs (renames with both names) and a compare from /repository/compare', async () => {
@@ -928,7 +925,7 @@ test('reviews are read as native reviews: the verdict note names the commit, an 
 });
 
 test('the Merger in review mode accepts a GitLab approval of the head commit and refuses one of an older commit', async () => {
-  const { Merger } = await import('../src/agent/merge.ts');
+  const { Merger } = await import('#src/agent/merge.js');
   const make = (head) => {
     const notes = [review(1, 'rev', '## Verdict: OK\n' + 'evidence '.repeat(100), SHA, '2026-01-01T00:00:00Z')];
     const send = async (url) => ({

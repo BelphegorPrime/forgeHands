@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
-import { ProviderBreaker } from '../src/agent/provider-breaker.ts';
+import { after, before, test } from 'node:test';
 import {
   PROVIDER_BREAKER_HOLD_MS,
   PROVIDER_BREAKER_TRIAL_MS,
   PROVIDER_BREAKER_WINDOW_MS,
-} from '../src/agent/provider-breaker.ts';
+  ProviderBreaker,
+} from '#src/agent/provider-breaker.js';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
 
 const dirs: string[] = [];
 let dir: string;
@@ -685,10 +685,14 @@ test('legacy or invalid close evidence does not authorize recovery or change adm
   await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
   await breaker.settle('tier-a', 'conv-trial', true);
   for (const invalid of [undefined, -1, 0.1, t + 1, 'not a timestamp']) {
-    await jobs.commitMeta('provider_breakers', (records) => {
-      Object.assign(records!['tier-a']!, { recovered_at: invalid });
-      return records!;
-    }, t);
+    await jobs.commitMeta(
+      'provider_breakers',
+      (records) => {
+        Object.assign(records!['tier-a']!, { recovered_at: invalid });
+        return records!;
+      },
+      t,
+    );
     const reopened = new JobStore(file, quiet);
     await reopened.load();
     const next = new ProviderBreaker(reopened, () => t, quiet);
@@ -829,4 +833,22 @@ test('a provider trial that cannot be trusted reopens like a clone trial: its ow
     );
     assert.equal(breaker.snapshot('tier-a').state, 'open');
   }
+});
+
+test('the time of the last provider failure of a tier is kept, including a late failure while open, and survives a restart', async () => {
+  await fresh();
+  assert.equal(breaker.lastFailureAt('tier-a'), null);
+  await breaker.reportFailure('tier-a', 'conv-1');
+  t += 1000;
+  await breaker.reportFailure('tier-a', 'conv-2');
+  assert.equal(breaker.lastFailureAt('tier-a'), t);
+  assert.equal(breaker.lastFailureAt('tier-b'), null);
+
+  await breaker.reportFailure('tier-a', 'conv-3');
+  assert.equal(breaker.snapshot('tier-a').state, 'open');
+  assert.equal(breaker.lastFailureAt('tier-a'), t, 'the failure that opened the tier is the last one counted');
+
+  const reopened = new JobStore(file, quiet);
+  await reopened.load();
+  assert.equal(new ProviderBreaker(reopened, () => t, quiet).lastFailureAt('tier-a'), t);
 });

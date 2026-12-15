@@ -1,16 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Paused runs, issue dependencies, the epic review and the status page per issue.
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   API,
   build,
@@ -47,7 +48,7 @@ test('a paused conversation is resumed on its conversation and keeps its slot un
           json: async () => ({ number: 26, state: 'open', labels: [{ id: 3, name: 'ai:ready' }] }),
         }
       : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(event('ai:ready', 26))).status, 'queued');
   await dispatcher.tick();
   const job = jobs.list()[0];
@@ -212,7 +213,7 @@ test('the webhook turns a closed issue into the start of what waited for it', as
   });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(
@@ -309,7 +310,7 @@ test('/status and /status.json are served in direct mode and show no secrets', a
   });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const base = 'http://127.0.0.1:' + server.address().port;

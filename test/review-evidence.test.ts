@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReviewEvidence } from '../src/agent/review-evidence.ts';
+import { parseReviewEvidence } from '#src/agent/review-evidence.js';
 
 test('parses ticket fields and deduplicates normalized findings without losing their first quote', () => {
   const first = 'Blocking finding: ./src/File.ts |  Missing   Step 2  ';

@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import type { StateFiles } from '../runtime/files.ts';
 import {
   decodeLimitRecord,
   decodeRuntimeLimitRecord,
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import type { DecisionRecord, DecisionRequest, DecisionStatus, DecisionResolution, DecisionContinuation } from '../types/decision.ts';
+import type { StateFiles } from '../runtime/files.ts';
+import type {
+  DecisionContinuation,
+  DecisionRecord,
+  DecisionRequest,
+  DecisionResolution,
+  DecisionStatus,
+} from '../types/decision.ts';
 import type {
   AttemptRecord,
   BreakerState,
   CloneBreakerRecord,
   ControlAction,
   ControlRecord,
-  E2eInterruptedRecord,
-  E2eLedger,
-  E2eRecord,
-  E2eRunningRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -30,8 +32,9 @@ import type {
   MergeRecord,
   NewJob,
   OperatorRecord,
+  ProviderBlockRecord,
   ProviderBreakerRecord,
-  ReleaseAuthorization,
+  ProviderReleaseRecord,
   RerunRecord,
   RevertRecord,
   ReviewRoundRecord,
@@ -40,20 +43,30 @@ import type {
   StuckRecord,
 } from '../types.ts';
 import {
-  CLONE_FAILURE_CLASSES,
   REVIEW_ESCALATION_TEXT_LIMIT,
   REVIEW_FINDING_KEY_LIMIT,
   REVIEW_FINDING_LIMIT,
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
-import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { type DecodeResult, decodeIssue } from '../utils/decoder.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import type { AuditEvent, AuditGap, AuditInput, AuditSnapshot } from './audit.ts';
-import { AuditLedger, type AuditDiagnostic } from './audit-ledger.ts';
+import { type AuditDiagnostic, AuditLedger } from './audit-ledger.ts';
 import { DecisionLedger, type DecisionResult } from './decision-ledger.ts';
+import {
+  decodeCloneBreaker,
+  decodeControlRecord,
+  decodePersistedJob,
+  decodeReleaseAuthorization,
+  isProviderBlock,
+  ledgerDecoder,
+} from './ledger-schema.ts';
+import { isTicketRecord, type TicketRecord } from './release-tickets.ts';
+
 export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
 export type { DecisionResult } from './decision-ledger.ts';
+
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -105,15 +118,6 @@ function exhaustionSplitKey(repository: string, number: number): string | undefi
   return ticketKey(repository, number);
 }
 
-export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | undefined {
-  if (!meta) return undefined;
-  if (typeof meta.version !== 'string') return undefined;
-  if (typeof meta.finished !== 'number') return undefined;
-  if (!Array.isArray(meta.results)) return undefined;
-  const { running, interrupted, ...completed } = meta;
-  return completed as E2eRecord;
-}
-
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 
 /** Returned by a `commitMeta` mutation that changed nothing: no value is assigned and the ledger is not written. */
@@ -123,13 +127,20 @@ export type LedgerMeta = {
   digest_sent?: string;
   /** When the last reminder pass ran (ms); a restart after its time runs it once. */
   reminder_sent?: number;
-  e2e?: E2eLedger;
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
+  /** Provider blocks ForgeHands owns, keyed by their release key (see provider-blocks.ts). */
+  provider_blocks?: Record<string, ProviderBlockRecord>;
+  /** Releases in progress or done, keyed like the blocks: a release writes `intent` before it removes the label and `released` after the job is queued. */
+  provider_releases?: Record<string, ProviderReleaseRecord>;
   control?: Record<string, ControlRecord>;
   idle_alert?: { since: number | null; alerted: boolean };
   control_limits?: RuntimeLimitRecord;
   limit_override?: LimitRecord;
+  /** The state of each ticket release, keyed by a hash of its instance, repository, tag and merge commit (see release/ticket-journal.ts). */
+  release_tickets?: Record<string, TicketRecord>;
+  /** When the release ticket state of the old `.release-tickets` directory was imported; set once, so the directory is never read again. */
+  release_tickets_imported?: number;
 };
 
 // A copy a commit may change freely. A record keyed by a name taken from outside stays prototype-less, so a name such as `__proto__` stays plain data.
@@ -158,7 +169,7 @@ export class JobStore {
   exhaustionSplits = new Map<string, true>();
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in TZ),
-   * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
+   * and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
   ledgerMeta: LedgerMeta = {};
   /** Readers only: assigning a key does not compile (nested values are not frozen). Change a fact with `commitMeta`, which persists it and rolls it back on a failed write. */
   get meta(): Readonly<LedgerMeta> {
@@ -700,32 +711,8 @@ type Keep<T> = { age: (value: T) => number } | 'held' | 'kept';
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
-// Validate only the envelope and the legacy row identity. Compatibility intentionally does not require
-// every field of a Job to be present in older ledgers; collections still make their own drop decisions.
-const decodeLedger: Decoder<{ jobs: unknown[] } & Record<string, unknown>> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!Array.isArray(value.jobs)) return decodeIssue('invalid_type', ['jobs']);
-  return { ok: true, value };
-};
-
-type PersistedJobRow = Record<string, unknown> & { id: string };
-const decodePersistedJob: Decoder<PersistedJobRow> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (typeof value.id !== 'string' || !value.id) return decodeIssue('invalid_format', ['id']);
-  return { ok: true, value };
-};
-
-// This validates persisted evidence shape only; it cannot establish release authorization.
-const decodeReleaseAuthorization: Decoder<ReleaseAuthorization> = (value) => {
-  if (!isObject(value) || Array.isArray(value)) return decodeIssue('invalid_type');
-  for (const key of ['repository', 'label', 'login', 'deliveryId'] as const) {
-    if (typeof value[key] !== 'string' || !value[key].trim()) return decodeIssue('invalid_format', [key]);
-  }
-  if (!Number.isSafeInteger(value.issue) || value.issue <= 0) return decodeIssue('invalid_format', ['issue']);
-  const { repository, issue, label, login, deliveryId } = value;
-  return { ok: true, value: { repository, issue, label, login, deliveryId } };
-};
-
+// The ledger file of the current version: see ledger-schema.ts for the checks and why an older file still loads.
+const decodeLedger = ledgerDecoder(LEDGER_VERSION);
 // A collection kept as a map in the store and as an object in the file.
 function mapOf<T>(
   file: string,
@@ -783,75 +770,14 @@ const string = (value: unknown): value is string => typeof value === 'string';
 const CLONE_BREAKER_STATES: BreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
-const decodeE2eRunning: Decoder<E2eRunningRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!string(value.version)) return decodeIssue('invalid_type', ['version']);
-  if (!string(value.repository)) return decodeIssue('invalid_type', ['repository']);
-  if (!['start', 'manual'].includes(value.trigger as string)) return decodeIssue('unexpected_value', ['trigger']);
-  if (!notNegative(value.started)) return decodeIssue('invalid_format', ['started']);
-  if (!Number.isSafeInteger(value.firstTicket) || (value.firstTicket as number) < 1)
-    return decodeIssue('invalid_format', ['firstTicket']);
-  if (!string(value.defaultBranch)) return decodeIssue('invalid_type', ['defaultBranch']);
-  if (!string(value.startTree)) return decodeIssue('invalid_type', ['startTree']);
-  if (!nullable(value.scenario, string)) return decodeIssue('invalid_type', ['scenario']);
-  return { ok: true, value: value as E2eRunningRecord };
-};
-const decodeE2eInterrupted: Decoder<E2eInterruptedRecord> = (value) => {
-  const running = decodeE2eRunning(value);
-  if (!running.ok) return running;
-  const interrupted = running.value as E2eInterruptedRecord;
-  if (!notNegative(interrupted.interrupted)) return decodeIssue('invalid_format', ['interrupted']);
-  return { ok: true, value: interrupted };
-};
-// A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
-const decodeCloneBreaker: Decoder<CloneBreakerRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!CLONE_BREAKER_STATES.includes(value.state)) return decodeIssue('unexpected_value', ['state']);
-  if (!notNegative(value.incident)) return decodeIssue('invalid_format', ['incident']);
-  if (!nullable(value.opened_at, notNegative)) return decodeIssue('invalid_format', ['opened_at']);
-  if (!nullable(value.retry_at, notNegative)) return decodeIssue('invalid_format', ['retry_at']);
-  if (typeof value.notified !== 'boolean') return decodeIssue('invalid_type', ['notified']);
-  if (
-    !nullable(
-      value.trial,
-      (trial) =>
-        isObject(trial) &&
-        string(trial.owner) &&
-        nullable(trial.conversation, string) &&
-        notNegative(trial.started) &&
-        notNegative(trial.deadline),
-    )
-  )
-    return decodeIssue('invalid_format', ['trial']);
-  if (!Array.isArray(value.failures)) return decodeIssue('invalid_type', ['failures']);
-  const invalid = value.failures.findIndex(
-    (failure: Json) =>
-      !(
-        isObject(failure) &&
-        CLONE_FAILURE_CLASSES.includes(failure.class) &&
-        string(failure.repository) &&
-        notNegative(failure.at) &&
-        string(failure.conversation)
-      ),
+function isProviderRelease(value: unknown): value is ProviderReleaseRecord {
+  return (
+    isObject(value) &&
+    (value.state === 'intent' || value.state === 'released') &&
+    notNegative(value.at) &&
+    isProviderBlock(value.block)
   );
-  if (invalid !== -1) return decodeIssue('invalid_format', ['failures', invalid]);
-  return { ok: true, value: value as CloneBreakerRecord };
-};
-
-const decodeControlRecord: Decoder<ControlRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!string(value.scope)) return decodeIssue('invalid_type', ['scope']);
-  if (!['drain', 'pause', 'resume'].includes(value.action)) return decodeIssue('unexpected_value', ['action']);
-  if (
-    !string(value.since) ||
-    !Number.isFinite(Date.parse(value.since)) ||
-    new Date(Date.parse(value.since)).toISOString() !== value.since
-  )
-    return decodeIssue('invalid_format', ['since']);
-  if (!string(value.actor)) return decodeIssue('invalid_type', ['actor']);
-  if (!string(value.reason)) return decodeIssue('invalid_type', ['reason']);
-  return { ok: true, value: value as ControlRecord };
-};
+}
 // A provider breaker missing from the ledger starts closed; a malformed tier is dropped so one bad entry cannot poison the rest.
 function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
   if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state)) return false;
@@ -872,7 +798,8 @@ function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
     Array.isArray(value.failures) &&
     value.failures.every(
       (failure: Json) => isObject(failure) && string(failure.conversation) && notNegative(failure.at),
-    )
+    ) &&
+    (value.last_failure_at === undefined || notNegative(value.last_failure_at))
   );
 }
 
@@ -892,21 +819,7 @@ const META: Collection = {
       )
         store.ledgerMeta.idle_alert = { since, alerted };
     }
-    if (isObject(raw.e2e)) {
-      const e2e: E2eLedger = {};
-      if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
-      if (raw.e2e.running !== undefined) {
-        const running = decodeE2eRunning(raw.e2e.running);
-        if (!running.ok) throw Error('Invalid job store: meta.e2e.running is malformed');
-        e2e.running = running.value;
-      }
-      if (raw.e2e.interrupted !== undefined) {
-        const interrupted = decodeE2eInterrupted(raw.e2e.interrupted);
-        if (!interrupted.ok) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
-        e2e.interrupted = interrupted.value;
-      }
-      if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.ledgerMeta.e2e = e2e;
-    }
+    // meta.e2e belongs to the removed end-to-end suite: an older file still loads, and the field is ignored.
     const breaker = decodeCloneBreaker(raw.clone_breaker);
     if (breaker.ok) store.ledgerMeta.clone_breaker = breaker.value;
     if (isObject(raw.provider_breakers)) {
@@ -918,6 +831,27 @@ const META: Collection = {
       }
       if (Object.keys(breakers).length) store.ledgerMeta.provider_breakers = breakers;
     }
+    for (const [name, valid] of [
+      ['provider_blocks', isProviderBlock],
+      ['provider_releases', isProviderRelease],
+      ['release_tickets', isTicketRecord],
+    ] as const) {
+      const raw_map = raw[name];
+      if (!isObject(raw_map)) continue;
+      const kept: Record<string, Json> = Object.create(null);
+      for (const [key, value] of Object.entries(raw_map)) {
+        if (valid(value))
+          Object.defineProperty(kept, key, { value, enumerable: true, writable: true, configurable: true });
+        else drop('meta.' + name, key);
+      }
+      if (Object.keys(kept).length) Object.assign(store.ledgerMeta, { [name]: kept });
+    }
+    if (
+      typeof raw.release_tickets_imported === 'number' &&
+      Number.isSafeInteger(raw.release_tickets_imported) &&
+      raw.release_tickets_imported >= 0
+    )
+      store.ledgerMeta.release_tickets_imported = raw.release_tickets_imported;
     if (raw.control_limits !== undefined) {
       const limits = decodeRuntimeLimitRecord(raw.control_limits);
       if (limits) store.ledgerMeta.control_limits = limits;
@@ -1290,12 +1224,14 @@ export type JobLedger = Pick<
   | 'clearPrioritySetter'
   | 'closedTickets'
   | 'commitMeta'
+  | 'createDecision'
   | 'dedupe'
   | 'epicGaps'
   | 'epicSweeps'
   | 'file'
   | 'filedFindings'
   | 'findings'
+  | 'getDecision'
   | 'getLabels'
   | 'goneChecks'
   | 'hasExhaustionSplit'
@@ -1306,6 +1242,7 @@ export type JobLedger = Pick<
   | 'labels'
   | 'list'
   | 'listAttempts'
+  | 'listDecisions'
   | 'load'
   | 'markClosed'
   | 'markDeletedInForge'
@@ -1334,4 +1271,5 @@ export type JobLedger = Pick<
   | 'stalled'
   | 'stuck'
   | 'updateAttempt'
+  | 'updateDecision'
 >;

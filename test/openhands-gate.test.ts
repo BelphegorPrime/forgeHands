@@ -1,8 +1,8 @@
 // @ts-nocheck -- fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createOpenHandsApi } from '../src/agent/openhands.ts';
-import { DryLog } from '../src/dry.ts';
+import { createOpenHandsApi } from '#src/agent/openhands.js';
+import { DryLog } from '#src/dry.js';
 
 const config = {
   apiUrl: 'http://openhands:8000',

@@ -1,14 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 async function serve(extra, run) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-openapi-'));
@@ -26,7 +27,7 @@ async function serve(extra, run) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, new JobStore(config.jobsFile), upstream, logger, Date.now);
+  const dispatcher = createDispatcher(config, new JobStore(config.jobsFile), upstream, logger, Date.now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

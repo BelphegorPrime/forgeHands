@@ -532,7 +532,12 @@ function safeSequence(value: unknown): number | undefined {
 }
 
 // The cap is on the serialized `audit` value, so it counts the whole object and real UTF-8 bytes rather than an estimate.
-function auditBytes(events: AuditEvent[], gaps: AuditGap[], retainedFromSequence: number, highWaterSequence: number): number {
+function auditBytes(
+  events: AuditEvent[],
+  gaps: AuditGap[],
+  retainedFromSequence: number,
+  highWaterSequence: number,
+): number {
   return Buffer.byteLength(JSON.stringify({ events, gaps, retainedFromSequence, highWaterSequence }), 'utf8');
 }
 
@@ -541,9 +546,13 @@ function auditBytes(events: AuditEvent[], gaps: AuditGap[], retainedFromSequence
  * byte caps fit. High water never moves back, so a rotated prefix can never renumber later records.
  */
 export function retainAudit(snapshot: AuditSnapshot, now: number): AuditSnapshot {
-  let highWater = Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0 ? snapshot.highWaterSequence : 0;
+  let highWater =
+    Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0
+      ? snapshot.highWaterSequence
+      : 0;
   // Anything the snapshot ever held still raises the high water, even when the record that held it is about to rotate out.
-  for (const event of snapshot.events) if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
+  for (const event of snapshot.events)
+    if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
   for (const gap of snapshot.gaps) {
     const sequence = safeSequence(gap.sequence);
     if (sequence !== undefined) highWater = Math.max(highWater, sequence);
@@ -640,9 +649,13 @@ export function reconcileAudit(snapshot: AuditSnapshot): AuditSnapshot {
     lastSequence = event.sequence;
   }
 
-  let highWater = Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0 ? snapshot.highWaterSequence : 0;
+  let highWater =
+    Number.isSafeInteger(snapshot.highWaterSequence) && snapshot.highWaterSequence >= 0
+      ? snapshot.highWaterSequence
+      : 0;
   // A dropped corrupt row still occupied its validated sequence, so the next write must not reuse that number.
-  for (const event of snapshot.events) if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
+  for (const event of snapshot.events)
+    if (isPositiveInteger(event.sequence)) highWater = Math.max(highWater, event.sequence);
   for (const gap of snapshot.gaps) {
     const sequence = safeSequence(gap.sequence);
     if (sequence !== undefined) highWater = Math.max(highWater, sequence);

@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { hotfixMetadataPaths, proveHotfixFixBoundary } from '../../../src/release/hotfix/fix-boundary.ts';
-import { prepareVerifiedHotfixForwardPort } from '../../../src/release/hotfix/forward-port.ts';
+import { hotfixMetadataPaths, proveHotfixFixBoundary } from '#src/release/hotfix/fix-boundary.js';
+import { prepareVerifiedHotfixForwardPort } from '#src/release/hotfix/forward-port.js';
 
 function fixture(t: { after: (fn: () => void) => void }) {
   const directory = mkdtempSync(join(tmpdir(), 'hotfix-fix-boundary-'));

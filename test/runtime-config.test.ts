@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { stat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test, type TestContext } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parse, stringify } from 'yaml';
-import { historyRoot } from '../src/agent/run-history.ts';
-import { createForgeHandsServices } from '../src/runtime/services.ts';
+import { historyRoot } from '#src/agent/run-history.js';
+import { createForgeHandsServices } from '#src/runtime/services.js';
 
 const routes = { 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } };
 const apiSettings = {
@@ -185,7 +185,7 @@ test('node entry point bootstraps config and serves health from a temporary moun
   assert(address && typeof address !== 'string');
   listener.close();
   await once(listener, 'close');
-  const child = spawn(process.execPath, ['src/index.ts'], {
+  const child = spawn(process.execPath, ['dist/src/index.js'], {
     env: { ...env, ...apiSettings, HOST: '127.0.0.1', PORT: String(address.port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

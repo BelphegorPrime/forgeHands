@@ -4,8 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { attemptAnalytics, attemptKindMetrics } from '../src/agent/attempt-analytics.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { attemptAnalytics, attemptKindMetrics } from '#src/agent/attempt-analytics.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;
@@ -193,6 +193,28 @@ test('terminal attempts are grouped separately by route, requested model, actual
   assert.equal(review.retries, 1);
   assert.equal(review.rounds, 1);
   assert.equal(review.reviews.observed, 0);
+});
+
+test('requested model groups publish the tokens spent per model, and a model with no token report has null spend', () => {
+  record({
+    requestedModel: 'req-a',
+    tokens: { prompt: 10, completion: 5, reasoning: 2, cache_read: 0, cache_write: 0 },
+  });
+  record({
+    conversationId: 'c-a2',
+    requestedModel: 'req-a',
+    tokens: { prompt: 1, completion: 0, cache_read: 9, cache_write: 0, reasoning: 0 },
+  });
+  record({ conversationId: 'c-x', requestedModel: 'model-x', tokens: null });
+
+  const analytics = analyticsOf();
+  assert.deepEqual(group(analytics, 'requested_model', 'req-a').spent, {
+    prompt: 11,
+    completion: 5,
+    reasoning: 2,
+    total: 18,
+  });
+  assert.equal(group(analytics, 'requested_model', 'model-x').spent, null, 'a model with no token report has no sum');
 });
 
 test('currencies are reported apart, and spend per completion divides by verified completions only', () => {

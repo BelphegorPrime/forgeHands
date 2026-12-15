@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The half-open trial is settled by the terminal outcome of its own run: only a fresh pull request of the agent proves a checkout and closes the
 // breaker; a comment, an old pull request, the pull request of another ticket, a failed run or a failed read reopen it in the same incident.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS } from '../src/agent/clone-breaker.ts';
-import { loadConfig } from '../src/config.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { ctx, quiet, env, fakeApi, fakeForgejo, event, starts, API } from './helpers/direct.ts';
+import { test } from 'node:test';
+import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS } from '#src/agent/clone-breaker.js';
+import { loadConfig } from '#src/config.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { API, ctx, env, event, fakeApi, fakeForgejo, quiet, starts } from './helpers/direct.ts';
 
 const iso = (at) => new Date(at).toISOString();
 const pull = (issue, at, extra = {}) => ({
@@ -57,7 +58,7 @@ async function setup(extra = {}) {
     quiet,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock, notifier);
   const record = () => jobs.meta.clone_breaker;
   const running = (number) => jobs.list('running').find((job) => job.event.issue.number === number);
   const end = async (job, state = 'finished') => {

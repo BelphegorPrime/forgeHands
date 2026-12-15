@@ -1,5 +1,5 @@
+import { runnerForge } from '#src/release/runner-forge.js';
 import { recordVerifiedPrerelease } from '../../tools/rc-record-release.ts';
-import { runnerForge } from '../../src/release/runner-forge.ts';
 
 // The prerelease record is written through the runner's forge, as the tools use it: the API base is split into origin and repository.
 export function recordThrough(

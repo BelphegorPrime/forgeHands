@@ -372,6 +372,23 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/GiteaPayload" }
       responses: *webhookResponses
+  /webhooks/github:
+    post:
+      operationId: receiveGithubWebhook
+      summary: Receive a GitHub webhook
+      description: Only the webhook path matching the configured `FORGE` is served. The signature is `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, `sha256=` prefix).
+      security:
+        - githubSignature: []
+      parameters:
+        - { name: X-GitHub-Event, in: header, required: true, description: GitHub event name., schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: false, description: Delivery id GitHub sends; a derived id is used when it is missing., schema: { type: string } }
+        - { name: X-Hub-Signature-256, in: header, required: true, description: 'The text sha256= followed by the hex HMAC of the raw body.', schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses: *webhookResponses
   /webhooks/gitlab:
     post:
       operationId: receiveGitlabWebhook
@@ -486,6 +503,165 @@ paths:
         "400": { description: A single repository parameter is required. }
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "404": { description: Queue is unavailable or repository is not allowed. }
+  /api/audit:
+    get:
+      operationId: getAuditTimeline
+      summary: Read one page of the private audit timeline
+      description: >-
+        Reads the audit timeline in sequence order, a page at a time. Needs STATUS_TOKEN (bearer or the signed status session).
+        Without a status token the timeline is closed with 403, even when STATUS_PUBLIC is set; public status never carries audit
+        records. Only the closed fields of an event are returned (no prompt, issue or comment text, no review text, no credentials).
+        A cursor is signed with the status token and bound to the filters and to the high-water sequence of its first page.
+      security: *statusSecurity
+      parameters:
+        - { $ref: "#/components/parameters/AuditRepository" }
+        - { $ref: "#/components/parameters/AuditFrom" }
+        - { $ref: "#/components/parameters/AuditTo" }
+        - { $ref: "#/components/parameters/AuditCorrelation" }
+        - { $ref: "#/components/parameters/AuditLimit" }
+        - { $ref: "#/components/parameters/AuditCursor" }
+      responses:
+        "200":
+          description: A page of events, the gaps that concern the repository, and the cursor of the next page (null on the last page).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditTimeline" }
+        "400": { description: "An unknown or repeated parameter, a malformed value, a reversed range, a page size outside 1 to 100, or a cursor that is malformed, tampered or used with another filter (invalid_cursor)." }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured. STATUS_PUBLIC does not open the audit." }
+        "405": { description: Only GET is allowed. }
+        "409": { description: "cursor_expired: events after the cursor were pruned by retention. cursor_stale: the cursor is ahead of the ledger." }
+  /api/audit/export:
+    get:
+      operationId: exportAuditTimeline
+      summary: Export the audit timeline as paginated NDJSON
+      description: >-
+        The same events and filters as /api/audit, one JSON event per line, as an attachment named forgehands-audit.ndjson.
+        The continuation cursor is in the X-Next-Cursor header (absent on the last page). Needs STATUS_TOKEN, as /api/audit does.
+      security: *statusSecurity
+      parameters:
+        - { $ref: "#/components/parameters/AuditRepository" }
+        - { $ref: "#/components/parameters/AuditFrom" }
+        - { $ref: "#/components/parameters/AuditTo" }
+        - { $ref: "#/components/parameters/AuditCorrelation" }
+        - { $ref: "#/components/parameters/AuditLimit" }
+        - { $ref: "#/components/parameters/AuditCursor" }
+      responses:
+        "200":
+          description: One AuditEvent JSON object per line.
+          headers:
+            X-Next-Cursor: { description: "The cursor of the next page; absent on the last page.", schema: { type: string } }
+          content:
+            application/x-ndjson:
+              schema: { type: string }
+        "400": { description: Same as /api/audit. }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
+        "409": { description: Same as /api/audit. }
+  /api/audit/replay:
+    get:
+      operationId: replayAuditTicket
+      summary: Replay one ticket from the retained audit evidence
+      description: >-
+        Projects the recorded state of one ticket as of an event (as_of_event) or a UTC time (as_of), or as of the latest
+        retained event when neither is given. Read-only: no agent, forge call or write runs, and nothing is restored. Incomplete
+        history and non-replayable external results are marked in the answer. Needs STATUS_TOKEN.
+      security: *statusSecurity
+      parameters:
+        - name: repository
+          in: query
+          required: true
+          schema: { type: string, example: owner/repo }
+        - name: issue
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: as_of_event
+          in: query
+          description: The eventId (64 hex characters or a UUID) of the last event to include.
+          schema: { type: string }
+        - name: as_of
+          in: query
+          description: A UTC time in the form 2026-01-02T12:00:00Z. Not combined with as_of_event.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The replayed state, the events up to the boundary, completeness and gap markers.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: A missing or malformed selector, or both as_of_event and as_of. }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/decisions/resolve:
+    post:
+      operationId: resolveDecision
+      summary: Answer one decision of the inbox (operator control API)
+      description: >-
+        Answers a pending or deferred decision as the operator through the control bearer only (CONTROL_TOKEN, the same
+        constant-time check as the queue priority route). Exists only with DECISION_INBOX=1 on Forgejo and a CONTROL_TOKEN; otherwise
+        404. Any Origin header, or a cross-site or same-site Sec-Fetch-Site, is 403; the route sends no CORS headers. A 200 means the
+        answer is durable: a retry is queued once its audit comment is confirmed on the forge, and until then the answer reads
+        `claimed`. The status token never answers a decision. Answers and their outcomes are recorded in the audit timeline.
+      security: [{ controlBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionResolveRequest" }
+      responses:
+        "200":
+          description: The answer was persisted. The decision is sanitized (no reason, actor or audit data).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision]
+                properties:
+                  decision: { $ref: "#/components/schemas/DecisionItem" }
+        "400": { description: "invalid_json, invalid_request, expected_json or reason_refused (a reason that names a credential; the reason is not echoed)." }
+        "401": { description: Missing or wrong control bearer. }
+        "403": { description: "forbidden_origin: a browser request (Origin, or cross-site or same-site Fetch Metadata)." }
+        "404": { description: "not_found: the inbox or the control route is off, or the decision is unknown." }
+        "409": { description: "replay (the same answer again), conflict (another answer to a closed decision), stale (expectedVersion is not the current version), blocked (the retry's checks failed; the reason says which) or expired." }
+        "413": { description: The body is larger than 4096 bytes. }
+        "503": { description: "not_persisted: the ledger write failed; nothing was recorded." }
+  /api/decisions:
+    get:
+      operationId: listDecisions
+      summary: Read one page of the decision inbox
+      description: >-
+        Typed decisions of the inbox, newest first, with the ID as the tie-break. `view=pending` (default) lists the decisions that
+        still wait for an answer, `view=history` the answered and ended ones. Read-only: it never answers a decision (an answer is
+        a comment of HUMAN_LOGIN on the issue, or the control API). Needs the status token or a status session, as /status.json does.
+        Exists only with DECISION_INBOX=1; otherwise it answers 404. Reasons of resolutions, actors and audit markers are never listed.
+      security: *statusSecurity
+      parameters:
+        - name: view
+          in: query
+          schema: { type: string, enum: [pending, history], default: pending }
+        - name: repository
+          in: query
+          schema: { type: string, example: owner/repo }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [retry_handback] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        "200":
+          description: One page of items, with the page, the limit and the total of the filtered view.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionPage" }
+        "400": { description: "invalid_query, invalid_view, invalid_repository, invalid_kind, invalid_page or invalid_limit." }
+        "401": { $ref: "#/components/responses/StatusUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /status.json:
     get:
       operationId: getStatusSnapshot
@@ -621,47 +797,6 @@ paths:
             WWW-Authenticate: { $ref: "#/components/headers/BasicChallenge" }
         "403": { description: WebSocket origin rejected; no response body. }
         "404": { $ref: "#/components/responses/NotFound" }
-  /e2e/run:
-    post:
-      operationId: startE2eRun
-      summary: Start the end-to-end suite on demand
-      description: >-
-        Requires a configured `E2E_REPO` and `STATUS_TOKEN`. The token must come from the Authorization header
-        (bearer or basic); the session cookie and `STATUS_PUBLIC=1` do not authorize this write.
-      security:
-        - statusBearer: []
-        - statusBasic: []
-      responses:
-        "202":
-          description: The suite started.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status, scenarios]
-                properties:
-                  status: { const: started }
-                  scenarios: { type: array, items: { type: string } }
-        "401":
-          description: Missing or invalid Authorization credentials.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: unauthorized } } }
-        "403":
-          description: No status token is configured.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: status_token_required } } }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409":
-          description: The suite could not start in its current state.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: { enum: ["off", dry_run, unsupported, busy] }
 components:
   securitySchemes:
     controlBearer:
@@ -691,6 +826,11 @@ components:
       in: header
       name: X-Gitea-Signature
       description: Hex HMAC-SHA256 of the raw request body using the configured webhook secret, with no prefix.
+    githubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: Hex HMAC-SHA256 of the raw request body under the webhook secret, with the `sha256=` prefix.
     gitlabToken:
       type: apiKey
       in: header
@@ -704,6 +844,42 @@ components:
         Standard Webhooks HMAC-SHA256 over `webhook-id.webhook-timestamp.raw-body`, sent as
         `v1,<base64 signature>`. The timestamp must be within five minutes of server time.
   parameters:
+    AuditRepository:
+      name: repository
+      in: query
+      required: false
+      description: The owner/repository identifier (case-insensitive).
+      schema: { type: string, example: owner/repo }
+    AuditFrom:
+      name: from
+      in: query
+      required: false
+      description: Inclusive lower bound, UTC, ending in Z.
+      schema: { type: string, format: date-time }
+    AuditTo:
+      name: to
+      in: query
+      required: false
+      description: Inclusive upper bound, UTC, ending in Z. Not before from.
+      schema: { type: string, format: date-time }
+    AuditCorrelation:
+      name: correlation
+      in: query
+      required: false
+      description: "The correlation of a ticket (owner/repo#<issue>), of a pull request (owner/repo#pr<number>) or a UUID."
+      schema: { type: string }
+    AuditLimit:
+      name: limit
+      in: query
+      required: false
+      description: Page size, 1 to 100. Default 50.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    AuditCursor:
+      name: cursor
+      in: query
+      required: false
+      description: The nextCursor (or X-Next-Cursor) of the previous page, unchanged.
+      schema: { type: string }
     ShowAll:
       name: all
       in: query
@@ -758,6 +934,91 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    DecisionResolveRequest:
+      type: object
+      additionalProperties: false
+      required: [id, expectedVersion, option, reason]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 200 }
+        expectedVersion: { type: integer, minimum: 1 }
+        option: { type: string, enum: [retry, reject, defer] }
+        reason: { type: string, minLength: 1, maxLength: 500, description: One line after trimming; no control characters. }
+    DecisionOption:
+      type: object
+      required: [id, label, consequence]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        consequence: { type: string }
+    DecisionItem:
+      type: object
+      required: [id, version, repository, issue, pr, issue_url, pr_url, kind, status, reason, scope, options, recommendation, risk, provenance, evidence, createdAt, expiresAt, stale, resolvable]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        repository: { type: string }
+        issue: { type: integer, minimum: 1 }
+        pr: { type: [integer, "null"] }
+        issue_url: { type: [string, "null"], description: The forge's own address of the issue, built by ForgeHands; never from evidence text. }
+        pr_url: { type: [string, "null"] }
+        kind: { type: string, enum: [retry_handback] }
+        status: { type: string, enum: [pending, resolved, rejected, deferred, expired, stale] }
+        reason: { type: string, description: The fixed reason code of the hand-back, not forge text. }
+        scope: { type: string }
+        options:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionOption" }
+        recommendation: { type: string }
+        risk: { type: string, enum: [low, medium, high] }
+        provenance: { type: string }
+        evidence:
+          type: array
+          items:
+            type: object
+            required: [type, id]
+            properties:
+              type: { type: string }
+              id: { type: string }
+              sha: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        stale: { type: boolean, description: Durable stale result; an unverified head is not reported as fresh. }
+        resolvable: { type: boolean, description: Workflow eligibility, not the viewer's permission. }
+    DecisionPage:
+      type: object
+      required: [items, page, limit, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/DecisionItem" }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+    DecisionInboxSnapshot:
+      type: object
+      required: [enabled, pending_count, oldest_pending_age_seconds, items]
+      properties:
+        enabled: { type: boolean }
+        pending_count: { type: integer, minimum: 0 }
+        oldest_pending_age_seconds: { type: integer, minimum: 0, description: Zero when nothing is pending or the inbox is off. }
+        items:
+          type: array
+          description: The first bounded page of pending items (at most 25).
+          items: { $ref: "#/components/schemas/DecisionItem" }
+    AuditTimeline:
+      type: object
+      required: [events, gaps, retainedFromSequence, highWaterSequence, nextCursor]
+      properties:
+        events:
+          type: array
+          items: { type: object, additionalProperties: true }
+        gaps:
+          type: array
+          description: "Bounded markers of incomplete history (legacy, corrupt_record, unsupported_record, missing_sequence, unpaired_intent, write_failed)."
+          items: { type: object, additionalProperties: true }
+        retainedFromSequence: { type: integer }
+        highWaterSequence: { type: integer }
+        nextCursor: { type: [string, "null"] }
     QueueEntry:
       type: object
       additionalProperties: false
@@ -963,7 +1224,7 @@ components:
         One bounded value of a dimension (route, requested or actual model, configured kind), or `unknown`/`other`.
         A route or model that is not a canonical identifier is `unknown`, so no free-form ledger string is published.
         Counts are attempts, not runs shared across models.
-      required: [value, samples, wall, queue, success, retries, rounds, reviews, tokens, cost]
+      required: [value, samples, wall, queue, success, retries, rounds, reviews, tokens, spent, cost]
       properties:
         value: { type: string }
         samples: { type: integer, minimum: 0 }
@@ -992,6 +1253,17 @@ components:
           properties:
             samples: { type: integer, minimum: 0 }
             coverage: { type: [number, "null"] }
+        spent:
+          description: Tokens the group's attempts spent (prompt, completion, reasoning); each counter is null when no attempt reported it, and the total is null when none did.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [prompt, completion, reasoning, total]
+              properties:
+                prompt: { type: [number, "null"] }
+                completion: { type: [number, "null"] }
+                reasoning: { type: [number, "null"] }
+                total: { type: [number, "null"] }
         cost:
           type: object
           required: [samples, coverage]
@@ -1057,13 +1329,15 @@ components:
           hidden,
           waiting_for_human,
           workspace,
-          e2e,
           factory,
           expensive,
           most_expensive_open_issues,
           risk_assessments,
+          decision_inbox,
         ]
       properties:
+        decision_inbox:
+          $ref: "#/components/schemas/DecisionInboxSnapshot"
         npm_artifacts:
           description: Observed npm verification outcomes from the explicitly mounted read-only journal. Authenticated status only; not release approval.
           oneOf:
@@ -1171,10 +1445,6 @@ components:
             reasons: { $ref: "#/components/schemas/IdleCounts" }
             quota_tiers: { type: array, items: { type: string } }
             cycles: { type: array, items: { type: string } }
-        e2e: &statusE2e
-          oneOf:
-            - { $ref: "#/components/schemas/E2eStatus" }
-            - { type: "null" }
         factory: &statusFactory { $ref: "#/components/schemas/FactoryStatus" }
     DashboardStatus:
       type: object
@@ -1189,11 +1459,13 @@ components:
           summary,
           issues,
           risk_assessments,
+          expensive,
+          most_expensive_open_issues,
           waiting_for_human,
           factory,
-          e2e,
         ]
       properties:
+        decision_inbox: { $ref: "#/components/schemas/DecisionInboxSnapshot" }
         control: { $ref: "#/components/schemas/ControlSnapshot" }
         generated: *statusGenerated
         limits: *statusLimits
@@ -1223,13 +1495,37 @@ components:
                     last_7_days: *tierWindow
                     last_30_days: *tierWindow
         issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        attempt_analytics:
+          description: Terminal attempts of the last 30 days. The dashboard reads the requested-model groups for the tokens each model spent.
+          type: object
+          required: [dimensions]
+          properties:
+            dimensions:
+              type: object
+              required: [requested_model]
+              properties:
+                requested_model: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
+        expensive:
+          description: The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. The dashboard ranks by this.
+          type: array
+          items: { $ref: "#/components/schemas/ExpensiveIssue" }
+        most_expensive_open_issues:
+          description: The ten open issue tickets with the highest known cost, most first. Kept as reported data; the dashboard does not rank or show money. Always an array, empty when no open ticket has a cost.
+          type: array
+          items:
+            type: object
+            required: [issue, issue_url, title, cost]
+            properties:
+              issue: { type: string }
+              issue_url: { type: [string, "null"] }
+              title: { type: string }
+              cost: { type: number }
         risk_assessments:
           description: Bounded, newest-first last-assessed risk snapshots from the ledger under the current policy revision. They explain earlier decisions and never authorize a merge.
           type: array
           items: { $ref: "#/components/schemas/RiskAssessment" }
         waiting_for_human: { type: array, items: { $ref: "#/components/schemas/WaitingForHuman" } }
         factory: *statusFactory
-        e2e: *statusE2e
     Summary:
       type: object
       required:
@@ -1245,6 +1541,7 @@ components:
           error_retries,
           infra_failures,
           infra_by_kind,
+          tokens,
           cost,
           revert_rate,
         ]
@@ -1265,7 +1562,20 @@ components:
         error_retries: { type: number }
         infra_failures: { type: number }
         infra_by_kind: { type: object, additionalProperties: { type: number } }
-        cost: { type: number }
+        tokens:
+          description: Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported one. Additive; replaces money on the dashboard.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [prompt, completion, reasoning, total]
+              properties:
+                prompt: { type: [number, "null"] }
+                completion: { type: [number, "null"] }
+                reasoning: { type: [number, "null"] }
+                total: { type: [number, "null"] }
+        cost:
+          description: The reported cost, kept as data; not a headline figure on the dashboard.
+          type: number
         revert_rate: { $ref: "#/components/schemas/RevertRate" }
     RevertRate:
       type: object
@@ -1317,6 +1627,10 @@ components:
         started: { type: [string, "null"] }
         finished: { type: [string, "null"] }
         cost: { type: [number, "null"] }
+        role:
+          type: string
+          enum: [planner, worker, reviewer, security_review]
+        tokens: { $ref: "#/components/schemas/RunTokens" }
     StatusRun:
       $ref: "#/components/schemas/Run"
       type: object
@@ -1367,6 +1681,15 @@ components:
             at: { type: string }
         closed: { const: true }
         runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
+        usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage_by_role:
+          type: object
+          additionalProperties: false
+          properties:
+            planner: { $ref: "#/components/schemas/RunUsage" }
+            worker: { $ref: "#/components/schemas/RunUsage" }
+            reviewer: { $ref: "#/components/schemas/RunUsage" }
+            security_review: { $ref: "#/components/schemas/RunUsage" }
     StatusIssue:
       $ref: "#/components/schemas/Issue"
       type: object
@@ -1374,6 +1697,34 @@ components:
       properties:
         runs: { type: array, items: { $ref: "#/components/schemas/StatusRun" } }
         usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage_by_role:
+          description: Totals of the classified runs only, keyed by the role their configured route plays. Omitted when no run of the ticket has a role; a role with no reported metric has no entry.
+          type: object
+          additionalProperties: false
+          properties:
+            planner: { $ref: "#/components/schemas/RunUsage" }
+            worker: { $ref: "#/components/schemas/RunUsage" }
+            reviewer: { $ref: "#/components/schemas/RunUsage" }
+            security_review: { $ref: "#/components/schemas/RunUsage" }
+    RunUsage:
+      description: Sums over the runs of one role that reported the metric. A counter or a cost that no run reported is absent, an explicit zero is kept.
+      type: object
+      required: []
+      additionalProperties: false
+      properties:
+        tokens: { $ref: "#/components/schemas/RunTokens" }
+        cost: { type: number }
+    RunTokens:
+      description: Sparse token counters; a counter no run reported is absent, an explicit zero is kept.
+      type: object
+      required: []
+      additionalProperties: false
+      properties:
+        prompt: { type: number }
+        completion: { type: number }
+        cache_read: { type: number }
+        cache_write: { type: number }
+        reasoning: { type: number }
     TokenTotals:
       type: object
       required: [prompt, completion, cache_read, cache_write, reasoning]
@@ -1661,52 +2012,6 @@ components:
           required: [alert_percent]
           properties:
             alert_percent: { type: [number, "null"] }
-    E2eStatus:
-      type: object
-      required: [repository, scenarios, version, running, interrupted, last]
-      properties:
-        repository: { type: string }
-        scenarios: { type: array, items: { type: string } }
-        version: { type: string }
-        running:
-          type: [object, "null"]
-          required: [trigger, since]
-          properties:
-            trigger: { type: string, enum: [start, manual] }
-            since: { type: string }
-        interrupted:
-          type: [object, "null"]
-          required: [version, trigger, scenario, at]
-          properties:
-            version: { type: string }
-            trigger: { type: string, enum: [start, manual] }
-            scenario: { type: [string, "null"] }
-            at: { type: string, format: date-time }
-        last:
-          type: [object, "null"]
-          required: [version, trigger, at, error, results]
-          properties:
-            version: { type: string }
-            trigger: { type: string, enum: [start, manual] }
-            at: { type: string }
-            error: { type: [string, "null"] }
-            results:
-              type: array
-              items:
-                type: object
-                required: [scenario, ok, reason, cleanup, cleanup_reason, cleanup_note, notes, failed_step, at]
-                properties:
-                  scenario: { type: string }
-                  ok:
-                    type: [boolean, "null"]
-                    description: Whether the steps held; null when provider degradation made the scenario inconclusive.
-                  reason: { type: [string, "null"] }
-                  cleanup: { type: string, enum: [ok, failed] }
-                  cleanup_reason: { type: [string, "null"] }
-                  cleanup_note: { type: [string, "null"] }
-                  notes: { type: [string, "null"] }
-                  failed_step: { type: [number, "null"] }
-                  at: { type: string }
     ForgejoPayload:
       $ref: "#/components/schemas/ForgejoCompatiblePayload"
       type: object

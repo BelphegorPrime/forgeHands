@@ -8,6 +8,7 @@ import {
   type RuntimeLimitValues,
   writeLimitRecord,
 } from './control-limits.ts';
+import { type ControlAuditAction, controlAuditInput } from './operator-audit.ts';
 
 /** What the control changes need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface ControlChangesHost {
@@ -29,8 +30,29 @@ export class ControlChanges {
     this.host = host;
   }
 
+  /** A control action that the server refused after authentication: one audit event, no state change. Best effort. */
+  async recordRefusal(action: ControlAuditAction, scope: { repository?: string; route?: string } = {}): Promise<void> {
+    this.audit(action, scope, 'rejected');
+    await this.host.jobs.persist(this.host.now());
+  }
+
+  // The accepted action is an audit event of its own, written after the state change (best effort).
+  private audit(
+    action: ControlAuditAction,
+    scope: { repository?: string; route?: string },
+    outcome: 'accepted' | 'rejected',
+  ) {
+    try {
+      this.host.jobs.recordAudit(controlAuditInput(action, scope, outcome, this.host.now()));
+    } catch (error) {
+      this.host.logger.error('audit record of a control action failed:', (error as Error).message);
+    }
+  }
+
   async changeControl(action: ControlAction, scope: ControlScope, reason: string): Promise<void> {
     await this.host.exclusive(() => applyControl(this.host.jobs, action, scope, reason, this.host.now()));
+    this.audit(action, scope, 'accepted');
+    await this.host.jobs.persist(this.host.now()).catch(() => undefined);
     // Acknowledge the durable write without waiting for upstream work in the next pass.
     if (action === 'resume')
       this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
@@ -51,6 +73,7 @@ export class ControlChanges {
         : { action: 'clear' as const, at, actor: 'CONTROL_TOKEN' as const, reason };
       await persistRuntimeLimits(this.host.jobs, entry);
       this.host.logger.log?.('Control limits changed', entry);
+      this.audit(override ? 'limits_set' : 'limits_clear', {}, 'accepted');
     });
     this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
   }
@@ -71,6 +94,7 @@ export class ControlChanges {
         : { action: 'clear', changedAt: at, actor: 'CONTROL_TOKEN', reason };
       await writeLimitRecord(this.host.jobs, entry, at);
       this.host.logger.log?.('Control limits changed', entry);
+      this.audit(overrides ? 'limits_set' : 'limits_clear', {}, 'accepted');
     });
     this.host.tick().catch((error) => this.host.logger.error('dispatch failed:', error.message));
   }

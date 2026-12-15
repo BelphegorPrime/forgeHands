@@ -34,8 +34,6 @@ export const releasePlanMarker = commentMarker('forgehands-release-plan:v1', 1);
 export const planReviewMarker = commentMarker('forgehands-release-plan-review:v1', 3);
 // Fields: the plan digest.
 export const plannedReleaseMarker = commentMarker('forgehands-planned-release:v1', 1);
-// Fields: the suite run id.
-export const e2eSuiteMarker = commentMarker('forgehands-e2e', 1);
 
 // The one line a planner or worker puts above a genuine question for the operator; it is a plain line, not an HTML comment.
 export const OPERATOR_QUESTION_MARKER = 'Operator question:';

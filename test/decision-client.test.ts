@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDecisionClient, type DecisionInput } from '../src/ai/decision-client.ts';
+import { createDecisionClient, type DecisionInput } from '#src/ai/decision-client.js';
 
 const payload: DecisionInput = {
   evidence: 'A new decision supersedes only one requirement.',
@@ -197,9 +197,12 @@ test('bad input sends nothing, returns sanitized failures, and does not retry or
   assert.equal(calls, 0);
   await assert.rejects(client.evaluate(boolOnly), { message: 'Decision provider HTTP 429' });
   assert.equal(calls, 1);
-  assert.throws(() => createDecisionClient({ ...openConfig, endpoint: 'http://remote.example/v1/decisions' }), /HTTPS/);
   assert.throws(
-    () => createDecisionClient({ ...openConfig, endpoint: 'https://a:b@remote.example/v1/decisions' }),
+    () => createDecisionClient({ ...openConfig, endpoint: 'http://remote.example/v1/decisions' }, fetch),
+    /HTTPS/,
+  );
+  assert.throws(
+    () => createDecisionClient({ ...openConfig, endpoint: 'https://a:b@remote.example/v1/decisions' }, fetch),
     /credentials/,
   );
 });

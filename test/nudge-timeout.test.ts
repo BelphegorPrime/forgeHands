@@ -1,15 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The nudge is a message to a running conversation, which answers after the agent's current step: it gets NUDGE_TIMEOUT_SECONDS, is delivered in the
 // background, and a timeout is checked in the events (by a marker) before any resend.
+
 import assert from 'node:assert/strict';
-import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { resilientFetch } from '#src/utils/resilient-fetch.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -119,14 +121,18 @@ async function setup({ timeoutMs = 50, nudgeTimeoutMs = 300 } = {}) {
   const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) =>
-    String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
+  // The application's client: a timeout is a signal of each attempt. One attempt only, since these tests count the sends.
+  const send = resilientFetch(
+    (url, request) =>
+      String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request),
+    { timeoutMs: 30_000, retry: { retries: 0, baseDelayMs: 0, maxDelayMs: 0 } },
+  );
   const logger = {
     error(...args) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh };
 }
 

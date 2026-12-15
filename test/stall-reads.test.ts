@@ -1,14 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The ticket watchdog's reads (ReviewSweep.watchStalled): a ticket the ledger knows as closed is not read, a read that finds a ticket closed is
 // remembered in the ledger, and a pass starts where the last one stopped, so that every candidate is reached when there are more than STALL_MAX_READS.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';
@@ -81,7 +82,7 @@ function build(tickets = {}) {
     if (request.method === 'POST' || request.method === 'PUT') return { ok: true, status: 201, json: async () => ({}) };
     return { ok: false, status: 404 };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   return { config, jobs, dispatcher, reads };
 }
 

@@ -1,14 +1,16 @@
 // @ts-nocheck -- the scheduler path is driven with the loose direct-mode fixtures, as the other tests in test/ do.
-import { test, type TestContext } from 'node:test';
+
 import { strict as assert } from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { loadConfig } from '../src/config.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import type { Config, DirectConfig, Job } from '../src/types.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { managedReviewerSecrets } from '../src/agent/epic-reviewer-start.ts';
+import { type TestContext, test } from 'node:test';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { managedReviewerSecrets } from '#src/agent/epic-reviewer-start.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { Config, DirectConfig, Job } from '#src/types.js';
 import { ctx, env, event, fakeApi, starts } from './helpers/direct.ts';
 
 const REPO = 'owner/hello';
@@ -159,10 +161,14 @@ async function setup(
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const logs: string[] = [];
-  const dispatcher = new Dispatcher(
+  // The reviewer key is read from the local forge of the test with the metadata token only; every other call is answered by fakeApi.
+  const api = fakeApi();
+  const metadataRead = (url, init) =>
+    String(url).startsWith(forgeUrl) && new Headers(init?.headers).get('authorization') === 'token ' + METADATA_TOKEN;
+  const dispatcher = createDispatcher(
     config,
     jobs,
-    fakeApi(),
+    (url, init) => (metadataRead(url, init) ? fetch(url, init) : api(url, init)),
     { error: (...args: unknown[]) => logs.push(args.join(' ')) },
     () => ctx.clock,
   );
@@ -179,7 +185,13 @@ function seedEpic(jobs: JobStore, repository = REPO, type = 'epic.done'): Job {
       default_branch: 'main',
     },
   });
-  return jobs.add({ key: repository + '#10:epic:done', label: 'epic:done', event: e, status: 'queued', created: ctx.clock });
+  return jobs.add({
+    key: repository + '#10:epic:done',
+    label: 'epic:done',
+    event: e,
+    status: 'queued',
+    created: ctx.clock,
+  });
 }
 
 // The hold must leave the job queued, post nothing and log one line that carries no key or token.
@@ -214,7 +226,10 @@ test('a verified reviewer key starts one managed Epic review with only the revie
   assert.equal(job.status, 'running');
   const body = starts()[0].body;
   assert.equal(body.agent_profile_id, PROFILE);
-  assert.deepEqual(Object.keys(body.secrets).sort(), ['EPIC_REVIEWER_SSH_KEY', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL'].sort());
+  assert.deepEqual(
+    Object.keys(body.secrets).sort(),
+    ['EPIC_REVIEWER_SSH_KEY', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL'].sort(),
+  );
   assert.equal(body.secrets.EPIC_REVIEWER_SSH_KEY.value, KEY_VALUE);
   assert.equal(body.secrets.FORGEJO_URL.value, server.url);
   const serialized = JSON.stringify(body);
@@ -269,7 +284,13 @@ test('a non-epic job still gets the agent secrets and the route profile', async 
   const server = await forgeServer(t, json(200, key()));
   const { jobs, dispatcher } = await setup(t, server.url);
   const e = event('ai:ready', 10);
-  const job = jobs.add({ key: REPO + '#10:ai:ready', label: 'ai:ready', event: e, status: 'queued', created: ctx.clock });
+  const job = jobs.add({
+    key: REPO + '#10:ai:ready',
+    label: 'ai:ready',
+    event: e,
+    status: 'queued',
+    created: ctx.clock,
+  });
   assert.equal(await dispatcher.startJob(job, ctx.clock), true);
   assert.equal(starts().length, 1);
   const body = starts()[0].body;
@@ -277,4 +298,3 @@ test('a non-epic job still gets the agent secrets and the route profile', async 
   assert.equal(body.agent_profile_id, ROUTE_PROFILE);
   assert.equal(server.requests.length, 0, 'a non-epic job must not read key metadata');
 });
-

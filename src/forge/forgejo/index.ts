@@ -3,7 +3,6 @@ import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
-  BranchRef,
   ChangedFile,
   Comment,
   CommitStatus,
@@ -15,6 +14,7 @@ import type {
   ForgeKind,
   Issue,
   Label,
+  LabelEvent,
   ListPullsOptions,
   MergeOptions,
   PagedRead,
@@ -37,8 +37,9 @@ import {
   knowledgeResponseCap,
   readCappedBody,
 } from '../knowledge.ts';
-import { readForgejoRiskDiff } from './risk-diff.ts';
+import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
 import { createReleasePlanForge } from './release-plan.ts';
+import { readForgejoRiskDiff } from './risk-diff.ts';
 
 const isCommentPageEntry = (entry: Json): entry is Comment =>
   entry !== null &&
@@ -108,7 +109,7 @@ export async function forgejoCall(
     method,
     headers: { authorization: 'token ' + token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(config.timeoutMs),
+    timeoutMs: config.timeoutMs,
     redirect: 'error',
   }).catch((error) => {
     metrics.apiError('forgejo', null);
@@ -187,6 +188,30 @@ export function forgejoAgentApi(repository: string): AgentApi {
   };
 }
 
+// One timeline entry: other kinds of entry are skipped, a label entry must carry everything the recovery decides on.
+function forgejoLabelEntry(entry: unknown): LabelEntry {
+  // Forgejo's timeline answers some entries as null (seen on a live ticket); they are not label changes.
+  if (entry === null) return 'skip';
+  if (typeof entry !== 'object') return null;
+  const item = entry as Json;
+  if (item.type !== 'label') return 'skip';
+  const label = item.label as Json | null | undefined;
+  const actor = item.user as Json | null | undefined;
+  const at = timeOf(item.created_at);
+  if (typeof item.id !== 'number' || !Number.isSafeInteger(item.id) || typeof label?.name !== 'string' || at === null)
+    return null;
+  if (item.body !== '1' && item.body !== '') return null;
+  if (actor !== null && actor !== undefined && typeof actor.login !== 'string') return null;
+  return {
+    id: item.id,
+    action: item.body === '1' ? 'add' : 'remove',
+    label: label.name,
+    // Logins compare in lower case, as the agent login does (see agentLogin).
+    actor: typeof actor?.login === 'string' ? actor.login.toLowerCase() : null,
+    at,
+  };
+}
+
 // Forgejo's API (v1) and its webhooks. Gitea's is nearly the same; a Gitea variant overrides what differs.
 export class ForgejoForge implements Forge {
   readonly kind: ForgeKind = 'forgejo';
@@ -258,6 +283,20 @@ export class ForgejoForge implements Forge {
       throw error;
     }
     return 'updated';
+  }
+  // A 404 means the branch is gone already, which is the state the caller wants; any other failure throws.
+  async removeBranch(repository: string, branch: string): Promise<'deleted' | 'gone'> {
+    try {
+      await this.call(repository, 'DELETE', '/branches/' + encodeURIComponent(branch));
+      return 'deleted';
+    } catch (error) {
+      if (/HTTP 404\b/.test(error.message)) return 'gone';
+      throw error;
+    }
+  }
+  // A mirror pushes only on a commit or its interval, so a deleted branch stays on the mirror until this runs (checked on the live instance).
+  async syncMirrors(repository: string): Promise<void> {
+    await this.call(repository, 'POST', '/push_mirrors-sync');
   }
   async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
     await this.call(repository, 'POST', '/pulls/' + number + '/merge', {
@@ -510,8 +549,18 @@ export class ForgejoForge implements Forge {
   async removeLabel(repository: string, number: number, label: Label): Promise<void> {
     await this.call(repository, 'DELETE', '/issues/' + number + '/labels/' + label.id);
   }
+  // The timeline holds every label change as a `label` entry. Its body is "1" when the label was added and empty when it was removed;
+  // any other body is malformed, and so is a label entry without a label name, an actor or a time.
+  labelEvents(repository: string, number: number): Promise<LabelEvent[] | null> {
+    return readLabelEventPages(
+      (page) =>
+        this.call(repository, 'GET', '/issues/' + number + '/timeline?limit=50&page=' + page, undefined, 1024 * 1024),
+      50,
+      forgejoLabelEntry,
+    );
+  }
 
-  // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.
+  // The repository's full name and default branch, which the release and branch checks read.
   async getRepository(repository: string): Promise<{ full_name?: string; default_branch: string }> {
     const info = await this.call(repository, 'GET', '');
     if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
@@ -543,20 +592,6 @@ export class ForgejoForge implements Forge {
       if (entries.length === 0) return names;
       for (const entry of entries) names.push(String(entry?.name));
     }
-  }
-  async listBranches(repository: string): Promise<BranchRef[]> {
-    const branches: BranchRef[] = [];
-    for (let page = 1; ; page++) {
-      const list: Json = await this.call(repository, 'GET', '/branches?limit=50&page=' + page);
-      const entries = Array.isArray(list) ? list : [];
-      for (const entry of entries)
-        branches.push({ name: String(entry?.name || ''), sha: String(entry?.commit?.id || '') });
-      if (entries.length < 50) break;
-    }
-    return branches;
-  }
-  async deleteBranch(repository: string, branch: string): Promise<void> {
-    await this.call(repository, 'DELETE', '/branches/' + encodeURIComponent(branch));
   }
   // A missing file is an ordinary answer of the contents API (the 404 is not counted as an error). Something that exists but is not a
   // regular file (a symlink, a submodule, a folder) throws: read as "missing" it would be restored as a deletion, or left unexplained.
@@ -603,9 +638,15 @@ export class ForgejoForge implements Forge {
   async writeFile(
     repository: string,
     path: string,
-    { message, branch, content, sha }: FileWrite,
+    { message, branch, content, sha, newBranch }: FileWrite,
   ): Promise<string | null> {
-    const body = { content, message, branch, ...(sha ? { sha } : {}) };
+    const body = {
+      content,
+      message,
+      branch,
+      ...(sha ? { sha } : {}),
+      ...(newBranch ? { new_branch: newBranch } : {}),
+    };
     return commitIdOf(await this.call(repository, sha ? 'PUT' : 'POST', '/contents/' + encodePath(path), body));
   }
   // The hotfix flow reads runs and releases and opens its forward-port drafts through these (see src/release/hotfix/).
@@ -709,6 +750,20 @@ export class ForgejoForge implements Forge {
     input: { head: string; base: string; title: string; body: string },
   ): Promise<void> {
     await this.call(repository, 'POST', '/pulls', input);
+  }
+  async tagCommit(repository: string, tag: string): Promise<string | null> {
+    let answer: Json;
+    try {
+      answer = await this.call(repository, 'GET', '/tags/' + encodeURIComponent(tag));
+    } catch (error) {
+      if (/HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+    const sha = (answer as { commit?: { sha?: unknown } } | null)?.commit?.sha;
+    return typeof sha === 'string' ? sha : null;
+  }
+  async createTag(repository: string, tag: string, commitSha: string): Promise<void> {
+    await this.call(repository, 'POST', '/tags', { tag_name: tag, target: commitSha, message: '' });
   }
   async createRelease(
     repository: string,

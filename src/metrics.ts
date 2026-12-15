@@ -7,6 +7,7 @@ import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
+import { decisionGauges } from './server/decision-inbox.ts';
 import type { JobLedger } from './store/jobs.ts';
 import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
@@ -111,6 +112,9 @@ const GAUGES: Record<string, string> = {
   forgehands_control_state: 'Dispatch state by scope (0 running, 1 draining, 2 drained, 3 paused).',
   forgehands_jobs: 'Jobs in the ledger (it keeps 30 days), by status and route kind.',
   forgehands_jobs_waiting: 'Jobs that wait for a dependency or for a running agent to finish.',
+  forgehands_decision_inbox_pending: 'Decisions of the inbox that wait for an answer (0 while DECISION_INBOX is off).',
+  forgehands_decision_inbox_oldest_pending_age_seconds:
+    'Age in seconds of the oldest pending decision of the inbox (0 when none).',
   forgehands_queued_jobs: 'Jobs waiting for a free slot, by repository.',
   forgehands_workspace_disk_used_percent:
     'Used share of the filesystem of WORKSPACE_CLEANUP_DIR, in percent (absent while the cleanup is off).',
@@ -121,12 +125,6 @@ const GAUGES: Record<string, string> = {
     'Queued and waiting jobs by what holds them back now (dependencies, files, quota, disk, hourly, concurrency, clone_breaker, control, cycle, stuck); 0 while nothing waits.',
   forgehands_stuck_pull_requests:
     'Agent pull requests blocked for a human (BLOCKED_LABEL) that tickets may wait behind, from the ledger at the scrape.',
-  forgehands_e2e_scenario_ok:
-    '1 when the steps of the scenario held in the last end-to-end run (E2E_REPO), 0 when a step failed; absent for inconclusive scenarios and until a run.',
-  forgehands_e2e_scenario_inconclusive:
-    '1 when the scenario was inconclusive in the last end-to-end run (E2E_REPO), 0 when decided; absent until a run.',
-  forgehands_e2e_cleanup_ok:
-    '1 when the cleanup of the scenario held in the last end-to-end run (E2E_REPO), 0 when it did not; absent until a run.',
   forgehands_stalled_tickets:
     'Open tickets the ticket watchdog called a human for (BLOCKED_LABEL, reason stalled_ticket) that tickets may wait behind, from the ledger at the scrape.',
   forgehands_clone_breaker_state:
@@ -354,6 +352,13 @@ export function gaugeSamples(
         value: all.filter((job) => job.status === status && kindOf(job.label) === kind).length,
       });
   }
+  const decisions = decisionGauges(config, jobs.listDecisions(), now);
+  samples.push({ name: 'forgehands_decision_inbox_pending', labels: {}, value: decisions.pending });
+  samples.push({
+    name: 'forgehands_decision_inbox_oldest_pending_age_seconds',
+    labels: {},
+    value: decisions.oldestAgeSeconds,
+  });
   samples.push({
     name: 'forgehands_jobs_waiting',
     labels: {},

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const forge = process.env.FIXTURE_FORGE;
@@ -339,10 +339,16 @@ if (mode === 'serve') {
       const files = (await readdir(dir)).filter((name) => name === stableName || name.endsWith('-' + label + '.md'));
       assert.equal(files.length, 1);
       const digest = await readFile(join(dir, files[0]), 'utf8');
+      const conversationHeader = 'Conversation: ' + step.id;
+      // The digest writes its metadata as an indented Markdown code block.
+      const lines = digest.split('\n').map((line) => line.trimStart());
+      assert.deepEqual(
+        lines.filter((line) => line.startsWith('Conversation: ')),
+        [conversationHeader],
+      );
       for (const field of [
         'Repository: fixture/e2e',
         'Issue: #' + number + '\n',
-        'Conversation: [redacted]',
         'Label: ' + label + '\n',
         'Result: finished',
         'Fixture completed the run. password=[redacted]',
@@ -351,7 +357,12 @@ if (mode === 'serve') {
         assert.ok(digest.includes(field), 'missing run history field: ' + field.trim());
       }
       assert.ok(!digest.includes('fixture-history-canary'));
-      assert.ok(!digest.includes(step.id));
+      assert.ok(
+        !lines
+          .filter((line) => line !== conversationHeader)
+          .join('\n')
+          .includes(step.id),
+      );
       assert.equal((await control('state')).calls.find(({ id }) => id === step.id)?.historyReads, 1);
     });
   }

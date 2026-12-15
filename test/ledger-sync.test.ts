@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { LedgerSync, LEDGER_SYNC_BUDGET } from '../src/agent/ledger-sync.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { LEDGER_SYNC_BUDGET, LedgerSync } from '#src/agent/ledger-sync.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';

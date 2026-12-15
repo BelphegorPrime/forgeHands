@@ -1,16 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { verifyForgejoSignature } from '../src/webhook/security.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { verifyForgejoSignature } from '#src/webhook/security.js';
 import { ctx, env } from './helpers/direct.ts';
 
 // The intake checks of the forge webhook, in front of the dispatcher: media type, signature, JSON and the allowlist.
@@ -62,7 +63,7 @@ before(async () => {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, { error() {}, log() {} }, Date.now);
+  const dispatcher = createDispatcher(config, jobs, upstream, { error() {}, log() {} }, Date.now);
   server = createApp(config, store, upstream, { error() {}, log() {} }, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = 'http://127.0.0.1:' + server.address().port;

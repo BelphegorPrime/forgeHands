@@ -2,31 +2,31 @@
 // Review runs and their verdict, and when the human is mentioned.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import {
+  API,
+  approvedEvent,
+  buildVerdict,
+  ciEvent,
+  commentsOf,
   ctx,
-  repo,
   env,
   event,
-  prEvent,
-  withCi,
-  ciEvent,
-  withMerge,
-  API,
   goodRoutes,
-  mergerFor,
-  approvedEvent,
-  withEpic,
   issue,
-  buildVerdict,
-  reviewJob,
-  reviewEnv,
-  reviewsRoute,
+  mergerFor,
+  prEvent,
   prWith,
-  commentsOf,
-  verdict,
   pull,
+  repo,
+  reviewEnv,
+  reviewJob,
+  reviewsRoute,
+  verdict,
+  withCi,
+  withEpic,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('every kind of run on a pull request clones into a directory of its own, and a leftover one is no obstacle', () => {

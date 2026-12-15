@@ -4,8 +4,19 @@ import type { ForgeTraits } from '../types/forge.ts';
 import type { Config } from '../types.ts';
 import { forgejoTraits } from './forgejo/traits.ts';
 import { giteaTraits } from './gitea/traits.ts';
+import { githubTraits } from './github/traits.ts';
 import { gitlabTraits } from './gitlab/traits.ts';
 
 export function forgeTraits(config: Pick<Config, 'forge'>): ForgeTraits {
-  return config.forge === 'gitlab' ? gitlabTraits : config.forge === 'gitea' ? giteaTraits : forgejoTraits;
+  switch (config.forge) {
+    case 'gitlab':
+      return gitlabTraits;
+    case 'gitea':
+      return giteaTraits;
+    case 'github':
+      return githubTraits;
+    case 'forgejo':
+    default:
+      return forgejoTraits;
+  }
 }

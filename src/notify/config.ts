@@ -1,27 +1,32 @@
 // SMTP_*, NOTIFY_* and HUMAN_MENTION, validated like the rest of the configuration: a wrong value is an error that names the variable.
 import { readFileSync } from 'node:fs';
+import { z } from 'zod';
 import { configNumber, decodeBinaryFlag, decodeConfigHttpUrl } from '../config-decoders.ts';
 import type { NotifyConfig, NotifyLanguage } from '../types.ts';
 import { NOTIFY_KINDS } from '../types.ts';
-import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { type Decoder, decodeWith } from '../utils/decoder.ts';
 import { isAddress, isLoopback } from './smtp.ts';
 
 const HOST = /^[A-Za-z0-9._-]+$|^\[?[0-9A-Fa-f:.]+\]?$/;
+const DIGEST_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
-const decodeSmtpHost: Decoder<string> = (value) =>
-  typeof value === 'string' && HOST.test(value) ? { ok: true, value } : decodeIssue('invalid_format');
-const decodeSmtpSecurity: Decoder<'starttls' | 'tls' | 'none'> = (value) =>
-  value === 'starttls' || value === 'tls' || value === 'none' ? { ok: true, value } : decodeIssue('unexpected_value');
-const decodeAddress: Decoder<string> = (value) =>
-  typeof value === 'string' && isAddress(value) ? { ok: true, value } : decodeIssue('invalid_format');
+// Each check runs on the raw input, so a non-string is refused with the code the operator message is written for, not zod's invalid_type.
+const isHost = (value: unknown): value is string => typeof value === 'string' && HOST.test(value);
+const isPlainAddress = (value: unknown): value is string => typeof value === 'string' && isAddress(value);
+const isDigestTime = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && DIGEST_TIME.test(value));
 
-const decodeDigestTime: Decoder<string | null> = (value) =>
-  value === null || (typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))
-    ? { ok: true, value }
-    : decodeIssue('invalid_format');
-
-const decodeNotifyLanguage: Decoder<NotifyLanguage> = (value) =>
-  value === 'en' || value === 'de' ? { ok: true, value } : decodeIssue('unexpected_value');
+export const decodeSmtpHost: Decoder<string> = decodeWith(
+  z.unknown().refine(isHost, { params: { decode: 'invalid_format' } }),
+);
+export const decodeSmtpSecurity: Decoder<'starttls' | 'tls' | 'none'> = decodeWith(z.enum(['starttls', 'tls', 'none']));
+export const decodeAddress: Decoder<string> = decodeWith(
+  z.unknown().refine(isPlainAddress, { params: { decode: 'invalid_format' } }),
+);
+export const decodeDigestTime: Decoder<string | null> = decodeWith(
+  z.unknown().refine(isDigestTime, { params: { decode: 'invalid_format' } }),
+);
+export const decodeNotifyLanguage: Decoder<NotifyLanguage> = decodeWith(z.enum(['en', 'de']));
 
 function flag(value: string | undefined, name: string, fallback: boolean): boolean {
   if (value === undefined || value === '') return fallback;

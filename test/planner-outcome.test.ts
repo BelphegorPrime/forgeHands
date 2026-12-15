@@ -1,13 +1,14 @@
 // @ts-nocheck -- use the shared direct-mode forge and OpenHands doubles.
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { INFRA_RETRY_DELAYS_MS } from '#src/agent/infra-failure.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   ctx,
@@ -48,6 +49,10 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
       labels = labels.filter((label) => label.id !== 2);
       return {};
     },
+    ['DELETE ' + API + '/issues/26/labels/12']: () => {
+      labels = labels.filter((label) => label.id !== 12);
+      return {};
+    },
   });
   const api = fakeApi();
   const send = async (url, request) => {
@@ -74,7 +79,7 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
       result: 'timeout',
     });
   }
-  let dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  let dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:plan', 26));
   await dispatcher.tick();
   assert.equal(starts().length, 1);
@@ -127,7 +132,7 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
     async restart() {
       jobs = new JobStore(file);
       await jobs.load();
-      dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+      dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
     },
     tick: () => dispatcher.tick(),
   };
@@ -447,7 +452,7 @@ async function exhaustWorker({ dependencies = [], state = 'max_iterations', chan
   const file = join(ctx.dir, 'jobs.json');
   let jobs = new JobStore(file);
   await jobs.load();
-  let dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  let dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event(worker.name, 26));
   await dispatcher.tick();
   assert.equal(starts().length, 1);
@@ -467,7 +472,7 @@ async function exhaustWorker({ dependencies = [], state = 'max_iterations', chan
     async replayAfterRestart() {
       jobs = new JobStore(file);
       await jobs.load();
-      dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+      dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
       const hook = await webhook(config, dispatcher);
       try {
         for (const id of ['late-label', 'late-label', 'second-delivery']) {
@@ -583,3 +588,35 @@ for (const [description, labels] of [
     assert.deepEqual(run.forge.wrote(), []);
   });
 }
+
+test('a planner that sets the release label on its ticket has it taken off again', async () => {
+  const run = await startPlanner();
+  run.setLabels([
+    { id: 2, name: 'ai:plan' },
+    { id: 12, name: 'release' },
+  ]);
+  run.setComments([plannerComment('No split needed.\nThis fits in one change.')]);
+  await run.finish();
+  assert.ok(run.forge.wrote().includes('DELETE /issues/26/labels/12'));
+  assert.equal(
+    run.forge.calls.filter((call) => call.method === 'DELETE' && call.path.endsWith('/labels/12')).length,
+    1,
+  );
+});
+
+test('a release-suggested label on a planner ticket starts no run and ForgeHands writes nothing for a suggestion', async () => {
+  const run = await startPlanner();
+  run.setDependencies([issue(27, 'open')]);
+  run.setLabels([
+    { id: 2, name: 'ai:plan' },
+    { id: 13, name: 'release-suggested' },
+  ]);
+  run.setComments([
+    plannerComment('Release suggestion: release minor\nReason: the status page gets a new optional switch.'),
+  ]);
+  await run.finish();
+  await run.labelWebhook();
+  await run.tick();
+  assert.equal(starts().length, 1);
+  assert.deepEqual(run.forge.wrote(), []);
+});

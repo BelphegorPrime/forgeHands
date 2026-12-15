@@ -29,10 +29,29 @@ function safeUrl(link: string | null | undefined): string | null {
   return url.origin + url.pathname;
 }
 
+// The text of a scheduler hold, as the queue shows it. The names are the reasons of the queue contract, so an operator can match them to the limits.
+function holdText(hold: ReturnType<QueueHost['scheduler']['holdOf']>): string | null {
+  switch (hold?.reason) {
+    case 'clone_breaker':
+      return 'clone breaker';
+    case 'disk':
+      return 'disk';
+    case 'concurrency':
+      return hold.scope === 'tier' ? 'tier limit (' + hold.tier + ')' : 'global limit';
+    case 'quota':
+      return 'quota (' + hold.tier + ')';
+    case 'hourly':
+      return 'hourly limit';
+    default:
+      return null;
+  }
+}
+
+// Why a job does not start now, checked in the order of the queue contract: the first reason that holds is shown. Null means it may start.
 function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string, number[]>): string | null {
   const repository = job.event.repository.full_name.toLowerCase();
   const hold = host.scheduler.holdOf(job, now, true);
-  if (hold?.reason === 'control') {
+  if (job.status === 'queued' && hold?.reason === 'control') {
     const control = host.jobs.meta.control;
     return ['global', 'repository:' + repository, 'route:' + job.label].some(
       (scope) => control?.[scope]?.action === 'pause',
@@ -55,32 +74,23 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
     }
     return job.legacyReleasePrepared ? 'release held: private draft ready for review' : 'release held';
   }
+  // A waiting job shows what it waits for; the scheduler never starts it, so no hold is checked.
   if (job.status === 'waiting') {
     return (
-      waitedFor(blockers.get(repository + '#' + job.event.issue.number), 'waiting behind blocked ticket') ??
+      waitedFor(blockers.get(repository + '#' + job.event.issue.number), 'blocked pull request') ??
       waitedFor(localWaits(job), 'dependency') ??
       (job.waiting_for?.length ? 'dependency (repository not verified)' : null) ??
       waitedFor(job.waiting_for_files, 'same files as') ??
-      (job.waiting_for_run ? 'waiting for earlier run' : 'waiting for scheduler')
+      (job.waiting_for_run ? 'CI result kept, waiting for the running agent' : null) ??
+      'waiting for scheduler'
     );
   }
-  if (!host.config.routes.has(job.label)) return 'route unavailable';
-  if (isDry(host.config, repository)) return 'dry run';
-  if (job.next_try && job.next_try > now) return 'retry scheduled';
-  switch (hold?.reason) {
-    case 'clone_breaker':
-      return 'clone breaker';
-    case 'disk':
-      return 'disk';
-    case 'concurrency':
-      return hold.scope === 'tier' ? 'tier limit' : 'global limit';
-    case 'quota':
-      return 'quota';
-    case 'hourly':
-      return 'hourly limit';
-    default:
-      return null;
-  }
+  return (
+    holdText(hold) ??
+    (job.next_try && job.next_try > now ? 'retry at ' + new Date(job.next_try).toISOString() : null) ??
+    (!host.config.routes.has(job.label) ? 'route unavailable' : null) ??
+    (isDry(host.config, repository) ? 'dry run' : null)
+  );
 }
 
 /** A read-only local scheduling snapshot, not a guarantee of later remote dependency or CI rechecks. */

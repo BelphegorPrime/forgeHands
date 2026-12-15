@@ -5,9 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
-import { sanitizeRiskRecord } from '../src/store/risk-records.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
+import { sanitizeRiskRecord } from '#src/store/risk-records.js';
+import { prKey } from '#src/utils/keys.js';
 
 const valid = {
   repository: 'marcel/forgehands',

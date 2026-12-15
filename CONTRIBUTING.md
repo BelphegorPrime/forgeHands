@@ -2,7 +2,7 @@
 
 Please open an issue before proposing large protocol changes. Keep the service dependency-free (Node's standard library only) and forge-neutral outside `src/forge/` and `src/webhook/`.
 
-Read [AGENTS.md](AGENTS.md) first: it holds the rules of the project (zero runtime dependencies, erasable TypeScript, policy in the environment, untrusted forge text, code style, tests, commits and releases). It applies to people as much as to code agents. The README is the specification of the behaviour.
+Read [AGENTS.md](AGENTS.md) first: it holds the rules of the project (zero runtime dependencies, compiled TypeScript, policy in the environment, untrusted forge text, code style, tests, commits and releases). It applies to people as much as to code agents. The README is the specification of the behaviour.
 
 1. Fork this repository and make a branch (`feat/…`, `fix/…`, `docs/…`).
 2. Add or change tests for the behaviour. Tests drive the real code with fake forge and OpenHands APIs.
@@ -32,6 +32,7 @@ Run ForgeHands against a real test repository without letting it write anything:
 
 ```sh
 cp .env.example .env     # uncomment the direct-mode block, set DRY_RUN=1 and a STATUS_TOKEN
+npm run build
 npm start
 curl -s -H "Authorization: Bearer $STATUS_TOKEN" http://127.0.0.1:8080/status.json
 ```

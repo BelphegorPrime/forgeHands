@@ -2,9 +2,9 @@
 // The security review of a green commit that touches a protected path.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
-import { loadConfig } from '../src/config.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { riskEvidenceLine } from '#src/agent/risk-review-line.js';
+import { loadConfig } from '#src/config.js';
 import {
   API,
   approvedEvent,
@@ -201,23 +201,32 @@ test('an unknown diff still gathers risk evidence but never approves', async () 
   assert.equal(riskJobs()[0].event.risk_review.merge_base, null);
 });
 
-test('deployment startup still refuses an enforced risk policy', () => {
+test('deployment startup accepts an enforced risk policy once its security review prerequisites are set', () => {
+  const policy = JSON.stringify({
+    'owner/hello': {
+      deny: ['compose.yaml'],
+      risk: { mode: 'enforced', rules: [{ id: 'db', severity: 'elevated', paths: ['db/**'] }] },
+    },
+  });
   assert.throws(
-    () =>
-      loadConfig(
-        env(
-          withMerge({
-            MERGE_POLICY: JSON.stringify({
-              'owner/hello': {
-                deny: ['compose.yaml'],
-                risk: { mode: 'enforced', rules: [{ id: 'low', severity: 'low', paths: ['db/**'] }] },
-              },
-            }),
-          }),
-        ),
-      ),
-    /risk mode "enforced".* is not active yet/,
+    () => loadConfig(env(withMerge({ MERGE_POLICY: policy }))),
+    /risk of owner\/hello can request a security review and needs SECURITY_REVIEWERS/,
   );
+  // The sensitive_review route signs with its own token, so the worker never acts as the security reviewer.
+  const routes = JSON.parse(sensitiveRoutes());
+  routes['sensitive:review'].forgejo_token_secret = 'SECURITY_TOKEN';
+  const loaded = loadConfig(
+    env(
+      withMerge({
+        MERGE_POLICY: policy,
+        SECURITY_REVIEWERS: 'security-bot',
+        LABEL_ROUTES: JSON.stringify(routes),
+        AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL,SECURITY_TOKEN',
+        SECURITY_TOKEN: 'security-token-value',
+      }),
+    ),
+  );
+  assert.equal(loaded.mergePolicy.get('owner/hello').risk.mode, 'enforced');
 });
 
 test('later-review context does not change the advisory security prompt', () => {

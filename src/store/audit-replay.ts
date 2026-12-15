@@ -239,10 +239,7 @@ function findBoundary(events: AuditEvent[], selector: AuditReplaySelector): Boun
 }
 
 /** Project retained audit evidence for one ticket up to an inclusive event or UTC boundary. */
-export function projectAudit(
-  snapshot: AuditSnapshot,
-  selector: AuditReplaySelector,
-): AuditReplayResult {
+export function projectAudit(snapshot: AuditSnapshot, selector: AuditReplaySelector): AuditReplayResult {
   const { repository, issue } = selector;
   const retainedFromSequence =
     Number.isSafeInteger(snapshot.retainedFromSequence) && snapshot.retainedFromSequence > 0

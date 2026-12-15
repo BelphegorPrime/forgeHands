@@ -1,18 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The public interface that the versioning promise covers (README, "Stability and versioning"). A test here fails when a change touches
 // that interface: then the change is deliberate, the README and .env.example say so, and the release notes name it.
+
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createForge } from '../src/forge/index.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createForge } from '#src/forge/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
 
 // Every .ts file under src/.
 function sources(dir = 'src') {
@@ -55,6 +56,9 @@ const METRICS = [
   'forgehands_comment_restarts_total',
   'forgehands_control_state',
   'forgehands_conversations_deleted_total',
+  'forgehands_decisions_total',
+  'forgehands_decision_inbox_oldest_pending_age_seconds',
+  'forgehands_decision_inbox_pending',
   'forgehands_deleted_tickets_total',
   'forgehands_dry_run_writes_total',
   'forgehands_epic_gaps_total',
@@ -154,14 +158,14 @@ async function serveBreaker(record) {
   });
   const jobs = new JobStore(join(dir, 'jobs.json'));
   jobs.ledgerMeta.clone_breaker = record;
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
     { error() {} },
     () => BREAKER_NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, { error() {} }, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, { error() {} }, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     base: 'http://127.0.0.1:' + server.address().port,

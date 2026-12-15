@@ -8,7 +8,7 @@ import {
   parseSemVer,
   renderTag,
   splitTagPattern,
-} from '../../src/release/semver.ts';
+} from '#src/release/semver.js';
 
 function v(major: number, minor: number, patch: number, prerelease: string[] = []) {
   return { major, minor, patch, prerelease };

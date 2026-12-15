@@ -1,12 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // escalate_to and fallback_to: escalated rounds and quota fallbacks.
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   build,
   CHANGES,
@@ -236,7 +237,7 @@ test('a quota error of a fallback run holds the fallback tier and the job decide
     new URL(url).pathname.endsWith('/events/search')
       ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(600)] }) }
       : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   dispatcher.scheduler.cooldowns.set('cheap', ctx.clock + 60000);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
@@ -264,7 +265,7 @@ test('the run that hits the quota of its own tier starts again at once on the fa
     new URL(url).pathname.endsWith('/events/search')
       ? { ok: true, status: 200, json: async () => ({ items: [rateLimitError(18000)] }) }
       : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:ready', 1));
   await dispatcher.tick();
   const job = jobs.list()[0];
@@ -486,7 +487,7 @@ for (const [initial, terminal] of [
 
     const transport = fakeApi();
     let runCalls = 0;
-    const restarted = new Dispatcher(
+    const restarted = createDispatcher(
       config,
       reloaded,
       async (url, request) => {

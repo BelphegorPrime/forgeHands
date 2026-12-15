@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeAttempt, sanitizeAttempt } from '../src/store/attempts.ts';
-import { decodeRiskRecord, sanitizeRiskRecord } from '../src/store/risk-records.ts';
-import { decodeDecisionRecord, decodeDecisionRequest, parseDecisionRecord } from '../src/types/decision.ts';
+import { decodeAttempt, sanitizeAttempt } from '#src/store/attempts.js';
+import { decodeRiskRecord, sanitizeRiskRecord } from '#src/store/risk-records.js';
+import { decodeDecisionRecord, decodeDecisionRequest, parseDecisionRecord } from '#src/types/decision.js';
 
 test('attempt decoder reports a field path without echoing rejected data', () => {
   const input = {

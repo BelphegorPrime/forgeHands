@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../src/release-config.ts';
+import { parseReleaseRepos } from '#src/config.js';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '#src/release-config.js';
 
 const ctx = { source: 'RELEASE_REPOS', repository: 'acme/app', field: 'deployment.file' } as const;
 const unsafe = /must be a safe relative file path/;
@@ -317,5 +318,73 @@ test('parseReleaseDeployment rejects a blank or missing pin pattern', () => {
   assert.throws(
     () => parseReleaseDeployment({ repository: 'acme/app', file: 'deploy/app.yml' }, deploymentCtx, isRepositoryKey),
     pinError,
+  );
+});
+
+const gitopsBase = {
+  artifact_check: { kind: 'container', image: 'ghcr.io/acme/app' },
+  deployment: { repository: 'acme/infra', file: 'deploy/app.yml', pin_pattern: 'image: ghcr.io/acme/app:{version}' },
+};
+const gitopsConfig = (gitops: unknown, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ 'acme/app': { ...gitopsBase, ...extra, gitops } });
+const gitopsMessage = (gitops: unknown, extra?: Record<string, unknown>): string => {
+  try {
+    parseReleaseRepos(gitopsConfig(gitops, extra));
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return '';
+};
+
+test('gitops omitted leaves outcome observation disabled', () => {
+  const settings = parseReleaseRepos(JSON.stringify({ 'acme/app': { ...gitopsBase } })).get('acme/app')!;
+  assert.equal('gitops' in settings, false);
+  assert.equal(settings.gitops, undefined);
+});
+
+test('gitops accepts one operator-owned publisher and normalizes the login to lowercase', () => {
+  const settings = parseReleaseRepos(gitopsConfig({ status_publisher: 'Status-Bot' })).get('acme/app')!;
+  assert.deepEqual(settings.gitops, { statusPublisher: 'status-bot' });
+});
+
+test('gitops rejects malformed objects and unknown keys under gitops', () => {
+  for (const value of [null, [], 'status-bot', 42, true]) {
+    assert.match(
+      gitopsMessage(value),
+      /RELEASE_REPOS\[acme\/app\]\.gitops: must be an object with only status_publisher/,
+    );
+  }
+  assert.match(
+    gitopsMessage({}),
+    /RELEASE_REPOS\[acme\/app\]\.gitops\.status_publisher: must be one nonempty Forge account login/,
+  );
+  const unknown = gitopsMessage({ status_publisher: 'status-bot', token: 'secret-value' });
+  assert.match(unknown, /RELEASE_REPOS\[acme\/app\]\.gitops: unknown key; only status_publisher is allowed/);
+  assert.ok(!unknown.includes('secret-value'));
+});
+
+test('gitops rejects wildcards, lists, blank and non-login publishers without echoing them', () => {
+  for (const value of ['*', 'status-*', 'team/*', '?', ['status-bot'], 'bot1,bot2', 'bot1 bot2', '', '   ', 42, null]) {
+    const message = gitopsMessage({ status_publisher: value });
+    assert.match(
+      message,
+      /RELEASE_REPOS\[acme\/app\]\.gitops\.status_publisher: must be one nonempty Forge account login, not a wildcard or list/,
+    );
+    if (typeof value === 'string' && value.trim()) assert.ok(!message.includes(value));
+  }
+});
+
+test('gitops requires both deployment and artifact_check', () => {
+  assert.match(
+    gitopsMessage({ status_publisher: 'status-bot' }, { deployment: undefined, artifact_check: undefined }),
+    /RELEASE_REPOS\[acme\/app\]\.gitops: needs deployment and artifact_check/,
+  );
+  assert.match(
+    gitopsMessage({ status_publisher: 'status-bot' }, { deployment: undefined }),
+    /RELEASE_REPOS\[acme\/app\]\.gitops: needs deployment and artifact_check/,
+  );
+  assert.match(
+    gitopsMessage({ status_publisher: 'status-bot' }, { artifact_check: undefined }),
+    /RELEASE_REPOS\[acme\/app\]\.deployment: needs artifact_check/,
   );
 });

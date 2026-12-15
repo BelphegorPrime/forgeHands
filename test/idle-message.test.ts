@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { Notifier, createChannels } from '../src/notify/index.ts';
-import { idleMessage } from '../src/notify/texts.ts';
+import { loadConfig } from '#src/config.js';
+import { createChannels, Notifier } from '#src/notify/index.js';
+import { idleMessage } from '#src/notify/texts.js';
+
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
   OPENHANDS_API_URL: 'http://openhands:8000/',
@@ -25,8 +26,27 @@ test('idle alert setting defaults to two and zero disables', () => {
   }
 });
 
-const reasons = { dependencies: 0, files: 1, quota: 0, disk: 0, hourly: 0, concurrency: 0, clone_breaker: 0, control: 0, could_start: 0, cycle: 0, stuck: 0 };
-const blocker = (issue, extra = {}) => ({ repository: 'owner/repo', issue, issue_url: null, pr_url: null, reason: 'waiting', ...extra });
+const reasons = {
+  dependencies: 0,
+  files: 1,
+  quota: 0,
+  disk: 0,
+  hourly: 0,
+  concurrency: 0,
+  clone_breaker: 0,
+  control: 0,
+  could_start: 0,
+  cycle: 0,
+  stuck: 0,
+};
+const blocker = (issue, extra = {}) => ({
+  repository: 'owner/repo',
+  issue,
+  issue_url: null,
+  pr_url: null,
+  reason: 'waiting',
+  ...extra,
+});
 test('idle message lists counts and up to ten blockers', () => {
   const message = idleMessage('en', { reasons, blockers: Array.from({ length: 12 }, (_, i) => blocker(i + 1)) });
   for (const [name, count] of Object.entries(reasons)) assert.match(message.text, new RegExp(`${name}: ${count}`));
@@ -34,7 +54,10 @@ test('idle message lists counts and up to ten blockers', () => {
   assert.match(message.text, /owner\/repo#10/);
   assert.doesNotMatch(message.text, /owner\/repo#11/);
   assert.equal(message.kind, 'idle');
-  const links = idleMessage('en', { reasons, blockers: [blocker(1, { pr_url: 'https://example.test/pr/1' }), blocker(2)] }).text;
+  const links = idleMessage('en', {
+    reasons,
+    blockers: [blocker(1, { pr_url: 'https://example.test/pr/1' }), blocker(2)],
+  }).text;
   assert.match(links, /https:\/\/example.test\/pr\/1/);
   assert.doesNotMatch(links, /owner\/repo#2: waiting - http/);
   const rejectedIssueUrl = idleMessage('en', {
@@ -44,7 +67,10 @@ test('idle message lists counts and up to ten blockers', () => {
   assert.match(rejectedIssueUrl, /owner\/repo#3: waiting$/m);
   assert.doesNotMatch(rejectedIssueUrl, /https:\/\/example\.test\/pr\/3/);
   assert.doesNotMatch(rejectedIssueUrl, /ftp:\/\/example\.test\/issue\/3/);
-  assert.match(idleMessage('en', { reasons, blockers: [blocker(1, { reason: 'a\u0000b\nc\u0007' })] }).text, /owner\/repo#1: a b c/);
+  assert.match(
+    idleMessage('en', { reasons, blockers: [blocker(1, { reason: 'a\u0000b\nc\u0007' })] }).text,
+    /owner\/repo#1: a b c/,
+  );
   assert.match(idleMessage('en', { reasons, blockers: [] }).text, /dependencies: 0/);
   assert.match(idleMessage('de', { reasons, blockers: [] }).subject, /Leerlauf/);
 });
@@ -57,11 +83,21 @@ test('idle message shows the control hold count in text and HTML even without bl
   }
 });
 test('idle is accepted as immediate notification kind', () => {
-  assert.doesNotThrow(() => loadConfig(env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idle' })));
-  assert.throws(() => loadConfig(env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idel' })), /NOTIFY_IMMEDIATE/);
+  assert.doesNotThrow(() =>
+    loadConfig(
+      env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idle' }),
+    ),
+  );
+  assert.throws(
+    () =>
+      loadConfig(
+        env({ SMTP_HOST: 'mail', SMTP_FROM: 'from@example.org', SMTP_TO: 'to@example.org', NOTIFY_IMMEDIATE: 'idel' }),
+      ),
+    /NOTIFY_IMMEDIATE/,
+  );
 });
 test('idle travels through the configured immediate webhook', async () => {
-  assert.deepEqual(createChannels(loadConfig(env()).notify), []);
+  assert.deepEqual(createChannels(loadConfig(env()).notify, fetch), []);
   const quietLogger = { error() {} };
   const message = idleMessage('en', {
     reasons,
@@ -96,10 +132,14 @@ test('idle travels through the configured immediate webhook', async () => {
   const optedIn = collectServer();
   try {
     const port = await listen(optedIn.server);
-    const config = loadConfig(
-      env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'idle' }),
+    const config = loadConfig(env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'idle' }));
+    const notifier = new Notifier(
+      createChannels(config.notify, fetch),
+      config.notify.immediate,
+      () => false,
+      quietLogger,
+      () => {},
     );
-    const notifier = new Notifier(createChannels(config.notify), config.notify.immediate, () => false, quietLogger, () => {});
     assert.equal(notifier.wants('idle'), true);
     notifier.notify(message);
     await waitForRequest(optedIn.requests);
@@ -118,10 +158,14 @@ test('idle travels through the configured immediate webhook', async () => {
   const notOptedIn = collectServer();
   try {
     const port = await listen(notOptedIn.server);
-    const config = loadConfig(
-      env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'failed' }),
+    const config = loadConfig(env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'failed' }));
+    const notifier = new Notifier(
+      createChannels(config.notify, fetch),
+      config.notify.immediate,
+      () => false,
+      quietLogger,
+      () => {},
     );
-    const notifier = new Notifier(createChannels(config.notify), config.notify.immediate, () => false, quietLogger, () => {});
     assert.equal(notifier.wants('idle'), false);
     notifier.notify(message);
     await new Promise((resolve) => setTimeout(resolve, 200));

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type DeploymentDraftForge, proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { type DeploymentDraftForge, proposeDeploymentDraft } from '#src/release/deployment-draft.js';
 import { recordThrough } from '../helpers/record-forge.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';
@@ -11,6 +11,8 @@ const headSha = 'd'.repeat(40);
 const policy = {
   enabled: true,
   repository: 'marcel/infrastructure',
+  sourceRepository: 'example/forgehands',
+  sourceUrl: 'https://forge.example/example/forgehands',
   base: 'main',
   path: 'stacks/forgehands/compose.yaml',
   image,
@@ -112,6 +114,27 @@ test('verified release receipt proposes a separate create-only draft with exactl
   assert.ok(world.pulls[0].body.includes('Rollback: restore the previous image pin: ' + old));
   assert.equal((await proposeDeploymentDraft(receipt, policy, forge)).status, 'already_open');
   assert.deepEqual(world.writes, ['branch', 'draft']);
+});
+
+test('a draft never targets its own source repository, and the source link is the configured one', async () => {
+  const receipt = await verifiedReceipt();
+  const { forge } = fixture();
+  forge.repository = 'example/forgehands';
+  forge.readTip = async () => assert.fail('must not inspect the source repository as a target');
+  assert.equal(
+    reason(await proposeDeploymentDraft(receipt, { ...policy, repository: 'example/forgehands' }, forge)),
+    'invalid_deployment_policy',
+  );
+  assert.equal(
+    reason(
+      await proposeDeploymentDraft(
+        receipt,
+        { ...policy, sourceUrl: 'https://forge.example/example/forgehands/' },
+        forge,
+      ),
+    ),
+    'invalid_deployment_policy',
+  );
 });
 
 test('missing enrollment, wrong target and unverified evidence cannot write', async () => {

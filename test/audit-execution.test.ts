@@ -1,20 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The correlation and policy-digest helpers that let audit events be linked and compared without storing any text.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  auditPolicyDigest,
-  prAuditCorrelation,
-  safeAudit,
-  ticketAuditCorrelation,
-} from '../src/agent/audit-context.ts';
-import { applyControl } from '../src/agent/control.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { auditPolicyDigest, prAuditCorrelation, safeAudit, ticketAuditCorrelation } from '#src/agent/audit-context.js';
+import { applyControl } from '#src/agent/control.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import { build, ctx, env, event, quiet } from './helpers/direct.ts';
 
 const dispatchEvents = (jobs) =>
@@ -213,7 +209,7 @@ test('a start whose answer is lost leaves a durable intent with no outcome and a
   const config = loadConfig(env());
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, lostConnectionSend(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, lostConnectionSend(), quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(event('ai:ready', 9), { wake: false })).status, 'queued');
 
   await dispatcher.tick();

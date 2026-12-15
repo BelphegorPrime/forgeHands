@@ -3,7 +3,7 @@
 // cannot drift from what starts. Ticket #40 carries a prio:high label set by HUMAN_LOGIN, #30 is part of root #2.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ctx, buildQueue, startOrder } from './helpers/direct.ts';
+import { buildQueue, ctx, startOrder } from './helpers/direct.ts';
 
 const TICKETS = [
   ['o/a', 30],

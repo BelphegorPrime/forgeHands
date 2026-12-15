@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveForgeInstances } from '../src/forge/instances.ts';
-import { decodeConfigDocument, parseConfigDocument } from '../src/runtime/config-file.ts';
+import { resolveForgeInstances } from '#src/forge/instances.js';
+import { decodeConfigDocument, parseConfigDocument } from '#src/runtime/config-file.js';
 
 const secret = 'w'.repeat(24);
 const env = {

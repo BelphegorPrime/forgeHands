@@ -2,6 +2,12 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+### Added
+
+- **GitHub as a full forge kind (`FORGE=github`).** ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies on GitHub, and receives its webhooks at `/webhooks/github` (checked with `X-Hub-Signature-256`). Tags and releases, milestones, file reads and writes, workflow dispatch and reruns are available too. The hotfix checks and the release plan stay off there, because they read Forgejo's own records. Writes honour `DRY_RUN`. Setup is in the README's GitHub section. Existing installations change nothing.
+
 ## 1.0.0-rc.10
 
 ### Added
@@ -28,6 +34,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Release and hotfix label flow (opt-in).** With `RELEASE_TICKETS=1`, a human merge of a pull request with the `release` or `hotfix` label creates the tag and the forge release for the version the merge carries, with the forge token. The changelog section comes from the commits since the last tag. With `artifact_check`, ForgeHands waits for the artifact and proposes the deployment pin as a pull request it never merges.
 - **Optional exhaustion split depth cap.** In direct mode, `SPLIT_DEPTH` (0–10; default `0` is unlimited) counts ancestor exhaustion splits. When the cap is reached, ForgeHands sends the issue to a human and increments `forgehands_split_refused_total` instead of starting another planner.
 - **Ledger v4.** Adds bounded risk explanations without backfill. Releases that read only through v3 refuse a v4 file; back up the ledger before upgrading.
 - **Optional epic replan labels.** `EPIC_GAP_LABELS` lets operators limit automatic replans to epics with any matching label. An empty list leaves behavior unchanged. An otherwise eligible epic without a matching label goes to the human with its review gaps, without spending a replan.

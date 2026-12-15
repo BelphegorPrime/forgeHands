@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { createForge, createTransport } from '../../../src/forge/index.ts';
-import { GitHubForge, githubTransport } from '../../../src/forge/github/index.ts';
-import { createHotfixMergeChecks } from '../../../src/release/hotfix/merge-checks.ts';
+import { GitHubForge, githubTransport } from '#src/forge/github/index.js';
+import { createForge, createTransport } from '#src/forge/index.js';
+import { createHotfixMergeChecks } from '#src/release/hotfix/merge-checks.js';
+import { resilientFetch } from '#src/utils/resilient-fetch.js';
 
 const sha = '1a'.repeat(20);
 const wrong = '2b'.repeat(20);
@@ -206,6 +207,8 @@ async function fixture(t: { after: (callback: () => void | Promise<void>) => voi
     assert.ok(init?.signal);
     return fetch('http://127.0.0.1:' + address.port + target.pathname + target.search, init);
   };
+  // The application's client, with one attempt: the fixture serves each read once.
+  const client = resilientFetch(send, { timeoutMs: 10_000, retry: { retries: 0, baseDelayMs: 0, maxDelayMs: 0 } });
   const source = createForge(
     { forge: 'forgejo' },
     createTransport(
@@ -216,10 +219,10 @@ async function fixture(t: { after: (callback: () => void | Promise<void>) => voi
         dryRun: false,
         dryRunRepos: new Set(),
       },
-      send,
+      client,
     ),
   );
-  const mirrorForge = new GitHubForge(githubTransport({ token: 'fixture-github', timeoutMs: 10_000 }, send));
+  const mirrorForge = new GitHubForge(githubTransport({ token: 'fixture-github', timeoutMs: 10_000 }, client));
   const reader = createHotfixMergeChecks(binding, source, mirrorForge);
   return { reader, binding, state, calls, source, mirrorForge };
 }

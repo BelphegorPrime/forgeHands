@@ -26,7 +26,7 @@ export interface Notify {
 
 export const NO_NOTIFY: Notify = { wants: () => false, notify: () => {} };
 
-export function createChannels(config: DirectConfig['notify'], send: Fetch = fetch): Channel[] {
+export function createChannels(config: DirectConfig['notify'], send: Fetch): Channel[] {
   const channels: Channel[] = [];
   if (config.smtp) channels.push(new SmtpChannel(config.smtp));
   if (config.webhook) channels.push(new WebhookChannel(config.webhook.url, config.webhook.auth, send));
@@ -60,7 +60,7 @@ export class Notifier implements Notify {
 
   static fromConfig(
     config: DirectConfig,
-    send: Fetch = fetch,
+    send: Fetch,
     logger: Logger = console,
     later?: (run: () => void, ms: number) => void,
   ): Notifier {

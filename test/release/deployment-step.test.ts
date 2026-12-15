@@ -58,6 +58,8 @@ test('deployment step consumes only the verified receipt for this authorized con
       assert.deepEqual(policy, {
         enabled: true,
         repository: 'owner/infra',
+        sourceRepository: 'marcel/forgehands',
+        sourceUrl: 'https://git.szb.marcel.codes/marcel/forgeHands',
         base: 'main',
         path: 'compose.yaml',
         image: receipt.image,

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readRiskDiff } from '../src/agent/risk-diff.ts';
-import { ForgejoForge } from '../src/forge/forgejo/index.ts';
-import type { Transport } from '../src/types/forge.ts';
-import { normalizeCompareFiles, normalizeListedFiles, sameChanges } from '../src/forge/forgejo/risk-diff.ts';
-import type { RiskChange } from '../src/agent/risk-rules.ts';
+import { readRiskDiff } from '#src/agent/risk-diff.js';
+import type { RiskChange } from '#src/agent/risk-rules.js';
+import { ForgejoForge } from '#src/forge/forgejo/index.js';
+import { normalizeCompareFiles, normalizeListedFiles, sameChanges } from '#src/forge/forgejo/risk-diff.js';
+import type { Transport } from '#src/types/forge.js';
 
 test('normalizeCompareFiles maps added status to kind added', () => {
   assert.deepEqual(normalizeCompareFiles([{ filename: 'a.ts', status: 'added' }]), [{ path: 'a.ts', kind: 'added' }]);

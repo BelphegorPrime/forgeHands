@@ -1,10 +1,10 @@
-import { test, type TestContext } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
-import { loadConfig } from '../src/config.ts';
-import type { DirectConfig } from '../src/types.ts';
-import { verifyReviewerIdentity } from '../src/agent/epic-reviewer-identity.ts';
+import { type TestContext, test } from 'node:test';
+import { verifyReviewerIdentity } from '#src/agent/epic-reviewer-identity.js';
+import { loadConfig } from '#src/config.js';
+import type { DirectConfig } from '#src/types.js';
 import { env } from './helpers/direct.ts';
 
 const REPO = 'owner/hello';
@@ -119,7 +119,7 @@ function assertOnlyMetadataToken(requests: Recorded[]) {
 test('a read-only reviewer key with the configured id and fingerprint is allowed', async (t) => {
   const server = await forgeServer(t, json(200, key()));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, ' Owner/Hello ');
+  const result = await verifyReviewerIdentity(config, ' Owner/Hello ', fetch);
   assert.deepEqual(result, { ok: true });
   assert.equal(server.requests.length, 1);
   assert.equal(server.requests[0].method, 'GET');
@@ -130,7 +130,7 @@ test('a read-only reviewer key with the configured id and fingerprint is allowed
 test('a repository outside the managed set is not allowed and is never queried', async (t) => {
   const server = await forgeServer(t, json(200, key()));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, 'owner/other');
+  const result = await verifyReviewerIdentity(config, 'owner/other', fetch);
   assert.deepEqual(result, { ok: false, reason: 'repository not managed' });
   assert.equal(server.requests.length, 0);
 });
@@ -139,7 +139,7 @@ test('a managed repository without a reviewer entry is not allowed', async (t) =
   const server = await forgeServer(t, json(200, key()));
   reviewerKey(t);
   const config = loadConfig(env({ EPIC_MANAGED_REPOS: REPO, FORGE_URL: server.url }));
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'no reviewer configured' });
   assert.equal(server.requests.length, 0);
 });
@@ -147,7 +147,7 @@ test('a managed repository without a reviewer entry is not allowed', async (t) =
 test('a missing metadata token is not allowed', async (t) => {
   const server = await forgeServer(t, json(200, key()));
   const config: DirectConfig = { ...configure(t, server.url), epicReviewerMetadataToken: null };
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'no metadata token' });
   assert.equal(server.requests.length, 0);
 });
@@ -155,7 +155,7 @@ test('a missing metadata token is not allowed', async (t) => {
 test('a missing forge url is not allowed', async (t) => {
   const server = await forgeServer(t, json(200, key()));
   const config: DirectConfig = { ...configure(t, server.url), forgeAccess: null };
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'no forge url' });
   assert.equal(server.requests.length, 0);
 });
@@ -164,7 +164,7 @@ test('an empty reviewer key environment value is not allowed', async (t) => {
   const server = await forgeServer(t, json(200, key()));
   const config = configure(t, server.url);
   delete process.env[KEY_ENV];
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'reviewer key missing' });
   assert.equal(server.requests.length, 0);
 });
@@ -173,7 +173,7 @@ for (const status of [401, 403, 404, 500]) {
   test('a metadata response with HTTP ' + status + ' is unavailable', async (t) => {
     const server = await forgeServer(t, json(status, { note: BODY_MARKER }));
     const config = configure(t, server.url);
-    const result = await verifyReviewerIdentity(config, REPO);
+    const result = await verifyReviewerIdentity(config, REPO, fetch);
     expectUnavailable(result);
     assertCleanReason(result);
     assertOnlyMetadataToken(server.requests);
@@ -192,7 +192,7 @@ test('a metadata request that times out is unavailable', async (t) => {
 test('a metadata response that is not valid JSON is unavailable', async (t) => {
   const server = await forgeServer(t, json(200, BODY_MARKER + '{'));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   expectUnavailable(result);
   assertCleanReason(result);
 });
@@ -200,7 +200,7 @@ test('a metadata response that is not valid JSON is unavailable', async (t) => {
 test('a key without read_only is not read-only', async (t) => {
   const server = await forgeServer(t, json(200, { id: KEY_ID, fingerprint: FINGERPRINT, note: BODY_MARKER }));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'key not read-only' });
   assertCleanReason(result);
 });
@@ -208,7 +208,7 @@ test('a key without read_only is not read-only', async (t) => {
 test('a string "true" read_only is not read-only', async (t) => {
   const server = await forgeServer(t, json(200, key({ read_only: 'true' })));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'key not read-only' });
   assertCleanReason(result);
 });
@@ -216,7 +216,7 @@ test('a string "true" read_only is not read-only', async (t) => {
 test('a false read_only is not read-only', async (t) => {
   const server = await forgeServer(t, json(200, key({ read_only: false })));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'key not read-only' });
   assertCleanReason(result);
 });
@@ -224,7 +224,7 @@ test('a false read_only is not read-only', async (t) => {
 test('a key with the wrong id is a mismatch', async (t) => {
   const server = await forgeServer(t, json(200, key({ id: KEY_ID + 1, note: BODY_MARKER })));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'key mismatch' });
   assertCleanReason(result);
 });
@@ -232,7 +232,7 @@ test('a key with the wrong id is a mismatch', async (t) => {
 test('a key with the wrong fingerprint is a mismatch', async (t) => {
   const server = await forgeServer(t, json(200, key({ fingerprint: 'SHA256:' + 'a'.repeat(43) })));
   const config = configure(t, server.url);
-  const result = await verifyReviewerIdentity(config, REPO);
+  const result = await verifyReviewerIdentity(config, REPO, fetch);
   assert.deepEqual(result, { ok: false, reason: 'key mismatch' });
   assertCleanReason(result);
 });

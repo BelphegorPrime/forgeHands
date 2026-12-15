@@ -1,16 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Waits that close a cycle: a same-files wait is not taken when the older ticket already waits for this one (explicit dependencies and the waits in
 // force); an explicit dependency cycle is reported, counted as idle and alerted, but not broken.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -121,7 +123,7 @@ async function setup(extra = {}) {
     logger,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher, fg, oh, ledgerPath };
 }
 
@@ -418,6 +420,10 @@ test('a fresh Forgejo read removes only the stale self-edge, persists it and nev
   assert.deepEqual(job.waiting_for_local, [173, 160]);
   assert.equal(job.status, 'waiting');
   assert.deepEqual(t.dispatcher.idleReporter.idleState().cycles, []);
+  const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
+  const row = status.issues.find((entry) => entry.issue === repo + '#174');
+  assert.equal(row.state, 'waiting for #173, #160');
+  assert.deepEqual(row.runs[0].waiting_for, [173, 160]);
   assert.deepEqual(started(t), []);
   const reloaded = new JobStore(t.ledgerPath);
   await reloaded.load();
@@ -469,4 +475,76 @@ test('the Forgejo paging boundary cannot hide a real self-edge or a redacted dep
     assert.deepEqual(job.waiting_for_local, [174, 173]);
     assert.deepEqual(started(t), []);
   }
+});
+
+test('a stale self-edge is reconciled even when the dependency graph has read that ticket in the same period', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [173, 174, 160], waiting_for_local: [173, 174, 160] });
+  t.fg.deps[174] = [173, 160];
+  await t.dispatcher.waitKeeper.forgeEdges(repo + '#174');
+  await t.dispatcher.tick();
+  assert.deepEqual(job.waiting_for, [173, 160]);
+  assert.deepEqual(job.waiting_for_local, [173, 160]);
+  assert.deepEqual(started(t), []);
+});
+
+test('a failed self-edge check does not make the dependency graph read the ticket as having no open dependencies', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [173];
+  t.fg.depsFail = true;
+  await t.dispatcher.tick();
+  const reads = t.fg.depReads[174];
+  t.fg.depsFail = false;
+  await t.dispatcher.waitKeeper.forgeEdges(repo + '#174');
+  assert.equal(
+    t.fg.depReads[174],
+    reads + 1,
+    'the graph still has to read the ticket: the failed check cached nothing for it',
+  );
+});
+
+test('a complete empty Forgejo answer clears a stale self-edge, and two jobs of one ticket share one read', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const first = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  const second = addJob(t, 174, 'waiting', {
+    label: 'ai:plan',
+    waiting_for: [174, 173],
+    waiting_for_local: [174, 173],
+  });
+  t.fg.deps[174] = [];
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1, 'one complete read covers every job of the ticket');
+  assert.deepEqual(first.waiting_for, [173]);
+  assert.deepEqual(second.waiting_for, [173]);
+  assert.deepEqual(started(t), []);
+});
+
+test('a failed self-edge check is not repeated within ten minutes and is retried after', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [173];
+  t.fg.depsFail = true;
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1);
+  clock += 3 * MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1, 'throttled: no second read within ten minutes');
+  t.fg.depsFail = false;
+  clock += 8 * MINUTE;
+  await t.dispatcher.tick();
+  assert.ok(t.fg.depReads[174] > 1, 'retried once the period is over');
+  assert.deepEqual(job.waiting_for, [173]);
+});
+
+test('a self-edge that a complete Forgejo read confirms stays in the waits and is reported as a cycle', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [174, 173];
+  await t.dispatcher.tick();
+  assert.deepEqual(job.waiting_for, [174, 173]);
+  assert.deepEqual(job.waiting_for_local, [174, 173]);
+  assert.equal(job.status, 'waiting');
+  assert.deepEqual(started(t), []);
+  assert.equal(t.dispatcher.idleReporter.idleState().cycles.length, 1);
 });

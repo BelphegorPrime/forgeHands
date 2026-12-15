@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A repeatable Direct Mode trace check against a disposable, isolated Collector.
-# Run `npm ci` under Node 26 in this checkout first; the test container mounts it read-only.
+# Run `npm ci && npm run build` under Node 26 in this checkout first; the test container mounts it read-only, and the test loads the compiled backend from dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,6 +27,10 @@ trap 'exit 143' TERM
 command -v docker >/dev/null || { echo 'Docker is required for the Collector smoke check.' >&2; exit 1; }
 if [[ ! -f node_modules/@opentelemetry/api/package.json ]]; then
   echo 'Run "npm ci" under Node 26 in this checkout first; the test container mounts it read-only.' >&2
+  exit 1
+fi
+if [[ ! -f dist/src/index.js ]]; then
+  echo 'Run "npm run build" in this checkout first; the test imports the compiled backend from dist/.' >&2
   exit 1
 fi
 

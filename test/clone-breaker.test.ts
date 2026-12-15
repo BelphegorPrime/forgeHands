@@ -1,25 +1,26 @@
 // The clone breaker: its transitions, its durable ledger record and the recovery rules. The clock is the test's, so the ten-minute window,
 // the hold and the trial deadline are exercised without waiting.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import type { CloneFailureReport } from '#src/agent/clone-breaker.js';
 import {
   CLONE_BREAKER_HOLD_MS,
   CLONE_BREAKER_TRIAL_MS,
   CLONE_BREAKER_WINDOW_MS,
   CloneBreaker,
-} from '../src/agent/clone-breaker.ts';
-import type { CloneFailureReport } from '../src/agent/clone-breaker.ts';
-import { INFRA_RETRY_DELAYS_MS } from '../src/agent/infra-failure.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { Notifier } from '../src/notify/index.ts';
-import type { Notification } from '../src/notify/index.ts';
-import type { CloneBreakerRecord, Fetch, Job } from '../src/types.ts';
+} from '#src/agent/clone-breaker.js';
+import { INFRA_RETRY_DELAYS_MS } from '#src/agent/infra-failure.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import type { Notification } from '#src/notify/index.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { CloneBreakerRecord, Fetch, Job } from '#src/types.js';
 import { ctx, env, event, fakeApi, fakeForgejo, repo, starts } from './helpers/direct.ts';
 
 let dir: string;
@@ -411,7 +412,7 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const restart = async () => {
     const jobs = new JobStore(file, logger);
     await jobs.load();
-    return new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+    return createDispatcher(config, jobs, send, logger, () => clock, notifier);
   };
   let dispatcher = await restart();
   const record = () =>

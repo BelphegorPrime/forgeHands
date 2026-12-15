@@ -11,8 +11,36 @@ export interface Summary {
   infra_failures: number;
   infra_by_kind: Record<string, number>;
   cost: number;
+  /** Tokens spent by the window's runs (prompt, completion, reasoning); null when no run reported a counter. */
+  tokens: SpentTokens | null;
   /** Merges ForgeHands made in the window whose revert was merged; ratio 0 to 1, null without merges. */
   revert_rate: RevertRate;
+}
+
+/** Tokens spent (prompt, completion, reasoning); a counter nobody reported is null, and so is the total when none did. */
+export interface SpentTokens {
+  prompt: number | null;
+  completion: number | null;
+  reasoning: number | null;
+  total: number | null;
+}
+
+/** One open ticket of the token ranking; `tokens` is prompt + completion + reasoning. */
+export interface ExpensiveIssue {
+  issue: string;
+  issue_url: string | null;
+  title: string;
+  rounds: number;
+  tokens: number;
+  cost: number | null;
+  runs: number;
+}
+
+/** One requested model of the attempt analytics: its attempts and the tokens they spent (null when none reported). */
+export interface AttemptModelGroup {
+  value: string;
+  samples: number;
+  spent: SpentTokens | null;
 }
 
 export interface RevertRate {
@@ -34,9 +62,50 @@ export interface TierStats {
   merged_share: number | null;
 }
 
+/** The part a run plays, from the configured route kind; absent for a route without a role. */
+export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';
+
+/** Token counters one run reported. A counter no run reported is absent; an explicit 0 is a value. */
+export interface RunTokens {
+  prompt?: number;
+  completion?: number;
+  cache_read?: number;
+  cache_write?: number;
+  reasoning?: number;
+}
+
+/** The five counters of a ticket's total, each summed over its runs (zero-filled, never absent). */
+export interface TokenTotals {
+  prompt: number;
+  completion: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning: number;
+}
+
+/** Sums over the runs that reported them; `tokens` and `cost` are null when no run did (never 0). */
+export interface UsageSum {
+  tokens: TokenTotals | null;
+  cost: number | null;
+  runs: number;
+  reported: number;
+}
+
+/** Sums of one role's runs; a counter or cost no run of the role reported is absent. */
+export interface RunUsage {
+  tokens?: RunTokens;
+  cost?: number;
+}
+
+/** A ticket's usage over every job of it, with the same sums per route kind. */
+export interface IssueUsage extends UsageSum {
+  by_kind: Record<string, UsageSum>;
+}
+
 export interface Run {
   label: string;
   kind: string;
+  role?: RunRole;
   status: string;
   result?: string;
   conversation: string | null;
@@ -44,6 +113,7 @@ export interface Run {
   started: string | null;
   finished: string | null;
   cost: number | null;
+  tokens?: RunTokens;
 }
 
 export interface Issue {
@@ -63,6 +133,10 @@ export interface Issue {
   merge_decision?: { reason: string; at: string };
   closed?: true;
   runs: Run[];
+  /** Missing on an older status response; the usage of every job of the ticket otherwise. */
+  usage?: IssueUsage;
+  /** Totals of the classified runs by role; absent when no run has a role. */
+  usage_by_role?: Partial<Record<RunRole, RunUsage>>;
 }
 
 /** The factory health section of /status.json (see src/server/factory.ts). Counts by action, kind, reason or result count from `since`. */
@@ -136,32 +210,6 @@ export interface FactoryStatus {
   revert_rate: { alert_percent: number | null };
 }
 
-/** The end-to-end suite (E2E_REPO), null while it is off. */
-export interface E2eStatus {
-  repository: string;
-  scenarios: string[];
-  version: string;
-  running: { trigger: 'start' | 'manual'; since: string } | null;
-  interrupted: { version: string; trigger: 'start' | 'manual'; scenario: string | null; at: string } | null;
-  last: {
-    version: string;
-    trigger: 'start' | 'manual';
-    at: string;
-    error: string | null;
-    results: {
-      scenario: string;
-      ok: boolean | null;
-      reason: string | null;
-      cleanup: 'ok' | 'failed';
-      cleanup_reason: string | null;
-      cleanup_note: string | null;
-      notes: string | null;
-      failed_step: number | null;
-      at: string;
-    }[];
-  } | null;
-}
-
 /** The global clone breaker: open holds every new start, half_open admits one trial (see src/agent/clone-breaker.ts). Timing only, no evidence. */
 export interface CloneBreakerStatus {
   state: 'closed' | 'open' | 'half_open';
@@ -225,6 +273,12 @@ export interface DashboardStatus {
     }
   >;
   issues: Issue[];
+  /** Terminal attempts of the last 30 days; the requested-model groups carry the tokens each model spent. Absent on an older response. */
+  attempt_analytics?: { dimensions: { requested_model: AttemptModelGroup[] } };
+  /** The ten open tickets that spent the most tokens (prompt, completion, reasoning), most first. */
+  expensive: ExpensiveIssue[];
+  /** The ten open issue tickets with the highest known cost, most first; kept as reported, not shown on the dashboard. */
+  most_expensive_open_issues: { issue: string; issue_url: string | null; title: string; cost: number }[];
   /** Bounded, newest-first last-assessed risk snapshots under the current policy revision. */
   risk_assessments: RiskAssessment[];
   waiting_for_human: {
@@ -238,5 +292,49 @@ export interface DashboardStatus {
     reason_links: Record<string, string>;
   }[];
   factory: FactoryStatus;
-  e2e: E2eStatus | null;
+  /** The decision inbox (DECISION_INBOX=1). Absent from older servers; empty while the feature is off. */
+  decision_inbox?: DecisionInboxSnapshot;
+}
+
+export interface DecisionOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface DecisionItem {
+  id: string;
+  version: number;
+  repository: string;
+  issue: number;
+  pr: number | null;
+  issue_url: string | null;
+  pr_url: string | null;
+  kind: string;
+  status: 'pending' | 'resolved' | 'rejected' | 'deferred' | 'expired' | 'stale';
+  reason: string;
+  scope: string;
+  options: DecisionOption[];
+  recommendation: string;
+  risk: string;
+  provenance: string;
+  evidence: { type: string; id: string; sha?: string }[];
+  createdAt: string;
+  expiresAt: string;
+  stale: boolean;
+  resolvable: boolean;
+}
+
+export interface DecisionPage {
+  items: DecisionItem[];
+  page: number;
+  limit: number;
+  total: number;
+}
+
+export interface DecisionInboxSnapshot {
+  enabled: boolean;
+  pending_count: number;
+  oldest_pending_age_seconds: number;
+  items: DecisionItem[];
 }

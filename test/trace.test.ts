@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay, setImmediate } from 'node:timers/promises';
-import { loadConfig } from '../src/config.ts';
-import type { TraceConfig } from '../src/types.ts';
+import { loadConfig } from '#src/config.js';
+import type { TraceConfig } from '#src/types.js';
 import { env } from './helpers/direct.ts';
 
 function traceConfig(settings: NodeJS.ProcessEnv): TraceConfig {
@@ -104,7 +104,7 @@ test('default and disabled overrides send zero requests even with SDK environmen
   ]) {
     const config = traceConfig(settings);
     assert.equal(config, null);
-    const { createTracing } = await import('../src/trace.ts');
+    const { createTracing } = await import('#src/trace.js');
     const tracing = await createTracing(config);
     assert.equal(tracing.enabled, false);
     const span = tracing.start('forgejo.webhook');
@@ -117,7 +117,7 @@ test('default and disabled overrides send zero requests even with SDK environmen
 });
 
 test('initialization failures fall back to no tracing without logging raw values', async () => {
-  const { createTracing, noTracing } = await import('../src/trace.ts');
+  const { createTracing, noTracing } = await import('#src/trace.js');
   const diagnostics: unknown[][] = [];
   assert.equal(
     await createTracing({ url: 'private-canary', timeoutMs: 100 }, { error: (...args) => diagnostics.push(args) }),
@@ -187,7 +187,7 @@ test('exports only allowlisted protobuf metadata and isolates concurrent scopes'
     OTEL_PROPAGATORS: 'baggage',
     OTEL_TRACES_SAMPLER: 'always_off',
   });
-  const { createTracing } = await import('../src/trace.ts');
+  const { createTracing } = await import('#src/trace.js');
   const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint }));
   assert.equal(tracing.enabled, true);
   t.after(() => tracing.shutdown());
@@ -261,7 +261,7 @@ test('exports only allowlisted protobuf metadata and isolates concurrent scopes'
 for (const status of [500, undefined]) {
   test(`collector ${status === undefined ? 'hang' : 'failure'} leaves span creation nonblocking and shutdown bounded`, async (t) => {
     const { endpoint, requests } = await receiver(t, status);
-    const { createTracing } = await import('../src/trace.ts');
+    const { createTracing } = await import('#src/trace.js');
     const tracing = await createTracing({ url: `${endpoint}/v1/traces`, timeoutMs: 100 });
     for (let i = 0; i < 300; i++) tracing.start('openhands.start').end('error');
     assert.equal(requests.length, 0);
@@ -279,7 +279,7 @@ for (const status of [500, undefined]) {
 
 test('real Collector receives the exact trace span', { skip: !process.env.OTEL_SMOKE_ENDPOINT }, async (t) => {
   const log = process.env.OTEL_SMOKE_COLLECTOR_LOG;
-  const { createTracing } = await import('../src/trace.ts');
+  const { createTracing } = await import('#src/trace.js');
   const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
   assert.equal(tracing.enabled, true);
   t.after(() => tracing.shutdown());

@@ -1,8 +1,8 @@
 // @ts-nocheck -- hand-written webhook fixtures are deliberately loose; src/ is checked strictly.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeGitlabEvent } from '../../src/forge/gitlab/webhook.ts';
-import { normalizeEvent } from '../../src/webhook/events.ts';
+import { normalizeGitlabEvent } from '#src/forge/gitlab/webhook.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const allowed = new Set(['owner/hello']);
 const label = 'ai:ready';

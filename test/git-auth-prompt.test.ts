@@ -2,8 +2,8 @@
 // Every prompt variant carries the trusted Git authentication rule exactly once, after the untrusted block, and ticket text cannot spoof it.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt, GIT_AUTH_RULE_HEADING } from '../src/agent/prompt.ts';
+import { buildPrompt, GIT_AUTH_RULE_HEADING } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import { env, event, repo } from './helpers/direct.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';

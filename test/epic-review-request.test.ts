@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; src/ is checked strictly.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const repo = 'owner/hello';
 const api = '/api/v1/repos/' + repo;
@@ -100,7 +101,7 @@ async function setup(t, extra = {}) {
             },
     };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, { error: (...args) => logs.push(args) }, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, { error: (...args) => logs.push(args) }, () => clock);
   return {
     dispatcher,
     jobs,

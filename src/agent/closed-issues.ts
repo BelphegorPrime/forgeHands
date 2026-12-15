@@ -1,10 +1,10 @@
 import type { Forge } from '../forge/index.ts';
 import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, NormalizedEvent } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
+import type { OpenDependencies } from './admission.ts';
 import type { TicketCleanup } from './ticket-cleanup.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
-import type { OpenDependencies } from './admission.ts';
-import { ticketKey } from '../utils/keys.ts';
 
 /** What the closed-issue step needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface ClosedIssuesHost {

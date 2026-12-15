@@ -1,8 +1,7 @@
 import { dirname, isAbsolute, normalize } from 'node:path';
 import { configNumber, decodeBinaryFlag } from '../../config-decoders.ts';
-import { SCENARIO_NAMES } from '../../e2e/scenarios.ts';
-import type { E2eConfig } from '../../types.ts';
-import { REPO, positiveInt, switchDefault } from './primitives.ts';
+import type { DirectConfig } from '../../types.ts';
+import { positiveInt, switchDefault, wholeOf } from './primitives.ts';
 
 // DELETE_AFTER_DAYS and DELETE_FAILED_AFTER_DAYS: whole days, 0 = off (DELETE_FAILED_AFTER_DAYS: 0 means the DELETE_AFTER_DAYS value).
 export function deleteDays(value: string | undefined, name: string): number {
@@ -55,6 +54,17 @@ export function diskFreeGbOf(value: string | undefined): number {
   return decoded.value;
 }
 
+// PROVIDER_BLOCK_RELEASE is a 0/1 switch (on by default). The sweep limit, quiet minutes and releases per block are whole numbers
+// within the bounds the README gives; the quiet minutes are returned as milliseconds.
+export function providerBlocksOf(env: NodeJS.ProcessEnv): DirectConfig['providerBlocks'] {
+  return {
+    release: switchDefault(env.PROVIDER_BLOCK_RELEASE, true, 'PROVIDER_BLOCK_RELEASE'),
+    sweepLimit: positiveInt(env.PROVIDER_BLOCK_SWEEP_LIMIT, 5, 'PROVIDER_BLOCK_SWEEP_LIMIT', 20) as number,
+    quietMs: wholeOf(env.PROVIDER_BLOCK_QUIET_MINUTES, 120, 'PROVIDER_BLOCK_QUIET_MINUTES', 10080) * 60000,
+    maxReleases: positiveInt(env.PROVIDER_BLOCK_MAX_RELEASES, 2, 'PROVIDER_BLOCK_MAX_RELEASES', 5) as number,
+  };
+}
+
 // OPERATOR_LABEL: a label name of at most 50 characters (Forgejo's limit) without a comma (the label lists of the prompts are comma separated).
 export function operatorLabelOf(value: string | undefined): string {
   const name = value?.trim() || 'needs:operator';
@@ -68,33 +78,6 @@ export function remindDays(value: string | undefined): number {
   const decoded = configNumber(0, 365)(value);
   if (!decoded.ok) throw new Error('REMIND_AFTER_DAYS must be an integer between 0 and 365');
   return decoded.value;
-}
-
-// The end-to-end suite (src/e2e). E2E_REPO names the test repository; unset, the suite is off and nothing else is read. It needs the forge
-// (FORGE_URL, FORGE_TOKEN) to read and write the test repository, and it must be one of ALLOWED_REPOS, so that the forge's webhooks reach it.
-export function parseE2e(env: NodeJS.ProcessEnv, allowed: Set<string>, forgeReady: boolean): E2eConfig {
-  const repository = (env.E2E_REPO || '').trim().toLowerCase() || null;
-  const names = (env.E2E_SCENARIOS || '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  for (const name of names) {
-    if (!SCENARIO_NAMES.includes(name))
-      throw new Error('E2E_SCENARIOS: ' + name + ' is no scenario (known: ' + SCENARIO_NAMES.join(', ') + ')');
-  }
-  // Minutes for one scenario (cleanup not included): a worker run takes long, so the default is generous.
-  const timeoutMinutes = positiveInt(env.E2E_TIMEOUT_MINUTES, 90, 'E2E_TIMEOUT_MINUTES', 1440) as number;
-  // Minutes a ticket of the suite may wait queued (other runs first) before its run is counted as never started: queueing is not a run.
-  const queueMinutes = positiveInt(env.E2E_QUEUE_MINUTES, 60, 'E2E_QUEUE_MINUTES', 1440) as number;
-  if (repository) {
-    if (!REPO.test(repository)) throw new Error('E2E_REPO must be owner/repository, got ' + repository);
-    if (!allowed.has(repository)) throw new Error('E2E_REPO ' + repository + ' is not in ALLOWED_REPOS');
-    if (!forgeReady)
-      throw new Error(
-        'E2E_REPO needs FORGE_URL and FORGE_TOKEN (or FORGEJO_URL and FORGEJO_TOKEN) to drive the test repository',
-      );
-  }
-  return { repository, scenarios: names.length ? names : null, timeoutMinutes, queueMinutes };
 }
 
 // STATUS_PUBLIC: a 0/1 switch that is off unless set to 1; any other value is a mistake worth a clear message.

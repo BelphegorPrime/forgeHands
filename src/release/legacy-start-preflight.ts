@@ -1,5 +1,5 @@
-import type { DirectConfig, Job } from '../types.ts';
 import type { Forge, Issue } from '../types/forge.ts';
+import type { DirectConfig, Job } from '../types.ts';
 import { parseReleaseRequest } from './request.ts';
 import { renderTag } from './semver.ts';
 import { resolveReleaseVersion } from './version.ts';

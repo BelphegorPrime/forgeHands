@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyCiStatuses } from '../src/agent/infra-failure.ts';
+import { classifyCiStatuses } from '#src/agent/infra-failure.js';
 
 // Forgejo's commit status entries carry a description field, checked read-only against the real forge.
 test('classifies timeout and runner failures as infrastructure', () => {

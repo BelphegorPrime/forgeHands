@@ -1,14 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { agentApi, createForge, createTransport } from '#src/forge/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -44,7 +45,7 @@ test('FORGE defaults to forgejo, and an unsupported forge is refused with a clea
   assert.equal(loadConfig(env()).forge, 'forgejo');
   assert.equal(loadConfig(env({ FORGE: 'Forgejo' })).forge, 'forgejo');
   assert.equal(loadConfig(env({ FORGE: 'gitea' })).forge, 'gitea');
-  assert.throws(() => loadConfig(env({ FORGE: 'github' })), /FORGE must be forgejo, gitea or gitlab, not github/);
+  assert.throws(() => loadConfig(env({ FORGE: 'bitbucket' })), /FORGE must be forgejo, gitea, gitlab or github, not bitbucket/);
 });
 
 test('FORGE_URL, FORGE_TOKEN and FORGE_WEBHOOK_SECRET configure the forge', () => {
@@ -237,7 +238,7 @@ test('a fake forge drives the dispatcher: dependencies hold a job back, a closed
   const send = async () => {
     throw new Error('nothing may go over HTTP: the forge is the fake');
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet);
+  const dispatcher = createDispatcher(config, jobs, send, quiet);
   dispatcher.forge = forge;
   dispatcher.api = async () => ({ ok: true, status: 200, json: async () => ({ id: 'c1' }) });
   assert.deepEqual(await dispatcher.enqueue(event(12)), { status: 'waiting' });
@@ -265,7 +266,7 @@ test('a fake forge drives the merger: review comment, status, files and merge go
   );
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => {

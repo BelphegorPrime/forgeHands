@@ -1,18 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { createForgeHandsServices } from './runtime/services.ts';
-import { Dispatcher } from './agent/dispatch.ts';
+import type { Dispatcher } from './agent/dispatch.ts';
+import { createConfiguredForge } from './forge/index.ts';
 import { notifyChannels } from './notify/config.ts';
-import { createApp } from './server/app.ts';
-import { createConfiguredForge, createForge, createTransport } from './forge/index.ts';
 import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
-import { E2eController } from './e2e/controller.ts';
+import { registerDispatcher } from './runtime/dispatcher.ts';
+import { createForgeHandsServices } from './runtime/services.ts';
+import { tracingService } from './runtime/tokens.ts';
+import { createApp } from './server/app.ts';
 import { createTracing } from './trace.ts';
 
-// Keep the version with the result of a deliberate live E2E run.
-const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
-
-const { config, deliveries: store, jobs, watchConfig, logger, closeLog } = createForgeHandsServices();
+const { config, deliveries: store, jobs, watchConfig, logger, closeLog, scope, send } = createForgeHandsServices();
 const tracing = await createTracing(config.tracing, logger);
+scope.value(tracingService, tracing);
 // Lines written inside a span carry its trace_id and span_id; with tracing off they carry none.
 logger.bindTracing(tracing);
 if (config.dryRun)
@@ -23,7 +21,6 @@ if (config.dryRun)
   );
 await store.load();
 let dispatcher: Dispatcher | null = null;
-let e2e: E2eController | null = null;
 if (jobs) {
   await jobs.load();
   if (config.statusPublic)
@@ -65,28 +62,12 @@ if (jobs) {
   );
   // Hotfix staging starts its workflow in every release repository; a repository without it refuses the start here, not at dispatch.
   if (config.hotfixStageRoute)
-    await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
-  dispatcher = new Dispatcher(config, jobs, fetch, logger, Date.now, undefined, tracing);
-  // The end-to-end suite (E2E_REPO): off unless a test repository is named. It drives the test repository through the same forge client.
-  if (config.e2e.repository || jobs.meta.e2e?.running)
-    e2e = new E2eController({
-      config,
-      forge: createForge(config, createTransport(config, fetch)),
-      jobs,
-      notifier: dispatcher.notifier,
-      version,
-      logger,
-      dropQueued: (repository, number) =>
-        dispatcher ? dispatcher.ticketCleanup.dropQueuedOf(repository, number) : Promise.resolve(0),
-      providerHoldOf: (job, now) => dispatcher?.scheduler.providerHoldOf(job, now),
-      quiesce: (repository, tickets, pulls) => dispatcher!.quiesceE2eJobs(repository, tickets, pulls),
-      exempt: (repository, number) => dispatcher?.exemptE2eTicket(repository, number),
-    });
-  await e2e?.recoverInterrupted();
+    await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, send));
+  // The scope builds the dispatcher with its injected services and disposes it at shutdown.
+  dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
-  e2e?.replaceInterrupted();
 }
-const server = createApp(config, store, fetch, logger, dispatcher, e2e);
+const server = createApp(config, store, send, logger, dispatcher);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {
@@ -94,7 +75,7 @@ server.listen(config.port, config.host, () => {
 });
 const shutdown = () => {
   stopConfigWatch();
-  dispatcher?.stop();
+  void scope.dispose(logger);
   server.close();
   void tracing.shutdown();
   void closeLog();

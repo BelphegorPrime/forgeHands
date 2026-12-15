@@ -68,7 +68,11 @@ function addRunUsage(
   return reported;
 }
 
-function addBreakdown(sum: UsageBreakdown, tokens: Partial<TokenTotals> | null | undefined, cost: number | undefined): void {
+function addBreakdown(
+  sum: UsageBreakdown,
+  tokens: Partial<TokenTotals> | null | undefined,
+  cost: number | undefined,
+): void {
   sum.runs += 1;
   if (addRunUsage(sum, tokens, cost)) sum.reported += 1;
 }

@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   API,
   BOT,
@@ -18,6 +18,7 @@ import {
   botPull,
   botRun,
   buildCi,
+  buildCiWithHead,
   buildVerdict,
   ciEvent,
   ctx,
@@ -77,10 +78,15 @@ test('a red commit of a bot pull request starts nothing unless BOT_FIX_ROUNDS is
 });
 
 test('a green bot commit starts the review once per commit, with a prompt for dependency updates; the ledger key is per pull request', async () => {
-  const { dispatcher, jobs } = await buildCi({ state: 'success', total_count: 2 }, BOT);
+  let head = 'abcdef0123456789';
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'success', total_count: 2 },
+    BOT,
+  );
   const e = botEvent('success');
-  assert.equal((await dispatcher.enqueue(e)).status, 'queued');
-  assert.equal((await dispatcher.enqueue(e)).status, 'duplicate_job');
+  assert.equal((await dispatcher.enqueue(e, { wake: false })).status, 'queued');
+  assert.equal((await dispatcher.enqueue(e, { wake: false })).status, 'duplicate_job');
   await dispatcher.tick();
   assert.equal(starts().length, 1);
   assert.equal(jobs.list()[0].key, 'owner/hello!pr34:ci:success:abcdef01');
@@ -99,33 +105,96 @@ test('a green bot commit starts the review once per commit, with a prompt for de
   // the same commit is not reviewed twice, a new commit is (once the run is over)
   ctx.states[jobs.list()[0].conversation_id] = 'finished';
   await dispatcher.tick();
-  assert.equal((await dispatcher.enqueue(botEvent('success', { sha: 'ffffff0123456789' }))).status, 'queued');
+  head = 'ffffff0123456789';
+  assert.equal(
+    (await dispatcher.enqueue(botEvent('success', { sha: head }), { wake: false })).status,
+    'queued',
+  );
   assert.equal(dispatcher.rounds(e), 0);
 });
 
 test('a bot pull request that is not green gets no review, and the status shows it per pull request', async () => {
-  const red = await buildCi({ state: 'pending', total_count: 2 }, BOT);
+  const red = await buildCiWithHead('abcdef0123456789', { state: 'pending', total_count: 2 }, BOT);
   assert.equal((await red.dispatcher.enqueue(botEvent('success'))).status, 'ci_not_green');
   assert.equal(starts().length, 0);
-  const { dispatcher, jobs, config } = await buildCi({ state: 'success', total_count: 1 }, BOT);
-  await dispatcher.enqueue(botEvent('success'));
+  const { dispatcher, jobs, config } = await buildCiWithHead(
+    'abcdef0123456789',
+    { state: 'success', total_count: 1 },
+    BOT,
+  );
+  await dispatcher.enqueue(botEvent('success'), { wake: false });
   const status = buildStatus({ config, jobs, now: ctx.clock });
   assert.equal(status.issues[0].issue, 'owner/hello!pr34');
   assert.equal(status.issues[0].pr, 34);
   assert.match(status.issues[0].title, /Update dependency lodash/);
 });
 
-test('BOT_FIX_ROUNDS: a red bot commit starts a fix round, counted per pull request; the round after the last one is refused', async () => {
+test('BOT_FIX_ROUNDS: a red bot commit starts a fix round for its failed head, counted per pull request; the round after the last one is refused', async () => {
   const bots = { ...BOT_RULES, fixRounds: 1 };
-  const { dispatcher, jobs } = await buildCi({}, { ...BOT, BOT_FIX_ROUNDS: '1' });
-  assert.equal((await dispatcher.enqueue(botEvent('failure', { sha: '1111111100' }, bots))).status, 'queued');
+  const failed = '1111111100';
+  let head = failed;
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'failure', total_count: 1 },
+    { ...BOT, BOT_FIX_ROUNDS: '1' },
+  );
+  assert.equal(
+    (await dispatcher.enqueue(botEvent('failure', { sha: failed }, bots), { wake: false })).status,
+    'queued',
+  );
   await dispatcher.tick();
   const text = starts()[0].body.initial_message.content[0].text;
-  assert.match(text, /Its CI failed/);
+  assert.match(text, /Its CI failed: workflow ci\.yaml/);
+  assert.match(text, new RegExp('commit ' + failed.slice(0, 8)));
   assert.match(text, /dependency update by a bot/);
+  assert.doesNotMatch(text, /Its CI is green/);
+  assert.doesNotMatch(text, /abcdef01/); // not a review of another head
   ctx.states[jobs.list()[0].conversation_id] = 'finished';
   await dispatcher.tick();
-  assert.equal((await dispatcher.enqueue(botEvent('failure', { sha: '2222222200' }, bots))).status, 'rounds_exceeded');
+  head = '2222222200';
+  assert.equal((await dispatcher.enqueue(botEvent('failure', { sha: head }, bots))).status, 'rounds_exceeded');
+});
+
+test('a red bot commit whose head moves after it was queued starts no fix round', async () => {
+  const failed = '1111111100';
+  let head = failed;
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'failure', total_count: 1 },
+    { ...BOT, BOT_FIX_ROUNDS: '1' },
+  );
+  assert.equal(
+    (await dispatcher.enqueue(botEvent('failure', { sha: failed }, { ...BOT_RULES, fixRounds: 1 }), { wake: false }))
+      .status,
+    'queued',
+  );
+  head = '3333333300';
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(jobs.list().filter((job) => job.label === 'ci:failure').length, 0);
+});
+
+test('a queued red bot commit waits while its head is unavailable and starts once the head is confirmed', async () => {
+  const failed = '1111111100';
+  let head = failed;
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'failure', total_count: 1 },
+    { ...BOT, BOT_FIX_ROUNDS: '1' },
+  );
+  assert.equal(
+    (await dispatcher.enqueue(botEvent('failure', { sha: failed }, { ...BOT_RULES, fixRounds: 1 }), { wake: false }))
+      .status,
+    'queued',
+  );
+  head = undefined;
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(jobs.list('queued').filter((job) => job.label === 'ci:failure').length, 1);
+  head = failed;
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.match(starts()[0].body.initial_message.content[0].text, /Its CI failed: workflow ci\.yaml/);
 });
 
 test('a review of a bot pull request that asks for changes is handed to a human when no worker fixes it', async () => {
@@ -243,7 +312,7 @@ test('the webhook lets a bot CI outcome in even when its sender is not in ALLOWE
   );
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const send = async (payload, id) => {

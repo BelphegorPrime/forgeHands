@@ -1,12 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { commitReleaseTag } from '../src/release/commit-tag.ts';
 import { assessReleaseMerge, type ReleaseMergePolicy } from '../src/release/merge-evidence.ts';
-import { readOperatorRolloutConfirmation } from '../src/release/operator-rollout.ts';
 import { parseSemVer } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
 import { pipelineGitTags } from './rc-git-tags.ts';
 import { verifyPublishedRcImage } from './rc-image-check.ts';
-import { observeDeployedRc } from './rc-rollout-observe.ts';
 
 const record = (value: unknown) => {
   const decoded = decodeRecord(value);
@@ -56,19 +54,15 @@ async function fetchObject(
   return record(JSON.parse(bytes));
 }
 
-type ObserverPolicy = Parameters<typeof observeDeployedRc>[0];
-
 interface MergeCheckRuntime {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   send?: typeof fetch;
   onVerifiedIdentity?: () => void;
-  // Supplied only by a trusted host integration, never by CLI inputs or persisted status.
-  rollout?: Pick<ObserverPolicy, 'architecture' | 'scenarios'> & { host: Parameters<typeof observeDeployedRc>[1] };
 }
 
 export async function checkReleaseMerge([prText, approvedSha, extra]: string[], runtime: MergeCheckRuntime = {}) {
-  const { cwd = process.cwd(), env = process.env, send = fetch, rollout } = runtime;
+  const { cwd = process.cwd(), env = process.env, send = fetch } = runtime;
   const git = (...args: string[]) => readGit(cwd, ...args);
   const number = Number(prText);
   requireThat(
@@ -233,8 +227,6 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
         digest: string;
         verified: true;
         sameBaseTree: true;
-        postRolloutE2e: Awaited<ReturnType<typeof observeDeployedRc>>;
-        operatorRollout: Awaited<ReturnType<typeof readOperatorRolloutConfirmation>>;
       }
     | undefined;
   if (stable) {
@@ -258,38 +250,6 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
         receipt.body.split('\n').includes('Verified image: ' + image.image + '@' + image.digest),
       'verified_rc_receipt_required',
     );
-    // A published image alone is not proof of rollout. An enrolled caller may
-    // request a fresh observation; there is no CLI or raw receipt input for it.
-    const postRolloutE2e = rollout
-      ? await observeDeployedRc(
-          {
-            tag: previousTag,
-            commitSha: rcSha,
-            digest: image.digest,
-            architecture: rollout.architecture,
-            scenarios: rollout.scenarios,
-          },
-          rollout.host,
-          { send },
-        )
-      : null;
-    const operatorRollout =
-      env.RC_ROLLOUT_RUN_ID && env.RC_WORKFLOW_REF === 'refs/heads/master' && env.RC_PUBLISH_APPROVER
-        ? await readOperatorRolloutConfirmation(
-            {
-              repository,
-              api,
-              token: FORGEJO_TOKEN,
-              runId: env.RC_ROLLOUT_RUN_ID,
-              operator: env.RC_PUBLISH_APPROVER,
-              workflowSha: git('rev-parse', 'HEAD'),
-              tag: previousTag,
-              commitSha: rcSha,
-              digest: image.digest,
-            },
-            send,
-          )
-        : null;
     rcProof = {
       repository,
       tag: previousTag,
@@ -297,8 +257,6 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
       digest: image.digest,
       verified: true,
       sameBaseTree: true,
-      postRolloutE2e,
-      operatorRollout,
     };
   }
   const identity = { repository, pullRequest: number, tag, headSha: head.sha };

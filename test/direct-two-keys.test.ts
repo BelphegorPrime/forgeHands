@@ -2,18 +2,18 @@
 // Two keys: protected files merged with a security review.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import {
-  env,
-  sensitiveRoutes,
-  withMerge,
   approvedEvent,
   commentsOf,
+  env,
   pull,
-  TWO_POLICY,
   securityComment,
+  sensitiveRoutes,
+  TWO_POLICY,
   twoKeyRoutes,
   twoKeys,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('two keys: only two_keys files under the deny list plus a security review OK merge', async () => {

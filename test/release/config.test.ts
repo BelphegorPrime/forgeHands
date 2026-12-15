@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '#src/config.js';
+import { parseReleaseIntake } from '#src/runtime/config/release.js';
 
 const base = {
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -67,7 +68,11 @@ test('explicit scalars, a container artifact and a deployment override the defau
         prerelease_identifier: 'beta-1',
         upgrade_notes_path: 'docs/UPGRADING.md',
         artifact_check: { kind: 'container', image: 'ghcr.io/team/app', tag_forms: ['v{version}', 'sha-{version}'] },
-        deployment: { repository: 'team/infra', file: 'deploy/app.yml', pin_pattern: 'image: team/app:.*' },
+        deployment: {
+          repository: 'team/infra',
+          file: 'deploy/app.yml',
+          pin_pattern: 'image: ghcr.io/team/app:{version}',
+        },
       },
     }),
   });
@@ -78,7 +83,7 @@ test('explicit scalars, a container artifact and a deployment override the defau
     prereleaseIdentifier: 'beta-1',
     upgradeNotesPath: 'docs/UPGRADING.md',
     artifact: { kind: 'container', image: 'ghcr.io/team/app', tagForms: ['v{version}', 'sha-{version}'] },
-    deployment: { repository: 'team/infra', file: 'deploy/app.yml', pinPattern: 'image: team/app:.*' },
+    deployment: { repository: 'team/infra', file: 'deploy/app.yml', pinPattern: 'image: ghcr.io/team/app:{version}' },
   });
 });
 
@@ -304,4 +309,106 @@ test('hotfix staging is separately opt-in, with a later cutoff, HTTPS origin and
     { FORGE_URL: 'https://forge.example/path' },
   ])
     assert.throws(() => loadConfig({ ...staged, ...extra }), /staging|FORGEJO_HOTFIX_STAGE_ROUTE/);
+});
+
+test('a deployment needs an artifact check and a pin template that names the artifact line', () => {
+  const deployment = { repository: 'team/infra', file: 'deploy/app.yml' };
+  assert.match(
+    messageOf(() =>
+      load({
+        RELEASE_REPOS: release({ 'team/app': { deployment: { ...deployment, pin_pattern: 'image: x:{version}' } } }),
+      }),
+    ),
+    /RELEASE_REPOS\[team\/app\]\.deployment: needs artifact_check/,
+  );
+  assert.match(
+    messageOf(() =>
+      load({
+        RELEASE_REPOS: release({
+          'team/app': {
+            artifact_check: { kind: 'container', image: 'ghcr.io/team/app' },
+            deployment: { ...deployment, pin_pattern: 'image: team/app:.*' },
+          },
+        }),
+      }),
+    ),
+    /RELEASE_REPOS\[team\/app\]\.deployment\.pin_pattern: must be "image: <artifact_check image>:\{version\}"/,
+  );
+  assert.match(
+    messageOf(() =>
+      load({
+        RELEASE_REPOS: release({
+          'team/app': {
+            artifact_check: { kind: 'npm', package: '@team/app', registry: 'https://registry.example' },
+            deployment: { ...deployment, pin_pattern: 'APP_VERSION=1.0.0' },
+          },
+        }),
+      }),
+    ),
+    /RELEASE_REPOS\[team\/app\]\.deployment\.pin_pattern: must be NAME=\{version\}/,
+  );
+  const npm = load({
+    RELEASE_REPOS: release({
+      'team/app': {
+        artifact_check: {
+          kind: 'npm',
+          package: '@team/app',
+          registry: 'https://registry.example',
+          timeout_minutes: 90,
+        },
+        deployment: { ...deployment, pin_pattern: 'APP_VERSION={version}' },
+      },
+    }),
+  }).releaseRepos.get('team/app')!;
+  assert.equal(npm.artifact?.kind === 'npm' && npm.artifact.timeoutMinutes, 90);
+  assert.equal(npm.deployment?.pinPattern, 'APP_VERSION={version}');
+});
+
+test('an artifact wait timeout is whole minutes from 1 to 1440', () => {
+  for (const timeout of [0, 1441, 1.5, '60']) {
+    assert.match(
+      messageOf(() =>
+        load({
+          RELEASE_REPOS: release({
+            'team/app': {
+              artifact_check: {
+                kind: 'npm',
+                package: '@team/app',
+                registry: 'https://registry.example',
+                timeout_minutes: timeout,
+              },
+            },
+          }),
+        }),
+      ),
+      /RELEASE_REPOS\[team\/app\]\.artifact_check\.timeout_minutes: must be a whole number of minutes from 1 to 1440/,
+    );
+  }
+});
+
+test('with release tickets on, the deployment repository must be one ForgeHands acts on', () => {
+  const intake = (allowed: string[]) =>
+    parseReleaseIntake(
+      {
+        RELEASE_TICKETS: '1',
+        RELEASE_REPOS: release({
+          'team/app': {
+            artifact_check: { kind: 'npm', package: '@team/app', registry: 'https://registry.example' },
+            deployment: { repository: 'team/infra', file: 'deploy/app.env', pin_pattern: 'APP_VERSION={version}' },
+          },
+        }),
+      },
+      {
+        humanLogin: 'marcel',
+        forge: 'forgejo',
+        allowedRepos: new Set(allowed),
+        forgeUrl: 'https://forge.example',
+        forgeToken: 'token',
+      },
+    );
+  assert.match(
+    messageOf(() => intake(['team/app'])),
+    /RELEASE_REPOS\[team\/app\]\.deployment\.repository: must also be in ALLOWED_REPOS/,
+  );
+  assert.equal(intake(['team/app', 'team/infra']).releaseTickets?.releaseLabel, 'release');
 });

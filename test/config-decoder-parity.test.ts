@@ -9,8 +9,8 @@ import {
   decodeNonEmptyConfigText,
   decodePlainConfigObject,
   decodeStringList,
-} from '../src/config-decoders.ts';
-import { type DecodeResult, decodeIssue, decodeRecord } from '../src/utils/decoder.ts';
+} from '#src/config-decoders.js';
+import { type DecodeResult, decodeIssue, decodeRecord } from '#src/utils/decoder.js';
 
 // The hand-written decoders as they were before zod. Every case below must give the same result from the zod version.
 const old = {

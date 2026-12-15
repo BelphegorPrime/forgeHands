@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { beginLegacyReleaseForReview, type LegacyPreparationHost } from '../../src/release/legacy-preparation.ts';
-import type { DirectConfig, Job } from '../../src/types.ts';
+import { beginLegacyReleaseForReview, type LegacyPreparationHost } from '#src/release/legacy-preparation.js';
+import type { DirectConfig, Job } from '#src/types.js';
 
 const repo = 'group/project';
 const label = 'ai:release';

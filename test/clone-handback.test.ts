@@ -2,8 +2,8 @@
 // attribution rule is exercised without a forge or a running agent.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyCloneHandback } from '../src/agent/clone-handback.ts';
-import type { CloneHandbackInput } from '../src/agent/clone-handback.ts';
+import type { CloneHandbackInput } from '#src/agent/clone-handback.js';
+import { classifyCloneHandback } from '#src/agent/clone-handback.js';
 
 const NOW = 1_700_000_000_000;
 const STARTED = NOW - 5 * 60_000;

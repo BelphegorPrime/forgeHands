@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Forge } from '../forge/index.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { redact } from '../utils/redact.ts';
-import { historyRoot } from './run-history.ts';
+import { historyRepositoryDir, historyRoot } from './run-history.ts';
 
 const STAMP = '\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z';
 const DIGEST = new RegExp(`^(?:(${STAMP})-[A-Za-z0-9._:-]+|conversation-[a-f0-9]{64})\\.md$`);
@@ -53,13 +53,13 @@ async function verifiedParent(forge: Pick<Forge, 'getIssue' | 'blocks'>, repo: s
   if (matches.length === 1 && !matches[0]!.pull_request) return parent;
 }
 
+// The reader uses the writer's own directory name, so both sides agree on case and escaping.
 function bucket(repository: string): string | undefined {
-  const parts = repository.split('/');
-  if (parts.length < 2 || parts.some((part) => !/^[A-Za-z0-9._-]{1,100}$/.test(part) || part === '.' || part === '..'))
-    return;
-  // This is the writer's unambiguous owner/repo encoding, including namespace separators and boundary underscores.
-  const name = parts.map((part) => part.replace(/^_+|_+$|__+/g, (match) => '%5F'.repeat(match.length))).join('__');
-  if (Buffer.byteLength(name) <= 255) return name;
+  try {
+    return historyRepositoryDir(repository);
+  } catch {
+    return undefined;
+  }
 }
 
 function privateMode(stat: { uid: number; mode: number }): boolean {

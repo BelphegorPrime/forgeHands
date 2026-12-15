@@ -1,17 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { hasStatusSession, hasToken, statusSessionCookie } from '../src/server/auth.ts';
-import { buildStatus, humanWaitRows, renderStatus } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { hasStatusSession, hasToken, statusSessionCookie } from '#src/server/auth.js';
+import { buildStatus, humanWaitRows, renderStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'status-token-long-enough';
@@ -127,6 +129,7 @@ test('the summary counts a fixed ledger per repository for 7 and 30 days', () =>
     error_retries: 1,
     infra_failures: 0,
     infra_by_kind: { provider: 0, clone: 0, ci: 0 },
+    tokens: null,
     cost: 1.75,
   });
   const month = summary[repo].last_30_days;
@@ -157,6 +160,7 @@ test('a repository without work shows zeros and no times', () => {
     error_retries: 0,
     infra_failures: 0,
     infra_by_kind: { provider: 0, clone: 0, ci: 0 },
+    tokens: null,
     cost: 0,
   });
 });
@@ -264,14 +268,14 @@ test('status publishes unchanged-head counts in JSON and the summary table', asy
 async function serve(extra, withEmpty = false) {
   const config = loadConfig(env(extra));
   const jobs = ledger(withEmpty);
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
     quiet,
     () => NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   return { base, jobs, close: () => new Promise((resolve) => server.close(resolve)) };
@@ -567,6 +571,37 @@ test('status.json and metrics expose the attempt analytics through the real serv
   }
 });
 
+// Raw request: fetch would resolve "/assets/.." to "/" before the server sees it.
+function rawGet(port: number, path: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port, path, method: 'GET' }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => {
+        body += chunk;
+      });
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, body }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+test('dashboard answers 404 for dot-only asset paths and reads nothing outside the asset folder', async () => {
+  const { base, close } = await serve();
+  const port = Number(new URL(base).port);
+  try {
+    assert.match((await rawGet(port, '/')).body, /ForgeHands Operations/);
+    for (const path of ['/assets/..', '/assets/.', '/assets/...']) {
+      const response = await rawGet(port, path);
+      assert.equal(response.status, 404, path);
+      assert.deepEqual(JSON.parse(response.body), { error: 'not_found' }, path);
+    }
+  } finally {
+    await close();
+  }
+});
+
 test('dashboard API returns status and websocket sends a live snapshot', async () => {
   const { base, close } = await serve();
   try {
@@ -607,14 +642,14 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
   add(14, { cost: 99 });
   jobs.markClosed(repo + '#14');
   add(15, {});
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
     quiet,
     () => NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   const expected = [
@@ -731,7 +766,7 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
 test('ForgeHands notes merges, blocks and splits on the ticket; a human merge does not overwrite its own', () => {
   const config = loadConfig(env());
   const jobs = ledger();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -1017,7 +1052,7 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
   let answered = false;
   const calls = [];
   const jobs = new JobStore(join(dir, 'operator-inbox-status.json'));
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async (url, init) => {
@@ -1048,7 +1083,7 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
     quiet,
     () => NOW,
   );
-  const app = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const app = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + app.address().port;
   const get = (path) => fetch(base + path, { headers: { authorization: 'Bearer ' + TOKEN } });

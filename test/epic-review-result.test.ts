@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseEpicReviewResult } from '../src/agent/epic-review-result.ts';
+import { parseEpicReviewResult } from '#src/agent/epic-review-result.js';
 
 const STARTED_AT = Date.parse('2030-01-01T00:00:00Z');
 const AT = '2030-01-01T00:00:01';

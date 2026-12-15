@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { proposeDeploymentDraft } from '#src/release/deployment-draft.js';
 import { npmDeploymentBranch, proposeNpmDeploymentDraft } from '../../tools/npm-release-deployment.ts';
 import { verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
 import { forgejoDeploymentDraft } from '../../tools/rc-deployment-forgejo.ts';
@@ -20,7 +20,16 @@ const path = 'stacks/forgehands/compose.yaml';
 const branch = 'deploy/release/v1.0.0-rc.10';
 const content = 'services:\n  app:\n    image: ' + previousPin + '\n';
 const digest = 'sha256:' + 'c'.repeat(64);
-const policy = { enabled: true, repository, base: 'main', path, previousPin, image };
+const policy = {
+  enabled: true,
+  repository,
+  sourceRepository: 'example/forgehands',
+  sourceUrl: 'https://forge.example/example/forgehands',
+  base: 'main',
+  path,
+  previousPin,
+  image,
+};
 const receipt = {
   status: 'recorded',
   release: 42,

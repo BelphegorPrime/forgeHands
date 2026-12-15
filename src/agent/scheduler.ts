@@ -4,8 +4,6 @@ import type { TraceSpan, Tracing } from '../trace.ts';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
-import { isHeldRelease } from './release-admission.ts';
 import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
@@ -16,12 +14,14 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
+import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
 import type { AuditEvent, AuditInput, AuditScope, AuditSnapshot } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type {
   AttemptRecord,
   DirectConfig,
+  Fetch,
   ForgeEvent,
   Job,
   Json,
@@ -50,10 +50,11 @@ import type { TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
+import { isHeldRelease } from './release-admission.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
-import { parentHistoryContext } from './run-history-parent.ts';
 import type { RunHistory } from './run-history.ts';
+import { parentHistoryContext } from './run-history-parent.ts';
 import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
 import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
@@ -154,7 +155,8 @@ function auditRouteToken(label: string): string {
 // What Scheduler reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
 export interface SchedulerHost {
-  sendLegacyPreparation?: typeof fetch;
+  /** The application's HTTP client: the legacy release preparation and the reviewer identity of a managed epic go through it. */
+  send: Fetch;
   config: DirectConfig;
   jobs: JobLedger;
   forge: Forge;
@@ -196,6 +198,7 @@ export interface SchedulerHost {
   holdsCiOutcome(job: Job, event: ForgeEvent): boolean;
   isPlannerLabel(label: string): boolean;
   isStale(event: ForgeEvent): Promise<boolean>;
+  endPullOfClosedTicket(event: ForgeEvent): Promise<void>;
   limitFor(event: ForgeEvent, kind: RouteKind | undefined): number;
   openDependencies(event: NormalizedEvent, number: number): Promise<number[] & { local?: number[] }>;
   roundsUsedUp(event: ForgeEvent, limitName?: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS', onMarked?: () => void): Promise<void>;
@@ -516,6 +519,9 @@ export class Scheduler {
       start = false;
     }
     if (!start) {
+      // A CI event whose ticket is closed also closes its pull request (CLOSE_PULL_ON_CLOSED_TICKET); other drops change nothing here.
+      if (kind === 'ci_success' || kind === 'ci_failure' || kind === 'sensitive_review')
+        await this.host.endPullOfClosedTicket(event);
       this.host.jobs.remove(job.id);
       return true;
     }
@@ -754,7 +760,6 @@ export class Scheduler {
     if (isHeldRelease(this.host.config, job)) {
       if (
         !this.host.config.legacyReleasePreparation ||
-        !this.host.sendLegacyPreparation ||
         !job.heldRelease ||
         job.event.repository.full_name !== this.host.config.legacyReleasePreparation.repository ||
         job.created <= this.host.config.legacyReleasePreparation.from ||
@@ -773,7 +778,7 @@ export class Scheduler {
         {
           config: this.host.config,
           forge: this.host.forge,
-          send: this.host.sendLegacyPreparation,
+          send: this.host.send,
           canProceed,
         },
         job,
@@ -891,6 +896,36 @@ export class Scheduler {
       }
       delete job.waiting_for_files;
     }
+    // A head that moved while the job waited (or a pull request/ticket that closed) makes the CI outcome stale: it starts no work.
+    // A queued fix round also needs a readable head matching the failed commit; an unavailable head defers the job.
+    if (job.event.ci && job.event.pull_request) {
+      if (await this.host.isStale(job.event)) {
+        this.host.jobs.remove(job.id);
+        return true;
+      }
+      if (this.host.config.routes.get(job.label)?.kind === 'ci_failure') {
+        let head: string | undefined;
+        if (this.host.config.forgeAccess) {
+          try {
+            const pull = await this.host.forge.getPull(
+              job.event.repository.full_name,
+              job.event.pull_request.number,
+            );
+            head = pull?.head?.sha;
+          } catch (error) {
+            this.host.logger.error(
+              'could not read the head of #' + job.event.pull_request.number + ':',
+              error.message,
+            );
+          }
+        }
+        if (!head) return false;
+        if (head !== job.event.ci.commit_sha) {
+          this.host.jobs.remove(job.id);
+          return true;
+        }
+      }
+    }
     if (
       job.event.ci &&
       this.host.config.routes.get(job.label)?.kind === 'ci_failure' &&
@@ -911,7 +946,7 @@ export class Scheduler {
     const managed = job.event.type === 'epic.done' && this.host.config.epicManagedRepos.has(repository.toLowerCase());
     let managedReviewer: { profile: string; secrets: Record<string, string> } | undefined;
     if (managed) {
-      const identity = await verifyReviewerIdentity(this.host.config, repository);
+      const identity = await verifyReviewerIdentity(this.host.config, repository, this.host.send);
       const entry = this.host.config.epicReviewers.get(repository.trim().toLowerCase());
       const secrets = entry ? managedReviewerSecrets(this.host.config, repository, gitConfigGlobal) : null;
       if (!identity.ok || !entry || !secrets) {

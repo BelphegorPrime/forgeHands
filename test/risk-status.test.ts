@@ -1,18 +1,19 @@
 // @ts-nocheck -- fixtures are deliberately loose; src/ is checked strictly.
 // Risk snapshots on the status and dashboard views: bounded, newest-first, under the current policy revision, and closed
 // to unauthorized callers. The route tests drive the real local HTTP server.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus, RISK_ASSESSMENTS_LIMIT, riskAssessments } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus, RISK_ASSESSMENTS_LIMIT, riskAssessments } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const PR_HEAD = 'a'.repeat(40);
@@ -69,7 +70,7 @@ async function setup(t, extra = {}) {
   const upstream = async () => {
     throw new Error('the status view must not read a forge');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => Date.now());
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => Date.now());
   return { dir, config, jobs, dispatcher };
 }
 
@@ -151,10 +152,7 @@ test('status projects the newest bounded risk snapshots with every explanatory f
   assert.deepEqual(newest.migration_proof_checks, ['ci/migrate']);
   assert.equal(newest.security_review, true);
   assert.equal(newest.human, true);
-  assert.deepEqual(newest.missing_evidence, [
-    'check_missing:ci/schema',
-    'migration_proof_missing:ci/migrate',
-  ]);
+  assert.deepEqual(newest.missing_evidence, ['check_missing:ci/schema', 'migration_proof_missing:ci/migrate']);
 });
 
 test('a record under a no-longer-applicable policy revision is left out', async (t) => {
@@ -201,13 +199,7 @@ test('a restored ledger keeps the same bounded snapshot', async (t) => {
 
 async function serve(t, extra = {}) {
   const built = await setup(t, extra);
-  const server = createApp(
-    built.config,
-    new DeliveryStore(built.config.dataFile),
-    undefined,
-    quiet,
-    built.dispatcher,
-  );
+  const server = createApp(built.config, new DeliveryStore(built.config.dataFile), fetch, quiet, built.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(() => resolve())));
   const address = server.address();

@@ -3,8 +3,8 @@ import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions, RiskDiff } from './contracts.ts';
 
 /**
- * The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). `github` is a prototype: a
- * read-only client for the GitHub mirror, not a routable forge (it is not in FORGES), so no configuration can make it a repository's forge.
+ * The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). `github` is a full forge
+ * (docs/adr/github-forge.md): it is routable like the others, and its implementation lives in src/forge/github/.
  */
 export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab' | 'github';
 
@@ -124,6 +124,17 @@ export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
  */
 export type Subject = 'issue' | 'pull';
 
+/** One label change of an issue or pull request, as the forge recorded it: `id` grows with time on every forge ForgeHands supports. */
+export interface LabelEvent {
+  id: number;
+  action: 'add' | 'remove';
+  label: string;
+  /** The forge login that made the change; null when the forge does not say. */
+  actor: string | null;
+  /** When the change was made, epoch milliseconds. */
+  at: number;
+}
+
 export interface ListPullsOptions {
   state: 'open' | 'closed' | 'all';
   limit: number;
@@ -141,24 +152,22 @@ export interface MergeOptions {
 
 export type UpdateBranchResult = 'updated' | 'conflict';
 
-/** A branch as the forge lists it: its name and the commit at its tip. */
-export interface BranchRef {
-  name: string;
-  sha: string;
-}
-
 /** A file at a ref: `content` is base64 as the forge sends it, `sha` the id of the blob. */
 export interface FileAt {
   sha: string;
   content: string;
 }
 
-/** A commit that writes one file of a branch. Without `sha` the file is created; with it (the blob id now) the file is updated. `content` is base64. */
+/**
+ * A commit that writes one file of a branch. Without `sha` the file is created; with it (the blob id now) the file is updated. `content` is base64.
+ * With `newBranch` the commit creates that branch from `branch` in the same request, and the write refuses an existing branch.
+ */
 export interface FileWrite {
   message: string;
   branch: string;
   content: string;
   sha?: string;
+  newBranch?: string;
 }
 
 /** A commit that deletes one file of a branch (`sha` is the blob id now). */
@@ -366,6 +375,11 @@ export interface Forge {
   labelsOf(repository: string, number: number, on?: Subject): Promise<Label[]>;
   addLabels(repository: string, number: number, labels: Label[], on?: Subject): Promise<void>;
   removeLabel(repository: string, number: number, label: Label, on?: Subject): Promise<void>;
+  /**
+   * Every label change of the subject, oldest first, read through all pages. Null when the forge's answer is incomplete or malformed:
+   * the caller must then decide nothing from it. Absent where the forge keeps no label history.
+   */
+  labelEvents?(repository: string, number: number, on: Subject): Promise<LabelEvent[] | null>;
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;
@@ -376,11 +390,8 @@ export interface Forge {
   /** Creates an open issue in a milestone and reads it back; resolves to its number. Absent where the forge has no milestones. */
   createMilestonedIssue?(repository: string, title: string, body: string, milestone: number): Promise<number>;
   dispatchReleaseProposal?(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void>;
-  /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
+  /** Used by recurring findings and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
-  // Optional branch operations for the end-to-end suite. Writes pass the transport like every other write.
-  listBranches?(repository: string): Promise<BranchRef[]>;
-  deleteBranch?(repository: string, branch: string): Promise<void>;
   /** The file at a ref, or null when the ref has no such file. */
   readFile?(repository: string, path: string, ref: string): Promise<FileAt | null>;
   /** Read-only, pinned to a full commit; null when missing, inaccessible or unsuitable. */
@@ -397,8 +408,16 @@ export interface Forge {
   releaseByTag?(repository: string, tag: string): Promise<Json | null>;
   /** Every pull request (any state) whose head is this branch. Complete or it throws: a partial list must never look like an empty one. */
   pullsByHead?(repository: string, head: string): Promise<Json[]>;
+  /** Deletes a branch. 'gone' when it did not exist any more. Absent where the forge cannot; then branch cleanup (BRANCH_CLEANUP_MINUTES) does nothing. */
+  removeBranch?(repository: string, branch: string): Promise<'deleted' | 'gone'>;
+  /** Pushes the repository's push mirrors now, so that a deletion reaches them (a mirror otherwise pushes on a commit or its interval). Absent where the forge has none. */
+  syncMirrors?(repository: string): Promise<void>;
   /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
   createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
+  /** The commit a tag points at, or null when the tag does not exist. Throws on any other failure. */
+  tagCommit?(repository: string, tag: string): Promise<string | null>;
+  /** Creates a lightweight tag at a full commit id. Throws when the forge refuses; the caller reads the tag back to confirm it. */
+  createTag?(repository: string, tag: string, commitSha: string): Promise<void>;
   /** Publishes a release for a tag at a commit (not a draft). Throws when the forge refuses; the caller reads the release back to confirm it. */
   createRelease?(
     repository: string,

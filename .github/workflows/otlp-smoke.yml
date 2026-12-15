@@ -30,5 +30,7 @@ jobs:
           node-version: "26"
           package-manager-cache: false
       - run: npm ci
+      - name: Build the backend the test loads
+        run: npm run build
       - name: Confirm exact span in disposable Collector
         run: bash scripts/otel-trace-smoke.sh

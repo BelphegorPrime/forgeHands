@@ -1,45 +1,63 @@
+import 'reflect-metadata';
 import type { Context } from '@opentelemetry/api';
+import { inject, injectable } from 'tsyringe';
 import { DryLog, isDry, isWrite } from '../dry.ts';
-import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
+import { noTracing, type Tracing } from '../trace.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
-import { namesOnlyBody, PushReview } from './push-review.ts';
-import { MergedTickets } from './merged-tickets.ts';
-import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
-import { EpicReviews } from './epic-review.ts';
-import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
-import { DispatchLoop } from './dispatch-loop.ts';
-import { RoundBudget } from './round-budget.ts';
+import { Approval } from './approval.ts';
 import { CiOutcomes } from './ci-outcome.ts';
-import { ControlChanges } from './control-changes.ts';
-import { ClosedIssues } from './closed-issues.ts';
-import { PlannerHistory } from './planner-history.ts';
-import { OperatorTickets } from './operator-tickets.ts';
 import { CloneBreakerPort } from './clone-breaker-port.ts';
-import { E2eQuiesce } from './e2e-quiesce.ts';
+import { ClosedIssues } from './closed-issues.ts';
+import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
+import { ControlChanges } from './control-changes.ts';
+import { DeliveryAudit } from './delivery-audit.ts';
+import { DependencyWaits } from './dependency-waits.ts';
+import { DispatchLoop } from './dispatch-loop.ts';
+import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
+import { EpicReviews } from './epic-review.ts';
+import { HumanTakeover } from './human-takeover.ts';
+import { JobOrigins } from './job-origins.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
-import { HumanTakeover } from './human-takeover.ts';
-import { DependencyWaits } from './dependency-waits.ts';
-import { DeliveryAudit } from './delivery-audit.ts';
-import { JobOrigins } from './job-origins.ts';
-import { Approval } from './approval.ts';
+import { MergedTickets } from './merged-tickets.ts';
+import { OperatorTickets } from './operator-tickets.ts';
+import { PlannerHistory } from './planner-history.ts';
 import { PullEnd } from './pull-end.ts';
+import { namesOnlyBody, PushReview } from './push-review.ts';
+import { RoundBudget } from './round-budget.ts';
 import { SameHeadReviews } from './same-head-review.ts';
+
 export { namesOnlyBody } from './push-review.ts';
-import { composeCollaborators, releaseFlowPort } from './composition.ts';
-import type { RunLifecycle } from './run-lifecycle.ts';
-import { ReviewIntake } from './review-intake.ts';
+
 import { Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
+import { isReleasePlanAgentJob, startReleasePlanAgent } from '../release/plan-agent.ts';
 import {
-  isReleasePlanAgentJob,
-  startReleasePlanAgent,
-} from '../release/plan-agent.ts';
+  branchRefresherService,
+  clockService,
+  deliveryCheckService,
+  directConfig,
+  fetchService,
+  idleReporterService,
+  jobLedger,
+  loggerService,
+  notifierService,
+  nudgerService,
+  revertKeeperService,
+  runLifecycleService,
+  runWatcherService,
+  schedulerService,
+  securityReviewService,
+  ticketCleanupService,
+  branchCleanupService,
+  tracingService,
+  waitKeeperService,
+} from '../runtime/tokens.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
@@ -61,39 +79,49 @@ import type {
   RouteKind,
 } from '../types.ts';
 import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
-import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import {
-  type LimitOverrides,
-  type RuntimeLimitValues,
-} from './control-limits.ts';
+import { releaseFlowPort } from './composition.ts';
+import { type LimitOverrides, type RuntimeLimitValues } from './control-limits.ts';
+import { DecisionWorkflow } from './decision-workflow.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
-import { type HandoverDeps, handOver, tellHuman, ticketKeyOf } from './handover.ts';
+import {
+  type HandOverOptions,
+  type HandoverDeps,
+  type HandoverTarget,
+  handOver,
+  tellHuman,
+  ticketKeyOf,
+} from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
+import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
 import { TicketPreflight } from './preflight.ts';
+import { ProviderBlocks } from './provider-blocks.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
 import { enqueueRelease, enqueueReleasePlanAgent, type ReleaseFlowHost, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
+import { ReviewIntake } from './review-intake.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { RunHistory } from './run-history.ts';
+import { RunLifecycle } from './run-lifecycle.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
+import { BranchCleanup } from './branch-cleanup.ts';
 import { TicketCleanup } from './ticket-cleanup.ts';
 import { WaitKeeper } from './wait-keeper.ts';
 import { Workspace } from './workspace.ts';
@@ -104,6 +132,8 @@ export { conversationCost, tokenUsage } from './run-states.ts';
  * Starts OpenHands conversations for queued issues and keeps the load inside the configured limits. The clusters it owns live in their own
  * modules (see the fields below); this class wires them together and keeps the delegates the callers use.
  */
+// Autowired by the composition root (src/runtime/services.ts). The constructor stays callable with `new` for tests and tools.
+@injectable()
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobLedger;
@@ -128,6 +158,8 @@ export class Dispatcher {
   preflight: TicketPreflight;
   /** Hand-backs: a worker run that hands its ticket back by a comment is run again, escalated or sent to the planner. See src/agent/handback.ts. */
   handback: HandbackRouter;
+  /** The decision inbox (DECISION_INBOX=1): typed hand-back decisions and their answers. See ./decision-workflow.ts. */
+  readonly decisions: DecisionWorkflow;
   /** Copies verified local blockers to newly created planner sub-issues. */
   inheritDeps: InheritDeps;
   /** The epic review found the epic open (EPIC_GAP_REPLAN): the planner again, then the human. See src/agent/epic-gaps.ts. */
@@ -164,8 +196,6 @@ export class Dispatcher {
   private readonly operatorTickets: OperatorTickets;
   /** The clone breaker's writes, one at a time (see ./clone-breaker-port.ts). */
   private readonly cloneBreakerPort: CloneBreakerPort;
-  /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
-  private readonly e2eQuiesce: E2eQuiesce;
   /** The audit of each delivery's decision, best effort (see ./delivery-audit.ts). */
   private readonly deliveryAudit: DeliveryAudit;
   /** The trace context and enqueue time of each job, taken by its first admitted start (see ./job-origins.ts). */
@@ -188,16 +218,15 @@ export class Dispatcher {
   private readonly dispatchPass: DispatchPass;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
   private readonly mergedTickets: MergedTickets;
-  /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
-  e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
   lastStart: number;
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
   cloneBreaker: CloneBreaker;
   readonly providerBreaker: ProviderBreaker;
+  readonly providerBlocks: ProviderBlocks;
   cloneBreakerHydrated = false;
 
-  // Built by composeCollaborators (./composition.ts) at the start of the constructor.
+  // All built by the container (src/runtime/dispatcher.ts) and injected below.
   nudger: Nudger;
   waitKeeper: WaitKeeper;
   revertKeeper: RevertKeeper;
@@ -205,6 +234,7 @@ export class Dispatcher {
   securityReview: SecurityReview;
   deliveryCheck: DeliveryCheck;
   ticketCleanup: TicketCleanup;
+  branchCleanup: BranchCleanup;
   idleReporter: IdleReporter;
   readonly runHistory: RunHistory;
   private readonly operatorInbox: OperatorInbox;
@@ -215,26 +245,39 @@ export class Dispatcher {
   readonly runLifecycle: RunLifecycle;
   scheduler: Scheduler;
   constructor(
-    config: DirectConfig,
-    jobs: JobLedger,
-    send: Fetch = fetch,
-    logger: Logger = console,
-    now: () => number = Date.now,
-    notifier?: Notifier,
-    tracing: Tracing = noTracing,
+    @inject(directConfig) config: DirectConfig,
+    @inject(jobLedger) jobs: JobLedger,
+    @inject(fetchService) send: Fetch,
+    @inject(loggerService) logger: Logger,
+    @inject(clockService) now: () => number,
+    // Built by the container with their ports (src/runtime/dispatcher.ts); the dispatcher only holds them.
+    @inject(deliveryCheckService) deliveryCheck: DeliveryCheck,
+    @inject(runWatcherService) runWatcher: RunWatcher,
+    @inject(runLifecycleService) runLifecycle: RunLifecycle,
+    @inject(schedulerService) scheduler: Scheduler,
+    @inject(nudgerService) nudger: Nudger,
+    @inject(waitKeeperService) waitKeeper: WaitKeeper,
+    @inject(securityReviewService) securityReview: SecurityReview,
+    @inject(ticketCleanupService) ticketCleanup: TicketCleanup,
+    @inject(branchCleanupService) branchCleanup: BranchCleanup,
+    @inject(revertKeeperService) revertKeeper: RevertKeeper,
+    @inject(branchRefresherService) branchRefresher: BranchRefresher,
+    @inject(idleReporterService) idleReporter: IdleReporter,
+    @inject(notifierService, { isOptional: true }) notifier?: Notifier,
+    @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
-    const collaborators = composeCollaborators(this);
-    this.nudger = collaborators.nudger;
-    this.waitKeeper = collaborators.waitKeeper;
-    this.revertKeeper = collaborators.revertKeeper;
-    this.branchRefresher = collaborators.branchRefresher;
-    this.securityReview = collaborators.securityReview;
-    this.deliveryCheck = collaborators.deliveryCheck;
-    this.ticketCleanup = collaborators.ticketCleanup;
-    this.idleReporter = collaborators.idleReporter;
-    this.runWatcher = collaborators.runWatcher;
-    this.runLifecycle = collaborators.runLifecycle;
-    this.scheduler = collaborators.scheduler;
+    this.revertKeeper = revertKeeper;
+    this.branchRefresher = branchRefresher;
+    this.idleReporter = idleReporter;
+    this.nudger = nudger;
+    this.waitKeeper = waitKeeper;
+    this.securityReview = securityReview;
+    this.ticketCleanup = ticketCleanup;
+    this.branchCleanup = branchCleanup;
+    this.deliveryCheck = deliveryCheck;
+    this.runWatcher = runWatcher;
+    this.runLifecycle = runLifecycle;
+    this.scheduler = scheduler;
     this.config = config;
     this.jobs = jobs;
     this.send = send;
@@ -273,6 +316,9 @@ export class Dispatcher {
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
     this.merger.ledger = jobs;
     this.merger.now = now;
+    // Merge decisions and verified reverts go to the ledger through the safe writer: a failed audit write never changes a merge.
+    this.merger.audit = (input) => this.deliveryAudit.record(input);
+    this.revertKeeper.audit = (input) => this.deliveryAudit.record(input);
     this.merger.securityPending = (repository, number, sha) =>
       this.jobs
         .list(true)
@@ -374,12 +420,6 @@ export class Dispatcher {
     );
     this.operatorTickets = new OperatorTickets(livePorts(d, ['config', 'jobs', 'logger', 'notifier', 'now'], {}));
     this.cloneBreakerPort = new CloneBreakerPort(livePorts(d, ['config', 'cloneBreaker', 'notifier', 'logger'], {}));
-    this.e2eQuiesce = new E2eQuiesce(
-      livePorts(d, ['config', 'jobs', 'ticketCleanup', 'runWatcher', 'e2eTickets', 'cloneBreakerHydrated', 'now'], {
-        loopRunning: () => d.loop.running(),
-        api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
-      }),
-    );
     this.deliveryAudit = new DeliveryAudit(livePorts(d, ['jobs', 'logger', 'now'], {}));
     this.jobOrigins = new JobOrigins(livePorts(d, ['tracing', 'now'], {}));
     this.approval = new Approval(livePorts(d, ['config', 'forge', 'jobs', 'logger', 'merger'], {}));
@@ -433,9 +473,12 @@ export class Dispatcher {
           'branchRefresher',
           'merger',
           'ticketCleanup',
+          'branchCleanup',
           'epicGaps',
+          'providerBlocks',
           'reminder',
           'revertKeeper',
+          'decisions',
         ],
         {
           get cloneBreakerHydrated() {
@@ -451,6 +494,13 @@ export class Dispatcher {
           sendDigest: (now) => d.sendDigest(now),
         },
       ),
+    );
+    this.providerBlocks = new ProviderBlocks(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        breaker: d.providerBreaker,
+        handOverTarget: (target, text, options) => d.handOverTarget(target, text, options),
+        markForHuman: (event, text, reason) => d.markForHuman(event, text, reason),
+      }),
     );
     this.mergedTickets = new MergedTickets(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'waitKeeper', 'revertKeeper', 'ticketCleanup'], {
@@ -524,7 +574,6 @@ export class Dispatcher {
       {
         block: (event, text, why) => this.markForHuman(event, text, why),
         rounds: (event) => this.rounds(event),
-        exempt: (repository, number) => this.e2eTickets.has(ticketKey(repository, number)),
         recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
       {
@@ -544,12 +593,14 @@ export class Dispatcher {
       now,
       tell: (kind, event, facts) => this.tell(kind, event, facts),
     });
+    this.decisions = new DecisionWorkflow({ config, forge: this.forge, jobs, logger, now });
     this.handback = new HandbackRouter({
       config,
       jobs,
       forge: this.forge,
       logger,
       now,
+      decisions: this.decisions,
       handOver: (event, text, options) => handOver(this.handoverDeps(), event, text, options),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
@@ -697,7 +748,18 @@ export class Dispatcher {
     return this.reviews.startChangesRound(event);
   }
 
-  onComment(event: ForgeEvent): Promise<string> {
+  /** The control API's answer to a decision (POST /api/decisions/resolve): the same service as a HUMAN_LOGIN comment, with its own actor. */
+  resolveDecision(
+    input: Parameters<DecisionWorkflow['resolve']>[0],
+    actor: Parameters<DecisionWorkflow['resolve']>[1],
+  ) {
+    return this.decisions.resolve(input, actor);
+  }
+
+  // A typed decision of the issue is answered first; with no typed decision the comment goes to the legacy restart, as before.
+  async onComment(event: ForgeEvent): Promise<string> {
+    const decided = await this.decisions.onNativeComment(event);
+    if (decided) return decided;
     return this.commentRestarts.onComment(event);
   }
 
@@ -828,15 +890,6 @@ export class Dispatcher {
     return this.dependencyWaits.openDependencies(event, number);
   }
 
-  // The end-to-end quiesce lives in E2eQuiesce (./e2e-quiesce.ts); these keep the names the startup and the suite call.
-  quiesceE2eJobs(repository: string, tickets: readonly number[], pulls: readonly number[]): Promise<void> {
-    return this.e2eQuiesce.quiesceE2eJobs(repository, tickets, pulls);
-  }
-
-  exemptE2eTicket(repository: string, number: number): void {
-    this.e2eQuiesce.exemptE2eTicket(repository, number);
-  }
-
   // An epic: an issue with an epic label, or one the ledger knows as an epic (it had a run of an epic label or of the epic review, see epic-sweep.ts).
   // An epic that carries another label (ai:changes after an earlier review) is an epic all the same.
   isEpic(repository: string, issue: Json): boolean {
@@ -903,6 +956,10 @@ export class Dispatcher {
     return this.ciOutcomes.commitGreen(event);
   }
 
+  endPullOfClosedTicket(event: ForgeEvent): Promise<void> {
+    return this.ciOutcomes.endPullOfClosedTicket(event);
+  }
+
   commitRecovered(event: ForgeEvent): Promise<boolean> {
     return this.ciOutcomes.commitRecovered(event);
   }
@@ -938,6 +995,11 @@ export class Dispatcher {
     tellHuman(this, kind, event, facts);
   }
 
+  // A hand-over that is not about an event: the release watch hands a release pull request to a human. The same comment, label and count as any other.
+  handOverTarget(target: HandoverTarget, text: string, options: HandOverOptions): Promise<boolean> {
+    return handOver(this.handoverDeps(), target, text, options);
+  }
+
   private handoverDeps(): HandoverDeps {
     return {
       config: this.config,
@@ -964,6 +1026,11 @@ export class Dispatcher {
     this.loop.stop();
   }
 
+  // Called by the composition root's scope at shutdown; the same as stop.
+  dispose(): void {
+    this.stop();
+  }
+
   // Every OpenHands call passes the gate in ./openhands.ts (dry runs stop its writes there).
   api(
     method: string,
@@ -980,7 +1047,7 @@ export class Dispatcher {
   tick(): Promise<void> {
     return this.loop.tick();
   }
-  /** The pass that is running now, if any (tests and the e2e quiesce wait for it). */
+  /** The pass that is running now, if any (tests wait for it). */
   currentPass(): Promise<void> | null {
     return this.loop.currentPass();
   }
@@ -1003,6 +1070,14 @@ export class Dispatcher {
 
   changeRuntimeLimits(override: { values: RuntimeLimitValues; minutes: number } | null, reason: string): Promise<void> {
     return this.controlChanges.changeRuntimeLimits(override, reason);
+  }
+
+  /** A control action the server refused after authentication is audited (see ControlChanges.recordRefusal). */
+  recordControlRefusal(
+    action: 'drain' | 'pause' | 'resume' | 'limits_set',
+    scope?: { repository?: string; route?: string },
+  ): Promise<void> {
+    return this.controlChanges.recordRefusal(action, scope);
   }
 
   changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {

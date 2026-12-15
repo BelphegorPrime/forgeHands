@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
-import { applyControl } from '../src/agent/control.ts';
-import { buildQueue } from '../src/agent/queue.ts';
-import { createApp } from '../src/server/app.ts';
-import { statusSessionCookie } from '../src/server/auth.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import type { QueueView } from '../src/types/queue.ts';
+import { applyControl } from '#src/agent/control.js';
+import { buildQueue } from '#src/agent/queue.js';
+import { createApp } from '#src/server/app.js';
+import { statusSessionCookie } from '#src/server/auth.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import type { QueueView } from '#src/types/queue.js';
 import { ctx, quiet, buildQueue as setup, startOrder } from './helpers/direct.ts';
 
 const repository = 'o/a';
@@ -21,7 +21,7 @@ const tickets = [5, 11, 80, 90, 101, 200].map((n) => [repository, n]);
 async function serve(t: TestContext, config: NodeJS.ProcessEnv, file: string) {
   const built = await setup(config, [...tickets, ['o/b', 1]], file);
   const c = built.dispatcher.config;
-  const server = createApp(c, new DeliveryStore(c.dataFile), undefined, quiet, built.dispatcher);
+  const server = createApp(c, new DeliveryStore(c.dataFile), fetch, quiet, built.dispatcher);
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => new Promise<void>((ok) => server.close(() => ok())));
   const address = server.address();
@@ -107,13 +107,19 @@ test('queue shows recorded waits, retry and scheduler holds without making up a 
   const start = () => buildQueue(dispatcher, repository, clock());
   assert.equal(start().waiting.find((row) => row.issue === deps.event.issue.number)?.reason, 'dependency #199');
   assert.equal(start().waiting.find((row) => row.issue === files.event.issue.number)?.reason, 'same files as #8');
-  assert.equal(start().waiting.find((row) => row.issue === retry.event.issue.number)?.reason, 'retry scheduled');
-  assert.equal(start().waiting.find((row) => row.issue === run.event.issue.number)?.reason, 'waiting for earlier run');
+  assert.equal(
+    start().waiting.find((row) => row.issue === retry.event.issue.number)?.reason,
+    'retry at ' + new Date(retry.next_try ?? 0).toISOString(),
+  );
+  assert.equal(
+    start().waiting.find((row) => row.issue === run.event.issue.number)?.reason,
+    'CI result kept, waiting for the running agent',
+  );
   await applyControl(jobs, 'pause', { repository }, 'local test', clock());
-  assert.ok(start().waiting.every((row) => row.reason === 'paused by control API'));
+  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'paused by control API');
   await applyControl(jobs, 'resume', { repository }, 'local test', clock());
   dispatcher.scheduler.cooldowns.set('free', clock() + 100);
-  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'quota');
+  assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'quota (free)');
   dispatcher.scheduler.cooldowns.clear();
   Object.assign(live, { status: 'running' });
   assert.equal(start().waiting.find((row) => row.issue === tier.event.issue.number)?.reason, 'global limit');

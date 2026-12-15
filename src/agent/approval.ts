@@ -1,7 +1,7 @@
-import { prKey } from '../utils/keys.ts';
 import type { Forge } from '../forge/index.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import { prKey } from '../utils/keys.ts';
 import type { Merger } from './merge.ts';
 
 /** What an approval needs from the dispatcher, read at call time (see ./push-review.ts). */

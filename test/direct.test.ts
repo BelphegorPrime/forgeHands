@@ -1,32 +1,32 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Direct mode basics: routes, limits, retries, the webhook, trigger labels and the ledger across a restart.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
-  ctx,
-  PLANNER,
-  WORKER,
-  ESCALATE,
-  repo,
-  quiet,
-  env,
-  build,
-  event,
-  starts,
-  webhook,
-  finishAll,
   API,
+  build,
+  ctx,
+  ESCALATE,
+  env,
+  event,
+  finishAll,
   issue,
+  PLANNER,
   pull,
+  quiet,
+  repo,
+  starts,
+  WORKER,
+  webhook,
 } from './helpers/direct.ts';
 
 test('routes each label to its own agent profile with caps', async () => {
@@ -192,7 +192,7 @@ test('ledger survives a restart and keeps polling the running job', async () => 
 test('webhook enqueues, ignores strangers, and acknowledges duplicates', async () => {
   const { config, dispatcher } = await build({ ALLOWED_SENDERS: 'marcel' });
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   const post = async (login, delivery) => {
@@ -247,7 +247,7 @@ test('TIER_WEEKLY_BUDGETS, removed in 0.4.0, is no longer mentioned at start', (
 test('label added to an existing issue (real Forgejo event: issues/label_updated) starts one run and never a repeat', async () => {
   const { config, dispatcher, jobs } = await build();
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   const post = async (delivery, labels, action = 'label_updated', kind = 'issues') => {

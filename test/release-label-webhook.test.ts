@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { signPayload } from '../src/webhook/security.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { signPayload } from '#src/webhook/security.js';
 import { build, quiet, repo, starts, WORKER } from './helpers/direct.ts';
 
 const release = 'ai:release';
@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
   const start = async () => {
     const store = new DeliveryStore(config.dataFile);
     await store.load();
-    const bridge = createApp(config, store, undefined, quiet, dispatcher);
+    const bridge = createApp(config, store, fetch, quiet, dispatcher);
     await new Promise((resolve) => bridge.listen(0, '127.0.0.1', resolve));
     const close = async () => new Promise((resolve) => (bridge.listening ? bridge.close(resolve) : resolve()));
     t.after(close);

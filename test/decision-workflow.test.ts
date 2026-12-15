@@ -1,0 +1,484 @@
+// @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+// The decision inbox (DECISION_INBOX=1): a final hand-back becomes a typed retry decision, and only HUMAN_LOGIN or a control call answers it.
+
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { auditMarker, DECISION_WINDOW_MS, handbackDecisionId } from '#src/agent/decision-workflow.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { decisionPage, parseDecisionQuery, projectDecision } from '#src/server/decision-inbox.js';
+import { JobStore } from '#src/store/jobs.js';
+
+const WORKER = '22222222-2222-4222-8222-222222222222';
+const API = '/api/v1/repos/owner/hello';
+const BRANCH = API + '/branches/ai%2Fissue-26';
+const repo = 'owner/hello';
+const quiet = { error() {} };
+const IDS = { 'ai:ready': 3, 'ai:blocked': 9, 'ai:hold': 10 };
+const LEVELUP =
+  'Blocked by conflicting scope and acceptance requirements. A fresh checkout has no CDK npm lockfile, and npm ci exits with EUSAGE.';
+const HEAD = 'a'.repeat(40);
+const NEXT = 'b'.repeat(40);
+let dir;
+let clock;
+let n = 0;
+
+const env = (extra = {}) => ({
+  FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
+  OPENHANDS_API_URL: 'http://openhands:8000/',
+  OPENHANDS_API_KEY: 'k'.repeat(24),
+  TICKET_PREFLIGHT: '0',
+  ALLOWED_REPOS: repo,
+  HUMAN_LOGIN: 'marcel',
+  LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: WORKER, tier: 'free' } }),
+  MAX_CONCURRENT_PER_TIER: '2',
+  ERROR_RETRIES: '0',
+  AGENT_SECRETS: 'FORGE_TOKEN,FORGE_URL',
+  FORGE_TOKEN: 'tok-secret-value',
+  FORGE_URL: 'https://forge.example',
+  DATA_FILE: join(dir, 'deliveries.json'),
+  ...extra,
+});
+
+const ok = (value) => ({ ok: true, status: 200, json: async () => value });
+const event = (label, number = 26) => ({
+  type: 'issues.labeled',
+  label,
+  repository: { full_name: repo, clone_url: 'https://forge.example/owner/hello.git', default_branch: 'main' },
+  issue: {
+    number,
+    title: 'T',
+    body: 'B',
+    html_url: 'https://forge.example/owner/hello/issues/' + number,
+    labels: [label],
+  },
+  sender: { login: 'marcel' },
+});
+
+// The Forgejo calls of the tests, answered from the state of the test. Writes to the comments are kept, so that a listing sees them.
+function fakeForge(state) {
+  const calls = [];
+  const send = async (url, request) => {
+    const u = new URL(url);
+    const body = request.body ? JSON.parse(request.body) : undefined;
+    const p = u.pathname;
+    calls.push({ method: request.method, path: p, body });
+    const get = request.method === 'GET';
+    if (get && p === '/api/v1/user') return ok({ login: 'openhands' });
+    if (get && p === BRANCH) return ok({ commit: { id: state.head } });
+    if (get && p === API + '/issues/26') return ok({ number: 26, state: 'open', labels: state.labels });
+    if (get && p === API + '/issues/26/labels') return ok(state.labels);
+    if (get && p === API + '/labels') return ok(Object.entries(IDS).map(([name, id]) => ({ id, name })));
+    if (get && p === API + '/pulls') return ok([]);
+    if (get && p === API + '/issues/26/comments') return ok(state.comments);
+    if (request.method === 'POST' && p === API + '/issues/26/comments') {
+      if (state.failComments) return { ok: false, status: 500 };
+      state.comments.push({
+        id: 5000 + state.comments.length,
+        created_at: new Date(clock).toISOString(),
+        body: body.body,
+        user: { login: 'openhands' },
+      });
+      return ok({});
+    }
+    if (request.method === 'POST' && p === API + '/issues/26/labels') {
+      for (const id of body.labels)
+        if (!state.labels.some((label) => label.id === id))
+          state.labels.push({ id, name: Object.keys(IDS).find((name) => IDS[name] === id) });
+      return ok([]);
+    }
+    if (request.method === 'DELETE' && p.startsWith(API + '/issues/26/labels/')) {
+      const id = Number(p.split('/').pop());
+      state.labels = state.labels.filter((label) => label.id !== id);
+      return ok({});
+    }
+    if (get && /\/issues\/\d+$/.test(p)) return ok({ number: Number(p.split('/').pop()), state: 'open', labels: [] });
+    return { ok: false, status: 404 };
+  };
+  return { calls, send, writes: () => calls.filter((call) => call.method !== 'GET') };
+}
+
+// A new conversation runs until the test ends it (state.done), then it reports finished.
+function fakeApi(state, runs) {
+  return async (url, request) => {
+    const path = new URL(url).pathname;
+    runs.push({ method: request.method, path, body: request.body && JSON.parse(request.body) });
+    if (request.method === 'POST') {
+      state.done = false;
+      return { ok: true, status: 201, json: async () => ({ id: 'conv-' + runs.length }) };
+    }
+    return ok({ execution_status: state.done ? 'finished' : 'running', metrics: null, stats: null });
+  };
+}
+
+// A worker run on issue 26 that is followed by the test. `end(text)` writes the run's last comment and ends it.
+async function setup({ extra = {}, labels = ['ai:ready'] } = {}) {
+  const config = loadConfig(env({ DECISION_INBOX: '1', ...extra }));
+  const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
+  await jobs.load();
+  const state = {
+    comments: [],
+    labels: labels.map((name) => ({ id: IDS[name], name })),
+    head: HEAD,
+    failComments: false,
+    done: false,
+  };
+  const runs = [];
+  const forge = fakeForge(state);
+  const api = fakeApi(state, runs);
+  const send = (url, request) =>
+    String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
+  await dispatcher.enqueue(event('ai:ready', 26));
+  await dispatcher.tick();
+  const job = jobs.list()[0];
+  const end = async (text) => {
+    state.comments.push({
+      id: 4000 + state.comments.length,
+      created_at: new Date(clock + 1000).toISOString(),
+      body: text,
+      user: { login: 'openhands' },
+    });
+    clock += 5 * 60000;
+    state.done = true;
+    await dispatcher.tick();
+  };
+  const starts = () => runs.filter((call) => call.method === 'POST' && call.path.startsWith('/api/conversations'));
+  const human = (id, body) => {
+    state.comments.push({ id, created_at: new Date(clock).toISOString(), body, user: { login: 'marcel' } });
+    return {
+      type: 'issues.commented',
+      repository: { full_name: repo },
+      issue: { number: 26, labels: [] },
+      comment: { id: String(id), login: 'marcel' },
+    };
+  };
+  return { config, jobs, dispatcher, job, end, starts, forge, state, human, runs };
+}
+
+// Drives a run to its final hand-back: the blocker is the last comment of the run, and there is no escalation and no planner.
+async function handedBack() {
+  const t = await setup();
+  await t.end(LEVELUP);
+  assert.equal(t.job.result, 'handback');
+  const decision = t.jobs.listDecisions()[0];
+  assert.ok(decision, 'a typed decision is recorded');
+  return { ...t, decision };
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'forgehands-decision-'));
+  clock = 1_000_000;
+});
+afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+
+test('the decision inbox is off by default, and on it needs Forgejo and HUMAN_LOGIN', () => {
+  assert.equal(loadConfig(env({ DECISION_INBOX: undefined })).decisionInbox, false);
+  assert.equal(loadConfig(env({ DECISION_INBOX: '0' })).decisionInbox, false);
+  assert.equal(loadConfig(env({ DECISION_INBOX: '1' })).decisionInbox, true);
+  assert.throws(() => loadConfig(env({ DECISION_INBOX: 'yes' })), /DECISION_INBOX must be 1 or 0/);
+  assert.throws(() => loadConfig(env({ DECISION_INBOX: '1', HUMAN_LOGIN: '' })), /DECISION_INBOX=1 needs HUMAN_LOGIN/);
+  assert.throws(() => loadConfig(env({ DECISION_INBOX: '1', FORGE: 'gitlab' })), /supported on FORGE=forgejo only/);
+});
+
+test('a final hand-back with the inbox on records one typed retry decision on the branch head, and the human is told how to answer', async () => {
+  const t = await handedBack();
+  assert.equal(t.decision.kind, 'retry_handback');
+  assert.equal(t.decision.head, HEAD);
+  assert.equal(t.decision.recommended, 'defer');
+  assert.equal(t.decision.status, 'pending');
+  assert.equal(t.decision.version, 1);
+  assert.equal(t.decision.id, handbackDecisionId(repo, 26, t.job, 'blocker'));
+  assert.equal(Date.parse(t.decision.expiresAt) - Date.parse(t.decision.createdAt), DECISION_WINDOW_MS);
+  assert.deepEqual(
+    t.decision.options.map((option) => option.id),
+    ['retry', 'reject', 'defer'],
+  );
+  const posted = t.state.comments.at(-1).body;
+  assert.match(posted, /A human has to look at the ticket/, 'the normal hand-over is kept');
+  assert.ok(posted.includes('/decision ' + t.decision.id + ' 1 <retry|reject|defer> <reason>'));
+});
+
+test('with the inbox off a final hand-back records no decision and keeps the plain hand-over', async () => {
+  const t = await setup({ extra: { DECISION_INBOX: '0' } });
+  await t.end(LEVELUP);
+  assert.equal(t.job.result, 'handback');
+  assert.deepEqual(t.jobs.listDecisions(), []);
+  assert.ok(!t.state.comments.at(-1).body.includes('/decision'));
+});
+
+test('a /decision retry from HUMAN_LOGIN resolves the decision and queues the hand-back run exactly once', async () => {
+  const t = await handedBack();
+  const command = '/decision ' + t.decision.id + ' 1 retry try the lockfile fix again';
+  const result = await t.dispatcher.onComment(t.human(9001, command));
+  assert.equal(result, 'decision_accepted');
+  const record = t.jobs.getDecision(t.decision.id);
+  assert.equal(record.status, 'resolved');
+  assert.equal(record.resolution.option, 'retry');
+  assert.equal(record.resolution.actor.type, 'forge_human');
+  assert.equal(record.continuation.state, 'resumed');
+  assert.equal(t.job.status, 'queued');
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'running');
+  assert.equal(t.starts().length, 2);
+  // The same comment again, delivered twice: no second run.
+  assert.equal(await t.dispatcher.onComment(t.human(9001, command)), 'decision_duplicate');
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 2);
+});
+
+test('a comment that is not a strict command from HUMAN_LOGIN never answers a decision', async () => {
+  const t = await handedBack();
+  const id = t.decision.id;
+  assert.equal(await t.dispatcher.onComment(t.human(9002, 'Please retry it, thanks')), 'decision_waiting');
+  assert.equal(
+    await t.dispatcher.onComment(t.human(9003, '/decision ' + id + ' 1 retry ping @openhands')),
+    'decision_waiting',
+  );
+  assert.equal(
+    await t.dispatcher.onComment(t.human(9004, '> /decision ' + id + ' 1 retry quoted')),
+    'decision_waiting',
+  );
+  assert.equal(t.jobs.getDecision(id).status, 'pending');
+  assert.equal(t.job.status, 'failed');
+});
+
+test('a comment of anybody else, or of the agent itself, is not an answer', async () => {
+  const t = await handedBack();
+  const command = '/decision ' + t.decision.id + ' 1 retry go';
+  const stranger = t.human(9005, command);
+  stranger.comment.login = 'someone';
+  assert.equal(await t.dispatcher.onComment(stranger), 'decision_not_the_human');
+  t.state.comments.find((c) => c.id === 9005).user = { login: 'someone' };
+  assert.equal(await t.dispatcher.onComment(stranger), 'decision_not_the_human');
+  const agent = t.human(9006, command);
+  t.state.comments.find((c) => c.id === 9006).user = { login: 'openhands' };
+  agent.comment.login = 'openhands';
+  assert.equal(await t.dispatcher.onComment(agent), 'decision_not_the_human');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'pending');
+});
+
+test('a second answer with another option is a conflict, a stale version is refused, a defer starts nothing', async () => {
+  const t = await handedBack();
+  const id = t.decision.id;
+  assert.equal(
+    (
+      await t.dispatcher.decisions.resolve(
+        { id, expectedVersion: 2, option: 'retry', reason: 'x' },
+        { type: 'control_token' },
+      )
+    ).outcome,
+    'stale',
+  );
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  assert.equal(deferred.record.status, 'deferred');
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1, 'nothing starts on a defer');
+  const reject = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 2, option: 'reject', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(reject.outcome, 'accepted');
+  const conflict = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 3, option: 'retry', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(conflict.outcome, 'conflict');
+  assert.equal(t.jobs.getDecision(id).status, 'rejected');
+});
+
+test('a control answer to retry is audited on the forge before the run is queued, and a replay writes nothing more', async () => {
+  const nonce = 'n0nce';
+  const t = await handedBack();
+  t.dispatcher.decisions.deps.nonce = () => nonce;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'ops says so' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  const audit = t.state.comments.at(-1).body;
+  assert.ok(audit.includes(auditMarker(nonce)), 'the audit comment carries the marker');
+  assert.ok(!audit.includes(nonce), 'the nonce itself is never on the forge');
+  assert.equal(t.job.status, 'queued');
+  const comments = t.state.comments.length;
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.state.comments.length, comments, 'no second audit comment');
+  assert.equal(t.jobs.list().filter((job) => job.key === t.job.key).length, 1);
+});
+
+test('a retry whose audit comment failed is not queued until a reconcile confirms the audit', async () => {
+  const nonce = 'audit-later';
+  const t = await handedBack();
+  t.dispatcher.decisions.deps.nonce = () => nonce;
+  t.state.failComments = true;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'ops says so' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted', 'the answer is durable even when the audit is not');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'claimed');
+  assert.equal(t.job.status, 'failed', 'nothing is queued before the audit is confirmed');
+  t.state.failComments = false;
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'resumed');
+});
+
+test('a retry is refused when the branch head moved since the hand-back, and nothing is queued', async () => {
+  const t = await handedBack();
+  t.state.head = NEXT;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'blocked');
+  assert.equal(outcome.reason, 'head_changed');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'pending');
+  assert.equal(t.job.status, 'failed');
+});
+
+test('a retry is refused while the issue carries ai:hold, and the hold is never removed', async () => {
+  const t = await handedBack();
+  t.state.labels.push({ id: IDS['ai:hold'], name: 'ai:hold' });
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'blocked');
+  assert.equal(outcome.reason, 'held');
+  assert.ok(t.state.labels.some((label) => label.name === 'ai:hold'));
+});
+
+test('an unanswered decision expires after seven days, applies no option and starts nothing', async () => {
+  const t = await handedBack();
+  clock += DECISION_WINDOW_MS + 1000;
+  await t.dispatcher.tick();
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'expired');
+  assert.equal(t.jobs.getDecision(t.decision.id).resolution, undefined);
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.starts().length, 1);
+});
+
+test('an invalid resolve input is refused with its field name and changes nothing', async () => {
+  const t = await handedBack();
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'approve', reason: 'x' },
+    { type: 'control_token' },
+  );
+  assert.deepEqual([outcome.outcome, outcome.reason], ['invalid', 'option']);
+  const multi = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'a\nb' },
+    { type: 'control_token' },
+  );
+  assert.deepEqual([multi.outcome, multi.reason], ['invalid', 'reason']);
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'pending');
+});
+
+test('a comment on an issue without a typed decision keeps the legacy restart path', async () => {
+  const t = await setup();
+  const result = await t.dispatcher.decisions.onNativeComment(t.human(9010, 'hello'));
+  assert.equal(result, null);
+});
+
+test('a deferred decision expires at its original deadline when answered at the boundary, without queueing a retry', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'deferred');
+  assert.equal(t.jobs.getDecision(t.decision.id).expiresAt, t.decision.expiresAt, 'defer does not extend expiry');
+  clock = deadline;
+  const answer = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 2, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(answer.outcome, 'expired');
+  assert.equal(answer.reason, 'expired');
+  const record = t.jobs.getDecision(t.decision.id);
+  assert.equal(record.status, 'expired');
+  assert.equal(record.expiresAt, t.decision.expiresAt);
+  assert.equal(record.resolution.option, 'defer');
+  assert.equal(record.continuation.state, 'none');
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.starts().length, 1);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1, 'expiry queues no retry');
+});
+
+test('reconcile expires an overdue deferred decision on its own record without applying a new option or starting a run', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  assert.equal(deferred.record.status, 'deferred');
+  assert.equal(deferred.record.expiresAt, t.decision.expiresAt);
+  clock = deadline;
+  await t.dispatcher.decisions.reconcile();
+  const record = t.jobs.getDecision(t.decision.id);
+  assert.equal(record.status, 'expired');
+  assert.equal(record.resolution.option, 'defer');
+  assert.equal(record.continuation.state, 'none');
+  assert.equal(record.expiresAt, t.decision.expiresAt);
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.starts().length, 1);
+  assert.equal(t.jobs.list().filter((job) => job.status === 'queued').length, 0);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1);
+});
+
+test('the real inbox projection keeps a deferred decision pending before the cutoff and reads it expired at the cutoff without a write', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  const before = t.jobs.getDecision(t.decision.id);
+  const config = { ...t.config, decisionInbox: true };
+  const open = projectDecision(config, before, deadline - 1);
+  assert.equal(open.status, 'deferred');
+  assert.equal(open.resolvable, true);
+  assert.deepEqual(
+    decisionPage(config, [before], parseDecisionQuery('').query, deadline - 1).items.map((item) => item.id),
+    [t.decision.id],
+  );
+  const expired = projectDecision(config, before, deadline);
+  assert.equal(expired.status, 'expired');
+  assert.equal(expired.resolvable, false);
+  assert.equal(decisionPage(config, [before], parseDecisionQuery('').query, deadline).items.length, 0);
+  const history = decisionPage(config, [before], parseDecisionQuery('view=history').query, deadline);
+  assert.deepEqual(
+    history.items.map((item) => [item.id, item.status]),
+    [[t.decision.id, 'expired']],
+  );
+  assert.deepEqual(t.jobs.getDecision(t.decision.id), before, 'the projection persists nothing');
+});
+
+test('reconcile leaves an answered terminal decision unexpired past its original deadline', async () => {
+  const t = await handedBack();
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'reject', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  clock = Date.parse(t.decision.expiresAt);
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'rejected');
+});

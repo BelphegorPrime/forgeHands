@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The revert rate (src/agent/revert-rate.ts): reverted merges over merges of 30 days, the gauge, the status page and REVERT_RATE_ALERT.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { markReverted, revertRate } from '../src/agent/revert-rate.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { markReverted, revertRate } from '#src/agent/revert-rate.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const REVERTER = '55555555-5555-4555-8555-555555555555';
@@ -93,7 +94,7 @@ async function build(extra = {}, notifier = undefined) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher };
 }
 // A merge ForgeHands made of pull request n, `ago` ms before now, and the done run of its ticket (so that a revert can start it again).

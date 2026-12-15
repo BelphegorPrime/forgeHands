@@ -1,12 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Priority inheritance (PRIORITY_INHERIT): an open dependency sorts with the priority of the ticket it blocks (#248).
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { ctx, quiet, env, event, fakeApi, startOrder, starts } from './helpers/direct.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { ctx, env, event, fakeApi, quiet, startOrder, starts } from './helpers/direct.ts';
 
 const REPO = { full_name: 'o/a', clone_url: 'https://forge.example/o/a.git', default_branch: 'main' };
 const LABELS = { PRIORITY_LABELS: '{"prio:urgent":100,"prio:low":-20}' };
@@ -25,7 +26,7 @@ async function setUp(extra, api = fakeApi()) {
   );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  return { jobs, dispatcher: new Dispatcher(config, jobs, api, quiet, () => ctx.clock) };
+  return { jobs, dispatcher: createDispatcher(config, jobs, api, quiet, () => ctx.clock) };
 }
 const ticket = (number) => event('ai:ready', number, { repository: REPO });
 // A queued ticket; `created` orders the queue (the earlier one is the older ticket).

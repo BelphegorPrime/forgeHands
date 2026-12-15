@@ -1,9 +1,10 @@
 // A clone failure is reported back as a forge comment, and only a fresh, attributable one may count toward the clone breaker. This module
 // decides that from the comment alone: it returns the normalized class, repository and conversation and never the comment text, so raw clone
 // output or a credential URL cannot reach the ledger.
-import { CLONE_BREAKER_WINDOW_MS } from './clone-breaker.ts';
-import type { CloneFailureReport } from './clone-breaker.ts';
+
 import type { CloneFailureClass } from '../types.ts';
+import type { CloneFailureReport } from './clone-breaker.ts';
+import { CLONE_BREAKER_WINDOW_MS } from './clone-breaker.ts';
 
 /** The comment a report may arrive in. `body` is untrusted and is only matched, never kept. */
 export interface CloneHandbackComment {

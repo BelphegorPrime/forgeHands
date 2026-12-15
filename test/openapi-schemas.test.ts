@@ -35,17 +35,7 @@ for (const [file, names] of [
   ['src/server/status/types.ts', ['Status', 'Summary', 'TierStats', 'TierTokens', 'CloneBreakerStatus']],
   [
     'ui/src/types.ts',
-    [
-      'DashboardStatus',
-      'Summary',
-      'RevertRate',
-      'TierStats',
-      'Run',
-      'Issue',
-      'FactoryStatus',
-      'E2eStatus',
-      'CloneBreakerStatus',
-    ],
+    ['DashboardStatus', 'Summary', 'RevertRate', 'TierStats', 'Run', 'Issue', 'FactoryStatus', 'CloneBreakerStatus'],
   ],
 ] as const) {
   const interfaces = interfaceMembers(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
@@ -54,14 +44,12 @@ for (const [file, names] of [
     test(`schema ${schema} lists the same properties and required members as ${name} in ${file}`, () => {
       const members = interfaces.get(name);
       assert.ok(members, `Missing interface ${name}`);
-      // app.ts always adds e2e even though buildStatus does not require it.
-      if (name === 'Status') assert.ok(members.has('e2e'), 'Missing e2e on Status');
       assert.ok(schemas[schema]?.properties, `Missing properties for ${schema}`);
       assert.deepEqual(Object.keys(schemas[schema].properties).sort(), [...members.keys()].sort(), 'properties');
       assert.deepEqual(
         [...schemas[schema].required].sort(),
         [...members]
-          .filter(([key, required]) => required || (name === 'Status' && key === 'e2e'))
+          .filter(([, required]) => required)
           .map(([key]) => key)
           .sort(),
         'required',
@@ -86,4 +74,28 @@ test('StatusRun documents optional roles and sparse non-null tokens without weak
   assert.deepEqual(tokens.properties, Object.fromEntries(keys.map((key) => [key, { type: 'number' }])));
   assert.equal(tokens.properties.prompt.minimum ?? 0, 0, 'a reported zero is valid');
   assert.deepEqual(schemas.TokenTotals.required, keys);
+});
+
+test('StatusIssue lists role totals under the four fixed roles, each with sparse tokens and an optional cost', () => {
+  const roles = ['planner', 'worker', 'reviewer', 'security_review'];
+  const byRole = schemas.StatusIssue.properties.usage_by_role;
+  assert.equal(byRole.type, 'object');
+  assert.equal(byRole.additionalProperties, false);
+  assert.deepEqual(Object.keys(byRole.properties), roles);
+  assert.ok(!(schemas.StatusIssue.required ?? []).includes('usage_by_role'), 'a ticket without a role has no totals');
+  for (const role of roles) assert.equal(byRole.properties[role].$ref, '#/components/schemas/RunUsage');
+  const usage = schemas.RunUsage;
+  assert.deepEqual(usage.required ?? [], []);
+  assert.equal(usage.additionalProperties, false);
+  assert.deepEqual(Object.keys(usage.properties), ['tokens', 'cost']);
+  assert.equal(usage.properties.cost.type, 'number');
+  assert.equal(schemas.RunTokens.$ref, undefined);
+  assert.deepEqual(schemas.RunTokens.required ?? [], [], 'a role can omit every token counter');
+  assert.deepEqual(Object.keys(schemas.RunTokens.properties), [
+    'prompt',
+    'completion',
+    'cache_read',
+    'cache_write',
+    'reasoning',
+  ]);
 });

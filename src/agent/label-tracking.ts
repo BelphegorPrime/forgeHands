@@ -1,6 +1,6 @@
-import { prKey, ticketKey } from '../utils/keys.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger } from '../types.ts';
+import { prKey, ticketKey } from '../utils/keys.ts';
 
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 
@@ -24,7 +24,10 @@ export function labelsOfPayload(payload: Json, allowedRepos: Set<string>): { key
 /** What the label tracking needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface LabelTrackingHost {
   readonly config: DirectConfig;
-  readonly jobs: Pick<JobStore, 'clearPrioritySetter' | 'getLabels' | 'list' | 'persist' | 'setLabels' | 'setPrioritySetter'>;
+  readonly jobs: Pick<
+    JobStore,
+    'clearPrioritySetter' | 'getLabels' | 'list' | 'persist' | 'setLabels' | 'setPrioritySetter'
+  >;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;
@@ -72,7 +75,9 @@ export class LabelTracking {
     }
     const changed = this.host.jobs.setLabels(seen.key, seen.labels, this.host.now());
     if (changed || attributed) {
-      this.host.jobs.persist(this.host.now()).catch((error) => this.host.logger.error('persist failed:', error.message));
+      this.host.jobs
+        .persist(this.host.now())
+        .catch((error) => this.host.logger.error('persist failed:', error.message));
     }
   }
 

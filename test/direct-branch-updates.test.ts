@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // A push to the default branch: closing merged tickets, branch updates and conflict rounds.
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   API,
   afterDelay,
@@ -57,14 +58,14 @@ test('after a push to the default branch the tickets of merged agent pull reques
     ['POST ' + API + '/issues/53/comments']: {},
     ['PATCH ' + API + '/issues/53']: {},
   });
-  const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
   assert.equal(await dispatcher.closeMergedTickets(movedEvent()), 1);
   assert.deepEqual(
     forgejo.wrote(),
     ['PATCH /issues/53', 'POST /issues/53/comments'],
     'only the open ticket of a merged agent pull request into the default branch (closed first, then told)',
   );
-  const offline = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+  const offline = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
   offline.config = { ...config, forgeAccess: null };
   assert.equal(await offline.closeMergedTickets(movedEvent()), 0, 'without Forgejo access nothing happens');
 });
@@ -395,7 +396,7 @@ test('the webhook turns a push to the default branch into a scheduled look at th
   });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));
@@ -457,7 +458,7 @@ test('the signed default-branch push holds managed, remembered and unclassified 
   jobs.add({ key: repo + '#54:ai:plan', label: 'ai:plan', event: event('ai:plan', 54), status: 'done' });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));

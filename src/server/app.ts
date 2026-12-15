@@ -1,42 +1,48 @@
-import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
 import {
-  controlReason,
-  limitsSnapshot,
-  MAX_CONTROL_MINUTES,
   type LimitOverrides,
+  limitsSnapshot,
   readLimitOverrides,
   runtimeLimitSnapshot,
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
-import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildQueue } from '../agent/queue.ts';
+import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
 import { isDry } from '../dry.ts';
-import { noTracing } from '../trace.ts';
-import type { E2eController } from '../e2e/controller.ts';
-import { createForge, createTransport } from '../forge/index.ts';
+import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
+import { ArtifactWatch } from '../release/artifact-watch.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
 import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
+import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
 import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
 import { parseReleasePlanRequest } from '../release/plan-request.ts';
+import { TicketJournal } from '../release/ticket-journal.ts';
+import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
+import { noTracing } from '../trace.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
-import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
+import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
+import { decodeControlAction, decodeLimits } from './request-bodies.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
+import { normalizeMergedPull } from '../webhook/merged-pull.ts';
+import { answerAudit } from './audit.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
-import { e2eSection } from './status/e2e.ts';
+import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
+import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
+import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
@@ -56,39 +62,28 @@ function recordFields(value: unknown): Record<string, unknown> {
   return decoded.ok ? decoded.value : {};
 }
 
-const LIMIT_REQUEST_KEYS = new Set([
-  'max_concurrent',
-  'max_concurrent_per_tier',
-  'max_runs_per_hour',
-  'expires_in_minutes',
-  'reason',
-]);
-
 type LimitsMutation =
   { overrides: LimitOverrides; minutes: number; reason: string } | { error: Record<string, unknown> };
 
-// Only the documented fields are accepted; policy values and environment spellings must not reach the scheduler.
-function readLimitsMutation(body: Record<string, unknown>, config: DirectConfig): LimitsMutation {
-  if (Object.keys(body).some((key) => !LIMIT_REQUEST_KEYS.has(key))) return { error: { error: 'invalid_body' } };
-  const reason = controlReason(body.reason, config.controlToken);
-  const minutes = body.expires_in_minutes;
-  if (
-    !reason ||
-    typeof minutes !== 'number' ||
-    !Number.isSafeInteger(minutes) ||
-    minutes < 1 ||
-    minutes > MAX_CONTROL_MINUTES
-  )
-    return { error: { error: 'invalid_body' } };
+// The body is the limits schema (request-bodies.ts): only the documented fields, a reason and the minutes. The override values
+// are read by readLimitOverrides, which names the allowed range; policy values and environment spellings never reach the scheduler.
+function readLimitsMutation(input: unknown, config: DirectConfig): LimitsMutation {
+  const decoded = decodeLimits(config.controlToken)(input);
+  if (!decoded.ok) return { error: { error: 'invalid_body' } };
+  const body = decoded.value;
   try {
-    return { overrides: readLimitOverrides(body, config), minutes, reason };
+    return {
+      overrides: readLimitOverrides(body, config),
+      minutes: body.expires_in_minutes,
+      reason: body.reason,
+    };
   } catch (error) {
     // readLimitOverrides names the allowed range and never includes the submitted value.
     return { error: { error: 'invalid_body', message: (error as Error).message } };
   }
 }
 
-const dashboardDirectory = fileURLToPath(new URL('../../dist/dashboard/', import.meta.url));
+const dashboardDirectory = fileURLToPath(new URL('../../dashboard/', import.meta.url));
 const assetTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -97,21 +92,30 @@ const assetTypes: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// Keep the existing accepted media prefix and the exact dashboard asset path syntax.
-const decodeJsonContentType: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  return input.toLowerCase().startsWith('application/json')
-    ? { ok: true, value: input }
-    : decodeIssue('unexpected_value');
-};
+// A prefix match let application/jsonp through, so the media type must end at ';' or the end of the value. A non-string is invalid_type; any other media type is unexpected_value.
+const JSON_MEDIA_TYPE = /^application\/json(?:;|$)/i;
 
-const decodeDashboardAssetPath: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  const asset = input === '/' ? 'index.html' : /^\/assets\/([\w.-]+)$/.exec(input)?.[1];
-  return asset ? { ok: true, value: asset } : decodeIssue('invalid_format');
-};
+export const decodeJsonContentType: Decoder<string> = decodeWith(
+  z.string().superRefine((type, ctx) => {
+    if (!JSON_MEDIA_TYPE.test(type))
+      ctx.addIssue({ code: 'custom', message: 'unexpected_value', params: { decode: 'unexpected_value' } });
+  }),
+);
 
-const openapiPath = fileURLToPath(new URL('../../openapi.yaml', import.meta.url));
+// One path segment of word characters, dots and hyphens. A name made only of dots is refused, because "." and ".." name the asset folder or its parent, not a file in it.
+const DASHBOARD_ASSET = /^\/assets\/([\w.-]+)$/;
+
+export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
+  z.string().transform((path, ctx) => {
+    if (path === '/') return 'index.html';
+    const asset = DASHBOARD_ASSET.exec(path)?.[1];
+    if (asset !== undefined && !/^\.+$/.test(asset)) return asset;
+    ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
+    return z.NEVER;
+  }),
+);
+
+const openapiPath = fileURLToPath(new URL('../../../openapi.yaml', import.meta.url));
 
 class HttpError extends Error {
   status: number;
@@ -135,13 +139,61 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+// Every request route of the server, by name. A route is a method and a path (rou3 matching, see router.ts); the handler checks
+// the rest (the token, the body, the switches). The webhook path is added per forge, in createApp.
+export type ServerRoute =
+  | 'healthz'
+  | 'audit'
+  | 'decisions'
+  | 'decisionsResolve'
+  | 'priority'
+  | 'controlRead'
+  | 'drain'
+  | 'pause'
+  | 'resume'
+  | 'limits'
+  | 'openapi'
+  | 'page'
+  | 'dashboard'
+  | 'asset'
+  | 'queue'
+  | 'status'
+  | 'statusJson'
+  | 'metrics'
+  | 'webhook';
+
+// The audit answers any method itself (405 for the others), so its paths have no method.
+const SERVER_ROUTES: readonly RouteEntry<ServerRoute>[] = [
+  { method: 'GET', path: '/healthz', data: 'healthz' },
+  { method: undefined, path: '/api/audit', data: 'audit' },
+  { method: undefined, path: '/api/audit/export', data: 'audit' },
+  { method: undefined, path: '/api/audit/replay', data: 'audit' },
+  { method: 'GET', path: '/api/decisions', data: 'decisions' },
+  { method: 'POST', path: '/api/decisions/resolve', data: 'decisionsResolve' },
+  { method: 'GET', path: '/api/control/priority', data: 'priority' },
+  { method: 'POST', path: '/api/control/priority', data: 'priority' },
+  { method: 'GET', path: '/api/control', data: 'controlRead' },
+  { method: 'POST', path: '/api/control/drain', data: 'drain' },
+  { method: 'POST', path: '/api/control/pause', data: 'pause' },
+  { method: 'POST', path: '/api/control/resume', data: 'resume' },
+  { method: 'POST', path: '/api/control/limits', data: 'limits' },
+  { method: 'DELETE', path: '/api/control/limits', data: 'limits' },
+  { method: 'GET', path: '/openapi.yaml', data: 'openapi' },
+  { method: 'GET', path: '/', data: 'page' },
+  { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
+  { method: 'GET', path: '/assets/**', data: 'asset' },
+  { method: 'GET', path: '/api/queue', data: 'queue' },
+  { method: 'GET', path: '/status', data: 'status' },
+  { method: 'GET', path: '/status.json', data: 'statusJson' },
+  { method: 'GET', path: '/metrics', data: 'metrics' },
+];
+
 export function createApp(
   config: Config,
   store: DeliveryStore,
-  send: Fetch = fetch,
+  send: Fetch,
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
-  e2e: E2eController | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {
   const stagingHotfixes = new Set<string>();
@@ -156,11 +208,31 @@ export function createApp(
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
+  // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
+  const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
+  // The release ticket state lives in the job ledger; the old `.release-tickets` directory is imported once (docs/UPGRADING.md).
+  const ticketJournal = config.releaseTickets
+    ? new TicketJournal(dispatcher.jobs, config.dataFile + '.release-tickets')
+    : null;
+  // The wait for a release's artifact and its deployment proposal (docs/decisions.md). Only with release tickets and a dispatcher, whose hand-over it uses.
+  const artifactWatch =
+    config.releaseTickets && ticketJournal && dispatcher
+      ? new ArtifactWatch({
+          journal: ticketJournal,
+          instance: 'default',
+          settingsOf: (repository) => config.releaseRepos.get(repository),
+          forge,
+          forgeUrl: config.forgeAccess?.url,
+          send,
+          dry: (repository) => isDry(config, repository),
+          handover: (repository, number, text, reason) =>
+            dispatcher!.handOverTarget({ repository, number, pullRequest: true }, text, { reason }),
+          logger,
+        })
+      : null;
+  artifactWatch?.start();
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
-  const status = (all = false) => ({
-    ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
-    e2e: e2eSection(e2e),
-  });
+  const status = (all = false) => buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all));
   const readNpmArtifacts =
     config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
       ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
@@ -180,12 +252,79 @@ export function createApp(
     return true;
   };
   const priorityOperator = dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
+  const routes = createRouteTable<ServerRoute>([
+    ...SERVER_ROUTES,
+    { method: 'POST', path: forge.webhookPath, data: 'webhook' },
+  ]);
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/healthz') {
+    const pathname = req.url?.split('?')[0] ?? '';
+    // rou3 reads an empty path as `/`, so a request without a path matches no route.
+    const route = pathname ? matchRoute(routes, req.method, pathname) : undefined;
+    if (route === 'healthz') {
       return json(res, 200, { status: 'ok' });
     }
-    const pathname = req.url?.split('?')[0];
-    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
+    if (route === 'audit') {
+      // The private audit timeline has its own gate (see audit.ts): it is never served by public status.
+      if (!dispatcher) return json(res, 404, { error: 'not_found' });
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const answer = answerAudit(
+        { config, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
+        {
+          method: req.method ?? '',
+          pathname,
+          search,
+          authorization: req.headers.authorization,
+          cookie: req.headers.cookie,
+          forwardedProto: req.headers['x-forwarded-proto'],
+        },
+      );
+      if (answer) {
+        res.writeHead(answer.status, answer.headers);
+        return res.end(answer.body);
+      }
+    }
+    // The decision inbox list: the status token or session reads it, never a control token (decision-inbox.ts). Off, the route does not exist.
+    if (route === 'decisions') {
+      if (!dispatcher || !config.decisionInbox) return json(res, 404, { error: 'not_found' });
+      if (!authenticateStatus(req, res)) return;
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const query = parseDecisionQuery(search);
+      if (!query.ok) return json(res, 400, { error: query.error });
+      return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
+    }
+    // The operator's answer to a decision: the control bearer only, never the status token or a browser session (decision-api.ts).
+    if (route === 'decisionsResolve') {
+      if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
+        return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      if (browserRequest({ origin: req.headers.origin, 'sec-fetch-site': req.headers['sec-fetch-site'] as string }))
+        return json(res, 403, { error: 'forbidden_origin' });
+      if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+        return json(res, 400, { error: 'expected_json' });
+      if (Number(req.headers['content-length']) > RESOLVE_BODY_LIMIT) {
+        req.resume();
+        return json(res, 413, { error: 'invalid_body' });
+      }
+      let raw: Buffer;
+      try {
+        raw = await readBody(req, RESOLVE_BODY_LIMIT);
+      } catch (error) {
+        return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
+      }
+      // A reason that names a credential of this server is refused: the forge token and the status and control tokens are the ones it knows.
+      const secrets = [config.controlToken, config.statusToken, config.forgeAccess?.token].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      const body = decodeResolveBody(raw.toString('utf8'), secrets);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const outcome = await dispatcher.resolveDecision(body.input, { type: 'control_token' });
+      const answer = resolveResponse(config, outcome, dispatcher.now());
+      return json(res, answer.status, answer.body);
+    }
+    if (route === 'priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
         res.setHeader('WWW-Authenticate', 'Bearer');
@@ -211,18 +350,10 @@ export function createApp(
       return json(res, result.status, result.body);
     }
 
-    const controlRead = req.method === 'GET' && pathname === '/api/control';
+    const controlRead = route === 'controlRead';
     const controlAction =
-      req.method !== 'POST'
-        ? null
-        : pathname === '/api/control/drain'
-          ? 'drain'
-          : pathname === '/api/control/pause'
-            ? 'pause'
-            : pathname === '/api/control/resume'
-              ? 'resume'
-              : null;
-    const limitsAction = pathname === '/api/control/limits' && (req.method === 'POST' || req.method === 'DELETE');
+      route === 'drain' ? 'drain' : route === 'pause' ? 'pause' : route === 'resume' ? 'resume' : null;
+    const limitsAction = route === 'limits';
     if (controlRead || controlAction || limitsAction) {
       if (!config.controlToken || !dispatcher) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
@@ -254,10 +385,12 @@ export function createApp(
           return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
         }
         const decoded = decodeJsonText(raw.toString('utf8'));
-        const body = recordFields(decoded.ok ? decoded.value : null);
         if (limitsAction) {
-          const mutation = readLimitsMutation(body, config);
-          if ('error' in mutation) return json(res, 400, mutation.error);
+          const mutation = readLimitsMutation(decoded.ok ? decoded.value : null, config);
+          if ('error' in mutation) {
+            await dispatcher.recordControlRefusal('limits_set');
+            return json(res, 400, mutation.error);
+          }
           try {
             await dispatcher.changeLimits(mutation.overrides, mutation.minutes, mutation.reason);
             return json(res, 200, limitsSnapshot(config, dispatcher.jobs, dispatcher.now()));
@@ -267,28 +400,24 @@ export function createApp(
           }
         }
         if (!controlAction) return json(res, 404, { error: 'not_found' });
-        const { reason, repository, route } = body;
-        const trimmed = typeof reason === 'string' ? reason.trim() : '';
-        if (
-          typeof reason !== 'string' ||
-          !trimmed ||
-          trimmed.length > 500 ||
-          /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) ||
-          reason.includes(config.controlToken) ||
-          (repository !== undefined && route !== undefined) ||
-          Object.keys(body).some((key) => key !== 'reason' && key !== 'repository' && key !== 'route')
-        )
+        const action = decodeControlAction(config.controlToken)(decoded.ok ? decoded.value : null);
+        if (!action.ok) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_body' });
-        const repo = typeof repository === 'string' ? repository.trim().toLowerCase() : '';
-        const label = typeof route === 'string' ? route : '';
+        }
+        const { reason, repository, route } = action.value;
+        const repo = repository?.trim().toLowerCase() ?? '';
+        const label = route ?? '';
         if (
           (repository !== undefined && !config.allowedRepos.has(repo)) ||
           (route !== undefined && !config.routes.has(label))
-        )
+        ) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_scope' });
+        }
         const scope = repo ? { repository: repo } : label ? { route: label } : {};
         try {
-          await dispatcher.changeControl(controlAction, scope, trimmed);
+          await dispatcher.changeControl(controlAction, scope, reason);
         } catch {
           logger.error('Control action could not be saved');
           return json(res, 500, { error: 'control_write_failed' });
@@ -298,7 +427,7 @@ export function createApp(
           action: controlAction,
           scope: controlKey(scope),
           actor: CONTROL_ACTOR,
-          reason: trimmed,
+          reason,
         });
       }
       return json(res, 200, {
@@ -306,7 +435,7 @@ export function createApp(
         runtime_limits: runtimeLimitSnapshot(config, dispatcher.jobs, dispatcher.now()),
       });
     }
-    if (req.method === 'GET' && pathname === '/openapi.yaml') {
+    if (route === 'openapi') {
       res.writeHead(200, {
         'content-type': 'application/yaml; charset=utf-8',
         'cache-control': 'no-store',
@@ -314,13 +443,10 @@ export function createApp(
       res.end(openapi);
       return;
     }
-    if (
-      dispatcher &&
-      req.method === 'GET' &&
-      (pathname === '/' || pathname === '/api/dashboard' || pathname?.startsWith('/assets/'))
-    ) {
+    // rou3 reads an empty path as `/`, so a request without a path is not matched.
+    if (dispatcher && (route === 'page' || route === 'dashboard' || route === 'asset')) {
       if (!authenticateStatus(req, res)) return;
-      if (pathname === '/api/dashboard') return json(res, 200, status());
+      if (route === 'dashboard') return json(res, 200, status());
       const decodedAsset = decodeDashboardAssetPath(pathname);
       if (!decodedAsset.ok) return json(res, 404, { error: 'not_found' });
       const asset = decodedAsset.value;
@@ -341,9 +467,8 @@ export function createApp(
       }
     }
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
-    const statusPath = req.url?.split('?')[0];
     const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
-    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher) {
+    if (route === 'queue' && dispatcher) {
       if (!authenticateStatus(req, res)) return;
       const selection = new URLSearchParams(req.url?.split('?').slice(1).join('?')).getAll('repository');
       if (selection.length !== 1 || !selection[0]) return json(res, 400, { error: 'repository_required' });
@@ -352,15 +477,11 @@ export function createApp(
       return json(res, 200, buildQueue(dispatcher, repository, dispatcher.now()));
     }
 
-    if (
-      req.method === 'GET' &&
-      (statusPath === '/status' || statusPath === '/status.json' || req.url === '/metrics') &&
-      dispatcher
-    ) {
+    if ((route === 'status' || route === 'statusJson' || route === 'metrics') && dispatcher) {
       // With STATUS_TOKEN: `Authorization: Bearer <token>`, or basic auth with the token as password (so that a browser can open it).
       if (!authenticateStatus(req, res)) return;
       const npmArtifacts = await readNpmArtifacts?.();
-      if (req.url === '/metrics') {
+      if (route === 'metrics') {
         res.writeHead(200, {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
           'cache-control': 'no-store',
@@ -375,7 +496,6 @@ export function createApp(
               dispatcher.workspace.enabled ? dispatcher.workspace : null,
               dispatcher.idleReporter.idleState(),
             ),
-            ...(e2e?.gauges() ?? []),
             ...(npmArtifacts
               ? [
                   {
@@ -403,24 +523,14 @@ export function createApp(
         );
       }
       const snapshot = { ...status(showAll), ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}) };
-      if (statusPath === '/status.json') return json(res, 200, snapshot);
+      if (route === 'statusJson') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
       });
       return res.end(renderStatus(snapshot));
     }
-    // The end-to-end suite on demand (E2E_REPO). It changes a test repository, so it takes only the bearer token of STATUS_TOKEN (never the
-    // session cookie of the status page, which another site could ride on), and it does not exist without that token.
-    if (req.method === 'POST' && req.url?.split('?')[0] === '/e2e/run') {
-      if (!e2e?.repository) return json(res, 404, { error: 'not_found' });
-      if (!config.statusToken) return json(res, 403, { error: 'status_token_required' });
-      if (!hasToken(req.headers.authorization, config.statusToken)) return json(res, 401, { error: 'unauthorized' });
-      const started = e2e.start('manual');
-      if (started.status === 'started') return json(res, 202, { status: 'started', scenarios: started.scenarios });
-      return json(res, 409, { status: started.status });
-    }
-    if (req.method !== 'POST' || req.url !== forge.webhookPath) {
+    if (route !== 'webhook') {
       return json(res, 404, { error: 'not_found' });
     }
     if (!decodeJsonContentType(String(req.headers['content-type'] || '')).ok) {
@@ -866,6 +976,50 @@ export function createApp(
         }
       }
     }
+    // A merged pull request with a release or hotfix label is a ticket trigger. Other merges take the ordinary path below, which ignores them.
+    if (config.releaseTickets && ticketForge && ticketJournal && event === 'pull_request') {
+      const merged = normalizeMergedPull(body, config.allowedRepos);
+      if (merged) {
+        const id = forge.deliveryId(req.headers, raw, event);
+        const key = merged.repository + ':' + id;
+        const state = store.acquire(key);
+        if (state === 'completed') {
+          delivered('duplicate');
+          return json(res, 200, { status: 'duplicate', delivery_id: id });
+        }
+        if (state === 'inflight') {
+          delivered('failed');
+          return json(res, 503, { error: 'delivery_in_progress' });
+        }
+        try {
+          const outcome = await handleTicketMerge({
+            merge: merged,
+            settings: config.releaseRepos.get(merged.repository),
+            labels: {
+              releaseLabel: config.releaseTickets.releaseLabel,
+              hotfixLabel: config.releaseTickets.hotfixLabel,
+            },
+            releaseAllowedSenders: config.releaseAllowedSenders,
+            allowedSenders: config.allowedSenders,
+            forge: ticketForge,
+            journal: ticketJournal,
+            instance: 'default',
+            dry: isDry(config, merged.repository),
+            logger,
+          });
+          remember();
+          await store.mark(key);
+          delivered(outcome.status === 'released' || outcome.status === 'already_released' ? 'accepted' : 'ignored');
+          return json(res, 202, { status: outcome.status, reason: outcome.reason, delivery_id: id });
+        } catch {
+          delivered('failed');
+          logger.error('Release ticket merge failed');
+          return json(res, 500, { error: 'ticket_failed' });
+        } finally {
+          store.release(key);
+        }
+      }
+    }
     const normalized = forge.normalizeEvent(
       event,
       body,
@@ -1047,5 +1201,7 @@ export function createApp(
           : config.statusPublic,
       () => JSON.stringify(status()),
     );
+  // The release watch's timer ends with the server (index.ts closes the server on SIGTERM and SIGINT).
+  server.on('close', () => artifactWatch?.stop());
   return server;
 }

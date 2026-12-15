@@ -3,8 +3,8 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RunHistory } from '../src/agent/run-history.ts';
-import { collectTicketSnapshot } from '../src/agent/ticket-snapshot.ts';
+import { RunHistory } from '#src/agent/run-history.js';
+import { collectTicketSnapshot } from '#src/agent/ticket-snapshot.js';
 
 const now = Date.parse('2026-12-11T19:00:00Z');
 const repo = 'owner/repo';
@@ -125,13 +125,7 @@ test('invalid snapshot inputs mark partial snapshots and preserve safe metadata'
     undefined,
   );
 
-  const withoutPagination = await collectTicketSnapshot(
-    { getIssue: async () => issue },
-    repo,
-    12,
-    now,
-    [secret],
-  );
+  const withoutPagination = await collectTicketSnapshot({ getIssue: async () => issue }, repo, 12, now, [secret]);
   assert.equal(withoutPagination?.complete, false);
   assert.deepEqual(withoutPagination?.partial_reasons, ['pagination_unavailable', 'comment_count_mismatch']);
 
@@ -152,15 +146,16 @@ test('invalid snapshot inputs mark partial snapshots and preserve safe metadata'
   const invalidComments = await collectTicketSnapshot(
     {
       getIssue: async () => issue,
-      listIssueCommentPage: async () => ({
-        comments: [
-          null,
-          { id: 0, body: 'invalid id' },
-          { id: 1, body: 42 },
-          { id: 2, body: 'ok', created_at: 'invalid', user: null },
-        ],
-        hasMore: false,
-      }) as unknown as { comments: never[]; hasMore: boolean },
+      listIssueCommentPage: async () =>
+        ({
+          comments: [
+            null,
+            { id: 0, body: 'invalid id' },
+            { id: 1, body: 42 },
+            { id: 2, body: 'ok', created_at: 'invalid', user: null },
+          ],
+          hasMore: false,
+        }) as unknown as { comments: never[]; hasMore: boolean },
     },
     repo,
     12,

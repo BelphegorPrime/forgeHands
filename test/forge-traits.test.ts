@@ -1,10 +1,10 @@
 // What the core may ask of a forge instead of its name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { forgeTraits } from '../src/forge/traits.ts';
-import { collectDigest } from '../src/notify/digest.ts';
-import { pullUrl } from '../src/notify/index.ts';
-import { forgeItemUrl } from '../src/server/forge-links.ts';
+import { forgeTraits } from '#src/forge/traits.js';
+import { collectDigest } from '#src/notify/digest.js';
+import { pullUrl } from '#src/notify/index.js';
+import { forgeItemUrl } from '#src/server/forge-links.js';
 
 const access = { url: 'https://forge.example', token: 'tok' };
 const configOf = (forge: 'forgejo' | 'gitea' | 'gitlab') => ({ forge, forgeAccess: access }) as never;

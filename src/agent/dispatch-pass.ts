@@ -1,22 +1,25 @@
 import type { Forge } from '../forge/index.ts';
+import { isReleasePlanAgentJob } from '../release/plan-agent.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
-import { expireControlLimits } from './control-limits.ts';
-import type { ProviderBreaker } from './provider-breaker.ts';
-import type { CloneBreaker } from './clone-breaker.ts';
-import type { RunHistory } from './run-history.ts';
-import type { Workspace } from './workspace.ts';
-import type { RunLifecycle } from './run-lifecycle.ts';
-import type { WaitKeeper } from './wait-keeper.ts';
-import type { Scheduler } from './scheduler.ts';
-import type { IdleReporter } from './idle.ts';
 import type { BranchRefresher } from './branch-refresh.ts';
-import type { Merger } from './merge.ts';
-import type { TicketCleanup } from './ticket-cleanup.ts';
+import type { CloneBreaker } from './clone-breaker.ts';
+import { expireControlLimits } from './control-limits.ts';
+import type { DecisionWorkflow } from './decision-workflow.ts';
 import type { EpicGaps } from './epic-gaps.ts';
+import type { IdleReporter } from './idle.ts';
+import type { Merger } from './merge.ts';
+import type { ProviderBlocks } from './provider-blocks.ts';
+import type { ProviderBreaker } from './provider-breaker.ts';
 import type { Reminder } from './remind.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
-import { isReleasePlanAgentJob } from '../release/plan-agent.ts';
+import type { RunHistory } from './run-history.ts';
+import type { RunLifecycle } from './run-lifecycle.ts';
+import type { Scheduler } from './scheduler.ts';
+import type { BranchCleanup } from './branch-cleanup.ts';
+import type { TicketCleanup } from './ticket-cleanup.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
+import type { Workspace } from './workspace.ts';
 
 /** Marks a start that is already inside the dispatch lock (see Dispatcher.startJob). */
 export const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');
@@ -39,9 +42,12 @@ export interface DispatchPassHost {
   readonly branchRefresher: BranchRefresher;
   readonly merger: Merger;
   readonly ticketCleanup: TicketCleanup;
+  readonly branchCleanup: BranchCleanup;
   readonly epicGaps: EpicGaps;
+  readonly providerBlocks: Pick<ProviderBlocks, 'sweep'>;
   readonly reminder: Reminder;
   readonly revertKeeper: RevertKeeper;
+  readonly decisions: Pick<DecisionWorkflow, 'reconcile'>;
   cloneBreakerHydrated: boolean;
   markStarted(now: number): void;
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']>;
@@ -86,8 +92,10 @@ export class DispatchPass {
       .filter((entry) => entry.status === 'waiting' && entry.waiting_for_run)) {
       if (await this.host.scheduler.releaseDeferred(job, now)) changed = true;
     }
+    // Expiry and the queueing of confirmed retries run before the queued jobs start, so a retry starts in the same pass.
+    await this.host.decisions.reconcile();
     this.host.waitKeeper.depReads = 0;
-    await this.host.waitKeeper.reconcileStaleSelfWaits();
+    await this.host.waitKeeper.reconcileCachedSelfWaits();
     if (await this.host.waitKeeper.breakWaitCycles()) changed = true;
     if (await this.host.waitKeeper.refreshLocalPriorityWaits()) changed = true;
     // Each queued job is tried at most once per pass; what to try next is decided by pickNext.
@@ -110,7 +118,10 @@ export class DispatchPass {
     if (await this.host.ticketCleanup.archiveOld(now)) changed = true;
     if (await this.host.ticketCleanup.deleteOld(now)) changed = true;
     if (await this.host.ticketCleanup.sweepClosed(now)) changed = true;
+    await this.host.branchCleanup.sweep(now);
     if (await this.host.epicGaps.sweep(now)) changed = true;
+    // A provider block whose tier has recovered goes back to the queue (see provider-blocks.ts).
+    if (await this.host.providerBlocks.sweep()) changed = true;
     if (await this.host.reminder.run(now)) changed = true;
     if (await this.host.sendDigest(now)) changed = true;
     if (await this.host.revertKeeper.checkRevertRate(now)) changed = true;

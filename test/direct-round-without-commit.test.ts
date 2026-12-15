@@ -1,21 +1,22 @@
 // @ts-nocheck -- shares the direct replay fixtures.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   CHANGES,
-  ESCALATE,
+  commentsOf,
   ctx,
+  ESCALATE,
   env,
   fakeApi,
   fakeForgejo,
-  commentsOf,
   prEvent,
   quiet,
   starts,
@@ -27,7 +28,7 @@ const pull = (sha) => ({ state: 'open', merged: false, head: { sha } });
 
 async function roundMetrics(dispatcher, event) {
   const config = loadConfig(env());
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/metrics`);
@@ -84,7 +85,7 @@ async function replay(
   });
   const api = fakeApi();
   const dispatch = (store) =>
-    new Dispatcher(
+    createDispatcher(
       config,
       store,
       (url, request) => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessReviewedCatalogPair, type VerifiedCatalogReview } from '../src/catalog/review.ts';
-import { captureCatalogRevision } from '../src/catalog/snapshot.ts';
+import { assessReviewedCatalogPair, type VerifiedCatalogReview } from '#src/catalog/review.js';
+import { captureCatalogRevision } from '#src/catalog/snapshot.js';
 
 const repository = 'fixture/catalog';
 const head = 'a'.repeat(40);

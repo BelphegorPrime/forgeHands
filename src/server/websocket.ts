@@ -1,15 +1,20 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { z } from 'zod';
+import { type Decoder, decodeWith } from '../utils/decoder.ts';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-// Preserve the upgrade handler's base64 decoding and length check; authorization is separate.
-const decodeWebSocketKey: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  return Buffer.from(input, 'base64').length === 16 ? { ok: true, value: input } : decodeIssue('invalid_format');
-};
+// A client nonce is 16 random bytes, which encode to exactly 24 base64 characters ending in "==". Buffer.from skips characters outside the alphabet, so the shape is checked first, then the decoded length.
+const WEBSOCKET_KEY = /^[A-Za-z0-9+/]{22}==$/;
+
+export const decodeWebSocketKey: Decoder<string> = decodeWith(
+  z.string().superRefine((key, ctx) => {
+    if (!WEBSOCKET_KEY.test(key) || Buffer.from(key, 'base64').length !== 16)
+      ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
+  }),
+);
 
 function frame(opcode: number, payload: Buffer): Buffer {
   const header = payload.length < 126 ? 2 : payload.length <= 0xffff ? 4 : 10;

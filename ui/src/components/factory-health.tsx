@@ -1,17 +1,6 @@
-import {
-  Activity,
-  CircleCheck,
-  ClipboardCheck,
-  FlaskConical,
-  GitMerge,
-  Hand,
-  Layers3,
-  Timer,
-  Undo2,
-  UserRound,
-} from 'lucide-react';
+import { Activity, CircleCheck, ClipboardCheck, GitMerge, Hand, Layers3, Timer, Undo2, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { ageText, countRows, operatorRows, percent, reasonLabel, revertRows, scenarioText } from '../factory-view.ts';
+import { ageText, countRows, operatorRows, percent, reasonLabel, revertRows } from '../factory-view.ts';
 import type { DashboardStatus } from '../types.ts';
 import { ForgeLink, LinkedText } from './forge-link.tsx';
 import { Badge } from './ui/badge.tsx';
@@ -393,68 +382,6 @@ function EpicCard({ status }: { status: DashboardStatus }) {
   );
 }
 
-// The end-to-end suite: whether it runs, and the last run per scenario.
-function E2eCard({ status }: { status: DashboardStatus }) {
-  const e2e = status.e2e;
-  return (
-    <HealthCard
-      id="factory-e2e"
-      icon={FlaskConical}
-      title="End-to-end suite"
-      subtitle="Scenario checks against a test repository"
-    >
-      {!e2e ? (
-        <None text="Off (E2E_REPO is not set)" />
-      ) : (
-        <>
-          <p className="health-note">
-            Repository {e2e.repository}, version {e2e.version}, scenarios {e2e.scenarios.join(', ') || 'none'}
-            {e2e.running && ' · running since ' + shortDate(e2e.running.since)}
-          </p>
-          {e2e.last ? (
-            <>
-              <p className="health-note">
-                Last run {shortDate(e2e.last.at)} ({e2e.last.trigger}), version {e2e.last.version}
-              </p>
-              {e2e.last.error && <p className="health-error">{e2e.last.error}</p>}
-              <ul className="health-list">
-                {e2e.last.results.map((result) => (
-                  <li key={result.scenario}>
-                    <strong>{result.scenario}</strong>{' '}
-                    <Badge
-                      variant={
-                        result.ok === null ? 'warning' : result.ok && result.cleanup === 'ok' ? 'success' : 'danger'
-                      }
-                    >
-                      {result.ok === null ? 'inconclusive' : result.ok ? 'ok' : 'failed'}
-                    </Badge>
-                    <span className="table-muted">
-                      {' '}
-                      {result.ok === null
-                        ? [
-                            result.reason && reasonLabel(result.reason),
-                            result.cleanup === 'ok'
-                              ? 'cleanup ok'
-                              : 'cleanup failed' + (result.cleanup_reason ? ': ' + result.cleanup_reason : ''),
-                          ]
-                            .filter(Boolean)
-                            .join(', ')
-                        : scenarioText({ ...result, ok: result.ok })}
-                    </span>
-                    {result.notes && <p className="health-note">{result.notes}</p>}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <None text="No run yet" />
-          )}
-        </>
-      )}
-    </HealthCard>
-  );
-}
-
 function CountList({
   heading,
   rows,
@@ -578,7 +505,7 @@ export function WaitingForHuman({ status, project }: { status: DashboardStatus; 
   );
 }
 
-// The factory health area: the watchdogs, merge decisions, revert rate, hand-backs, pre-flight, epic review and the end-to-end suite.
+// The factory health area: the watchdogs, merge decisions, revert rate, hand-backs, pre-flight and epic review.
 export function FactoryHealth({ status }: { status: DashboardStatus }) {
   return (
     <section className="factory-health" id="factory" aria-label="Factory health">
@@ -597,7 +524,6 @@ export function FactoryHealth({ status }: { status: DashboardStatus }) {
         <HandbackCard status={status} />
         <PreflightCard status={status} />
         <EpicCard status={status} />
-        <E2eCard status={status} />
       </div>
     </section>
   );

@@ -9,16 +9,16 @@ import {
   historyBlockLines,
   type PromptHistory,
   readPromptHistory,
-} from '../src/agent/prompt.ts';
+} from '#src/agent/prompt.js';
 import {
   buildDigest,
   historyRepositoryDir,
   historyRoot,
   RunHistory,
   type RunHistorySnapshot,
-} from '../src/agent/run-history.ts';
-import { loadConfig } from '../src/config.ts';
-import type { DirectConfig, ForgeEvent } from '../src/types.ts';
+} from '#src/agent/run-history.js';
+import { loadConfig } from '#src/config.js';
+import type { DirectConfig, ForgeEvent } from '#src/types.js';
 import { build, ctx, event as directEvent, starts } from './helpers/direct.ts';
 
 const repository = 'owner/hello';

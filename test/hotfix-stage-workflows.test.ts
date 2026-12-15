@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { hotfixStageWorkflow, requireHotfixStageWorkflows } from '../src/release/hotfix/stage-workflows.ts';
+import { hotfixStageWorkflow, requireHotfixStageWorkflows } from '#src/release/hotfix/stage-workflows.js';
 
 test('staging refuses to start when a release repository lacks the stage workflow', async () => {
   const checked: string[] = [];

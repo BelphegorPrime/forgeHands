@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The SMTP client against a real loopback server written here. The key pair under test/fixtures is a throwaway self-signed one for 127.0.0.1 and localhost.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import net from 'node:net';
-import tls from 'node:tls';
 import http from 'node:http';
-import { SmtpChannel, quotedPrintable, dotStuff, encodeSubject, headerValue, isAddress } from '../src/notify/smtp.ts';
-import { WebhookChannel } from '../src/notify/webhook.ts';
+import net from 'node:net';
+import { test } from 'node:test';
+import tls from 'node:tls';
+import { dotStuff, encodeSubject, headerValue, isAddress, quotedPrintable, SmtpChannel } from '#src/notify/smtp.js';
+import { WebhookChannel } from '#src/notify/webhook.js';
 
 const KEY = readFileSync(new URL('./fixtures/smtp-throwaway-test-key.pem', import.meta.url));
 const CERT = readFileSync(new URL('./fixtures/smtp-throwaway-test-cert.pem', import.meta.url));
@@ -398,7 +398,7 @@ test('webhook channel: posts the message as JSON with the optional Authorization
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + srv.address().port + '/hook/secret-path-token';
   try {
-    await new WebhookChannel(url, 'Bearer tok-1').send({
+    await new WebhookChannel(url, 'Bearer tok-1', fetch).send({
       kind: 'blocked',
       subject: 'S',
       text: 'T',
@@ -407,12 +407,12 @@ test('webhook channel: posts the message as JSON with the optional Authorization
     assert.deepEqual(seen[0].body, { subject: 'S', text: 'T', link: 'https://x/y', kind: 'blocked' });
     assert.equal(seen[0].auth, 'Bearer tok-1');
     assert.equal(seen[0].type, 'application/json');
-    await new WebhookChannel(url, null).send({ kind: 'digest', subject: 'S', text: 'T' });
+    await new WebhookChannel(url, null, fetch).send({ kind: 'digest', subject: 'S', text: 'T' });
     assert.equal(seen[1].auth, undefined);
     assert.equal(seen[1].body.link, null);
     status = 500;
     await assert.rejects(
-      new WebhookChannel(url, 'Bearer tok-1').send({ kind: 'digest', subject: 'S', text: 'T' }),
+      new WebhookChannel(url, 'Bearer tok-1', fetch).send({ kind: 'digest', subject: 'S', text: 'T' }),
       (error) => {
         assert.match(error.message, /HTTP 500/);
         assert.doesNotMatch(error.message, /secret-path-token|tok-1/);
@@ -423,7 +423,7 @@ test('webhook channel: posts the message as JSON with the optional Authorization
     srv.close();
   }
   await assert.rejects(
-    new WebhookChannel('http://127.0.0.1:1/secret-path-token', 'Bearer tok-1').send({
+    new WebhookChannel('http://127.0.0.1:1/secret-path-token', 'Bearer tok-1', fetch).send({
       kind: 'digest',
       subject: 'S',
       text: 'T',

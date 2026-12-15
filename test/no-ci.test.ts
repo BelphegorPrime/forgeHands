@@ -1,16 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';
 const SECURITY = '66666666-6666-4666-8666-666666666666';
@@ -23,6 +24,7 @@ let clock;
 let logs;
 let openhands;
 let world;
+let dispatchers;
 const logger = {
   error(...args) {
     logs.push(args.join(' '));
@@ -104,7 +106,8 @@ async function build(extra = {}) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
+  dispatchers.push(dispatcher);
   return { config, jobs, dispatcher };
 }
 const branchPush = (options = {}, payload = {}) =>
@@ -129,9 +132,15 @@ beforeEach(async () => {
   clock = 1_000_000;
   logs = [];
   openhands = [];
+  dispatchers = [];
   world = freshWorld();
 });
-afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+afterEach(async () => {
+  // A queued delivery wakes the dispatcher in the background. Drain those passes before the next test replaces the fake
+  // Forgejo and OpenHands, or a previous fixture's job would start a review in the next test's list.
+  await Promise.all(dispatchers.map((dispatcher) => dispatcher.exclusive(() => Promise.resolve())));
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
 
 test('a push to an agent branch in a repository without workflows starts the review once per commit', async () => {
   const { dispatcher, jobs } = await build();
@@ -279,7 +288,7 @@ test('an unreadable Forgejo starts no review and the next event tries again', as
 });
 
 test('only the head of an open pull request of an agent or a bot counts, and only from a sender who may trigger', async () => {
-  const { dispatcher } = await build({
+  const { dispatcher, jobs } = await build({
     ALLOWED_SENDERS: 'forgehands',
     BOT_AUTHORS: 'renovate',
     BOT_BRANCH_PREFIXES: 'renovate/',
@@ -294,12 +303,14 @@ test('only the head of an open pull request of an agent or a bot counts, and onl
   assert.equal(await dispatcher.onBranchPush(branchPush()), 'not_an_agent_branch');
   world.pulls = [pull()];
   assert.equal(await dispatcher.onBranchPush(branchPush({}, { sender: { login: 'mallory' } })), 'sender_not_allowed');
+  assert.deepEqual(jobs.list(), [], 'a stranger contributes no job');
   // other branches are no event, nor are the default branch, a deletion, another repository or a switch that is off
   assert.equal(branchPush({}, { ref: 'refs/heads/feature/x' }), null);
   assert.equal(branchPush({}, { ref: 'refs/heads/main' }), null);
   assert.equal(branchPush({}, { after: '0'.repeat(40) }), null);
   assert.equal(branchPush({}, { repository: { full_name: 'other/repo', default_branch: 'main' } }), null);
   assert.equal(branchPush({ branchPushes: false }), null);
+  assert.equal(jobs.list().length, 0);
   assert.equal(reviews().length, 0);
 });
 
@@ -405,18 +416,25 @@ test('end to end: the push webhook of an agent branch starts the review, a stran
     return [response.status, (await response.json()).status];
   };
   const serve = async (extra) => {
-    const { config, dispatcher } = await build(extra);
-    const server = createApp(config, new DeliveryStore(config.dataFile), undefined, logger, dispatcher);
+    const { config, dispatcher, jobs } = await build(extra);
+    const server = createApp(config, new DeliveryStore(config.dataFile), fetch, logger, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    return { server, dispatcher };
+    return { server, dispatcher, jobs };
   };
   const on = await serve({ ALLOWED_SENDERS: 'forgehands' });
   try {
     assert.deepEqual(await hook(on.server, 'mallory', 'p1'), [202, 'sender_not_allowed']);
+    assert.deepEqual(on.jobs.list(), [], 'a stranger contributes no job');
     assert.deepEqual(await hook(on.server, 'forgehands', 'p2'), [202, 'queued']);
     assert.deepEqual(await hook(on.server, 'forgehands', 'p3'), [202, 'duplicate_job']);
+    assert.deepEqual(
+      on.jobs.list().map((job) => job.key),
+      ['owner/hello#26:ci:success:abcdef01'],
+      'one job for the head, whatever the delivery',
+    );
     await on.dispatcher.tick();
     assert.equal(reviews().length, 1);
+    assert.match(reviews()[0].initial_message.content[0].text, new RegExp(SHA));
   } finally {
     await new Promise((resolve) => on.server.close(resolve));
   }

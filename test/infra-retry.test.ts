@@ -1,20 +1,22 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+import { test } from 'node:test';
 import {
   INFRA_RETRY_DELAYS_MS,
   PROVIDER_RETRY_INTERVAL_MS,
   PROVIDER_RETRY_WINDOW_MS,
   retryInfra,
   silentModelMinutes,
-} from '../src/agent/infra-failure.ts';
-import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
+} from '#src/agent/infra-failure.js';
+import { ERROR_RETRY_DELAY_MS } from '#src/agent/run-states.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
+  API,
   buildQuota,
   commentsOf,
   ctx,
@@ -25,6 +27,7 @@ import {
   falling,
   quiet,
   reviewJob,
+  starts,
 } from './helpers/direct.ts';
 
 const worker = () => ({
@@ -119,6 +122,16 @@ test('a provider failure after the three retries is retried every two hours and 
   dispatcher.markForHuman = async (_event, _text, reason) => {
     reasons.push(reason);
   };
+  // The hand-over records the block with the tier of the job's route, so that the release can check it later.
+  const recorded = [];
+  dispatcher.providerBlocks = {
+    watermark: async () => 0,
+    record: async (_job, tier) => {
+      recorded.push(tier);
+      return true;
+    },
+    sweep: async () => false,
+  };
   for (const delay of INFRA_RETRY_DELAYS_MS) {
     await dispatcher.tick();
     assert.equal(job.next_try, ctx.clock + delay);
@@ -143,6 +156,59 @@ test('a provider failure after the three retries is retried every two hours and 
   assert.equal(job.result, 'error');
   assert.equal(job.infra_retry, 5);
   assert.deepEqual(reasons, ['infrastructure']);
+  assert.deepEqual(recorded, ['free']);
+});
+
+// A released provider block starts its job again on the next tick: the release runs in the dispatch pass after the start, so the job waits one tick.
+test('a released provider block starts its job again on the next tick', async () => {
+  const labels = [{ id: 86, name: 'ai:blocked' }];
+  const timeline = [];
+  const entry = (id, body, login) => ({
+    id,
+    type: 'label',
+    body,
+    created_at: new Date(ctx.clock).toISOString(),
+    label: { id: 86, name: 'ai:blocked' },
+    user: { login },
+  });
+  const t = await buildQuota([], 'jobs.json', {
+    ['GET /api/v1/user']: { login: 'ForgeHands' },
+    ['GET ' + API + '/issues/26/timeline']: (u) => (u.searchParams.get('page') === '1' ? timeline : []),
+    ['GET ' + API + '/issues/26/labels']: () => labels,
+    ['DELETE ' + API + '/issues/26/labels/86']: () => {
+      labels.length = 0;
+      timeline.push(entry(timeline.length + 1, '', 'ForgeHands'));
+      return {};
+    },
+  });
+  const { dispatcher, jobs } = t;
+  // The job ran out of provider retries; its hand-over added the blocked label and the run watcher records the block.
+  const job = jobs.add({
+    ...worker(),
+    status: 'failed',
+    result: 'error',
+    attempts: 0,
+    infra_retry: 5,
+    infra_kind: 'provider',
+  });
+  const mark = await dispatcher.providerBlocks.watermark(job);
+  timeline.push(entry(timeline.length + 1, '1', 'ForgeHands'));
+  labels.push({ id: 86, name: 'ai:blocked' });
+  assert.equal(await dispatcher.providerBlocks.record(job, 'free', mark), true);
+  // The tier recovers after the block was set; the breaker itself has its own tests.
+  ctx.clock += 60000;
+  const recoveredAt = ctx.clock - 1000;
+  dispatcher.providerBreaker.recoveryClosedAt = () => recoveredAt;
+
+  await dispatcher.tick();
+  assert.equal(job.status, 'queued');
+  assert.equal(job.infra_retry, 0);
+  assert.deepEqual(labels, []);
+  assert.equal(starts().length, 0, 'the release itself starts nothing');
+
+  await dispatcher.tick();
+  assert.equal(job.status, 'running');
+  assert.equal(starts().length, 1);
 });
 
 test('unknown error still uses the ordinary retry', async () => {
@@ -219,7 +285,7 @@ async function buildSilentFallback(events) {
     if (target.pathname.endsWith('/events/search')) return Response.json({ items: events });
     return api(url, request);
   };
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 async function runningWorker(events, resumed = false, { minutes = 30, build = buildQuota } = {}) {
   const t = await build(events);

@@ -1,5 +1,5 @@
-import { agentBranch } from '../../utils/bot-rules.ts';
 import type { HotfixWorkerBinding } from '../../types/contracts.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import { matchTag } from '../semver.ts';
 
 export const hotfixWorkerEvent = 'issue.hotfix-worker';

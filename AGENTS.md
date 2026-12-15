@@ -1,13 +1,14 @@
 # AGENTS.md
 
-ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, run by type stripping. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
+ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, compiled by `tsc` into `dist/` and run by Node. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
 
 For a quick operational reference, start at the [OKF knowledge index](knowledge/index.md). After editing files under `knowledge/`, regenerate and commit the inventory with `node tools/okf-inventory.mjs --write`.
 
 ## Rules of the project
 
 - **Prefer Node's standard library.** Use the existing runtime dependencies only where required; the service container reuses TSyringe. Prefer Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/utils/glob.ts`.
-- **Erasable TypeScript only.** Node strips the types and runs the files as they are; nothing is built. `tsconfig.json` enforces `erasableSyntaxOnly`: use `type`, `interface` and plain classes, and import with the `.ts` extension. Enums, namespaces and constructor parameter properties are not erasable, so they are out.
+- **Compiled, typed TypeScript.** `tsc` compiles `src/` to `dist/` in the Docker builder stage and for the tests; Node runs the compiled output, not the sources (see [docs/adr/dependency-injection-autowiring.md](docs/adr/dependency-injection-autowiring.md)). Use `type`, `interface` and plain classes, and keep the `.ts` extension in imports. Decorators are used only for the container (`@injectable()`, `@inject()`). Enums and namespaces stay out of the code. Tests import the compiled backend through `#src/*.js`; a test file itself stays type-stripped and has no decorator syntax.
+- **Dependencies come from the container.** Classes that the application builds are `@injectable()` and receive their collaborators through the constructor. Only the composition root in `src/runtime/` creates a container or resolves from it. A value that is not a class is registered under a typed `Token<T>`, never an unchecked cast. A service that holds a resource implements `dispose()`, and the composition root disposes it at shutdown.
 - **Policy lives in operator-owned ForgeHands configuration, never in the repository it acts on.** Routes, limits, `MERGE_POLICY` and who may trigger come from environment settings or the trusted mounted config file. Do not mount that file from an agent checkout. Secrets stay in the environment.
 - **Text from the forge is untrusted input.** Issue and pull request text, comments and bot changelogs go into prompts between markers and are labelled as data. Only `ALLOWED_SENDERS` (else the sender of the label) can steer an agent.
 - **A human is mentioned only when one is needed** (`HUMAN_LOGIN`). Every new hand-over goes through `handOver` (`src/agent/handover.ts`, via `markForHuman`) or `remark`, so this stays in one place.
@@ -32,6 +33,7 @@ For a quick operational reference, start at the [OKF knowledge index](knowledge/
 - A behaviour change updates its README section in the same pull request.
 - An API change (a route, a parameter, a status code, or a field of /status.json or /api/dashboard) updates openapi.yaml in the same pull request; the tests in test/openapi-*.test.ts check it.
 - The primary repository is on Forgejo; GitHub is a push mirror that builds the image (`.github/workflows/ghcr.yml`). Branches and pull requests go to Forgejo only, since the mirror overwrites anything pushed to GitHub.
+- A pull request that changes behaviour adds one entry per change under `## Unreleased` in `CHANGELOG.md` (Added, Changed or Fixed, one or two plain sentences, in the same pull request). The maintainer renames that heading to the release's version in the release commit.
 - Releases are a separate `chore: release vX.Y.Z` commit that bumps `package.json` and `package-lock.json` and adds the release's section to `CHANGELOG.md`, made by the maintainer. Feature branches leave the version alone. A change an operator has to act on also gets a section in `docs/UPGRADING.md`, written in the same pull request as the change, or in a pull request of its own when the change is a release's. A prerelease image is tagged without the leading `v` (`1.0.0-rc.1`), a final one with it (`v1.0.0`).
 
 ## Working unattended
@@ -40,4 +42,4 @@ Nobody answers questions while an agent runs. Take the most reasonable reading o
 
 ## Operator decisions
 
-Read [docs/decisions.md](docs/decisions.md) before asking the operator anything: decisions recorded there are binding and are not asked again. New operator decisions are added there.
+Read [docs/decisions.md](docs/decisions.md) before asking the operator anything: decisions recorded there are binding and are not asked again. New operator decisions are added there as short entries. A decision with real alternatives also gets an ADR in `docs/adr/` (see [docs/adr/README.md](docs/adr/README.md)), linked from its entry. Superseded entries are removed from `docs/decisions.md`.

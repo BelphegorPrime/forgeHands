@@ -1,5 +1,5 @@
 import type { StateFiles } from '../runtime/files.ts';
-import { decodeRecord } from '../utils/decoder.ts';
+import { isRecord } from '../utils/records.ts';
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -17,9 +17,9 @@ export class DeliveryStore {
   }
   async load(): Promise<void> {
     try {
-      const rows = decodeRecord(JSON.parse(await this.files.readText(this.file)));
-      if (!rows.ok) throw Error('Invalid delivery store');
-      for (const [key, value] of Object.entries(rows.value)) {
+      const rows: unknown = JSON.parse(await this.files.readText(this.file));
+      if (!isRecord(rows)) throw Error('Invalid delivery store');
+      for (const [key, value] of Object.entries(rows)) {
         if (typeof value === 'number' && value > Date.now() - TTL_MS) this.records.set(key, value);
       }
     } catch (error) {

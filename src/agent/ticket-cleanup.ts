@@ -97,8 +97,7 @@ export class TicketCleanup {
     return true;
   }
 
-  // The runs of an issue ("repo#n") that wait or are queued are dropped: the end-to-end suite closes its tickets this way, and a closed ticket's
-  // queued run would otherwise start later. A running run is left alone (it cannot be stopped from here). Dry runs change nothing.
+  // The runs of an issue ("repo#n") that wait or are queued are dropped: a closed ticket's queued run would otherwise start later. A running run is left alone (it cannot be stopped from here). Dry runs change nothing.
   // Returns how many were dropped.
   async dropQueuedOf(repository: string, number: number): Promise<number> {
     if (isDry(this.host.config, repository)) return 0;
@@ -126,42 +125,6 @@ export class TicketCleanup {
     this.host.logger.error(ticket + ': closed while its runs were queued, ' + jobs.length + ' queued run(s) dropped');
     await this.host.jobs.persist(now);
     return jobs.length;
-  }
-
-  // E2E cleanup selects only active ledger jobs belonging to the interrupted run's ticket or pull-request scope.
-  // PR events use their actual pull-request number; issue-key matching stays exact to avoid numeric substring collisions.
-  e2eJobs(repository: string, tickets: readonly number[], pulls: readonly number[]): Job[] {
-    if (!tickets.length && !pulls.length) return [];
-    const repo = repository.toLowerCase();
-    const ticketKeys = new Set(tickets.map((number) => repo + '#' + number));
-    const pullNumbers = new Set(pulls);
-    return this.host.jobs.list(true).filter((job) => {
-      if (job.status !== 'running' && job.status !== 'queued' && job.status !== 'waiting') return false;
-      if (job.event.repository.full_name.toLowerCase() !== repo) return false;
-      if (job.event.pull_request) return pullNumbers.has(job.event.pull_request.number);
-      return ticketKeys.has(job.key.toLowerCase().split(':')[0]);
-    });
-  }
-
-  // Interrupted E2E runs must not leave unstarted jobs to run on a later pass.
-  async dropUnstartedE2eJobs(jobs: readonly Job[]): Promise<void> {
-    const kept = jobs.filter((job) => (job.status === 'queued' || job.status === 'waiting') && !job.conversation_id);
-    if (!kept.length) return;
-    const now = this.host.now();
-    let changed = false;
-    for (const job of kept) {
-      if (isDry(this.host.config, job.event.repository.full_name)) continue;
-      Object.assign(job, {
-        status: 'deleted',
-        finished: now,
-        result: 'dropped: the end-to-end run was interrupted before this run started',
-      });
-      delete job.waiting_for;
-      delete job.waiting_for_files;
-      delete job.waiting_for_run;
-      changed = true;
-    }
-    if (changed) await this.host.jobs.persist(now);
   }
 
   // The same for a ticket of the ledger ("repo#n" or "repo!pr<n>"), as the ledger sync names it.

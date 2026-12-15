@@ -11,6 +11,7 @@ export type ServerDispatcher = Pick<
   | 'changeControl'
   | 'changeLimits'
   | 'enqueueReleasePlanAgent'
+  | 'handOverTarget'
   | 'stageHeldHotfix'
   // Webhook entries: the forge events the server routes to the dispatcher
   | 'approve'
@@ -25,6 +26,9 @@ export type ServerDispatcher = Pick<
   | 'onEpicReviewRequest'
   | 'onReview'
   | 'recordLabels'
+  // The operator's decision answers (POST /api/decisions/resolve) and the audit of a refused control action
+  | 'resolveDecision'
+  | 'recordControlRefusal'
   // Read views: the status pages and the queue
   | 'applyQueuePriority'
   | 'config'

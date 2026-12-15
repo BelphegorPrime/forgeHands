@@ -1,5 +1,5 @@
-import type { IncomingHttpHeaders } from 'node:http';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
 
 export function signPayload(secret: string, raw: Buffer): string {
   return createHmac('sha256', secret).update(raw).digest('hex');

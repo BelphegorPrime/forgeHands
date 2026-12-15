@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { runnerForge } from '../../src/release/runner-forge.ts';
 import { createForgejoHotfixPublicationReader } from '../../src/release/hotfix/publication-forgejo.ts';
 import { verifyHotfixStageAnchor } from '../../src/release/hotfix/stage-anchor.ts';
 import { createHotfixStageGit } from '../../src/release/hotfix/stage-git.ts';
 import { decodeHotfixStageDispatch } from '../../src/release/hotfix/stage-receipt.ts';
+import { runnerForge } from '../../src/release/runner-forge.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
 
 const origin = 'https://git.szb.marcel.codes';

@@ -1,7 +1,7 @@
 import type { Forge } from '../forge/index.ts';
 import type { JobStore } from '../store/jobs.ts';
-import type { DirectConfig, Job, Logger, NormalizedEvent } from '../types.ts';
 import type { Issue } from '../types/forge.ts';
+import type { DirectConfig, Job, Logger, NormalizedEvent } from '../types.ts';
 import type { OpenDependencies } from './admission.ts';
 import type { OperatorEntry } from './operator.ts';
 import type { OperatorTickets } from './operator-tickets.ts';

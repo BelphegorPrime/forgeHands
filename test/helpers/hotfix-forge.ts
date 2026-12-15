@@ -1,4 +1,4 @@
-import { ForgejoForge, forgejoTransport } from '../../src/forge/forgejo/index.ts';
+import { ForgejoForge, forgejoTransport } from '#src/forge/forgejo/index.js';
 
 // The hotfix flow reads and writes through the Forgejo client on the test's fake wire, with the configured token (AGENTS.md).
 export function forgejoOn(send: typeof fetch, token = 'fixture-only', url = 'https://git.szb.marcel.codes') {

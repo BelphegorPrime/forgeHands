@@ -32,6 +32,9 @@ jobs:
       - name: Install dev dependencies
         run: npm ci
 
+      - name: Build the backend the tests load
+        run: npm run build
+
       - name: Run the replay tests with many seeds
         env:
           FUZZ_SEEDS: ${{ inputs.seeds || '3000' }}

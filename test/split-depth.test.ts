@@ -1,11 +1,12 @@
 // @ts-nocheck -- shares the deliberately loose direct-mode fixtures.
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   commentsOf,
@@ -56,7 +57,7 @@ async function fixture(limit, liveBody, { parentBody = '', failPlannerWrite = fa
     ['POST ' + API + '/issues/' + number + '/labels']: (_url, body) =>
       failPlannerWrite && body.labels.includes(plan.id) ? { __status: 500 } : {},
   });
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)),

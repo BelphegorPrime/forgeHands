@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
+import type { Forge } from '../../types/forge.ts';
 import { matchTag } from '../semver.ts';
 import { type HotfixReleaseRef, planHotfixBase } from './base.ts';
-import type { Forge } from '../../types/forge.ts';
 import { createForgejoHotfixPublicationReader } from './publication-forgejo.ts';
 
 const exec = promisify(execFile);
