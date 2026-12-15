@@ -21,7 +21,6 @@ import {
   nudgePercentOf,
   nudgeTimeoutOf,
   operatorLabelOf,
-  parseE2e,
   parseRunHistory,
   remindDays,
   revertRateAlertOf,
@@ -127,7 +126,6 @@ export function parseDirectConfig(
     if (!(forgeUrl && forgeToken))
       throw new Error('a release route needs a forge transport (FORGE_URL and FORGE_TOKEN)');
   }
-  const e2e = parseE2e(env, allowedRepos, Boolean(forgeUrl && forgeToken));
   // VERDICT_SOURCE: `comment` (default) is a "Verdict: OK" comment plus the approval label; `review` is Forgejo's own pull request review
   // (Approve / Request changes) on the head commit, which branch protection can enforce; `both` accepts either.
   const verdictSource = (env.VERDICT_SOURCE || 'comment').trim().toLowerCase();
@@ -438,8 +436,6 @@ export function parseDirectConfig(
         .filter(Boolean),
     ),
     pollMs: 15000,
-    // The end-to-end suite: off unless E2E_REPO is set (see parseE2e).
-    e2e,
     jobsFile: env.JOBS_FILE || dataFile.replace(/[^/\\]*$/, 'jobs.json'),
   };
 }

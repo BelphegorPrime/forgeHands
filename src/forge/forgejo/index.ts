@@ -3,7 +3,6 @@ import { DryLog, isDry, isWrite } from '../../dry.ts';
 import { metrics } from '../../metrics.ts';
 import type {
   AgentApi,
-  BranchRef,
   ChangedFile,
   Comment,
   CommitStatus,
@@ -547,7 +546,7 @@ export class ForgejoForge implements Forge {
     );
   }
 
-  // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.
+  // The repository's full name and default branch, which the release and branch checks read.
   async getRepository(repository: string): Promise<{ full_name?: string; default_branch: string }> {
     const info = await this.call(repository, 'GET', '');
     if (typeof info?.default_branch !== 'string') throw new Error('invalid repository default branch');
@@ -579,20 +578,6 @@ export class ForgejoForge implements Forge {
       if (entries.length === 0) return names;
       for (const entry of entries) names.push(String(entry?.name));
     }
-  }
-  async listBranches(repository: string): Promise<BranchRef[]> {
-    const branches: BranchRef[] = [];
-    for (let page = 1; ; page++) {
-      const list: Json = await this.call(repository, 'GET', '/branches?limit=50&page=' + page);
-      const entries = Array.isArray(list) ? list : [];
-      for (const entry of entries)
-        branches.push({ name: String(entry?.name || ''), sha: String(entry?.commit?.id || '') });
-      if (entries.length < 50) break;
-    }
-    return branches;
-  }
-  async deleteBranch(repository: string, branch: string): Promise<void> {
-    await this.call(repository, 'DELETE', '/branches/' + encodeURIComponent(branch));
   }
   // A missing file is an ordinary answer of the contents API (the 404 is not counted as an error). Something that exists but is not a
   // regular file (a symlink, a submodule, a folder) throws: read as "missing" it would be restored as a deletion, or left unexplained.

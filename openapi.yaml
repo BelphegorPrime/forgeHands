@@ -621,47 +621,6 @@ paths:
             WWW-Authenticate: { $ref: "#/components/headers/BasicChallenge" }
         "403": { description: WebSocket origin rejected; no response body. }
         "404": { $ref: "#/components/responses/NotFound" }
-  /e2e/run:
-    post:
-      operationId: startE2eRun
-      summary: Start the end-to-end suite on demand
-      description: >-
-        Requires a configured `E2E_REPO` and `STATUS_TOKEN`. The token must come from the Authorization header
-        (bearer or basic); the session cookie and `STATUS_PUBLIC=1` do not authorize this write.
-      security:
-        - statusBearer: []
-        - statusBasic: []
-      responses:
-        "202":
-          description: The suite started.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status, scenarios]
-                properties:
-                  status: { const: started }
-                  scenarios: { type: array, items: { type: string } }
-        "401":
-          description: Missing or invalid Authorization credentials.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: unauthorized } } }
-        "403":
-          description: No status token is configured.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error", properties: { error: { const: status_token_required } } }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409":
-          description: The suite could not start in its current state.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [status]
-                properties:
-                  status: { enum: ["off", dry_run, unsupported, busy] }
 components:
   securitySchemes:
     controlBearer:
@@ -1057,7 +1016,6 @@ components:
           hidden,
           waiting_for_human,
           workspace,
-          e2e,
           factory,
           expensive,
           most_expensive_open_issues,
@@ -1171,10 +1129,6 @@ components:
             reasons: { $ref: "#/components/schemas/IdleCounts" }
             quota_tiers: { type: array, items: { type: string } }
             cycles: { type: array, items: { type: string } }
-        e2e: &statusE2e
-          oneOf:
-            - { $ref: "#/components/schemas/E2eStatus" }
-            - { type: "null" }
         factory: &statusFactory { $ref: "#/components/schemas/FactoryStatus" }
     DashboardStatus:
       type: object
@@ -1191,7 +1145,6 @@ components:
           risk_assessments,
           waiting_for_human,
           factory,
-          e2e,
         ]
       properties:
         control: { $ref: "#/components/schemas/ControlSnapshot" }
@@ -1229,7 +1182,6 @@ components:
           items: { $ref: "#/components/schemas/RiskAssessment" }
         waiting_for_human: { type: array, items: { $ref: "#/components/schemas/WaitingForHuman" } }
         factory: *statusFactory
-        e2e: *statusE2e
     Summary:
       type: object
       required:
@@ -1661,52 +1613,6 @@ components:
           required: [alert_percent]
           properties:
             alert_percent: { type: [number, "null"] }
-    E2eStatus:
-      type: object
-      required: [repository, scenarios, version, running, interrupted, last]
-      properties:
-        repository: { type: string }
-        scenarios: { type: array, items: { type: string } }
-        version: { type: string }
-        running:
-          type: [object, "null"]
-          required: [trigger, since]
-          properties:
-            trigger: { type: string, enum: [start, manual] }
-            since: { type: string }
-        interrupted:
-          type: [object, "null"]
-          required: [version, trigger, scenario, at]
-          properties:
-            version: { type: string }
-            trigger: { type: string, enum: [start, manual] }
-            scenario: { type: [string, "null"] }
-            at: { type: string, format: date-time }
-        last:
-          type: [object, "null"]
-          required: [version, trigger, at, error, results]
-          properties:
-            version: { type: string }
-            trigger: { type: string, enum: [start, manual] }
-            at: { type: string }
-            error: { type: [string, "null"] }
-            results:
-              type: array
-              items:
-                type: object
-                required: [scenario, ok, reason, cleanup, cleanup_reason, cleanup_note, notes, failed_step, at]
-                properties:
-                  scenario: { type: string }
-                  ok:
-                    type: [boolean, "null"]
-                    description: Whether the steps held; null when provider degradation made the scenario inconclusive.
-                  reason: { type: [string, "null"] }
-                  cleanup: { type: string, enum: [ok, failed] }
-                  cleanup_reason: { type: [string, "null"] }
-                  cleanup_note: { type: [string, "null"] }
-                  notes: { type: [string, "null"] }
-                  failed_step: { type: [number, "null"] }
-                  at: { type: string }
     ForgejoPayload:
       $ref: "#/components/schemas/ForgejoCompatiblePayload"
       type: object

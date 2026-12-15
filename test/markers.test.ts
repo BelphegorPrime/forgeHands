@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  e2eSuiteMarker,
   htmlCommentCarry,
   isOperatorQuestionLine,
   OPERATOR_QUESTION_MARKER,
@@ -23,7 +22,6 @@ test('markers keep the exact strings that older versions stored in forge comment
     '<!-- forgehands-release-plan-review:v1:' + digest + ':' + head + ':' + nonce + ' -->',
   );
   assert.equal(plannedReleaseMarker.format(digest), '<!-- forgehands-planned-release:v1:' + digest + ' -->');
-  assert.equal(e2eSuiteMarker.format('run-1'), '<!-- forgehands-e2e:run-1 -->');
   assert.equal(OPERATOR_QUESTION_MARKER, 'Operator question:');
 });
 
@@ -35,14 +33,10 @@ test('markers read back what they format, and stored legacy lines still parse', 
     [digest, head, nonce],
   );
   assert.deepEqual(plannedReleaseMarker.read('<!-- forgehands-planned-release:v1:' + digest + ' -->'), [digest]);
-  assert.deepEqual(e2eSuiteMarker.read('<!-- forgehands-e2e:7f3c -->'), ['7f3c']);
 });
 
 test('a marker reader rejects other kinds, other text and the wrong number of fields', () => {
   assert.equal(releasePlanMarker.read(plannedReleaseMarker.format(digest)), null);
-  assert.equal(e2eSuiteMarker.read('<!-- forgehands-e2e: -->'), null);
-  assert.equal(e2eSuiteMarker.read(' <!-- forgehands-e2e:x -->'), null);
-  assert.equal(e2eSuiteMarker.read('text <!-- forgehands-e2e:x -->'), null);
   assert.equal(planReviewMarker.read('<!-- forgehands-release-plan-review:v1:' + digest + ' -->'), null);
   assert.throws(() => planReviewMarker.format(digest));
 });

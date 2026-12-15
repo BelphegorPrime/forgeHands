@@ -173,10 +173,4 @@ export const configSections = {
     sdkDisabled: ['OTEL_SDK_DISABLED', 'boolText'],
     exporter: ['OTEL_TRACES_EXPORTER', 'text'],
   },
-  e2e: {
-    queueMinutes: ['E2E_QUEUE_MINUTES', 'number'],
-    repository: ['E2E_REPO', 'text'],
-    scenarios: ['E2E_SCENARIOS', 'list'],
-    timeoutMinutes: ['E2E_TIMEOUT_MINUTES', 'number'],
-  },
 } as const satisfies Record<string, Record<string, Field>>;

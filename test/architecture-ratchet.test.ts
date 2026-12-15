@@ -107,7 +107,6 @@ test('only the forge composition and the known call sites create a transport or 
     'src/agent/dispatch.ts': 2,
     'src/agent/merge.ts': 2,
     'src/agent/remind.ts': 2,
-    'src/index.ts': 2,
     'src/server/app.ts': 2,
   });
 });
@@ -152,11 +151,12 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // Still 77: the human takeover and the planner's pull end moved out (two imports added, two no longer needed).
   // 78: the open dependencies and the operator waits moved to dependency-waits.ts.
   // 79: the reviewer's approval moved to approval.ts.
+  // 77: the end-to-end quiesce (e2e-quiesce.ts) and its exempt hook left with the removed scenario suite.
   // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
   // 78: the audit of a delivery (delivery-audit.ts) and the job origins (job-origins.ts) moved out; the audit helper import went with them.
   // 77: the callers go directly to the owning services; the unused hotfix-worker import is gone.
   // 78: the provider blocks (provider-blocks.ts) are built by the dispatcher and handed to the dispatch pass and the run watcher.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
 });
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {
@@ -176,7 +176,6 @@ test('outside the store and the composition root, the JobStore class is imported
   'src/agent/delivery-audit.ts',
   'src/agent/dependency-waits.ts',
   'src/agent/dispatch-loop.ts',
-  'src/agent/e2e-quiesce.ts',
   'src/agent/epic-review.ts',
   'src/agent/human-takeover.ts',
   'src/agent/label-tracking.ts',
@@ -254,12 +253,11 @@ test('the hotfix tools and the record writer call the forge only through Forge m
   ]);
 });
 
-test('forge API paths are built only in src/forge/, except the known check of an operator rollout URL', () => {
+test('forge API paths are built only in src/forge/', () => {
   // A path names the API of one git server. Building it outside src/forge/ bypasses the Forge boundary and its dry run (AGENTS.md).
-  // operator-rollout.ts compares a URL's path to the release API and sends nothing; it stays listed until that check moves to the forge.
   const apiPath = /\/api\/v1|\/api\/v4|api\.github\.com/;
   assert.deepEqual(
     files.filter((file) => !file.startsWith('src/forge/') && apiPath.test(text.get(file) ?? '')).sort(),
-    ['src/release/operator-rollout.ts'],
+    [],
   );
 });

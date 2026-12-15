@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '../src/config.ts';
 import { breakersSection } from '../src/server/status/breakers.ts';
-import { e2eSection } from '../src/server/status/e2e.ts';
 import { issueRows } from '../src/server/status/jobs.ts';
 import { summarySection } from '../src/server/status/tiers.ts';
 import { workspaceSection } from '../src/server/status/workspace.ts';
@@ -87,9 +86,7 @@ test('summarySection leaves dry jobs out and counts a started run in the week an
   }
 });
 
-test('e2eSection and workspaceSection read the state of their source, and say null without one', () => {
-  assert.equal(e2eSection(null), null);
-  assert.deepEqual(e2eSection({ state: () => ({ phase: 'idle' }) }), { phase: 'idle' });
+test('workspaceSection reads the state of its source, and says null without one', () => {
   assert.equal(workspaceSection({ state: () => null }), null);
 });
 

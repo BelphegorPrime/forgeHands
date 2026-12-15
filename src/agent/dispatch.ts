@@ -19,7 +19,6 @@ import { ClosedIssues } from './closed-issues.ts';
 import { PlannerHistory } from './planner-history.ts';
 import { OperatorTickets } from './operator-tickets.ts';
 import { CloneBreakerPort } from './clone-breaker-port.ts';
-import { E2eQuiesce } from './e2e-quiesce.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
 import { HumanTakeover } from './human-takeover.ts';
@@ -165,8 +164,6 @@ export class Dispatcher {
   private readonly operatorTickets: OperatorTickets;
   /** The clone breaker's writes, one at a time (see ./clone-breaker-port.ts). */
   private readonly cloneBreakerPort: CloneBreakerPort;
-  /** The end-to-end suite's startup quiesce and its tickets (see ./e2e-quiesce.ts). */
-  private readonly e2eQuiesce: E2eQuiesce;
   /** The audit of each delivery's decision, best effort (see ./delivery-audit.ts). */
   private readonly deliveryAudit: DeliveryAudit;
   /** The trace context and enqueue time of each job, taken by its first admitted start (see ./job-origins.ts). */
@@ -189,8 +186,6 @@ export class Dispatcher {
   private readonly dispatchPass: DispatchPass;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
   private readonly mergedTickets: MergedTickets;
-  /** The tickets the end-to-end suite created ("repo#n", lower case): the ticket watchdog leaves them alone (see exemptE2eTicket). */
-  e2eTickets = new Set<string>();
   /** When a job last started (a start of this process counts from its start): the stall alert measures the quiet time from it. */
   lastStart: number;
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
@@ -376,12 +371,6 @@ export class Dispatcher {
     );
     this.operatorTickets = new OperatorTickets(livePorts(d, ['config', 'jobs', 'logger', 'notifier', 'now'], {}));
     this.cloneBreakerPort = new CloneBreakerPort(livePorts(d, ['config', 'cloneBreaker', 'notifier', 'logger'], {}));
-    this.e2eQuiesce = new E2eQuiesce(
-      livePorts(d, ['config', 'jobs', 'ticketCleanup', 'runWatcher', 'e2eTickets', 'cloneBreakerHydrated', 'now'], {
-        loopRunning: () => d.loop.running(),
-        api: (method, path, body, repository, timeoutMs) => d.api(method, path, body, repository, timeoutMs),
-      }),
-    );
     this.deliveryAudit = new DeliveryAudit(livePorts(d, ['jobs', 'logger', 'now'], {}));
     this.jobOrigins = new JobOrigins(livePorts(d, ['tracing', 'now'], {}));
     this.approval = new Approval(livePorts(d, ['config', 'forge', 'jobs', 'logger', 'merger'], {}));
@@ -532,7 +521,6 @@ export class Dispatcher {
       {
         block: (event, text, why) => this.markForHuman(event, text, why),
         rounds: (event) => this.rounds(event),
-        exempt: (repository, number) => this.e2eTickets.has(ticketKey(repository, number)),
         recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
       {
@@ -836,15 +824,6 @@ export class Dispatcher {
     return this.dependencyWaits.openDependencies(event, number);
   }
 
-  // The end-to-end quiesce lives in E2eQuiesce (./e2e-quiesce.ts); these keep the names the startup and the suite call.
-  quiesceE2eJobs(repository: string, tickets: readonly number[], pulls: readonly number[]): Promise<void> {
-    return this.e2eQuiesce.quiesceE2eJobs(repository, tickets, pulls);
-  }
-
-  exemptE2eTicket(repository: string, number: number): void {
-    this.e2eQuiesce.exemptE2eTicket(repository, number);
-  }
-
   // An epic: an issue with an epic label, or one the ledger knows as an epic (it had a run of an epic label or of the epic review, see epic-sweep.ts).
   // An epic that carries another label (ai:changes after an earlier review) is an epic all the same.
   isEpic(repository: string, issue: Json): boolean {
@@ -993,7 +972,7 @@ export class Dispatcher {
   tick(): Promise<void> {
     return this.loop.tick();
   }
-  /** The pass that is running now, if any (tests and the e2e quiesce wait for it). */
+  /** The pass that is running now, if any (tests wait for it). */
   currentPass(): Promise<void> | null {
     return this.loop.currentPass();
   }

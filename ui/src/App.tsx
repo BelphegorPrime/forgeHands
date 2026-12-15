@@ -515,7 +515,7 @@ function App() {
                         ? 'Project outcomes and dispatcher capacity.'
                         : page === 'queue'
                           ? 'Running, startable and waiting work by repository.'
-                          : 'Watchdogs, merge decisions, and end-to-end checks.'}
+                          : 'Watchdogs, merge decisions, and hand-backs.'}
               </p>
             </div>
             {(page === 'overview' || page === 'repositories') && (

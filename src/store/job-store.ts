@@ -13,10 +13,6 @@ import type {
   CloneBreakerRecord,
   ControlAction,
   ControlRecord,
-  E2eInterruptedRecord,
-  E2eLedger,
-  E2eRecord,
-  E2eRunningRecord,
   EpicGapRecord,
   EpicSweepRecord,
   FiledFinding,
@@ -107,15 +103,6 @@ function exhaustionSplitKey(repository: string, number: number): string | undefi
   return ticketKey(repository, number);
 }
 
-export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | undefined {
-  if (!meta) return undefined;
-  if (typeof meta.version !== 'string') return undefined;
-  if (typeof meta.finished !== 'number') return undefined;
-  if (!Array.isArray(meta.results)) return undefined;
-  const { running, interrupted, ...completed } = meta;
-  return completed as E2eRecord;
-}
-
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
 
 /** Returned by a `commitMeta` mutation that changed nothing: no value is assigned and the ledger is not written. */
@@ -125,7 +112,6 @@ export type LedgerMeta = {
   digest_sent?: string;
   /** When the last reminder pass ran (ms); a restart after its time runs it once. */
   reminder_sent?: number;
-  e2e?: E2eLedger;
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
   /** Provider blocks ForgeHands owns, keyed by their release key (see provider-blocks.ts). */
@@ -164,7 +150,7 @@ export class JobStore {
   exhaustionSplits = new Map<string, true>();
   prioritySetters = new Map<string, Record<string, string>>();
   /** Small facts that must outlive a restart and belong to no job: the date of the last digest (`digest_sent`, YYYY-MM-DD in TZ),
-   * the end-to-end record (`e2e`) and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
+   * and the clone breaker (`clone_breaker`, see agent/clone-breaker.ts). */
   ledgerMeta: LedgerMeta = {};
   /** Readers only: assigning a key does not compile (nested values are not frozen). Change a fact with `commitMeta`, which persists it and rolls it back on a failed write. */
   get meta(): Readonly<LedgerMeta> {
@@ -790,26 +776,6 @@ const CLONE_BREAKER_STATES: BreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
 const positiveInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
-const decodeE2eRunning: Decoder<E2eRunningRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!string(value.version)) return decodeIssue('invalid_type', ['version']);
-  if (!string(value.repository)) return decodeIssue('invalid_type', ['repository']);
-  if (!['start', 'manual'].includes(value.trigger as string)) return decodeIssue('unexpected_value', ['trigger']);
-  if (!notNegative(value.started)) return decodeIssue('invalid_format', ['started']);
-  if (!Number.isSafeInteger(value.firstTicket) || (value.firstTicket as number) < 1)
-    return decodeIssue('invalid_format', ['firstTicket']);
-  if (!string(value.defaultBranch)) return decodeIssue('invalid_type', ['defaultBranch']);
-  if (!string(value.startTree)) return decodeIssue('invalid_type', ['startTree']);
-  if (!nullable(value.scenario, string)) return decodeIssue('invalid_type', ['scenario']);
-  return { ok: true, value: value as E2eRunningRecord };
-};
-const decodeE2eInterrupted: Decoder<E2eInterruptedRecord> = (value) => {
-  const running = decodeE2eRunning(value);
-  if (!running.ok) return running;
-  const interrupted = running.value as E2eInterruptedRecord;
-  if (!notNegative(interrupted.interrupted)) return decodeIssue('invalid_format', ['interrupted']);
-  return { ok: true, value: interrupted };
-};
 // A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
 const decodeCloneBreaker: Decoder<CloneBreakerRecord> = (value) => {
   if (!isObject(value)) return decodeIssue('invalid_type');
@@ -925,21 +891,7 @@ const META: Collection = {
       )
         store.ledgerMeta.idle_alert = { since, alerted };
     }
-    if (isObject(raw.e2e)) {
-      const e2e: E2eLedger = {};
-      if (string(raw.e2e.version)) Object.assign(e2e, raw.e2e);
-      if (raw.e2e.running !== undefined) {
-        const running = decodeE2eRunning(raw.e2e.running);
-        if (!running.ok) throw Error('Invalid job store: meta.e2e.running is malformed');
-        e2e.running = running.value;
-      }
-      if (raw.e2e.interrupted !== undefined) {
-        const interrupted = decodeE2eInterrupted(raw.e2e.interrupted);
-        if (!interrupted.ok) throw Error('Invalid job store: meta.e2e.interrupted is malformed');
-        e2e.interrupted = interrupted.value;
-      }
-      if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.ledgerMeta.e2e = e2e;
-    }
+    // meta.e2e belongs to the removed end-to-end suite: an older file still loads, and the field is ignored.
     const breaker = decodeCloneBreaker(raw.clone_breaker);
     if (breaker.ok) store.ledgerMeta.clone_breaker = breaker.value;
     if (isObject(raw.provider_breakers)) {

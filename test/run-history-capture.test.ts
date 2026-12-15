@@ -457,26 +457,6 @@ test('retention uses the finished time for stable digests and keeps compatible s
   await assert.rejects(lstat(path), { code: 'ENOENT' });
 });
 
-test('interrupted E2E cleanup records confirmed inactive conversations before clearing their jobs', async (t) => {
-  const { dispatcher, add, captured, eventsRead, root, jobs } = await dispatcherFixture(t);
-  add('paused-by-cleanup', 'running');
-  add('already-completed', 'finished');
-  add('gone-before-cleanup', '404');
-  add(undefined, 'idle', 'ai:ready', undefined, 'queued');
-  await dispatcher.quiesceE2eJobs('owner/hello', [26], []);
-  await Promise.all(captured);
-  assert.equal(jobs.list().filter((job) => job.status === 'deleted').length, 4);
-  assert.equal(captured.length, 3);
-  assert.equal(eventsRead.length, 2);
-  assert.doesNotMatch(eventsRead.join(' '), /gone-before-cleanup/);
-  const names = ['paused-by-cleanup', 'already-completed', 'gone-before-cleanup'];
-  const outcomes = ['interrupted', 'finished', 'deleted'];
-  for (const [i, id] of names.entries()) {
-    const file = target(root, { ...snapshot, conversationId: id });
-    assert.match(await readFile(file, 'utf8'), new RegExp('Result: ' + outcomes[i]));
-  }
-});
-
 test('failed create requests without a conversation ID never write a run digest', async (t) => {
   const { dispatcher, add, captured, root } = await dispatcherFixture(t);
   const queued = add(undefined, 'idle', 'ai:ready', undefined, 'queued');

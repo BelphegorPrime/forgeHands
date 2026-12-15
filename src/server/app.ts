@@ -19,7 +19,6 @@ import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildQueue } from '../agent/queue.ts';
 import { isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
-import type { E2eController } from '../e2e/controller.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
@@ -40,7 +39,6 @@ import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
-import { e2eSection } from './status/e2e.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
@@ -145,7 +143,6 @@ export function createApp(
   send: Fetch = fetch,
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
-  e2e: E2eController | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {
   const stagingHotfixes = new Set<string>();
@@ -181,10 +178,7 @@ export function createApp(
       : null;
   artifactWatch?.start();
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
-  const status = (all = false) => ({
-    ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
-    e2e: e2eSection(e2e),
-  });
+  const status = (all = false) => buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all));
   const readNpmArtifacts =
     config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
       ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
@@ -399,7 +393,6 @@ export function createApp(
               dispatcher.workspace.enabled ? dispatcher.workspace : null,
               dispatcher.idleReporter.idleState(),
             ),
-            ...(e2e?.gauges() ?? []),
             ...(npmArtifacts
               ? [
                   {
@@ -433,16 +426,6 @@ export function createApp(
         'cache-control': 'no-store',
       });
       return res.end(renderStatus(snapshot));
-    }
-    // The end-to-end suite on demand (E2E_REPO). It changes a test repository, so it takes only the bearer token of STATUS_TOKEN (never the
-    // session cookie of the status page, which another site could ride on), and it does not exist without that token.
-    if (req.method === 'POST' && req.url?.split('?')[0] === '/e2e/run') {
-      if (!e2e?.repository) return json(res, 404, { error: 'not_found' });
-      if (!config.statusToken) return json(res, 403, { error: 'status_token_required' });
-      if (!hasToken(req.headers.authorization, config.statusToken)) return json(res, 401, { error: 'unauthorized' });
-      const started = e2e.start('manual');
-      if (started.status === 'started') return json(res, 202, { status: 'started', scenarios: started.scenarios });
-      return json(res, 409, { status: started.status });
     }
     if (req.method !== 'POST' || req.url !== forge.webhookPath) {
       return json(res, 404, { error: 'not_found' });

@@ -56,7 +56,7 @@ export function splitViolations(
   return { blocking, advisory: violations.filter((violation) => !blocking.includes(violation)) };
 }
 
-/** The first words of the comment that rejects a ticket; the end-to-end suite looks for them to fail a scenario at once. */
+/** The first words of the comment that rejects a ticket. */
 export const PREFLIGHT_REJECTION = 'ForgeHands: the ticket breaks the pre-flight';
 
 /** The label a scope rejection gets: the ticket needs a broader or clearer scope before any worker may start. */

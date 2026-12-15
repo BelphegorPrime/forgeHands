@@ -650,3 +650,24 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - **Tagging clears it.** Once a ticket release is tagged, ForgeHands removes `release-suggested` from every open ticket in that repository that carries it. The planner's ticket is not linked to the release pull request, so the clearing is repository-wide.
 - **Withdrawn suggestions stay.** A suggestion that a human decides against is not cleared automatically. Remove the label by hand.
 - **No change to releases.** The label starts no run and no release decision reads it. A release still starts only when a human merges a pull request with the release or hotfix label.
+
+## Upgrading to the next release: the old end-to-end scenario suite and the RC rollout check are removed
+
+**What changes.**
+
+- **The `E2E_*` settings are removed.** `E2E_REPO`, `E2E_SCENARIOS`, `E2E_TIMEOUT_MINUTES` and `E2E_QUEUE_MINUTES` are no longer read and have no effect.
+- **`POST /e2e/run` is gone.** It answers `404` like any unknown route.
+- **The status has no `e2e` section.** `/status`, `/status.json` and `/api/dashboard` drop the field, and the `forgehands_e2e_*` metrics are no longer exported.
+- **The ledger keeps the old record unread.** An older `jobs.json` with `meta.e2e` still loads. The record is ignored and dropped on the next save; no migration is needed.
+- **The RC rollout check is removed.** `tools/rc-rollout-e2e.ts` and its operator step in `docs/e2e.md` are gone. The RC workflows in `.forgejo/workflows/rc-*.yaml` are unchanged.
+- **No end-to-end result is a release gate.** A final or hotfix release is gated by the required checks of the merge commit and by the verified RC. The **Confirm RC rollout** workflow still records an operator's result, but no release reads it, and the publish workflow no longer reads its `rollout_run_id` input.
+- The end-to-end tests that remain are the isolated ones in the GitHub pipeline (`test/ci-e2e/run.sh`, run by `.github/workflows/ghcr.yml`). They are unchanged.
+
+**What to do.**
+
+- Remove `E2E_REPO`, `E2E_SCENARIOS`, `E2E_TIMEOUT_MINUTES` and `E2E_QUEUE_MINUTES` from your environment and from any trusted config file.
+- Remove any script or dashboard that calls `POST /e2e/run`, reads `e2e` from `/status.json` or `/api/dashboard`, or scrapes `forgehands_e2e_*`.
+- Do not run `tools/rc-rollout-e2e.ts`. Check RC and stable releases by their required checks and the verified RC receipt.
+- Test repositories that only the old suite used may be archived. ForgeHands no longer creates or cleans them.
+
+**Rollback.** Go back to the previous release and set the `E2E_*` values again if you still want the old suite. Its last-run record was dropped on the first save of this release, so its status starts empty.

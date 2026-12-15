@@ -1,15 +1,10 @@
-import { readFileSync } from 'node:fs';
 import { createForgeHandsServices } from './runtime/services.ts';
 import { Dispatcher } from './agent/dispatch.ts';
 import { notifyChannels } from './notify/config.ts';
 import { createApp } from './server/app.ts';
-import { createConfiguredForge, createForge, createTransport } from './forge/index.ts';
+import { createConfiguredForge } from './forge/index.ts';
 import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
-import { E2eController } from './e2e/controller.ts';
 import { createTracing } from './trace.ts';
-
-// Keep the version with the result of a deliberate live E2E run.
-const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 const { config, deliveries: store, jobs, watchConfig, logger, closeLog } = createForgeHandsServices();
 const tracing = await createTracing(config.tracing, logger);
@@ -23,7 +18,6 @@ if (config.dryRun)
   );
 await store.load();
 let dispatcher: Dispatcher | null = null;
-let e2e: E2eController | null = null;
 if (jobs) {
   await jobs.load();
   if (config.statusPublic)
@@ -67,26 +61,9 @@ if (jobs) {
   if (config.hotfixStageRoute)
     await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
   dispatcher = new Dispatcher(config, jobs, fetch, logger, Date.now, undefined, tracing);
-  // The end-to-end suite (E2E_REPO): off unless a test repository is named. It drives the test repository through the same forge client.
-  if (config.e2e.repository || jobs.meta.e2e?.running)
-    e2e = new E2eController({
-      config,
-      forge: createForge(config, createTransport(config, fetch)),
-      jobs,
-      notifier: dispatcher.notifier,
-      version,
-      logger,
-      dropQueued: (repository, number) =>
-        dispatcher ? dispatcher.ticketCleanup.dropQueuedOf(repository, number) : Promise.resolve(0),
-      providerHoldOf: (job, now) => dispatcher?.scheduler.providerHoldOf(job, now),
-      quiesce: (repository, tickets, pulls) => dispatcher!.quiesceE2eJobs(repository, tickets, pulls),
-      exempt: (repository, number) => dispatcher?.exemptE2eTicket(repository, number),
-    });
-  await e2e?.recoverInterrupted();
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
-  e2e?.replaceInterrupted();
 }
-const server = createApp(config, store, fetch, logger, dispatcher, e2e);
+const server = createApp(config, store, fetch, logger, dispatcher);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {

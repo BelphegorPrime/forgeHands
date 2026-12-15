@@ -81,11 +81,11 @@ test('returning undefined removes the key', async () => {
 test("two overlapping commits: the first fails, the second one's change survives", async () => {
   failWrites(1);
   const first = jobs.commitMeta('digest_sent', () => 'first', NOW);
-  const second = jobs.commitMeta('e2e', () => ({ version: '2' }), NOW);
+  const second = jobs.commitMeta('reminder_sent', () => 2, NOW);
   await assert.rejects(first, /disk full/);
   await second;
   assert.equal(Object.hasOwn(jobs.meta, 'digest_sent'), false);
-  assert.deepEqual(jobs.meta.e2e, { version: '2' });
+  assert.equal(jobs.meta.reminder_sent, 2);
 });
 
 test("two overlapping commits on one key: the second starts from the first one's rolled-back value", async () => {

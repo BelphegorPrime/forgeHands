@@ -260,7 +260,6 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     async () => assert.fail('unexpected intake transport'),
     undefined,
     dispatch,
-    null,
     (request, use) => {
       const releaseSend: typeof fetch = async (target) => {
         assert.equal(new URL(String(target)).pathname, '/api/v1/repos/' + repository + '/releases/tags/v1.2.3');

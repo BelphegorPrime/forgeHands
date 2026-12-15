@@ -11,7 +11,6 @@ import { sanitizeAttempt } from '../src/store/attempts.ts';
 import {
   AUDIT_DIAGNOSTIC_CODES,
   AUDIT_DIAGNOSTIC_LIMIT,
-  completedE2eRecord,
   JobStore,
   LEDGER_VERSION,
 } from '../src/store/jobs.ts';
@@ -106,7 +105,6 @@ function fullLedger() {
     gone_checks: { [repo + '#3']: 1, [repo + '#78']: 1, bad: null },
     meta: {
       digest_sent: '2023-11-14',
-      e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null },
       unknown: 1,
     },
     dedupe: { 'comment:a': NOW, 'comment:old': OLD, bad: 'x' },
@@ -213,7 +211,7 @@ test('a version 2 ledger without meta.provider_breakers stays without it', async
   assert.equal(store.meta.provider_breakers, undefined);
   assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
   assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
-  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+  assert.equal(Object.hasOwn(saved.meta, 'e2e'), false);
   // Finished expired jobs and invalid rows are pruned; undefined fields are omitted on disk.
   assert.deepEqual(saved.jobs, JSON.parse(JSON.stringify([ledger.jobs[0], ledger.jobs[2]])));
 });
@@ -275,7 +273,7 @@ test('an invalid meta.provider_breakers (not an object) is ignored without touch
     assert.equal(store.meta.provider_breakers, undefined);
     assert.equal(Object.hasOwn(saved.meta, 'provider_breakers'), false);
     assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
-    assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
+    assert.equal(Object.hasOwn(saved.meta, 'e2e'), false);
     assert.ok(saved.jobs.some(({ id }) => id === 'active-old'));
   }
 });
@@ -300,7 +298,6 @@ test('a version 2 ledger loads every collection, drops invalid and old entries, 
     saved.meta,
     {
       digest_sent: '2023-11-14',
-      e2e: { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null },
     },
     'unknown meta goes',
   );
@@ -488,7 +485,7 @@ test('a version 3 ledger keeps its attempts without inventing risk records on up
   assert.equal(Object.hasOwn(saved, 'risk_records'), false);
   assert.deepEqual(store.listDecisions(), []);
   assert.equal(Object.hasOwn(saved, 'decisions'), false);
-  assert.deepEqual(saved.meta.e2e, { version: '0.9.0', trigger: 'start', started: NOW, finished: NOW, error: null });
+  assert.equal(Object.hasOwn(saved.meta, 'e2e'), false);
 });
 
 const decisionRequest = (id = 'd1') => ({
@@ -585,58 +582,6 @@ test('a reload drops malformed decision rows and never frees a stored expired id
   const recreate = await store.createDecision(decisionRequest(), NOW + 100 * DAY);
   assert.equal(recreate.reason, 'exists');
   assert.equal(recreate.current.status, 'expired');
-});
-
-test('checkpoint-only E2E running and interrupted records persist without inventing a completed version', async () => {
-  const running = {
-    version: '0.9.0',
-    repository: repo,
-    trigger: 'start',
-    started: NOW - DAY,
-    firstTicket: 1,
-    defaultBranch: 'master',
-    startTree: 'a'.repeat(40),
-    scenario: null,
-  };
-  const interrupted = { ...running, interrupted: NOW };
-  const ledger = fullLedger();
-  ledger.meta.e2e = { running, interrupted };
-  const { store, saved } = await roundTrip(ledger);
-  assert.equal(saved.version, LEDGER_VERSION);
-  assert.deepEqual(store.meta.e2e, { running, interrupted });
-  assert.deepEqual(saved.meta.e2e, { running, interrupted });
-  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
-});
-
-test('malformed E2E running and interrupted checkpoints refuse to load from the ledger file', async () => {
-  const cases = [
-    {
-      key: 'running',
-      value: { version: '0.9.0' },
-      message: 'Invalid job store: meta.e2e.running is malformed',
-    },
-    {
-      key: 'interrupted',
-      value: {
-        version: '0.9.0',
-        repository: repo,
-        trigger: 'manual',
-        started: NOW - DAY,
-        firstTicket: 1,
-        defaultBranch: 'master',
-        startTree: 'a'.repeat(40),
-        scenario: 'smoke',
-      },
-      message: 'Invalid job store: meta.e2e.interrupted is malformed',
-    },
-  ];
-  for (const [index, item] of cases.entries()) {
-    const file = join(dir, 'jobs' + index + '.json');
-    const ledger = fullLedger();
-    ledger.meta.e2e = { [item.key]: item.value };
-    await writeFile(file, JSON.stringify(ledger));
-    await assert.rejects(new JobStore(file, { error() {} }).load(), new RegExp(item.message));
-  }
 });
 
 test('two attempts for one job key with different conversations reload unchanged', async () => {
@@ -1200,110 +1145,15 @@ test('retention pins only pending or planning origins and releases them on confi
   });
 });
 
-const runningE2e = {
-  version: '1.2.3',
-  repository: 'owner/e2e',
-  trigger: 'start',
-  started: NOW,
-  firstTicket: 7,
-  defaultBranch: 'main',
-  startTree: '0123456789abcdef0123456789abcdef01234567',
-  scenario: null,
-};
-const interruptedE2e = { ...runningE2e, interrupted: NOW + 1000 };
-
-function completedE2eFixture(record) {
-  return {
-    ...record,
-    results: [
-      {
-        scenario: 'smoke',
-        ok: true,
-        started: record.started,
-        finished: record.finished,
-        failed_step: null,
-        reason: null,
-        cleanup: 'ok',
-        cleanup_reason: null,
-        cleanup_note: null,
-        notes: null,
-      },
-    ],
-  };
-}
-
-test('a v4 ledger preserves a results-less legacy E2E record without calling it completed', async () => {
-  const ledger = { ...fullLedger(), version: 4 };
-  const legacy = structuredClone(ledger.meta.e2e);
-  assert.equal(Object.hasOwn(legacy, 'results'), false);
-
+// meta.e2e belonged to the removed end-to-end suite: an older file still loads, whatever the record holds, and the field is dropped on save.
+test('a ledger with a removed E2E record still loads, and the record is not written back', async () => {
+  const ledger = fullLedger();
+  ledger.meta.e2e = { running: { version: '0.9.0' }, interrupted: { interrupted: -1 } };
   const { store, saved } = await roundTrip(ledger);
-  assert.deepEqual(saved.meta.e2e, legacy);
-  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
-});
-
-test('a legacy completed E2E record in a v4 ledger survives without checkpoints', async () => {
-  const ledger = { ...fullLedger(), version: 4 };
-  const legacy = completedE2eFixture(ledger.meta.e2e);
-  ledger.meta.e2e = legacy;
-  const { store, saved } = await roundTrip(ledger);
-  assert.deepEqual(saved.meta.e2e, legacy);
-  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
-});
-
-test('a running E2E checkpoint by itself round-trips without a completed result', async () => {
-  const ledger = { ...fullLedger(), version: 4 };
-  ledger.meta.e2e = { running: runningE2e };
-  const { store, saved } = await roundTrip(ledger);
-  assert.deepEqual(saved.meta.e2e, { running: runningE2e });
-  assert.equal(Object.hasOwn(saved.meta.e2e, 'version'), false);
-  assert.equal(completedE2eRecord(store.meta.e2e), undefined);
-});
-
-test('an interrupted E2E checkpoint is retained beside a completed result', async () => {
-  const ledger = { ...fullLedger(), version: 4 };
-  const legacy = completedE2eFixture(ledger.meta.e2e);
-  ledger.meta.e2e = { ...legacy, interrupted: interruptedE2e };
-  const { store, saved } = await roundTrip(ledger);
-  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
-  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
-});
-
-test('running and interrupted E2E checkpoints survive beside the same completed result', async () => {
-  const ledger = { ...fullLedger(), version: 4 };
-  const legacy = completedE2eFixture(ledger.meta.e2e);
-  ledger.meta.e2e = { ...legacy, running: runningE2e, interrupted: interruptedE2e };
-  const { store, saved } = await roundTrip(ledger);
-  assert.deepEqual(saved.meta.e2e, ledger.meta.e2e);
-  assert.deepEqual(completedE2eRecord(store.meta.e2e), legacy);
-});
-
-test('malformed running E2E checkpoints fail to load without rewriting the v4 ledger', async () => {
-  const cases = [
-    { ...runningE2e, firstTicket: 0 },
-    { ...runningE2e, trigger: 'cron' },
-    { ...runningE2e, startTree: 5 },
-    'text',
-  ];
-  for (const [index, running] of cases.entries()) {
-    const file = join(dir, 'malformed-running-' + index + '.json');
-    const ledger = { ...fullLedger(), version: 4 };
-    ledger.meta.e2e = { running };
-    await writeFile(file, JSON.stringify(ledger));
-    const bytes = await readFile(file);
-    await assert.rejects(new JobStore(file).load(), /meta\.e2e\.running is malformed/, 'variant ' + index);
-    assert.deepEqual(await readFile(file), bytes, 'ledger was rewritten for variant ' + index);
-  }
-});
-
-test('a malformed interrupted E2E checkpoint fails to load without rewriting the v4 ledger', async () => {
-  const file = join(dir, 'malformed-interrupted.json');
-  const ledger = { ...fullLedger(), version: 4 };
-  ledger.meta.e2e = { interrupted: { ...interruptedE2e, interrupted: -1 } };
-  await writeFile(file, JSON.stringify(ledger));
-  const bytes = await readFile(file);
-  await assert.rejects(new JobStore(file).load(), /meta\.e2e\.interrupted is malformed/);
-  assert.deepEqual(await readFile(file), bytes);
+  assert.equal(saved.version, LEDGER_VERSION);
+  assert.equal(Object.hasOwn(store.meta, 'e2e'), false);
+  assert.equal(Object.hasOwn(saved.meta, 'e2e'), false);
+  assert.equal(saved.meta.digest_sent, ledger.meta.digest_sent);
 });
 
 test('a version 4 ledger gets an empty waiting_for_local on a job that waits for bare numbers, and keeps one that has it', async () => {

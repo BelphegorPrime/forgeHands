@@ -152,12 +152,6 @@ export interface MergeOptions {
 
 export type UpdateBranchResult = 'updated' | 'conflict';
 
-/** A branch as the forge lists it: its name and the commit at its tip. */
-export interface BranchRef {
-  name: string;
-  sha: string;
-}
-
 /** A file at a ref: `content` is base64 as the forge sends it, `sha` the id of the blob. */
 export interface FileAt {
   sha: string;
@@ -396,11 +390,8 @@ export interface Forge {
   /** Creates an open issue in a milestone and reads it back; resolves to its number. Absent where the forge has no milestones. */
   createMilestonedIssue?(repository: string, title: string, body: string, milestone: number): Promise<number>;
   dispatchReleaseProposal?(repository: string, branch: string, trigger: ReleaseProposalTrigger): Promise<void>;
-  /** Used by the end-to-end suite, recurring findings, and epic gap filing. A forge without it cannot file tickets. */
+  /** Used by recurring findings and epic gap filing. A forge without it cannot file tickets. */
   createIssue?(repository: string, title: string, body: string): Promise<Issue>;
-  // Optional branch operations for the end-to-end suite. Writes pass the transport like every other write.
-  listBranches?(repository: string): Promise<BranchRef[]>;
-  deleteBranch?(repository: string, branch: string): Promise<void>;
   /** The file at a ref, or null when the ref has no such file. */
   readFile?(repository: string, path: string, ref: string): Promise<FileAt | null>;
   /** Read-only, pinned to a full commit; null when missing, inaccessible or unsuitable. */

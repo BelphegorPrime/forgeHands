@@ -5,7 +5,6 @@ import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits
 import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
-import type { E2eState } from '../../e2e/controller.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
 import type { Factory } from '../factory.ts';
 
@@ -222,8 +221,6 @@ export interface Status {
   workspace: WorkspaceState | null;
   // Only while work waits and nothing could start (the last dispatch pass): since when, what holds it back, and the tiers of the quota holds.
   idle?: { since: string; reasons: IdleCounts; quota_tiers: string[]; cycles: string[] };
-  // The end-to-end suite (E2E_REPO): null while it is off. Added by the server, which owns the controller (see app.ts).
-  e2e?: E2eState | null;
   // The factory health section: what the dashboard shows about the watchdogs, merge decisions, hand-backs, pre-flight, epic review and deletions (see factory.ts).
   factory: Factory;
 }

@@ -83,7 +83,6 @@ test('documented methods match the served routes', async () => {
     '/webhooks/forgejo',
     '/webhooks/gitea',
     '/webhooks/gitlab',
-    '/e2e/run',
     '/api/control/drain',
     '/api/control/pause',
     '/api/control/resume',

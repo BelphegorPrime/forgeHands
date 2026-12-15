@@ -124,55 +124,6 @@ function renderTiers(status: Status): string {
   );
 }
 
-// The end-to-end suite, only when it is on: what it runs against, whether it runs now, and the result of each scenario in the last run.
-function renderE2e(status: Status): string {
-  const e = status.e2e;
-  if (!e) return '';
-  const running = e.running
-    ? ' A run (' + escape(e.running.trigger) + ') is going since ' + escape(e.running.since) + '.'
-    : '';
-  const last = e.last
-    ? '<ul>' +
-      (e.last.error ? '<li>' + escape(e.last.error) + '</li>' : '') +
-      e.last.results
-        .map(
-          (result) =>
-            '<li>' +
-            (result.ok === null ? '<strong>inconclusive</strong>' : result.ok ? 'ok' : '<strong>failed</strong>') +
-            ': ' +
-            escape(result.scenario) +
-            (result.reason ? ' (' + escape(result.reason) + ')' : '') +
-            (result.cleanup === 'failed' ? ' <strong>cleanup failed</strong>: ' + escape(result.cleanup_reason) : '') +
-            '</li>',
-        )
-        .join('') +
-      '</ul>'
-    : '<p>No run yet.</p>';
-  return (
-    '<h2>End-to-end</h2><p>Test repository ' +
-    escape(e.repository) +
-    ', version ' +
-    escape(e.version) +
-    ', scenarios ' +
-    escape(e.scenarios.join(', ')) +
-    '.' +
-    running +
-    '</p>' +
-    (e.interrupted
-      ? '<p>Interrupted suite: version ' +
-        escape(e.interrupted.version) +
-        ', trigger ' +
-        escape(e.interrupted.trigger) +
-        ', scenario ' +
-        escape(e.interrupted.scenario ?? 'not started') +
-        ', recovered at ' +
-        escape(e.interrupted.at) +
-        '.</p>'
-      : '') +
-    last
-  );
-}
-
 // One line on the workspace cleanup, only when it is on: the last pass, what it cleaned, the disk and a hold for low disk space.
 function renderWorkspace(status: Status): string {
   const w = status.workspace;
@@ -370,7 +321,6 @@ export function renderStatus(status: Status): string {
     renderLimits(status) +
     renderWorkspace(status) +
     waiting +
-    renderE2e(status) +
     (status.npm_artifacts
       ? '<h2>npm artifact verification</h2><p>' +
         (status.npm_artifacts.state === 'unavailable'

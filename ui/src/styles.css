@@ -845,7 +845,7 @@ h1 {
   }
 }
 
-/* Factory health: the watchdogs, merge decisions, revert rate, hand-backs, pre-flight, epic review and the end-to-end suite. */
+/* Factory health: the watchdogs, merge decisions, revert rate, hand-backs, pre-flight and epic review. */
 .waiting-panel {
   margin-bottom: 16px;
 }

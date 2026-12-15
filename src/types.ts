@@ -378,21 +378,8 @@ export interface DirectConfig extends BaseConfig {
   epicReviewerMetadataToken: string | null;
   pollMs: number;
   jobsFile: string;
-  /** The end-to-end suite (E2E_*): off unless `e2e.repository` names a test repository. See src/e2e. */
-  e2e: E2eConfig;
   /** RECURRING_REASON_MIN (0 = off, at most 50): how many NOT OK points with the same normalized reason in 14 days file a ticket for a check. See src/agent/recurring.ts. */
   recurringReasonMin: number;
-}
-
-/** E2E_REPO, E2E_SCENARIOS, E2E_TIMEOUT_MINUTES. A null repository switches the suite off. */
-export interface E2eConfig {
-  repository: string | null;
-  /** E2E_SCENARIOS: the names to run; null means every scenario that is not experimental. */
-  scenarios: string[] | null;
-  /** E2E_TIMEOUT_MINUTES: the time one scenario may take, cleanup not included. A wait for a run counts it from the start of the run. */
-  timeoutMinutes: number;
-  /** E2E_QUEUE_MINUTES: how long a run of the suite's ticket may wait in the queue before the wait fails (queued_too_long). */
-  queueMinutes: number;
 }
 
 export type Config = DirectConfig;
@@ -499,34 +486,6 @@ export interface ProviderReleaseRecord {
   at: number;
   block: ProviderBlockRecord;
 }
-
-/** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
-export interface E2eRecord {
-  version: string;
-  trigger: 'start' | 'manual';
-  started: number;
-  finished: number;
-  /** Set when the suite could not run at all (the scenarios are then not in `results`). */
-  error: string | null;
-  results: ScenarioResult[];
-}
-
-export interface E2eRunningRecord {
-  version: string;
-  repository: string;
-  trigger: 'start' | 'manual';
-  started: number;
-  firstTicket: number;
-  defaultBranch: string;
-  startTree: string; // Baseline commit SHA.
-  scenario: string | null;
-}
-
-export interface E2eInterruptedRecord extends E2eRunningRecord {
-  interrupted: number; // Epoch milliseconds.
-}
-
-export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
 
 export interface RepositoryInfo {
   full_name: string;

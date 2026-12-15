@@ -720,15 +720,6 @@ export class FakeForge {
     this.tick('closePull');
     this.pulls.get(number).state = 'closed';
   }
-  listBranches() {
-    this.tick('listBranches');
-    return [...this.branches].map(([name, sha]) => ({ name, sha }));
-  }
-  deleteBranch(_, name) {
-    this.tick('deleteBranch');
-    if (name === 'main') throw new Error('DELETE main -> HTTP 403');
-    this.branches.delete(name);
-  }
   readFile(_, path, ref) {
     this.tick('readFile');
     const text = this.snapshotOf(ref).get(path);

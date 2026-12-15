@@ -136,32 +136,6 @@ export interface FactoryStatus {
   revert_rate: { alert_percent: number | null };
 }
 
-/** The end-to-end suite (E2E_REPO), null while it is off. */
-export interface E2eStatus {
-  repository: string;
-  scenarios: string[];
-  version: string;
-  running: { trigger: 'start' | 'manual'; since: string } | null;
-  interrupted: { version: string; trigger: 'start' | 'manual'; scenario: string | null; at: string } | null;
-  last: {
-    version: string;
-    trigger: 'start' | 'manual';
-    at: string;
-    error: string | null;
-    results: {
-      scenario: string;
-      ok: boolean | null;
-      reason: string | null;
-      cleanup: 'ok' | 'failed';
-      cleanup_reason: string | null;
-      cleanup_note: string | null;
-      notes: string | null;
-      failed_step: number | null;
-      at: string;
-    }[];
-  } | null;
-}
-
 /** The global clone breaker: open holds every new start, half_open admits one trial (see src/agent/clone-breaker.ts). Timing only, no evidence. */
 export interface CloneBreakerStatus {
   state: 'closed' | 'open' | 'half_open';
@@ -238,5 +212,4 @@ export interface DashboardStatus {
     reason_links: Record<string, string>;
   }[];
   factory: FactoryStatus;
-  e2e: E2eStatus | null;
 }

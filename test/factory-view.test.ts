@@ -11,7 +11,6 @@ import {
   reasonLabel,
   revertAlert,
   revertRows,
-  scenarioText,
 } from '../ui/src/factory-view.ts';
 import type { DashboardStatus, Issue, RevertRate } from '../ui/src/types.ts';
 
@@ -101,14 +100,6 @@ test('tickets deleted in the forge are left out of the main list', () => {
   assert.deepEqual(
     listedIssues(issues).map((issue) => issue.issue),
     ['owner/hello#1'],
-  );
-});
-
-test('a scenario reads as ok or failed with its cleanup', () => {
-  assert.equal(scenarioText({ ok: true, reason: null, cleanup: 'ok', cleanup_reason: null }), 'ok, cleanup ok');
-  assert.equal(
-    scenarioText({ ok: false, reason: 'merge_timeout', cleanup: 'failed', cleanup_reason: 'branch kept' }),
-    'failed: merge timeout, cleanup failed: branch kept',
   );
 });
 

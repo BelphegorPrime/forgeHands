@@ -43,7 +43,6 @@ for (const [file, names] of [
       'Run',
       'Issue',
       'FactoryStatus',
-      'E2eStatus',
       'CloneBreakerStatus',
     ],
   ],
@@ -54,14 +53,12 @@ for (const [file, names] of [
     test(`schema ${schema} lists the same properties and required members as ${name} in ${file}`, () => {
       const members = interfaces.get(name);
       assert.ok(members, `Missing interface ${name}`);
-      // app.ts always adds e2e even though buildStatus does not require it.
-      if (name === 'Status') assert.ok(members.has('e2e'), 'Missing e2e on Status');
       assert.ok(schemas[schema]?.properties, `Missing properties for ${schema}`);
       assert.deepEqual(Object.keys(schemas[schema].properties).sort(), [...members.keys()].sort(), 'properties');
       assert.deepEqual(
         [...schemas[schema].required].sort(),
         [...members]
-          .filter(([key, required]) => required || (name === 'Status' && key === 'e2e'))
+          .filter(([, required]) => required)
           .map(([key]) => key)
           .sort(),
         'required',

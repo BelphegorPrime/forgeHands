@@ -121,18 +121,3 @@ export function linkParts(text: string, links: Record<string, string> = {}): Tex
     });
 }
 
-// The state of a run of the end-to-end suite as the dashboard words it.
-export function scenarioText(result: {
-  ok: boolean;
-  reason: string | null;
-  cleanup: 'ok' | 'failed';
-  cleanup_reason: string | null;
-}): string {
-  const parts = [result.ok ? 'ok' : 'failed' + (result.reason ? ': ' + reasonLabel(result.reason) : '')];
-  parts.push(
-    result.cleanup === 'ok'
-      ? 'cleanup ok'
-      : 'cleanup failed' + (result.cleanup_reason ? ': ' + result.cleanup_reason : ''),
-  );
-  return parts.join(', ');
-}
