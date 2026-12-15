@@ -458,8 +458,12 @@ A label route may use `"on": "release"` (for example `ai:release`; label name it
 The review-only preparation code accepts an exact persisted GitLab label
 admission, rechecks the authorized actor and the issue, resolves the current tag
 and version, and refuses unreadable or open dependencies. It also requires a
-trusted reader to prove the complete, immutable commit range. No ordinary
-worker is selected and no release label or signed command uses this path yet.
+trusted reader to prove the complete, immutable commit range. The GitLab
+adapter compares at most 60 commits from the exact published tag commit to
+the protected default-branch head, verifies ancestry, and checks both refs
+again before accepting the list. Missing proof, a truncated or timed-out
+comparison, or ref drift blocks preparation. No ordinary worker is selected
+and no release label or signed command uses this path yet.
 Before any runtime hookup, verify that the read identity can see every relevant
 cross-project dependency and that the dedicated preparation deployment has
 no inherited credentials, checkout, tools, MCP, mounts or unrestricted egress.
