@@ -462,6 +462,7 @@ No issue, tag or publication is changed.
 
 With `RELEASE_TICKETS=1`, merging a pull request that carries `RELEASE_TICKET_LABEL` (release) or `HOTFIX_TICKET_LABEL` (hotfix) is the operator's release trigger. Ordinary merges never start one. The webhook reads only the merge facts: the repository (which must be in `ALLOWED_REPOS` and `RELEASE_REPOS`), the base branch, the merge commit, the labels and the merger.
 
+- **Version bump:** the agent that works a release or hotfix ticket is told to set the version in `version_files` and a changelog section in its own pull request, to the next version or the next patch of the named line. ForgeHands itself never writes a version number. The merge refuses a pull request whose version does not fit.
 - **Who:** the merger must be in `HUMAN_LOGIN` or `RELEASE_ALLOWED_SENDERS`, and in `ALLOWED_SENDERS` when that is set. Another merger is ignored and nothing is written.
 - **Release:** the base must be the default branch. The version comes from `version_files` at the merge commit; every file must name the same SemVer version, and it must be newer than the latest tag. The release notes are the changelog section for that version at the merge commit.
 - **Hotfix:** the base must be `release/X.Y`, the version must be on that line, and it must be newer than the latest release on that line. A line with no earlier release is refused.
