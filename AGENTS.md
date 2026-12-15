@@ -40,4 +40,4 @@ Nobody answers questions while an agent runs. Take the most reasonable reading o
 
 ## Operator decisions
 
-Read [docs/decisions.md](docs/decisions.md) before asking the operator anything: decisions recorded there are binding and are not asked again. New operator decisions are added there.
+Read [docs/decisions.md](docs/decisions.md) before asking the operator anything: decisions recorded there are binding and are not asked again. New operator decisions are added there as short entries. A decision with real alternatives also gets an ADR in `docs/adr/` (see [docs/adr/README.md](docs/adr/README.md)), linked from its entry. Superseded entries are removed from `docs/decisions.md`.

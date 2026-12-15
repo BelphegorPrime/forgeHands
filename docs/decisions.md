@@ -1,6 +1,6 @@
 # Decisions
 
-Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
+Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
 ## Hotfix tickets skip the staging gate (2026-12-15)
 
