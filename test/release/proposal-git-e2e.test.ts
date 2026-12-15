@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { commitReleaseTag } from '../../src/release/commit-tag.ts';
 import { proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
@@ -53,7 +54,8 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   const repo = 'marcel/forgehands';
   let posts = 0;
   let dispatches = 0;
-  let runProposal: (date: string) => Promise<Record<string, string | number>>;
+  let runProposal: (date: string, issue?: number, comment?: number) => Promise<Record<string, string | number>>;
+  let proposalOpen = true;
   let observed: Record<string, unknown> | null = null;
   let error: unknown;
   const forge = createServer(async (req, res) => {
@@ -71,15 +73,25 @@ test('a signed release request binds the exact merge, artifact, deployment draft
         for await (const chunk of req) text += String(chunk);
         const request = JSON.parse(text);
         assert.equal(request.ref, 'master');
-        assert.equal(request.inputs.issue, '12');
-        assert.equal(request.inputs.comment_id, '51');
         assert.equal(request.inputs.requested_by, 'release-operator');
-        assert.equal((await runProposal(request.inputs.requested_at)).status, 'opened');
+        if (dispatches === 1) {
+          assert.equal(request.inputs.issue, '12');
+          assert.equal(request.inputs.comment_id, '51');
+          assert.equal((await runProposal(request.inputs.requested_at)).status, 'opened');
+        } else {
+          assert.equal(dispatches, 2);
+          assert.equal(request.inputs.issue, '13');
+          assert.equal(request.inputs.comment_id, '52');
+          assert.deepEqual(await runProposal(request.inputs.requested_at, 13, 52), {
+            status: 'blocked',
+            reason: 'release_proposal_already_open',
+          });
+        }
         return res.writeHead(204).end();
       }
       if (req.method === 'GET') {
         assert.equal(req.url, '/api/v1/repos/' + repo + '/pulls?state=open&limit=100');
-        return res.end(JSON.stringify(observed ? [observed] : []));
+        return res.end(JSON.stringify(proposalOpen && observed ? [observed] : []));
       }
       assert.equal(req.method, 'POST');
       assert.equal(req.url, '/api/v1/repos/' + repo + '/pulls');
@@ -110,13 +122,13 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   assert.ok(addr && typeof addr !== 'string');
   const primary = 'http://127.0.0.1:' + addr.port;
   const script = new URL('../../tools/rc-open-proposal.ts', import.meta.url).href;
-  runProposal = async (date: string) => {
+  runProposal = async (date: string, issue = 12, comment = 51) => {
     const source = `import { openProposal } from ${JSON.stringify(script)};
       try { console.log(JSON.stringify(await openProposal(process.argv.slice(1), ${JSON.stringify({ primary, repository: repo, origin: bare })}))); }
       catch (error) { console.log(JSON.stringify({ status: 'blocked', reason: error.message })); }`;
     const child = await promisify(execFile)(
       process.execPath,
-      ['--input-type=module', '-e', source, '12', '51', 'release-operator', date],
+      ['--input-type=module', '-e', source, String(issue), String(comment), 'release-operator', date],
       {
         cwd: work,
         timeout: 20_000,
@@ -148,24 +160,29 @@ test('a signed release request binds the exact merge, artifact, deployment draft
     FORGEJO_RELEASE_COMMAND_RECORD: '1',
     FORGEJO_RELEASE_PROPOSAL_FROM: new Date(Date.now() - 60_000).toISOString(),
   });
+  let stopPreviousBridge: (() => Promise<void>) | undefined;
   const createBridge = async () => {
+    await stopPreviousBridge?.();
     const store = new DeliveryStore(join(root, 'deliveries.json'));
     await store.load();
     const bridge = createApp(config, store, fetch, quiet, dispatcher);
     const started = once(bridge, 'listening');
     bridge.listen(0, '127.0.0.1');
-    t.after(() => new Promise<void>((resolve) => bridge.close(() => resolve())));
+    const stopBridge = () =>
+      new Promise<void>((resolve) => (bridge.listening ? bridge.close(() => resolve()) : resolve()));
+    stopPreviousBridge = stopBridge;
+    t.after(stopBridge);
     await started;
     const port = bridge.address();
     assert.ok(port && typeof port !== 'string');
-    return async (delivery: string, signed: boolean) => {
+    return async (delivery: string, signed: boolean, issue = 12, comment = 51) => {
       const body = Buffer.from(
         JSON.stringify({
           action: 'created',
           repository: { full_name: repo },
-          issue: { number: 12, state: 'open' },
+          issue: { number: issue, state: 'open' },
           sender: { login: 'release-operator' },
-          comment: { id: 51, created_at: date, body: '/forgehands release', user: { login: 'release-operator' } },
+          comment: { id: comment, created_at: date, body: '/forgehands release', user: { login: 'release-operator' } },
         }),
       );
       const res = await fetch('http://127.0.0.1:' + port.port + '/webhooks/forgejo', {
@@ -210,6 +227,14 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   git(work, 'checkout', '-q', '--detach', source);
   assert.deepEqual(await runProposal(date), { status: 'already_open', pullRequest: 8, branch: ref });
 
+  // A fresh signed request after application restart also dispatches, but a
+  // separate proposal process must respect the open PR stored by the forge.
+  assert.equal((await restart('competing', true, 13, 52)).status, 'proposal_dispatched');
+  assert.equal(dispatches, 2);
+  assert.equal(posts, 1);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/' + ref), sha);
+  assert.deepEqual(jobs.list(), []);
+
   // The protected runner gets the actual reviewed head from Forgejo. Model a
   // distinct two-parent human merge so a tag on the PR head is observably wrong.
   const version = ref.slice('release/rc/'.length);
@@ -219,6 +244,29 @@ test('a signed release request binds the exact merge, artifact, deployment draft
   assert.notEqual(mergeSha, sha);
   assert.equal(git(work, 'rev-parse', mergeSha + '^2'), sha);
   git(work, 'fetch', '-q', 'origin', 'master:refs/remotes/origin/master');
+  // After merge, the old PR no longer appears in the list. Until that
+  // candidate is tagged, the published baseline and pinned master version
+  // disagree, so a fresh process still cannot start another release.
+  proposalOpen = false;
+  git(work, 'checkout', '-q', '--detach', mergeSha);
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL('../../tools/rc-proposal-files.ts', import.meta.url)),
+          mergeSha,
+          baseline,
+          'v' + packageVersion,
+        ],
+        { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ),
+    (error: { stdout?: string }) => JSON.parse(error.stdout ?? '{}').reason === 'unsupported_or_stale_version_file',
+  );
+  assert.equal((await runProposal(date, 13, 52)).status, 'blocked');
+  assert.equal(posts, 1);
+  assert.equal(git(bare, 'tag', '--list'), 'v' + packageVersion);
+  assert.equal(git(bare, 'rev-parse', 'refs/heads/' + ref), sha);
   git(work, 'checkout', '-q', '--detach', sha); // Do not accidentally tag the worktree HEAD.
 
   const primaryForge = 'https://git.szb.marcel.codes';
