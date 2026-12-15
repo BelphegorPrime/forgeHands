@@ -1,6 +1,7 @@
 import { MAX_CONTROL_CONCURRENT, MAX_CONTROL_RUNS_PER_HOUR } from '../../agent/control-limits.ts';
 import { assertRiskStartup } from '../../agent/risk-config.ts';
 import { parseNotify } from '../../notify/config.ts';
+import { readLegacySchedulerOptions } from '../../release/legacy-scheduler.ts';
 import { RELEASE_PLAN_AGENT_LABEL } from '../../release/plan-agent.ts';
 import type { BaseConfig, DirectConfig } from '../../types.ts';
 import { epicGapMaxTicketsOf } from './epics.ts';
@@ -215,6 +216,13 @@ export function parseDirectConfig(
     tracing: parseTracing(env),
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,
+    legacyReleasePreparation: readLegacySchedulerOptions(env, secretEnv, common, {
+      url: env.OPENHANDS_API_URL!,
+      key: env.OPENHANDS_API_KEY,
+      forgeUrl,
+      forgeKey: forgeToken,
+      forwarded: agentSecrets,
+    }),
     routes,
     attemptPublicModels: new Set(
       (env.ATTEMPT_PUBLIC_MODELS ?? '')
