@@ -1326,6 +1326,34 @@ components:
       properties:
         runs: { type: array, items: { $ref: "#/components/schemas/StatusRun" } }
         usage: { $ref: "#/components/schemas/IssueUsage" }
+        usage_by_role:
+          description: Totals of the classified runs only, keyed by the role their configured route plays. Omitted when no run of the ticket has a role; a role with no reported metric has no entry.
+          type: object
+          additionalProperties: false
+          properties:
+            planner: { $ref: "#/components/schemas/RunUsage" }
+            worker: { $ref: "#/components/schemas/RunUsage" }
+            reviewer: { $ref: "#/components/schemas/RunUsage" }
+            security_review: { $ref: "#/components/schemas/RunUsage" }
+    RunUsage:
+      description: Sums over the runs of one role that reported the metric. A counter or a cost that no run reported is absent, an explicit zero is kept.
+      type: object
+      required: []
+      additionalProperties: false
+      properties:
+        tokens: { $ref: "#/components/schemas/RunTokens" }
+        cost: { type: number }
+    RunTokens:
+      description: Sparse token counters; a counter no run reported is absent, an explicit zero is kept.
+      type: object
+      required: []
+      additionalProperties: false
+      properties:
+        prompt: { type: number }
+        completion: { type: number }
+        cache_read: { type: number }
+        cache_write: { type: number }
+        reasoning: { type: number }
     TokenTotals:
       type: object
       required: [prompt, completion, cache_read, cache_write, reasoning]
