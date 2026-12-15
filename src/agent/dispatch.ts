@@ -270,6 +270,9 @@ export class Dispatcher {
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
     this.merger.ledger = jobs;
     this.merger.now = now;
+    // Merge decisions and verified reverts go to the ledger through the safe writer: a failed audit write never changes a merge.
+    this.merger.audit = (input) => this.deliveryAudit.record(input);
+    this.revertKeeper.audit = (input) => this.deliveryAudit.record(input);
     this.merger.securityPending = (repository, number, sha) =>
       this.jobs
         .list(true)

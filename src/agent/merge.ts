@@ -6,14 +6,17 @@ import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
+import type { AuditInput } from '../store/audit.ts';
 import type { JobLedger, RiskRecord } from '../store/jobs.ts';
 import type { Forge, PullRequest, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
+import { auditPolicyDigest } from './audit-context.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
+import { mergeDecisionAudit } from './merge-audit.ts';
 import { evaluatePullRiskDetailed } from './risk-assessment.ts';
 import { parseRiskEvidenceLines, type RiskTuple } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
@@ -114,6 +117,8 @@ export class Merger {
   note: (ticket: string, fact: 'merged' | 'blocked') => void = () => {};
   // Tells the human by a message of ForgeHands' own (src/notify); the dispatcher sets it. Off by default.
   notifier: Notify = NO_NOTIFY;
+  // Writes one audit record (the dispatcher sets it to the ledger's safe writer). A decision is recorded, never a waiting state.
+  audit: (input: AuditInput) => void = () => {};
   // Repository@commit pairs known to have no workflow file (REVIEW_WITHOUT_CI), for this process only. "Has CI" is never kept: a workflow
   // file can arrive with the next commit, and a commit that has them must be looked at again.
   noCiSeen = new Set<string>();
@@ -203,18 +208,26 @@ export class Merger {
 
   // Returns the outcome as a status string; nothing here throws. Every outcome is reported (see report): a merge, or the reason it did not merge.
   async handle(event: ForgeEvent, regraced = false): Promise<string> {
-    const seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null } = { sha: null };
+    const seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null; issue?: number } = { sha: null };
     const outcome = await this.decide(event, regraced, seen);
-    this.report(event.repository.full_name, event.pull_request?.number ?? 0, outcome, seen.sha, seen.risk);
+    this.report(event.repository.full_name, event.pull_request?.number ?? 0, outcome, seen.sha, seen.risk, seen.issue);
     return outcome;
   }
 
   // Writes the decision of a pull request that had an approval signal: one line for a merge, one for a refusal (`not merged: <reason>`, at most
   // once per head commit and reason per hour), a counter for both, and the last decision for the status page. Called by handle, and by the
   // dispatcher for an approval that never reached handle (see Dispatcher.approve, enqueue). Never throws.
-  report(repository: string, number: number, outcome: string, sha: string | null, risk?: RiskRecord): void {
+  report(
+    repository: string,
+    number: number,
+    outcome: string,
+    sha: string | null,
+    risk?: RiskRecord,
+    issue?: number,
+  ): void {
     const name = ticketKey(repository, number);
     const now = this.now();
+    this.recordDecision(repository, number, outcome, sha, issue);
     if (outcome === 'merged') {
       this.decisions.delete(name);
       metrics.inc('forgehands_merge_decisions_total', { result: 'merged', reason: 'merged' });
@@ -242,11 +255,35 @@ export class Merger {
     this.logger.error(repository + '#' + number + ': not merged: ' + outcome + (risk ? ' [' + riskFields(risk) + ']' : ''));
   }
 
+  // One audit record per decision that ends on this head (see merge-audit.ts). A dry run decided nothing, so it writes none.
+  private recordDecision(
+    repository: string,
+    number: number,
+    outcome: string,
+    sha: string | null,
+    issue?: number,
+  ): void {
+    if (isDry(this.config, repository)) return;
+    const record = mergeDecisionAudit({
+      repository,
+      number,
+      issue,
+      outcome,
+      sha,
+      policyDigest: auditPolicyDigest('merge', {
+        method: this.config.mergeMethod,
+        verdictSource: this.config.verdictSource,
+      }),
+      occurredAt: this.now(),
+    });
+    if (record) this.audit(record);
+  }
+
   // The decision of handle, without the report. `seen.sha` is set once the head commit is known.
   async decide(
     event: ForgeEvent,
     regraced: boolean,
-    seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null },
+    seen: { sha: string | null; risk?: RiskRecord; paths?: string[] | null; issue?: number },
   ): Promise<string> {
     const repository = event.repository.full_name;
     const policy = this.config.mergePolicy.get(repository.toLowerCase());
@@ -270,6 +307,7 @@ export class Merger {
       if (!bot && issueOfBranch(pullBranch(pr)) === null) return 'not_an_agent_branch';
       const sha = pr.head.sha;
       seen.sha = sha;
+      if (!bot) seen.issue = issueOfBranch(pullBranch(pr)) ?? undefined;
       // Advisory only, and read before the verdict and CI so a refusal also carries the snapshot. It is recomputed on every look,
       // so a sweep or a replay after a restart can never inherit an earlier assessment.
       await this.recordRisk(repository, number, pr, policy, seen);

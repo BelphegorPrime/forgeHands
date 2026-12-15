@@ -6,12 +6,14 @@ import type { Notifier } from '../notify/index.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { immediateMessage } from '../notify/texts.ts';
+import type { AuditInput } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { CommitStatus, Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, RerunRecord, RevertRecord } from '../types.ts';
 import { botKey, ticketKey } from '../utils/keys.ts';
 import { redact } from '../utils/redact.ts';
 import { isPullRef, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
+import { revertMergeAudit } from './merge-audit.ts';
 import { markReverted, revertRate } from './revert-rate.ts';
 import type { PreExisting } from './run-states.ts';
 import { RERUN_NOTE, RUN_UNFINISHED } from './run-states.ts';
@@ -35,6 +37,8 @@ export interface RevertKeeperHost {
 
 export class RevertKeeper {
   host: RevertKeeperHost;
+  // Writes one audit record (the dispatcher sets it to the ledger's safe writer); a verified revert is recorded once.
+  audit: (input: AuditInput) => void = () => {};
   revertsInFlight = new Set<string>(); // repository#pull request n -> its revert is being handled now (see revertMerged); in memory only
 
   constructor(host: RevertKeeperHost) {
@@ -46,6 +50,7 @@ export class RevertKeeper {
   async markRevertedMerge(repository: string, number: number, revert: number): Promise<void> {
     const merge = markReverted(this.host.jobs.merges, repository, number, revert);
     if (!merge) return;
+    this.audit(revertMergeAudit(repository, number, revert, merge.sha, this.host.now()));
     metrics.inc('forgehands_merges_reverted_total', { repository: repository.toLowerCase() });
     try {
       await this.host.jobs.persist(this.host.now());
