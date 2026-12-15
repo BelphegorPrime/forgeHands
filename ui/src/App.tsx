@@ -30,7 +30,17 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
-import type { CloneBreakerStatus, DashboardStatus, Issue, RiskAssessment, Summary } from './types.ts';
+import { expensiveRanking, formatRunCost, roleLabel, tokenRows } from './run-usage.ts';
+import type {
+  CloneBreakerStatus,
+  DashboardStatus,
+  Issue,
+  RiskAssessment,
+  RunRole,
+  RunTokens,
+  RunUsage,
+  Summary,
+} from './types.ts';
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
@@ -293,6 +303,49 @@ function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
   );
 }
 
+// One block of counters with its cost; a dash marks a value no run reported, so an unknown cost never reads as zero.
+function UsageList({ title, tokens, cost }: { title: string; tokens?: RunTokens | null; cost?: number | null }) {
+  return (
+    <div className="usage-block">
+      <strong>{title}</strong>
+      <dl>
+        {tokenRows(tokens).map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+        <div>
+          <dt>Cost</dt>
+          <dd>{formatRunCost(cost)}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+// The usage of one ticket: its total over every job, the totals by role and each run; unclassified runs count in the total only.
+function UsageDetail({ issue }: { issue: Issue }) {
+  if (!issue.usage) return <p className="table-muted">No usage reported</p>;
+  const roles = Object.entries(issue.usage_by_role ?? {}) as [RunRole, RunUsage][];
+  return (
+    <div className="usage-detail">
+      <UsageList title="Ticket total" tokens={issue.usage.tokens} cost={issue.usage.cost} />
+      {roles.map(([role, usage]) => (
+        <UsageList key={role} title={roleLabel(role)} tokens={usage.tokens} cost={usage.cost} />
+      ))}
+      {issue.runs.map((run, index) => (
+        <UsageList
+          key={index}
+          title={`${run.label} · ${run.kind}${run.role ? ' · ' + roleLabel(run.role) : ''}`}
+          tokens={run.tokens}
+          cost={run.cost}
+        />
+      ))}
+    </div>
+  );
+}
+
 function App() {
   const [status, setStatus] = useState<DashboardStatus | null>(null);
   const [error, setError] = useState('');
@@ -391,6 +444,7 @@ function App() {
     return match ? match[1] : '';
   };
   const matchesProject = (issue: Issue) => project === 'all' || issueRepository(issue) === project;
+  const expensive = expensiveRanking(status?.most_expensive_open_issues);
   const waitingForProject =
     status?.waiting_for_human.filter((entry) => project === 'all' || entry.repository === project) ?? [];
   const operatorTickets =
@@ -661,6 +715,36 @@ function App() {
                     ))}
                 </CardContent>
               </Card>
+
+              <Card className="panel overview-expensive">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Most expensive open tickets</CardTitle>
+                    <p className="panel-subtitle">Known cost of the open tickets, most first</p>
+                  </div>
+                </CardHeader>
+                <CardContent className="attention-content">
+                  {expensive.length ? (
+                    expensive.map((entry) => (
+                      <a
+                        className="ticket-row"
+                        key={entry.issue}
+                        href={entry.issue_url ?? '#'}
+                        target={entry.issue_url ? '_blank' : undefined}
+                        rel="noopener noreferrer"
+                      >
+                        <span>
+                          <strong>{entry.issue}</strong>
+                          <small>{entry.title || 'Untitled ticket'}</small>
+                        </span>
+                        <Badge variant="secondary">{formatRunCost(entry.cost)}</Badge>
+                      </a>
+                    ))
+                  ) : (
+                    <div className="attention-empty">No open ticket has a known cost yet</div>
+                  )}
+                </CardContent>
+              </Card>
             </div>
           )}
 
@@ -897,7 +981,10 @@ function App() {
                             </TableCell>
                             <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
                             <TableCell className="align-right">
-                              {money(issue.runs.reduce((sum, item) => sum + (item.cost || 0), 0))}
+                              <details className="usage-details">
+                                <summary>{formatRunCost(issue.usage?.cost ?? null)}</summary>
+                                <UsageDetail issue={issue} />
+                              </details>
                             </TableCell>
                           </TableRow>
                         );
