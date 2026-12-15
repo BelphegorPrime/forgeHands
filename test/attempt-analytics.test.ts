@@ -195,6 +195,28 @@ test('terminal attempts are grouped separately by route, requested model, actual
   assert.equal(review.reviews.observed, 0);
 });
 
+test('requested model groups publish the tokens spent per model, and a model with no token report has null spend', () => {
+  record({
+    requestedModel: 'req-a',
+    tokens: { prompt: 10, completion: 5, reasoning: 2, cache_read: 0, cache_write: 0 },
+  });
+  record({
+    conversationId: 'c-a2',
+    requestedModel: 'req-a',
+    tokens: { prompt: 1, completion: 0, cache_read: 9, cache_write: 0, reasoning: 0 },
+  });
+  record({ conversationId: 'c-x', requestedModel: 'model-x', tokens: null });
+
+  const analytics = analyticsOf();
+  assert.deepEqual(group(analytics, 'requested_model', 'req-a').spent, {
+    prompt: 11,
+    completion: 5,
+    reasoning: 2,
+    total: 18,
+  });
+  assert.equal(group(analytics, 'requested_model', 'model-x').spent, null, 'a model with no token report has no sum');
+});
+
 test('currencies are reported apart, and spend per completion divides by verified completions only', () => {
   record({ costAmount: 1.5, costCurrency: 'USD', tokens: tokens() });
   record({ conversationId: 'c2', costAmount: 2.5, costCurrency: 'USD', terminalReason: 'error', retry: 1 });

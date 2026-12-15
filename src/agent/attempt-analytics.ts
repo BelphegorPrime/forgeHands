@@ -1,6 +1,7 @@
 import type { JobLedger } from '../store/jobs.ts';
 import type { AttemptRecord } from '../types.ts';
 import { percentile } from '../utils/stats.ts';
+import { type SpentTokens, spentTokens } from '../utils/usage.ts';
 import { attemptOutcomes } from './attempt-outcomes.ts';
 import { ROUTE_KINDS } from './run-states.ts';
 
@@ -41,6 +42,8 @@ export interface AttemptGroup {
   rounds: number;
   reviews: AttemptReviews;
   tokens: { samples: number; coverage: number | null };
+  // Tokens the group's attempts spent (prompt, completion, reasoning); null when none reported a counter, never 0.
+  spent: SpentTokens | null;
   cost: { samples: number; coverage: number | null };
 }
 
@@ -205,6 +208,7 @@ function summarizeGroup(value: string, attempts: AttemptRecord[]): AttemptGroup 
     rounds,
     reviews,
     tokens: { samples: knownTokens, coverage: ratio(knownTokens, attempts.length) },
+    spent: spentTokens(attempts.map((attempt) => attempt.tokens)),
     cost: { samples: knownCost, coverage: ratio(knownCost, attempts.length) },
   };
 }

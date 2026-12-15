@@ -1,4 +1,6 @@
 import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
+import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
+import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -6,6 +8,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
+import { answerAudit } from './audit.ts';
 import {
   controlReason,
   limitsSnapshot,
@@ -159,7 +162,10 @@ export function createApp(
   const forge = createForge(config, transport);
   // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
   const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
-  const ticketJournal = config.releaseTickets ? new TicketJournal(config.dataFile + '.release-tickets') : null;
+  // The release ticket state lives in the job ledger; the old `.release-tickets` directory is imported once (docs/UPGRADING.md).
+  const ticketJournal = config.releaseTickets
+    ? new TicketJournal(dispatcher.jobs, config.dataFile + '.release-tickets')
+    : null;
   // The wait for a release's artifact and its deployment proposal (docs/decisions.md). Only with release tickets and a dispatcher, whose hand-over it uses.
   const artifactWatch =
     config.releaseTickets && ticketJournal && dispatcher
@@ -203,6 +209,67 @@ export function createApp(
       return json(res, 200, { status: 'ok' });
     }
     const pathname = req.url?.split('?')[0];
+    if (pathname === '/api/audit' || pathname === '/api/audit/export' || pathname === '/api/audit/replay') {
+      // The private audit timeline has its own gate (see audit.ts): it is never served by public status.
+      if (!dispatcher) return json(res, 404, { error: 'not_found' });
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const answer = answerAudit(
+        { config, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
+        {
+          method: req.method ?? '',
+          pathname,
+          search,
+          authorization: req.headers.authorization,
+          cookie: req.headers.cookie,
+          forwardedProto: req.headers['x-forwarded-proto'],
+        },
+      );
+      if (answer) {
+        res.writeHead(answer.status, answer.headers);
+        return res.end(answer.body);
+      }
+    }
+    // The decision inbox list: the status token or session reads it, never a control token (decision-inbox.ts). Off, the route does not exist.
+    if (req.method === 'GET' && pathname === '/api/decisions') {
+      if (!dispatcher || !config.decisionInbox) return json(res, 404, { error: 'not_found' });
+      if (!authenticateStatus(req, res)) return;
+      const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+      const query = parseDecisionQuery(search);
+      if (!query.ok) return json(res, 400, { error: query.error });
+      return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
+    }
+    // The operator's answer to a decision: the control bearer only, never the status token or a browser session (decision-api.ts).
+    if (req.method === 'POST' && pathname === '/api/decisions/resolve') {
+      if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
+        return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      if (browserRequest({ origin: req.headers.origin, 'sec-fetch-site': req.headers['sec-fetch-site'] as string }))
+        return json(res, 403, { error: 'forbidden_origin' });
+      if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+        return json(res, 400, { error: 'expected_json' });
+      if (Number(req.headers['content-length']) > RESOLVE_BODY_LIMIT) {
+        req.resume();
+        return json(res, 413, { error: 'invalid_body' });
+      }
+      let raw: Buffer;
+      try {
+        raw = await readBody(req, RESOLVE_BODY_LIMIT);
+      } catch (error) {
+        return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
+      }
+      // A reason that names a credential of this server is refused: the forge token and the status and control tokens are the ones it knows.
+      const secrets = [config.controlToken, config.statusToken, config.forgeAccess?.token].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      const body = decodeResolveBody(raw.toString('utf8'), secrets);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const outcome = await dispatcher.resolveDecision(body.input, { type: 'control_token' });
+      const answer = resolveResponse(config, outcome, dispatcher.now());
+      return json(res, answer.status, answer.body);
+    }
     if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
@@ -275,7 +342,10 @@ export function createApp(
         const body = recordFields(decoded.ok ? decoded.value : null);
         if (limitsAction) {
           const mutation = readLimitsMutation(body, config);
-          if ('error' in mutation) return json(res, 400, mutation.error);
+          if ('error' in mutation) {
+            await dispatcher.recordControlRefusal('limits_set');
+            return json(res, 400, mutation.error);
+          }
           try {
             await dispatcher.changeLimits(mutation.overrides, mutation.minutes, mutation.reason);
             return json(res, 200, limitsSnapshot(config, dispatcher.jobs, dispatcher.now()));
@@ -295,15 +365,19 @@ export function createApp(
           reason.includes(config.controlToken) ||
           (repository !== undefined && route !== undefined) ||
           Object.keys(body).some((key) => key !== 'reason' && key !== 'repository' && key !== 'route')
-        )
+        ) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_body' });
+        }
         const repo = typeof repository === 'string' ? repository.trim().toLowerCase() : '';
         const label = typeof route === 'string' ? route : '';
         if (
           (repository !== undefined && !config.allowedRepos.has(repo)) ||
           (route !== undefined && !config.routes.has(label))
-        )
+        ) {
+          await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_scope' });
+        }
         const scope = repo ? { repository: repo } : label ? { route: label } : {};
         try {
           await dispatcher.changeControl(controlAction, scope, trimmed);

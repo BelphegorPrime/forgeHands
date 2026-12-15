@@ -73,6 +73,7 @@ import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
+import { DecisionWorkflow } from './decision-workflow.ts';
 import { type HandOverOptions, type HandoverDeps, type HandoverTarget, handOver, tellHuman, ticketKeyOf } from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { InheritDeps } from './inherit-deps.ts';
@@ -128,6 +129,8 @@ export class Dispatcher {
   preflight: TicketPreflight;
   /** Hand-backs: a worker run that hands its ticket back by a comment is run again, escalated or sent to the planner. See src/agent/handback.ts. */
   handback: HandbackRouter;
+  /** The decision inbox (DECISION_INBOX=1): typed hand-back decisions and their answers. See ./decision-workflow.ts. */
+  readonly decisions: DecisionWorkflow;
   /** Copies verified local blockers to newly created planner sub-issues. */
   inheritDeps: InheritDeps;
   /** The epic review found the epic open (EPIC_GAP_REPLAN): the planner again, then the human. See src/agent/epic-gaps.ts. */
@@ -270,6 +273,9 @@ export class Dispatcher {
     // The holds of two-key merges live in the ledger and are timed by the dispatch tick (see pass).
     this.merger.ledger = jobs;
     this.merger.now = now;
+    // Merge decisions and verified reverts go to the ledger through the safe writer: a failed audit write never changes a merge.
+    this.merger.audit = (input) => this.deliveryAudit.record(input);
+    this.revertKeeper.audit = (input) => this.deliveryAudit.record(input);
     this.merger.securityPending = (repository, number, sha) =>
       this.jobs
         .list(true)
@@ -428,6 +434,7 @@ export class Dispatcher {
           'providerBlocks',
           'reminder',
           'revertKeeper',
+          'decisions',
         ],
         {
           get cloneBreakerHydrated() {
@@ -542,12 +549,14 @@ export class Dispatcher {
       now,
       tell: (kind, event, facts) => this.tell(kind, event, facts),
     });
+    this.decisions = new DecisionWorkflow({ config, forge: this.forge, jobs, logger, now });
     this.handback = new HandbackRouter({
       config,
       jobs,
       forge: this.forge,
       logger,
       now,
+      decisions: this.decisions,
       handOver: (event, text, options) => handOver(this.handoverDeps(), event, text, options),
       note: (event, patch) => this.noteTicket(this.issueKey(event), patch),
       secrets: () => this.secretValues(),
@@ -695,7 +704,18 @@ export class Dispatcher {
     return this.reviews.startChangesRound(event);
   }
 
-  onComment(event: ForgeEvent): Promise<string> {
+  /** The control API's answer to a decision (POST /api/decisions/resolve): the same service as a HUMAN_LOGIN comment, with its own actor. */
+  resolveDecision(
+    input: Parameters<DecisionWorkflow['resolve']>[0],
+    actor: Parameters<DecisionWorkflow['resolve']>[1],
+  ) {
+    return this.decisions.resolve(input, actor);
+  }
+
+  // A typed decision of the issue is answered first; with no typed decision the comment goes to the legacy restart, as before.
+  async onComment(event: ForgeEvent): Promise<string> {
+    const decided = await this.decisions.onNativeComment(event);
+    if (decided) return decided;
     return this.commentRestarts.onComment(event);
   }
 
@@ -997,6 +1017,14 @@ export class Dispatcher {
 
   changeRuntimeLimits(override: { values: RuntimeLimitValues; minutes: number } | null, reason: string): Promise<void> {
     return this.controlChanges.changeRuntimeLimits(override, reason);
+  }
+
+  /** A control action the server refused after authentication is audited (see ControlChanges.recordRefusal). */
+  recordControlRefusal(
+    action: 'drain' | 'pause' | 'resume' | 'limits_set',
+    scope?: { repository?: string; route?: string },
+  ): Promise<void> {
+    return this.controlChanges.recordRefusal(action, scope);
   }
 
   changeLimits(overrides: LimitOverrides | null, expiresInMinutes: number, reason: string): Promise<void> {

@@ -90,4 +90,9 @@ export class DeliveryAudit {
     };
     safeAudit(this.host.jobs, input, this.host.logger);
   }
+
+  /** The safe writer for records of other decisions (a merge, a revert): the same best effort as a delivery record. */
+  record(input: AuditInput): void {
+    safeAudit(this.host.jobs, input, this.host.logger);
+  }
 }

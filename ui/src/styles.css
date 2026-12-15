@@ -586,6 +586,34 @@ h1 {
   text-decoration-color: #d8cdca;
   text-underline-offset: 2px;
 }
+.usage-details summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.usage-detail {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  min-width: 220px;
+  font-size: 11px;
+}
+.usage-block dl {
+  display: grid;
+  gap: 2px;
+  margin: 2px 0 0;
+}
+.usage-block dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.usage-block dt {
+  color: #7a6c69;
+}
+.usage-block dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
 .run-labels {
   display: flex;
   flex-wrap: wrap;

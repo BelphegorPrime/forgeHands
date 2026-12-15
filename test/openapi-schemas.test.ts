@@ -84,3 +84,27 @@ test('StatusRun documents optional roles and sparse non-null tokens without weak
   assert.equal(tokens.properties.prompt.minimum ?? 0, 0, 'a reported zero is valid');
   assert.deepEqual(schemas.TokenTotals.required, keys);
 });
+
+test('StatusIssue lists role totals under the four fixed roles, each with sparse tokens and an optional cost', () => {
+  const roles = ['planner', 'worker', 'reviewer', 'security_review'];
+  const byRole = schemas.StatusIssue.properties.usage_by_role;
+  assert.equal(byRole.type, 'object');
+  assert.equal(byRole.additionalProperties, false);
+  assert.deepEqual(Object.keys(byRole.properties), roles);
+  assert.ok(!(schemas.StatusIssue.required ?? []).includes('usage_by_role'), 'a ticket without a role has no totals');
+  for (const role of roles) assert.equal(byRole.properties[role].$ref, '#/components/schemas/RunUsage');
+  const usage = schemas.RunUsage;
+  assert.deepEqual(usage.required ?? [], []);
+  assert.equal(usage.additionalProperties, false);
+  assert.deepEqual(Object.keys(usage.properties), ['tokens', 'cost']);
+  assert.equal(usage.properties.cost.type, 'number');
+  assert.equal(schemas.RunTokens.$ref, undefined);
+  assert.deepEqual(schemas.RunTokens.required ?? [], [], 'a role can omit every token counter');
+  assert.deepEqual(Object.keys(schemas.RunTokens.properties), [
+    'prompt',
+    'completion',
+    'cache_read',
+    'cache_write',
+    'reasoning',
+  ]);
+});

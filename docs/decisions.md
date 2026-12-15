@@ -2,9 +2,41 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The decision inbox is built before its live fixture exists (2026-12-15, #1513, #445)
+
+The operator releases #445 from its open prerequisite #1513 (a writable disposable Forgejo fixture). #445 and the chain after it (#446 to #449, #463, #465, #466, #467) are implemented against fake forge APIs. The live acceptance smoke steps of #445 are not run and stay open until a fixture exists; the operator records the result when one does. The steps of #446 to #449 that need an enabled staging service also stay open. The inbox remains opt-in (`DECISION_INBOX=1`).
+
+## Cost is reported as token use per model; money is secondary (2026-12-15, #322, #1277)
+
+ForgeHands does not calculate money. Tokens are the primary figure everywhere: the dashboard and the status snapshot show token counts, per model (the configured `agent.llm.model` of each attempt), and sorting and the "most expensive" ranking use tokens. Money is secondary. A reported cost is kept in the ledger only where it arrives with the token counts of the same LLM request or metrics read; ForgeHands adds no source, read or calculation for it. Where it is shown, it comes after the tokens and is never the headline or the sort key. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
+
+## The release flow waits for instance routing (2026-12-15, #1481)
+
+The release path stays on the instance `default` until epic #1412 routes each repository to the instance that hosts it. Routing the release path now is not done: it would change the release gates before the instance model is in place. Epic #3 is closed without it only after #1412 has been finished or this entry is superseded.
+
+## Release tickets stay on Forgejo; the GitLab check is not part of epic #3 (2026-12-15, #1481)
+
+The isolated GitLab preparation is not verified in epic #3. The release kind stays Forgejo until the release plan is generalised (decision of 2026-12-14). The operator check in `docs/e2e.md` for GitLab is not run for epic #3 and is removed from its gaps.
+
+## #173 adds the dependency-blocker writer itself (2026-12-15, #1366)
+
+The operator chose the option of extending #173's file list. #173 gets `src/types.ts`, `src/agent/dispatch.ts`, `src/agent/scheduler.ts` and `src/store/jobs.ts`, and adds the minimal writer of `Job.dependency_blockers` through `readDependencyBlockers` itself. #172 stays closed.
+
+## The managed-epic closure by E2E proof is dropped (2026-12-15, #1043)
+
+Closing an epic on proof from end-to-end tests is not part of the design, because an end-to-end result is never a gate. The tickets of that epic (#1043, #1044, #1045, #1260, #1262, #1263, #1264) are closed as superseded. Reviewer isolation for managed epics is dropped with them.
+
+## No evaluation credentials for an isolated Decision provider (2026-12-15, #1306)
+
+The operator declined to provide isolated access to a Decision endpoint for test purposes. The evaluation of #1167 does not go through #1306.
+
 ## Provider block release: a human change is detected and handed back, not prevented (2026-12-15, PR #1495 follow-up)
 
 The forges have no compare-and-delete, so a human change between the read and the removal of a provider block's label cannot be prevented. ForgeHands re-reads the label history after the removal. A change by anyone else after the observed event puts the blocked label back and hands the ticket to a human, instead of requeuing the job. The residual window is accepted. See [docs/adr/provider-block-release-residual-risk.md](adr/provider-block-release-residual-risk.md).
+
+## A Stable release needs the verified RC and green required checks, not a post-rollout end-to-end result (2026-12-15, #1494)
+
+A Stable release needs a verified release candidate and green required checks on the merge commit. No end-to-end result is required after the rollout, and no operator rollout confirmation is read by the gate. The RC rollout observer and the old scenario suite are removed with the suite. The operator decided this on 2026-12-15, as the consequence of the end-to-end rule below.
 
 ## Only the end-to-end suite of the GitHub pipeline is an end-to-end test (2026-12-15, #9)
 
