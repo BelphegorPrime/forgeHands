@@ -440,8 +440,14 @@ must have no inherited credentials, checkout, tools, MCP, mounts or unrestricted
 egress. The flag records an operator check; it does not establish isolation.
 
 The scheduler keeps the native release admission held and stores any validated
-draft in the private directory for manual review. Unconfirmed starts are not
-replayed, including after a restart. No issue, tag or publication is changed.
+draft in the private directory for manual review. Temporary read failures stop
+at the third unsuccessful check; preparation still pending after the tenth
+check also stops. An open dependency waits without spending those checks.
+Invalid proof or an unconfirmed start stops immediately. The queue shows a
+fixed reason without remote error details. Counters and stops survive restart;
+the release slot stays held. Before closing the old request and issuing a new
+one, the operator must confirm the isolated worker is no longer active.
+No issue, tag or publication is changed.
 
 #### Forgejo release command (observation only)
 
