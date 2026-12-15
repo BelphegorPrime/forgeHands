@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Provider block release: a human change is detected and handed back, not prevented (2026-12-15, PR #1495 follow-up)
+
+The forges have no compare-and-delete, so a human change between the read and the removal of a provider block's label cannot be prevented. ForgeHands re-reads the label history after the removal. A change by anyone else after the observed event puts the blocked label back and hands the ticket to a human, instead of requeuing the job. The residual window is accepted. See [docs/adr/provider-block-release-residual-risk.md](adr/provider-block-release-residual-risk.md).
+
 ## Only the end-to-end suite of the GitHub pipeline is an end-to-end test (2026-12-15, #9)
 
 The old scenario suite (`src/e2e/`, its run route and its status) is removed. The end-to-end tests are the ones that run in the GitHub pipeline (`test/ci-e2e/run.sh`, run by `.github/workflows/ghcr.yml` against the built image). Nothing else is called an end-to-end test in code, docs or status. The removal is tracked in its own ticket; until it lands, the old suite is not extended.

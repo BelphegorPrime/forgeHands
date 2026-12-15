@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { handOver as handOverTo } from '../src/agent/handover.ts';
 import { ProviderBlocks } from '../src/agent/provider-blocks.ts';
 import { ForgejoForge } from '../src/forge/forgejo/index.ts';
 import { JobStore } from '../src/store/jobs.ts';
@@ -22,11 +23,22 @@ function forgejo({ pull = false } = {}) {
       { id: 85, name: 'ai:ready' },
       { id: 86, name: 'ai:blocked' },
     ],
+    // The repository's labels: a label removed from the ticket still exists here, so it can be put back by id.
+    repo: [
+      { id: 85, name: 'ai:ready' },
+      { id: 86, name: 'ai:blocked' },
+    ],
     timeline: [],
     nextId: 1000,
     state: 'open',
     head: sha,
     loseNextDelete: false,
+    // Runs once, just before the next removal: a human's change made in the window between our read and our removal.
+    onDelete: null,
+    // When set, the timeline cannot be read again once the next removal has happened.
+    unreadableAfterDelete: false,
+    timelineBroken: false,
+    comments: [],
   };
   const entry = (id, body, name, login, at) => ({
     id,
@@ -38,25 +50,44 @@ function forgejo({ pull = false } = {}) {
   });
   fake.add = (name, login, at = t0) => {
     fake.timeline.push(entry(fake.nextId++, '1', name, login, at));
-    if (!fake.labels.some((label) => label.name === name)) fake.labels.push({ id: 90 + fake.labels.length, name });
+    if (!fake.labels.some((label) => label.name === name)) {
+      const known = fake.repo.find((label) => label.name === name) ?? { id: 90 + fake.repo.length, name };
+      if (!fake.repo.includes(known)) fake.repo.push(known);
+      fake.labels.push(known);
+    }
   };
   fake.remove = (name, login, at = t0 + 1) => {
     fake.timeline.push(entry(fake.nextId++, '', name, login, at));
     fake.labels = fake.labels.filter((label) => label.name !== name);
   };
-  fake.call = async (_repository, method, path) => {
+  fake.call = async (_repository, method, path, body) => {
     fake.calls.push(method + ' ' + path);
     if (method === 'GET' && path === '/user') return { login: 'ForgeHands' };
+    if (method === 'GET' && path === '/labels?limit=100') return fake.repo;
+    if (method === 'POST' && path === '/issues/7/comments') {
+      fake.comments.push(body.body);
+      return null;
+    }
+    if (method === 'POST' && path === '/issues/7/labels') {
+      for (const id of body.labels) fake.add(fake.repo.find((label) => label.id === id).name, 'forgehands');
+      return null;
+    }
+    if (method === 'POST' && path === '/labels') throw new Error('the label should have been found, not created');
     const timeline = /^\/issues\/7\/timeline\?limit=50&page=(\d+)$/.exec(path);
     if (method === 'GET' && timeline) {
+      if (fake.timelineBroken) throw new Error('timeline unreadable');
       const page = Number(timeline[1]);
       return fake.timeline.slice((page - 1) * 50, page * 50);
     }
     if (method === 'GET' && path === '/issues/7/labels') return fake.labels;
     const deleted = /^\/issues\/7\/labels\/(\d+)$/.exec(path);
     if (method === 'DELETE' && deleted) {
+      const hook = fake.onDelete;
+      fake.onDelete = null;
+      hook?.();
       const label = fake.labels.find((entry) => String(entry.id) === deleted[1]);
       if (label) fake.remove(label.name, 'forgehands');
+      if (fake.unreadableAfterDelete) fake.timelineBroken = true;
       if (fake.loseNextDelete) {
         fake.loseNextDelete = false;
         throw new Error('connection lost after the removal');
@@ -110,12 +141,15 @@ const config = (extra = {}) => ({
     ['ai:fallback', { tier: 'backup', profile: 'worker' }],
   ]),
   blockedLabel: 'ai:blocked',
+  forgeAccess: {},
   dryRun: false,
   dryRunRepos: new Set(),
   providerBlocks: { release: true, sweepLimit: 5, quietMs: 0, maxReleases: 2 },
   ...extra,
 });
 
+// The real hand-over, as the dispatcher wires it: the comment and the blocked label go through the forge fake.
+const silent = { wants: () => false, notify() {} };
 function blocks(extra = {}) {
   return new ProviderBlocks({
     config: config(extra),
@@ -124,6 +158,13 @@ function blocks(extra = {}) {
     breaker: tier,
     logger: quiet,
     now: () => clock,
+    handOverTarget: (target, text, options) =>
+      handOverTo(
+        { config: config(extra), forge: fake.forge, notifier: silent, logger: quiet, note() {}, now: () => clock },
+        target,
+        text,
+        options,
+      ),
   });
 }
 
@@ -351,5 +392,52 @@ test('a block survives a restart: the reloaded ledger releases it once', async (
   assert.equal(await host.sweep(), true);
   assert.equal(reloaded.list().find((entry) => entry.id === job.id).status, 'queued');
   assert.equal(reloaded.meta.provider_blocks, undefined);
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 1);
+});
+
+test('a human change between the read and the removal re-adds the blocked label, hands the ticket over and releases nothing', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  tier.recoveredAt = t0 + 500;
+  // A human re-adds the label after ForgeHands read the history and before it removes the label.
+  fake.onDelete = () => fake.add('ai:blocked', 'marcel', t0 + 2);
+  assert.equal(await blocks().sweep(), true);
+  assert.equal(job.status, 'failed', 'the job is not queued again');
+  assert.ok(
+    fake.labels.some((label) => label.name === 'ai:blocked'),
+    'the blocked label is put back',
+  );
+  assert.equal(fake.comments.length, 1, 'the human is told why, in one comment');
+  assert.ok(fake.comments[0].includes('ForgeHands:'));
+  assert.equal(jobs.meta.provider_blocks, undefined);
+  assert.equal(jobs.meta.provider_releases, undefined, 'the release is not recorded as done');
+});
+
+test('a label history that cannot be read after the removal re-adds the label and hands the ticket over', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  tier.recoveredAt = t0 + 500;
+  fake.unreadableAfterDelete = true;
+  assert.equal(await blocks().sweep(), true);
+  assert.equal(job.status, 'failed', 'an unconfirmed history is never taken for a clean release');
+  assert.ok(fake.labels.some((label) => label.name === 'ai:blocked'));
+  assert.equal(fake.comments.length, 1);
+  assert.equal(jobs.meta.provider_blocks, undefined);
+  assert.equal(jobs.meta.provider_releases, undefined);
+});
+
+test('a clean removal releases the block exactly once, with no comment and no second removal', async () => {
+  const job = exhaustedJob();
+  await handOver(job);
+  tier.recoveredAt = t0 + 500;
+  assert.equal(await blocks().sweep(), true);
+  assert.equal(job.status, 'queued');
+  assert.deepEqual(
+    fake.labels.map((label) => label.name),
+    ['ai:ready'],
+  );
+  assert.equal(fake.comments.length, 0, 'nobody is handed the ticket when nothing changed');
+  assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 1);
+  assert.equal(await blocks().sweep(), false);
   assert.equal(fake.calls.filter((call) => call.startsWith('DELETE')).length, 1);
 });
