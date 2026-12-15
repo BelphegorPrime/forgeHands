@@ -22,6 +22,7 @@ import { decodeJsonText } from '../../src/utils/json-decoder.ts';
 import { ControlPanel } from './components/control-panel.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
+import { AuditReplayPanel } from './components/audit-replay.tsx';
 import { DecisionInboxPanel } from './components/decision-inbox.tsx';
 import { QueuePanel } from './components/queue-view.tsx';
 import { Badge } from './components/ui/badge.tsx';
@@ -54,13 +55,14 @@ import type {
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
-type Page = 'overview' | 'tickets' | 'waiting' | 'decisions' | 'repositories' | 'health' | 'queue';
+type Page = 'overview' | 'tickets' | 'waiting' | 'decisions' | 'audit' | 'repositories' | 'health' | 'queue';
 
 const pageNames: Record<Page, string> = {
   overview: 'Overview',
   tickets: 'Tickets',
   waiting: 'Waiting for human',
   decisions: 'Decisions',
+  audit: 'Audit replay',
   repositories: 'Repositories',
   health: 'Factory health',
   queue: 'Queue',
@@ -518,6 +520,9 @@ function App() {
             <Inbox size={17} /> Decisions <span>{status.decision_inbox.pending_count}</span>
           </a>
         )}
+        <a className={'nav-item ' + (page === 'audit' ? 'active' : '')} href="#/audit">
+          <ClipboardCheck size={17} /> Audit replay
+        </a>
         <a className={'nav-item ' + (page === 'repositories' ? 'active' : '')} href="#/repositories">
           <Layers3 size={17} /> Repositories <span>{visibleEntries.length}</span>
         </a>
@@ -573,9 +578,11 @@ function App() {
                       ? 'Tickets handed to a human.'
                       : page === 'repositories'
                         ? 'Project outcomes and dispatcher capacity.'
-                        : page === 'queue'
-                          ? 'Running, startable and waiting work by repository.'
-                          : 'Watchdogs, merge decisions, and hand-backs.'}
+                        : page === 'audit'
+                          ? 'Recorded events of one ticket, and the state as it was at a cutoff.'
+                          : page === 'queue'
+                            ? 'Running, startable and waiting work by repository.'
+                            : 'Watchdogs, merge decisions, and hand-backs.'}
               </p>
             </div>
             {(page === 'overview' || page === 'repositories') && (
@@ -945,6 +952,7 @@ function App() {
           )}
           {page === 'queue' && <QueuePanel repositories={projects} generated={status?.generated} />}
           {page === 'decisions' && <DecisionInboxPanel snapshot={status?.decision_inbox} repositories={projects} />}
+          {page === 'audit' && <AuditReplayPanel />}
 
           {page === 'tickets' && (
             <Card className="panel tickets-panel" id="tickets">
