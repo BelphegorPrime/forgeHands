@@ -49,7 +49,7 @@ type Host = {
 const sha = (data: string) => createHash('sha256').update(data).digest('hex');
 
 type Outcome =
-  | { status: 'deferred' | 'dependencies' | 'retry' | 'pending' | 'prepared' }
+  | { status: 'deferred' | 'dependencies' | 'repository_busy' | 'retry' | 'pending' | 'prepared' }
   | { status: 'stop'; reason: NonNullable<Job['legacyReleaseStop']> };
 
 /** Advance only the isolated preparation. Never use the normal worker or set its conversation_id. */
@@ -89,6 +89,8 @@ export async function advanceLegacyRelease(host: Host, job: Job): Promise<Outcom
   if (!host.canProceed()) return { status: 'deferred' };
   if (result.status !== 'started') {
     switch (result.reason) {
+      case 'release_preparation_repository_busy':
+        return { status: 'repository_busy' };
       case 'dependencies_open':
         return { status: 'dependencies' };
       case 'issue_unavailable':
@@ -120,9 +122,8 @@ export async function advanceLegacyRelease(host: Host, job: Job): Promise<Outcom
       if (!host.canProceed()) return { status: 'deferred' };
       const content = JSON.stringify({ repository: admission.repository, issue: admission.issue, draft: polled.draft });
       const stored = await reservePlanSlot(directory, filename, content);
-      return stored === 'won' || stored === 'seen'
-        ? { status: 'prepared' }
-        : { status: 'stop', reason: 'draft_invalid' };
+      if (stored !== 'won' && stored !== 'seen') return { status: 'stop', reason: 'draft_invalid' };
+      return (await result.complete()) ? { status: 'prepared' } : { status: 'stop', reason: 'start_unconfirmed' };
     });
   } catch {
     return { status: 'stop', reason: 'draft_invalid' };

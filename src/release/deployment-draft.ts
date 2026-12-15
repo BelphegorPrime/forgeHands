@@ -13,6 +13,10 @@ export interface VerifiedReleaseReceipt {
 export interface DeploymentDraftPolicy {
   enabled: boolean;
   repository: string;
+  /** The repository the release came from (owner/name). The draft never targets it: it is the source, not the deployment. */
+  sourceRepository: string;
+  /** The web address of the source repository (https://host/owner/name), used for the links in the draft body. */
+  sourceUrl: string;
   base: string;
   path: string;
   image: string;
@@ -62,7 +66,9 @@ export async function proposeDeploymentDraft(
   if (
     !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(policy.repository) ||
     policy.repository !== forge.repository ||
-    policy.repository === 'marcel/forgehands' ||
+    policy.repository === policy.sourceRepository ||
+    !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(policy.sourceRepository) ||
+    !/^https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+$/.test(policy.sourceUrl) ||
     !safeSegment.test(policy.base) ||
     policy.base.includes('..') ||
     policy.base.endsWith('.') ||
@@ -91,7 +97,7 @@ export async function proposeDeploymentDraft(
   )
     return block('invalid_deployment_release_source');
 
-  const sourceRepo = 'https://git.szb.marcel.codes/marcel/forgeHands';
+  const sourceRepo = policy.sourceUrl;
   const backlinks = sourceProof
     ? [
         ...(sourceProof.issue ? ['Release request: ' + sourceRepo + '/issues/' + sourceProof.issue] : []),

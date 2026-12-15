@@ -1,7 +1,6 @@
 import { readCappedBody } from '../forge/knowledge.ts';
 import { decodeRecord } from '../utils/decoder.ts';
 
-const forge = 'https://git.szb.marcel.codes';
 const maxAgeMs = 24 * 60 * 60 * 1000;
 const issued = new WeakSet<object>();
 const object = (value: unknown) => {
@@ -41,11 +40,19 @@ export function isOperatorRolloutConfirmation(value: unknown, candidate: Candida
 
 /** Forgejo itself is the record of an authorized human's attestation. No user-supplied receipt is trusted. */
 export async function readOperatorRolloutConfirmation(
-  input: Candidate & { api: URL; token: string; runId: string; operator: string; workflowSha: string },
+  input: Candidate & {
+    api: URL;
+    /** The origin of the forge the confirmation must come from, e.g. https://forge.example. Any other origin is refused. */
+    forgeOrigin: string;
+    token: string;
+    runId: string;
+    operator: string;
+    workflowSha: string;
+  },
   send: typeof fetch = fetch,
   now = () => Date.now(),
 ) {
-  const { api, token, runId, operator, workflowSha, tag, commitSha, digest, repository: project } = input;
+  const { api, forgeOrigin, token, runId, operator, workflowSha, tag, commitSha, digest, repository: project } = input;
   if (!/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(project)) return null;
   const title = rcRolloutConfirmationTitle(input);
   const number = Number(runId);
@@ -56,7 +63,7 @@ export async function readOperatorRolloutConfirmation(
     !/^[A-Za-z0-9_.-]{1,80}$/.test(operator) ||
     !commit(workflowSha) ||
     !token ||
-    api.origin !== forge ||
+    api.origin !== forgeOrigin ||
     api.pathname.toLowerCase() !== '/api/v1/repos/' + project + '/' ||
     api.username ||
     api.password ||

@@ -80,7 +80,16 @@ export async function runDeploymentStep(env: NodeJS.ProcessEnv, submit = propose
 
     return await submit(
       { status, release, tag, commitSha, image, digest, source: { issue: ticket?.issue, changelogLine: headings[0] } },
-      { enabled: true, repository, base, path, image, previousPin },
+      {
+        enabled: true,
+        repository,
+        sourceRepository: project,
+        sourceUrl: primary + '/marcel/forgeHands',
+        base,
+        path,
+        image,
+        previousPin,
+      },
       token,
     );
   } catch {

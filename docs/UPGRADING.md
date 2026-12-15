@@ -45,6 +45,14 @@ done
 
 Check the copy, then remove the old directories. Digests are named by a hash of the conversation, so files of the two directories do not collide. Digests from before this change may show `Conversation: [redacted]`; they are not rewritten. New digests show the conversation ID.
 
+## Upgrading to the next release: release and hotfix tickets (opt-in)
+
+- **New switches, all off by default.** `RELEASE_TICKETS=1` enables the ticket flow, `RELEASE_TICKET_LABEL` (default `release`) and `HOTFIX_TICKET_LABEL` (default `hotfix`) name the labels. Nothing changes without `RELEASE_TICKETS=1`.
+- **New directory.** Create `DATA_FILE` + `.release-tickets` before you enable the flow. It must exist and be private (mode 0700 or stricter); otherwise a ticket release is blocked before any write.
+- **Required checks.** A repository in `RELEASE_REPOS` that should release by ticket needs `required_checks` listing its commit-status contexts. Without it the release is refused. `[]` states that no gate is wanted.
+- **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
+- **The RC workflows stay.** They are not removed in this release; the ticket flow does not replace them yet.
+
 ## Upgrading to the next release: the webhook mode is removed
 
 ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.
