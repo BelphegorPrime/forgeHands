@@ -389,7 +389,18 @@ step summary. It checks the required CI contexts, source issue, exact
 changelog and current tag again. The handover links the source issue and
 changelog, and links the deployment draft if one exists. A timeout is
 still a failed verification. Missing or changed evidence suppresses the
-handover without changing the recorded outcome. No issue comment is sent.
+handover without changing the recorded outcome.
+
+To also post an automatic comment on the verified source issue after an npm
+timeout, opt in with `FORGEHANDS_NPM_TIMEOUT_FEEDBACK=1` and provide a separate
+`FORGEHANDS_NPM_TIMEOUT_TICKET_TOKEN` secret for a dedicated Forgejo account
+restricted to reading and commenting in the enrolled source repository. Do not
+reuse the verifier or deployment credential. The protected approval's
+`sourceIssue` must match the release-commit changelog marker. The workflow
+checks CI, changelog, issue and tag before writing. It leaves the issue open
+and does not tag, retry publication, or create a deployment draft. Replaying a
+confirmed timeout does not post again. If the comment cannot be confirmed, the
+handover remains in the summary and the timeout stays failed.
 
 ## Protected hotfix publication (disabled by default)
 
