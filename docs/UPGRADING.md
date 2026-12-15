@@ -54,10 +54,19 @@ Check the copy, then remove the old directories. Digests are named by a hash of 
 ## Upgrading to the next release: release and hotfix tickets (opt-in)
 
 - **New switches, all off by default.** `RELEASE_TICKETS=1` enables the ticket flow, `RELEASE_TICKET_LABEL` (default `release`) and `HOTFIX_TICKET_LABEL` (default `hotfix`) name the labels. Nothing changes without `RELEASE_TICKETS=1`.
-- **New directory.** Create `DATA_FILE` + `.release-tickets` before you enable the flow. It must exist and be private (mode 0700 or stricter); otherwise a ticket release is blocked before any write.
+- **State in the ledger.** The release state is kept in the job ledger (`JOBS_FILE`), not in a directory. No directory is needed before you enable the flow. See the next section for an older `.release-tickets` directory.
 - **Required checks.** A repository in `RELEASE_REPOS` that should release by ticket needs `required_checks` listing its commit-status contexts. Without it the release is refused. `[]` states that no gate is wanted.
 - **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
 - **The manual RC tag workflow is removed.** See the next section; the ticket flow writes the tag itself.
+
+## Upgrading to the next release: release ticket state is in the ledger
+
+The state of each release ticket (tagged, released, waiting for the artifact, deployment proposed) is kept in the job ledger in `meta.release_tickets`, not in the directory `DATA_FILE` + `.release-tickets`. The ledger is the file a restart reads, so the state now survives a restart like the other ledger facts.
+
+- **Automatic import, once.** On first use the release ticket records of an existing `DATA_FILE` + `.release-tickets` directory are copied into the ledger. The ledger then records that the import is done (`meta.release_tickets_imported`), and ForgeHands never reads or writes that directory again.
+- **A record that cannot be read blocks.** If a file in the old directory is not a valid release record, the release is blocked with `journal_unavailable` and nothing is tagged. Fix or remove that file, then retry the merge or wait for the next delivery.
+- **Clean up after the first start.** Once the first start has imported the records (`meta.release_tickets_imported` is set in the ledger), the `.release-tickets` directory is no longer needed and can be deleted. ForgeHands does not write to it again.
+- **No directory to create.** A missing `.release-tickets` directory no longer blocks a release.
 
 ## Upgrading to the next release: the manual RC tag confirmation is removed
 
@@ -71,7 +80,7 @@ The **Confirm ForgeHands RC tag** workflow (`rc-publish.yaml`) is removed. Nothi
 ## Upgrading to the next release: the artifact wait and the deployment proposal (opt-in)
 
 - **Only with `artifact_check`.** A repository without `artifact_check` in `RELEASE_REPOS` releases exactly as before: no wait, no pull request.
-- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The journal in `DATA_FILE` + `.release-tickets` gets the new states `awaiting_artifact` and the ones after it (see the README release section).
+- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The release state in the job ledger gets the new states `awaiting_artifact` and the ones after it (see the README release section).
 - **Deployment pull requests.** With `deployment` set as well, a found artifact opens one pull request in the deployment repository, titled `feat(<stack>): <name> v<version>`. It is never merged by ForgeHands; review and merge it as before. The `pin_pattern` must now name the artifact's own line: `image: <artifact_check image>:{version}` for a container, `NAME={version}` for npm. Any other pattern stops the start with a `RELEASE_REPOS[...]` message. `deployment` without `artifact_check` also stops the start.
 - **Allowed repositories.** With `RELEASE_TICKETS=1`, the deployment repository must be in `ALLOWED_REPOS`, or the start stops.
 - **Token.** The deployment branch and pull request use the same forge token as the tag and release, in the deployment repository.

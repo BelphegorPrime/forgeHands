@@ -1,6 +1,6 @@
 // @ts-nocheck -- the fake forge implements only the calls the ticket release uses.
 import assert from 'node:assert/strict';
-import { mkdtemp, chmod, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,6 +11,7 @@ import {
   prepareTicketRelease,
 } from '../src/release/ticket-release.ts';
 import { TicketJournal } from '../src/release/ticket-journal.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { normalizeMergedPull } from '../src/webhook/merged-pull.ts';
 
 const repo = 'owner/repo';
@@ -114,11 +115,13 @@ function fakeForge(state) {
   return ticketForgeOf(forge);
 }
 
-async function journalDirectory(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'forgehands-ticket-'));
-  await chmod(directory, 0o700);
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+// The release ticket state lives in the job ledger: a loaded store in a temporary folder.
+async function journalLedger(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'forgehands-ticket-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const jobs = new JobStore(join(dir, 'jobs.json'), quiet);
+  await jobs.load();
+  return jobs;
 }
 
 function input(state, overrides = {}) {
@@ -129,7 +132,7 @@ function input(state, overrides = {}) {
     releaseAllowedSenders: new Set(['marcel']),
     allowedSenders: null,
     forge: fakeForge(state),
-    journal: new TicketJournal(overrides.directory),
+    journal: new TicketJournal(overrides.jobs),
     instance: 'default',
     dry: false,
     logger: quiet,
@@ -139,54 +142,52 @@ function input(state, overrides = {}) {
 
 test('a merged pull request starts a ticket release only with a release or hotfix label', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  assert.deepEqual(await handleTicketMerge(input(state, { directory, merge: merge({ labels: ['bug'] }) })), {
+  const jobs = await journalLedger(t);
+  assert.deepEqual(await handleTicketMerge(input(state, { jobs, merge: merge({ labels: ['bug'] }) })), {
     status: 'ignored',
     reason: 'no_ticket_label',
   });
-  assert.deepEqual(
-    await handleTicketMerge(input(state, { directory, merge: merge({ labels: ['release', 'hotfix'] }) })),
-    { status: 'blocked', reason: 'ambiguous_ticket_label' },
-  );
+  assert.deepEqual(await handleTicketMerge(input(state, { jobs, merge: merge({ labels: ['release', 'hotfix'] }) })), {
+    status: 'blocked',
+    reason: 'ambiguous_ticket_label',
+  });
   assert.deepEqual(state.writes, []);
 });
 
 test('a ticket merge by a sender outside the release list writes nothing', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory, merge: merge({ merger: 'mallory' }) }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs, merge: merge({ merger: 'mallory' }) }));
   assert.deepEqual(result, { status: 'ignored', reason: 'merger_not_authorized' });
   assert.deepEqual(state.writes, []);
 });
 
 test('a release ticket that merges outside the default branch is refused before any write', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory, merge: merge({ baseRef: 'feature' }) }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs, merge: merge({ baseRef: 'feature' }) }));
   assert.deepEqual(result, { status: 'blocked', reason: 'not_default_branch' });
   assert.deepEqual(state.writes, []);
 });
 
 test('a release is refused until required_checks is set, and an empty list states that no gate is wanted', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  const unset = await handleTicketMerge(
-    input(state, { directory, settings: { ...settings, requiredChecks: undefined } }),
-  );
+  const jobs = await journalLedger(t);
+  const unset = await handleTicketMerge(input(state, { jobs, settings: { ...settings, requiredChecks: undefined } }));
   assert.deepEqual(unset, { status: 'blocked', reason: 'required_checks_unset' });
-  const gateless = await handleTicketMerge(input(state, { directory, settings: { ...settings, requiredChecks: [] } }));
+  const gateless = await handleTicketMerge(input(state, { jobs, settings: { ...settings, requiredChecks: [] } }));
   assert.equal(gateless.status, 'released');
 });
 
 test('a red or missing required check blocks the tag', async (t) => {
-  const directory = await journalDirectory(t);
+  const jobs = await journalLedger(t);
   const red = world({ statuses: [{ context: 'ci', status: 'failure' }] });
-  assert.deepEqual(await handleTicketMerge(input(red, { directory })), {
+  assert.deepEqual(await handleTicketMerge(input(red, { jobs })), {
     status: 'blocked',
     reason: 'required_check_not_green',
   });
   const missing = world({ statuses: [] });
-  assert.deepEqual(await handleTicketMerge(input(missing, { directory })), {
+  assert.deepEqual(await handleTicketMerge(input(missing, { jobs })), {
     status: 'blocked',
     reason: 'required_check_not_green',
   });
@@ -195,7 +196,7 @@ test('a red or missing required check blocks the tag', async (t) => {
 });
 
 test('a version that is not newer than the latest tag, or has no changelog section, blocks the release', async (t) => {
-  const directory = await journalDirectory(t);
+  const jobs = await journalLedger(t);
   const older = world({
     files: new Map([
       [sha + ':package.json', '{"version":"1.0.5"}'],
@@ -203,7 +204,7 @@ test('a version that is not newer than the latest tag, or has no changelog secti
       [sha + ':CHANGELOG.md', '## 1.0.5\n\n- Late fix\n'],
     ]),
   });
-  assert.deepEqual(await handleTicketMerge(input(older, { directory })), {
+  assert.deepEqual(await handleTicketMerge(input(older, { jobs })), {
     status: 'blocked',
     reason: 'version_not_newer',
   });
@@ -214,7 +215,7 @@ test('a version that is not newer than the latest tag, or has no changelog secti
       [sha + ':CHANGELOG.md', '## 1.1.0\n\n- Older\n'],
     ]),
   });
-  assert.deepEqual(await handleTicketMerge(input(noSection, { directory })), {
+  assert.deepEqual(await handleTicketMerge(input(noSection, { jobs })), {
     status: 'blocked',
     reason: 'changelog_section_missing',
   });
@@ -224,8 +225,8 @@ test('a version that is not newer than the latest tag, or has no changelog secti
 
 test('a release writes its tag and release at the merge commit, then reports and closes its ticket', async (t) => {
   const state = world({ issueLabels: new Map([[3, ['release']]]) });
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory, merge: merge({ closingIssues: [3] }) }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs, merge: merge({ closingIssues: [3] }) }));
   assert.equal(result.status, 'released');
   assert.equal(state.tags.get('v1.2.0'), sha);
   assert.equal(state.releases.get('v1.2.0').target_commitish, sha);
@@ -239,15 +240,15 @@ test('a release writes its tag and release at the merge commit, then reports and
 
 test('a closing issue without the ticket label is not closed', async (t) => {
   const state = world({ issueLabels: new Map([[3, ['bug']]]) });
-  const directory = await journalDirectory(t);
-  await handleTicketMerge(input(state, { directory, merge: merge({ closingIssues: [3] }) }));
+  const jobs = await journalLedger(t);
+  await handleTicketMerge(input(state, { jobs, merge: merge({ closingIssues: [3] }) }));
   assert.deepEqual(state.closed, []);
 });
 
 test('a tag answer lost after it was written is read back and not sent a second time', async (t) => {
   const state = world({ loseCreateTagAnswer: true });
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs }));
   assert.equal(result.status, 'released');
   assert.equal(state.writes.filter(([kind]) => kind === 'createTag').length, 1);
 });
@@ -259,30 +260,30 @@ test('an existing tag on another commit blocks the release without any write', a
       ['v1.2.0', 'c'.repeat(40)],
     ]),
   });
-  const directory = await journalDirectory(t);
-  assert.deepEqual(await handleTicketMerge(input(state, { directory })), { status: 'blocked', reason: 'tag_conflict' });
+  const jobs = await journalLedger(t);
+  assert.deepEqual(await handleTicketMerge(input(state, { jobs })), { status: 'blocked', reason: 'tag_conflict' });
   assert.deepEqual(state.writes, []);
 });
 
 test('a second run after a recorded release changes nothing', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  assert.equal((await handleTicketMerge(input(state, { directory }))).status, 'released');
+  const jobs = await journalLedger(t);
+  assert.equal((await handleTicketMerge(input(state, { jobs }))).status, 'released');
   const writesAfterFirst = state.writes.length;
-  assert.equal((await handleTicketMerge(input(state, { directory }))).status, 'already_released');
+  assert.equal((await handleTicketMerge(input(state, { jobs }))).status, 'already_released');
   assert.equal(state.writes.length, writesAfterFirst);
 });
 
 test('a dry run decides as usual and writes nothing', async (t) => {
   const state = world();
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory, dry: true }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs, dry: true }));
   assert.deepEqual(result, { status: 'dry_run', reason: 'v1.2.0' });
   assert.deepEqual(state.writes, []);
 });
 
 test('a hotfix on a release line patches that line by one and refuses another line', async (t) => {
-  const directory = await journalDirectory(t);
+  const jobs = await journalLedger(t);
   const patch = world({
     files: new Map([
       [sha + ':package.json', '{"version":"1.1.1"}'],
@@ -291,21 +292,19 @@ test('a hotfix on a release line patches that line by one and refuses another li
     ]),
   });
   const hotfix = merge({ labels: ['hotfix'], baseRef: 'release/1.1' });
-  assert.equal((await handleTicketMerge(input(patch, { directory, merge: hotfix }))).status, 'released');
+  assert.equal((await handleTicketMerge(input(patch, { jobs, merge: hotfix }))).status, 'released');
   assert.equal(patch.tags.get('v1.1.1'), sha);
 
   const otherLine = world();
   assert.deepEqual(
-    await handleTicketMerge(
-      input(otherLine, { directory, merge: merge({ labels: ['hotfix'], baseRef: 'release/1.3' }) }),
-    ),
+    await handleTicketMerge(input(otherLine, { jobs, merge: merge({ labels: ['hotfix'], baseRef: 'release/1.3' }) })),
     { status: 'blocked', reason: 'version_not_on_line' },
   );
   assert.deepEqual(otherLine.writes, []);
 });
 
 test('a hotfix on a line that has no earlier release is refused', async (t) => {
-  const directory = await journalDirectory(t);
+  const jobs = await journalLedger(t);
   const state = world({
     files: new Map([
       [sha + ':package.json', '{"version":"2.0.1"}'],
@@ -314,19 +313,22 @@ test('a hotfix on a line that has no earlier release is refused', async (t) => {
     ]),
   });
   const result = await handleTicketMerge(
-    input(state, { directory, merge: merge({ labels: ['hotfix'], baseRef: 'release/2.0' }) }),
+    input(state, { jobs, merge: merge({ labels: ['hotfix'], baseRef: 'release/2.0' }) }),
   );
   assert.deepEqual(result, { status: 'blocked', reason: 'no_release_on_line' });
 });
 
-test('a journal that cannot be read blocks the release before the tag is written', async (t) => {
+test('an old release ticket that cannot be read blocks the release before the tag is written', async (t) => {
   const state = world();
-  const missing = join(await journalDirectory(t), 'missing');
-  const decision = await prepareTicketRelease(input(state, { directory: missing }), fakeForge(state));
+  const jobs = await journalLedger(t);
+  const legacy = join(jobs.file, '..', 'jobs.json.release-tickets');
+  await mkdir(legacy, { mode: 0o700 });
+  await writeFile(join(legacy, '0'.repeat(64) + '.json'), '{not json');
+  const decision = await prepareTicketRelease(input(state, { jobs }), fakeForge(state));
   assert.equal(decision.status, 'plan');
   const result = await executeTicketRelease(decision.plan, {
     forge: fakeForge(state),
-    journal: new TicketJournal(missing),
+    journal: new TicketJournal(jobs, legacy),
     instance: 'default',
     logger: quiet,
   });
@@ -373,8 +375,8 @@ test('a tagged release takes the release-suggested label off the open ticket and
     ]),
     openIssues: [40],
   });
-  const directory = await journalDirectory(t);
-  const result = await handleTicketMerge(input(state, { directory, merge: merge({ closingIssues: [41] }) }));
+  const jobs = await journalLedger(t);
+  const result = await handleTicketMerge(input(state, { jobs, merge: merge({ closingIssues: [41] }) }));
   assert.deepEqual(result, { status: 'released' });
   assert.equal(state.tags.get('v1.2.0'), sha);
   assert.deepEqual(
@@ -391,14 +393,14 @@ test('a tagged release takes the release-suggested label off the open ticket and
 test('a release-suggested label on a ticket does not change the outcome of a merge', async (t) => {
   const plain = world({ openIssues: [] });
   const suggested = world({ issueLabels: new Map([[41, ['release-suggested']]]), openIssues: [41] });
-  const directory = await journalDirectory(t);
+  const jobs = await journalLedger(t);
   const decide = (state) =>
-    prepareTicketRelease(input(state, { directory, merge: merge({ closingIssues: [41] }) }), fakeForge(state));
+    prepareTicketRelease(input(state, { jobs, merge: merge({ closingIssues: [41] }) }), fakeForge(state));
   const before = await decide(plain);
   const after = await decide(suggested);
   assert.equal(before.status, 'plan');
   assert.deepEqual(after, before);
-  assert.deepEqual(await handleTicketMerge(input(suggested, { directory, merge: merge({ closingIssues: [41] }) })), {
+  assert.deepEqual(await handleTicketMerge(input(suggested, { jobs, merge: merge({ closingIssues: [41] }) })), {
     status: 'released',
   });
 });
@@ -408,8 +410,8 @@ test('a release already recorded as released still clears the release-suggested 
     issueLabels: new Map([[41, ['release-suggested']]]),
     openIssues: [],
   });
-  const directory = await journalDirectory(t);
-  const journal = new TicketJournal(directory);
+  const jobs = await journalLedger(t);
+  const journal = new TicketJournal(jobs);
   await journal.write('default', { state: 'released', repository: repo, tag: 'v1.2.0', commitSha: sha });
   const result = await executeTicketRelease(
     {

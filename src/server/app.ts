@@ -159,7 +159,10 @@ export function createApp(
   const forge = createForge(config, transport);
   // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
   const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
-  const ticketJournal = config.releaseTickets ? new TicketJournal(config.dataFile + '.release-tickets') : null;
+  // The release ticket state lives in the job ledger; the old `.release-tickets` directory is imported once (docs/UPGRADING.md).
+  const ticketJournal = config.releaseTickets
+    ? new TicketJournal(dispatcher.jobs, config.dataFile + '.release-tickets')
+    : null;
   // The wait for a release's artifact and its deployment proposal (docs/decisions.md). Only with release tickets and a dispatcher, whose hand-over it uses.
   const artifactWatch =
     config.releaseTickets && ticketJournal && dispatcher
