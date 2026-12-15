@@ -604,7 +604,9 @@ export class JobStore {
       if (!row.ok) return drop('jobs', String(index));
       const job = row.value;
       const authorization = job.releaseAuthorization;
-      if (authorization !== undefined) {
+      if (Object.hasOwn(job, 'releaseAuthorization')) {
+        // Migrate old release records before stripping malformed proof; this row must never start on an ordinary route.
+        job.heldRelease = true;
         const decoded = decodeReleaseAuthorization(authorization);
         if (decoded.ok) job.releaseAuthorization = decoded.value;
         else {
