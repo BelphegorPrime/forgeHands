@@ -54,15 +54,24 @@ Check the copy, then remove the old directories. Digests are named by a hash of 
 ## Upgrading to the next release: release and hotfix tickets (opt-in)
 
 - **New switches, all off by default.** `RELEASE_TICKETS=1` enables the ticket flow, `RELEASE_TICKET_LABEL` (default `release`) and `HOTFIX_TICKET_LABEL` (default `hotfix`) name the labels. Nothing changes without `RELEASE_TICKETS=1`.
-- **New directory.** Create `DATA_FILE` + `.release-tickets` before you enable the flow. It must exist and be private (mode 0700 or stricter); otherwise a ticket release is blocked before any write.
+- **State in the ledger.** The release state is kept in the job ledger (`JOBS_FILE`), not in a directory. No directory is needed before you enable the flow. See the next section for an older `.release-tickets` directory.
 - **Required checks.** A repository in `RELEASE_REPOS` that should release by ticket needs `required_checks` listing its commit-status contexts. Without it the release is refused. `[]` states that no gate is wanted.
 - **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
 - **The RC workflows stay.** They are not removed in this release; the ticket flow does not replace them yet.
 
+## Upgrading to the next release: release ticket state is in the ledger
+
+The state of each release ticket (tagged, released, waiting for the artifact, deployment proposed) is kept in the job ledger in `meta.release_tickets`, not in the directory `DATA_FILE` + `.release-tickets`. The ledger is the file a restart reads, so the state now survives a restart like the other ledger facts.
+
+- **Automatic import, once.** On first use the release ticket records of an existing `DATA_FILE` + `.release-tickets` directory are copied into the ledger. The ledger then records that the import is done (`meta.release_tickets_imported`), and ForgeHands never reads or writes that directory again.
+- **A record that cannot be read blocks.** If a file in the old directory is not a valid release record, the release is blocked with `journal_unavailable` and nothing is tagged. Fix or remove that file, then retry the merge or wait for the next delivery.
+- **Clean up after the first start.** Once the first start has imported the records (`meta.release_tickets_imported` is set in the ledger), the `.release-tickets` directory is no longer needed and can be deleted. ForgeHands does not write to it again.
+- **No directory to create.** A missing `.release-tickets` directory no longer blocks a release.
+
 ## Upgrading to the next release: the artifact wait and the deployment proposal (opt-in)
 
 - **Only with `artifact_check`.** A repository without `artifact_check` in `RELEASE_REPOS` releases exactly as before: no wait, no pull request.
-- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The journal in `DATA_FILE` + `.release-tickets` gets the new states `awaiting_artifact` and the ones after it (see the README release section).
+- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The release state in the job ledger gets the new states `awaiting_artifact` and the ones after it (see the README release section).
 - **Deployment pull requests.** With `deployment` set as well, a found artifact opens one pull request in the deployment repository, titled `feat(<stack>): <name> v<version>`. It is never merged by ForgeHands; review and merge it as before. The `pin_pattern` must now name the artifact's own line: `image: <artifact_check image>:{version}` for a container, `NAME={version}` for npm. Any other pattern stops the start with a `RELEASE_REPOS[...]` message. `deployment` without `artifact_check` also stops the start.
 - **Allowed repositories.** With `RELEASE_TICKETS=1`, the deployment repository must be in `ALLOWED_REPOS`, or the start stops.
 - **Token.** The deployment branch and pull request use the same forge token as the tag and release, in the deployment repository.
@@ -89,6 +98,20 @@ ForgeHands no longer has a webhook mode. The mode forwarded signed issue events 
 - **`EPIC_REVIEWER_METADATA_TOKEN` may equal `FORGE_TOKEN`.** ForgeHands no longer refuses this setting. The token must still differ from every `key_secret` value, and that check still applies. Keep a separate token if you want the reviewer's metadata access apart from the main token.
 - **Before you upgrade,** nothing needs backing up; the ledger format does not change.
 - **Rollback.** An older release does not check for the stage workflow, so a rollback needs no change to the workflow files.
+
+## Upgrading to the audit trail: the timeline, its routes and retention
+
+- **The audit is part of the ledger.** The timeline is the top-level `audit` object of `JOBS_FILE` (normally `jobs.json`). It is not a second file. A ledger that predates the audit loads with an empty timeline and an explicit `legacy` gap. Nothing is rebuilt from the jobs, so no history is invented for the time before the upgrade.
+- **Before you upgrade,** stop ForgeHands, or drain and stop it (see "Deploying without interrupting runs" in the README), and copy `jobs.json`. Keep that copy until the new version has run for a while.
+- **Retention is bounded.** The timeline keeps at most 10,000 events and at most 8 MiB of serialized JSON, drops events older than 30 days, and keeps at most 256 gap markers. The oldest events go first, and the sequence numbers are never reused, so a rotated prefix shows up as missing history, not as renumbered history. There is no setting for these bounds in this release.
+- **Storage growth.** The audit part of the file is at most about 8 MiB. Watch the size of `jobs.json` and the `gaps` list of `/api/audit`, not a metric labelled with correlation identifiers. Correlation identifiers are never Prometheus labels.
+- **Crash windows.** A write is one atomic rename: after a crash the file holds either the previous complete state or the new one. Events staged but not yet renamed are lost with the crash, and their loss is not recorded, because the process that would record it is gone. A conversation start whose answer was lost stays an intent without an outcome; after a restart it shows as an `unpaired_intent` gap until a matching outcome is committed. A failed write that the process survives is recorded as a `write_failed` gap on the next successful write.
+- **Incomplete history is marked, not repaired.** Gaps (`legacy`, `corrupt_record`, `unsupported_record`, `missing_sequence`, `unpaired_intent`, `write_failed`) tell a reader that the timeline is incomplete. Replay reports them; it never fills them in, and it never writes to the ledger.
+- **Trust boundary.** The timeline is a local file with the same trust as the rest of the ledger. Anyone who can write the data directory can change or delete events. There are no signatures, hash chains or remote copies, so the audit is not tamper-proof and must not be presented as forensic evidence.
+- **Schema evolution.** Each event carries `schemaVersion: 1`. An event with a schema version this build does not know is kept only as an `unsupported_record` gap, never read with fields dropped. A ledger written by a newer ForgeHands stops the start instead of being rewritten.
+- **Backup and recovery.** Back up the whole ledger from a stopped or drained instance, with the ForgeHands version that wrote it. Restoring a backup restores jobs and audit together; restoring only the audit is not supported. An optional checksum (for example `sha256sum jobs.json > jobs.json.sha256`) detects a damaged copy. It does not make the file tamper-proof, because a checksum stored beside the file can be rewritten with it.
+- **Rollback.** An older build refuses a ledger written by a newer one. To roll back, stop ForgeHands, restore the backup taken before the upgrade and start the older version. Jobs and audit events recorded after the upgrade are lost with that restore. Audit records are never replayed into the live state, and a replay never changes a job.
+- **Check the read-only endpoint.** After the upgrade, with `STATUS_TOKEN` set, `curl -fsS -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/api/audit?limit=1"` returns 200 and one page. The same request without the token returns 401, and without `STATUS_TOKEN` in the environment the route returns 403, even with `STATUS_PUBLIC=1`. Public status never carries audit records.
 
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
