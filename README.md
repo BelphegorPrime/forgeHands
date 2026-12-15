@@ -453,6 +453,18 @@ For a separately started disposable Collector, you can still run `OTEL_SMOKE_END
 
 A label route may use `"on": "release"` (for example `ai:release`; label name itself is unrestricted). Exactly `HUMAN_LOGIN` and logins in `RELEASE_ALLOWED_SENDERS` are authorized. `ALLOWED_SENDERS` remains an independent extra restriction. Startup rejects release routes without direct mode (`OPENHANDS_API_URL`), an authorized sender, configured `RELEASE_REPOS`, or a usable `FORGE_URL` + `FORGE_TOKEN` pair. Legacy release admissions are held and never start a worker, even after a route or process restart. The active job ledger reserves at most one legacy admission per repo; a second distinct request returns `release_repository_busy` without starting or queueing, until the first ticket is closed or otherwise becomes terminal. This is separate from signed Forgejo release commands. The admission handler requires an authenticated exact addition: a native labeled event carrying the explicit added-label field, or a complete GitLab label delta adding exactly one label. A native Forgejo label snapshot is not proof of a release request: it does not identify which label was added and does not enqueue a release. Forgejo operators use the signed comment flow below. For an exact addition by an unauthorized actor, the service records delivery before attempting to remove that exact label and report the denial; duplicate deliveries do not repeat those actions.
 
+#### Isolated legacy release preparation (not enabled in the scheduler)
+
+The review-only preparation code accepts an exact persisted GitLab label
+admission, rechecks the authorized actor and the issue, resolves the current tag
+and version, and refuses unreadable or open dependencies. It also requires a
+trusted reader to prove the complete, immutable commit range. No ordinary
+worker is selected and no release label or signed command uses this path yet.
+Before any runtime hookup, verify that the read identity can see every relevant
+cross-project dependency and that the dedicated preparation deployment has
+no inherited credentials, checkout, tools, MCP, mounts or unrestricted egress.
+A bounded draft from that service is input to review, never release approval.
+
 #### Forgejo release command (observation only)
 
 With `FORGEJO_RELEASE_COMMAND_RECORD=1`, put exactly `/forgehands release` in a new comment on an open Forgejo issue. The signed `issue_comment` delivery must identify the same sender and comment author. The repository must be in both `ALLOWED_REPOS` and `RELEASE_REPOS`, and the author must satisfy the release sender list and, when configured, `ALLOWED_SENDERS`. Edited comments, pull requests and label snapshots cannot produce a receipt. The command is reserved even when disabled; it does not restart the issue.
