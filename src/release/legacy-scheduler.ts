@@ -1,24 +1,19 @@
 import { createHash } from 'node:crypto';
 import { isDry } from '../dry.ts';
-import type { DirectConfig, Fetch, Job } from '../types.ts';
+import type { DirectConfig, Fetch, Job, LegacyReleasePreparationConfig } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
 import { parseCommentTime } from './held-intent.ts';
 import { beginLegacyReleaseForReview, type LegacyPreparationHost } from './legacy-preparation.ts';
 import { withPrivatePlanDirectory } from './plan-intake.ts';
 import { reservePlanSlot } from './plan-slot.ts';
-import { createReleasePreparationTransport, type ReleasePreparationEndpoint } from './preparation-transport.ts';
-
-export interface LegacySchedulerOptions extends ReleasePreparationEndpoint {
-  repository: string;
-  from: number;
-}
+import { createReleasePreparationTransport } from './preparation-transport.ts';
 
 export function readLegacySchedulerOptions(
   env: NodeJS.ProcessEnv,
   secrets: NodeJS.ProcessEnv,
   config: Pick<DirectConfig, 'forge' | 'allowedRepos' | 'releaseRepos'>,
   ordinary: { url: string; key: string; forgeUrl?: string; forgeKey?: string; forwarded: Record<string, string> },
-): LegacySchedulerOptions | undefined {
+): LegacyReleasePreparationConfig | undefined {
   if (env.GITLAB_RELEASE_PREPARATION_ISOLATED !== '1') return undefined;
   const endpoint = env.GITLAB_RELEASE_PREPARATION_URL ?? '';
   const apiKey = secrets.GITLAB_RELEASE_PREPARATION_KEY ?? '';
