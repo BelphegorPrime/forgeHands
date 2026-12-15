@@ -6,6 +6,10 @@ Binding operator decisions. Agents read this before asking the operator; a quest
 
 The operator chose the option of extending #173's file list. #173 gets `src/types.ts`, `src/agent/dispatch.ts`, `src/agent/scheduler.ts` and `src/store/jobs.ts`, and adds the minimal writer of `Job.dependency_blockers` through `readDependencyBlockers` itself. #172 stays closed.
 
+## The managed-epic closure by E2E proof is dropped (2026-12-15, #1043)
+
+Closing an epic on proof from end-to-end tests is not part of the design, because an end-to-end result is never a gate. The tickets of that epic (#1043, #1044, #1045, #1260, #1262, #1263, #1264) are closed as superseded. Reviewer isolation for managed epics is dropped with them.
+
 ## No evaluation credentials for an isolated Decision provider (2026-12-15, #1306)
 
 The operator declined to provide isolated access to a Decision endpoint for test purposes. The evaluation of #1167 does not go through #1306.
