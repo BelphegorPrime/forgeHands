@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -50,6 +50,7 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   const base = { ...env, FH_NPM_STATUS_DIR };
   let requests = 0;
   let registryReads = 0;
+  let registryMissing = false;
   let draftWrites = 0;
   let ciGood = false;
   let tagged = binding.commitSha;
@@ -91,6 +92,7 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
     registryReads++;
     assert.equal(url.origin, 'https://registry.example');
     assert.equal(headers.get('authorization'), null);
+    if (registryMissing) return new Response(null, { status: 404 });
     if (url.pathname.endsWith('.tgz')) return new Response(body);
     return Response.json({
       name: 'team-app',
@@ -184,4 +186,44 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   assert.equal(draftWrites, 1);
   assert.equal(registryReads, 2);
   assert.equal((await readdir(FH_NPM_STATUS_DIR)).filter((file) => file.endsWith('.json')).length, 14);
+
+  // Run the real verification and journal path against a registry that never exposes the version.
+  const timeoutDir = await mkdtemp(join(tmpdir(), 'fh-npm-workflow-timeout-'));
+  t.after(() => rm(timeoutDir, { recursive: true, force: true }));
+  changelog = validLog;
+  registryMissing = true;
+  let clock = 0;
+  let waits = 0;
+  assert.deepEqual(
+    await runForgejoNpmPostPublication(
+      { ...draftRequest, FH_NPM_STATUS_DIR: timeoutDir },
+      {
+        send,
+        stage: (input, runtime) =>
+          runNpmPostPublication(input, {
+            ...runtime,
+            verification: {
+              ...runtime.verification,
+              now: () => clock,
+              delay: async (ms) => {
+                waits++;
+                clock += ms;
+              },
+            },
+            propose: async () => {
+              assert.fail('timeout must not open a deployment draft');
+            },
+          }),
+      },
+    ),
+    draftless,
+  );
+  assert.ok(waits > 1);
+  assert.equal(registryReads - 2, waits + 1);
+  const files = await readdir(timeoutDir);
+  assert.equal(files.length, 1);
+  const status = JSON.parse(await readFile(join(timeoutDir, files[0]), 'utf8'));
+  assert.equal(status.kind, 'forgehands-npm-release-status');
+  assert.equal(status.status, 'blocked');
+  assert.equal(status.reason, timeout.reason);
 });
