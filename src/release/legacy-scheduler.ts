@@ -48,8 +48,12 @@ type Host = {
 
 const sha = (data: string) => createHash('sha256').update(data).digest('hex');
 
+type Outcome =
+  | { status: 'deferred' | 'dependencies' | 'retry' | 'pending' | 'prepared' }
+  | { status: 'stop'; reason: NonNullable<Job['legacyReleaseStop']> };
+
 /** Advance only the isolated preparation. Never use the normal worker or set its conversation_id. */
-export async function advanceLegacyRelease(host: Host, job: Job): Promise<'held' | 'pending' | 'prepared'> {
+export async function advanceLegacyRelease(host: Host, job: Job): Promise<Outcome> {
   const { config, forge } = host;
   const options = config.legacyReleasePreparation;
   if (
@@ -65,9 +69,9 @@ export async function advanceLegacyRelease(host: Host, job: Job): Promise<'held'
     isDry(config, options.repository) ||
     !host.canProceed()
   )
-    return 'held';
+    return { status: 'deferred' };
   const transport = createReleasePreparationTransport(options, host.send);
-  if (!transport) return 'held';
+  if (!transport) return { status: 'stop', reason: 'unverified' };
   const directory = config.dataFile + '.legacy-release-preparation';
   const scope = sha(JSON.stringify([new URL(options.endpoint).origin, options.profile, sha(options.apiKey)]));
   const result = await beginLegacyReleaseForReview(
@@ -82,12 +86,30 @@ export async function advanceLegacyRelease(host: Host, job: Job): Promise<'held'
     },
     job,
   );
-  if (result.status !== 'started' || !host.canProceed()) return 'held';
+  if (!host.canProceed()) return { status: 'deferred' };
+  if (result.status !== 'started') {
+    switch (result.reason) {
+      case 'dependencies_open':
+        return { status: 'dependencies' };
+      case 'issue_unavailable':
+      case 'dependencies_unavailable':
+      case 'tags_unavailable':
+      case 'legacy_release_range_unverified':
+        return { status: 'retry' };
+      case 'release_preparation_start_unconfirmed':
+      case 'release_preparation_receipt_mismatch':
+        return { status: 'stop', reason: 'start_unconfirmed' };
+      default:
+        return { status: 'stop', reason: 'unverified' };
+    }
+  }
   // A freshly confirmed start is observed on a later pass, including after a process restart.
-  if (!result.reused) return 'pending';
+  if (!result.reused) return { status: 'pending' };
   const polled = await transport.poll(result.conversationId, result.input);
-  if (polled.status !== 'prepared') return polled.status === 'pending' ? 'pending' : 'held';
-  if (!host.canProceed()) return 'held';
+  if (!host.canProceed()) return { status: 'deferred' };
+  if (polled.status === 'pending') return { status: 'pending' };
+  if (polled.status === 'unavailable') return { status: 'retry' };
+  if (polled.status !== 'prepared') return { status: 'stop', reason: 'draft_invalid' };
   const admission = job.releaseAuthorization;
   const filename =
     'draft-' +
@@ -95,11 +117,14 @@ export async function advanceLegacyRelease(host: Host, job: Job): Promise<'held'
     '.json';
   try {
     return await withPrivatePlanDirectory(directory, async () => {
+      if (!host.canProceed()) return { status: 'deferred' };
       const content = JSON.stringify({ repository: admission.repository, issue: admission.issue, draft: polled.draft });
       const stored = await reservePlanSlot(directory, filename, content);
-      return stored === 'won' || stored === 'seen' ? 'prepared' : 'held';
+      return stored === 'won' || stored === 'seen'
+        ? { status: 'prepared' }
+        : { status: 'stop', reason: 'draft_invalid' };
     });
   } catch {
-    return 'held';
+    return { status: 'stop', reason: 'draft_invalid' };
   }
 }
