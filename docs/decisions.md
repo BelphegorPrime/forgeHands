@@ -2,10 +2,6 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
-## Enforced risk mode is active (2026-12-15, #1389)
-
-The operator decided to enforce the risk gates. A repository's `MERGE_POLICY` risk object with `"mode": "enforced"` adds the gates of the README's Risk rules to the existing merge guards; it relaxes none of them (#1388 checks every legacy guard with the gates green). Startup accepts an enforced policy once its prerequisites are set in the deployment: `SECURITY_REVIEWERS`, a `sensitive_review` route with its own `forgejo_token_secret`, and `trusted_check_publishers` when checks are named. Branch-protected status evidence comes only from operator-controlled CI publishing credentials. The production change (`"mode": "enforced"` in the `MERGE_POLICY` risk object for marcel/forgeHands, in the infrastructure repository) is made by the operator when deploying. This change does not make it and changes no live configuration.
-
 ## Cost is reported as token use per model; money is secondary (2026-12-15, #322, #1277)
 
 ForgeHands does not calculate money. Tokens are the primary figure everywhere: the dashboard and the status snapshot show token counts, per model (the configured `agent.llm.model` of each attempt), and sorting and the "most expensive" ranking use tokens. Money is secondary. A reported cost is kept in the ledger only where it arrives with the token counts of the same LLM request or metrics read; ForgeHands adds no source, read or calculation for it. Where it is shown, it comes after the tokens and is never the headline or the sort key. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
@@ -126,9 +122,9 @@ Agents read compact, redacted digests of earlier runs from files that ForgeHands
 
 A ticket with a known open dependency keeps waiting and starts automatically when the last blocker closes; the guard is checked again just before the worker starts. `ai:escalate` is for scope gaps in the ticket body only.
 
-## Phase 1 does not wait for the Phase 3 workflow engine (2026-12-06, #188)
+## Phase 1 does not wait for the Phase 3 workflow engine (2026-12-06, #183, #188)
 
-#188 (audit trail, replay) ships with current routing and run provenance and leaves workflow revision and stage unset. Workflow-specific parts follow with #177/#178. The part about #183 staying advisory is superseded by "Enforced risk mode is active" (2026-12-15, #1389).
+#188 (audit trail, replay) ships with current routing and run provenance and leaves workflow revision and stage unset; #183 (risk gates) uses existing mechanisms (exact-head named CI checks, the independent security review, the human hand-off) and stays advisory, with no existing merge guard relaxed. Workflow-specific parts follow with #177/#178.
 
 ## #175 owns the shared decision contract (2026-12-06, #175, #162)
 
