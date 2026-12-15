@@ -470,3 +470,63 @@ test('the Forgejo paging boundary cannot hide a real self-edge or a redacted dep
     assert.deepEqual(started(t), []);
   }
 });
+
+test('a stale self-edge is reconciled even when the dependency graph has read that ticket in the same period', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [173, 174, 160], waiting_for_local: [173, 174, 160] });
+  t.fg.deps[174] = [173, 160];
+  await t.dispatcher.waitKeeper.forgeEdges(repo + '#174');
+  await t.dispatcher.tick();
+  assert.deepEqual(job.waiting_for, [173, 160]);
+  assert.deepEqual(job.waiting_for_local, [173, 160]);
+  assert.deepEqual(started(t), []);
+});
+
+test('a failed self-edge check does not make the dependency graph read the ticket as having no open dependencies', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [173];
+  t.fg.depsFail = true;
+  await t.dispatcher.tick();
+  const reads = t.fg.depReads[174];
+  t.fg.depsFail = false;
+  await t.dispatcher.waitKeeper.forgeEdges(repo + '#174');
+  assert.equal(
+    t.fg.depReads[174],
+    reads + 1,
+    'the graph still has to read the ticket: the failed check cached nothing for it',
+  );
+});
+
+test('a complete empty Forgejo answer clears a stale self-edge, and two jobs of one ticket share one read', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const first = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  const second = addJob(t, 174, 'waiting', {
+    label: 'ai:plan',
+    waiting_for: [174, 173],
+    waiting_for_local: [174, 173],
+  });
+  t.fg.deps[174] = [];
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1, 'one complete read covers every job of the ticket');
+  assert.deepEqual(first.waiting_for, [173]);
+  assert.deepEqual(second.waiting_for, [173]);
+  assert.deepEqual(started(t), []);
+});
+
+test('a failed self-edge check is not repeated within ten minutes and is retried after', async () => {
+  const t = await setup({ WAIT_FOR_SAME_FILES: '0' });
+  const job = addJob(t, 174, 'waiting', { waiting_for: [174, 173], waiting_for_local: [174, 173] });
+  t.fg.deps[174] = [173];
+  t.fg.depsFail = true;
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1);
+  clock += 3 * MINUTE;
+  await t.dispatcher.tick();
+  assert.equal(t.fg.depReads[174], 1, 'throttled: no second read within ten minutes');
+  t.fg.depsFail = false;
+  clock += 8 * MINUTE;
+  await t.dispatcher.tick();
+  assert.ok(t.fg.depReads[174] > 1, 'retried once the period is over');
+  assert.deepEqual(job.waiting_for, [173]);
+});

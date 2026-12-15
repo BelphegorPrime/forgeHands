@@ -31,6 +31,8 @@ export class WaitKeeper {
   // The open dependencies read from the forge for the wait graph: ticket key -> when read and what was open (a failed read is an empty answer).
   depCache = new Map<string, { at: number; open: string[] }>();
   depReads = 0; // reads spent in the current pass
+  // The last self-check of each ticket (a complete read, see reconcileCachedSelfWaits): its own throttle, apart from the graph cache above.
+  selfAttempts = new Map<string, number>();
 
   constructor(host: WaitKeeperHost) {
     this.host = host;
@@ -116,11 +118,16 @@ export class WaitKeeper {
     return refreshed !== cached ? (refreshed?.open ?? []) : [];
   }
 
-  // A fresh dependency read also refreshes the wait graph cache. A failed
-  // request is cacheable for graph traversal, but is never evidence of absence.
+  // A graph read also refreshes the wait graph cache. A failed request is cacheable for graph traversal, but is never evidence of absence.
+  // A complete self-check read (`complete`) is throttled on its own and leaves the graph cache alone, so it cannot make the graph see a ticket as blocked-free.
   private async readForgeDependencies(node: string, complete = false): Promise<Issue[] | null> {
     if (!this.host.config.forgeAccess || this.host.jobs.isClosed(node) || this.depReads >= DEP_READS_PER_PASS) {
       return null;
+    }
+    if (complete) {
+      const last = this.selfAttempts.get(node);
+      if (last !== undefined && this.host.now() - last < DEP_CACHE_MS) return null;
+      this.selfAttempts.set(node, this.host.now());
     }
     const own = this.host.jobs.list().find((job) => jobTicketKey(job) === node);
     const at = own?.event.repository.full_name ?? repositoryOfKey(node);
@@ -173,13 +180,13 @@ export class WaitKeeper {
         error.message,
       );
     }
-    this.depCache.set(node, { at: this.host.now(), open });
+    if (!complete) this.depCache.set(node, { at: this.host.now(), open });
     return dependencies;
   }
 
   // A verified self-edge in the cached ledger can outlive the corresponding
   // Forgejo dependency. Do not repair ordinary waits or release any job here.
-  async reconcileStaleSelfWaits(): Promise<void> {
+  async reconcileCachedSelfWaits(): Promise<void> {
     const { forge, jobs } = this.host;
     if (forge.kind !== 'forgejo' || !this.host.config.forgeAccess) return;
     const checked = new Map<string, Issue[] | null>();
@@ -197,11 +204,7 @@ export class WaitKeeper {
       )
         continue;
       const key = jobTicketKey(job);
-      const cached = this.depCache.get(key);
-      if (!checked.has(key)) {
-        if (cached && this.host.now() - cached.at < DEP_CACHE_MS) continue;
-        checked.set(key, await this.readForgeDependencies(key, true));
-      }
+      if (!checked.has(key)) checked.set(key, await this.readForgeDependencies(key, true));
       const dependencies = checked.get(key);
       if (!dependencies || job.status !== 'waiting' || job.waiting_for !== waiting || job.waiting_for_local !== local)
         continue;
