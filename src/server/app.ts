@@ -20,12 +20,14 @@ import { buildQueue } from '../agent/queue.ts';
 import { isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
-import { createForge, createTransport } from '../forge/index.ts';
+import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
 import { gaugeSamples, known, metrics, WEBHOOK_EVENTS } from '../metrics.ts';
 import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../release/held-intent.ts';
 import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
+import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
+import { TicketJournal } from '../release/ticket-journal.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
 import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
@@ -35,6 +37,7 @@ import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.t
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
+import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
 import { e2eSection } from './status/e2e.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
@@ -156,6 +159,9 @@ export function createApp(
   // Only the webhook half of the forge is used here: the signature check and the event normalization.
   const transport = createTransport(config, send);
   const forge = createForge(config, transport);
+  // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
+  const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
+  const ticketJournal = config.releaseTickets ? new TicketJournal(config.dataFile + '.release-tickets') : null;
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
@@ -861,6 +867,50 @@ export function createApp(
           delivered('failed');
           logger.error('Release label admission could not be saved');
           return json(res, 500, { error: 'enqueue_failed' });
+        } finally {
+          store.release(key);
+        }
+      }
+    }
+    // A merged pull request with a release or hotfix label is a ticket trigger. Other merges take the ordinary path below, which ignores them.
+    if (config.releaseTickets && ticketForge && ticketJournal && event === 'pull_request') {
+      const merged = normalizeMergedPull(body, config.allowedRepos);
+      if (merged) {
+        const id = forge.deliveryId(req.headers, raw, event);
+        const key = merged.repository + ':' + id;
+        const state = store.acquire(key);
+        if (state === 'completed') {
+          delivered('duplicate');
+          return json(res, 200, { status: 'duplicate', delivery_id: id });
+        }
+        if (state === 'inflight') {
+          delivered('failed');
+          return json(res, 503, { error: 'delivery_in_progress' });
+        }
+        try {
+          const outcome = await handleTicketMerge({
+            merge: merged,
+            settings: config.releaseRepos.get(merged.repository),
+            labels: {
+              releaseLabel: config.releaseTickets.releaseLabel,
+              hotfixLabel: config.releaseTickets.hotfixLabel,
+            },
+            releaseAllowedSenders: config.releaseAllowedSenders,
+            allowedSenders: config.allowedSenders,
+            forge: ticketForge,
+            journal: ticketJournal,
+            instance: 'default',
+            dry: isDry(config, merged.repository),
+            logger,
+          });
+          remember();
+          await store.mark(key);
+          delivered(outcome.status === 'released' || outcome.status === 'already_released' ? 'accepted' : 'ignored');
+          return json(res, 202, { status: outcome.status, reason: outcome.reason, delivery_id: id });
+        } catch {
+          delivered('failed');
+          logger.error('Release ticket merge failed');
+          return json(res, 500, { error: 'ticket_failed' });
         } finally {
           store.release(key);
         }

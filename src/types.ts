@@ -179,6 +179,8 @@ export interface BaseConfig {
   releaseAllowedSenders: Set<string>;
   /** Forgejo command observation only; it confers no release authorization and starts no work. */
   releaseCommandRecord: boolean;
+  /** RELEASE_TICKETS=1: a merged pull request with the release or hotfix label creates its tag and release. Null when off. */
+  releaseTickets?: { releaseLabel: string; hotfixLabel: string } | null;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
   /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
@@ -1004,4 +1006,6 @@ export interface ReleaseRepoSettings {
   upgradeNotesPath?: string;
   artifact?: ReleaseArtifact;
   deployment?: ReleaseDeployment;
+  /** Commit-status contexts that must be green at the merge commit before a ticket release. Absent refuses the release; [] states that no gate is wanted. */
+  requiredChecks?: string[];
 }
