@@ -2,7 +2,7 @@ import { attemptAnalytics } from '../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts';
 import { notifyChannels } from '../notify/config.ts';
-import type { JobLedger, JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';

@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { mentionOf, pullUrl } from '../notify/index.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, FindingRecord, Json, Logger } from '../types.ts';
 

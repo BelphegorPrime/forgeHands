@@ -2,7 +2,7 @@ import type { Forge } from '../forge/index.ts';
 import type { Merger } from './merge.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { handOver, type HandoverDeps } from './handover.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -12,14 +12,14 @@ import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infr
 export interface CiOutcomesHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'infraRetries' | 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   readonly merger: Merger;
   readonly notifier: Notifier;
   readonly runLifecycle: RunLifecycle;
   issueKey(event: ForgeEvent): string;
-  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void;
+  noteTicket(ticket: string, patch: Parameters<JobLedger['noteTicket']>[1]): void;
   roundLimit(event: ForgeEvent): number;
   handoverDeps(): HandoverDeps;
 }

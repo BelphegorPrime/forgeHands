@@ -2,7 +2,7 @@
 // conversations of runs that ended long ago are archived, then deleted.
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { botKey, issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';

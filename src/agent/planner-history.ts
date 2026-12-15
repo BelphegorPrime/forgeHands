@@ -4,7 +4,7 @@ import type { DirectConfig, ForgeEvent, Job } from '../types.ts';
 /** What the planner history reads from the dispatcher, read at call time (see ./push-review.ts). */
 export interface PlannerHistoryHost {
   readonly config: DirectConfig;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list'>;
   issueKey(event: ForgeEvent): string;
   isPlannerLabel(label: string): boolean;
 }

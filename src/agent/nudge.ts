@@ -1,7 +1,7 @@
 // The nudge (NUDGE_AT_PERCENT): a worker run that has used much of its iteration limit without a branch is told once to stop exploring and push.
 import { randomUUID } from 'node:crypto';
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Json, Logger } from '../types.ts';
 import { agentBranch } from './bot.ts';
 

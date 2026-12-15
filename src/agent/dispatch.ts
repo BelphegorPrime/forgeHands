@@ -41,7 +41,7 @@ import {
   startReleasePlanAgent,
 } from '../release/plan-agent.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
@@ -106,7 +106,7 @@ export { conversationCost, tokenUsage } from './run-states.ts';
  */
 export class Dispatcher {
   config: DirectConfig;
-  jobs: JobStore;
+  jobs: JobLedger;
   send: Fetch;
   logger: Logger;
   now: () => number;
@@ -216,7 +216,7 @@ export class Dispatcher {
   scheduler: Scheduler;
   constructor(
     config: DirectConfig,
-    jobs: JobStore,
+    jobs: JobLedger,
     send: Fetch = fetch,
     logger: Logger = console,
     now: () => number = Date.now,
@@ -568,7 +568,7 @@ export class Dispatcher {
   }
 
   // Facts for the summary on the status page (merged, handed to a human, split), kept on the ticket's newest job. Best effort.
-  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void {
+  noteTicket(ticket: string, patch: Parameters<JobLedger['noteTicket']>[1]): void {
     if (isDry(this.config, repositoryOfKey(ticket))) return; // nothing really happened in a dry run
     if (this.jobs.noteTicket(ticket, patch))
       this.jobs.persist(this.now()).catch((error) => this.logger.error('persist failed:', error.message));

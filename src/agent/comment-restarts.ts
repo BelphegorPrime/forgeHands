@@ -11,7 +11,7 @@ import { ACTIVE_STATUSES } from './run-states.ts';
 export interface CommentRestartsHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list' | 'note' | 'noted' | 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   issueKey(event: ForgeEvent): string;

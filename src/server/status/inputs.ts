@@ -5,7 +5,7 @@ import type { TicketPreflight } from '../../agent/preflight.ts';
 import type { Reminder } from '../../agent/remind.ts';
 import type { Workspace, WorkspaceState } from '../../agent/workspace.ts';
 import type { DryLog } from '../../dry.ts';
-import type { JobLedger, JobStore } from '../../store/jobs.ts';
+import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, IdleState } from '../../types.ts';
 import { ticketKey } from '../../utils/keys.ts';
 import type { HumanWaitInput } from './jobs.ts';

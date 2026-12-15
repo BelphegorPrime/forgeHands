@@ -8,7 +8,7 @@ import type { Merger } from './merge.ts';
 export interface ApprovalHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'reviewRounds'>;
   readonly logger: Logger;
   readonly merger: Merger;
 }

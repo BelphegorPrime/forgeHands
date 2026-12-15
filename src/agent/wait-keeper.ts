@@ -2,7 +2,7 @@
 // cycle of waits is broken so that no ticket waits for itself.
 
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { issueOfKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';

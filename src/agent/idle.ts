@@ -3,7 +3,7 @@
 import { isDry } from '../dry.ts';
 import type { Notifier } from '../notify/index.ts';
 import { idleMessage, stallMessage } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, IdleCounts, IdleState, Logger } from '../types.ts';
 import { collectIdleBlockers, type IdleBlockersHost } from './idle-blockers.ts';
 import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';

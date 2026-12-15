@@ -1,4 +1,4 @@
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { ControlAction, ControlScope, Logger } from '../types.ts';
 import { applyControl } from './control.ts';
 import {
@@ -11,7 +11,7 @@ import {
 
 /** What the control changes need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface ControlChangesHost {
-  readonly jobs: JobStore;
+  readonly jobs: JobLedger;
   readonly logger: Logger;
   readonly now: () => number;
   exclusive<T>(fn: () => Promise<T>): Promise<T>;

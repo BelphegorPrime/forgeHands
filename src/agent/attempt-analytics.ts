@@ -1,4 +1,4 @@
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { AttemptRecord } from '../types.ts';
 import { percentile } from '../utils/stats.ts';
 import { attemptOutcomes } from './attempt-outcomes.ts';

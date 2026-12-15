@@ -1,4 +1,4 @@
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { AttemptRecord, MergeRecord, RevertRecord } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { issueOfBranch } from './bot.ts';

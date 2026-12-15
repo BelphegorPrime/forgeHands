@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import { completedE2eRecord, type JobStore, type JobLedger } from '../store/job-store.ts';
+import { completedE2eRecord, type JobLedger } from '../store/job-store.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';

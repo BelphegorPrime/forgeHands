@@ -160,8 +160,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {
   // The whole JobStore is one class with every ledger member. A module that names it can reach all of them, so the ledger cannot be split.
-  // Each module lists the port it needs instead (JobLedger in job-store.ts, and the narrower ports that step 1 of the split adds). The list
-  // is today's importers: a new one fails here, and a module that moves to a port leaves the list in the same commit.
+  // Each module takes the port it needs instead: JobLedger in job-store.ts, or a Pick of the members it calls. The list is the modules that
+  // still name the class (for a Pick): a new one fails here, and a module that moves to a port leaves the list in the same commit.
   const NAMED = /import\s+(?:type\s+)?\{[^}]*\bJobStore\b[^}]*\}\s+from\s+'[^']*(?:job-store|jobs)\.ts'/;
   const importers = files
     .filter((file) => !file.startsWith('src/store/') && file !== 'src/runtime/services.ts')
@@ -169,68 +169,24 @@ test('outside the store and the composition root, the JobStore class is imported
     .sort();
   assert.deepEqual(importers, [
   'src/agent/approval.ts',
-  'src/agent/attempt-analytics.ts',
-  'src/agent/attempt-outcomes.ts',
-  'src/agent/branch-refresh.ts',
   'src/agent/ci-outcome.ts',
-  'src/agent/clone-breaker.ts',
   'src/agent/closed-issues.ts',
   'src/agent/comment-restarts.ts',
-  'src/agent/control-changes.ts',
-  'src/agent/control-limits.ts',
-  'src/agent/control-priority.ts',
-  'src/agent/control.ts',
   'src/agent/delivery-audit.ts',
-  'src/agent/delivery.ts',
   'src/agent/dependency-waits.ts',
   'src/agent/dispatch-loop.ts',
-  'src/agent/dispatch-pass.ts',
-  'src/agent/dispatch.ts',
   'src/agent/e2e-quiesce.ts',
-  'src/agent/epic-close-hold.ts',
-  'src/agent/epic-gaps.ts',
   'src/agent/epic-review.ts',
-  'src/agent/epic-sweep.ts',
-  'src/agent/handback.ts',
   'src/agent/human-takeover.ts',
-  'src/agent/idle-blockers.ts',
-  'src/agent/idle.ts',
   'src/agent/label-tracking.ts',
-  'src/agent/merge.ts',
-  'src/agent/merged-tickets.ts',
-  'src/agent/nudge.ts',
   'src/agent/operator-tickets.ts',
   'src/agent/planner-history.ts',
-  'src/agent/preflight.ts',
-  'src/agent/priority.ts',
-  'src/agent/provider-breaker.ts',
   'src/agent/pull-end.ts',
   'src/agent/push-review.ts',
-  'src/agent/queue.ts',
-  'src/agent/recurring.ts',
-  'src/agent/remind.ts',
-  'src/agent/revert-keeper.ts',
-  'src/agent/review-sweep.ts',
   'src/agent/root-age.ts',
   'src/agent/round-budget.ts',
-  'src/agent/run-watcher.ts',
-  'src/agent/scheduler.ts',
   'src/agent/scope-handback.ts',
-  'src/agent/security-review.ts',
-  'src/agent/ticket-cleanup.ts',
-  'src/agent/wait-keeper.ts',
-  'src/agent/workspace.ts',
-  'src/e2e/controller.ts',
-  'src/metrics.ts',
-  'src/notify/digest.ts',
   'src/release/hotfix/forward-handoff.ts',
-  'src/release/plan-agent.ts',
-  'src/server/factory.ts',
-  'src/server/status.ts',
-  'src/server/status/breakers.ts',
-  'src/server/status/inputs.ts',
-  'src/server/status/jobs.ts',
-  'src/server/status/tiers.ts',
   ]);
 });
 

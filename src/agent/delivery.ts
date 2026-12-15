@@ -4,7 +4,7 @@ import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
 import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';

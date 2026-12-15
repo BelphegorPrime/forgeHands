@@ -1,5 +1,5 @@
 import { isDry } from '../dry.ts';
-import type { JobLedger, JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { QueueEntry, QueueView } from '../types/queue.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';

@@ -6,7 +6,7 @@ import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
-import type { JobStore, RiskRecord } from '../store/jobs.ts';
+import type { JobLedger, RiskRecord } from '../store/jobs.ts';
 import type { Forge, PullRequest, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
@@ -120,7 +120,7 @@ export class Merger {
   // Repositories whose missing CI was reported (CHECKS_FROM_CI), once per process.
   checksNoticed = new Set<string>();
   // The ledger (the dispatcher sets it): holds of two-key merges are kept there, so that a restart neither loses nor shortens one.
-  ledger: JobStore | null = null;
+  ledger: JobLedger | null = null;
   now: () => number = Date.now;
   // The wait between re-reads of `mergeable` (see readMergeable). A test replaces it.
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

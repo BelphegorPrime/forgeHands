@@ -1,5 +1,5 @@
 import type { Forge } from '../forge/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, NormalizedEvent } from '../types.ts';
 import type { TicketCleanup } from './ticket-cleanup.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
@@ -10,12 +10,12 @@ import { ticketKey } from '../utils/keys.ts';
 export interface ClosedIssuesHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'list' | 'operatorTickets' | 'persist'>;
   readonly logger: Logger;
   readonly now: () => number;
   readonly ticketCleanup: TicketCleanup;
   readonly waitKeeper: WaitKeeper;
-  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void;
+  noteTicket(ticket: string, patch: Parameters<JobLedger['noteTicket']>[1]): void;
   isEpic(repository: string, issue: Json): boolean;
   openDependencies(event: NormalizedEvent, number: number): Promise<OpenDependencies>;
   startEpicReview(event: ForgeEvent, epic: Json): Promise<boolean>;
