@@ -57,7 +57,7 @@ Check the copy, then remove the old directories. Digests are named by a hash of 
 - **State in the ledger.** The release state is kept in the job ledger (`JOBS_FILE`), not in a directory. No directory is needed before you enable the flow. See the next section for an older `.release-tickets` directory.
 - **Required checks.** A repository in `RELEASE_REPOS` that should release by ticket needs `required_checks` listing its commit-status contexts. Without it the release is refused. `[]` states that no gate is wanted.
 - **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
-- **The manual RC tag workflow is removed.** See the next section; the ticket flow writes the tag itself.
+- **The RC workflows stay.** They are not removed in this release; the ticket flow does not replace them yet.
 
 ## Upgrading to the next release: release ticket state is in the ledger
 
@@ -67,15 +67,6 @@ The state of each release ticket (tagged, released, waiting for the artifact, de
 - **A record that cannot be read blocks.** If a file in the old directory is not a valid release record, the release is blocked with `journal_unavailable` and nothing is tagged. Fix or remove that file, then retry the merge or wait for the next delivery.
 - **Clean up after the first start.** Once the first start has imported the records (`meta.release_tickets_imported` is set in the ledger), the `.release-tickets` directory is no longer needed and can be deleted. ForgeHands does not write to it again.
 - **No directory to create.** A missing `.release-tickets` directory no longer blocks a release.
-
-## Upgrading to the next release: the manual RC tag confirmation is removed
-
-The **Confirm ForgeHands RC tag** workflow (`rc-publish.yaml`) is removed. Nothing in ForgeHands reads its settings any more. A release or hotfix tag is written by ForgeHands itself, in the repository of the merged release pull request, with the forge token (`FORGE_TOKEN`, or the instance's token). No separate tag token exists, and no operator starts a tag by hand. See the release and hotfix section of the README.
-
-- **Tokens and variables you can delete.** The Forgejo Actions secret `FORGEHANDS_RC_TAG_TOKEN`, the variables `FORGEHANDS_RC_PUBLISH`, `FORGEHANDS_STABLE_PUBLISH` and the `FORGEHANDS_RC_DEPLOYMENT_*` variables (`DRAFT`, `REPOSITORY`, `BASE`, `FILE`, `PREVIOUS_PIN`) and the secret `FORGEHANDS_RC_DEPLOYMENT_TOKEN`. Delete them after the first release tagged by the new flow is in place. The tag token can be revoked.
-- **Kept.** `FORGEHANDS_RC_PUBLISH_APPROVER` stays, because the rollout confirmation (**Confirm RC rollout**) still reads it.
-- **Release tags are no longer started by hand.** A release is started by merging a pull request with the `release` or `hotfix` label, with `RELEASE_TICKETS=1`.
-- **Image publication** still depends on the push mirror's CI (`.github/workflows/ghcr.yml`), which runs outside ForgeHands. A release whose image is missing is seen by the artifact check, not by the tag step.
 
 ## Upgrading to the next release: the artifact wait and the deployment proposal (opt-in)
 

@@ -1,0 +1,164 @@
+name: Confirm ForgeHands release tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: "Merged release pull request"
+        required: true
+      merge_sha:
+        description: "Exact merge SHA with green push CI"
+        required: true
+      confirm_tag:
+        description: "Exact release tag to create"
+        required: true
+      rollout_run_id:
+        description: "Required for Stable: run ID from the successful RC rollout confirmation on this master commit"
+        required: false
+        type: string
+      release_issue:
+        description: "Optional: original signed RC request issue for artifact feedback"
+        required: false
+        type: string
+
+concurrency:
+  group: forgehands-rc-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/master' && vars.FORGEHANDS_RC_PUBLISH == '1' && github.actor == vars.FORGEHANDS_RC_PUBLISH_APPROVER
+    runs-on: docker
+    timeout-minutes: 70
+    container:
+      image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    steps:
+      - name: Fetch protected branch and trusted verifier
+        env:
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SERVER" == "https://git.szb.marcel.codes" && "${REPO,,}" == "marcel/forgehands" && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          git init -q .
+          git config --global --add safe.directory "$PWD"
+          git remote add origin "${SERVER}/${REPO}.git"
+          git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags origin refs/heads/master:refs/remotes/origin/master
+          test "$(git rev-parse refs/remotes/origin/master)" = "$WORKFLOW_SHA"
+          git checkout -q --detach "$WORKFLOW_SHA"
+      - name: Recheck live evidence then create only the confirmed tag
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_ROLLOUT_RUN_ID: ${{ inputs.rollout_run_id }}
+          PR: ${{ inputs.pull_request }}
+          MERGE: ${{ inputs.merge_sha }}
+          TAG: ${{ inputs.confirm_tag }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG_TOKEN"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
+          node tools/rc-merge-check.ts --publish-tag "$TAG" "$PR" "$MERGE"
+      - name: Verify the exact image and record the confirmed release
+        id: record
+        env:
+          TAG: ${{ inputs.confirm_tag }}
+          MERGE: ${{ inputs.merge_sha }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          TAG_TOKEN: ${{ secrets.FORGEHANDS_RC_TAG_TOKEN }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_STABLE_CONFIRMATION_ENABLED: ${{ vars.FORGEHANDS_STABLE_PUBLISH }}
+        run: |
+          set -euo pipefail
+          report_record_outcome() {
+            local status=$?
+            if [[ "$status" == 0 ]]; then
+              echo 'outcome=recorded' >> "$GITHUB_OUTPUT"
+            elif [[ "${result:-}" == '{"status":"blocked","reason":"image_release_alias_timeout"}' ]]; then
+              echo 'outcome=image_release_alias_timeout' >> "$GITHUB_OUTPUT"
+            fi
+          }
+          trap report_record_outcome EXIT
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TAG_TOKEN"
+          if result="$(node tools/rc-record-release.ts "$TAG" "$MERGE")"; then
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            printf 'receipt=%s\n' "$result" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+
+      - name: Propose one separately configured deployment draft
+        id: deploy
+        if: vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT == '1'
+        env:
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_CONFIRMED_TAG: ${{ inputs.confirm_tag }}
+          RC_CONFIRMED_MERGE: ${{ inputs.merge_sha }}
+          RC_VERIFIED_RELEASE_RECEIPT: ${{ steps.record.outputs.receipt }}
+          RC_DEPLOYMENT_DRAFT: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT }}
+          RC_DEPLOYMENT_REPOSITORY: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_REPOSITORY }}
+          RC_DEPLOYMENT_BASE: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_BASE }}
+          RC_DEPLOYMENT_FILE: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_FILE }}
+          RC_DEPLOYMENT_PREVIOUS_PIN: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_PREVIOUS_PIN }}
+          RC_DEPLOYMENT_TOKEN: ${{ secrets.FORGEHANDS_RC_DEPLOYMENT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if result="$(node tools/rc-propose-deployment.ts)"; then
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            case "$result" in
+              '{"status":"opened",'*|'{"status":"already_open",'*)
+                printf 'result=%s\n' "$result" >> "$GITHUB_OUTPUT" ;;
+            esac
+          else
+            printf '%s\n' "$result" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+
+      - name: Report an artifact timeout or confirmed deployment draft to the original RC issue
+        if: >-
+          ${{ !cancelled() && contains(inputs.confirm_tag, '-rc.') && vars.FORGEHANDS_RC_TICKET_FEEDBACK == '1'
+              && inputs.release_issue != '' && (steps.record.outputs.outcome == 'image_release_alias_timeout'
+              || (steps.deploy.outcome == 'success' && steps.deploy.outputs.result != '')) }}
+        env:
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_WORKFLOW_REF: ${{ github.ref }}
+          RC_WORKFLOW_SHA: ${{ github.sha }}
+          RC_WORKFLOW_EVENT: ${{ github.event_name }}
+          RC_WORKFLOW_RUN_ID: ${{ github.run_id }}
+          RC_WORKFLOW_ACTOR: ${{ github.actor }}
+          RC_PUBLISH_APPROVER: ${{ vars.FORGEHANDS_RC_PUBLISH_APPROVER }}
+          RC_CONFIRMED_TAG: ${{ inputs.confirm_tag }}
+          RC_CONFIRMED_MERGE: ${{ inputs.merge_sha }}
+          RC_ARTIFACT_OUTCOME: ${{ steps.record.outputs.outcome }}
+          RC_DEPLOYMENT_RESULT: ${{ steps.deploy.outputs.result }}
+          RC_DEPLOYMENT_REPOSITORY: ${{ vars.FORGEHANDS_RC_DEPLOYMENT_REPOSITORY }}
+          RC_TICKET_FEEDBACK: ${{ vars.FORGEHANDS_RC_TICKET_FEEDBACK }}
+          RC_FEEDBACK_ISSUE: ${{ inputs.release_issue }}
+          RC_TICKET_FEEDBACK_TOKEN: ${{ secrets.FORGEHANDS_RC_TICKET_FEEDBACK_TOKEN }}
+          TAG_READ_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG_READ_TOKEN"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: token $TAG_READ_TOKEN"
+          node tools/rc-artifact-ticket.ts | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

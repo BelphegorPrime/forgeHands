@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { runDeploymentStep } from '../../tools/rc-propose-deployment.ts';
 
 const receipt = {
@@ -85,4 +87,21 @@ test('the writer is not called without the exact changelog and immutable request
       reason: 'deployment_release_source_not_verified',
     });
   }
+});
+
+test('release workflow places the optional deployment draft after the verified receipt', () => {
+  const workflow = parse(readFileSync(new URL('../../.forgejo/workflows/rc-publish.yaml', import.meta.url), 'utf8'));
+  const steps = workflow.jobs.tag.steps as Array<{
+    id?: string;
+    run: string;
+    if?: string;
+    env: Record<string, string>;
+  }>;
+  const record = steps.findIndex((step) => step.id === 'record');
+  const deployment = steps.findIndex((step) => step.run.includes('tools/rc-propose-deployment.ts'));
+  assert.ok(record >= 0 && deployment === record + 1);
+  assert.match(steps[record].run, /GITHUB_OUTPUT/);
+  assert.equal(steps[deployment].if, "vars.FORGEHANDS_RC_DEPLOYMENT_DRAFT == '1'");
+  assert.equal(steps[deployment].env.RC_VERIFIED_RELEASE_RECEIPT, '${{ steps.record.outputs.receipt }}');
+  assert.ok(!('RC_DEPLOYMENT_TOKEN' in steps[record].env));
 });
