@@ -577,6 +577,39 @@ paths:
         "401": { $ref: "#/components/responses/StatusUnauthorized" }
         "403": { description: "audit_closed: no STATUS_TOKEN is configured." }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/decisions/resolve:
+    post:
+      operationId: resolveDecision
+      summary: Answer one decision of the inbox (operator control API)
+      description: >-
+        Answers a pending or deferred decision as the operator through the control bearer only (CONTROL_TOKEN, the same
+        constant-time check as the queue priority route). Exists only with DECISION_INBOX=1 on Forgejo and a CONTROL_TOKEN; otherwise
+        404. Any Origin header, or a cross-site or same-site Sec-Fetch-Site, is 403; the route sends no CORS headers. A 200 means the
+        answer is durable: a retry is queued once its audit comment is confirmed on the forge, and until then the answer reads
+        `claimed`. The status token never answers a decision. Answers and their outcomes are recorded in the audit timeline.
+      security: [{ controlBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionResolveRequest" }
+      responses:
+        "200":
+          description: The answer was persisted. The decision is sanitized (no reason, actor or audit data).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision]
+                properties:
+                  decision: { $ref: "#/components/schemas/DecisionItem" }
+        "400": { description: "invalid_json, invalid_request, expected_json or reason_refused (a reason that names a credential; the reason is not echoed)." }
+        "401": { description: Missing or wrong control bearer. }
+        "403": { description: "forbidden_origin: a browser request (Origin, or cross-site or same-site Fetch Metadata)." }
+        "404": { description: "not_found: the inbox or the control route is off, or the decision is unknown." }
+        "409": { description: "replay (the same answer again), conflict (another answer to a closed decision), stale (expectedVersion is not the current version), blocked (the retry's checks failed; the reason says which) or expired." }
+        "413": { description: The body is larger than 4096 bytes. }
+        "503": { description: "not_persisted: the ledger write failed; nothing was recorded." }
   /api/decisions:
     get:
       operationId: listDecisions
@@ -879,6 +912,15 @@ components:
         text/html:
           schema: { type: string }
   schemas:
+    DecisionResolveRequest:
+      type: object
+      additionalProperties: false
+      required: [id, expectedVersion, option, reason]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 200 }
+        expectedVersion: { type: integer, minimum: 1 }
+        option: { type: string, enum: [retry, reject, defer] }
+        reason: { type: string, minLength: 1, maxLength: 500, description: One line after trimming; no control characters. }
     DecisionOption:
       type: object
       required: [id, label, consequence]

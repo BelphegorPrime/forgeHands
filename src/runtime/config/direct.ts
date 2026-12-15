@@ -34,7 +34,7 @@ import { parseReleaseSuggestion } from './release-suggestion.ts';
 import { parseRepoWeights, parseRoutes } from './routes.ts';
 import { parseTracing } from './tracing.ts';
 import { parseCron } from '../../schedule/cron.ts';
-import { parseDecisionInbox } from './decision.ts';
+import { assertControlTokenApart, parseDecisionInbox } from './decision.ts';
 
 type CommonConfig = BaseConfig;
 type StartupContext = Pick<
@@ -212,6 +212,8 @@ export function parseDirectConfig(
     throw new Error(
       'REMIND_AFTER_DAYS needs FORGEJO_URL, FORGEJO_TOKEN and HUMAN_LOGIN (or FORGE_URL and FORGE_TOKEN)',
     );
+  const decisionInbox = parseDecisionInbox(env, (env.FORGE || 'forgejo').trim().toLowerCase(), humanLogin);
+  if (decisionInbox) assertControlTokenApart(env, secretEnv);
   return {
     ...common,
     tracing: parseTracing(env),
@@ -370,7 +372,7 @@ export function parseDirectConfig(
     // PLAN_ANSWER_RESTARTS: 0 to 20, default 5; a comment of HUMAN_LOGIN answers a planner that finished without sub-issues (0 switches it off).
     planAnswerRestarts: wholeOf(env.PLAN_ANSWER_RESTARTS, 5, 'PLAN_ANSWER_RESTARTS', 20),
     // DECISION_INBOX=1: a final hand-back becomes a typed decision that HUMAN_LOGIN answers (see src/agent/decision-workflow.ts).
-    decisionInbox: parseDecisionInbox(env, (env.FORGE || 'forgejo').trim().toLowerCase(), humanLogin),
+    decisionInbox,
     // NUDGE_AT_PERCENT: a worker run that has used this share of its iteration limit without a branch ai/issue-<n> is told to stop exploring and
     // push (once per run). 0 switches it off. NUDGE_MESSAGE replaces the text of that message.
     nudgeAtPercent: nudgePercentOf(env.NUDGE_AT_PERCENT),

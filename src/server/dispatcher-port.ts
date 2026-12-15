@@ -26,6 +26,8 @@ export type ServerDispatcher = Pick<
   | 'onEpicReviewRequest'
   | 'onReview'
   | 'recordLabels'
+  // The operator's decision answers (POST /api/decisions/resolve)
+  | 'resolveDecision'
   // Read views: the status pages and the queue
   | 'applyQueuePriority'
   | 'config'

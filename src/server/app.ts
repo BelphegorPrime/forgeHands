@@ -1,4 +1,5 @@
 import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
+import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
 import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -236,6 +237,38 @@ export function createApp(
       const query = parseDecisionQuery(search);
       if (!query.ok) return json(res, 400, { error: query.error });
       return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
+    }
+    // The operator's answer to a decision: the control bearer only, never the status token or a browser session (decision-api.ts).
+    if (req.method === 'POST' && pathname === '/api/decisions/resolve') {
+      if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
+        return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      if (browserRequest({ origin: req.headers.origin, 'sec-fetch-site': req.headers['sec-fetch-site'] as string }))
+        return json(res, 403, { error: 'forbidden_origin' });
+      if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
+        return json(res, 400, { error: 'expected_json' });
+      if (Number(req.headers['content-length']) > RESOLVE_BODY_LIMIT) {
+        req.resume();
+        return json(res, 413, { error: 'invalid_body' });
+      }
+      let raw: Buffer;
+      try {
+        raw = await readBody(req, RESOLVE_BODY_LIMIT);
+      } catch (error) {
+        return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
+      }
+      // A reason that names a credential of this server is refused: the forge token and the status and control tokens are the ones it knows.
+      const secrets = [config.controlToken, config.statusToken, config.forgeAccess?.token].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      const body = decodeResolveBody(raw.toString('utf8'), secrets);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const outcome = await dispatcher.resolveDecision(body.input, { type: 'control_token' });
+      const answer = resolveResponse(config, outcome, dispatcher.now());
+      return json(res, answer.status, answer.body);
     }
     if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });

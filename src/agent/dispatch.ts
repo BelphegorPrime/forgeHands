@@ -704,6 +704,14 @@ export class Dispatcher {
     return this.reviews.startChangesRound(event);
   }
 
+  /** The control API's answer to a decision (POST /api/decisions/resolve): the same service as a HUMAN_LOGIN comment, with its own actor. */
+  resolveDecision(
+    input: Parameters<DecisionWorkflow['resolve']>[0],
+    actor: Parameters<DecisionWorkflow['resolve']>[1],
+  ) {
+    return this.decisions.resolve(input, actor);
+  }
+
   // A typed decision of the issue is answered first; with no typed decision the comment goes to the legacy restart, as before.
   async onComment(event: ForgeEvent): Promise<string> {
     const decided = await this.decisions.onNativeComment(event);

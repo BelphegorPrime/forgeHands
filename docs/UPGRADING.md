@@ -103,6 +103,7 @@ ForgeHands no longer has a webhook mode. The mode forwarded signed issue events 
 
 - **Off by default.** `DECISION_INBOX` is unset or `0` after the upgrade, and then no hand-back changes. Set `DECISION_INBOX=1` only on a Forgejo instance (`FORGE=forgejo`) with `HUMAN_LOGIN` set; any other value, or the missing login, stops the start.
 - **What it adds.** A final hand-back of an issue run is also recorded as a decision in the ledger (`decisions` section of `JOBS_FILE`). `HUMAN_LOGIN` answers it with a `/decision` comment on the issue. The ledger gets a new section; back up `jobs.json` before the first start with the switch on (see the audit section above).
+- **Answering from the API.** `POST /api/decisions/resolve` answers a decision with `CONTROL_TOKEN` (a value of its own: it must differ from the forge token, the webhook secret, the OpenHands key, the status token and every agent secret, or the start stops). Keep it on private ingress; it refuses browser requests with 403 and never accepts the status token.
 - **Disabling it.** Set `DECISION_INBOX=0` and restart. Decisions still pending stay in the ledger and are not answered or expired by the tick any more; the hand-over comments that named them still stand, and the human can handle the tickets as before.
 
 ## Upgrading to the audit trail: the timeline, its routes and retention
