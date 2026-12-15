@@ -56,9 +56,14 @@ test('releasing provider-owned labels is off by default, dry-run safe, and has n
     'disabled',
   );
   assert.equal(
-    await new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, quietMs: 0, maxReleases: 2, port: { observe: never } }).release(
-      block,
-    ),
+    await new ProviderRecovery({
+      enabled: true,
+      isDry: () => false,
+      now: () => 300,
+      quietMs: 0,
+      maxReleases: 2,
+      port: { observe: never },
+    }).release(block),
     'unsupported',
   );
 });
@@ -227,7 +232,8 @@ test('retry submits the same owned-release identity after an ambiguous response 
       throw new Error('response lost after commit');
     },
   };
-  const make = () => new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, quietMs: 0, maxReleases: 2, port });
+  const make = () =>
+    new ProviderRecovery({ enabled: true, isDry: () => false, now: () => 300, quietMs: 0, maxReleases: 2, port });
   assert.equal(await make().release(block), 'retry');
   assert.equal(await make().release(block), 'already_released');
   assert.equal(queueAdds, 1);
