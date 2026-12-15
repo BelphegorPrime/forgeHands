@@ -2,9 +2,9 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
-## Cost is reported as token use per model, not as money (2026-12-15, #322, #1277)
+## Cost is reported as token use per model; money is secondary (2026-12-15, #322, #1277)
 
-ForgeHands does not calculate money. A cost is only ever token use per model. The dashboard and the status snapshot show token counts for each model (the configured `agent.llm.model` of each attempt), not dollar amounts. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
+ForgeHands does not calculate money. Tokens are the primary figure everywhere: the dashboard and the status snapshot show token counts, per model (the configured `agent.llm.model` of each attempt), and sorting and the "most expensive" ranking use tokens. Money is secondary. A reported cost is kept in the ledger only where it arrives with the token counts of the same LLM request or metrics read; ForgeHands adds no source, read or calculation for it. Where it is shown, it comes after the tokens and is never the headline or the sort key. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
 
 ## The release flow waits for instance routing (2026-12-15, #1481)
 
