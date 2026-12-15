@@ -6,7 +6,7 @@ import type { Notify } from '../notify/index.ts';
 import { mentionOf, NO_NOTIFY } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { storedHotfixForPull } from '../release/hotfix/worker.ts';
-import type { JobStore, RiskRecord } from '../store/jobs.ts';
+import type { JobLedger, RiskRecord } from '../store/jobs.ts';
 import type { Forge, PullRequest, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
@@ -120,7 +120,7 @@ export class Merger {
   // Repositories whose missing CI was reported (CHECKS_FROM_CI), once per process.
   checksNoticed = new Set<string>();
   // The ledger (the dispatcher sets it): holds of two-key merges are kept there, so that a restart neither loses nor shortens one.
-  ledger: JobStore | null = null;
+  ledger: JobLedger | null = null;
   now: () => number = Date.now;
   // The wait between re-reads of `mergeable` (see readMergeable). A test replaces it.
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -364,9 +364,12 @@ export class Merger {
       }
       // The additive risk gates of an enforced policy come after every legacy guard (which keeps its own result) and before the two-key
       // limit and hold, so that a review the risk policy adds uses that same hold. Advisory policies never reach here.
+      // `riskAdded`: the risk policy, not a legacy guard, is what made this merge a two-key one; only that hold is tied to the risk record.
+      let riskAdded = false;
       if (policy.risk?.mode === 'enforced' && seen.risk) {
         const gate = await this.riskGates(repository, number, sha, current ?? pr, seen.risk, twoKeys);
         if (gate.outcome) return gate.outcome;
+        riskAdded = gate.twoKeys && !twoKeys;
         twoKeys = gate.twoKeys;
       }
       // The two keys have agreed and everything else holds: the daily limit (TWO_KEYS_DAILY_LIMIT) and a hold (TWO_KEYS_HOLD_MINUTES) come before the merge.
@@ -386,13 +389,19 @@ export class Merger {
           if (protectedFiles.length) await this.tellHandOver(repository, number, sha, policy, protectedFiles, current);
           return metrics.refused('daily_limit');
         }
-        const gate = await this.holdGate(repository, number, sha, labels);
+        const gate = await this.holdGate(repository, number, sha, labels, riskAdded ? seen.risk : undefined);
         if (gate !== 'go') return gate;
       }
       // HOLD_LABEL is the operator's stop for every merge, not only a two-key one (that one waits in its hold above): a plain pull request,
       // a revert and a two-key merge without TWO_KEYS_HOLD_MINUTES stay unmerged while it is on. Taking it off is a label change that carries
       // the approval, so the merge is looked at again then.
       if (labels.includes(this.config.holdLabel)) return metrics.refused('held_label');
+      // The risk assessment is of one head and one merge base. If either moved since it was read, the merge waits for a new assessment.
+      if (policy.risk?.mode === 'enforced' && seen.risk) {
+        const fresh = await this.forge.getPull(repository, number);
+        if (fresh?.head?.sha !== seen.risk.head || (fresh.merge_base || null) !== seen.risk.mergeBase)
+          return metrics.refused('risk_stale');
+      }
       await this.forge.mergePull(repository, number, {
         method: this.config.mergeMethod,
         headSha: sha,
@@ -523,21 +532,36 @@ export class Merger {
   // The hold of a two-key merge (TWO_KEYS_HOLD_MINUTES): 'go' when the merge may happen now; otherwise 'held' (the hold runs; it is started here, and
   // commented once per hold period) or 'held_label' (HOLD_LABEL is on). A hold belongs to one commit: a new commit clears it. Taking the label off
   // starts a full hold period again, so the operator always gets the whole time. Off (0) or without a ledger: 'go'.
+  // A hold the risk policy added is also tied to its merge base and policy revision (`risk`): a change of either starts a full hold period, as a
+  // new commit does. A legacy hold has no risk fields and is not compared on them.
   async holdGate(
     repository: string,
     number: number,
     sha: string,
     labels: string[],
+    risk?: RiskRecord,
   ): Promise<'go' | 'held' | 'held_label'> {
     const store = this.ledger;
     if (!store || !this.config.twoKeysHoldMinutes) return 'go';
     const key = prKey(repository, number);
     const now = this.now();
     let hold = store.holds.get(key);
-    if (hold && hold.sha !== sha) {
+    // Without a risk record this look does not judge the risk fields: a hold that a legacy guard keeps does not restart on every pass.
+    const riskMoved =
+      hold?.risk_policy_revision !== undefined &&
+      risk !== undefined &&
+      (hold.risk_policy_revision !== risk.policyRevision || (hold.risk_merge_base ?? null) !== risk.mergeBase);
+    if (hold && (hold.sha !== sha || riskMoved)) {
       store.holds.delete(key);
       hold = undefined;
     }
+    // A hold keeps the risk fields it has; a new one takes them from the risk record, when there is one.
+    const bound =
+      hold?.risk_policy_revision !== undefined
+        ? { risk_merge_base: hold.risk_merge_base ?? null, risk_policy_revision: hold.risk_policy_revision }
+        : risk
+          ? { risk_merge_base: risk.mergeBase, risk_policy_revision: risk.policyRevision }
+          : {};
     if (labels.includes(this.config.holdLabel)) {
       store.holds.set(key, {
         repository,
@@ -546,6 +570,7 @@ export class Merger {
         since: hold?.since ?? now,
         merge_after: null,
         check_at: now + HOLD_RECHECK_MS,
+        ...bound,
       });
       await this.saveLedger();
       return 'held_label';
@@ -567,6 +592,7 @@ export class Merger {
       since: now,
       merge_after: until,
       check_at: Math.min(until, now + HOLD_RECHECK_MS),
+      ...bound,
     });
     await this.saveLedger();
     try {

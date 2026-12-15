@@ -88,7 +88,7 @@ export const NOTIFY_KINDS = [
   'idle',
 ] as const;
 
-/** What holds the queued and waiting jobs back, counted per job (see Dispatcher.idleCounts). `could_start`: a job that could start and did not. */
+/** What holds the queued and waiting jobs back, counted per job (see IdleReporter.idleCounts). `could_start`: a job that could start and did not. */
 export interface IdleCounts {
   dependencies: number;
   files: number;
@@ -138,7 +138,7 @@ export interface ForgeAccess {
   token: string;
 }
 
-interface BaseConfig {
+export interface BaseConfig {
   /** LOG_LEVEL and LOG_FILE: restart-only, read once when the services start. */
   log: LogConfig;
   /** TZ: the IANA time zone of the digest, the reminders and cron schedules; UTC when unset. */
@@ -174,6 +174,7 @@ interface BaseConfig {
   dryRunRepos: Set<string>;
   /** RELEASE_REPOS: opt-in release settings per repository. Empty when unset; release routes stay disabled. */
   releaseRepos: Map<string, ReleaseRepoSettings>;
+  npmArtifactStatusDirectory?: string | null;
   /** RELEASE_ALLOWED_SENDERS plus HUMAN_LOGIN: the only logins that may authorize a release route. */
   releaseAllowedSenders: Set<string>;
   /** Forgejo command observation only; it confers no release authorization and starts no work. */
@@ -199,13 +200,6 @@ export interface ReleaseAuthorization {
   deliveryId: string;
 }
 
-export interface WebhookConfig extends BaseConfig {
-  mode: 'webhook';
-  openhandsSecret: string;
-  endpoint: string;
-  routes: Map<string, { kind?: RouteKind }>;
-}
-
 export type TraceConfig = null | { url: string; timeoutMs: number };
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -215,9 +209,19 @@ export interface LogConfig {
   file: string | null;
 }
 
+/** Dedicated, opt-in GitLab preparation connection; never forwarded to an ordinary worker. */
+export interface LegacyReleasePreparationConfig {
+  endpoint: string;
+  apiKey: string;
+  profile: string;
+  deploymentIsolationConfirmed: boolean;
+  repository: string;
+  from: number;
+}
+
 export interface DirectConfig extends BaseConfig {
+  legacyReleasePreparation?: LegacyReleasePreparationConfig;
   tracing: TraceConfig;
-  mode: 'direct';
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
@@ -301,7 +305,7 @@ export interface DirectConfig extends BaseConfig {
   /** EPIC_GAP_STALL_MINUTES (default 180, 0 = off, at most 10080): how long after its replan run ended an epic without new open sub-issues waits before
    * ForgeHands decides (re-review or human). See epic-gaps.ts (sweep). */
   epicGapStallMinutes: number;
-  /** DELETE_AFTER_DAYS (0 = off): an archived run that ended this long ago loses its conversation in OpenHands. See Dispatcher.deleteOld. */
+  /** DELETE_AFTER_DAYS (0 = off): an archived run that ended this long ago loses its conversation in OpenHands. See TicketCleanup.deleteOld. */
   deleteAfterDays: number;
   /** The days after which a failed (or deleted) run's conversation goes: DELETE_FAILED_AFTER_DAYS, or DELETE_AFTER_DAYS when that is 0. */
   deleteFailedAfterDays: number;
@@ -387,7 +391,7 @@ export interface E2eConfig {
   queueMinutes: number;
 }
 
-export type Config = WebhookConfig | DirectConfig;
+export type Config = DirectConfig;
 
 /** The state of the clone breaker (see agent/clone-breaker.ts): `closed` starts work, `open` holds every new start, `half_open` may admit one trial. */
 export type BreakerState = 'closed' | 'open' | 'half_open';
@@ -708,6 +712,9 @@ export interface Hold {
   merge_after: number | null;
   /** When the hold is looked at again (the timer in the dispatch tick, see Merger.recheckHolds). */
   check_at: number;
+  /** Set only on a hold that the enforced risk policy added: the merge base and policy revision it was taken under (see Merger.holdGate). Absent on legacy holds. */
+  risk_merge_base?: string | null;
+  risk_policy_revision?: string;
 }
 
 /** An epic (EPIC_LABEL) that the epic review found still open, kept in the ledger per epic ("repo#n", lower case) until it is closed (see epic-gaps.ts).
@@ -806,6 +813,14 @@ export interface ScopeRequestRecord {
 export interface Job {
   /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
   releaseAuthorization?: ReleaseAuthorization;
+  /** A release admission stays quarantined even when its proof is invalid or its former label route is repurposed. */
+  heldRelease?: true;
+  /** A private preparation draft exists; this is never publication approval. */
+  legacyReleasePrepared?: true;
+  /** Bounded, persisted read/poll attempts; a stopped preparation still owns its release slot. */
+  legacyReleaseChecks?: number;
+  legacyReleasePolls?: number;
+  legacyReleaseStop?: 'unverified' | 'start_unconfirmed' | 'draft_invalid' | 'read_limit' | 'poll_limit';
   /** Internally staged; never supplied by a webhook or ticket. */
   hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;

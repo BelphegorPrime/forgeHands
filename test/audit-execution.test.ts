@@ -11,6 +11,7 @@ import {
   safeAudit,
   ticketAuditCorrelation,
 } from '../src/agent/audit-context.ts';
+import { applyControl } from '../src/agent/control.ts';
 import { Dispatcher } from '../src/agent/dispatch.ts';
 import { loadConfig } from '../src/config.ts';
 import { JobStore } from '../src/store/jobs.ts';
@@ -262,4 +263,78 @@ test('a dry run writes no dispatch audit', async () => {
     'a dry run judges and records as usual',
   );
   assert.equal(dispatchEvents(jobs).length, 0);
+});
+
+const forgehandsEvents = (jobs, type) =>
+  jobs.auditSnapshot().events.filter((entry) => entry.type === type && entry.source === 'forgehands');
+
+test('ten ticks under one control pause record exactly one hold event', async () => {
+  const { jobs, dispatcher } = await build();
+  await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  for (let tick = 0; tick < 10; tick += 1) await dispatcher.tick();
+  const holds = forgehandsEvents(jobs, 'hold');
+  assert.equal(holds.length, 1);
+  assert.equal(holds[0].outcome, 'observed');
+  assert.equal(holds[0].reasonCode, 'policy');
+  assert.equal(holds[0].correlationId, 'owner/hello#7');
+  assert.equal(jobs.list('queued').length, 1);
+  assert.equal(jobs.list('running').length, 0);
+});
+
+test('lifting the pause and ticking records one release event after the hold', async () => {
+  const { jobs, dispatcher } = await build();
+  await dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
+  await dispatcher.tick();
+  await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
+  ctx.clock += 1;
+  await dispatcher.tick();
+  await dispatcher.tick();
+  const holds = forgehandsEvents(jobs, 'hold');
+  assert.equal(holds.length, 2);
+  const [hold, release] = holds;
+  assert.equal(hold.outcome, 'observed');
+  assert.equal(release.outcome, 'accepted');
+  assert.equal(release.reasonCode, 'reconciled');
+  assert.notEqual(release.attemptId, hold.attemptId);
+  assert.equal(release.correlationId, hold.correlationId);
+  assert.equal(jobs.list('running').length, 1);
+});
+
+test('two separate error retries of one job record two retry events with distinct attempt ids', async () => {
+  const t = await build({ ERROR_RETRIES: '2' });
+  await t.dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  for (let round = 0; round < 2; round += 1) {
+    await t.dispatcher.tick();
+    const job = t.jobs.list('running')[0];
+    ctx.states[job.conversation_id] = 'error';
+    await t.dispatcher.tick();
+    ctx.clock += 60 * 60_000;
+  }
+  const [job] = t.jobs.list();
+  assert.equal(job.error_retry, 2);
+  assert.equal(job.status, 'queued');
+  const retries = forgehandsEvents(t.jobs, 'retry');
+  assert.equal(retries.length, 2);
+  assert.notEqual(retries[0].attemptId, retries[1].attemptId);
+  assert.equal(retries[0].correlationId, 'owner/hello#7');
+  assert.equal(retries[1].correlationId, retries[0].correlationId);
+  assert.equal(retries[0].reasonCode, 'retry');
+  assert.equal(retries[0].outcome, 'accepted');
+  // The retry is caused by the latest dispatch event of its job: the accepted outcome of the start that ended in the error.
+  const accepted = dispatchEvents(t.jobs).filter((entry) => entry.outcome === 'accepted');
+  assert.equal(retries[0].causationId, accepted[0].eventId);
+});
+
+test('repeating the watcher poll on an unchanged run adds no retry or state event', async () => {
+  const t = await build();
+  await t.dispatcher.enqueue(event('ai:ready', 7), { wake: false });
+  await t.dispatcher.tick();
+  const job = t.jobs.list('running')[0];
+  ctx.states[job.conversation_id] = 'running';
+  const before = t.jobs.auditSnapshot().events.length;
+  for (let poll = 0; poll < 3; poll += 1) await t.dispatcher.tick();
+  assert.equal(t.jobs.auditSnapshot().events.length, before);
+  assert.equal(job.status, 'running');
 });

@@ -22,7 +22,6 @@ export async function stageHotfixMetadata(
     receiptsDirectory?: string;
     dispatch?: HotfixStageDispatch;
   },
-  send: typeof fetch = fetch,
 ) {
   const { directory, pullNumber, publishedBaseSha, fixSha, transport } = input;
   if (input.dispatch?.dryRun) return block('hotfix_stage_dry_run');
@@ -66,16 +65,13 @@ export async function stageHotfixMetadata(
     )
       return block('hotfix_stage_receipt_unconfirmed');
     if (!input.dispatch || !input.receiptsDirectory) return { status: 'staged', commit: next, alreadyPresent } as const;
-    const dispatch = await dispatchVerifiedHotfixStage(
-      {
-        ...input.dispatch,
-        repository: binding.repository,
-        pullNumber,
-        reviewedSha: next,
-        directory: input.receiptsDirectory,
-      },
-      send,
-    );
+    const dispatch = await dispatchVerifiedHotfixStage({
+      ...input.dispatch,
+      repository: binding.repository,
+      pullNumber,
+      reviewedSha: next,
+      directory: input.receiptsDirectory,
+    });
     return { status: 'staged', commit: next, alreadyPresent, dispatch } as const;
   }
 

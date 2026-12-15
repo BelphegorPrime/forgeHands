@@ -25,8 +25,8 @@ const code = sources().join('\n');
 const readme = readFileSync('README.md', 'utf8');
 const example = readFileSync('.env.example', 'utf8');
 
-// Variables that are read only to warn that they were removed.
-const REMOVED = new Set(['TIER_WEEKLY_BUDGETS']);
+// Variables that are read only to warn that they were removed. The webhook mode's settings stop the start (src/runtime/config/load.ts).
+const REMOVED = new Set(['TIER_WEEKLY_BUDGETS', 'OPENHANDS_WEBHOOK_URL', 'OPENHANDS_WEBHOOK_SECRET']);
 
 test('every environment variable ForgeHands reads is documented in the README and in .env.example', () => {
   const read = [...new Set([...code.matchAll(/\benv\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]))].filter(
@@ -76,6 +76,8 @@ const METRICS = [
   'forgehands_merges_reverted_total',
   'forgehands_merges_total',
   'forgehands_notifications_total',
+  'forgehands_npm_artifact_journal_available',
+  'forgehands_npm_artifact_releases',
   'forgehands_nudges_total',
   'forgehands_openhands_api_errors_total',
   'forgehands_openhands_start_requests_total',
@@ -123,7 +125,7 @@ test('the webhook paths and the ledger file version are the ones the versioning 
     ['/webhooks/forgejo', '/webhooks/gitea', '/webhooks/gitlab'],
   );
   // A new version needs a step in MIGRATIONS (src/store/jobs.ts) and an upgrade note; this line is changed with them.
-  assert.equal(LEDGER_VERSION, 6);
+  assert.equal(LEDGER_VERSION, 7);
 });
 
 // The clone breaker is exercised through the real status handler and a fixed clock: only state and timing may leave the ledger.

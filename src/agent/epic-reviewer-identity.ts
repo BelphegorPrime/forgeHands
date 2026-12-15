@@ -1,3 +1,4 @@
+import { createForgeWithAccess } from '../forge/index.ts';
 import type { Config } from '../types.ts';
 
 type VerifyResult = { ok: true } | { ok: false; reason: string };
@@ -12,8 +13,6 @@ export async function verifyReviewerIdentity(
   fetchImpl: typeof fetch = fetch,
 ): Promise<VerifyResult> {
   try {
-    // The managed-Epic settings live on the direct-mode config; a webhook config manages no repository.
-    if (config.mode !== 'direct') return { ok: false, reason: 'repository not managed' };
     const repo = repository.trim().toLowerCase();
     if (!config.epicManagedRepos.has(repo)) return { ok: false, reason: 'repository not managed' };
     const entry = config.epicReviewers.get(repo);
@@ -26,27 +25,15 @@ export async function verifyReviewerIdentity(
     const keyValue = process.env[entry.keySecret];
     if (!keyValue || !keyValue.trim()) return { ok: false, reason: 'reviewer key missing' };
 
-    const base = access.url.replace(/\/+$/, '');
-    const url = `${base}/api/v1/repos/${repo}/keys/${entry.keyId}`;
-
-    let response: Awaited<ReturnType<typeof fetch>>;
-    try {
-      response = await fetchImpl(url, {
-        headers: { Authorization: 'token ' + metadataToken },
-        signal: AbortSignal.timeout(10_000),
-      });
-    } catch {
-      return unavailable;
-    }
-    if (response.status !== 200) return unavailable;
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return unavailable;
-    }
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) return unavailable;
+    // The key is read through the forge boundary with the metadata token; the forge builds the path and sends nothing else.
+    const forge = createForgeWithAccess(
+      { forge: config.forge, timeoutMs: 10_000, dryRun: false, dryRunRepos: new Set() },
+      { url: access.url, token: metadataToken },
+      fetchImpl,
+    );
+    const body = await forge.deployKey?.(repo, entry.keyId).catch(() => null);
+    if (body === undefined || body === null) return unavailable;
+    if (typeof body !== 'object' || Array.isArray(body)) return unavailable;
 
     const key = body as Record<string, unknown>;
     if (key.read_only !== true) return { ok: false, reason: 'key not read-only' };

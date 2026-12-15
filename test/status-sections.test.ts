@@ -106,7 +106,7 @@ test('statusInputsOf shows an inbox question always, and other inbox entries onl
       operatorWaiting: () => [entry(5, 'operator')],
       operatorInboxWaiting: () => [entry(2, 'inbox'), entry(2, 'operator_question'), entry(3, 'inbox')],
       workspace: { state: () => null },
-      idleState: () => null,
+      idleReporter: { idleState: () => null },
       merger: { decisions: new Map() },
       preflight: null,
     };

@@ -5,7 +5,6 @@ import { env } from './helpers/direct.ts';
 
 function readDirect(values: Record<string, string>) {
   const config = loadConfig(env(values));
-  assert.equal(config.mode, 'direct');
   return config;
 }
 

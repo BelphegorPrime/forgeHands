@@ -2,6 +2,23 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Webhook mode is removed (2026-12-15)
+
+The operator decided to remove the webhook mode, the signed relay of issue events to an OpenHands Automation custom webhook. No known installation runs it. ForgeHands runs the direct mode only: `OPENHANDS_API_URL` is required, and `OPENHANDS_WEBHOOK_URL` or `OPENHANDS_WEBHOOK_SECRET` stop the start. The README, `.env.example`, `openapi.yaml` and `docs/UPGRADING.md` follow this decision.
+
+## Dispatcher wrappers: tests call the owning service (2026-12-14, #1454)
+
+The operator chose Option 1 for #1454: the forwarding methods and getters on the facade `Dispatcher` are deleted, and test files call the owning service directly (for example `dispatcher.ticketCleanup.deleteOld`). Only the call path changes; test assertions are unchanged. The facade keeps composition, the forge-event entries and the tick, as the issue says.
+## Hotfix staging starts through the Forge with the configured token; GitHub prototype (2026-12-14, #1453)
+
+The staging workflow start (`hotfix-stage-anchor.yaml`) goes through the `dispatchWorkflow` method of the forge, with the forge's configured token (`FORGE_TOKEN`), like the other hotfix calls. The separate staging token is removed. The operator accepts that the general token can also start the staging workflow. The host comes from the forge instance, not from a constant. Every release repository must carry the stage workflow: a repository without it refuses the start.
+
+A GitHub client (`src/forge/github/`) is added as a prototype: read-only, reads the mirror's run and job lists for the hotfix merge checks, and is not a routable forge kind (it is not in `FORGES`). The merge checks read the source forge and the mirror through their forge instances. The metadata token is merged with `FORGE_TOKEN` (see the entry above).
+
+## The reviewer metadata token may equal FORGE_TOKEN (2026-12-14, #1453)
+
+The operator allows `EPIC_REVIEWER_METADATA_TOKEN` to be the same value as `FORGE_TOKEN`. The start-up guard that refused equal values is removed, and the README and `.env.example` say so. The operator accepts that the reviewer key lookup then runs with the general forge token. The rule that the metadata token must differ from every `key_secret` value stays. This supersedes the README rule of the same name.
+
 ## Hotfix calls go through the Forge with the configured token (2026-12-14)
 
 The operator decided that a hotfix is a special kind of release. Its Forgejo calls (run and job reads for the stage and the approval, the stable-release witness, the forward-port pull request) go through `Forge` methods into the Forgejo client, with the configured forge token (`FORGE_TOKEN`), as the release plan does. The per-binding hotfix and operator tokens are no longer used for these calls. The operator accepts the security change: one credential reads and writes the release and hotfix paths, so the approval check no longer proves the operator's own token. Git protocol calls (clone, fetch, push) remain git operations; they take the configured access from the composition root, not from the Forge. The approval checks themselves (trigger user, inputs, the job) are unchanged.

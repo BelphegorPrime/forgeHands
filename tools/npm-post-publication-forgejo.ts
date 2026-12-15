@@ -1,8 +1,11 @@
 import { parseReleaseRepos } from '../src/config.ts';
 import { parseSemVer, renderTag } from '../src/release/semver.ts';
 import { decodeRecord } from '../src/utils/decoder.ts';
+import type { NpmReleaseSource } from './npm-release-deployment.ts';
 import type { ConfirmedNpmRelease } from './npm-release-evidence.ts';
 import { npmReleaseStatusJournal, runNpmPostPublication } from './npm-release-stage.ts';
+
+import { publishNpmTimeoutTicket } from './npm-timeout-ticket.ts';
 
 const server = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
@@ -52,6 +55,23 @@ async function readJson(response: Response) {
   } finally {
     reader.releaseLock();
   }
+}
+
+function exactReleaseSource(text: string, version: string, issue: number): NpmReleaseSource | null {
+  const match = '## ' + version;
+  const lines = text.split(/\r?\n/);
+  const headings = lines.flatMap((line, index) =>
+    line === match || line.startsWith(match + ' - ') || line.startsWith(match + ' (') ? [index] : [],
+  );
+  if (headings.length !== 1) return null;
+  const start = headings[0] + 1;
+  const end = lines.findIndex((line, index) => index >= start && line.startsWith('## '));
+  const markers = lines
+    .slice(start, end === -1 ? lines.length : end)
+    .filter((line) => /^\s*Release issue:/i.test(line));
+  // The marker is a machine-readable line immediately after the heading and any blank lines, not inside a code block.
+  const first = lines.slice(start, end === -1 ? lines.length : end).find((line) => line.trim());
+  return markers.length === 1 && first === 'Release issue: #' + issue ? { issue, changelogLine: start } : null;
 }
 
 /** Manually dispatched, protected Forgejo runner. Release approvals come from operator-managed settings, not dispatch text. */
@@ -132,6 +152,7 @@ export async function runForgejoNpmPostPublication(
     const approvedDestination = row(deploymentApproval?.destination);
     const base = env.FH_NPM_DEPLOYMENT_BASE;
     const token = env.FH_NPM_DEPLOYMENT_TOKEN;
+    const issue = enrollment?.sourceIssue;
     const deploymentEnabled = env.FH_NPM_REQUEST_DRAFT === 'true';
     const deployment = policy.deployment;
     if (
@@ -146,7 +167,50 @@ export async function runForgejoNpmPostPublication(
     )
       return denied('npm_deployment_approval_mismatch');
 
-    return await stage(
+    const resolveDeploymentSource = async (target: ConfirmedNpmRelease) => {
+      if (!same(enrollment, target) || typeof issue !== 'number' || !Number.isSafeInteger(issue) || issue < 1)
+        return null;
+      try {
+        const response = await readJson(await get('contents/CHANGELOG.md?ref=' + target.commitSha));
+        if (
+          response?.path !== 'CHANGELOG.md' ||
+          response.type !== 'file' ||
+          response.encoding !== 'base64' ||
+          typeof response.content !== 'string' ||
+          typeof response.size !== 'number' ||
+          response.size < 1 ||
+          response.size > 256 * 1024
+        )
+          return null;
+        const encoded = response.content.replace(/\r?\n/g, '');
+        const bytes = Buffer.from(encoded, 'base64');
+        if (bytes.length !== response.size || bytes.toString('base64') !== encoded) return null;
+        const changelog = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        const source = exactReleaseSource(changelog, target.version, issue);
+        if (!source) return null;
+        const ticket = await readJson(await get('issues/' + issue));
+        return ticket?.number === issue &&
+          (ticket.state === 'open' || ticket.state === 'closed') &&
+          ticket.pull_request == null
+          ? source
+          : null;
+      } catch {
+        return null;
+      }
+    };
+    const tag = {
+      async observe(repository: string, tag: string) {
+        if (repository !== binding.repository || tag !== binding.tag) return { kind: 'unknown' } as const;
+        const response = await get('tags/' + encodeURIComponent(tag));
+        if (response.status === 404) return { kind: 'absent' } as const;
+        const info = await readJson(response);
+        const oid = row(info?.commit)?.sha;
+        return info?.name === tag && typeof oid === 'string' && isSha(oid)
+          ? ({ kind: 'present', commitSha: oid } as const)
+          : ({ kind: 'unknown' } as const);
+      },
+    };
+    const result = await stage(
       {
         enabled: true,
         binding,
@@ -156,27 +220,88 @@ export async function runForgejoNpmPostPublication(
       },
       {
         confirmPublication: publication,
+        resolveDeploymentSource,
         confirmDeployment: async (target, destination) =>
           same(deploymentApproval, target) &&
           destination.repository === approvedDestination?.repository &&
           destination.base === approvedDestination?.base &&
           destination.file === approvedDestination?.file,
-        tag: {
-          async observe(repository, tag) {
-            if (repository !== binding.repository || tag !== binding.tag) return { kind: 'unknown' } as const;
-            const response = await get('tags/' + encodeURIComponent(tag));
-            if (response.status === 404) return { kind: 'absent' } as const;
-            const info = await readJson(response);
-            const oid = row(info?.commit)?.sha;
-            return info?.name === tag && typeof oid === 'string' && isSha(oid)
-              ? ({ kind: 'present', commitSha: oid } as const)
-              : ({ kind: 'unknown' } as const);
-          },
-        },
+        tag,
         recordStatus: npmReleaseStatusJournal(FH_NPM_STATUS_DIR),
         verification: { send },
       },
     );
+    const timeout =
+      'phase' in result &&
+      result.phase === 'artifact' &&
+      result.status === 'blocked' &&
+      result.reason === 'npm_artifact_wait_timeout';
+    const draft =
+      'phase' in result &&
+      result.phase === 'deployment' &&
+      (result.status === 'opened' || result.status === 'already_open')
+        ? result.pullRequest
+        : undefined;
+    if (!timeout && draft === undefined) return result;
+    // The summary remains available even when dedicated ticket feedback is off or unconfirmed.
+    try {
+      if (!(await publication(binding))) return result;
+      const source = await resolveDeploymentSource(binding);
+      if (!source) return result;
+      const currentTag = await tag.observe(binding.repository, binding.tag);
+      if (currentTag.kind !== 'present' || currentTag.commitSha !== binding.commitSha) return result;
+      const issueUrl = new URL('/' + binding.repository + '/issues/' + source.issue, server).href;
+      const changelogUrl = new URL(
+        '/' + binding.repository + '/src/commit/' + binding.commitSha + '/CHANGELOG.md#L' + source.changelogLine,
+        server,
+      ).href;
+      const draftUrl =
+        draft !== undefined && deployment && Number.isSafeInteger(draft) && draft > 0
+          ? new URL('/' + deployment.repository + '/pulls/' + draft, server).href
+          : undefined;
+      if (!timeout && !draftUrl) return result;
+      let ticketFeedback: string | undefined;
+      if (timeout && env.FH_NPM_TIMEOUT_FEEDBACK === '1') {
+        const writer = env.FH_NPM_TIMEOUT_TICKET_TOKEN;
+        if (!writer || !/^[\x21-\x7e]+$/.test(writer) || writer === FH_NPM_READ_TOKEN || writer === token) {
+          ticketFeedback = 'writer_not_configured';
+        } else {
+          try {
+            ticketFeedback = await publishNpmTimeoutTicket(
+              root,
+              binding,
+              source.issue,
+              changelogUrl,
+              writer,
+              async () => {
+                if (!(await publication(binding))) return false;
+                const freshSource = await resolveDeploymentSource(binding);
+                if (freshSource?.issue !== source.issue || freshSource.changelogLine !== source.changelogLine)
+                  return false;
+                const freshTag = await tag.observe(binding.repository, binding.tag);
+                return freshTag.kind === 'present' && freshTag.commitSha === binding.commitSha;
+              },
+              send,
+            );
+          } catch {
+            ticketFeedback = 'unconfirmed';
+          }
+        }
+      }
+      return {
+        ...result,
+        handover: {
+          issueUrl,
+          changelogUrl,
+          ...(ticketFeedback ? { ticketFeedback } : {}),
+          releaseTag: binding.tag,
+          commitSha: binding.commitSha,
+          ...(draftUrl ? { draftUrl, action: 'review_deployment_draft' } : { action: 'check_registry_propagation' }),
+        },
+      };
+    } catch {
+      return result;
+    }
   } catch {
     return denied('npm_workflow_unavailable');
   }

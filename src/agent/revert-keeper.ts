@@ -6,7 +6,7 @@ import type { Notifier } from '../notify/index.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { immediateMessage } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { CommitStatus, Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger, RerunRecord, RevertRecord } from '../types.ts';
 import { botKey, ticketKey } from '../utils/keys.ts';

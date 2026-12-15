@@ -41,7 +41,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = config.mode === 'direct' ? new Dispatcher(config, jobs, upstream, logger, now) : undefined;
+  const dispatcher = new Dispatcher(config, jobs, upstream, logger, now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -141,16 +141,10 @@ test('control validates scopes and reasons and returns the persisted snapshot', 
   assert.equal(audit.length, 1);
 });
 
-test('control is absent when unset (even with public status) and outside direct mode', async (t) => {
+test('control is absent when unset, even with public status', async (t) => {
   for (const extra of [
     { STATUS_PUBLIC: '1' },
     { STATUS_TOKEN: statusToken },
-    {
-      OPENHANDS_API_URL: '',
-      OPENHANDS_WEBHOOK_URL: 'http://agent.test',
-      OPENHANDS_WEBHOOK_SECRET: 'synthetic-webhook-secret',
-      CONTROL_TOKEN: token,
-    },
   ]) {
     const { get, post } = await serve(t, extra);
     assert.equal((await get('', bearer)).status, 404);
@@ -203,7 +197,6 @@ test('temporary limits through HTTP persist, survive restart, expire once and ca
     actor: 'CONTROL_TOKEN',
     reason: 'smaller deployment window',
   });
-  if (config.mode !== 'direct') assert.fail('control test requires direct mode');
   const resumed = new Dispatcher(
     config,
     resumedJobs,
@@ -360,12 +353,6 @@ test('runtime limit mutations use only the dedicated control bearer', async (t) 
   for (const extra of [
     { STATUS_PUBLIC: '1' },
     { STATUS_TOKEN: statusToken },
-    {
-      OPENHANDS_API_URL: '',
-      OPENHANDS_WEBHOOK_URL: 'http://agent.test',
-      OPENHANDS_WEBHOOK_SECRET: 'synthetic-webhook-secret',
-      CONTROL_TOKEN: token,
-    },
   ]) {
     const { control: disabled } = await serve(t, extra);
     for (const method of ['POST', 'DELETE'])

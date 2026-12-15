@@ -180,7 +180,7 @@ test('an Issue Hook with a trigger label opens a run, one without does not, and 
   assert.equal(norm('Issue Hook', issueHook('reopen')), null);
 });
 
-test('an Issue Hook update that adds a trigger label is a label event (direct) or the added label (webhook mode); a title edit is nothing', () => {
+test('an Issue Hook update that adds a trigger label is a label event with labelEvents, and a title edit is nothing', () => {
   const change = {
     changes: {
       labels: { previous: [{ title: 'ai:escalate' }], current: [{ title: 'ai:escalate' }, { title: 'ai:ready' }] },

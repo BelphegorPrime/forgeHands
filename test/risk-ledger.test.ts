@@ -480,3 +480,24 @@ test('malformed risk collections are ignored without discarding the ledger', asy
     assert.equal(Object.hasOwn(saved, 'risk_records'), false);
   }
 });
+
+test('a risk-added hold keeps its merge base and policy revision through a real-ledger round trip', async (t) => {
+  const file = await riskFile(t);
+  const hold = {
+    repository: 'owner/hello',
+    number: 7,
+    sha: 'a'.repeat(40),
+    since: 1,
+    merge_after: 2,
+    check_at: 2,
+    risk_merge_base: 'b'.repeat(40),
+    risk_policy_revision: 'rev-1',
+  };
+  const writer = new JobStore(file);
+  writer.holds.set('owner/hello#pr7', hold);
+  await writer.persist(1);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, LEDGER_VERSION);
+  const reader = new JobStore(file);
+  await reader.load();
+  assert.deepEqual(reader.holds.get('owner/hello#pr7'), hold);
+});

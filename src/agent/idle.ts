@@ -3,7 +3,7 @@
 import { isDry } from '../dry.ts';
 import type { Notifier } from '../notify/index.ts';
 import { idleMessage, stallMessage } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, IdleCounts, IdleState, Logger } from '../types.ts';
 import { collectIdleBlockers, type IdleBlockersHost } from './idle-blockers.ts';
 import { IDLE_LOG_EVERY_MS, idleLine, STALL_REPEAT_MS } from './run-states.ts';
@@ -20,8 +20,8 @@ export interface IdleReporterHost extends IdleBlockersHost {
   logger: Logger;
   notifier: Pick<Notifier, 'notify' | 'wants'>;
   waitKeeper: Pick<WaitKeeper, 'forgeEdges' | 'cyclesLogged'>;
-  // Read through the dispatcher, not the scheduler, so that a test that wraps the dispatcher's holdOf still sees the wrapper.
-  holdOf: Scheduler['holdOf'];
+  // Read at call time through the scheduler member, so that a test that replaces the scheduler's holdOf still sees the replacement.
+  scheduler: Pick<Scheduler, 'holdOf'>;
 }
 
 export class IdleReporter {
@@ -68,7 +68,7 @@ export class IdleReporter {
         continue;
       }
       if (job.status !== 'queued' || (job.next_try && job.next_try > now)) continue;
-      const hold = this.host.holdOf(job, now);
+      const hold = this.host.scheduler.holdOf(job, now);
       if (!hold) {
         reasons.could_start += 1;
         continue;

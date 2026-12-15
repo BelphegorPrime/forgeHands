@@ -1,20 +1,20 @@
 import { isDry } from '../dry.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { QueueEntry, QueueView } from '../types/queue.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { inheritedPriorities, priorityDetails } from './priority.ts';
+import { isHeldRelease } from './release-admission.ts';
 import type { Scheduler } from './scheduler.ts';
 import { behindBlocked, blockedTickets } from './stuck.ts';
 import { localWaits } from './waits.ts';
 
-// What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls go through
-// the dispatcher, not the scheduler, so that a test that swaps the dispatcher's holdOf still changes the view.
+// What the queue view reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. The two scheduler calls read the
+// scheduler member at call time, so that a test that replaces the scheduler's holdOf still changes the view.
 interface QueueHost {
   config: DirectConfig;
   jobs: JobLedger;
   logger: Logger;
-  holdOf: Scheduler['holdOf'];
-  orderQueued: Scheduler['orderQueued'];
+  scheduler: Pick<Scheduler, 'holdOf' | 'orderQueued'>;
 }
 
 function waitedFor(issues: number[] | undefined, what: string): string | null {
@@ -31,7 +31,7 @@ function safeUrl(link: string | null | undefined): string | null {
 
 function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string, number[]>): string | null {
   const repository = job.event.repository.full_name.toLowerCase();
-  const hold = host.holdOf(job, now, true);
+  const hold = host.scheduler.holdOf(job, now, true);
   if (hold?.reason === 'control') {
     const control = host.jobs.meta.control;
     return ['global', 'repository:' + repository, 'route:' + job.label].some(
@@ -39,6 +39,21 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
     )
       ? 'paused by control API'
       : 'held by control API';
+  }
+  if (isHeldRelease(host.config, job)) {
+    switch (job.legacyReleaseStop) {
+      case 'unverified':
+        return 'release held: request validation failed; operator review needed';
+      case 'start_unconfirmed':
+        return 'release held: start not confirmed; check isolated worker before requesting again';
+      case 'draft_invalid':
+        return 'release held: draft missing or invalid; operator review needed';
+      case 'read_limit':
+        return 'release held: read retry limit reached; operator review needed';
+      case 'poll_limit':
+        return 'release held: preparation did not finish in time; check isolated worker';
+    }
+    return job.legacyReleasePrepared ? 'release held: private draft ready for review' : 'release held';
   }
   if (job.status === 'waiting') {
     return (
@@ -49,7 +64,6 @@ function reasonFor(host: QueueHost, job: Job, now: number, blockers: Map<string,
       (job.waiting_for_run ? 'waiting for earlier run' : 'waiting for scheduler')
     );
   }
-  if (host.config.routes.get(job.label)?.kind === 'release') return 'release held';
   if (!host.config.routes.has(job.label)) return 'route unavailable';
   if (isDry(host.config, repository)) return 'dry run';
   if (job.next_try && job.next_try > now) return 'retry scheduled';
@@ -91,7 +105,7 @@ export function buildQueue(host: QueueHost, repository: string, now: number): Qu
       issue: issue.number,
       title: issue.title || 'Ticket #' + issue.number,
       url: safeUrl(issue.html_url),
-      kind: host.config.routes.get(job.label)?.kind ?? 'issue',
+      kind: isHeldRelease(host.config, job) ? 'release' : (host.config.routes.get(job.label)?.kind ?? 'issue'),
       priority: Math.max(source.value, inherited),
       priority_source: inherited > source.value ? null : source.label,
       root: job.root ?? issue.number,
@@ -107,6 +121,6 @@ export function buildQueue(host: QueueHost, repository: string, now: number): Qu
       else candidates.push(job);
     }
   }
-  view.startable = host.orderQueued(candidates, now, inherit).map((job) => describe(job, null));
+  view.startable = host.scheduler.orderQueued(candidates, now, inherit).map((job) => describe(job, null));
   return view;
 }

@@ -7,7 +7,7 @@ import { attemptKindMetrics } from './agent/attempt-analytics.ts';
 import { CloneBreaker } from './agent/clone-breaker.ts';
 import { controlSnapshot } from './agent/control.ts';
 import { revertRate } from './agent/revert-rate.ts';
-import type { JobStore, JobLedger } from './store/jobs.ts';
+import type { JobLedger } from './store/jobs.ts';
 import type { BreakerState, DirectConfig, IdleState } from './types.ts';
 
 type Labels = Record<string, string>;
@@ -105,6 +105,9 @@ const COUNTERS: Record<string, string> = {
     'Transitions of the clone breaker, by the state before and after (closed, open, half_open).',
 };
 const GAUGES: Record<string, string> = {
+  forgehands_npm_artifact_journal_available:
+    'Whether the explicitly enrolled npm verification status journal can be read.',
+  forgehands_npm_artifact_releases: 'Latest observed npm verification outcomes per distinct release proof, by result.',
   forgehands_control_state: 'Dispatch state by scope (0 running, 1 draining, 2 drained, 3 paused).',
   forgehands_jobs: 'Jobs in the ledger (it keeps 30 days), by status and route kind.',
   forgehands_jobs_waiting: 'Jobs that wait for a dependency or for a running agent to finish.',

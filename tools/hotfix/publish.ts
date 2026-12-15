@@ -4,7 +4,7 @@ import type { PipelineTags } from '../../src/release/commit-tag.ts';
 import { confirmHotfixDispatch } from '../../src/release/hotfix/dispatch-tag.ts';
 import { createHotfixMergeChecks } from '../../src/release/hotfix/merge-checks.ts';
 import { hotfixApprovalTitle } from '../../src/release/hotfix/operator-approval.ts';
-import { hotfixReads } from '../../src/release/hotfix/forge-reads.ts';
+import { GitHubForge, githubTransport } from '../../src/forge/github/index.ts';
 import { runnerForge } from '../../src/release/runner-forge.ts';
 import { nativeHotfixStageRunId, readNativeHotfixStage } from '../../src/release/hotfix/stage-native.ts';
 import type { PullRequest } from '../../src/types/forge.ts';
@@ -12,8 +12,6 @@ import { verifyPublishedRcImage } from '../rc-image-check.ts';
 import { recordVerifiedPrerelease } from '../rc-record-release.ts';
 
 const server = 'https://git.szb.marcel.codes';
-const project = 'marcel/forgehands';
-const primary = server + '/' + project + '.git';
 const oid = (s: string) => /^[a-f0-9]{40}$/.test(s) && /[1-9a-f]/.test(s);
 const validToken = (s: string) => /^[\x21-\x7e]{1,512}$/.test(s);
 const stableTag = (s: string) => /^v(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/.test(s);
@@ -53,6 +51,9 @@ export async function publishHotfix({
     FORGEJO_REPOSITORY,
     GITHUB_READ_TOKEN,
   } = env;
+  // The repository is the one this runner is in: the workflow runs in the repository it publishes, and the receipt must name the same one.
+  const project = (FORGEJO_REPOSITORY ?? '').toLowerCase();
+  const primary = server + '/' + project + '.git';
   const pullNumber = Number(pr);
   if (
     enabled !== '1' ||
@@ -72,7 +73,7 @@ export async function publishHotfix({
     !validToken(tagToken) ||
     token === tagToken ||
     FORGEJO_SERVER_URL !== server ||
-    FORGEJO_REPOSITORY?.toLowerCase() !== project
+    !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(project)
   )
     return blocked('hotfix_publish_workflow_not_enrolled');
 
@@ -138,9 +139,25 @@ export async function publishHotfix({
       master.has(sha) && git('none', 'rev-parse', '--verify', sha + stagePath) === stageBlob;
 
     // The runner's forge token reads the forge (AGENTS.md); the publication tag token is not used for reads.
-    const reads = hotfixReads(runnerForge(server, token, send));
+    const forge = runnerForge(server, token, send);
+    // A forge without these reads cannot run a hotfix, so it is refused before any read.
+    if (
+      !forge.releaseByTag ||
+      !forge.actionRun ||
+      !forge.actionRunJobs ||
+      !forge.commitStatusPage ||
+      !forge.actionRunsOf ||
+      !forge.actionRunJobList
+    )
+      throw new Error('hotfix_forge_unsupported');
+    const reads = {
+      getPull: forge.getPull.bind(forge),
+      releaseByTag: forge.releaseByTag.bind(forge),
+      actionRun: forge.actionRun.bind(forge),
+      actionRunJobs: forge.actionRunJobs.bind(forge),
+    };
     const stage = await readNativeHotfixStage(
-      { runId: stageRunId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit },
+      { repository: project, runId: stageRunId, pullNumber, reviewedSha, stageService, trustedWorkflowCommit },
       reads,
       now,
     );
@@ -210,21 +227,22 @@ export async function publishHotfix({
       {
         origin: server,
         repository: project,
-        forgejoToken: token,
         forgejoWorkflowId: 'ci.yaml',
         forgejoWorkflowName: 'ci',
         forgejoJobs: ['lint', 'test'],
         mirror: 'belphegorprime/forgehands',
-        githubToken: GITHUB_READ_TOKEN || undefined,
         githubWorkflowId: 418130688,
         githubJobs: ['Test', 'Build image once', 'Isolated Forgejo E2E (amd64)', 'Isolated Forgejo E2E (arm64)'],
         releaseBranch: branch,
       },
-      send,
+      // The source reads go through the runner's forge; the mirror reads through the GitHub prototype with its read-only token.
+      forge,
+      new GitHubForge(githubTransport({ token: GITHUB_READ_TOKEN || undefined, timeoutMs: 10_000 }, send)),
     );
     const result = await confirmHotfixDispatch(
       {
         directory: cwd,
+        repository: project,
         workflowSha,
         pullNumber,
         reviewedSha,
@@ -278,6 +296,8 @@ export async function recordHotfixImage(
     FORGEJO_SERVER_URL,
     FORGEJO_REPOSITORY,
   } = env;
+  const project = (FORGEJO_REPOSITORY ?? '').toLowerCase();
+  const primary = server + '/' + project + '.git';
   if (
     HOTFIX_PUBLISH !== '1' ||
     HOTFIX_CONFIRM !== 'true' ||
@@ -295,7 +315,7 @@ export async function recordHotfixImage(
     !stableTag(tag) ||
     !oid(sha) ||
     FORGEJO_SERVER_URL !== server ||
-    FORGEJO_REPOSITORY?.toLowerCase() !== project
+    !/^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/.test(project)
   )
     return blocked('hotfix_publish_workflow_not_enrolled');
   try {

@@ -99,18 +99,18 @@ test('holdOf reports control for a held job and null for an unrelated one', asyn
   const held = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
   const other = seed(jobs, 'ai:ready', 2, 'owner/other', ctx.clock + 1);
   await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
-  assert.deepEqual(dispatcher.holdOf(held, ctx.clock), { reason: 'control' });
-  assert.equal(dispatcher.holdOf(other, ctx.clock), null);
+  assert.deepEqual(dispatcher.scheduler.holdOf(held, ctx.clock), { reason: 'control' });
+  assert.equal(dispatcher.scheduler.holdOf(other, ctx.clock), null);
 });
 
 test('the control reason comes before a quota cooldown', async () => {
   const { jobs, dispatcher } = await setup();
   const job = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
   await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
-  dispatcher.cooldowns.set('free', ctx.clock + 3_600_000);
-  assert.deepEqual(dispatcher.holdOf(job, ctx.clock), { reason: 'control' });
+  dispatcher.scheduler.cooldowns.set('free', ctx.clock + 3_600_000);
+  assert.deepEqual(dispatcher.scheduler.holdOf(job, ctx.clock), { reason: 'control' });
   await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
-  assert.deepEqual(dispatcher.holdOf(job, ctx.clock + 1), { reason: 'quota', tier: 'free' });
+  assert.deepEqual(dispatcher.scheduler.holdOf(job, ctx.clock + 1), { reason: 'quota', tier: 'free' });
 });
 
 test('a direct startJob on a held job returns false and changes nothing', async () => {
@@ -161,7 +161,7 @@ test('two queued jobs held by a repository pause are reported as control in idle
     [one, two].map((job) => [job.attempts, job.next_try]),
     before,
   );
-  const idle = dispatcher.idleState();
+  const idle = dispatcher.idleReporter.idleState();
   assert.deepEqual(idle.reasons, {
     dependencies: 0,
     files: 0,
@@ -178,7 +178,7 @@ test('two queued jobs held by a repository pause are reported as control in idle
   const last = idleLines().at(-1);
   assert.ok(last, 'idle line logged');
   assert.ok(last.endsWith(', 2 held (control)'), last);
-  const status = buildStatus({ config, jobs, now: ctx.clock, idle: dispatcher.idleState() });
+  const status = buildStatus({ config, jobs, now: ctx.clock, idle: dispatcher.idleReporter.idleState() });
   assert.equal(status.idle.reasons.control, 2);
   assert.deepEqual(status.idle.reasons, idle.reasons);
 });
@@ -190,9 +190,14 @@ test('the idle gauge carries the control reason for held jobs', async () => {
   seed(jobs, 'ai:ready', 2, 'owner/hello', ctx.clock + 1);
   await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
   await dispatcher.tick();
-  const samples = gaugeSamples(config, jobs, dispatcher.cooldowns, ctx.clock, null, dispatcher.idleState()).filter(
-    (s) => s.name === 'forgehands_idle_jobs' && s.labels.reason === 'control',
-  );
+  const samples = gaugeSamples(
+    config,
+    jobs,
+    dispatcher.scheduler.cooldowns,
+    ctx.clock,
+    null,
+    dispatcher.idleReporter.idleState(),
+  ).filter((s) => s.name === 'forgehands_idle_jobs' && s.labels.reason === 'control');
   assert.equal(samples.length, 1);
   assert.equal(samples[0].value, 2);
 });
@@ -207,11 +212,11 @@ test('mixed case: tick starts only the unheld job, then idle reports the held on
   assert.equal(starts().length, 1);
   assert.equal(other.status, 'running');
   assert.equal(held.status, 'queued');
-  assert.equal(dispatcher.idleState(), null);
+  assert.equal(dispatcher.idleReporter.idleState(), null);
   ctx.states[other.conversation_id] = 'finished';
   ctx.clock += 60000;
   await dispatcher.tick();
-  assert.equal(dispatcher.idleState().reasons.control, 1);
+  assert.equal(dispatcher.idleReporter.idleState().reasons.control, 1);
   assert.equal(held.status, 'queued');
 });
 
@@ -227,7 +232,7 @@ test('no stall alert with only control-held jobs, however long they wait', async
   ctx.clock += 60000;
   await dispatcher.tick();
   assert.equal(stallLines().length, 0, stallLines().join('\n'));
-  assert.equal(dispatcher.idleState().reasons.control, 1);
+  assert.equal(dispatcher.idleReporter.idleState().reasons.control, 1);
 });
 
 test('resume clears the control hold in idle reporting and the next tick starts the job', async () => {
@@ -236,13 +241,13 @@ test('resume clears the control hold in idle reporting and the next tick starts 
   const job = seed(jobs, 'ai:ready', 1, 'owner/hello', ctx.clock);
   await applyControl(jobs, 'pause', { repository: 'owner/hello' }, 'test', ctx.clock);
   await dispatcher.tick();
-  assert.equal(dispatcher.idleState().reasons.control, 1);
+  assert.equal(dispatcher.idleReporter.idleState().reasons.control, 1);
   await applyControl(jobs, 'resume', { repository: 'owner/hello' }, 'test', ctx.clock + 1);
   ctx.clock += 1;
   await dispatcher.tick();
   assert.equal(starts().length, 1);
   assert.equal(job.status, 'running');
-  assert.equal(dispatcher.idleState(), null);
+  assert.equal(dispatcher.idleReporter.idleState(), null);
 });
 
 test('temporary global, tier and hourly controls govern actual starts and expiry restores capacity', async () => {

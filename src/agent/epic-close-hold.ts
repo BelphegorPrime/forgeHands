@@ -1,4 +1,4 @@
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';

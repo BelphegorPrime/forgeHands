@@ -1,3 +1,4 @@
+import type { NpmArtifactStatus } from '../../release/npm-status.ts';
 import type { AttemptAnalytics } from '../../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits.ts';
@@ -147,6 +148,7 @@ export interface RiskAssessment {
 }
 
 export interface Status {
+  npm_artifacts?: NpmArtifactStatus;
   generated: string;
   limits: { running: number; max_concurrent: number; max_rounds: number; max_runs_per_hour: number };
   // The durable clone breaker at this request (see agent/clone-breaker.ts): open holds every new start, half_open admits one trial.

@@ -349,7 +349,6 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const config = loadConfig(
     env({ ALLOWED_REPOS: `${repo},${other}`, MAX_CONCURRENT: '8', MAX_CONCURRENT_PER_TIER: '8' }),
   );
-  assert.equal(config.mode, 'direct');
   const calls: { method: string; path: string }[] = ctx.calls!;
   const states: Record<string, string> = ctx.states!;
   const logs: string[] = [];

@@ -7,7 +7,7 @@ import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
 import { parseScheduleTimezone } from './schedule.ts';
 import { statusPublicOf } from './operations.ts';
-import { httpUrl, REPO, wholeOf } from './primitives.ts';
+import { REPO, wholeOf } from './primitives.ts';
 import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
 
@@ -38,7 +38,16 @@ export function loadConfig(
   const forgeUrl = env.FORGE_URL || undefined;
   const forgeToken = env.FORGE_TOKEN || undefined;
   const forgejoSecret = env.FORGE_WEBHOOK_SECRET || '';
-  const openhandsSecret = env.OPENHANDS_WEBHOOK_SECRET || '';
+  // The webhook mode (a signed relay to an OpenHands automation) was removed. Its settings stop the start, so an old file is not run quietly
+  // in another mode; the loop needs the OpenHands API.
+  if (env.OPENHANDS_WEBHOOK_URL || env.OPENHANDS_WEBHOOK_SECRET)
+    throw new Error(
+      'OPENHANDS_WEBHOOK_URL and OPENHANDS_WEBHOOK_SECRET belong to the webhook mode, which was removed: set OPENHANDS_API_URL and OPENHANDS_API_KEY instead (see docs/UPGRADING.md)',
+    );
+  if (!env.OPENHANDS_API_URL)
+    throw new Error(
+      'OPENHANDS_API_URL is required: ForgeHands runs the loop through the OpenHands API (see docs/UPGRADING.md)',
+    );
   const allowedRepos = new Set(
     (env.ALLOWED_REPOS || '')
       .split(',')
@@ -58,9 +67,6 @@ export function loadConfig(
       .filter(Boolean),
     secretEnv,
   );
-  const direct = Boolean(env.OPENHANDS_API_URL);
-  if (!direct && (env.E2E_REPO || '').trim())
-    throw new Error('E2E_REPO needs direct mode (OPENHANDS_API_URL): the suite runs through the ForgeHands dispatcher');
 
   const secretName = 'FORGE_WEBHOOK_SECRET';
   if (forgejoSecret.length < 16) throw new Error(secretName + ' must be at least 16 characters');
@@ -90,10 +96,9 @@ export function loadConfig(
       )
     : null;
   // Release admission has its own sender list: HUMAN_LOGIN plus RELEASE_ALLOWED_SENDERS, never ALLOWED_SENDERS.
-  // Relay mode ignores HUMAN_LOGIN as before; direct mode parses it strictly.
-  const humanLogin = direct ? parseHumanLogin(env.HUMAN_LOGIN) : null;
-  const release = parseReleaseIntake(env, { humanLogin, forge, direct, allowedRepos, forgeUrl, forgeToken });
-  // DRY_RUN=1: events are received and judged as usual, every write (Forgejo, OpenHands, the webhook forward) is only logged.
+  const humanLogin = parseHumanLogin(env.HUMAN_LOGIN);
+  const release = parseReleaseIntake(env, { humanLogin, forge, allowedRepos, forgeUrl, forgeToken });
+  // DRY_RUN=1: events are received and judged as usual, every write (Forgejo and OpenHands) is only logged.
   // DRY_RUN_REPOS narrows it to some repositories; on its own it would silently run live, so it is an error.
   const dryRun = env.DRY_RUN === '1';
   const dryRunRepos = new Set(
@@ -108,7 +113,7 @@ export function loadConfig(
   for (const repo of dryRunRepos) {
     if (!allowedRepos.has(repo)) throw new Error('DRY_RUN_REPOS entry ' + repo + ' is not in ALLOWED_REPOS');
   }
-  // STATUS_TOKEN protects /status, /status.json and /metrics (direct mode); without it they are open, as before.
+  // STATUS_TOKEN protects /status, /status.json and /metrics; without it they are open, as before.
   const statusToken = env.STATUS_TOKEN || null;
   if (statusToken !== null && statusToken.length < 16) throw new Error('STATUS_TOKEN must be at least 16 characters');
   const controlToken = env.CONTROL_TOKEN || null;
@@ -127,8 +132,7 @@ export function loadConfig(
       : null;
   if (
     priorityControl &&
-    (!direct ||
-      forge !== 'forgejo' ||
+    (forge !== 'forgejo' ||
       !controlToken ||
       !forgeUrl ||
       !forgeToken ||
@@ -178,31 +182,6 @@ export function loadConfig(
     priorityControl,
     splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
   };
-
-  if (!direct) {
-    // A release route needs direct mode, so peek at LABEL_ROUTES before the relay branch returns; bad JSON is reported by the direct path.
-    let peekHasReleaseRoute = false;
-    try {
-      const parsedPeek: unknown = env.LABEL_ROUTES ? JSON.parse(env.LABEL_ROUTES) : null;
-      if (parsedPeek && typeof parsedPeek === 'object' && !Array.isArray(parsedPeek)) {
-        peekHasReleaseRoute = Object.values(parsedPeek as Record<string, unknown>).some(
-          (route) => Boolean(route) && typeof route === 'object' && (route as { on?: unknown }).on === 'release',
-        );
-      }
-    } catch {
-      peekHasReleaseRoute = false;
-    }
-    if (peekHasReleaseRoute) throw new Error('a release route needs direct mode (OPENHANDS_API_URL), which is not set');
-    // Legacy mode: signed webhook to an OpenHands automation, one label.
-    if (openhandsSecret.length < 16) throw new Error('OPENHANDS_WEBHOOK_SECRET must be at least 16 characters');
-    return {
-      ...common,
-      mode: 'webhook',
-      openhandsSecret,
-      endpoint: httpUrl(env.OPENHANDS_WEBHOOK_URL || '', 'OPENHANDS_WEBHOOK_URL').toString(),
-      routes: new Map([['ai:ready', {}]]),
-    };
-  }
 
   return parseDirectConfig(env, secretEnv, common, {
     forgeUrl,

@@ -159,7 +159,7 @@ test('dry run: a failure report and an archive write nothing', async () => {
     conversation_id: 'c1',
   });
   await dispatcher.runWatcher.reportFailure(job, 'error');
-  assert.equal(await dispatcher.archiveOld(clock + 10 * 86400000), false);
+  assert.equal(await dispatcher.ticketCleanup.archiveOld(clock + 10 * 86400000), false);
   assert.equal(job.archived, undefined);
   assert.deepEqual(dry.writes(), []);
   assert.equal(dispatcher.dry.writes.length, 1);
@@ -186,55 +186,6 @@ test('DRY_RUN_REPOS: the listed repository is dry, the other runs live', async (
     ['POST /api/conversations'],
   );
   assert.deepEqual(buildStatus({ config, jobs, now: clock, dry: dispatcher.dry }).dry_run.repositories, [dryRepo]);
-});
-
-test('dry run in webhook mode: the forward is logged, not sent', async () => {
-  const config = loadConfig({
-    FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
-    OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-    OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/v1/events',
-    ALLOWED_REPOS: live,
-    DRY_RUN: '1',
-    DATA_FILE: join(dir, 'deliveries.json'),
-  });
-  const store = new DeliveryStore(config.dataFile);
-  await store.load();
-  const logged = [];
-  const server = createApp(
-    config,
-    store,
-    async () => {
-      throw new Error('WRITE REACHED THE CLIENT');
-    },
-    { error: (...args) => logged.push(args.join(' ')) },
-  );
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  try {
-    const raw = Buffer.from(
-      JSON.stringify({
-        action: 'labeled',
-        label: { name: 'ai:ready' },
-        repository: { full_name: live },
-        issue: { number: 3, title: 't', body: 'b', labels: [{ name: 'ai:ready' }] },
-        sender: { login: 'x' },
-      }),
-    );
-    const response = await fetch('http://127.0.0.1:' + server.address().port + '/webhooks/forgejo', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-forgejo-event': 'issues',
-        'x-gitea-delivery': 'd1',
-        'x-forgejo-signature': createHmac('sha256', config.forgejoSecret).update(raw).digest('hex'),
-      },
-      body: raw,
-    });
-    assert.equal(response.status, 202);
-    assert.equal((await response.json()).status, 'dry_run');
-    assert.match(logged.join('\n'), /DRY RUN, not sent: POST OpenHands webhook/);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
 });
 
 test('dry run: a bot pull request is merged and reviewed as a dry run too, nothing reaches the client', async () => {

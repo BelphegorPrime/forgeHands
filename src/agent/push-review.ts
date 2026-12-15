@@ -14,7 +14,7 @@ import { ticketKey } from '../utils/keys.ts';
 export interface PushReviewHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: Pick<JobStore, 'note' | 'noted' | 'persist'>;
   readonly logger: Logger;
   readonly merger: Merger;
   readonly sweep: ReviewSweep;

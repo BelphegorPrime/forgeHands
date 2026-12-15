@@ -6,11 +6,6 @@ const base = {
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
   ALLOWED_REPOS: 'team/app',
 };
-const webhook = {
-  ...base,
-  OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-  OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/v1/events/org/forgehands',
-};
 const direct = {
   ...base,
   OPENHANDS_API_URL: 'http://openhands:8000',
@@ -19,7 +14,7 @@ const direct = {
 };
 
 function load(overrides: Record<string, string> = {}) {
-  return loadConfig({ ...webhook, ...overrides });
+  return loadConfig({ ...direct, ...overrides });
 }
 function release(value: unknown): string {
   return JSON.stringify(value);
@@ -33,8 +28,8 @@ function messageOf(run: () => unknown): string {
   return '';
 }
 
-test('an unset RELEASE_REPOS is an empty map in webhook and direct mode', () => {
-  assert.deepEqual([...loadConfig(webhook).releaseRepos], []);
+test('an unset RELEASE_REPOS is an empty map', () => {
+  assert.deepEqual([...loadConfig(direct).releaseRepos], []);
   assert.deepEqual([...loadConfig(direct).releaseRepos], []);
 });
 
@@ -107,7 +102,6 @@ test('direct mode loads the same settings', () => {
     ...direct,
     RELEASE_REPOS: release({ 'team/app': { tag_pattern: 'v{version}', version_files: ['Cargo.toml'] } }),
   });
-  assert.equal(config.mode, 'direct');
   assert.deepEqual(config.releaseRepos.get('team/app'), {
     tagPattern: 'v{version}',
     versionFiles: ['Cargo.toml'],

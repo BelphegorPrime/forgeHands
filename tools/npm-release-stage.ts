@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, open, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { proposeForgejoNpmDeployment } from './npm-release-deployment.ts';
+import { type NpmReleaseSource, proposeForgejoNpmDeployment } from './npm-release-deployment.ts';
 import { type ConfirmedNpmRelease, readNpmReleaseProof, verifyAndStoreNpmRelease } from './npm-release-evidence.ts';
 
 type Draft = typeof proposeForgejoNpmDeployment;
@@ -22,6 +22,7 @@ interface StageRuntime {
   /** Reads the protected publication decision and exact successful CI, not a local status file or dispatch input. */
   confirmPublication: (binding: ConfirmedNpmRelease) => Promise<boolean>;
   confirmDeployment: Approved;
+  resolveDeploymentSource?: (binding: ConfirmedNpmRelease) => Promise<NpmReleaseSource | null>;
   tag: Tag;
   recordStatus: StatusWriter;
   verification?: VerificationRuntime;
@@ -79,9 +80,12 @@ export async function runNpmPostPublication(
   if (artifact.status !== 'verified' || !input.deployment) return artifact;
 
   try {
+    const source = await runtime.resolveDeploymentSource?.(binding);
+    if (runtime.resolveDeploymentSource && !source)
+      return report({ phase: 'deployment', status: 'blocked', reason: 'npm_release_source_not_verified' });
     const propose = runtime.propose ?? proposeForgejoNpmDeployment;
     const draft = await propose(
-      { enabled: true, config, proofDirectory, binding },
+      { enabled: true, config, proofDirectory, binding, ...(source ? { source } : {}) },
       input.deployment,
       tag,
       async (candidate, destination) =>

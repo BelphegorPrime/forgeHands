@@ -65,7 +65,6 @@ async function run({
       ...(planner ? {} : { SPLIT_LABEL: 'missing', EPIC_LABELS: 'missing' }),
     }),
   );
-  assert.equal(config.mode, 'direct');
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
   if (snapshot !== undefined) jobs.setLabels(key, snapshot, clock);
@@ -187,7 +186,6 @@ for (const item of [
 test('configuration keeps EPIC_GAP_LABELS empty when unset, blank, or only separators', () => {
   for (const value of [undefined, '', ' ', ', , ']) {
     const config = loadConfig(env({ EPIC_GAP_LABELS: value }));
-    assert.equal(config.mode, 'direct');
     assert.deepEqual(config.epicGapLabels, []);
     assert.equal(config.epicGapReplan, 2);
   }
@@ -197,7 +195,6 @@ test('configuration normalizes labels, deduplicates in order, and preserves inte
   const config = loadConfig(
     env({ EPIC_GAP_LABELS: ' Prio:Urgent, In Review,, prio:urgent, PRIO:HIGH ', EPIC_GAP_REPLAN: '3' }),
   );
-  assert.equal(config.mode, 'direct');
   assert.deepEqual(config.epicGapLabels, ['prio:urgent', 'in review', 'prio:high']);
   assert.equal(config.epicGapReplan, 3);
 });

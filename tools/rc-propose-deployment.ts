@@ -1,10 +1,22 @@
+import { execFileSync } from 'node:child_process';
 import { proposeForgejoDeployment } from './rc-deployment-forgejo.ts';
+import { rolloutTicket } from './rc-release-ticket-target.ts';
 
 const primary = 'https://git.szb.marcel.codes';
 const project = 'marcel/forgehands';
 const image = 'ghcr.io/belphegorprime/forgehands';
 
-export async function runDeploymentStep(env: NodeJS.ProcessEnv, submit = proposeForgejoDeployment) {
+type Git = (...args: string[]) => string;
+const readGit: Git = (...args) =>
+  execFileSync('git', args, {
+    encoding: 'utf8',
+    timeout: 10_000,
+    maxBuffer: 2_000_000,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
+  }).trimEnd();
+
+export async function runDeploymentStep(env: NodeJS.ProcessEnv, submit = proposeForgejoDeployment, git: Git = readGit) {
   if (env.RC_DEPLOYMENT_DRAFT !== '1') return { status: 'disabled' } as const;
   const {
     RC_VERIFIED_RELEASE_RECEIPT: raw,
@@ -54,8 +66,20 @@ export async function runDeploymentStep(env: NodeJS.ProcessEnv, submit = propose
       !/^sha256:[a-f0-9]{64}$/.test(digest)
     )
       return { status: 'blocked', reason: 'invalid_deployment_release_receipt' } as const;
+    const version = tag.slice(1);
+    const lines = git('show', commitSha + ':CHANGELOG.md').split(/\r?\n/);
+    const headings = lines.flatMap((line, index) =>
+      line === '## ' + version || line.startsWith('## ' + version + ' (') || line.startsWith('## ' + version + ' - ')
+        ? [index + 1]
+        : [],
+    );
+    const isRc = tag.includes('-rc.');
+    const ticket = isRc ? rolloutTicket(git, commitSha, tag) : null;
+    if (headings.length !== 1 || (isRc && !ticket))
+      return { status: 'blocked', reason: 'deployment_release_source_not_verified' } as const;
+
     return await submit(
-      { status, release, tag, commitSha, image, digest },
+      { status, release, tag, commitSha, image, digest, source: { issue: ticket?.issue, changelogLine: headings[0] } },
       { enabled: true, repository, base, path, image, previousPin },
       token,
     );

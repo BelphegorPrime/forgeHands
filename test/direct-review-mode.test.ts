@@ -561,11 +561,11 @@ test('a review run that ends with a review on the head commit has a verdict; wit
     reviewEnv(),
   );
   const job = withReview.jobs.add({ ...reviewJob(), event: { ...ciEvent('success'), label: 'ci:success' } });
-  await withReview.dispatcher.checkVerdict(job);
+  await withReview.dispatcher.deliveryCheck.checkVerdict(job);
   assert.equal(job.status, 'running');
   const without = await buildVerdict({ ...prWith([]), ...reviewsRoute([]) }, reviewEnv());
   const second = without.jobs.add({ ...reviewJob(), event: { ...ciEvent('success'), label: 'ci:success' } });
-  await without.dispatcher.checkVerdict(second);
+  await without.dispatcher.deliveryCheck.checkVerdict(second);
   assert.equal(second.status, 'queued');
   assert.equal(second.verdict_retry, 1);
 });

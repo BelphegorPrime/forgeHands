@@ -37,7 +37,6 @@ async function serve(t: TestContext, now: () => number) {
   const upstream = async () => {
     throw Error('unexpected upstream request');
   };
-  if (config.mode !== 'direct') throw Error('control limits status test requires direct mode');
   const dispatcher = new Dispatcher(config, jobs, upstream, logger, now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

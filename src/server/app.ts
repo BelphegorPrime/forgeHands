@@ -1,3 +1,4 @@
+import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
@@ -16,7 +17,7 @@ import {
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildQueue } from '../agent/queue.ts';
-import { DryLog, isDry } from '../dry.ts';
+import { isDry } from '../dry.ts';
 import { noTracing } from '../trace.ts';
 import type { E2eController } from '../e2e/controller.ts';
 import { createForge, createTransport } from '../forge/index.ts';
@@ -34,7 +35,6 @@ import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.t
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
-import { signPayload } from '../webhook/security.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
 import { e2eSection } from './status/e2e.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
@@ -145,7 +145,7 @@ export function createApp(
   readHotfixStageEvidence = withHotfixStageEvidence,
 ): Server {
   const stagingHotfixes = new Set<string>();
-  if (config.mode === 'direct' && !dispatcher) throw new Error('direct mode needs a dispatcher');
+  if (!dispatcher) throw new Error('ForgeHands needs its dispatcher');
   // The API description holds no data, so it is served without a token; reading it once here makes a missing file fail at start, not per request.
   let openapi: string;
   try {
@@ -161,6 +161,10 @@ export function createApp(
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
     e2e: e2eSection(e2e),
   });
+  const readNpmArtifacts =
+    config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
+      ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
+      : undefined;
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
     const decision = decideStatusAccess(config, {
       authorization: req.headers.authorization,
@@ -175,8 +179,7 @@ export function createApp(
     if (decision.setCookie) res.setHeader('set-cookie', decision.setCookie);
     return true;
   };
-  const priorityOperator =
-    config.mode === 'direct' && dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
+  const priorityOperator = dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') {
       return json(res, 200, { status: 'ok' });
@@ -221,8 +224,7 @@ export function createApp(
               : null;
     const limitsAction = pathname === '/api/control/limits' && (req.method === 'POST' || req.method === 'DELETE');
     if (controlRead || controlAction || limitsAction) {
-      if (config.mode !== 'direct' || !config.controlToken || !dispatcher)
-        return json(res, 404, { error: 'not_found' });
+      if (!config.controlToken || !dispatcher) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
         res.setHeader('WWW-Authenticate', 'Bearer');
         return json(res, 401, { error: 'unauthorized' });
@@ -341,7 +343,7 @@ export function createApp(
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
     const statusPath = req.url?.split('?')[0];
     const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
-    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher && config.mode === 'direct') {
+    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher) {
       if (!authenticateStatus(req, res)) return;
       const selection = new URLSearchParams(req.url?.split('?').slice(1).join('?')).getAll('repository');
       if (selection.length !== 1 || !selection[0]) return json(res, 400, { error: 'repository_required' });
@@ -357,6 +359,7 @@ export function createApp(
     ) {
       // With STATUS_TOKEN: `Authorization: Bearer <token>`, or basic auth with the token as password (so that a browser can open it).
       if (!authenticateStatus(req, res)) return;
+      const npmArtifacts = await readNpmArtifacts?.();
       if (req.url === '/metrics') {
         res.writeHead(200, {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -367,16 +370,39 @@ export function createApp(
             ...gaugeSamples(
               config as DirectConfig,
               dispatcher.jobs,
-              dispatcher.cooldowns,
+              dispatcher.scheduler.cooldowns,
               dispatcher.now(),
               dispatcher.workspace.enabled ? dispatcher.workspace : null,
-              dispatcher.idleState(),
+              dispatcher.idleReporter.idleState(),
             ),
             ...(e2e?.gauges() ?? []),
+            ...(npmArtifacts
+              ? [
+                  {
+                    name: 'forgehands_npm_artifact_journal_available',
+                    labels: {},
+                    value: npmArtifacts.state === 'observed' ? 1 : 0,
+                  },
+                ]
+              : []),
+            ...(npmArtifacts?.state === 'observed'
+              ? [
+                  {
+                    name: 'forgehands_npm_artifact_releases',
+                    labels: { result: 'verified' },
+                    value: npmArtifacts.verified,
+                  },
+                  {
+                    name: 'forgehands_npm_artifact_releases',
+                    labels: { result: 'blocked' },
+                    value: npmArtifacts.blocked,
+                  },
+                ]
+              : []),
           ]),
         );
       }
-      const snapshot = status(showAll);
+      const snapshot = { ...status(showAll), ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}) };
       if (statusPath === '/status.json') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -419,7 +445,6 @@ export function createApp(
     if (!decodedBody.ok) return json(res, 400, { error: 'invalid_json' });
     const body = decodedBody.value;
     const event = forge.eventName(req.headers);
-    const direct = config.mode === 'direct';
     // After HMAC verification, drop label and audit-comment echoes from the dedicated control identity before
     // normal trigger discovery and label attribution. Its capability is not general event admission.
     if (config.priorityControl && (event === 'issues' || event === 'issue_comment')) {
@@ -458,7 +483,6 @@ export function createApp(
       const author = typeof authorLogin === 'string' ? authorLogin.toLowerCase() : '';
       const sender = typeof senderLogin === 'string' ? senderLogin.toLowerCase() : '';
       if (
-        !direct ||
         (planCommand ? config.releasePlanFrom == null : !config.releaseCommandRecord) ||
         releasePayload.action !== 'created' ||
         (planCommand ? commandBody !== proposeReleasePlan && !planSelection : commandBody !== releaseCommand) ||
@@ -689,7 +713,7 @@ export function createApp(
       const commentId = decodePositiveForgeNumber(commentFields.id);
       const authorLogin = recordFields(commentFields.user).login;
       const senderLogin = recordFields(releasePayload.sender).login;
-      const human = direct ? config.humanLogin?.toLowerCase() : undefined;
+      const human = config.humanLogin?.toLowerCase();
       const createdAt =
         config.hotfixHoldFrom == null
           ? null
@@ -733,7 +757,6 @@ export function createApp(
         );
         let staging: string | undefined;
         if (
-          direct &&
           dispatcher &&
           config.forgeAccess &&
           held !== 'repository_has_hold' &&
@@ -785,55 +808,101 @@ export function createApp(
     }
     // A comment is no label event: the label memory of the issue is left alone (a comment on a pull request carries the pull request's labels).
     const isComment = event === 'issue_comment';
-    const previousLabels = direct && !isComment ? dispatcher!.labelsBefore(body, config.allowedRepos) : null;
+    const previousLabels = !isComment ? dispatcher!.labelsBefore(body, config.allowedRepos) : null;
     const remember = () => {
-      if (direct && !isComment) dispatcher!.recordLabels(body, config.allowedRepos);
+      if (!isComment) dispatcher!.recordLabels(body, config.allowedRepos);
     };
     const routeLabels = (kind: string) =>
       [...config.routes].filter(([, route]) => (route.kind || 'issue') === kind).map(([label]) => label);
+    // Release authorization must come from the adapter's exact native addition evidence, not from
+    // the generic label cache. Keep its discovery separate so a snapshot cannot mask an ordinary trigger.
+    const releaseLabels = routeLabels('release');
+    if (
+      releaseLabels.length &&
+      (event === 'issues' || event === 'issue_label' || event === 'Issue Hook' || event === 'Confidential Issue Hook')
+    ) {
+      const candidate = forge.normalizeEvent(event, body, config.allowedRepos, releaseLabels, { labelEvents: true });
+      if (candidate?.type === 'issues.labeled' && candidate.label && candidate.native_label_added === candidate.label) {
+        const repository = candidate.repository.full_name;
+        const id = forge.deliveryId(req.headers, raw, event);
+        const key = repository.toLowerCase() + ':' + id;
+        const state = store.acquire(key);
+        if (state === 'completed') {
+          delivered('duplicate');
+          return json(res, 200, { status: 'duplicate', delivery_id: id });
+        }
+        if (state === 'inflight') {
+          delivered('failed');
+          return json(res, 503, { error: 'delivery_in_progress' });
+        }
+        try {
+          const login = candidate.sender.login;
+          const status = isDry(config, repository)
+            ? 'dry_run'
+            : (
+                await dispatcher!.enqueueRelease(
+                  candidate,
+                  {
+                    repository,
+                    issue: candidate.issue.number,
+                    label: candidate.label,
+                    login: typeof login === 'string' ? login.toLowerCase() : '',
+                    deliveryId: id,
+                  },
+                  // The denial path marks the receipt before it can make either best-effort write.
+                  () => store.mark(key),
+                )
+              ).status;
+          remember();
+          if (status !== 'release_denied') await store.mark(key);
+          delivered(status === 'release_ignored' || status === 'release_not_confirmed' ? 'ignored' : 'accepted');
+          return json(res, 202, { status, delivery_id: id });
+        } catch {
+          delivered('failed');
+          logger.error('Release label admission could not be saved');
+          return json(res, 500, { error: 'enqueue_failed' });
+        } finally {
+          store.release(key);
+        }
+      }
+    }
     const normalized = forge.normalizeEvent(
       event,
       body,
       config.allowedRepos,
       // The operator label is a trigger too, so that an operator ticket is seen (and told about) once; no run starts on it (agent/operator.ts).
-      [...routeLabels('issue'), ...(direct ? [config.operatorLabel] : [])],
+      [...routeLabels('issue'), config.operatorLabel],
       {
-        labelEvents: config.mode === 'direct',
-        prLabels: direct ? routeLabels('pull_request') : [],
-        ci: direct
-          ? {
-              failure: routeLabels('ci_failure')[0],
-              success: routeLabels('ci_success')[0],
-              mainRed: routeLabels('main_red')[0],
-              revertOnRed: config.revertOnRed,
-            }
-          : {},
+        labelEvents: true,
+        prLabels: routeLabels('pull_request'),
+        ci: {
+          failure: routeLabels('ci_failure')[0],
+          success: routeLabels('ci_success')[0],
+          mainRed: routeLabels('main_red')[0],
+          revertOnRed: config.revertOnRed,
+        },
         // A trusted OK from either comment-capable source ends a streak even when merging is disabled.
-        approved:
-          direct && (config.mergePolicy.size > 0 || config.verdictSource !== 'review') ? config.approvedLabel : '',
-        pushes: direct && config.updateBranches,
+        approved: config.mergePolicy.size > 0 || config.verdictSource !== 'review' ? config.approvedLabel : '',
+        pushes: config.updateBranches,
         branchPushes:
-          direct &&
           config.reviewWithoutCi &&
           !!config.forgeAccess &&
           [...config.routes.values()].some((route) => route.kind === 'ci_success'),
-        reviews: direct && config.verdictSource !== 'comment',
+        reviews: config.verdictSource !== 'comment',
         humanReviews:
-          direct && config.verdictSource === 'comment' && config.humanLogin ? { human: config.humanLogin } : undefined,
-        bots: direct
-          ? {
-              authors: config.botAuthors,
-              prefixes: config.botBranchPrefixes,
-              repos: config.botRepos,
-              fixRounds: config.botFixRounds,
-            }
-          : undefined,
+          config.verdictSource === 'comment' && config.humanLogin ? { human: config.humanLogin } : undefined,
+        bots: {
+          authors: config.botAuthors,
+          prefixes: config.botBranchPrefixes,
+          repos: config.botRepos,
+          fixRounds: config.botFixRounds,
+        },
         comments:
-          direct && config.humanLogin && (config.commentRestarts || config.planAnswerRestarts)
+          config.humanLogin && (config.commentRestarts || config.planAnswerRestarts)
             ? { human: config.humanLogin }
             : undefined,
-        reviewEpicComments: direct && [...config.routes.values()].some((route) => route.kind === 'epic_done'),
-        previousLabels: direct && !isComment ? previousLabels : undefined,
+        reviewEpicComments: [...config.routes.values()].some((route) => route.kind === 'epic_done'),
+        previousLabels: !isComment ? previousLabels : undefined,
       },
     );
     // Body edits have no route yet in either mode.
@@ -842,9 +911,9 @@ export function createApp(
       delivered('ignored');
       return json(res, 202, { status: 'ignored' });
     }
-    if (direct) normalized.previous_labels = previousLabels;
+    normalized.previous_labels = previousLabels;
     // A standalone Epic review command must be authorized by its comment author, never the webhook sender.
-    const manualEpic = direct && (normalized as ForgeEvent).comment?.review_epic === true;
+    const manualEpic = (normalized as ForgeEvent).comment?.review_epic === true;
     if (manualEpic) {
       const author = (normalized as ForgeEvent).comment?.login?.toLowerCase();
       const reason =
@@ -900,110 +969,70 @@ export function createApp(
       return json(res, 503, { error: 'delivery_in_progress' });
     }
     normalized.delivery_id = id;
-    if (config.mode === 'direct') {
-      // Only the Forgejo Direct Mode delivery that just claimed the key is traced; rejected and duplicate requests never reach this point.
-      const tracing = config.forge === 'forgejo' ? dispatcher!.tracing : noTracing;
-      const webhookSpan = tracing.start('forgejo.webhook');
-      let failed = false;
-      try {
-        return await tracing.run(webhookSpan, async () => {
-          try {
-            if (manualEpic) {
-              const status = await dispatcher!.onEpicReviewRequest(normalized as ForgeEvent);
-              remember();
-              if (status === 'queued') await store.mark(key);
-              delivered(status === 'ignored' ? 'ignored' : 'accepted');
-              return json(res, 202, { status, delivery_id: id });
-            }
-            const result =
-              normalized.type === 'pull_request.review_approved' ||
-              normalized.type === 'pull_request.review_rejected' ||
-              normalized.type === 'pull_request.review_comment'
-                ? {
-                    status: await dispatcher!.onReview(
-                      normalized as ForgeEvent,
-                      normalized.type === 'pull_request.review_approved',
-                    ),
-                  }
-                : normalized.type === 'pull_request.approved'
-                  ? { status: await dispatcher!.approve(normalized as ForgeEvent) }
-                  : normalized.type === 'issues.closed'
-                    ? {
-                        status: await dispatcher!.onClosed(normalized as ForgeEvent),
-                      }
-                    : normalized.type === 'issues.commented'
-                      ? {
-                          status: await dispatcher!.onComment(normalized as ForgeEvent),
-                        }
-                      : isBranchPush(normalized) || isBodyEdit(normalized)
-                        ? {
-                            status: isBranchPush(normalized)
-                              ? await dispatcher!.onBranchPush(normalized)
-                              : await dispatcher!.onBodyEdit(normalized),
-                          }
-                        : isPushEvent(normalized)
-                          ? {
-                              status:
-                                (dispatcher!
-                                  .closeMergedTickets(normalized)
-                                  .catch((error) => logger.error('closing merged tickets failed:', error.message)),
-                                dispatcher!.onMainMoved(normalized)),
-                            }
-                          : await dispatcher!.enqueue(normalized);
-            remember();
-            await store.mark(key);
-            delivered('accepted');
-            return json(res, 202, { status: result.status, delivery_id: id });
-          } catch (error) {
-            failed = true;
-            delivered('failed');
-            logger.error('Enqueue failed:', error.message);
-            return json(res, 500, { error: 'enqueue_failed' });
-          } finally {
-            store.release(key);
-          }
-        });
-      } finally {
-        webhookSpan.end(failed ? 'failed' : 'accepted');
-      }
-    }
-    const outgoing = Buffer.from(JSON.stringify(normalized));
-    // A dry run does not forward: the call is logged and the delivery counts as handled.
-    if (isDry(config, normalized.repository.full_name)) {
-      new DryLog(logger).record('OpenHands webhook', 'POST', '', normalized);
-      await store.mark(key);
-      store.release(key);
-      return json(res, 202, { status: 'dry_run', delivery_id: id });
-    }
+    // Only the Forgejo Direct Mode delivery that just claimed the key is traced; rejected and duplicate requests never reach this point.
+    const tracing = config.forge === 'forgejo' ? dispatcher!.tracing : noTracing;
+    const webhookSpan = tracing.start('forgejo.webhook');
+    let failed = false;
     try {
-      const response = await send(config.endpoint, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'X-Signature-256': signPayload(config.openhandsSecret, outgoing),
-          'X-ForgeHands-Delivery': id,
-        },
-        body: outgoing,
-        signal: AbortSignal.timeout(config.timeoutMs),
-        redirect: 'error',
+      return await tracing.run(webhookSpan, async () => {
+        try {
+          if (manualEpic) {
+            const status = await dispatcher!.onEpicReviewRequest(normalized as ForgeEvent);
+            remember();
+            if (status === 'queued') await store.mark(key);
+            delivered(status === 'ignored' ? 'ignored' : 'accepted');
+            return json(res, 202, { status, delivery_id: id });
+          }
+          const result =
+            normalized.type === 'pull_request.review_approved' ||
+            normalized.type === 'pull_request.review_rejected' ||
+            normalized.type === 'pull_request.review_comment'
+              ? {
+                  status: await dispatcher!.onReview(
+                    normalized as ForgeEvent,
+                    normalized.type === 'pull_request.review_approved',
+                  ),
+                }
+              : normalized.type === 'pull_request.approved'
+                ? { status: await dispatcher!.approve(normalized as ForgeEvent) }
+                : normalized.type === 'issues.closed'
+                  ? {
+                      status: await dispatcher!.onClosed(normalized as ForgeEvent),
+                    }
+                  : normalized.type === 'issues.commented'
+                    ? {
+                        status: await dispatcher!.onComment(normalized as ForgeEvent),
+                      }
+                    : isBranchPush(normalized) || isBodyEdit(normalized)
+                      ? {
+                          status: isBranchPush(normalized)
+                            ? await dispatcher!.onBranchPush(normalized)
+                            : await dispatcher!.onBodyEdit(normalized),
+                        }
+                      : isPushEvent(normalized)
+                        ? {
+                            status:
+                              (dispatcher!
+                                .closeMergedTickets(normalized)
+                                .catch((error) => logger.error('closing merged tickets failed:', error.message)),
+                              dispatcher!.branchRefresher.onMainMoved(normalized)),
+                          }
+                        : await dispatcher!.enqueue(normalized);
+          remember();
+          await store.mark(key);
+          delivered('accepted');
+          return json(res, 202, { status: result.status, delivery_id: id });
+        } catch (error) {
+          failed = true;
+          delivered('failed');
+          logger.error('Enqueue failed:', error.message);
+          return json(res, 500, { error: 'enqueue_failed' });
+        } finally {
+          store.release(key);
+        }
       });
-      if (!response.ok) {
-        delivered('failed');
-        logger.error('OpenHands webhook returned', response.status);
-        return json(res, 502, {
-          error: 'upstream_rejected',
-          status_code: response.status,
-        });
-      }
-      await store.mark(key);
-      delivered('accepted');
-      return json(res, 202, { status: 'forwarded', delivery_id: id });
-    } catch (error) {
-      delivered('failed');
-      logger.error('OpenHands webhook delivery failed:', error.message);
-      return json(res, 502, { error: 'upstream_unavailable' });
     } finally {
-      store.release(key);
+      webhookSpan.end(failed ? 'failed' : 'accepted');
     }
   });
   if (dispatcher)

@@ -1,5 +1,5 @@
 import type { ControlAction, ControlEntry, ControlScope, Job } from '../types.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 
 export const CONTROL_ACTOR = 'CONTROL_TOKEN';
 

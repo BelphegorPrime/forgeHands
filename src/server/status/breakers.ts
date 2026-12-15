@@ -1,6 +1,6 @@
 import { CloneBreaker } from '../../agent/clone-breaker.ts';
 import { ProviderBreaker } from '../../agent/provider-breaker.ts';
-import type { JobLedger, JobStore } from '../../store/jobs.ts';
+import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig } from '../../types.ts';
 import { iso } from './shared.ts';
 import type { CloneBreakerStatus } from './types.ts';

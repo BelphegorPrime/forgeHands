@@ -4,7 +4,7 @@
   <img src="docs/forgeHands-logo.png" alt="ForgeHands logo" width="480">
 </p>
 
-ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **OpenHands**. In **direct mode** it runs the whole loop from a labelled ticket to a merged pull request: it starts OpenHands conversations with the agent profile that belongs to a label, follows the pull request through CI, review, follow-up rounds and merge, keeps branches current, orders tickets by their dependencies and calls a human only when one is needed. In **webhook mode** (the original, simpler use) it only verifies, filters and re-signs Forgejo issue events for an OpenHands Automation custom webhook.
+ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **OpenHands**. In **direct mode** it runs the whole loop from a labelled ticket to a merged pull request: it starts OpenHands conversations with the agent profile that belongs to a label, follows the pull request through CI, review, follow-up rounds and merge, keeps branches current, orders tickets by their dependencies and calls a human only when one is needed.
 
 The backend runs TypeScript directly on Node.js 26 using type stripping, without a backend build step. The optional web dashboard is built as static assets with Vite.
 
@@ -53,7 +53,7 @@ In this document "pull request" also means a GitLab **merge request**, and "Forg
 
 **Dependency bot pull requests** (Renovate and similar, `BOT_AUTHORS`) join the loop at step 3 without a worker: a green commit is reviewed, an approval merges through the same `MERGE_POLICY`.
 
-Forge API operations need `FORGE_URL` and `FORGE_TOKEN`. Use the neutral names in ForgeHands configuration; the legacy `FORGEJO_*` environment settings were removed in 1.0.0. A route per label, the limits and the policy live in ForgeHands' environment or its trusted mounted config file, never in the target repository: an agent's pull request cannot loosen the rules it is held to. `DRY_RUN=1` lets you watch all of this without a single write.
+Forge API operations need `FORGE_URL` and `FORGE_TOKEN`. Use the neutral names in ForgeHands configuration; the legacy `FORGEJO_*` environment settings were removed in 1.0.0. The webhook mode is removed too: `OPENHANDS_WEBHOOK_URL` and `OPENHANDS_WEBHOOK_SECRET` stop the start (see [docs/UPGRADING.md](docs/UPGRADING.md)). A route per label, the limits and the policy live in ForgeHands' environment or its trusted mounted config file, never in the target repository: an agent's pull request cannot loosen the rules it is held to. `DRY_RUN=1` lets you watch all of this without a single write.
 
 ## Run it
 
@@ -62,7 +62,7 @@ Prerequisites: Docker with the Compose plugin, or Node.js 26+.
 [Forgejo CI](.forgejo/workflows/ci.yaml) type-checks and tests pull requests and pushes to `master` in the primary repository. GitHub is a push mirror; its workflow publishes multi-platform images (`linux/amd64`, `linux/arm64`) to `ghcr.io/belphegorprime/forgehands` with the tags `latest` (the `master` branch), `vX.Y.Z` (a Git tag) and `sha-<full commit sha>`. Pin a version tag in production. The workflow is [`.github/workflows/ghcr.yml`](.github/workflows/ghcr.yml); it publishes with the scoped `GITHUB_TOKEN`, no personal access token is needed. A new package may start private: switch it to public in GitHub, Packages, ForgeHands, Package settings, or log in to the registry with a token that has `read:packages`.
 
 ```sh
-cp .env.example .env          # webhook mode is active; uncomment the direct-mode block for direct mode
+cp .env.example .env          # set OPENHANDS_API_URL, OPENHANDS_API_KEY and LABEL_ROUTES
 docker compose up -d          # pulls the published image, does not build
 docker compose ps
 curl -fsS http://127.0.0.1:8080/healthz
@@ -160,7 +160,7 @@ Add `MERGE_POLICY`, the review and CI routes and the rest from [Configuration](#
 Create a **Forgejo** webhook per allowed repository (Settings, Webhooks):
 
 - URL `https://YOUR-HOST/webhooks/forgejo`, content type `application/json`, secret = the exact `FORGE_WEBHOOK_SECRET` (never an empty one).
-- Events. Webhook mode: **Issues**. Direct mode: **Issues** (including label changes and closed), **Issue comment** (`issue_comment`, see [Comments and earlier work](#comments-and-earlier-work)), **Pull request label**, **Actions run failure** and **success** (`action_run_failure`, `action_run_success`) and **Push**. With `REVIEW_WITHOUT_CI` (the default) also **Pull request** events for opened and updated pull requests (the generic **Pull request** event covers them; the label event you already have is part of it). With `VERDICT_SOURCE=review` or `both` also **Pull request approved** and **Pull request rejected** (see [Reviewer accounts](#reviewer-accounts-native-reviews)). With `HUMAN_LOGIN` and `VERDICT_SOURCE=comment` also **Pull request review approved**, **Pull request review rejected** and **Pull request review comment** (`pull_request_review_approved`, `pull_request_review_rejected`, `pull_request_review_comment`); only the reviews of `HUMAN_LOGIN` count there, and a request for changes of his starts a round (see [Follow-up rounds and escalation](#follow-up-rounds-and-escalation)).
+- Events. **Issues** (including label changes and closed), **Issue comment** (`issue_comment`, see [Comments and earlier work](#comments-and-earlier-work)), **Pull request label**, **Actions run failure** and **success** (`action_run_failure`, `action_run_success`) and **Push**. With `REVIEW_WITHOUT_CI` (the default) also **Pull request** events for opened and updated pull requests (the generic **Pull request** event covers them; the label event you already have is part of it). With `VERDICT_SOURCE=review` or `both` also **Pull request approved** and **Pull request rejected** (see [Reviewer accounts](#reviewer-accounts-native-reviews)). With `HUMAN_LOGIN` and `VERDICT_SOURCE=comment` also **Pull request review approved**, **Pull request review rejected** and **Pull request review comment** (`pull_request_review_approved`, `pull_request_review_rejected`, `pull_request_review_comment`); only the reviews of `HUMAN_LOGIN` count there, and a request for changes of his starts a round (see [Follow-up rounds and escalation](#follow-up-rounds-and-escalation)).
 - Forgejo may not deliver to an HTTPS URL whose certificate comes from a private CA; a plain internal `http://` URL works (the payload is HMAC-signed).
 
 For a clean division of rights, the Forgejo user of ForgeHands is not a person: its token is `FORGE_TOKEN`, it has write access to the allowed repositories and it is not an administrator. It authors the agents' pull requests.
@@ -265,44 +265,6 @@ How a review counts: per reviewer the latest review that is not dismissed, not s
 
 **Git global config per conversation.** ForgeHands already allocates a `GIT_CONFIG_GLOBAL` secret for each conversation and sends it in the start request. It points to `<workspace>/.gitconfig.d/<uuid>.gitconfig`, outside the clone directory. The secret alone does not reach a bare `git clone`: OpenHands passes saved secrets only to commands that name them. The start request accepts `secrets`, not per-conversation environment variables. The shipped trusted prompt directs the agent to run `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"` as the first command, before any other command. This command names the conversation secret so OpenHands injects it, and exports it for later Git commands in the same persistent shell. The trusted rule prohibits any other `GIT_CONFIG_GLOBAL` redirect. **Container level:** For a container-wide alternative, configure `GIT_CONFIG_GLOBAL` in the OpenHands container environment to point to a file other than the shared `/root/.gitconfig`, and periodically empty that file. Periodic cleanup limits rewrite persistence, not exposure before cleanup: a clone started before cleanup can still pick up the rewrite. This is not a boundary against arbitrary filesystem access from the sandbox.
 
-**Webhook mode.** ForgeHands targets the **OpenHands Automation custom webhook** API of the Agent Canvas image (it bundles Canvas, Agent Server and Automation Server). Check that the API exists (401/403 means yes, 404 the wrong image or version): `curl -i http://127.0.0.1:8000/api/automation/v1/webhooks`. Register a source, ideally from the Canvas UI (Automate, Events) or a locally generated request so that secrets stay out of the shell history:
-
-```sh
-curl -X POST "$OPENHANDS_HOST/api/automation/v1/webhooks" \
-  -H "X-Session-API-Key: $OPENHANDS_SESSION_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "ForgeHands Forgejo Issues", "source": "forgehands", "event_key_expr": "type",
-       "signature_header": "X-Signature-256", "signature_scheme": "hmac_sha256_hex",
-       "event_id_header": "X-ForgeHands-Delivery", "webhook_secret": "REPLACE_WITH_OPENHANDS_WEBHOOK_SECRET"}'
-```
-
-For OpenHands Cloud use `Authorization: Bearer $OPENHANDS_API_KEY`. Use the returned `webhook_url` as `OPENHANDS_WEBHOOK_URL` and configure an event automation for source `forgehands` and the keys `issues.labeled` and/or `issues.opened`. The agent prompts should treat issue text as untrusted input. In webhook mode ForgeHands holds no forge or LLM credentials and only the label `ai:ready` triggers a run; the outgoing payload is:
-
-```json
-{
-  "type": "issues.labeled",
-  "source": "forgejo",
-  "action": "labeled",
-  "repository": {
-    "full_name": "team/app",
-    "clone_url": "https://git.example/team/app.git",
-    "html_url": null,
-    "default_branch": "main"
-  },
-  "issue": {
-    "number": 42,
-    "title": "Add tests",
-    "body": "Implement unit tests.",
-    "html_url": null,
-    "labels": ["ai:ready"]
-  },
-  "sender": { "login": "developer" },
-  "delivery_id": "webhook-delivery-id"
-}
-```
-
-Webhook mode follows `FORGE`: it listens on `/webhooks/forgejo`, `/webhooks/gitea` or `/webhooks/gitlab` and verifies the incoming webhook as that forge sends it (`X-Forgejo-Signature` or `X-Gitea-Signature`, HMAC SHA-256 over the raw body; on GitLab the secret token in `X-Gitlab-Token`, the signing token or the weaker secret token, see GitLab setup). The `source` of the outgoing payload is `forgejo`, `gitea` or `gitlab` accordingly. It allows only listed repositories, signs the outgoing body with a distinct secret in `X-Signature-256`, keeps processed delivery IDs for seven days and fails closed on a wrong signature, invalid JSON, an oversized payload or an unlisted repository.
-
 ## Configuration
 
 Every variable ForgeHands reads is listed here. A wrong value stops the start with a message that names the variable.
@@ -323,8 +285,7 @@ Every variable ForgeHands reads is listed here. A wrong value stops the start wi
 | `FORGE_WEBHOOK_SECRET`                              | yes                            | Incoming webhook secret, at least 16 characters. On GitLab it is the signing token (`whsec_...`, checked as an HMAC, see GitLab setup) or, on GitLab before 19.0, the "Secret token".                                                                                                  |
 | `FORGE_URL`, `FORGE_TOKEN`                          | direct mode, for most features | API access of the forge user: merge, reviews, round limits, status checks, dependencies, branch updates, reminders. Without them ForgeHands only logs what it would tell the forge. In `AGENT_SECRETS` the neutral names reach the agent as `FORGEJO_URL` and `FORGEJO_TOKEN`.         |
 | `ALLOWED_REPOS`                                     | yes                            | Comma separated full names, for example `team/app,team/api`; on GitLab with subgroups `group/sub/project`.                                                                                                                                                                             |
-| `OPENHANDS_WEBHOOK_SECRET`, `OPENHANDS_WEBHOOK_URL` | webhook mode                   | Independent secret (at least 16 characters) and complete URL of the OpenHands custom webhook.                                                                                                                                                                                          |
-| `OPENHANDS_API_URL`, `OPENHANDS_API_KEY`            | direct mode                    | Setting `OPENHANDS_API_URL` switches to direct mode; the key reaches the OpenHands backend.                                                                                                                                                                                            |
+| `OPENHANDS_API_URL`, `OPENHANDS_API_KEY`            | yes                    | The OpenHands API the loop runs through; the key reaches the OpenHands backend.                                                                                                                                                                                            |
 | `FORGEHANDS_CONFIG_FILE` | no | Versioned YAML settings file (image default: `/app/data/config.yaml`). Mount its directory; a missing file is seeded with ordinary env settings and defaults, then the file takes precedence. See [File configuration](docs/configuration.md). |
 | `DATA_FILE`, `JOBS_FILE`                            | no                             | Delivery store (`./data/deliveries.json`) and issue ledger (`jobs.json` next to it).                                                                                                                                                                                                   |
 | `PORT`, `HOST`                                      | no                             | Listening port (`8080`) and address (`0.0.0.0`).                                                                                                                                                                                                                                       |
@@ -422,7 +383,7 @@ For a separately started disposable Collector, you can still run `OTEL_SMOKE_END
 | `EPIC_CLOSE_HOLD_REPOS`           | _(empty)_                   | Forgejo/Gitea only. Comma-separated subset of `ALLOWED_REPOS`: hold ForgeHands merge-driven issue close when the issue is an Epic or classification is unavailable. Does not affect ordinary issue closure, reviewers' permissions, or forge-native closing references.                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `EPIC_MANAGED_REPOS`              | _(empty)_                   | Forgejo/Gitea only. Opt-in comma-separated subset of `ALLOWED_REPOS`: ForgeHands holds the Epic close paths and reviewers get no write token; nothing else changes.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `EPIC_REVIEWERS`                  | _(empty)_                   | Forgejo/Gitea only. JSON object keyed by `owner/repo` (must be in `EPIC_MANAGED_REPOS`); each value `{"profile":"<agent profile UUID>","key_secret":"<ENV NAME>","key_id":<deploy key id>,"fingerprint":"SHA256:<base64>"}`. `key_secret` names a ForgeHands environment variable that holds the repository-scoped read-only SSH deploy key; it must not be listed in `AGENT_SECRETS` nor equal `FORGE_TOKEN`, and there is no shared token fallback. ForgeHands masks its value in logs and comments. |
-| `EPIC_REVIEWER_METADATA_TOKEN`     | _(empty)_                   | Forgejo/Gitea only. Required with `EPIC_REVIEWERS`; operator-controlled token that only reads deploy key metadata. ForgeHands keeps it and never gives it to a conversation; it must differ from `FORGE_TOKEN` and from every `key_secret` value. |
+| `EPIC_REVIEWER_METADATA_TOKEN`     | _(empty)_                   | Forgejo/Gitea only. Required with `EPIC_REVIEWERS`; operator-controlled token that only reads deploy key metadata. ForgeHands keeps it and never gives it to a conversation; it may equal `FORGE_TOKEN` (operator decision, 2026-12-14) and must differ from every `key_secret` value. |
 | `EPIC_GAP_REPLAN`                 | `2`                         | An epic whose review finds it still open goes back to its planner (the planner label goes on again, with the reviewer's "Not met" lines quoted on the epic) at most this many times before the human is called. The first replan still needs a planner route, usable review evidence, and must pass the label check; each later one requires that the reviewer's own latest comment has a nonempty "Not met" section with fewer lines than the one before, otherwise the human is called. Counted per epic until it closes. `0` = off: the human is called at once. At most 5. See [Epics that stay open after their review](#epics-that-stay-open-after-their-review). |
 | `EPIC_GAP_LABELS`                 | Empty                       | Comma-separated epic replan labels, trimmed and normalized case-insensitively. Any one matching label allows an otherwise eligible replan. Empty (the default) preserves existing behavior. Example: `prio:urgent,prio:high`. If no label matches, ForgeHands hands off the remaining gaps without spending a replan.                                                                                                                                                                                                                                                                                                                                                   |
 | `EPIC_GAP_MAX_TICKETS`            | `3`                         | Caps new tickets requested in the second and later replans and tickets filed per fallback attempt. Range: 1 to 20.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -447,10 +408,52 @@ For a separately started disposable Collector, you can still run `OTEL_SMOKE_END
 | `FORGEJO_RELEASE_PROPOSAL_FROM`  | unset   | RFC3339 cutoff for dispatching the repository’s RC proposal workflow from new, authorized signed comments. Requires command recording and cannot be combined with the held-intent cutoff. It cannot authorize tagging or publication.                                                                                                                                                                                                                                                                                          |
 | `FORGEJO_RELEASE_PLAN_FROM`      | unset   | Experimental Forgejo direct mode only. RFC 3339 cutoff for authorized, signed release-plan intake; unset disables it.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `FORGEJO_RELEASE_PLAN_PROFILE`   | unset   | An isolated OpenHands profile UUID for the read-only proposal job. Not a provider connection.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `FORGEJO_NPM_ARTIFACT_STATUS_DIR` | unset | Absolute, private, read-only mount of the npm verification journal; aggregates appear only on authenticated status and metrics routes. |
 | `FORGEJO_HOTFIX_STAGE_FROM`      | unset   | Optional RFC 3339 cutoff at or after the hold cutoff; only newer signed requests can be queued.                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `FORGEJO_HOTFIX_STAGE_ROUTE`     | unset   | Existing issue worker route for the verified hotfix, used only with the staging cutoff and HTTPS Forgejo access.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `FORGEJO_HOTFIX_STAGE_ROUTE`     | unset   | Existing issue worker route for the verified hotfix, used only with the staging cutoff and HTTPS Forgejo access. Start is refused unless every `RELEASE_REPOS` repository carries `.forgejo/workflows/hotfix-stage-anchor.yaml`; the staging start uses the forge's configured token and the repository's default branch.                                                                                                                                                                                                                                                                                                                                                                                                               |
 
-A label route may use `"on": "release"` (for example `ai:release`; label name itself is unrestricted). Exactly `HUMAN_LOGIN` and logins in `RELEASE_ALLOWED_SENDERS` are authorized. `ALLOWED_SENDERS` remains an independent extra restriction. Startup rejects release routes without direct mode (`OPENHANDS_API_URL`), an authorized sender, configured `RELEASE_REPOS`, or a usable `FORGE_URL` + `FORGE_TOKEN` pair. Release starts are held. A native Forgejo label snapshot is not proof of a release request: it does not identify which label was added and does not enqueue a release.
+A label route may use `"on": "release"` (for example `ai:release`; label name itself is unrestricted). Exactly `HUMAN_LOGIN` and logins in `RELEASE_ALLOWED_SENDERS` are authorized. `ALLOWED_SENDERS` remains an independent extra restriction. Startup rejects release routes without direct mode (`OPENHANDS_API_URL`), an authorized sender, configured `RELEASE_REPOS`, or a usable `FORGE_URL` + `FORGE_TOKEN` pair. Legacy release admissions are held and never start a worker, even after a route or process restart. The active job ledger reserves at most one legacy admission per repo; a second distinct request returns `release_repository_busy` without starting or queueing, until the first ticket is closed or otherwise becomes terminal. This is separate from signed Forgejo release commands. The admission handler requires an authenticated exact addition: a native labeled event carrying the explicit added-label field, or a complete GitLab label delta adding exactly one label. A native Forgejo label snapshot is not proof of a release request: it does not identify which label was added and does not enqueue a release. Forgejo operators use the signed comment flow below. For an exact addition by an unauthorized actor, the service records delivery before attempting to remove that exact label and report the denial; duplicate deliveries do not repeat those actions.
+
+#### Isolated GitLab release preparation (off by default)
+
+The review-only preparation code accepts an exact persisted GitLab label
+admission, rechecks the authorized actor and the issue, resolves the current tag
+and version, and refuses unreadable or open dependencies. It also requires a
+trusted reader to prove the complete, immutable commit range. The GitLab
+adapter compares at most 60 commits from the exact published tag commit to
+the protected default-branch head, verifies ancestry, and checks both refs
+again before accepting the list. Missing proof, a truncated or timed-out
+comparison, or ref drift blocks preparation. No ordinary worker is selected.
+The signed Forgejo release flow is unchanged.
+
+For an isolated test deployment only, explicitly attest its isolation with
+`GITLAB_RELEASE_PREPARATION_ISOLATED` set to `1`. Set `GITLAB_RELEASE_PREPARATION_REPO`
+to one lower-case allowed GitLab project in `RELEASE_REPOS`, and
+`GITLAB_RELEASE_PREPARATION_FROM` to an RFC 3339 cutoff. Older jobs stay held.
+Supply the dedicated HTTPS `GITLAB_RELEASE_PREPARATION_URL`, profile UUID
+`GITLAB_RELEASE_PREPARATION_PROFILE`, and distinct secret
+`GITLAB_RELEASE_PREPARATION_KEY` (never forward it in `AGENT_SECRETS`).
+Create a private persistent directory by appending `.legacy-release-preparation`
+to the absolute `DATA_FILE` path. The GitLab read identity must see every
+relevant cross-project dependency. The separately deployed OpenHands service
+must have no inherited credentials, checkout, tools, MCP, mounts or unrestricted
+egress. The flag records an operator check; it does not establish isolation.
+
+The scheduler keeps the native release admission held and stores any validated
+draft in the private directory for manual review. Temporary read failures stop
+at the third unsuccessful check; preparation still pending after the tenth
+check also stops. An open dependency waits without spending those checks.
+Invalid proof or an unconfirmed start stops immediately. The queue shows a
+fixed reason without remote error details. Counters and stops survive restart;
+a repository reservation also survives closure of the source issue. A later
+request cannot start while that reservation remains, even if its own evidence
+is valid. Only an exact, confirmed terminal draft that was saved locally
+releases the reservation automatically. For an unresolved start, follow the
+operator recovery procedure for the dedicated single-instance test deployment:
+stop its scheduler, confirm the previous isolated conversation is no longer
+active, and preserve the original attempt record before restoring availability.
+Do not reset a reservation merely because the issue closed or a timeout elapsed.
+No issue, tag or publication is changed.
 
 #### Forgejo release command (observation only)
 
@@ -475,9 +478,15 @@ The ForgeHands repository has separate workflows for proposal, verification and 
 3. Use the draft’s review checklist and pinned commit comparison to check the changelog, breaking changes and upgrade guidance, and that only the three version files and changelog changed. Review the exact draft head and merge it yourself only after its CI passes. Checking the boxes does not authorize publication. **Verify RC merge** runs after a matching merge, or manually on `master`. It verifies first-parent ancestry, the Git diff and the exact Forgejo and GitHub push checks, including AMD64 and ARM64. It never writes a tag.
 4. After verification, the designated operator can start **Confirm ForgeHands RC tag**, entering the PR number, exact merge SHA and exact RC tag. This separately requires `FORGEHANDS_RC_PUBLISH=1`, `FORGEHANDS_RC_PUBLISH_APPROVER`, and the protected CI secret `FORGEHANDS_RC_TAG_TOKEN`. Use a separate narrowly scoped tagging identity; do not expose this credential to ForgeHands or coding agents. The workflow rechecks CI and writes at most one exact tag to the primary Forgejo repository. A different target blocks; no workflow force-updates a tag.
 5. The existing push mirror triggers the existing image pipeline. The confirm workflow verifies the versioned GHCR alias and records its immutable index digest only after both Linux architecture configs match the version and exact merge commit. Missing, ambiguous or mismatched evidence fails the workflow. On success it records the exact tag, merge commit and immutable digest as a Forgejo prerelease, never overwriting an existing release. It never deploys. The ordinary per-commit and `latest` images are unchanged. Stable promotion starts with a manually prepared, version-only `release/stable/<version>` draft from the exact published RC tree. The verifier checks the matching RC tag, immutable image and recorded prerelease evidence; further source changes need another RC. Stable publication remains blocked until there is trusted evidence of a separate green end-to-end run on the deployed RC for that exact tag, commit and digest. A successful CI image test alone is not that evidence; the removed `E2E_ON_START` option is not reintroduced. Deployment proposals are disabled by default.
-6. To opt in to a separate draft after verified publication, set the Forgejo Actions variable `FORGEHANDS_RC_DEPLOYMENT_DRAFT=1`, along with `FORGEHANDS_RC_DEPLOYMENT_REPOSITORY` (a distinct same-instance owner/repo), `FORGEHANDS_RC_DEPLOYMENT_BASE` (its branch), `FORGEHANDS_RC_DEPLOYMENT_FILE` (one YAML file), and `FORGEHANDS_RC_DEPLOYMENT_PREVIOUS_PIN` (the exact current image reference). Set `FORGEHANDS_RC_DEPLOYMENT_TOKEN` to a separate credential restricted to proposing branches and PRs in that repository. The step consumes this run’s verified release receipt, writes at most one exact image-pin change, and never merges or deploys it. A failure only blocks the proposal; it does not undo the already recorded release. Rotate the expected old pin for the next release after merging the draft.
+6. To opt in to a separate draft after verified publication, set the Forgejo Actions variable `FORGEHANDS_RC_DEPLOYMENT_DRAFT=1`, along with `FORGEHANDS_RC_DEPLOYMENT_REPOSITORY` (a distinct same-instance owner/repo), `FORGEHANDS_RC_DEPLOYMENT_BASE` (its branch), `FORGEHANDS_RC_DEPLOYMENT_FILE` (one YAML file), and `FORGEHANDS_RC_DEPLOYMENT_PREVIOUS_PIN` (the exact current image reference). Set `FORGEHANDS_RC_DEPLOYMENT_TOKEN` to a separate credential restricted to proposing branches and PRs in that repository. The step consumes this run’s verified release receipt, writes at most one exact image-pin change, and never merges or deploys it. A failure only blocks the proposal; it does not undo the already recorded release. Rotate the expected old pin for the next release after merging the draft. Each draft links to the changelog entry at the verified release commit. An RC draft also links to the release request found in the immutable proposal commit; if that request cannot be verified, the workflow leaves the deployment target untouched.
+
+The automatic **Verify RC merge** workflow can optionally post one comment on the original release issue when its exact merge CI remains unverified after the bounded wait. Set `FORGEHANDS_RC_MERGE_CI_FEEDBACK=1`, configure `FORGEHANDS_RC_MERGE_CI_REQUESTER` with the authorized release requester login, and provide `FORGEHANDS_RC_MERGE_CI_FEEDBACK_TOKEN` with issue-comment access only. The workflow rechecks the merge and the original command, never closes the issue, and never tags. Manual workflow dispatch and green checks do not post this comment. Activation is not implied by other RC feedback settings.
+
+When dispatching **Confirm ForgeHands release tag** for an RC, leave `release_issue` blank for no ticket writes. With `FORGEHANDS_RC_TICKET_FEEDBACK=1`, set it to the original signed request and configure the separate `FORGEHANDS_RC_TICKET_FEEDBACK_TOKEN`. The workflow comments only when the image alias is still absent after 60 minutes or it has confirmed the optional deployment draft. A comment neither closes the ticket nor approves deployment; a failed artifact check remains failed.
 
 The independently authorized **Confirm RC rollout** workflow can optionally report the result on its original request and close it only on success. A verified failure never qualifies for Stable. See [RC rollout confirmation](docs/e2e.md#confirm-the-rc-rollout-for-a-stable-release) for the opt-in variable and separate issue-write credential.
+
+For the enrolled primary ForgeHands repository, authenticated `/status` and `/status.json` show up to twelve recent release entries from bounded Forgejo reads. The view separates drafts, merge/tag progress, artifact receipts, deployment proposals and observed rollout confirmations. It reads a deployment repository only if that repository is in `ALLOWED_REPOS`, and does not appear on public status. It never grants approval or changes a release.
 
 #### Offline release-candidate rehearsal
 
@@ -508,6 +517,8 @@ A complete entry, with the optional parts:
 ```
 
 `tag_pattern` must contain exactly one literal `{version}`. `version_files`, `changelog_path` and `upgrade_notes_path` are safe repository-relative paths (no absolute, Windows rooted or drive-qualified paths, no `..` segment). `prerelease_identifier` is one SemVer prerelease identifier: ASCII letters, digits and hyphens, with no leading zero in a multi-digit all-numeric identifier. `artifact_check` is either `{"kind": "container", "image": "..."}` with optional `tag_forms`, or `{"kind": "npm", "package": "...", "registry": "https://..."}` without credentials. `deployment` names the target repository, file and `pin_pattern`. An invalid value stops the start with `RELEASE_REPOS[<repository>].<field>: ...`, which never echoes the rejected value.
+
+The protected npm verification workflow can optionally [comment on the verified release ticket after a registry timeout](docs/e2e.md#verify-a-published-npm-artifact). It is off by default and never closes the issue or starts a deployment.
 
 ### Humans, failures, housekeeping
 
@@ -1290,7 +1301,7 @@ The built release image passes isolated E2E tests in GitHub CI before publishing
 `DRY_RUN=1` receives and judges events as usual and changes nothing. Use it to try a new setup, a new route table or a new forge against real repositories, and to develop locally.
 
 - **Judged as usual:** scheduling, limits, dependencies, the merge policy, the verdict check. `/status` shows what would start, wait or merge.
-- **Only logged:** every write to the forge (comments, labels, reviews, merge, branch update, title change, issue close) as `DRY RUN, not sent: <method> <repository>/<path> <body>`, every OpenHands call that is not a read, and in webhook mode the forward. A job that would start ends as status `dry` with the first message it would have sent kept in the ledger as `dry_prompt`; it holds no slot. Reads stay real, with the real tokens.
+- **Only logged:** every write to the forge (comments, labels, reviews, merge, branch update, title change, issue close) as `DRY RUN, not sent: <method> <repository>/<path> <body>`, and every OpenHands call that is not a read. A job that would start ends as status `dry` with the first message it would have sent kept in the ledger as `dry_prompt`; it holds no slot. Reads stay real, with the real tokens.
 - **Narrowing it:** `DRY_RUN_REPOS=owner/repo,...` makes only those repositories dry and leaves the others live. Every entry must be in `ALLOWED_REPOS`, and it is an error without `DRY_RUN=1` (it would otherwise run live without a word). `DRY_RUN` takes `1` or `0`, nothing else.
 - **Seeing it:** a warning at start, a banner on `/status`, `dry_run` in `/status.json` (repositories and the latest 200 would-be writes, in memory), and the counter `forgehands_dry_run_writes_total`.
 - **Limits:** the dry job finishes at once, so concurrency over a run's duration is not simulated, and what depends on a write (a label that stays, an issue that closes) does not happen, so later events see the unchanged forge. The request body to OpenHands (it carries `AGENT_SECRETS`) is never logged, but `/status.json` shows up to 300 characters of would-be comment bodies: keep it behind `STATUS_TOKEN` or a proxy.
@@ -1310,7 +1321,7 @@ See [SECURITY.md](SECURITY.md) for the trust model in full.
 - A GitLab webhook with a signing token (`whsec_...`) is checked by HMAC like Forgejo and Gitea. With a plain secret token it is authenticated by a shared token in clear, which is weaker; see GitLab setup.
 - `STATUS_TOKEN` protects the status page, the dashboard and the metrics. Without it they are closed, unless `STATUS_PUBLIC=1` opens them on purpose.
 - The delivery store and the ledger are local JSON files: **single instance only**. Use a shared atomic database before scaling out.
-- Retries rely on the forge's retries or a manual redelivery. A failure after OpenHands accepted a webhook-mode request but before ForgeHands recorded it can cause a duplicate; configure OpenHands's `event_id_header` for defense in depth. There is no durable outgoing queue in webhook mode: if OpenHands is down the answer is HTTP 502.
+- Retries rely on the forge's retries or a manual redelivery. A failure after a delivery was accepted but before ForgeHands recorded it can cause a duplicate; the ledger and the delivery store keep what they have seen.
 
 ## Stability and versioning
 

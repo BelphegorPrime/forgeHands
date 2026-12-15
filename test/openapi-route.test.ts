@@ -4,21 +4,30 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { Dispatcher } from '../src/agent/dispatch.ts';
 import { createApp } from '../src/server/app.ts';
 import { DeliveryStore } from '../src/store/deliveries.ts';
+import { JobStore } from '../src/store/jobs.ts';
 import { loadConfig } from '../src/config.ts';
 
 async function serve(extra, run) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-openapi-'));
   const config = loadConfig({
     FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
-    OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-    OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/endpoint',
+    OPENHANDS_API_KEY: 'openhands-test-key-long-enough',
+    OPENHANDS_API_URL: 'http://127.0.0.1:9999/',
+    LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } }),
     ALLOWED_REPOS: 'owner/repo',
     DATA_FILE: join(dir, 'deliveries.json'),
+    JOBS_FILE: join(dir, 'jobs.json'),
     ...extra,
   });
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, { error() {} });
+  const logger = { error() {}, log() {} };
+  const upstream = async () => {
+    throw new Error('unexpected upstream request');
+  };
+  const dispatcher = new Dispatcher(config, new JobStore(config.jobsFile), upstream, logger, Date.now);
+  const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     await run('http://127.0.0.1:' + server.address().port);

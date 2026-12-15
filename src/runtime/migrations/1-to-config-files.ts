@@ -5,7 +5,6 @@ import { MigrationStep } from './step.ts';
 
 const secretNames = [
   'FORGE_WEBHOOK_SECRET',
-  'OPENHANDS_WEBHOOK_SECRET',
   'FORGE_TOKEN',
   'OPENHANDS_API_KEY',
   'STATUS_TOKEN',

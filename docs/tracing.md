@@ -5,8 +5,7 @@ opt-in and off by default. It is trace export only: ForgeHands does not export O
 metrics or logs, and this does not change the existing Prometheus `/metrics` endpoint
 (see [docs/otel-collector.md](otel-collector.md) for that separate metrics setup).
 
-Webhook Mode ignores these settings. Tracing is available in Direct Mode
-(`OPENHANDS_API_URL` set).
+Tracing is available whenever ForgeHands runs, since Direct Mode is its only mode.
 
 ## Enable it
 
@@ -56,7 +55,7 @@ forgejo.webhook
 ```
 
 - `forgejo.webhook` covers the normalized, signed, authorized and newly claimed
-  delivery. Rejected or duplicate requests, other forges, and Webhook Mode emit no span.
+  delivery. Rejected or duplicate requests and other forges emit no span.
 - `dispatch.queue_wait` runs from enqueue to the first admitted dispatch attempt. Its
   duration therefore includes queue and dependency holds, and a clock skew is clamped
   to zero.

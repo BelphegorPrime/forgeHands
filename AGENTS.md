@@ -32,7 +32,7 @@ For a quick operational reference, start at the [OKF knowledge index](knowledge/
 - A behaviour change updates its README section in the same pull request.
 - An API change (a route, a parameter, a status code, or a field of /status.json or /api/dashboard) updates openapi.yaml in the same pull request; the tests in test/openapi-*.test.ts check it.
 - The primary repository is on Forgejo; GitHub is a push mirror that builds the image (`.github/workflows/ghcr.yml`). Branches and pull requests go to Forgejo only, since the mirror overwrites anything pushed to GitHub.
-- Releases are a separate `chore: release vX.Y.Z` commit that bumps `package.json` and `package-lock.json` and adds the release's section to `CHANGELOG.md`, made by the maintainer. Feature branches leave the version alone. A change an operator has to act on also gets a section in `docs/UPGRADING.md`, written in its own pull request. A prerelease image is tagged without the leading `v` (`1.0.0-rc.1`), a final one with it (`v1.0.0`).
+- Releases are a separate `chore: release vX.Y.Z` commit that bumps `package.json` and `package-lock.json` and adds the release's section to `CHANGELOG.md`, made by the maintainer. Feature branches leave the version alone. A change an operator has to act on also gets a section in `docs/UPGRADING.md`, written in the same pull request as the change, or in a pull request of its own when the change is a release's. A prerelease image is tagged without the leading `v` (`1.0.0-rc.1`), a final one with it (`v1.0.0`).
 
 ## Working unattended
 

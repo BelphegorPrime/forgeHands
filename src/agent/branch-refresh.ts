@@ -3,7 +3,7 @@
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, PushEvent } from '../types.ts';
 import { prKey, ticketKey } from '../utils/keys.ts';

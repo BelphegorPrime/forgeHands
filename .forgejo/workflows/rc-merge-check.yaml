@@ -1,4 +1,4 @@
-# Separate from ordinary CI and deliberately read-only. This workflow does not
+# Separate from ordinary CI. The merge gate is read-only. This workflow does not
 # provision a publishing secret or create tags, releases, images or deployments.
 name: Verify RC merge
 
@@ -14,11 +14,15 @@ on:
         description: "Exact approved merge commit (40 hex characters)"
         required: true
 
+concurrency:
+  group: forgehands-rc-merge-check-${{ inputs.pull_request || github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   verify:
     if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && github.event.pull_request.merged && github.event.pull_request.base.ref == 'master' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.event.pull_request.head.ref, 'release/rc/') || startsWith(github.event.pull_request.head.ref, 'release/stable/')))
     runs-on: docker
-    timeout-minutes: 18
+    timeout-minutes: 20
     container:
       image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
     steps:
@@ -38,6 +42,7 @@ jobs:
           git -c http.extraheader="Authorization: token $TOKEN" fetch -q --tags "${SERVER}/${REPO}.git" refs/heads/master:refs/remotes/origin/master
           git checkout -q --detach refs/remotes/origin/master
       - name: Verify the exact RC merge with live evidence
+        id: evidence
         env:
           FORGEJO_TOKEN: ${{ github.token }}
           FORGEJO_SERVER_URL: ${{ github.server_url }}
@@ -56,11 +61,29 @@ jobs:
               printf '%s\n' "$result"
               exit 0
             fi
-            case "$result" in
-              *forgejo_merge_ci_not_green*|*image_merge_ci_not_green*|*ambiguous_image_ci*|*evidence_service_unavailable*)
+            reason="$(node --input-type=module -e 'try { const row = JSON.parse(process.argv[1]); if (row.status === "blocked" && typeof row.reason === "string") process.stdout.write(row.reason); } catch {}' "$result")"
+            case "$reason" in
+              forgejo_merge_ci_not_green|image_merge_ci_not_green|ambiguous_image_ci|evidence_service_unavailable|incomplete_image_checks|merge_ci_not_green)
                 sleep 30 ;;
               *) printf '%s\n' "$result"; exit 1 ;;
             esac
           done
+          printf 'wait_reason=%s\n' "$reason" >> "$GITHUB_OUTPUT"
           printf '%s\n' "$result"
           exit 1
+
+      - name: Report missing or failing CI to the original RC issue
+        if: ${{ failure() && github.event_name == 'pull_request' && steps.evidence.outputs.wait_reason != '' && vars.FORGEHANDS_RC_MERGE_CI_FEEDBACK == '1' }}
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+          FORGEJO_SERVER_URL: ${{ github.server_url }}
+          FORGEJO_REPOSITORY: ${{ github.repository }}
+          RC_WORKFLOW_EVENT: ${{ github.event_name }}
+          RC_WORKFLOW_RUN_ID: ${{ github.run_id }}
+          RC_MERGE_CI_PR: ${{ github.event.pull_request.number }}
+          RC_MERGE_CI_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          RC_MERGE_CI_WAIT_REASON: ${{ steps.evidence.outputs.wait_reason }}
+          RC_MERGE_CI_FEEDBACK: ${{ vars.FORGEHANDS_RC_MERGE_CI_FEEDBACK }}
+          RC_MERGE_CI_REQUESTER: ${{ vars.FORGEHANDS_RC_MERGE_CI_REQUESTER }}
+          RC_MERGE_CI_FEEDBACK_TOKEN: ${{ secrets.FORGEHANDS_RC_MERGE_CI_FEEDBACK_TOKEN }}
+        run: node tools/rc-merge-ci-ticket.ts

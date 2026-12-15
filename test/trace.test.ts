@@ -10,7 +10,6 @@ import { env } from './helpers/direct.ts';
 
 function traceConfig(settings: NodeJS.ProcessEnv): TraceConfig {
   const config = loadConfig(env(settings));
-  assert.equal(config.mode, 'direct');
   return config.tracing;
 }
 
@@ -117,16 +116,7 @@ test('default and disabled overrides send zero requests even with SDK environmen
   assert.equal(requests.length, 0);
 });
 
-test('Webhook Mode ignores tracing settings and initialization failures fall back without logging raw values', async () => {
-  const config = loadConfig({
-    ALLOWED_REPOS: 'owner/repo',
-    FORGE_WEBHOOK_SECRET: 'forge-webhook-test-secret',
-    OPENHANDS_WEBHOOK_SECRET: 'openhands-webhook-test-secret',
-    OPENHANDS_WEBHOOK_URL: 'https://openhands.example.test/hooks',
-    OTEL_EXPORTER_OTLP_ENDPOINT: 'private-canary',
-  });
-  assert.equal(config.mode, 'webhook');
-  assert.ok(!('tracing' in config));
+test('initialization failures fall back to no tracing without logging raw values', async () => {
   const { createTracing, noTracing } = await import('../src/trace.ts');
   const diagnostics: unknown[][] = [];
   assert.equal(

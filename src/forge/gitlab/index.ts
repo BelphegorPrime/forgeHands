@@ -28,6 +28,7 @@ import {
   readCappedBody,
 } from '../knowledge.ts';
 import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
+import { readGitlabReleaseRange } from './release-range.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 
 export interface GitlabConfig {
@@ -324,7 +325,8 @@ export class GitlabForge implements Forge {
     return toPull(await this.call(repository, 'GET', '/merge_requests/' + number), repository);
   }
   async listPulls(repository: string, { state, limit, sort, page }: ListPullsOptions): Promise<PullRequest[]> {
-    const order = '&order_by=updated_at&sort=desc&per_page=' + Math.min(limit, 100) + (page === undefined ? '' : '&page=' + page);
+    const order =
+      '&order_by=updated_at&sort=desc&per_page=' + Math.min(limit, 100) + (page === undefined ? '' : '&page=' + page);
     // Forgejo's "closed" includes merged ones, GitLab keeps them apart.
     const states = state === 'open' ? ['opened'] : state === 'closed' ? ['closed', 'merged'] : ['all'];
     const lists = await Promise.all(
@@ -493,13 +495,63 @@ export class GitlabForge implements Forge {
 
   // Pages of 50 until an empty one: a server may cap the page size below the limit asked for, so a short page does not end the list.
   async listTags(repository: string): Promise<string[]> {
-    const names: string[] = [];
-    for (let page = 1; ; page++) {
+    const names = new Set<string>();
+    for (let page = 1; page <= 20; page++) {
       const list: Json = await this.call(repository, 'GET', '/repository/tags?per_page=50&page=' + page);
-      const entries = Array.isArray(list) ? list : [];
-      if (entries.length === 0) return names;
-      for (const entry of entries) names.push(String(entry?.name));
+      if (!Array.isArray(list) || list.length > 50) throw new Error('invalid_gitlab_tag_page');
+      if (list.length === 0) return [...names];
+      for (const entry of list) {
+        const name = entry?.name;
+        if (typeof name !== 'string' || name.trim() !== name || !name || names.has(name))
+          throw new Error('invalid_gitlab_tag_page');
+        names.add(name);
+      }
     }
+    throw new Error('incomplete_gitlab_tag_history');
+  }
+  readVerifiedReleaseRange(repository: string, baselineTag: string) {
+    return readGitlabReleaseRange(this.call, repository, baselineTag);
+  }
+  async getReleaseIssue(repository: string, number: number): Promise<Issue> {
+    const issue = await this.call(repository, 'GET', '/issues/' + number);
+    if (
+      issue?.iid !== number ||
+      (issue.state !== 'opened' && issue.state !== 'closed') ||
+      (issue.issue_type != null && issue.issue_type !== 'issue') ||
+      issue.pull_request != null ||
+      typeof issue.title !== 'string' ||
+      (issue.description != null && typeof issue.description !== 'string') ||
+      !Array.isArray(issue.labels) ||
+      !issue.labels.every((label: unknown) => typeof label === 'string' && label.length > 0) ||
+      new Set(issue.labels).size !== issue.labels.length
+    )
+      throw new Error('invalid_gitlab_release_issue');
+    return toIssue(issue);
+  }
+  async releaseDependencies(repository: string, number: number): Promise<readonly { state: 'open' | 'closed' }[]> {
+    const states: { state: 'open' | 'closed' }[] = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= 10; page++) {
+      const links: Json = await this.call(repository, 'GET', '/issues/' + number + '/links?per_page=50&page=' + page);
+      if (!Array.isArray(links) || links.length > 50) throw new Error('invalid_gitlab_release_links');
+      if (links.length === 0) return states;
+      for (const link of links) {
+        if (
+          !Number.isSafeInteger(link?.project_id) ||
+          link.project_id <= 0 ||
+          !Number.isSafeInteger(link.iid) ||
+          link.iid <= 0 ||
+          !['relates_to', 'blocks', 'is_blocked_by'].includes(link.link_type) ||
+          (link.state !== 'opened' && link.state !== 'closed')
+        )
+          throw new Error('invalid_gitlab_release_links');
+        const key = link.project_id + ':' + link.iid + ':' + link.link_type;
+        if (seen.has(key)) throw new Error('incomplete_gitlab_release_links');
+        seen.add(key);
+        if (link.link_type === 'is_blocked_by') states.push({ state: link.state === 'closed' ? 'closed' : 'open' });
+      }
+    }
+    throw new Error('incomplete_gitlab_release_links');
   }
   async getIssue(repository: string, number: number): Promise<Issue> {
     return toIssue(await this.call(repository, 'GET', '/issues/' + number));

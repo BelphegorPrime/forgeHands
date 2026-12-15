@@ -304,7 +304,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DuplicateDelivery" }
         "202":
-          description: Event ignored, handled in direct mode (for example queued), dry-run, or forwarded.
+          description: Event ignored, queued by the dispatcher, or dry-run.
           content:
             application/json:
               schema:
@@ -338,14 +338,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error", properties: { error: { const: enqueue_failed } } }
-        "502":
-          description: OpenHands rejected the forwarded delivery or could not be reached.
-          content:
-            application/json:
-              schema:
-                oneOf:
-                  - $ref: "#/components/schemas/UpstreamRejected"
-                  - { $ref: "#/components/schemas/Error", properties: { error: { const: upstream_unavailable } } }
         "503":
           description: Another request is processing this delivery, or the Forgejo RC proposal handoff is unavailable or unconfirmed.
           content:
@@ -930,12 +922,6 @@ components:
       properties:
         error: { const: status_closed }
         message: { type: string }
-    UpstreamRejected:
-      $ref: "#/components/schemas/Error"
-      required: [status_code]
-      properties:
-        error: { const: upstream_rejected }
-        status_code: { type: integer }
     DeliveryId:
       type: string
       pattern: "^[a-zA-Z0-9_-]{1,160}$"
@@ -960,8 +946,8 @@ components:
       properties:
         status:
           type: string
-          description: Direct-mode result, or `dry_run` or `forwarded` in webhook mode.
-          examples: [queued, dry_run, forwarded, recorded, proposal_dispatched]
+          description: Direct-mode result, or `dry_run`.
+          examples: [queued, dry_run, recorded, proposal_dispatched]
         delivery_id: { $ref: "#/components/schemas/DeliveryId" }
     AttemptLatency:
       type: object
@@ -1078,6 +1064,25 @@ components:
           risk_assessments,
         ]
       properties:
+        npm_artifacts:
+          description: Observed npm verification outcomes from the explicitly mounted read-only journal. Authenticated status only; not release approval.
+          oneOf:
+            - type: object
+              required: [state]
+              properties:
+                state: { const: unavailable }
+            - type: object
+              required: [state, verified, blocked, latest]
+              properties:
+                state: { const: observed }
+                verified: { type: integer, minimum: 0 }
+                blocked: { type: integer, minimum: 0 }
+                latest:
+                  type: [object, "null"]
+                  required: [status, observed_at]
+                  properties:
+                    status: { enum: [verified, blocked] }
+                    observed_at: { type: string, format: date-time }
         control: { $ref: "#/components/schemas/StatusControlSnapshot" }
         generated: &statusGenerated { type: string }
         limits: &statusLimits

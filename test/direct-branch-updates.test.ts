@@ -93,11 +93,11 @@ test('a push to the default branch is an event; other branches, deletions, other
 test('nothing is looked at before the default branch has been quiet; a newer push starts the wait again and brings the newest tip', async () => {
   const newer = 'c'.repeat(40);
   const { dispatcher, forgejo } = await buildBranches([pull(34, { merge_base: TIP })]);
-  assert.equal(dispatcher.onMainMoved(movedEvent()), 'scheduled');
+  assert.equal(dispatcher.branchRefresher.onMainMoved(movedEvent()), 'scheduled');
   ctx.clock += 30000;
   await dispatcher.tick();
   assert.deepEqual(forgejo.calls, []);
-  dispatcher.onMainMoved(movedEvent(newer));
+  dispatcher.branchRefresher.onMainMoved(movedEvent(newer));
   ctx.clock += 40000; // 70 s after the first push, 40 s after the second
   await dispatcher.tick();
   assert.deepEqual(forgejo.calls, []);
@@ -125,7 +125,7 @@ test('a pull request that is behind, unapproved and unreviewed is brought up to 
     ['POST ' + API + '/pulls/34/update']: {},
   };
   const { dispatcher, forgejo } = await buildBranches(pulls, routes);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), ['34']);
   assert.equal(forgejo.calls.find((call) => call.path.endsWith('/update')).search, '?style=rebase');
@@ -154,7 +154,7 @@ test('a pull request with a NOT OK review is still brought up to date, one an ag
     event: event('ai:ready', 26),
   });
   // pull(34) belongs to issue 26: its worker is running
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), ['42']);
 });
@@ -166,7 +166,7 @@ test('a pull request whose files the default branch did not touch is left alone:
     ['POST ' + API + '/pulls/34/update']: {},
   };
   const { dispatcher, forgejo } = await buildBranches([pull(34)], routes);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), []);
   // the same file (or a rename of it) on both sides: updated
@@ -179,7 +179,7 @@ test('a pull request whose files the default branch did not touch is left alone:
       ['GET ' + API + '/compare/' + OLD_BASE + '...' + TIP]: { total_commits: 1, files: main },
       ['POST ' + API + '/pulls/34/update']: {},
     });
-    overlap.dispatcher.onMainMoved(movedEvent());
+    overlap.dispatcher.branchRefresher.onMainMoved(movedEvent());
     await afterDelay(overlap.dispatcher);
     assert.deepEqual(updates(overlap.forgejo), ['34'], mine[0]);
   }
@@ -199,7 +199,7 @@ test('when the files cannot be compared reliably the pull request is updated as 
       ...routes,
       ['POST ' + API + '/pulls/34/update']: {},
     });
-    dispatcher.onMainMoved(movedEvent());
+    dispatcher.branchRefresher.onMainMoved(movedEvent());
     await afterDelay(dispatcher);
     assert.deepEqual(updates(forgejo), ['34']);
   }
@@ -214,7 +214,7 @@ test('while CI runs on the head commit the update is postponed and tried again l
     ['POST ' + API + '/pulls/34/update']: {},
   };
   const { dispatcher, forgejo } = await buildBranches([pull(34)], routes);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), []);
   await afterDelay(dispatcher);
@@ -230,10 +230,10 @@ test('a pull request is updated at most once per BRANCH_UPDATE_MIN_INTERVAL_MINU
   const routes = { ...noReview(34), ...filesRoutes(34, ['a'], ['a']), ['POST ' + API + '/pulls/34/update']: {} };
   const { dispatcher, forgejo, config } = await buildBranches([pull(34)], routes);
   assert.equal(config.branchUpdateMinIntervalMs, 30 * 60000);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), ['34']);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.deepEqual(updates(forgejo), ['34']); // too soon
   ctx.clock += 30 * 60000;
@@ -284,7 +284,7 @@ test('an approved pull request that conflicts gets a conflict round; without a c
       { ['POST ' + API + '/pulls/34/update']: { __status: 409 } },
     );
     for (const job of jobs.list()) jobs.remove(job.id); // (the ledger file is shared by the cases)
-    dispatcher.onMainMoved(movedEvent());
+    dispatcher.branchRefresher.onMainMoved(movedEvent());
     await afterDelay(dispatcher);
     assert.equal(updates(forgejo).length, expected);
     assert.equal(jobs.list().filter((job) => job.label === 'pr:conflict').length, expected, JSON.stringify(over));
@@ -298,7 +298,7 @@ test('a rebase that conflicts becomes a conflict round of the worker, once per m
     ['GET ' + API + '/issues/34/labels']: [],
   };
   const { dispatcher, jobs, forgejo } = await buildBranches([pull(34)], routes);
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   const job = jobs.list().find((entry) => entry.label === 'pr:conflict');
   assert.equal(job.key, 'owner/hello#26:pr:conflict:aaaaaaaa');
@@ -322,7 +322,7 @@ test('a rebase that conflicts becomes a conflict round of the worker, once per m
       entry.finished = ctx.clock;
     }
   });
-  dispatcher.onMainMoved(movedEvent());
+  dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(dispatcher);
   assert.equal(jobs.list().filter((entry) => entry.label === 'pr:conflict').length, 1);
   assert.deepEqual(
@@ -336,7 +336,7 @@ test('a failing update that is not a conflict starts nothing; without a conflict
     ...noReview(34),
     ['POST ' + API + '/pulls/34/update']: { __status: 500 },
   });
-  failing.dispatcher.onMainMoved(movedEvent());
+  failing.dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(failing.dispatcher);
   assert.equal(failing.jobs.list().length, 0);
   assert.deepEqual(failing.forgejo.wrote(), ['POST /pulls/34/update']); // the attempt only: no comment, no label, no round
@@ -350,7 +350,7 @@ test('a failing update that is not a conflict starts nothing; without a conflict
     { ...noReview(34), ['POST ' + API + '/pulls/34/update']: { __status: 409 }, ...human },
     { LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: WORKER, tier: 'free' } }), HUMAN_LOGIN: 'marcel' },
   );
-  noRoute.dispatcher.onMainMoved(movedEvent());
+  noRoute.dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(noRoute.dispatcher);
   assert.equal(noRoute.jobs.list().length, 0);
   assert.match(
@@ -375,7 +375,7 @@ test('a failing update that is not a conflict starts nothing; without a conflict
     created: ctx.clock - 1,
     event: prEvent(),
   });
-  used.dispatcher.onMainMoved(movedEvent());
+  used.dispatcher.branchRefresher.onMainMoved(movedEvent());
   await afterDelay(used.dispatcher);
   assert.equal(used.jobs.list().filter((entry) => entry.label === 'pr:conflict').length, 1);
   assert.match(commentsOf(used.forgejo)[0], /CONFLICT_ROUNDS=1 is used up/);
@@ -383,7 +383,7 @@ test('a failing update that is not a conflict starts nothing; without a conflict
 
 test('with UPDATE_BRANCHES=0 or without Forgejo access a push does nothing', async () => {
   const off = await buildBranches([pull(34)], noReview(34), { UPDATE_BRANCHES: '0' });
-  assert.equal(off.dispatcher.onMainMoved(movedEvent()), 'branch_updates_off');
+  assert.equal(off.dispatcher.branchRefresher.onMainMoved(movedEvent()), 'branch_updates_off');
   await afterDelay(off.dispatcher);
   assert.deepEqual(off.forgejo.calls, []);
 });

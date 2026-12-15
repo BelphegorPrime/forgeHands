@@ -1,6 +1,6 @@
 import { INFRA_KINDS } from '../../agent/infra-failure.ts';
 import { revertRate } from '../../agent/revert-rate.ts';
-import type { JobLedger, JobStore } from '../../store/jobs.ts';
+import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, Job, MergeRecord } from '../../types.ts';
 import { repositoryOfKey } from '../../utils/keys.ts';
 import { percentile } from '../../utils/stats.ts';

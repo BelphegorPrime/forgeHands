@@ -44,7 +44,12 @@ async function fetchObject(
   url: URL,
   headers: Record<string, string> = {},
 ): Promise<Record<string, unknown> | null> {
-  const response = await send(url, { signal: AbortSignal.timeout(10_000), redirect: 'error', headers });
+  let response: Response;
+  try {
+    response = await send(url, { signal: AbortSignal.timeout(10_000), redirect: 'error', headers });
+  } catch {
+    throw new Error('evidence_service_unavailable');
+  }
   requireThat(response.ok, 'evidence_service_unavailable');
   const bytes = await response.text();
   requireThat(bytes.length <= 1_000_000, 'evidence_response_too_large');
@@ -57,6 +62,7 @@ interface MergeCheckRuntime {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   send?: typeof fetch;
+  onVerifiedIdentity?: () => void;
   // Supplied only by a trusted host integration, never by CLI inputs or persisted status.
   rollout?: Pick<ObserverPolicy, 'architecture' | 'scenarios'> & { host: Parameters<typeof observeDeployedRc>[1] };
 }
@@ -166,6 +172,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
     'release_version_unchanged',
   );
 
+  runtime.onVerifiedIdentity?.();
   const tag = 'v' + version;
   const combined = await fetchObject(send, new URL('commits/' + mergeSha + '/status', api), forgeHeaders);
   requireThat(
@@ -270,6 +277,7 @@ export async function checkReleaseMerge([prText, approvedSha, extra]: string[], 
       env.RC_ROLLOUT_RUN_ID && env.RC_WORKFLOW_REF === 'refs/heads/master' && env.RC_PUBLISH_APPROVER
         ? await readOperatorRolloutConfirmation(
             {
+              repository,
               api,
               token: FORGEJO_TOKEN,
               runId: env.RC_ROLLOUT_RUN_ID,

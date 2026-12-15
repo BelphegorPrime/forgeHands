@@ -93,13 +93,12 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
           previousProblem = '';
           return;
         }
-        if (config.mode !== 'direct' || changed.some((key) => !liveNames.has(key))) {
+        if (changed.some((key) => !liveNames.has(key))) {
           problem('ForgeHands config not reloaded: changes include restart-only settings.');
           return;
         }
         // Validate the entire candidate before assigning even a single field.
         const candidate = loadConfig(next, { error: () => {} }, environment);
-        if (candidate.mode !== 'direct') return;
         for (const field of liveFields) applyField(config, candidate, field);
         effective = next;
         previousProblem = '';
@@ -195,7 +194,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
       (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
     ),
   });
-  const jobs = config.mode === 'direct' ? config.jobsFile : null;
+  const jobs = config.jobsFile;
   scope.register<JobStore | null>(jobStore, {
     useFactory: instanceCachingFactory((scope) =>
       jobs === null ? null : new JobStore(jobs, logger, scope.resolve<FileService>(fileService)),

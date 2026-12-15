@@ -84,7 +84,7 @@ An invalid, missing or unreadable file leaves the last good configuration
 active. Save changes to live settings separately from mounts, credentials,
 routes and other startup-only settings. If a save includes any effective
 startup-only change, ForgeHands applies none of it until restart and logs
-why without logging file contents. Webhook mode still requires a restart.
+why without logging file contents.
 
 ## Configuration migrations
 

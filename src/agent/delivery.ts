@@ -1,13 +1,15 @@
 // What a run that ended left behind: a worker run must leave a pull request, a comment or a closed issue (else it runs once more, escalates or
 // goes to the human), and a review run must leave a verdict.
+import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
 import type { Facts } from '../notify/texts.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Comment, Forge, Issue, PullRequest } from '../types/forge.ts';
 import type { AttemptRecord, DirectConfig, ForgeEvent, Job, Json, Logger } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { agentBranch, pullBranch } from './bot.ts';
+import { controlBlocks } from './control.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { classifyCloneHandback } from './clone-handback.ts';
 import { classifyHandback, type HandbackRouter, handbackOf } from './handback.ts';
@@ -98,6 +100,29 @@ export class DeliveryCheck {
     if (!job.round_start_head) return 'unknown';
     const head = await this.readRoundHead(job);
     return !head ? 'unknown' : head === job.round_start_head ? 'unchanged' : 'changed';
+  }
+
+  // Only a worker on a plain issue, with a worker token and outside a dry run, has a scope to compare: its baseline is read before the start.
+  wantsScopeEvidence(job: Job): boolean {
+    const { config } = this.host;
+    const route = config.routes.get(job.label);
+    const secrets = config.agentSecrets;
+    const hasWorkerToken = Boolean(
+      secrets[forgeTraits(config).tokenSecret] || (route?.forgejoTokenSecret && secrets[route.forgejoTokenSecret]),
+    );
+    return (
+      job.status === 'queued' &&
+      !controlBlocks(this.host.jobs, job) &&
+      job.event.type !== 'epic.done' &&
+      !config.epicLabels.has(job.label) &&
+      !job.event.bot &&
+      !job.event.same_head_review &&
+      !job.event.pull_request &&
+      route?.kind === 'issue' &&
+      hasWorkerToken &&
+      !this.host.isPlannerLabel(job.label) &&
+      !isDry(config, job.event.repository.full_name)
+    );
   }
 
   // Keep the result attempt-local until the start has succeeded and its worker identity has been confirmed.

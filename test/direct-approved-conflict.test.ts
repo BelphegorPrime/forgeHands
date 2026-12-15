@@ -28,14 +28,14 @@ for (const [title, mergeable] of [
 ]) {
   test(`approved ${title} (mergeable=${mergeable}) is not updated`, async () => {
     const { dispatcher, forgejo } = await buildBranches([conflicting]);
-    await dispatcher.refreshPull(movedEvent(), { ...conflicting, title, mergeable }, TIP);
+    await dispatcher.branchRefresher.refreshPull(movedEvent(), { ...conflicting, title, mergeable }, TIP);
     assert.equal(updates(forgejo).length, 0);
   });
 }
 
 test('approved conflict tries the forge first; HTTP 409 queues one conflict round', async () => {
   const { dispatcher, forgejo, jobs } = await buildBranches([conflicting], { [update]: { __status: 409 } });
-  await dispatcher.refreshPull(movedEvent(), conflicting, TIP);
+  await dispatcher.branchRefresher.refreshPull(movedEvent(), conflicting, TIP);
   assert.equal(updates(forgejo).length, 1);
   assert.deepEqual(
     jobs.list().map((job) => job.label),
@@ -74,7 +74,7 @@ test('successful update clears approval and only the rewritten head gets a revie
     { LABEL_ROUTES: JSON.stringify({ 'ci:success': { profile: REVIEWER, on: 'ci_success' } }) },
   );
   const event = movedEvent();
-  await dispatcher.refreshPull(event, conflicting, TIP);
+  await dispatcher.branchRefresher.refreshPull(event, conflicting, TIP);
   assert.equal(updates(forgejo).length, 1);
   assert.deepEqual(pulls[0].labels, []);
   assert.equal(jobs.list().length, 0);

@@ -1,6 +1,6 @@
 import type { Status } from '../server/status.ts';
 import { humanWaitRows } from '../server/status.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
 import type { OperatorEntry } from './operator.ts';

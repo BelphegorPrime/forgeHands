@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { verifyPublishedRcImage } from '../../tools/rc-image-check.ts';
+import { verifyPublishedRcImage, waitForPublishedRcImage } from '../../tools/rc-image-check.ts';
 
 const tag = 'v1.0.0-rc.9';
 const version = tag.slice(1);
@@ -90,11 +90,70 @@ test('published RC image evidence binds both platform configs and the immutable 
 
 test('missing release alias, a stale platform, corrupted blobs and unsafe redirects block image evidence', async () => {
   for (const [mode, reason] of [
-    ['missing', 'image_registry_unavailable'],
+    ['missing', 'image_release_alias_not_found'],
     ['stale-arm', 'image_revision_or_version_mismatch'],
     ['wrong-bytes', 'image_digest_mismatch'],
     ['unsafe-redirect', 'unsafe_image_redirect'],
   ] as const) {
     await assert.rejects(verifyPublishedRcImage(tag, revision, fixture(mode).fetcher), new RegExp(reason));
+  }
+});
+
+test('publication wait verifies a late alias and preserves the exact tag and commit', async () => {
+  let checks = 0;
+  let time = 0;
+  const wait = async (ms: number) => {
+    time += ms;
+  };
+  const result = await waitForPublishedRcImage(
+    tag,
+    revision,
+    async (t, r) => {
+      assert.equal(t, tag);
+      assert.equal(r, revision);
+      return verifyPublishedRcImage(t, r, fixture(++checks <= 2 ? 'missing' : 'ok').fetcher);
+    },
+    () => time,
+    wait,
+  );
+  assert.equal(checks, 3);
+  assert.equal(time, 45_000);
+  assert.equal(result.commitSha, revision);
+});
+
+test('missing alias produces a distinct timeout after 60 minutes; auth and content errors fail immediately', async () => {
+  let time = 0;
+  let checks = 0;
+  const wait = async (ms: number) => {
+    time += ms;
+  };
+  await assert.rejects(
+    waitForPublishedRcImage(
+      tag,
+      revision,
+      async () => {
+        checks++;
+        throw new Error('image_release_alias_not_found');
+      },
+      () => time,
+      wait,
+    ),
+    /image_release_alias_timeout/,
+  );
+  assert.equal(time, 60 * 60_000);
+  assert.ok(checks > 2 && checks < 70);
+  for (const reason of ['image_registry_unavailable', 'image_digest_mismatch', 'image_revision_or_version_mismatch']) {
+    await assert.rejects(
+      waitForPublishedRcImage(
+        tag,
+        revision,
+        async () => {
+          throw new Error(reason);
+        },
+        () => time,
+        async () => assert.fail('must not sleep for ' + reason),
+      ),
+      new RegExp(reason),
+    );
   }
 });

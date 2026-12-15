@@ -3,7 +3,7 @@ import type { RevertKeeper } from './revert-keeper.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 import type { TicketCleanup } from './ticket-cleanup.ts';
 import type { Forge } from '../forge/index.ts';
-import type { JobStore } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Logger, PushEvent } from '../types.ts';
 import { issueOfBranch, pullBranch } from './bot.ts';
 import { ticketKey } from '../utils/keys.ts';
@@ -12,17 +12,17 @@ import { ticketKey } from '../utils/keys.ts';
 export interface MergedTicketsHost {
   readonly config: DirectConfig;
   readonly forge: Forge;
-  readonly jobs: JobStore;
+  readonly jobs: JobLedger;
   readonly logger: Logger;
   readonly now: () => number;
   readonly waitKeeper: WaitKeeper;
   readonly revertKeeper: RevertKeeper;
   readonly ticketCleanup: TicketCleanup;
-  noteTicket(ticket: string, patch: Parameters<JobStore['noteTicket']>[1]): void;
+  noteTicket(ticket: string, patch: Parameters<JobLedger['noteTicket']>[1]): void;
 }
 
 // Whether the ledger saw the ticket closed after its pull request was merged at `mergedAt`.
-export function closedSinceMerge(jobs: JobStore, ticket: string, mergedAt: number): boolean {
+export function closedSinceMerge(jobs: JobLedger, ticket: string, mergedAt: number): boolean {
   if (!Number.isFinite(mergedAt)) return false;
   return jobs
     .list()

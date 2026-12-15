@@ -7,6 +7,7 @@ export interface VerifiedReleaseReceipt {
   commitSha: string;
   image: string;
   digest: string;
+  source?: { issue?: number; changelogLine: number };
 }
 
 export interface DeploymentDraftPolicy {
@@ -81,6 +82,22 @@ export async function proposeDeploymentDraft(
   )
     return block('invalid_deployment_release_receipt');
 
+  const sourceProof = receipt.source;
+  if (
+    sourceProof &&
+    (!Number.isSafeInteger(sourceProof.changelogLine) ||
+      sourceProof.changelogLine < 1 ||
+      (sourceProof.issue !== undefined && (!Number.isSafeInteger(sourceProof.issue) || sourceProof.issue < 1)))
+  )
+    return block('invalid_deployment_release_source');
+
+  const sourceRepo = 'https://git.szb.marcel.codes/marcel/forgeHands';
+  const backlinks = sourceProof
+    ? [
+        ...(sourceProof.issue ? ['Release request: ' + sourceRepo + '/issues/' + sourceProof.issue] : []),
+        'Changelog: ' + sourceRepo + '/src/commit/' + receipt.commitSha + '/CHANGELOG.md#L' + sourceProof.changelogLine,
+      ].join('\n') + '\n\n'
+    : '';
   const branch = 'deploy/release/' + receipt.tag;
   const title = 'WIP: Pin ' + receipt.image + ' for ' + receipt.tag;
   const body =
@@ -95,6 +112,7 @@ export async function proposeDeploymentDraft(
     '@' +
     receipt.digest +
     '\n\n' +
+    backlinks +
     'Review and merge separately. Rollback: restore the previous image pin: ' +
     policy.previousPin;
 

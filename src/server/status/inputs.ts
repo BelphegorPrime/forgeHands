@@ -1,10 +1,11 @@
+import type { IdleReporter } from '../../agent/idle.ts';
 import type { OperatorEntry } from '../../agent/operator.ts';
 import type { OperatorInboxEntry } from '../../agent/operator-inbox.ts';
 import type { TicketPreflight } from '../../agent/preflight.ts';
 import type { Reminder } from '../../agent/remind.ts';
 import type { Workspace, WorkspaceState } from '../../agent/workspace.ts';
 import type { DryLog } from '../../dry.ts';
-import type { JobLedger, JobStore } from '../../store/jobs.ts';
+import type { JobLedger } from '../../store/jobs.ts';
 import type { DirectConfig, IdleState } from '../../types.ts';
 import { ticketKey } from '../../utils/keys.ts';
 import type { HumanWaitInput } from './jobs.ts';
@@ -33,7 +34,7 @@ export interface StatusHost {
   operatorWaiting(): OperatorEntry[];
   operatorInboxWaiting(): OperatorInboxEntry[];
   workspace: Pick<Workspace, 'state'>;
-  idleState(): IdleState | null;
+  idleReporter: Pick<IdleReporter, 'idleState'>;
   merger: { decisions: Map<string, { reason: string; at: number }> };
   preflight: TicketPreflight;
 }
@@ -59,7 +60,7 @@ export function statusInputsOf(host: StatusHost, config: DirectConfig, all = fal
     ],
     workspace: workspaceSection(host.workspace),
     all,
-    idle: host.idleState(),
+    idle: host.idleReporter.idleState(),
     decisions: host.merger.decisions,
     preflight: host.preflight,
   };

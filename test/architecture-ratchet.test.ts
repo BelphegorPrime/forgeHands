@@ -134,7 +134,60 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 61: the collaborators are built in composition.ts (#1420), which the dispatcher imports.
   // 62: the run observer port (run-lifecycle.ts, #1423) is imported by the dispatcher.
   // 64: the push and body-edit reviews moved to push-review.ts; the dispatcher imports it and re-exports namesOnlyBody.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 64);
+  // 65: the operator inbox refresh moved to operator-inbox-refresh.ts.
+  // 66: the comment restarts and planner answers moved to comment-restarts.ts.
+  // 66 again: the epic review request and start moved to epic-review.ts, and their plan-completion import moved with them.
+  // 67: the dispatch pass moved to dispatch-pass.ts.
+  // 68: the loop's timers and tick moved to dispatch-loop.ts.
+  // 69: the round budget and the route choice moved to round-budget.ts.
+  // 70: the operator's control writes moved to control-changes.ts (the CI outcome handlers kept the count at 69).
+  // 71: the closed-issue step moved to closed-issues.ts.
+  // 72: the planner history helpers moved to planner-history.ts.
+  // 73: the operator-ticket intake moved to operator-tickets.ts, and the clone breaker wrappers to clone-breaker-port.ts (their import of the
+  // notification texts left the dispatcher, so the count holds).
+  // 74: the end-to-end quiesce moved to e2e-quiesce.ts.
+  // 75: the label tracking moved to label-tracking.ts.
+  // 76: the same-commit review and its identity checks moved to same-head-review.ts.
+  // 77: the port helper livePorts (./live-ports.ts) is imported for the constructor's port wiring.
+  // Still 77: the human takeover and the planner's pull end moved out (two imports added, two no longer needed).
+  // 78: the open dependencies and the operator waits moved to dependency-waits.ts.
+  // 79: the reviewer's approval moved to approval.ts.
+  // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
+  // 78: the audit of a delivery (delivery-audit.ts) and the job origins (job-origins.ts) moved out; the audit helper import went with them.
+  // 77: the callers go directly to the owning services; the unused hotfix-worker import is gone.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
+});
+
+test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {
+  // The whole JobStore is one class with every ledger member. A module that names it can reach all of them, so the ledger cannot be split.
+  // Each module takes the port it needs instead: JobLedger in job-store.ts, or a Pick of the members it calls. The list is the modules that
+  // still name the class (for a Pick): a new one fails here, and a module that moves to a port leaves the list in the same commit.
+  const NAMED = /import\s+(?:type\s+)?\{[^}]*\bJobStore\b[^}]*\}\s+from\s+'[^']*(?:job-store|jobs)\.ts'/;
+  const importers = files
+    .filter((file) => !file.startsWith('src/store/') && file !== 'src/runtime/services.ts')
+    .filter((file) => NAMED.test(text.get(file) ?? ''))
+    .sort();
+  assert.deepEqual(importers, [
+  'src/agent/approval.ts',
+  'src/agent/ci-outcome.ts',
+  'src/agent/closed-issues.ts',
+  'src/agent/comment-restarts.ts',
+  'src/agent/delivery-audit.ts',
+  'src/agent/dependency-waits.ts',
+  'src/agent/dispatch-loop.ts',
+  'src/agent/e2e-quiesce.ts',
+  'src/agent/epic-review.ts',
+  'src/agent/human-takeover.ts',
+  'src/agent/label-tracking.ts',
+  'src/agent/operator-tickets.ts',
+  'src/agent/planner-history.ts',
+  'src/agent/pull-end.ts',
+  'src/agent/push-review.ts',
+  'src/agent/root-age.ts',
+  'src/agent/round-budget.ts',
+  'src/agent/scope-handback.ts',
+  'src/release/hotfix/forward-handoff.ts',
+  ]);
 });
 
 // Tarjan's strongly connected components; only the components with more than one module are cycles.
@@ -198,4 +251,14 @@ test('the hotfix tools and the record writer call the forge only through Forge m
     'tools/rc-open-proposal.ts',
     'tools/rc-rollout-ticket.ts',
   ]);
+});
+
+test('forge API paths are built only in src/forge/, except the known check of an operator rollout URL', () => {
+  // A path names the API of one git server. Building it outside src/forge/ bypasses the Forge boundary and its dry run (AGENTS.md).
+  // operator-rollout.ts compares a URL's path to the release API and sends nothing; it stays listed until that check moves to the forge.
+  const apiPath = /\/api\/v1|\/api\/v4|api\.github\.com/;
+  assert.deepEqual(
+    files.filter((file) => !file.startsWith('src/forge/') && apiPath.test(text.get(file) ?? '')).sort(),
+    ['src/release/operator-rollout.ts'],
+  );
 });

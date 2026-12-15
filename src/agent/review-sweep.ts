@@ -1,6 +1,6 @@
 import { isDry } from '../dry.ts';
 import { metrics } from '../metrics.ts';
-import type { JobStore, JobLedger } from '../store/jobs.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
 import { REVIEW_ESCALATE_LABEL } from '../types.ts';

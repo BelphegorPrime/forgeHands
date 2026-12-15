@@ -7,8 +7,6 @@ export function managedReviewerSecrets(
   repository: string,
   gitConfigGlobal: string,
 ): Record<string, string> | null {
-  // Managed Epics and their reviewers only exist on the direct-mode config; a webhook config manages no repository.
-  if (config.mode !== 'direct') return null;
   const entry = config.epicReviewers.get(repository.trim().toLowerCase());
   if (!entry) return null;
   const keyValue = process.env[entry.keySecret];

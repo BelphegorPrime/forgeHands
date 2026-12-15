@@ -190,7 +190,7 @@ Forgejo and Gitea: yes (the fixtures the suite needs are implemented in `src/for
 Run with Node 26 and Git:
 
 ```sh
-node --test test/release/proposal-git-e2e.test.ts
+node --test test/release/proposal-git-e2e.test.ts test/release/stable-rollout-e2e.test.ts
 ```
 
 This test delivers a signed webhook to the real ForgeHands HTTP handler, opens
@@ -200,10 +200,22 @@ release verifier checks mock Forgejo and GitHub push CI for that exact merge.
 Wrong approval SHA, red Forgejo CI, skipped platform jobs, and green jobs for
 the proposal head cannot create a tag. With all checks green, a replay leaves
 exactly one tag on the merge commit, and mock OCI manifests for both platforms
-are verified against that commit.
+are verified against that commit. The same fixture then records a failed
+rollout for that RC. Even with green CI on the Stable merge, the failed native
+confirmation keeps the gate closed and no Stable tag is written.
 
-It does not exercise hosted workflow permissions, create a hosted release or
-deploy an image. The test-host rollout check below is separate.
+Use these checks for different parts of acceptance:
+
+| Check | Evidence to keep | What it does not prove |
+| --- | --- | --- |
+| Local release rehearsal above | Tested source commit and passing test output | Hosted workflow permissions or rollout |
+| Protected RC workflows, on an explicitly enrolled test repository | Original signed request, reviewed release PR, exact merge SHA, and read-back of the tag target | Running image or successful cleanup |
+| Isolated test-host rollout below | Runner JSON for the same tag, merge SHA and OCI index digest, with both scenarios and cleanup green | Permission to publish Stable |
+
+The hosted acceptance is operator-run. Do not send a test release command to
+the production repository to fill in missing evidence. If the protected release
+workflows are not enrolled for a dedicated fixture repository, record that
+part as unverified. A green local run is not a substitute.
 
 ### Run the RC rollout E2E from the test host
 
@@ -274,6 +286,37 @@ moved since confirmation, start a new confirmation on the current protected
 commit. RC releases do not use this input. Stable still requires its usual
 publish flags, a separate confirmation and green CI on the exact merge commit.
 
+### Record the isolated release acceptance
+
+For the Epic #3 acceptance (issue #98), record the hosted and test-host results
+separately. A rehearsal on an older RC is useful, but cannot prove a newer RC.
+If a hosted step is not enrolled for your fixture repository, mark it
+`not verified` rather than running a test release in production.
+
+Copy this checklist to the acceptance issue. Link only evidence reviewers are
+authorized to see; never paste credentials, environment dumps, or raw logs.
+
+```text
+Candidate tag:
+Full release merge SHA:
+OCI index digest:
+Hosted test repository and original signed release request:
+Reviewed release PR:
+Exact-merge CI links (Forgejo, GitHub if required by the release policy):
+Tag target read-back (must equal the release merge SHA):
+Test-host runner JSON (same tag, SHA and index digest):
+  normal-delivery: passed / failed / not verified
+  revert-on-red: passed / failed / not verified
+  cleanup: passed / failed / not verified
+Rollout confirmation run and feedback on the original release issue:
+Failed-rollout gate evidence (test fixture; no Stable tag or publication):
+```
+
+Record only observed results. Prefer the runner's sanitized JSON over a pasted
+log. A locally simulated gate failure is not hosted proof; label it accordingly
+if that is all you have. A green result can support the separate confirmation
+step above, but is not itself permission to publish Stable.
+
 ### Verify a published npm artifact
 
 With an npm `artifact_check` enrolled in `RELEASE_REPOS`, an operator or a
@@ -338,6 +381,19 @@ Forgejo contexts. Dispatch fields must match exactly. The job rechecks
 those contexts and the current tag before it trusts the artifact, and
 writes a bounded outcome to the step summary.
 
+To show those observations, opt in with `release.npmArtifactStatusDirectory`
+(`FORGEJO_NPM_ARTIFACT_STATUS_DIR` in the legacy environment). Mount the
+same protected journal read-only in the app, at the configured absolute
+path, readable with the app's UID. The runner must still have its own
+persistent write mount. Without `STATUS_TOKEN`, neither public status nor
+public metrics reads the journal. Status shows the latest recorded outcome
+and the counts by outcome; the Prometheus gauges are
+`forgehands_npm_artifact_journal_available` and
+`forgehands_npm_artifact_releases{result}`. No package name, token, integrity
+hash or path appears. Results are last observed, not proof that a tag is
+still current. The reader stops at 2,048 directory entries; retain or
+archive older observations outside this mount as needed.
+
 A draft is optional. Only set `propose_draft` with a separate
 `FORGEHANDS_NPM_DEPLOYMENT_APPROVAL` record for the same release plus
 `destination: { repository, base, file }`. The base and token come from
@@ -347,6 +403,35 @@ approval records in operator-managed settings, not repository files,
 dispatch text or build logs. An existing tag, a green commit, or the
 draft checkbox alone is insufficient. Neither workflow approves a merge,
 publishes npm packages, or runs a deployment.
+
+For the optional npm deployment draft, set `sourceIssue` to the canonical
+issue number in the protected `FORGEHANDS_NPM_PUBLICATION_APPROVAL` record.
+The exact release commit must contain one matching version heading in
+`CHANGELOG.md` followed (after any blank lines) by `Release issue: #27` with
+that same issue number. The workflow reads the file at the approved SHA and
+confirms the issue exists in the source repository with its existing read-only
+token. Missing or ambiguous evidence blocks only the deployment draft; the
+artifact verification still runs and is recorded. The draft links both pieces
+of evidence. This does not enable posting feedback to the issue.
+
+After opening or recovering a draft, or after the bounded registry wait
+times out, the protected workflow can include a read-only handover in its
+step summary. It checks the required CI contexts, source issue, exact
+changelog and current tag again. The handover links the source issue and
+changelog, and links the deployment draft if one exists. A timeout is
+still a failed verification. Missing or changed evidence suppresses the
+handover without changing the recorded outcome.
+
+To also post an automatic comment on the verified source issue after an npm
+timeout, opt in with `FORGEHANDS_NPM_TIMEOUT_FEEDBACK=1` and provide a separate
+`FORGEHANDS_NPM_TIMEOUT_TICKET_TOKEN` secret for a dedicated Forgejo account
+restricted to reading and commenting in the enrolled source repository. Do not
+reuse the verifier or deployment credential. The protected approval's
+`sourceIssue` must match the release-commit changelog marker. The workflow
+checks CI, changelog, issue and tag before writing. It leaves the issue open
+and does not tag, retry publication, or create a deployment draft. Replaying a
+confirmed timeout does not post again. If the comment cannot be confirmed, the
+handover remains in the summary and the timeout stays failed.
 
 ## Protected hotfix publication (disabled by default)
 

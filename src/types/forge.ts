@@ -2,8 +2,11 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions, RiskDiff } from './contracts.ts';
 
-/** The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). */
-export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab';
+/**
+ * The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). `github` is a prototype: a
+ * read-only client for the GitHub mirror, not a routable forge (it is not in FORGES), so no configuration can make it a repository's forge.
+ */
+export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab' | 'github';
 
 // The shapes below are what the core reads. A forge whose API looks different maps its answers into them (a GitLab merge request into a
 // PullRequest, a pipeline into a CommitStatus), so that the dispatcher and the merger never branch on the forge.
@@ -316,6 +319,18 @@ export interface Forge {
   reopenIssue(repository: string, number: number): Promise<void>;
   /** Issues `number` depends on. */
   dependencies(repository: string, number: number, pagination?: { page: number; limit: number }): Promise<Issue[]>;
+  /** Strict release snapshots: reject malformed, inaccessible and incomplete evidence instead of treating it as empty. */
+  readVerifiedReleaseRange?(
+    repository: string,
+    baselineTag: string,
+  ): Promise<{
+    baselineTag: string;
+    baseline: string;
+    source: string;
+    changes: readonly { sha: string; subject: string }[];
+  } | null>;
+  getReleaseIssue?(repository: string, number: number): Promise<Issue>;
+  releaseDependencies?(repository: string, number: number): Promise<readonly { state: 'open' | 'closed' }[]>;
   /** Issues that depend on `number`. */
   blocks(repository: string, number: number): Promise<Issue[]>;
   /** Makes issue `number` wait for `dependsOn`. */
@@ -389,6 +404,26 @@ export interface Forge {
     repository: string,
     input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
   ): Promise<void>;
+  /** Starts a workflow file of the repository on a ref with inputs. Resolves to the forge's answer (the run it names), or null when it names none. Never retried: an unknown answer is reported, not resent. */
+  dispatchWorkflow?(repository: string, workflow: string, ref: string, inputs: Json): Promise<Json | null>;
+  /** One page of the commit statuses of a commit; the caller verifies the total and the page. */
+  commitStatusPage?(repository: string, sha: string, page: number, limit: number): Promise<PagedRead>;
+  /** The action runs of one workflow, pushed to one ref at one commit; the caller verifies the run it names. */
+  actionRunsOf?(
+    repository: string,
+    query: { ref: string; headSha: string; workflowId: string; limit: number },
+  ): Promise<PagedRead>;
+  /** The jobs of one action run, as the forge lists them. `attempt` names the run attempt where the forge keeps attempts (GitHub). */
+  actionRunJobList?(repository: string, runId: string, attempt?: number): Promise<PagedRead>;
+  /** The deploy key with this id, as the forge sends it (its read-only flag and fingerprint are checked by the caller). */
+  deployKey?(repository: string, keyId: number): Promise<Json | null>;
+}
+
+/** A read of a forge list: the body, the total the forge counts for the list (header, or null) and whether a later page exists. */
+export interface PagedRead {
+  body: Json;
+  total: string | null;
+  next: boolean;
 }
 
 /**

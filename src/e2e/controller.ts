@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Notify } from '../notify/index.ts';
-import { completedE2eRecord, type JobStore, type JobLedger } from '../store/job-store.ts';
+import { completedE2eRecord, type JobLedger } from '../store/job-store.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
 import { ticketKey } from '../utils/keys.ts';
@@ -24,7 +24,7 @@ export interface E2eDeps {
   quiesce?: (repository: string, tickets: number[], pulls: number[]) => Promise<void>;
   now?: () => number;
   providerHoldOf?: LedgerOptions['providerHoldOf'];
-  /** Drops the queued runs of an issue (ForgeHands' dispatcher; see Dispatcher.dropQueuedOf). Without it a closed ticket's queued run starts later. */
+  /** Drops the queued runs of an issue (ForgeHands' dispatcher; see TicketCleanup.dropQueuedOf). Without it a closed ticket's queued run starts later. */
   dropQueued?: (repository: string, issue: number) => Promise<number>;
   /** Told the number of each ticket a run creates (the dispatcher leaves such tickets to the suite: no ticket watchdog). */
   exempt?: (repository: string, number: number) => void;

@@ -1,12 +1,10 @@
-import { readJsonBody } from '../../forge/knowledge.ts';
+import type { Forge, PagedRead } from '../../types/forge.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 
 const validRepo = /^[a-z0-9][a-z0-9_.-]*\/[a-z0-9][a-z0-9_.-]*$/;
 const validBranch = /^release\/(?:0|[1-9]\d{0,15})\.(?:0|[1-9]\d{0,15})$/;
-const validToken = /^[\x21-\x7e]{1,512}$/;
 const validSha = (value: string) => /^[a-f0-9]{40}$/.test(value) && /[1-9a-f]/.test(value);
 const positive = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-const maxBytes = 512 * 1024;
 const pageSize = 100;
 const runPageSize = 20;
 const failure = () => new Error('hotfix_merge_checks_unverified');
@@ -30,8 +28,10 @@ function sameRepo(value: unknown, expected: string) {
   return typeof actual === 'string' && actual.toLowerCase() === expected;
 }
 
-function noNext(response: Response) {
-  requireProof(!/rel\s*=\s*(?:"[^"]*\bnext\b|next\b)/i.test(response.headers.get('link') ?? ''));
+// A list read that has a further page is not the whole inventory, so it proves nothing.
+function whole(read: PagedRead): unknown {
+  requireProof(!read.next);
+  return read.body;
 }
 
 function page(rows: unknown, count: unknown, limit: number) {
@@ -39,37 +39,30 @@ function page(rows: unknown, count: unknown, limit: number) {
   return rows.map(object);
 }
 
-const unverified = (): never => {
-  throw failure();
-};
+/** The forge reads the checks need from the source forge (Forgejo) and from the mirror (GitHub). A kind without them cannot prove anything. */
+export type SourceReads = Required<Pick<Forge, 'commitStatusPage' | 'actionRunsOf' | 'actionRunJobList'>>;
+export type MirrorReads = Required<Pick<Forge, 'actionRunsOf' | 'actionRunJobList'>>;
 
-async function bodyOf(response: Response): Promise<unknown> {
-  noNext(response);
-  return readJsonBody(response, maxBytes, unverified);
-}
-
-async function json(response: Response) {
-  return object(await bodyOf(response));
-}
-
-/** Bind the check policy to a source forge, independent mirror, stable branch and trusted workflow. No inferred check names or writes. */
+/**
+ * Bind the check policy to a source forge, an independent mirror and the stable branch. The reads go through the forge instances, so no
+ * path is built here; the proof of each answer stays here. No inferred check names or writes.
+ */
 export function createHotfixMergeChecks(
   binding: {
     origin: string;
     repository: string;
-    forgejoToken: string;
     forgejoWorkflowId: string;
     forgejoWorkflowName: string;
     forgejoJobs: readonly string[];
     mirror: string;
-    githubToken?: string;
     githubWorkflowId: number;
     githubJobs: readonly string[];
     releaseBranch: string;
   },
-  send: typeof fetch = fetch,
+  source: Partial<SourceReads>,
+  mirrorForge: Partial<MirrorReads>,
 ) {
-  const { repository, forgejoToken, mirror, githubToken, githubWorkflowId, releaseBranch } = binding;
+  const { repository, mirror, githubWorkflowId, releaseBranch } = binding;
   const origin = URL.parse(binding.origin);
   requireProof(
     origin?.protocol === 'https:' &&
@@ -81,8 +74,6 @@ export function createHotfixMergeChecks(
       validRepo.test(repository) &&
       validRepo.test(mirror) &&
       validBranch.test(releaseBranch) &&
-      validToken.test(forgejoToken) &&
-      (githubToken === undefined || validToken.test(githubToken)) &&
       positive(githubWorkflowId) &&
       /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,80}\.ya?ml$/.test(binding.forgejoWorkflowId) &&
       name(binding.forgejoWorkflowName) &&
@@ -90,6 +81,12 @@ export function createHotfixMergeChecks(
       binding.githubJobs.length > 0 &&
       binding.forgejoJobs.length + binding.githubJobs.length <= 16,
   );
+  // A forge without the reads cannot be checked, so the checks are refused before any read.
+  requireProof(source.commitStatusPage && source.actionRunsOf && source.actionRunJobList);
+  requireProof(mirrorForge.actionRunsOf && mirrorForge.actionRunJobList);
+  const sourceReads = source as SourceReads;
+  const mirrorReads = mirrorForge as MirrorReads;
+
   const forgeNames = new Map<string, string>();
   const forgeWorkflow = binding.forgejoWorkflowId;
   for (const job of binding.forgejoJobs) {
@@ -103,27 +100,18 @@ export function createHotfixMergeChecks(
     githubNames.add(job);
   }
 
-  const forge = new URL('/api/v1/repos/' + repository + '/', origin);
-  const github = new URL('/repos/' + mirror + '/actions/', 'https://api.github.com');
   const required = [
     ...[...forgeNames.keys()].map((name) => ({ source: 'forgejo' as const, name })),
     ...[...githubNames].map((name) => ({ source: 'github-image' as const, name })),
   ];
-  async function get(url: URL, token?: string) {
-    return await send(url, {
-      method: 'GET',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-      headers: { accept: 'application/json', ...(token ? { authorization: token } : {}) },
-    });
-  }
 
+  // A link to a job must point at this repository on this forge instance, not at some other host or path.
   function forgeLink(value: unknown, suffix: string) {
     if (typeof value !== 'string') return false;
-    const link = URL.parse(value, forge.origin);
+    const link = URL.parse(value, origin!.origin);
     return (
       !!link &&
-      link.origin === forge.origin &&
+      link.origin === origin!.origin &&
       !link.username &&
       !link.password &&
       !link.search &&
@@ -133,11 +121,9 @@ export function createHotfixMergeChecks(
   }
 
   async function forgeProof(commitSha: string) {
-    const auth = 'token ' + forgejoToken;
-    const url = new URL('commits/' + commitSha + '/status?page=1&limit=' + pageSize, forge);
-    const response = await get(url, auth);
-    const total = response.headers.get('x-total-count');
-    const result = await json(response);
+    const status = await sourceReads.commitStatusPage(repository, commitSha, 1, pageSize);
+    const total = status.total;
+    const result = object(whole(status));
     const repoId = object(result.repository).id;
     requireProof(
       result.sha === commitSha &&
@@ -154,17 +140,17 @@ export function createHotfixMergeChecks(
     // Native Actions statuses have a virtual creator that v17's converter may omit.
     // Instead authenticate the exact native workflow run and its jobs with the repository API.
     const ref = 'refs/heads/' + releaseBranch;
-    const runsUrl = new URL('actions/runs', forge);
-    runsUrl.search = new URLSearchParams({
-      event: 'push',
-      ref,
-      head_sha: commitSha,
-      workflow_id: forgeWorkflow,
-      page: '1',
-      limit: String(runPageSize),
-    }).toString();
     const readRun = async () => {
-      const inventory = await json(await get(runsUrl, auth));
+      const inventory = object(
+        whole(
+          await sourceReads.actionRunsOf(repository, {
+            ref,
+            headSha: commitSha,
+            workflowId: forgeWorkflow,
+            limit: runPageSize,
+          }),
+        ),
+      );
       const [run, extra] = page(inventory.workflow_runs, inventory.total_count, runPageSize);
       requireProof(
         run &&
@@ -189,9 +175,8 @@ export function createHotfixMergeChecks(
       return run;
     };
     const run = await readRun();
-    const jobResponse = await get(new URL('actions/runs/' + run.id + '/jobs', forge), auth);
     // Forgejo v17 emits the full job list as a bare array, in job-ID order, without pagination.
-    const rawJobs = await bodyOf(jobResponse);
+    const rawJobs = whole(await sourceReads.actionRunJobList(repository, String(run.id)));
     requireProof(Array.isArray(rawJobs) && rawJobs.length < pageSize);
     const jobs = rawJobs.map(object);
     for (const [context, jobName] of forgeNames) {
@@ -218,17 +203,17 @@ export function createHotfixMergeChecks(
   }
 
   async function githubProof(commitSha: string) {
-    const auth = githubToken === undefined ? undefined : 'Bearer ' + githubToken;
-    const url = new URL('workflows/' + githubWorkflowId + '/runs', github);
-    url.search = new URLSearchParams({
-      event: 'push',
-      branch: releaseBranch,
-      per_page: String(runPageSize),
-      page: '1',
-      head_sha: commitSha,
-    }).toString();
     const readRun = async () => {
-      const listed = await json(await get(url, auth));
+      const listed = object(
+        whole(
+          await mirrorReads.actionRunsOf(mirror, {
+            ref: 'refs/heads/' + releaseBranch,
+            headSha: commitSha,
+            workflowId: String(githubWorkflowId),
+            limit: runPageSize,
+          }),
+        ),
+      );
       const rows = page(listed.workflow_runs, listed.total_count, runPageSize);
       requireProof(rows.length === 1);
       const run = rows[0];
@@ -247,11 +232,9 @@ export function createHotfixMergeChecks(
       return run;
     };
     const run = await readRun();
-    const jobsUrl = new URL(
-      'runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=' + pageSize + '&page=1',
-      github,
+    const results = object(
+      whole(await mirrorReads.actionRunJobList(mirror, String(run.id), run.run_attempt as number)),
     );
-    const results = await json(await get(jobsUrl, auth));
     const jobs = page(results.jobs, results.total_count, pageSize);
     for (const jobName of githubNames) {
       const matches = jobs.filter((job) => job.name === jobName);

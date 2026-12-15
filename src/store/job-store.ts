@@ -6,16 +6,7 @@ import {
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import {
-  type DecisionContinuation,
-  type DecisionRecord,
-  type DecisionRequest,
-  type DecisionResolution,
-  type DecisionStatus,
-  decisionContinuationKey,
-  decodeDecisionRecord,
-  decodeDecisionRequest,
-} from '../types/decision.ts';
+import type { DecisionRecord, DecisionRequest, DecisionStatus, DecisionResolution, DecisionContinuation } from '../types/decision.ts';
 import type {
   AttemptRecord,
   BreakerState,
@@ -58,19 +49,11 @@ import {
 import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
-import {
-  AUDIT_GAP_KINDS,
-  AUDIT_SCHEMA_VERSION,
-  type AuditEvent,
-  type AuditGap,
-  type AuditGapKind,
-  type AuditInput,
-  type AuditSnapshot,
-  decodeAuditEvent,
-  projectAudit,
-  reconcileAudit,
-  retainAudit,
-} from './audit.ts';
+import type { AuditEvent, AuditGap, AuditInput, AuditSnapshot } from './audit.ts';
+import { AuditLedger, type AuditDiagnostic } from './audit-ledger.ts';
+import { DecisionLedger, type DecisionResult } from './decision-ledger.ts';
+export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
+export type { DecisionResult } from './decision-ledger.ts';
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -132,9 +115,6 @@ export function completedE2eRecord(meta: E2eLedger | undefined): E2eRecord | und
 }
 
 // Persistent issue ledger: one record per started or queued run (repo#issue:label -> conversation).
-export type DecisionResult =
-  | { ok: true; record: DecisionRecord }
-  | { ok: false; reason: 'invalid' | 'exists' | 'not_found' | 'stale_version'; current?: DecisionRecord };
 
 /** Returned by a `commitMeta` mutation that changed nothing: no value is assigned and the ledger is not written. */
 export const META_UNCHANGED: unique symbol = Symbol('meta unchanged');
@@ -167,96 +147,10 @@ function cloneMeta<T>(value: T): T {
   return copy;
 }
 
-/** Safe in-process codes; the audit diagnostics never carry a payload or a raw error. */
-export const AUDIT_DIAGNOSTIC_CODES = [
-  'invalid_input',
-  'duplicate_event',
-  'invalid_gap',
-  'write_failed',
-  'load_corrupt',
-  'load_unsupported',
-] as const;
-export type AuditDiagnosticCode = (typeof AUDIT_DIAGNOSTIC_CODES)[number];
-export interface AuditDiagnostic {
-  code: AuditDiagnosticCode;
-}
-export const AUDIT_DIAGNOSTIC_LIMIT = 100;
-const AUDIT_CORRUPT_GAP_LIMIT = 100;
-const AUDIT_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-const AUDIT_REPOSITORY = /^[a-z0-9._-]{1,100}\/[a-z0-9._-]{1,100}$/;
-const AUDIT_CORRELATION = /^[A-Za-z0-9][A-Za-z0-9._:/#@-]{0,199}$/;
-
-function isAuditTime(value: unknown): value is string {
-  if (typeof value !== 'string' || !AUDIT_UTC.test(value)) return false;
-  const milliseconds = Date.parse(value);
-  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
-}
-
-function isAuditInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-}
-
-/** Keep only the bounded fields of a gap, so a caller cannot stage arbitrary text or unknown keys. */
-function decodeAuditGap(value: unknown): AuditGap | null {
-  if (!isObject(value) || Array.isArray(value)) return null;
-  if (typeof value.kind !== 'string' || !(AUDIT_GAP_KINDS as readonly string[]).includes(value.kind)) return null;
-  const gap: AuditGap = { kind: value.kind as AuditGapKind };
-  if (value.sequence !== undefined) {
-    if (!isAuditInteger(value.sequence)) return null;
-    gap.sequence = value.sequence;
-  }
-  if (value.time !== undefined) {
-    if (!isAuditTime(value.time)) return null;
-    gap.time = value.time;
-  }
-  if (value.repository !== undefined) {
-    if (typeof value.repository !== 'string' || !AUDIT_REPOSITORY.test(value.repository)) return null;
-    gap.repository = value.repository;
-  }
-  if (value.issue !== undefined) {
-    if (!isAuditInteger(value.issue)) return null;
-    gap.issue = value.issue;
-  }
-  if (value.pullRequest !== undefined) {
-    if (!isAuditInteger(value.pullRequest)) return null;
-    gap.pullRequest = value.pullRequest;
-  }
-  if (value.correlationId !== undefined) {
-    if (typeof value.correlationId !== 'string' || !AUDIT_CORRELATION.test(value.correlationId)) return null;
-    gap.correlationId = value.correlationId;
-  }
-  return gap;
-}
-
 export class JobStore {
-  private decisions = new Map<string, DecisionRecord>();
-  private staged: Map<string, DecisionRecord> | null = null;
-  // Committed audit state is what the last successful rename made durable; pending state is only what a future write may commit.
-  private auditEvents: AuditEvent[] = [];
-  private auditGaps: AuditGap[] = [];
-  private auditRetainedFromSequence = 1;
-  private auditHighWaterSequence = 0;
-  private pendingAuditEvents: AuditEvent[] = [];
-  private pendingAuditGaps: AuditGap[] = [];
-  private auditDiagnosticsLog: AuditDiagnostic[] = [];
-
-  private static readonly DECISIONS: Collection = {
-    file: 'decisions',
-    load(store, raw, drop) {
-      if (!isObject(raw) || Array.isArray(raw)) return;
-      for (const [key, value] of Object.entries(raw)) {
-        const decoded = decodeDecisionRecord(value);
-        if (decoded.ok && decoded.value.id === key) store.decisions.set(key, decoded.value);
-        else drop('decisions', key);
-      }
-    },
-    // Never forget a decision ID, even after expiry; it cannot reappear as pending.
-    prune() {},
-    save(store) {
-      const decisions = store.staged ?? store.decisions;
-      return decisions.size ? Object.fromEntries(decisions) : undefined;
-    },
-  };
+  // The audit timeline and the decisions are sections of this one ledger file; each owns its state and is written by write().
+  private readonly auditLedger = new AuditLedger();
+  private readonly decisionLedger: DecisionLedger;
 
   file: string;
   jobs = new Map<string, Job>();
@@ -318,206 +212,56 @@ export class JobStore {
     this.files = files;
     this.file = file;
     this.logger = logger;
+    this.decisionLedger = new DecisionLedger(
+      <T>(run: () => T | Promise<T>) => this.transact(run),
+      (now) => this.write(now),
+    );
   }
 
-  /**
-   * Stage one validated audit record for the next write. A duplicate identity in committed or pending state is refused without
-   * taking a sequence number, so the sequence stays dense and the caller can retry a genuinely new record.
-   */
+  /** Stage one validated audit record for the next write; a duplicate or invalid record is refused and counted as a diagnostic. */
   recordAudit(input: AuditInput): AuditEvent | null {
-    const sequence = this.auditHighWaterSequence + this.pendingAuditEvents.length + 1;
-    const event = projectAudit(input, sequence);
-    if (!event) {
-      this.noteAuditDiagnostic('invalid_input');
-      return null;
-    }
-    if (
-      this.auditEvents.some((committed) => committed.eventId === event.eventId) ||
-      this.pendingAuditEvents.some((pending) => pending.eventId === event.eventId)
-    ) {
-      this.noteAuditDiagnostic('duplicate_event');
-      return null;
-    }
-    this.pendingAuditEvents.push(event);
-    return structuredClone(event);
+    return this.auditLedger.recordAudit(input);
   }
 
   /** Stage a safe gap marker; unknown text, URLs and unrecognised kinds are refused as an in-process diagnostic only. */
   noteAuditGap(gap: AuditGap): void {
-    const safe = decodeAuditGap(gap);
-    if (!safe) {
-      this.noteAuditDiagnostic('invalid_gap');
-      return;
-    }
-    this.pendingAuditGaps.push(safe);
+    this.auditLedger.noteAuditGap(gap);
   }
 
-  /** The committed snapshot only: pending records stay invisible until a rename has succeeded. */
+  /** The committed audit snapshot only: pending records stay invisible until a rename has succeeded. */
   auditSnapshot(): AuditSnapshot {
-    return {
-      events: structuredClone(this.auditEvents),
-      gaps: structuredClone(this.auditGaps),
-      retainedFromSequence: this.auditRetainedFromSequence,
-      highWaterSequence: this.auditHighWaterSequence,
-    };
+    return this.auditLedger.snapshot();
   }
 
   /** Policy-aborted dispatches must not reuse the intent identity if the same job starts after its dependency closes. */
   policyDeferredDispatches(repository: string): Set<string> {
-    const ids = new Set<string>();
-    const repo = repository.toLowerCase();
-    for (const events of [this.auditEvents, this.pendingAuditEvents]) {
-      for (const event of events) {
-        if (
-          event.repository === repo &&
-          event.type === 'dispatch' &&
-          event.source === 'openhands' &&
-          event.outcome === 'rejected' &&
-          event.reasonCode === 'policy' &&
-          event.attemptId
-        )
-          ids.add(event.attemptId);
-      }
-    }
-    return ids;
+    return this.auditLedger.policyDeferredDispatches(repository);
   }
 
   /** Bounded, payload-free diagnostics from this process; never a substitute for the committed snapshot. */
   auditDiagnostics(): AuditDiagnostic[] {
-    return this.auditDiagnosticsLog.map((diagnostic) => ({ ...diagnostic }));
+    return this.auditLedger.diagnostics();
   }
 
-  private noteAuditDiagnostic(code: AuditDiagnosticCode): void {
-    this.auditDiagnosticsLog.push({ code });
-    if (this.auditDiagnosticsLog.length > AUDIT_DIAGNOSTIC_LIMIT) this.auditDiagnosticsLog.shift();
+  getDecision(id: string): DecisionRecord | null {
+    return this.decisionLedger.get(id);
   }
 
-  private refreshAuditRetention(): void {
-    this.auditRetainedFromSequence =
-      this.auditEvents.length > 0 ? this.auditEvents[0].sequence : this.auditHighWaterSequence + 1;
+  listDecisions(): DecisionRecord[] {
+    return this.decisionLedger.list();
   }
 
-  // Malformed audit rows are dropped with a bounded safe marker; they must never stop valid jobs below from loading.
-  private loadAudit(raw: unknown, now: number): void {
-    if (raw === undefined) {
-      this.auditGaps = [{ kind: 'legacy' }];
-      this.refreshAuditRetention();
-      return;
-    }
-    if (!isObject(raw) || Array.isArray(raw)) {
-      this.auditGaps = [{ kind: 'corrupt_record' }];
-      this.noteAuditDiagnostic('load_corrupt');
-      this.refreshAuditRetention();
-      return;
-    }
-    const record = raw as Record<string, unknown>;
-
-    const events: AuditEvent[] = [];
-    const eventIds = new Set<string>();
-    const sequences = new Set<number>();
-    const gaps: AuditGap[] = [];
-    let previousSequence = 0;
-    let corruptGaps = 0;
-    let highWater = 0;
-    const corrupt = (sequence?: number): void => {
-      if (corruptGaps >= AUDIT_CORRUPT_GAP_LIMIT) return;
-      corruptGaps += 1;
-      gaps.push(sequence === undefined ? { kind: 'corrupt_record' } : { kind: 'corrupt_record', sequence });
-    };
-
-    if (record.events !== undefined) {
-      if (!Array.isArray(record.events)) {
-        corrupt();
-        this.noteAuditDiagnostic('load_corrupt');
-      } else {
-        for (const row of record.events) {
-          const event = decodeAuditEvent(row);
-          if (!event) {
-            const unsupported =
-              isObject(row) && typeof row.schemaVersion === 'number' && row.schemaVersion !== AUDIT_SCHEMA_VERSION;
-            if (unsupported) {
-              gaps.push({ kind: 'unsupported_record' });
-              this.noteAuditDiagnostic('load_unsupported');
-            } else {
-              corrupt();
-              this.noteAuditDiagnostic('load_corrupt');
-            }
-            continue;
-          }
-          // A duplicate identity or a row that moves backwards is corrupt evidence, so the first copy is kept and the sequence marked.
-          if (eventIds.has(event.eventId) || sequences.has(event.sequence) || event.sequence <= previousSequence) {
-            corrupt(event.sequence);
-            this.noteAuditDiagnostic('load_corrupt');
-            continue;
-          }
-          eventIds.add(event.eventId);
-          sequences.add(event.sequence);
-          previousSequence = event.sequence;
-          events.push(event);
-          highWater = Math.max(highWater, event.sequence);
-        }
-      }
-    }
-
-    const storedHighWater = record.highWaterSequence;
-    if (storedHighWater !== undefined) {
-      if (typeof storedHighWater === 'number' && Number.isSafeInteger(storedHighWater) && storedHighWater >= 0) {
-        highWater = Math.max(highWater, storedHighWater);
-      } else {
-        corrupt();
-        this.noteAuditDiagnostic('load_corrupt');
-      }
-    }
-
-    if (record.gaps !== undefined) {
-      if (!Array.isArray(record.gaps)) {
-        corrupt();
-        this.noteAuditDiagnostic('load_corrupt');
-      } else {
-        for (const row of record.gaps) {
-          const gap = decodeAuditGap(row);
-          if (!gap) {
-            corrupt();
-            this.noteAuditDiagnostic('load_corrupt');
-            continue;
-          }
-          gaps.push(gap);
-          if (gap.sequence !== undefined) highWater = Math.max(highWater, gap.sequence);
-        }
-      }
-    }
-
-    // Bound and reconcile what the file held before it becomes the in-memory committed state.
-    const retained = retainAudit(
-      reconcileAudit({
-        events,
-        gaps,
-        retainedFromSequence: events.length > 0 ? events[0].sequence : highWater + 1,
-        highWaterSequence: highWater,
-      }),
-      now,
-    );
-    this.auditEvents = retained.events;
-    this.auditGaps = retained.gaps;
-    this.auditHighWaterSequence = retained.highWaterSequence;
-    this.refreshAuditRetention();
+  createDecision(request: DecisionRequest, now = Date.now()): Promise<DecisionResult> {
+    return this.decisionLedger.create(request, now);
   }
 
-  private auditForWrite(batchEvents: AuditEvent[], batchGaps: AuditGap[], now: number): AuditSnapshot {
-    const events = [...this.auditEvents, ...batchEvents];
-    const gaps = [...this.auditGaps, ...batchGaps];
-    let highWater = this.auditHighWaterSequence;
-    for (const event of events) highWater = Math.max(highWater, event.sequence);
-    for (const gap of gaps) if (gap.sequence !== undefined) highWater = Math.max(highWater, gap.sequence);
-    return retainAudit(
-      reconcileAudit({
-        events,
-        gaps,
-        retainedFromSequence: events.length > 0 ? events[0].sequence : highWater + 1,
-        highWaterSequence: highWater,
-      }),
-      now,
-    );
+  updateDecision(
+    id: string,
+    expectedVersion: number,
+    update: { status?: DecisionStatus; resolution?: DecisionResolution; continuation?: Partial<DecisionContinuation> },
+    now = Date.now(),
+  ): Promise<DecisionResult> {
+    return this.decisionLedger.update(id, expectedVersion, update, now);
   }
 
   setRiskRecord(record: RiskRecord): void {
@@ -604,7 +348,9 @@ export class JobStore {
       if (!row.ok) return drop('jobs', String(index));
       const job = row.value;
       const authorization = job.releaseAuthorization;
-      if (authorization !== undefined) {
+      if (Object.hasOwn(job, 'releaseAuthorization')) {
+        // Migrate old release records before stripping malformed proof; this row must never start on an ordinary route.
+        job.heldRelease = true;
         const decoded = decodeReleaseAuthorization(authorization);
         if (decoded.ok) job.releaseAuthorization = decoded.value;
         else {
@@ -614,9 +360,9 @@ export class JobStore {
       }
       this.jobs.set(job.id, job as unknown as Job);
     });
-    this.loadAudit(content.audit, now);
-    for (const collection of [...COLLECTIONS, JobStore.DECISIONS])
-      collection.load(this, content?.[collection.file], drop);
+    this.auditLedger.load(content.audit, now);
+    for (const collection of COLLECTIONS) collection.load(this, content?.[collection.file], drop);
+    this.decisionLedger.load(content.decisions, drop);
     // Setters recorded before #357 (`priority_setters`) may name a human who only edited an issue that already had the label, so they carry
     // no proof: only `@control` entries are taken over. A human label counts again once it is removed and added.
     const legacy = content?.priority_setters;
@@ -793,75 +539,6 @@ export class JobStore {
       tokens: record.tokens === null ? null : { ...record.tokens },
     }));
   }
-  getDecision(id: string): DecisionRecord | null {
-    const record = this.decisions.get(id);
-    return record ? structuredClone(record) : null;
-  }
-
-  listDecisions(): DecisionRecord[] {
-    return [...this.decisions.values()]
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-      .map((record) => structuredClone(record));
-  }
-
-  createDecision(request: DecisionRequest, now = Date.now()): Promise<DecisionResult> {
-    return this.transact(async () => {
-      const decoded = decodeDecisionRequest(request);
-      if (!decoded.ok) return { ok: false, reason: 'invalid' };
-      const parsed = decoded.value;
-      const current = this.getDecision(parsed.id);
-      if (current) return { ok: false, reason: 'exists', current };
-      return this.commitDecision(
-        {
-          ...parsed,
-          version: 1,
-          status: 'pending',
-          continuation: { key: decisionContinuationKey(parsed.id), state: 'none' },
-        },
-        now,
-      );
-    });
-  }
-
-  updateDecision(
-    id: string,
-    expectedVersion: number,
-    update: { status?: DecisionStatus; resolution?: DecisionResolution; continuation?: Partial<DecisionContinuation> },
-    now = Date.now(),
-  ): Promise<DecisionResult> {
-    return this.transact(async () => {
-      const current = this.decisions.get(id);
-      if (!current) return { ok: false, reason: 'not_found' };
-      if (current.version !== expectedVersion)
-        return { ok: false, reason: 'stale_version', current: structuredClone(current) };
-      const status = update.status === undefined ? current.status : update.status;
-      if (current.status !== 'pending' && current.status !== 'deferred' && status !== current.status)
-        return { ok: false, reason: 'invalid' };
-      const record = decodeDecisionRecord({
-        ...current,
-        version: current.version + 1,
-        status,
-        resolution: update.resolution === undefined ? current.resolution : update.resolution,
-        continuation: { ...current.continuation, ...update.continuation, key: decisionContinuationKey(id) },
-      });
-      return record.ok ? this.commitDecision(record.value, now) : { ok: false, reason: 'invalid' };
-    });
-  }
-
-  // Readers observe the previous map until the atomic rename succeeds.
-  private async commitDecision(record: DecisionRecord, now: number): Promise<DecisionResult> {
-    const next = new Map(this.decisions);
-    next.set(record.id, record);
-    this.staged = next;
-    try {
-      await this.write(now);
-    } finally {
-      this.staged = null;
-    }
-    this.decisions = next;
-    return { ok: true, record: structuredClone(record) };
-  }
-
   private transact<T>(run: () => T | Promise<T>): Promise<T> {
     const result = this.writes.catch(() => {}).then(run);
     this.writes = result.then(
@@ -923,41 +600,32 @@ export class JobStore {
     const held = new Set(
       [...this.jobs.values()].filter((job) => !expired(job)).map((job) => job.key.toLowerCase().split(':')[0]),
     );
-    // Capture the audit batch before the first I/O: a record staged while the rename is in flight belongs to the next write.
-    const batchEvents = this.pendingAuditEvents.slice();
-    const batchGaps = this.pendingAuditGaps.slice();
-    const audit = this.auditForWrite(batchEvents, batchGaps, now);
+    // The audit batch is captured before the first I/O: a record staged while the rename is in flight belongs to the next write.
+    const batch = this.auditLedger.prepare(now);
     const content: Record<string, unknown> = {
       version: LEDGER_VERSION,
       jobs: [...this.jobs.values()],
-      audit,
+      audit: batch.snapshot,
     };
-    for (const collection of [...COLLECTIONS, JobStore.DECISIONS]) {
+    for (const collection of COLLECTIONS) {
       collection.prune(this, now, held);
       content[collection.file] = collection.save(this);
     }
+    content.decisions = this.decisionLedger.save();
     try {
       await this.files.writeText(this.file, JSON.stringify(content));
     } catch (error) {
       // Keep the batch retryable, but mark that a commit attempt failed so the next successful write explains the history gap.
-      this.noteAuditDiagnostic('write_failed');
-      if (!this.pendingAuditGaps.some((gap) => gap.kind === 'write_failed'))
-        this.pendingAuditGaps.push({ kind: 'write_failed' });
+      this.auditLedger.markWriteFailed();
       throw error;
     }
-    // Only a completed rename may publish the batch. The arrays prepared for serialization are the committed state now; assigning them keeps
-    // large batches off the `push(...items)` argument limit. Any additions made during I/O stay pending for the next write.
-    this.auditEvents = audit.events;
-    this.auditGaps = audit.gaps;
-    this.pendingAuditEvents.splice(0, batchEvents.length);
-    this.pendingAuditGaps.splice(0, batchGaps.length);
-    this.auditHighWaterSequence = audit.highWaterSequence;
-    this.refreshAuditRetention();
+    // Only a completed rename may publish the batch.
+    this.auditLedger.commit(batch);
   }
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 6;
+export const LEDGER_VERSION = 7;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
@@ -987,6 +655,8 @@ const MIGRATIONS: Record<number, (content: Json) => Json> = {
           ...content,
           audit: { events: [], gaps: [{ kind: 'legacy' }], retainedFromSequence: 1, highWaterSequence: 0 },
         },
+  // Holds keep their shape: the risk fields (risk_merge_base, risk_policy_revision) are optional and only enforced risk holds write them.
+  6: (content) => content,
 };
 
 // Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
@@ -1506,7 +1176,13 @@ const COLLECTIONS: Collection[] = [
   mapOf<Hold>(
     'holds',
     (s) => s.holds,
-    (v) => isObject(v) && string(v.sha),
+    (v) =>
+      isObject(v) &&
+      string(v.sha) &&
+      // The risk fields come as a pair, or not at all; a legacy hold has neither.
+      (v.risk_policy_revision === undefined
+        ? v.risk_merge_base === undefined
+        : string(v.risk_policy_revision) && (v.risk_merge_base === null || string(v.risk_merge_base))),
     'kept',
   ),
   mapOf<StuckRecord>(
@@ -1610,6 +1286,7 @@ export type JobLedger = Pick<
   | 'meta'
   | 'activeByKey'
   | 'add'
+  | 'auditSnapshot'
   | 'clearPrioritySetter'
   | 'closedTickets'
   | 'commitMeta'
@@ -1653,6 +1330,7 @@ export type JobLedger = Pick<
   | 'scopeRequests'
   | 'setLabels'
   | 'setPrioritySetter'
+  | 'setRiskRecord'
   | 'stalled'
   | 'stuck'
   | 'updateAttempt'

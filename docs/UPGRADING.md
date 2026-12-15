@@ -30,6 +30,36 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: the webhook mode is removed
+
+ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.
+
+**Before you upgrade.** Set up direct mode: `OPENHANDS_API_URL` and `OPENHANDS_API_KEY` (the backend key), and `LABEL_ROUTES` with a route for each trigger label. For most features also set `FORGE_URL` and `FORGE_TOKEN`. The [README](../README.md#openhands-setup) and `.env.example` show the settings.
+
+**What changes.**
+
+- ForgeHands refuses to start without `OPENHANDS_API_URL`.
+- ForgeHands refuses to start while `OPENHANDS_WEBHOOK_URL` or `OPENHANDS_WEBHOOK_SECRET` is set, in the environment or in a mounted config file. Remove both; they are not read any more.
+- The forge's webhook still goes to `/webhooks/forgejo`, `/webhooks/gitea` or `/webhooks/gitlab`, with the same signature check. Its answers no longer include `forwarded`. Configure the events that direct mode uses (see the README's forge setup), not only **Issues**.
+- The OpenHands Automation webhook, its event automation and its secret are no longer needed. Remove them on the OpenHands side when you are done with them.
+
+**Rollback.** Run the image of the release before this one, with its settings.
+
+## Upgrading to the next release: hotfix stages, forge tokens and the reviewer metadata token
+
+- **A release repository needs the hotfix stage workflow.** When `FORGEJO_HOTFIX_STAGE_ROUTE` is set, ForgeHands refuses to start if a release repository has no `.forgejo/workflows/hotfix-stage-anchor.yaml` on its default branch. Add that workflow to each release repository before you start the new version. Then the refusal does not apply.
+- **The hotfix stage starts with `FORGE_TOKEN`.** The stage workflow is started with the main forge token, which needs permission to dispatch workflows on each release repository. No deployment variable names a separate staging token, so there is nothing to remove.
+- **`EPIC_REVIEWER_METADATA_TOKEN` may equal `FORGE_TOKEN`.** ForgeHands no longer refuses this setting. The token must still differ from every `key_secret` value, and that check still applies. Keep a separate token if you want the reviewer's metadata access apart from the main token.
+- **Before you upgrade,** nothing needs backing up; the ledger format does not change.
+- **Rollback.** An older release does not check for the stage workflow, so a rollback needs no change to the workflow files.
+
+## Upgrading to ledger version 7: risk holds record their base and policy
+
+- **The ledger is version 7.** A hold that a risk gate adds in `enforced` mode now also records the pull request's merge base (`risk_merge_base`) and the policy revision (`risk_policy_revision`). Both fields come as a pair, or not at all. Holds written before the upgrade and holds of other kinds keep their shape. Version 6 files load unchanged and are saved as version 7 on the next write.
+- **Before you upgrade,** stop ForgeHands and back up the ledger (`JOBS_FILE`, normally `jobs.json`).
+- **What changes after the upgrade.** Before a merge in `enforced` mode, ForgeHands reads the pull request again. If its head or merge base no longer matches the assessed record, the merge is refused with `risk_stale` and nothing is merged. A risk hold starts again when its base or the policy revision changes.
+- **Rollback is not compatible.** A ForgeHands below this version refuses a version 7 file with the message that it was written by a newer ForgeHands. To roll back, stop ForgeHands, restore the backup taken before the upgrade, and start the older version. Changes made after the backup are lost. Do not edit the file's version to bypass the check.
+
 ## Upgrading to ledger version 4
 
 - Before starting the new version, stop ForgeHands and back up the configured ledger (`JOBS_FILE`, normally `jobs.json`).
