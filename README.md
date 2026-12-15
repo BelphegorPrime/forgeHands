@@ -427,7 +427,7 @@ comparison, or ref drift blocks preparation. No ordinary worker is selected.
 The signed Forgejo release flow is unchanged.
 
 For an isolated test deployment only, explicitly attest its isolation with
-`GITLAB_RELEASE_PREPARATION_ISOLATED=1`. Set `GITLAB_RELEASE_PREPARATION_REPO`
+`GITLAB_RELEASE_PREPARATION_ISOLATED` set to `1`. Set `GITLAB_RELEASE_PREPARATION_REPO`
 to one lower-case allowed GitLab project in `RELEASE_REPOS`, and
 `GITLAB_RELEASE_PREPARATION_FROM` to an RFC 3339 cutoff. Older jobs stay held.
 Supply the dedicated HTTPS `GITLAB_RELEASE_PREPARATION_URL`, profile UUID
