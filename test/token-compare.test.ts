@@ -143,3 +143,18 @@ test('token-compare exits with code 2 for a missing file and for invalid JSON', 
   assert.equal(invalid.code, 2);
   assert.equal(invalid.stderr.trim().split('\n').length, 1);
 });
+
+test('token-compare rejects an impossible last calendar day rather than normalizing it', async () => {
+  await assert.rejects(
+    exec(process.execPath, [
+      script,
+      join(dir, 'status.json'),
+      '--before',
+      '2026-02-01..2026-02-30',
+      '--after',
+      '2026-03-01..2026-03-10',
+    ]),
+    (error: unknown) =>
+      error instanceof Error && 'code' in error && error.code === 2 && /not a pair of real dates/.test(error.message),
+  );
+});
