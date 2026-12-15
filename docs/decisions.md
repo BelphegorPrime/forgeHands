@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Cost is reported as token use per model, not as money (2026-12-15, #322, #1277)
+
+ForgeHands does not calculate money. A cost is only ever token use per model. The dashboard and the status snapshot show token counts for each model (the configured `agent.llm.model` of each attempt), not dollar amounts. The `$` columns and the "USD" wording from #322 and #1277 are dropped, and the README says so. A currency that the ledger reports is kept as reported, never converted or summed.
+
 ## The release flow waits for instance routing (2026-12-15, #1481)
 
 The release path stays on the instance `default` until epic #1412 routes each repository to the instance that hosts it. Routing the release path now is not done: it would change the release gates before the instance model is in place. Epic #3 is closed without it only after #1412 has been finished or this entry is superseded.
