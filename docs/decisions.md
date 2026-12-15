@@ -6,13 +6,13 @@ Binding operator decisions. Agents read this before asking the operator; a quest
 
 The old scenario suite (`src/e2e/`, its run route and its status) is removed. The end-to-end tests are the ones that run in the GitHub pipeline (`test/ci-e2e/run.sh`, run by `.github/workflows/ghcr.yml` against the built image). Nothing else is called an end-to-end test in code, docs or status. The removal is tracked in its own ticket; until it lands, the old suite is not extended.
 
-## Hotfix tickets are not gated by an end-to-end result (2026-12-15, #9)
+## An end-to-end result is never a release gate (2026-12-15, #9)
 
-A final release needs a green end-to-end result on its last candidate. A hotfix does not: it follows the rule above, and the staging gate is skipped as decided. The operator confirmed this rule on 2026-12-15.
+A release is gated by the repository's own checks, as the label flow already does: `required_checks` in `RELEASE_REPOS` must be green at the merge commit. No end-to-end result is read, recorded or required for a release, final or hotfix. The final-version gate of #9 is dropped. The operator decided this on 2026-12-15.
 
-## A release without an end-to-end suite gets one short comment (2026-12-15, #9)
+## Releases are possible for every repository in RELEASE_REPOS (2026-12-15, #3)
 
-On a repository that has no end-to-end suite, a release ticket gets one short comment that no end-to-end result is checked. It is not silent. The comment is written once per release.
+The release flow is not limited to one repository. Each repository in `RELEASE_REPOS` can release through its label flow. No setting names ForgeHands' own repository, and a release never depends on another repository's suite.
 
 ## Hotfix tickets skip the staging gate (2026-12-15)
 
