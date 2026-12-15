@@ -319,6 +319,9 @@ export interface Forge {
   reopenIssue(repository: string, number: number): Promise<void>;
   /** Issues `number` depends on. */
   dependencies(repository: string, number: number, pagination?: { page: number; limit: number }): Promise<Issue[]>;
+  /** Strict release snapshots: reject malformed, inaccessible and incomplete evidence instead of treating it as empty. */
+  getReleaseIssue?(repository: string, number: number): Promise<Issue>;
+  releaseDependencies?(repository: string, number: number): Promise<readonly { state: 'open' | 'closed' }[]>;
   /** Issues that depend on `number`. */
   blocks(repository: string, number: number): Promise<Issue[]>;
   /** Makes issue `number` wait for `dependsOn`. */
