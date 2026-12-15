@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildDigest, type RunHistorySnapshot } from '../src/agent/run-history.ts';
+import { buildDigest, historyRepositoryDir, type RunHistorySnapshot } from '../src/agent/run-history.ts';
 
 const run: RunHistorySnapshot = {
   repository: 'marcel/forgeHands',
@@ -250,4 +250,21 @@ test('redacts multiline secrets before extracting the latest source verdict', ()
   assert.doesNotMatch(digest, /alpha-123|omega-456/);
   assert.match(digest, /\n## Final message\n\n    final summary: \[redacted\]/);
   assert.match(digest, /\n## Review\n\n    ## Verdict: \[redacted\](?:\n|$)/);
+});
+
+test('one repository gets one history directory whatever the casing of its name', () => {
+  assert.equal(historyRepositoryDir('Marcel/forgeHands'), 'marcel__forgehands');
+  assert.equal(historyRepositoryDir('marcel/forgehands'), historyRepositoryDir('MARCEL/FORGEHANDS'));
+});
+
+test('the conversation ID stays readable in the digest, both as hex and as a UUID', () => {
+  const hex = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const uuid = '3f2c1a9e-7b4d-4e8a-9c1f-2a6b5d8e0f12';
+  assert.match(buildDigest({ ...run, conversationId: hex }, []), new RegExp('^ *Conversation: ' + hex + '$', 'm'));
+  assert.match(buildDigest({ ...run, conversationId: uuid }, []), new RegExp('^ *Conversation: ' + uuid + '$', 'm'));
+});
+
+test('a conversation ID that is not a plain identifier is still redacted', () => {
+  const digest = buildDigest({ ...run, conversationId: 'id token=sample-token-value' }, []);
+  assert.doesNotMatch(digest, /sample-token-value/);
 });

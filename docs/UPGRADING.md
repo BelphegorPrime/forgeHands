@@ -30,6 +30,21 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: run history directories are lower-case
+
+Run history directories are now named with the owner and the repository in lower case, whatever casing the forge or your configuration used. Before, `Marcel/ForgeHands` and `marcel/forgehands` could each get a directory of their own. Digests written before the upgrade stay where they are, but ForgeHands reads only the lower-case directory, so an old directory with capitals in its name is no longer read, and its digests are no longer shown to new runs or pruned by retention. Merge them once, in `history/` beside `JOBS_FILE` and in `.forgehands/history/` of `WORKSPACE_DIR` if you use the workspace copy:
+
+```sh
+cd /path/to/history
+for d in *[A-Z]*; do
+  [ -d "$d" ] || continue
+  lower=$(printf '%s' "$d" | tr 'A-Z' 'a-z')
+  mkdir -p "$lower" && cp -an "$d"/. "$lower"/
+done
+```
+
+Check the copy, then remove the old directories. Digests are named by a hash of the conversation, so files of the two directories do not collide. Digests from before this change may show `Conversation: [redacted]`; they are not rewritten. New digests show the conversation ID.
+
 ## Upgrading to the next release: the webhook mode is removed
 
 ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.

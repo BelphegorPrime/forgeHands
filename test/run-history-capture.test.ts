@@ -449,7 +449,8 @@ test('retention uses the finished time for stable digests and keeps compatible s
   const { root, history } = await fakeStore(t);
   const groups = { ...snapshot, repository: 'Some/GitLab/repo', finished: now - 60 * 60 * 1_000 };
   await history.capture(groups).complete;
-  const path = join(root, 'Some__GitLab__repo', '26', filename(snapshot.conversationId));
+  // The directory is lower-case, as for every casing of the repository; the digest keeps the name as the forge reported it.
+  const path = join(root, 'some__gitlab__repo', '26', filename(snapshot.conversationId));
   await history.prune(now, 1);
   assert.match(await readFile(path, 'utf8'), /Repository: Some\/GitLab\/repo/);
   await history.prune(now + 2 * 24 * 60 * 60_000, 1);
