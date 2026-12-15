@@ -86,6 +86,50 @@ test('summarySection leaves dry jobs out and counts a started run in the week an
   }
 });
 
+test('summarySection publishes the tokens a window spent per repository, with unreported counters left null', async () => {
+  const t = await setup();
+  try {
+    t.jobs.add({
+      key: repo + '#8:ai:ready',
+      label: 'ai:ready',
+      status: 'done',
+      created: NOW - 900,
+      started: NOW - 800,
+      finished: NOW - 700,
+      tokens: { prompt: 100, completion: 20, cache_read: 50, cache_write: 0, reasoning: 3 },
+      cost: 0.25,
+      event: { repository: { full_name: repo }, issue: { number: 8, title: 'Eight' } },
+    });
+    t.jobs.add({
+      key: repo + '#9:ai:ready',
+      label: 'ai:ready',
+      status: 'done',
+      created: NOW - 800,
+      started: NOW - 700,
+      finished: NOW - 600,
+      tokens: { prompt: 5, cache_read: 1 },
+      event: { repository: { full_name: repo }, issue: { number: 9, title: 'Nine' } },
+    });
+    const summary = summarySection(t.config, t.jobs, NOW);
+    assert.deepEqual(summary[repo].last_7_days.tokens, { prompt: 105, completion: 20, reasoning: 3, total: 128 });
+    assert.equal(summary[repo].last_7_days.cost, 0.25, 'the reported cost stays in the data');
+    assert.equal(summary[repo].last_30_days.tokens.total, 128);
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
+});
+
+test('summarySection gives null tokens for a window in which no run reported a spent counter', async () => {
+  const t = await setup();
+  try {
+    const summary = summarySection(t.config, t.jobs, NOW);
+    assert.equal(summary[repo].last_7_days.tokens, null);
+    assert.equal(summary[repo].last_30_days.tokens, null);
+  } finally {
+    await rm(t.base, { recursive: true, force: true });
+  }
+});
+
 test('workspaceSection reads the state of its source, and says null without one', () => {
   assert.equal(workspaceSection({ state: () => null }), null);
 });

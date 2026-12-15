@@ -5,6 +5,7 @@ import {
   CircleDashed,
   ClipboardCheck,
   Clock3,
+  Inbox,
   Coins,
   GitPullRequest,
   HeartPulse,
@@ -21,6 +22,8 @@ import { decodeJsonText } from '../../src/utils/json-decoder.ts';
 import { ControlPanel } from './components/control-panel.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
+import { AuditReplayPanel } from './components/audit-replay.tsx';
+import { DecisionInboxPanel } from './components/decision-inbox.tsx';
 import { QueuePanel } from './components/queue-view.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
@@ -30,16 +33,36 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
 import type { IssueFilter } from './ticket-filter.ts';
 import { matchesFilter } from './ticket-filter.ts';
-import type { CloneBreakerStatus, DashboardStatus, Issue, RiskAssessment, Summary } from './types.ts';
+import {
+  formatTokenCount,
+  modelTokenRows,
+  roleLabel,
+  spentOf,
+  sumSpent,
+  tokenRanking,
+  tokenRows,
+} from './run-usage.ts';
+import type {
+  CloneBreakerStatus,
+  DashboardStatus,
+  Issue,
+  RiskAssessment,
+  RunRole,
+  RunTokens,
+  RunUsage,
+  Summary,
+} from './types.ts';
 
 type WindowKey = 'last_7_days' | 'last_30_days';
 type Connection = 'connecting' | 'live' | 'reconnecting';
-type Page = 'overview' | 'tickets' | 'waiting' | 'repositories' | 'health' | 'queue';
+type Page = 'overview' | 'tickets' | 'waiting' | 'decisions' | 'audit' | 'repositories' | 'health' | 'queue';
 
 const pageNames: Record<Page, string> = {
   overview: 'Overview',
   tickets: 'Tickets',
   waiting: 'Waiting for human',
+  decisions: 'Decisions',
+  audit: 'Audit replay',
   repositories: 'Repositories',
   health: 'Factory health',
   queue: 'Queue',
@@ -50,12 +73,6 @@ function hashPage(): Page {
   return Object.hasOwn(pageNames, value) ? (value as Page) : 'overview';
 }
 
-const money = (amount: number) =>
-  new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 2,
-  }).format(amount);
 const shortDate = (value: string | null) =>
   value
     ? new Intl.DateTimeFormat(undefined, {
@@ -200,9 +217,7 @@ function RiskAssessments({ assessments, project }: { assessments: RiskAssessment
             </TableHeader>
             <TableBody>
               {visible.map((assessment) => (
-                <TableRow
-                  key={assessment.repository + '#' + assessment.pull_request + '@' + assessment.head}
-                >
+                <TableRow key={assessment.repository + '#' + assessment.pull_request + '@' + assessment.head}>
                   <TableCell>
                     <span className="repo-name">
                       {assessment.repository} #{assessment.pull_request}
@@ -290,6 +305,44 @@ function CloneBreaker({ breaker }: { breaker: CloneBreakerStatus }) {
         </CardContent>
       )}
     </Card>
+  );
+}
+
+// One block of counters; a dash marks a value no run reported, so an unknown count never reads as zero.
+function UsageList({ title, tokens }: { title: string; tokens?: RunTokens | null }) {
+  return (
+    <div className="usage-block">
+      <strong>{title}</strong>
+      <dl>
+        {tokenRows(tokens).map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+// The usage of one ticket: its total over every job, the totals by role and each run; unclassified runs count in the total only.
+function UsageDetail({ issue }: { issue: Issue }) {
+  if (!issue.usage) return <p className="table-muted">No usage reported</p>;
+  const roles = Object.entries(issue.usage_by_role ?? {}) as [RunRole, RunUsage][];
+  return (
+    <div className="usage-detail">
+      <UsageList title="Ticket total" tokens={issue.usage.tokens} />
+      {roles.map(([role, usage]) => (
+        <UsageList key={role} title={roleLabel(role)} tokens={usage.tokens} />
+      ))}
+      {issue.runs.map((run, index) => (
+        <UsageList
+          key={index}
+          title={`${run.label} · ${run.kind}${run.role ? ' · ' + roleLabel(run.role) : ''}`}
+          tokens={run.tokens}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -391,6 +444,8 @@ function App() {
     return match ? match[1] : '';
   };
   const matchesProject = (issue: Issue) => project === 'all' || issueRepository(issue) === project;
+  const expensive = tokenRanking(status?.expensive);
+  const modelRows = modelTokenRows(status?.attempt_analytics?.dimensions.requested_model);
   const waitingForProject =
     status?.waiting_for_human.filter((entry) => project === 'all' || entry.repository === project) ?? [];
   const operatorTickets =
@@ -401,16 +456,18 @@ function App() {
   const waitingForHuman = new Set(
     status?.waiting_for_human.map((entry) => entry.repository.toLowerCase() + '#' + entry.issue),
   );
+  const tokenSums: NonNullable<Summary['tokens']>[] = [];
   const totals = visibleEntries.reduce(
     (result, [, repository]) => {
       const summary: Summary = repository[windowKey];
       result.merged += summary.merged;
       result.blocked += summary.blocked;
-      result.cost += summary.cost;
+      if (summary.tokens) tokenSums.push(summary.tokens);
       return result;
     },
-    { merged: 0, blocked: 0, cost: 0 },
+    { merged: 0, blocked: 0 },
   );
+  const spent = sumSpent(tokenSums);
   const visibleIssues =
     listedIssues(status?.issues ?? []).filter(
       (issue) =>
@@ -457,6 +514,14 @@ function App() {
         </a>
         <a className={'nav-item ' + (page === 'waiting' ? 'active' : '')} href="#/waiting">
           <UserRound size={17} /> Waiting for human <span>{waitingForProject.length}</span>
+        </a>
+        {status?.decision_inbox?.enabled && (
+          <a className={'nav-item ' + (page === 'decisions' ? 'active' : '')} href="#/decisions">
+            <Inbox size={17} /> Decisions <span>{status.decision_inbox.pending_count}</span>
+          </a>
+        )}
+        <a className={'nav-item ' + (page === 'audit' ? 'active' : '')} href="#/audit">
+          <ClipboardCheck size={17} /> Audit replay
         </a>
         <a className={'nav-item ' + (page === 'repositories' ? 'active' : '')} href="#/repositories">
           <Layers3 size={17} /> Repositories <span>{visibleEntries.length}</span>
@@ -513,9 +578,11 @@ function App() {
                       ? 'Tickets handed to a human.'
                       : page === 'repositories'
                         ? 'Project outcomes and dispatcher capacity.'
-                        : page === 'queue'
-                          ? 'Running, startable and waiting work by repository.'
-                          : 'Watchdogs, merge decisions, and hand-backs.'}
+                        : page === 'audit'
+                          ? 'Recorded events of one ticket, and the state as it was at a cutoff.'
+                          : page === 'queue'
+                            ? 'Running, startable and waiting work by repository.'
+                            : 'Watchdogs, merge decisions, and hand-backs.'}
               </p>
             </div>
             {(page === 'overview' || page === 'repositories') && (
@@ -583,8 +650,8 @@ function App() {
               />
               <Metric
                 icon={Coins}
-                label="Run cost"
-                value={money(totals.cost)}
+                label="Tokens spent"
+                value={formatTokenCount(spent?.total ?? null)}
                 detail={windowKey === 'last_7_days' ? 'Across the last 7 days' : 'Across the last 30 days'}
                 tone="tone-rose"
               />
@@ -661,6 +728,38 @@ function App() {
                     ))}
                 </CardContent>
               </Card>
+
+              <Card className="panel overview-expensive">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Most tokens in open tickets</CardTitle>
+                    <p className="panel-subtitle">
+                      Tokens spent (prompt, completion, reasoning) by the open tickets, most first
+                    </p>
+                  </div>
+                </CardHeader>
+                <CardContent className="attention-content">
+                  {expensive.length ? (
+                    expensive.map((entry) => (
+                      <a
+                        className="ticket-row"
+                        key={entry.issue}
+                        href={entry.issue_url ?? '#'}
+                        target={entry.issue_url ? '_blank' : undefined}
+                        rel="noopener noreferrer"
+                      >
+                        <span>
+                          <strong>{entry.issue}</strong>
+                          <small>{entry.title || 'Untitled ticket'}</small>
+                        </span>
+                        <Badge variant="secondary">{formatTokenCount(entry.tokens)} tokens</Badge>
+                      </a>
+                    ))
+                  ) : (
+                    <div className="attention-empty">No open ticket has reported tokens yet</div>
+                  )}
+                </CardContent>
+              </Card>
             </div>
           )}
 
@@ -670,6 +769,52 @@ function App() {
 
           {page === 'repositories' && (
             <div className="section-grid">
+              <Card className="panel summary-panel" id="tokens-per-model">
+                <CardHeader className="panel-header">
+                  <div>
+                    <CardTitle>Tokens per model</CardTitle>
+                    <p className="panel-subtitle">
+                      Terminal attempts of the last 30 days by configured model; a model not on the public list is
+                      unknown
+                    </p>
+                  </div>
+                </CardHeader>
+                <CardContent className="table-content">
+                  {modelRows.length ? (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Model</TableHead>
+                          <TableHead className="align-right">Attempts</TableHead>
+                          <TableHead className="align-right">Prompt</TableHead>
+                          <TableHead className="align-right">Completion</TableHead>
+                          <TableHead className="align-right">Reasoning</TableHead>
+                          <TableHead className="align-right">Tokens</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {modelRows.map((row) => (
+                          <TableRow key={row.model}>
+                            <TableCell>{row.model}</TableCell>
+                            <TableCell className="align-right">{row.attempts}</TableCell>
+                            <TableCell className="align-right">{row.prompt}</TableCell>
+                            <TableCell className="align-right">{row.completion}</TableCell>
+                            <TableCell className="align-right">{row.reasoning}</TableCell>
+                            <TableCell className="align-right">
+                              <strong>{row.total}</strong>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  ) : (
+                    <div className="empty-repositories">
+                      <Layers3 size={20} />
+                      <span>No attempt has reported tokens yet</span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
               <Card className="panel summary-panel" id="repositories">
                 <CardHeader className="panel-header">
                   <div>
@@ -691,7 +836,7 @@ function App() {
                           <TableHead>Rounds without commit</TableHead>
                           <TableHead>Retries</TableHead>
                           <TableHead>Infrastructure failures</TableHead>
-                          <TableHead className="align-right">Cost</TableHead>
+                          <TableHead className="align-right">Tokens</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -717,7 +862,13 @@ function App() {
                                 {summary.review_retries} / {summary.error_retries}
                               </TableCell>
                               <TableCell>{summary.infra_failures}</TableCell>
-                              <TableCell className="align-right">{money(summary.cost)}</TableCell>
+                              <TableCell className="align-right">
+                                {formatTokenCount(summary.tokens?.total ?? null)}
+                                <span className="table-muted">
+                                  {' '}
+                                  ({formatTokenCount(summary.tokens?.prompt ?? null)} prompt)
+                                </span>
+                              </TableCell>
                             </TableRow>
                           );
                         })}
@@ -800,6 +951,8 @@ function App() {
             </>
           )}
           {page === 'queue' && <QueuePanel repositories={projects} generated={status?.generated} />}
+          {page === 'decisions' && <DecisionInboxPanel snapshot={status?.decision_inbox} repositories={projects} />}
+          {page === 'audit' && <AuditReplayPanel />}
 
           {page === 'tickets' && (
             <Card className="panel tickets-panel" id="tickets">
@@ -842,7 +995,7 @@ function App() {
                         <TableHead>Current runs</TableHead>
                         <TableHead>Rounds</TableHead>
                         <TableHead>Last started</TableHead>
-                        <TableHead className="align-right">Cost</TableHead>
+                        <TableHead className="align-right">Tokens</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -897,7 +1050,12 @@ function App() {
                             </TableCell>
                             <TableCell className="nowrap">{shortDate(run?.started || null)}</TableCell>
                             <TableCell className="align-right">
-                              {money(issue.runs.reduce((sum, item) => sum + (item.cost || 0), 0))}
+                              <details className="usage-details">
+                                <summary>
+                                  {formatTokenCount(spentOf(issue.usage?.tokens)?.total ?? null)} tokens
+                                </summary>
+                                <UsageDetail issue={issue} />
+                              </details>
                             </TableCell>
                           </TableRow>
                         );

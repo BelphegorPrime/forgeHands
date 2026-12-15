@@ -25,3 +25,34 @@ export function sumTokens(runs: Iterable<Partial<TokenTotals>>): Required<TokenT
 
 // Cost in USD as the status shows it: three decimals.
 export const roundCost = (cost: number): number => Math.round(cost * 1000) / 1000;
+
+// The tokens a run spent: prompt, completion and reasoning. A counter nobody reported is null, and so is the total when none did.
+export interface SpentTokens {
+  prompt: number | null;
+  completion: number | null;
+  reasoning: number | null;
+  total: number | null;
+}
+
+const SPENT_FIELDS = ['prompt', 'completion', 'reasoning'] as const;
+
+// Sums the reported spent counters of several runs; a run without a counter adds nothing, and a counter no run reported stays null.
+export function spentTokens(
+  samples: (Partial<Record<(typeof SPENT_FIELDS)[number], number>> | null | undefined)[],
+): SpentTokens | null {
+  const sums: Record<(typeof SPENT_FIELDS)[number], number | null> = {
+    prompt: null,
+    completion: null,
+    reasoning: null,
+  };
+  for (const tokens of samples) {
+    if (!tokens) continue;
+    for (const field of SPENT_FIELDS) {
+      const value = tokens[field];
+      if (typeof value === 'number' && Number.isFinite(value)) sums[field] = (sums[field] ?? 0) + value;
+    }
+  }
+  const reported = SPENT_FIELDS.map((field) => sums[field]).filter((value): value is number => value !== null);
+  if (!reported.length) return null;
+  return { ...sums, total: reported.reduce((a, b) => a + b, 0) };
+}

@@ -1,12 +1,13 @@
 // @ts-nocheck -- the fakes implement only the forge and registry calls the wait uses.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ArtifactWatch } from '../../src/release/artifact-watch.ts';
 import { TicketJournal } from '../../src/release/ticket-journal.ts';
+import { JobStore } from '../../src/store/jobs.ts';
 import { handleTicketMerge, ticketForgeOf } from '../../src/release/ticket-release.ts';
 import { b64, infraForge } from '../helpers/deployment-fake.ts';
 
@@ -51,11 +52,13 @@ function nothing() {
   return Promise.reject(new Error('the registry must not be read'));
 }
 
-async function journalDirectory(t) {
+// The release ticket state lives in the job ledger: a loaded store in a temporary folder.
+async function journalLedger(t) {
   const directory = await mkdtemp(join(tmpdir(), 'forgehands-wait-'));
-  await chmod(directory, 0o700);
   t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+  const jobs = new JobStore(join(directory, 'jobs.json'), { error() {}, log() {} });
+  await jobs.load();
+  return jobs;
 }
 
 async function waitingRelease(journal, deadline = t0 + 60 * minute) {
@@ -91,7 +94,7 @@ function watchOf(journal, forge, overrides = {}) {
 }
 
 test('an artifact found under the second tag form proposes the deployment and links it on the release pull request', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal);
   const { forge, state } = infraForge(yaml);
   const registry = containerRegistry({ '1.2.0-rc.1': digest });
@@ -112,7 +115,7 @@ test('an artifact found under the second tag form proposes the deployment and li
 });
 
 test('a missing artifact is looked at until the deadline, then the release is handed to the human', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal);
   const { forge, state } = infraForge(yaml);
   let now = t0 + minute;
@@ -136,13 +139,15 @@ test('a missing artifact is looked at until the deadline, then the release is ha
 });
 
 test('a restart continues the same wait from the journal, with the same deadline', async (t) => {
-  const directory = await journalDirectory(t);
-  const first = new TicketJournal(directory);
+  const jobs = await journalLedger(t);
+  const first = new TicketJournal(jobs);
   await waitingRelease(first);
   const { forge, state } = infraForge(yaml);
   await watchOf(first, forge, { send: containerRegistry({}).send, now: () => t0 + minute }).watch.pass();
 
-  const afterRestart = new TicketJournal(directory);
+  const reloaded = new JobStore(jobs.file, { error() {}, log() {} });
+  await reloaded.load();
+  const afterRestart = new TicketJournal(reloaded);
   const registry = containerRegistry({ '1.2.0-rc.1': digest });
   const { watch } = watchOf(afterRestart, forge, { send: registry.send, now: () => t0 + 5 * minute });
   await watch.pass();
@@ -153,7 +158,7 @@ test('a restart continues the same wait from the journal, with the same deadline
 });
 
 test('a mismatched artifact blocks the deployment at once and hands the release over', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal);
   const { forge, state } = infraForge(yaml);
   const registry = containerRegistry({ '1.2.0-rc.1': 'sha256:' + 'c'.repeat(64) });
@@ -168,7 +173,7 @@ test('a mismatched artifact blocks the deployment at once and hands the release 
 });
 
 test('a deployment whose pin line is not found is handed over with its reason, and the release is not changed', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal);
   const { forge, state } = infraForge({ path: 'deploy/app.yml', content: 'services:\n  app:\n    user: node\n' });
   const registry = containerRegistry({ '1.2.0-rc.1': digest });
@@ -183,7 +188,7 @@ test('a deployment whose pin line is not found is handed over with its reason, a
 });
 
 test('a dry run reads no registry and writes nothing while a release waits', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal, t0);
   const { forge, state } = infraForge(yaml);
   const { watch, handovers } = watchOf(journal, forge, { send: nothing, dry: true, now: () => t0 + minute });
@@ -195,7 +200,7 @@ test('a dry run reads no registry and writes nothing while a release waits', asy
 });
 
 test('a release with an artifact check waits in awaiting_artifact for its timeout, and one without is released', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   const notes = [];
   let released = null;
   const tags = new Map();
@@ -279,7 +284,7 @@ test('a release with an artifact check waits in awaiting_artifact for its timeou
 });
 
 test('an npm package is found under its version when its tarball hashes to the integrity the registry names', async (t) => {
-  const journal = new TicketJournal(await journalDirectory(t));
+  const journal = new TicketJournal(await journalLedger(t));
   await waitingRelease(journal);
   const env = { path: 'deploy/app.env', content: 'APP_VERSION=1.1.0\n' };
   const { forge, state } = infraForge(env);
