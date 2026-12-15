@@ -14,12 +14,20 @@ export interface OwnedProviderBlock {
   actor: string;
   addId: number;
   addedAt: number;
+  /** Releases the job had before this block was recorded (undefined counts as none). */
+  releases?: number;
 }
 
 export interface ProviderRecoveryObservation {
   /** Complete, fresh evidence for the exact subject. An incomplete read must return null. */
   current: boolean;
-  recovery: { tier: string; state: BreakerState; closedAt: number | null };
+  recovery: {
+    tier: string;
+    state: BreakerState;
+    closedAt: number | null;
+    /** The tier's last provider failure (epoch ms); null when none is recorded. */
+    lastFailureAt?: number | null;
+  };
   subject: Pick<OwnedProviderBlock, 'repository' | 'number' | 'subject' | 'head' | 'job' | 'route'> & {
     open: boolean;
     held: boolean;
@@ -33,7 +41,7 @@ export interface ProviderRecoveryObservation {
   revision: string | null;
 }
 
-type Outcome = 'disabled' | 'unsupported' | 'retained' | 'retry' | 'released' | 'already_released';
+type Outcome = 'disabled' | 'unsupported' | 'retained' | 'retry' | 'capped' | 'released' | 'already_released';
 
 export interface ProviderRecoveryPort {
   /** Reads the durable receipt for the exact idempotency key before inspecting the current label. */
@@ -81,6 +89,10 @@ export class ProviderRecovery {
     isDry: (repository: string) => boolean;
     now: () => number;
     port: ProviderRecoveryPort;
+    /** Milliseconds after the tier's last provider failure before a block may be released. */
+    quietMs: number;
+    /** Releases a block's job may have had before the next release is refused and the block goes to a human. */
+    maxReleases: number;
   };
 
   constructor(options: ProviderRecovery['options']) {
@@ -88,7 +100,7 @@ export class ProviderRecovery {
   }
 
   async release(input: Readonly<OwnedProviderBlock>): Promise<Outcome> {
-    const { enabled, isDry, now, port } = this.options;
+    const { enabled, isDry, now, port, quietMs, maxReleases } = this.options;
     if (enabled !== true || isDry(input.repository)) return 'disabled';
     if (!port.commitOwnedRelease || !port.releaseReceipt) return 'unsupported';
     const block = Object.freeze({ ...input });
@@ -127,6 +139,10 @@ export class ProviderRecovery {
         !revision
       )
         return 'retained';
+      // A provider failure in the quiet period means the outage may not be over: the block waits, it is not decided against.
+      if (recovery.lastFailureAt != null && now() - recovery.lastFailureAt < quietMs) return 'retry';
+      // The release is refused once the job has used its releases: a human takes the ticket from here.
+      if ((input.releases ?? 0) >= maxReleases) return 'capped';
 
       const result = await port.commitOwnedRelease({ block, revision, idempotencyKey });
       if (result === 'released' || result === 'already_released') return result;

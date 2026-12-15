@@ -473,6 +473,8 @@ export interface ProviderBreakerRecord {
   failures: ProviderFailureRecord[];
   /** Persisted only when a confirmed half-open recovery trial succeeds. */
   recovered_at?: number;
+  /** When the tier last had a provider failure, open or closed: a block waits for a quiet period after it. */
+  last_failure_at?: number;
 }
 
 /**
@@ -493,6 +495,8 @@ export interface ProviderBlockRecord {
   actor: string;
   addId: number;
   addedAt: number;
+  /** Releases the job had before this block was recorded; a release over `providerBlocks.maxReleases` is refused. */
+  releases?: number;
 }
 
 /** One release of a provider block: `intent` is written before the label is removed, `released` once the job is queued again. */
@@ -932,6 +936,8 @@ export interface Job {
   infra_since?: number;
   /** Infrastructure retries used so far (see infraBackoff): they cost no round and no escalation step. */
   infra_retry?: number;
+  /** Provider blocks of this job that were released so far (see ProviderBlockRecord.releases). */
+  provider_releases?: number;
   /** Kind of the last infrastructure failure (provider, clone or ci). */
   infra_kind?: string;
   /** Infrastructure failures by kind, for /status. */
