@@ -16,6 +16,7 @@ export type ServerDispatcher = Pick<
   | 'approve'
   | 'closeMergedTickets'
   | 'enqueue'
+  | 'enqueueRelease'
   | 'labelsBefore'
   | 'onBodyEdit'
   | 'onBranchPush'

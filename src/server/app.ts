@@ -838,6 +838,58 @@ export function createApp(
     };
     const routeLabels = (kind: string) =>
       [...config.routes].filter(([, route]) => (route.kind || 'issue') === kind).map(([label]) => label);
+    // Release authorization must come from the adapter's exact native addition evidence, not from
+    // the generic label cache. Keep its discovery separate so a snapshot cannot mask an ordinary trigger.
+    const releaseLabels = direct ? routeLabels('release') : [];
+    if (
+      releaseLabels.length &&
+      (event === 'issues' || event === 'issue_label' || event === 'Issue Hook' || event === 'Confidential Issue Hook')
+    ) {
+      const candidate = forge.normalizeEvent(event, body, config.allowedRepos, releaseLabels, { labelEvents: true });
+      if (candidate?.type === 'issues.labeled' && candidate.label && candidate.native_label_added === candidate.label) {
+        const repository = candidate.repository.full_name;
+        const id = forge.deliveryId(req.headers, raw, event);
+        const key = repository.toLowerCase() + ':' + id;
+        const state = store.acquire(key);
+        if (state === 'completed') {
+          delivered('duplicate');
+          return json(res, 200, { status: 'duplicate', delivery_id: id });
+        }
+        if (state === 'inflight') {
+          delivered('failed');
+          return json(res, 503, { error: 'delivery_in_progress' });
+        }
+        try {
+          const login = candidate.sender.login;
+          const status = isDry(config, repository)
+            ? 'dry_run'
+            : (
+                await dispatcher!.enqueueRelease(
+                  candidate,
+                  {
+                    repository,
+                    issue: candidate.issue.number,
+                    label: candidate.label,
+                    login: typeof login === 'string' ? login.toLowerCase() : '',
+                    deliveryId: id,
+                  },
+                  // The denial path marks the receipt before it can make either best-effort write.
+                  () => store.mark(key),
+                )
+              ).status;
+          remember();
+          if (status !== 'release_denied') await store.mark(key);
+          delivered(status === 'release_ignored' || status === 'release_not_confirmed' ? 'ignored' : 'accepted');
+          return json(res, 202, { status, delivery_id: id });
+        } catch {
+          delivered('failed');
+          logger.error('Release label admission could not be saved');
+          return json(res, 500, { error: 'enqueue_failed' });
+        } finally {
+          store.release(key);
+        }
+      }
+    }
     const normalized = forge.normalizeEvent(
       event,
       body,
