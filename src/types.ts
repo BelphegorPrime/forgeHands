@@ -810,6 +810,8 @@ export interface ScopeRequestRecord {
 export interface Job {
   /** Set only by Dispatcher.enqueueRelease; legacy jobs never acquire release provenance. */
   releaseAuthorization?: ReleaseAuthorization;
+  /** A release admission stays quarantined even when its proof is invalid or its former label route is repurposed. */
+  heldRelease?: true;
   /** Internally staged; never supplied by a webhook or ticket. */
   hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
