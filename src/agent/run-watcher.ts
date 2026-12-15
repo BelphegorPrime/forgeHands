@@ -32,6 +32,7 @@ import {
 import type { InheritDeps } from './inherit-deps.ts';
 import type { Nudger } from './nudge.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
+import type { ProviderBlocks } from './provider-blocks.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
 import type { RunHistory } from './run-history.ts';
@@ -69,6 +70,8 @@ export interface RunWatcherHost {
   cooldowns: Scheduler['cooldowns'];
   runHistory: Pick<RunHistory, 'capture'>;
   providerBreaker: Pick<ProviderBreaker, 'canStart' | 'reportFailure' | 'settle'>;
+  // Records the block ForgeHands puts on a ticket when a provider's retries run out, so that it can be released once the tier recovers.
+  providerBlocks: Pick<ProviderBlocks, 'record' | 'watermark'>;
   // The collaborators of a run that ends, each with only the calls this module makes.
   scheduler: Pick<Scheduler, 'earliestStart' | 'recordProviderHold'>;
   branchRefresher: Pick<BranchRefresher, 'checkBranchAfterRun'>;
@@ -707,7 +710,11 @@ export class RunWatcher {
               : 'ForgeHands: the run could not finish because of an infrastructure failure (' +
                 infra +
                 ') and the retries are used up.';
+        // The block is recorded with its tier, and only when this hand-over itself added the blocked label (see ProviderBlocks.record).
+        const tier = infra === 'provider' ? this.host.tierOf(job) : undefined;
+        const watermark = tier ? await this.host.providerBlocks.watermark(job) : null;
         await this.host.markForHuman(job.event, message, 'infrastructure');
+        if (tier && watermark !== null) await this.host.providerBlocks.record(job, tier, watermark);
       }
     }
   }

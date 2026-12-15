@@ -10,6 +10,7 @@ import type {
   Forge,
   Issue,
   Label,
+  LabelEvent,
   ListPullsOptions,
   MergeOptions,
   PullRequest,
@@ -28,6 +29,7 @@ import {
   readCappedBody,
 } from '../knowledge.ts';
 import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
+import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
 import { readGitlabReleaseRange } from './release-range.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 
@@ -190,6 +192,26 @@ const NOT_FINISHED = new Set([
   'manual',
 ]);
 const IGNORED = new Set(['canceled', 'canceling', 'skipped']);
+
+// One resource label event; every entry is a label change, so a malformed one makes the history unreadable.
+function gitlabLabelEntry(entry: unknown): LabelEntry {
+  if (entry === null || typeof entry !== 'object') return null;
+  const item = entry as Json;
+  const label = item.label as Json | null | undefined;
+  const user = item.user as Json | null | undefined;
+  const at = timeOf(item.created_at);
+  if (typeof item.id !== 'number' || !Number.isSafeInteger(item.id) || typeof label?.name !== 'string' || at === null)
+    return null;
+  if (item.action !== 'add' && item.action !== 'remove') return null;
+  if (user !== null && user !== undefined && typeof user.username !== 'string') return null;
+  return {
+    id: item.id,
+    action: item.action,
+    label: label.name,
+    actor: typeof user?.username === 'string' ? user.username.toLowerCase() : null,
+    at,
+  };
+}
 
 function labelsOfJson(labels: unknown): Label[] {
   const snapshot = decodeGitlabApiLabelSnapshot(labels);
@@ -699,6 +721,15 @@ export class GitlabForge implements Forge {
   }
   async removeLabel(repository: string, number: number, label: Label, on: Subject = 'pull'): Promise<void> {
     await this.call(repository, 'PUT', this.base(number, on), { remove_labels: label.name });
+  }
+  // GitLab keeps every label change as a resource label event (`add` or `remove`, with the user and the time), for issues and merge requests alike.
+  labelEvents(repository: string, number: number, on: Subject): Promise<LabelEvent[] | null> {
+    return readLabelEventPages(
+      (page) =>
+        this.call(repository, 'GET', this.base(number, on) + '/resource_label_events?per_page=100&page=' + page),
+      100,
+      gitlabLabelEntry,
+    );
   }
 
   // Read-only and pinned to a commit. The files API does not say whether a blob is a symlink, so the tree metadata is checked first:

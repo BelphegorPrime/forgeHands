@@ -84,6 +84,7 @@ import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
 import { TicketPreflight } from './preflight.ts';
+import { ProviderBlocks } from './provider-blocks.ts';
 import { ProviderBreaker } from './provider-breaker.ts';
 import { RecurringFindings } from './recurring.ts';
 import { enqueueRelease, enqueueReleasePlanAgent, type ReleaseFlowHost, stageHeldHotfix } from './release-flow.ts';
@@ -195,6 +196,7 @@ export class Dispatcher {
   /** The shared clone breaker: one sandbox outage holds every new start until one successful trial. Hydrated once in the first pass. */
   cloneBreaker: CloneBreaker;
   readonly providerBreaker: ProviderBreaker;
+  readonly providerBlocks: ProviderBlocks;
   cloneBreakerHydrated = false;
 
   // Built by composeCollaborators (./composition.ts) at the start of the constructor.
@@ -434,6 +436,7 @@ export class Dispatcher {
           'merger',
           'ticketCleanup',
           'epicGaps',
+          'providerBlocks',
           'reminder',
           'revertKeeper',
         ],
@@ -451,6 +454,11 @@ export class Dispatcher {
           sendDigest: (now) => d.sendDigest(now),
         },
       ),
+    );
+    this.providerBlocks = new ProviderBlocks(
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
+        breaker: d.providerBreaker,
+      }),
     );
     this.mergedTickets = new MergedTickets(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'waitKeeper', 'revertKeeper', 'ticketCleanup'], {

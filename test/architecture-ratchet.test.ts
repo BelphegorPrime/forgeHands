@@ -155,7 +155,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 77: the scope-evidence predicate moved to DeliveryCheck, and the imports only it used are gone.
   // 78: the audit of a delivery (delivery-audit.ts) and the job origins (job-origins.ts) moved out; the audit helper import went with them.
   // 77: the callers go directly to the owning services; the unused hotfix-worker import is gone.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 77);
+  // 78: the provider blocks (provider-blocks.ts) are built by the dispatcher and handed to the dispatch pass and the run watcher.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
 });
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {

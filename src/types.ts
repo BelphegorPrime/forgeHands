@@ -473,6 +473,33 @@ export interface ProviderBreakerRecord {
   recovered_at?: number;
 }
 
+/**
+ * A provider block ForgeHands owns: the blocked label it added after a job's provider retries ran out. Only the exact label event
+ * ForgeHands wrote qualifies for a release, so the label and its add receipt (`addId`, `addedAt`) are kept with it.
+ */
+export interface ProviderBlockRecord {
+  repository: string;
+  number: number;
+  subject: 'issue' | 'pull';
+  job: string;
+  tier: string;
+  route: string;
+  /** The pull request's head when the subject is a pull request; null for an issue. */
+  head: string | null;
+  label: string;
+  /** The forge login that added the label: the authenticated ForgeHands account. */
+  actor: string;
+  addId: number;
+  addedAt: number;
+}
+
+/** One release of a provider block: `intent` is written before the label is removed, `released` once the job is queued again. */
+export interface ProviderReleaseRecord {
+  state: 'intent' | 'released';
+  at: number;
+  block: ProviderBlockRecord;
+}
+
 /** The completed part of `meta.e2e`. A checkpoint-only envelope has no top-level `version`. */
 export interface E2eRecord {
   version: string;

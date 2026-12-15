@@ -1,0 +1,287 @@
+import { createHash } from 'node:crypto';
+import { isDry } from '../dry.ts';
+import type { Forge } from '../forge/index.ts';
+import type { JobLedger } from '../store/jobs.ts';
+import type { DirectConfig, Job, Logger, ProviderBlockRecord } from '../types.ts';
+import type { PullRequest } from '../types/forge.ts';
+import { targetOf } from './handover.ts';
+import type { ProviderBreaker } from './provider-breaker.ts';
+import {
+  type OwnedProviderBlock,
+  ProviderRecovery,
+  type ProviderRecoveryObservation,
+  type ProviderRecoveryPort,
+  providerReleaseKey,
+} from './provider-recovery.ts';
+
+// Each release reads the forge, so a backlog is worked off over several passes rather than in one long one.
+export const PROVIDER_BLOCK_SWEEP_LIMIT = 5;
+
+export interface ProviderBlocksHost {
+  config: DirectConfig;
+  forge: Forge;
+  jobs: JobLedger;
+  breaker: Pick<ProviderBreaker, 'snapshot' | 'recoveryClosedAt'>;
+  logger: Logger;
+  now: () => number;
+}
+
+// Records the provider blocks ForgeHands puts on tickets and releases them once their tier has recovered. A block is owned only when
+// the label event that set it is the newest one on the subject and was written by the authenticated ForgeHands account; anything else
+// stays with the human.
+export class ProviderBlocks implements ProviderRecoveryPort {
+  private readonly host: ProviderBlocksHost;
+  private readonly recovery: ProviderRecovery;
+
+  constructor(host: ProviderBlocksHost) {
+    this.host = host;
+    // The release is on in every instance: it writes only when the forge gives the complete evidence, and a dry-run repository never writes.
+    this.recovery = new ProviderRecovery({
+      enabled: true,
+      isDry: (repository) => isDry(host.config, repository),
+      now: host.now,
+      port: this,
+    });
+  }
+
+  // The newest label event id of the job's subject, read before the hand-over. Null when the forge cannot say: nothing is recorded then.
+  async watermark(job: Job): Promise<number | null> {
+    const target = targetOf(job.event);
+    try {
+      const events = await this.host.forge.labelEvents?.(
+        target.repository,
+        target.number,
+        target.pullRequest ? 'pull' : 'issue',
+      );
+      if (!events) return null;
+      return events.at(-1)?.id ?? 0;
+    } catch {
+      return null;
+    }
+  }
+
+  // Called right after the hand-over of a job whose provider retries ran out, with the watermark read before it. Records the block only
+  // when this hand-over added the blocked label itself: the newest label event is a new add of that label by the authenticated ForgeHands
+  // account. A label that was already on the ticket from an earlier block is not taken for this one.
+  async record(job: Job, tier: string, watermark: number): Promise<boolean> {
+    const { config, forge, jobs, logger } = this.host;
+    const target = targetOf(job.event);
+    const subject = target.pullRequest ? 'pull' : 'issue';
+    try {
+      const actor = (await forge.agentLogin?.()) ?? null;
+      if (!actor) return false;
+      const events = (await forge.labelEvents?.(target.repository, target.number, subject)) ?? null;
+      const latest = events?.at(-1);
+      if (
+        !latest ||
+        latest.id <= watermark ||
+        latest.action !== 'add' ||
+        latest.label !== config.blockedLabel ||
+        latest.actor !== actor
+      )
+        return false;
+      const head = subject === 'pull' ? (await forge.getPull(target.repository, target.number)).head.sha : null;
+      const block: ProviderBlockRecord = {
+        repository: target.repository,
+        number: target.number,
+        subject,
+        job: job.id,
+        tier,
+        route: job.label,
+        head,
+        label: latest.label,
+        actor,
+        addId: latest.id,
+        addedAt: latest.at,
+      };
+      const key = providerReleaseKey(block);
+      await jobs.commitMeta('provider_blocks', (draft) => ({ ...draft, [key]: block }), this.host.now());
+      return true;
+    } catch (error) {
+      logger.error('provider block: could not record the block of', job.key + ':', (error as Error)?.message);
+      return false;
+    }
+  }
+
+  // One pass: the recorded blocks whose tier has recovered are released, at most PROVIDER_BLOCK_SWEEP_LIMIT per pass. A block that the
+  // release decides against (retained, or no longer eligible) is dropped; one that could not be confirmed stays and is tried again.
+  async sweep(): Promise<boolean> {
+    const { jobs, breaker, logger } = this.host;
+    const due = Object.entries(jobs.meta.provider_blocks ?? {})
+      .filter(([, block]) => breaker.recoveryClosedAt(block.tier) !== null)
+      .slice(0, PROVIDER_BLOCK_SWEEP_LIMIT);
+    let changed = false;
+    for (const [key, block] of due) {
+      const outcome = await this.recovery.release(block);
+      if (outcome === 'retry' || outcome === 'disabled' || outcome === 'unsupported') continue;
+      logger.log?.('provider block ' + block.repository + '#' + block.number + ': ' + outcome);
+      await this.drop(key, outcome === 'released' || outcome === 'already_released');
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The durable receipt of a release: a release that was confirmed before the restart is not repeated.
+  async releaseReceipt(key: string): Promise<'missing' | 'released' | 'unknown'> {
+    const record = this.host.jobs.meta.provider_releases?.[key];
+    if (!record) return 'missing';
+    if (record.state === 'released') return 'released';
+    // An intent whose label is still on the ticket: the removal never happened, so the release starts again.
+    try {
+      const { block } = record;
+      const labels = await this.host.forge.labelsOf(block.repository, block.number, block.subject);
+      if (labels.some((label) => label.name === block.label)) {
+        await this.host.jobs.commitMeta(
+          'provider_releases',
+          (draft) => {
+            const { [key]: _gone, ...rest } = draft ?? {};
+            return Object.keys(rest).length ? rest : undefined;
+          },
+          this.host.now(),
+        );
+        return 'missing';
+      }
+      // The label is gone after the intent: the removal happened, so only the queue handoff may be missing.
+      await this.finish(block, key);
+      return 'released';
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  // Reads everything the release decides on, from the forge and from the ledger. Null when a read fails: nothing is decided then.
+  async observe(block: Readonly<OwnedProviderBlock>): Promise<ProviderRecoveryObservation | null> {
+    const { config, forge, jobs, breaker } = this.host;
+    try {
+      const job = jobs.list().find((entry) => entry.id === block.job);
+      let open: boolean;
+      let head: string | null = null;
+      if (block.subject === 'pull') {
+        const pull: PullRequest = await forge.getPull(block.repository, block.number);
+        open = pull.state === 'open';
+        head = pull.head.sha;
+      } else {
+        open = (await forge.getIssue(block.repository, block.number)).state === 'open';
+      }
+      const events = await forge.labelEvents?.(block.repository, block.number, block.subject);
+      if (!events) return null;
+      const latest = events.at(-1) ?? null;
+      const actor = (await forge.agentLogin?.()) ?? null;
+      const snapshot = breaker.snapshot(block.tier);
+      const closedAt = breaker.recoveryClosedAt(block.tier);
+      const route = config.routes.get(block.route);
+      const held = job ? (jobs.activeByKey(job.key)?.id ?? block.job) !== block.job : false;
+      const subject = {
+        repository: block.repository,
+        number: block.number,
+        subject: block.subject,
+        head,
+        job: block.job,
+        route: block.route,
+        open,
+        held,
+        routeEligible: route?.tier === block.tier,
+        // The handover is still this job's only while the job is failed: a job a human re-queued no longer owns the block.
+        providerHandoverJob: job?.status === 'failed' ? job.id : null,
+      };
+      const revision = createHash('sha256')
+        .update(JSON.stringify([subject, latest, closedAt, snapshot.state, actor, job?.status ?? null]))
+        .digest('hex');
+      return {
+        current: true,
+        revision,
+        recovery: { tier: block.tier, state: snapshot.state, closedAt },
+        subject,
+        authenticatedActor: actor,
+        latest: latest
+          ? { id: latest.id, actor: latest.actor ?? '', at: latest.at, label: latest.label, action: latest.action }
+          : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // The removal of the label, after the intent is durable and the observed revision still holds. The forge has no compare-and-delete, so
+  // the revision is read again right before the write; a change between that read and the write is the residual risk recorded in the README.
+  async commitOwnedRelease(input: {
+    block: Readonly<OwnedProviderBlock>;
+    revision: string;
+    idempotencyKey: string;
+  }): Promise<'released' | 'already_released' | 'precondition_changed' | 'unconfirmed'> {
+    const { block, revision, idempotencyKey } = input;
+    const { forge, jobs, logger } = this.host;
+    const current = await this.observe(block);
+    if (!current) return 'unconfirmed';
+    if (current.revision !== revision) return 'precondition_changed';
+    try {
+      const target = (await forge.labelsOf(block.repository, block.number, block.subject)).find(
+        (label) => label.name === block.label,
+      );
+      if (!target) return 'precondition_changed';
+      const now = this.host.now();
+      await jobs.commitMeta(
+        'provider_releases',
+        (draft) => ({ ...draft, [idempotencyKey]: { state: 'intent', at: now, block } }),
+        now,
+      );
+      await forge.removeLabel(block.repository, block.number, target, block.subject);
+    } catch (error) {
+      logger.error('provider block: the label could not be removed:', (error as Error)?.message);
+      return 'unconfirmed';
+    }
+    await this.finish(block, idempotencyKey);
+    return 'released';
+  }
+
+  // The queue handoff: the recovered job waits again with its infrastructure budget reset, and the release is recorded in the same write.
+  private async finish(block: ProviderBlockRecord, key: string): Promise<void> {
+    const { jobs } = this.host;
+    const now = this.host.now();
+    const job = jobs.list().find((entry) => entry.id === block.job);
+    if (job) {
+      Object.assign(job, {
+        status: 'queued',
+        infra_retry: 0,
+        infra_since: undefined,
+        infra_kind: undefined,
+        provider_retry_wait: undefined,
+        next_try: undefined,
+        retry_at: undefined,
+        started: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+      });
+    }
+    await jobs.commitMeta(
+      'provider_releases',
+      (draft) => ({ ...draft, [key]: { state: 'released', at: now, block } }),
+      now,
+    );
+  }
+
+  // Removes a block once it is decided; a release keeps no receipt after its block is gone, since the label event cannot recur.
+  private async drop(key: string, released: boolean): Promise<void> {
+    const { jobs } = this.host;
+    const now = this.host.now();
+    await jobs.commitMeta(
+      'provider_blocks',
+      (draft) => {
+        const { [key]: _gone, ...rest } = draft ?? {};
+        return Object.keys(rest).length ? rest : undefined;
+      },
+      now,
+    );
+    if (released) {
+      await jobs.commitMeta(
+        'provider_releases',
+        (draft) => {
+          const { [key]: _gone, ...rest } = draft ?? {};
+          return Object.keys(rest).length ? rest : undefined;
+        },
+        now,
+      );
+    }
+  }
+}

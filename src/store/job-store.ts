@@ -30,7 +30,9 @@ import type {
   MergeRecord,
   NewJob,
   OperatorRecord,
+  ProviderBlockRecord,
   ProviderBreakerRecord,
+  ProviderReleaseRecord,
   ReleaseAuthorization,
   RerunRecord,
   RevertRecord,
@@ -126,6 +128,10 @@ export type LedgerMeta = {
   e2e?: E2eLedger;
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
+  /** Provider blocks ForgeHands owns, keyed by their release key (see provider-blocks.ts). */
+  provider_blocks?: Record<string, ProviderBlockRecord>;
+  /** Releases in progress or done, keyed like the blocks: a release writes `intent` before it removes the label and `released` after the job is queued. */
+  provider_releases?: Record<string, ProviderReleaseRecord>;
   control?: Record<string, ControlRecord>;
   idle_alert?: { since: number | null; alerted: boolean };
   control_limits?: RuntimeLimitRecord;
@@ -782,6 +788,7 @@ const string = (value: unknown): value is string => typeof value === 'string';
 // The meta facts: each one is read only when it has its expected shape, anything else in the file is left out.
 const CLONE_BREAKER_STATES: BreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
+const positiveInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
 const decodeE2eRunning: Decoder<E2eRunningRecord> = (value) => {
   if (!isObject(value)) return decodeIssue('invalid_type');
@@ -852,6 +859,32 @@ const decodeControlRecord: Decoder<ControlRecord> = (value) => {
   if (!string(value.reason)) return decodeIssue('invalid_type', ['reason']);
   return { ok: true, value: value as ControlRecord };
 };
+// A provider block or release that does not parse is dropped on load: the job it names then stays blocked for a human, which is the safe default.
+function isProviderBlock(value: unknown): value is ProviderBlockRecord {
+  return (
+    isObject(value) &&
+    string(value.repository) &&
+    positiveInt(value.number) &&
+    (value.subject === 'issue' || value.subject === 'pull') &&
+    string(value.job) &&
+    string(value.tier) &&
+    string(value.route) &&
+    (value.head === null || (typeof value.head === 'string' && /^[a-f0-9]{40,64}$/.test(value.head))) &&
+    (value.subject === 'pull') === (value.head !== null) &&
+    string(value.label) &&
+    string(value.actor) &&
+    positiveInt(value.addId) &&
+    positiveInt(value.addedAt)
+  );
+}
+function isProviderRelease(value: unknown): value is ProviderReleaseRecord {
+  return (
+    isObject(value) &&
+    (value.state === 'intent' || value.state === 'released') &&
+    notNegative(value.at) &&
+    isProviderBlock(value.block)
+  );
+}
 // A provider breaker missing from the ledger starts closed; a malformed tier is dropped so one bad entry cannot poison the rest.
 function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
   if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state)) return false;
@@ -917,6 +950,20 @@ const META: Collection = {
         else drop('meta.provider_breakers', tier);
       }
       if (Object.keys(breakers).length) store.ledgerMeta.provider_breakers = breakers;
+    }
+    for (const [name, valid] of [
+      ['provider_blocks', isProviderBlock],
+      ['provider_releases', isProviderRelease],
+    ] as const) {
+      const raw_map = raw[name];
+      if (!isObject(raw_map)) continue;
+      const kept: Record<string, Json> = Object.create(null);
+      for (const [key, value] of Object.entries(raw_map)) {
+        if (valid(value))
+          Object.defineProperty(kept, key, { value, enumerable: true, writable: true, configurable: true });
+        else drop('meta.' + name, key);
+      }
+      if (Object.keys(kept).length) Object.assign(store.ledgerMeta, { [name]: kept });
     }
     if (raw.control_limits !== undefined) {
       const limits = decodeRuntimeLimitRecord(raw.control_limits);

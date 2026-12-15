@@ -124,6 +124,17 @@ export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
  */
 export type Subject = 'issue' | 'pull';
 
+/** One label change of an issue or pull request, as the forge recorded it: `id` grows with time on every forge ForgeHands supports. */
+export interface LabelEvent {
+  id: number;
+  action: 'add' | 'remove';
+  label: string;
+  /** The forge login that made the change; null when the forge does not say. */
+  actor: string | null;
+  /** When the change was made, epoch milliseconds. */
+  at: number;
+}
+
 export interface ListPullsOptions {
   state: 'open' | 'closed' | 'all';
   limit: number;
@@ -370,6 +381,11 @@ export interface Forge {
   labelsOf(repository: string, number: number, on?: Subject): Promise<Label[]>;
   addLabels(repository: string, number: number, labels: Label[], on?: Subject): Promise<void>;
   removeLabel(repository: string, number: number, label: Label, on?: Subject): Promise<void>;
+  /**
+   * Every label change of the subject, oldest first, read through all pages. Null when the forge's answer is incomplete or malformed:
+   * the caller must then decide nothing from it. Absent where the forge keeps no label history.
+   */
+  labelEvents?(repository: string, number: number, on: Subject): Promise<LabelEvent[] | null>;
 
   /** Every tag name of the repository, in the order the forge lists them. */
   listTags(repository: string): Promise<string[]>;

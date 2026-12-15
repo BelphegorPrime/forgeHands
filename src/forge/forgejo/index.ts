@@ -15,6 +15,7 @@ import type {
   ForgeKind,
   Issue,
   Label,
+  LabelEvent,
   ListPullsOptions,
   MergeOptions,
   PagedRead,
@@ -28,6 +29,7 @@ import type {
 } from '../../types/forge.ts';
 import type { Config, Fetch, ForgeAccess, Json } from '../../types.ts';
 import { type Decoder, decodeIssue } from '../../utils/decoder.ts';
+import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
 import {
@@ -184,6 +186,30 @@ export function forgejoAgentApi(repository: string): AgentApi {
       '","repo":"' +
       repository.split('/').slice(1).join('/') +
       '"}',
+  };
+}
+
+// One timeline entry: other kinds of entry are skipped, a label entry must carry everything the recovery decides on.
+function forgejoLabelEntry(entry: unknown): LabelEntry {
+  // Forgejo's timeline answers some entries as null (seen on a live ticket); they are not label changes.
+  if (entry === null) return 'skip';
+  if (typeof entry !== 'object') return null;
+  const item = entry as Json;
+  if (item.type !== 'label') return 'skip';
+  const label = item.label as Json | null | undefined;
+  const actor = item.user as Json | null | undefined;
+  const at = timeOf(item.created_at);
+  if (typeof item.id !== 'number' || !Number.isSafeInteger(item.id) || typeof label?.name !== 'string' || at === null)
+    return null;
+  if (item.body !== '1' && item.body !== '') return null;
+  if (actor !== null && actor !== undefined && typeof actor.login !== 'string') return null;
+  return {
+    id: item.id,
+    action: item.body === '1' ? 'add' : 'remove',
+    label: label.name,
+    // Logins compare in lower case, as the agent login does (see agentLogin).
+    actor: typeof actor?.login === 'string' ? actor.login.toLowerCase() : null,
+    at,
   };
 }
 
@@ -509,6 +535,16 @@ export class ForgejoForge implements Forge {
   }
   async removeLabel(repository: string, number: number, label: Label): Promise<void> {
     await this.call(repository, 'DELETE', '/issues/' + number + '/labels/' + label.id);
+  }
+  // The timeline holds every label change as a `label` entry. Its body is "1" when the label was added and empty when it was removed;
+  // any other body is malformed, and so is a label entry without a label name, an actor or a time.
+  labelEvents(repository: string, number: number): Promise<LabelEvent[] | null> {
+    return readLabelEventPages(
+      (page) =>
+        this.call(repository, 'GET', '/issues/' + number + '/timeline?limit=50&page=' + page, undefined, 1024 * 1024),
+      50,
+      forgejoLabelEntry,
+    );
   }
 
   // The end-to-end suite's fixtures (see Forge): a test repository's tickets, branches and files.

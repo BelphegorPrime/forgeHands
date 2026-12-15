@@ -54,6 +54,9 @@ export function releaseFlowPort(d: Dispatcher): ReleaseFlowHost {
 
 export function runWatcherPort(d: Dispatcher): RunWatcherHost {
   return {
+    get providerBlocks() {
+      return d.providerBlocks;
+    },
     get config() {
       return d.config;
     },

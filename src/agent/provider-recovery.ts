@@ -40,17 +40,23 @@ export interface ProviderRecoveryPort {
   releaseReceipt?(idempotencyKey: string): Promise<'missing' | 'released' | 'unknown'>;
   observe(block: Readonly<OwnedProviderBlock>): Promise<ProviderRecoveryObservation | null>;
   /**
-   * Must compare the reviewed revision at the destination, not implement GET then unconditional DELETE.
-   * It must use the existing queue admission rules, reset only the recovered job's budget, and
-   * reconcile a prior commit of the same key even after a lost response/restart. The label release
-   * and the once-only queue handoff must be durably associated before reporting success.
-   * Adapters without these guarantees must omit the capability rather than best-effort a write.
+   * Releases the block after the caller has confirmed the reviewed revision. The forges have no compare-and-delete, so the adapter
+   * re-reads the revision right before the removal; a change between that read and the removal is the residual risk in the README
+   * ("Provider blocks are released when their tier recovers"). It must reset only the recovered job's budget and make the queue handoff
+   * durable together with the release, so that a lost response is reconciled after a restart instead of being repeated.
    */
   commitOwnedRelease?(input: {
     block: Readonly<OwnedProviderBlock>;
     revision: string;
     idempotencyKey: string;
   }): Promise<'released' | 'already_released' | 'precondition_changed' | 'unconfirmed'>;
+}
+
+/** The key of one release: the same block (and label add receipt) always maps to the same key, so a retried release is recognised. */
+export function providerReleaseKey(
+  block: Pick<OwnedProviderBlock, 'repository' | 'subject' | 'number' | 'label' | 'addId'>,
+): string {
+  return JSON.stringify([block.repository, block.subject, block.number, block.label, block.addId]);
 }
 
 function validBlock(block: Readonly<OwnedProviderBlock>): boolean {
@@ -87,7 +93,7 @@ export class ProviderRecovery {
     if (!port.commitOwnedRelease || !port.releaseReceipt) return 'unsupported';
     const block = Object.freeze({ ...input });
     if (!validBlock(block)) return 'retained';
-    const idempotencyKey = JSON.stringify([block.repository, block.subject, block.number, block.label, block.addId]);
+    const idempotencyKey = providerReleaseKey(block);
     try {
       const receipt = await port.releaseReceipt(idempotencyKey);
       if (receipt === 'released') return 'already_released';

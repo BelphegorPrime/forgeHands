@@ -2,6 +2,7 @@ import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
 import { expireControlLimits } from './control-limits.ts';
+import type { ProviderBlocks } from './provider-blocks.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import type { CloneBreaker } from './clone-breaker.ts';
 import type { RunHistory } from './run-history.ts';
@@ -40,6 +41,7 @@ export interface DispatchPassHost {
   readonly merger: Merger;
   readonly ticketCleanup: TicketCleanup;
   readonly epicGaps: EpicGaps;
+  readonly providerBlocks: Pick<ProviderBlocks, 'sweep'>;
   readonly reminder: Reminder;
   readonly revertKeeper: RevertKeeper;
   cloneBreakerHydrated: boolean;
@@ -111,6 +113,8 @@ export class DispatchPass {
     if (await this.host.ticketCleanup.deleteOld(now)) changed = true;
     if (await this.host.ticketCleanup.sweepClosed(now)) changed = true;
     if (await this.host.epicGaps.sweep(now)) changed = true;
+    // A provider block whose tier has recovered goes back to the queue (see provider-blocks.ts).
+    if (await this.host.providerBlocks.sweep()) changed = true;
     if (await this.host.reminder.run(now)) changed = true;
     if (await this.host.sendDigest(now)) changed = true;
     if (await this.host.revertKeeper.checkRevertRate(now)) changed = true;

@@ -119,6 +119,16 @@ test('a provider failure after the three retries is retried every two hours and 
   dispatcher.markForHuman = async (_event, _text, reason) => {
     reasons.push(reason);
   };
+  // The hand-over records the block with the tier of the job's route, so that the release can check it later.
+  const recorded = [];
+  dispatcher.providerBlocks = {
+    watermark: async () => 0,
+    record: async (_job, tier) => {
+      recorded.push(tier);
+      return true;
+    },
+    sweep: async () => false,
+  };
   for (const delay of INFRA_RETRY_DELAYS_MS) {
     await dispatcher.tick();
     assert.equal(job.next_try, ctx.clock + delay);
@@ -143,6 +153,7 @@ test('a provider failure after the three retries is retried every two hours and 
   assert.equal(job.result, 'error');
   assert.equal(job.infra_retry, 5);
   assert.deepEqual(reasons, ['infrastructure']);
+  assert.deepEqual(recorded, ['free']);
 });
 
 test('unknown error still uses the ordinary retry', async () => {
