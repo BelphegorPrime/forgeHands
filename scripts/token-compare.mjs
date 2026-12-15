@@ -18,7 +18,12 @@ export function parseRange(text) {
   if (!match) throw new UsageError(`a range is two dates YYYY-MM-DD..YYYY-MM-DD, got "${text}"`);
   const from = Date.parse(`${match[1]}T00:00:00Z`);
   const to = Date.parse(`${match[2]}T00:00:00Z`);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || new Date(from).toISOString().slice(0, 10) !== match[1])
+  if (
+    !Number.isFinite(from) ||
+    !Number.isFinite(to) ||
+    new Date(from).toISOString().slice(0, 10) !== match[1] ||
+    new Date(to).toISOString().slice(0, 10) !== match[2]
+  )
     throw new UsageError(`"${text}" is not a pair of real dates`);
   if (to < from) throw new UsageError(`"${text}" ends before it starts`);
   return { from, to: to + DAY_MS };
