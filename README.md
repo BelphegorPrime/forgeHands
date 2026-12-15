@@ -414,7 +414,7 @@ For a separately started disposable Collector, you can still run `OTEL_SMOKE_END
 
 A label route may use `"on": "release"` (for example `ai:release`; label name itself is unrestricted). Exactly `HUMAN_LOGIN` and logins in `RELEASE_ALLOWED_SENDERS` are authorized. `ALLOWED_SENDERS` remains an independent extra restriction. Startup rejects release routes without direct mode (`OPENHANDS_API_URL`), an authorized sender, configured `RELEASE_REPOS`, or a usable `FORGE_URL` + `FORGE_TOKEN` pair. Legacy release admissions are held and never start a worker, even after a route or process restart. The active job ledger reserves at most one legacy admission per repo; a second distinct request returns `release_repository_busy` without starting or queueing, until the first ticket is closed or otherwise becomes terminal. This is separate from signed Forgejo release commands. The admission handler requires an authenticated exact addition: a native labeled event carrying the explicit added-label field, or a complete GitLab label delta adding exactly one label. A native Forgejo label snapshot is not proof of a release request: it does not identify which label was added and does not enqueue a release. Forgejo operators use the signed comment flow below. For an exact addition by an unauthorized actor, the service records delivery before attempting to remove that exact label and report the denial; duplicate deliveries do not repeat those actions.
 
-#### Isolated legacy release preparation (not enabled in the scheduler)
+#### Isolated GitLab release preparation (off by default)
 
 The review-only preparation code accepts an exact persisted GitLab label
 admission, rechecks the authorized actor and the issue, resolves the current tag
@@ -423,12 +423,25 @@ trusted reader to prove the complete, immutable commit range. The GitLab
 adapter compares at most 60 commits from the exact published tag commit to
 the protected default-branch head, verifies ancestry, and checks both refs
 again before accepting the list. Missing proof, a truncated or timed-out
-comparison, or ref drift blocks preparation. No ordinary worker is selected
-and no release label or signed command uses this path yet.
-Before any runtime hookup, verify that the read identity can see every relevant
-cross-project dependency and that the dedicated preparation deployment has
-no inherited credentials, checkout, tools, MCP, mounts or unrestricted egress.
-A bounded draft from that service is input to review, never release approval.
+comparison, or ref drift blocks preparation. No ordinary worker is selected.
+The signed Forgejo release flow is unchanged.
+
+For an isolated test deployment only, explicitly attest its isolation with
+`GITLAB_RELEASE_PREPARATION_ISOLATED=1`. Set `GITLAB_RELEASE_PREPARATION_REPO`
+to one lower-case allowed GitLab project in `RELEASE_REPOS`, and
+`GITLAB_RELEASE_PREPARATION_FROM` to an RFC 3339 cutoff. Older jobs stay held.
+Supply the dedicated HTTPS `GITLAB_RELEASE_PREPARATION_URL`, profile UUID
+`GITLAB_RELEASE_PREPARATION_PROFILE`, and distinct secret
+`GITLAB_RELEASE_PREPARATION_KEY` (never forward it in `AGENT_SECRETS`).
+Create a private persistent directory by appending `.legacy-release-preparation`
+to the absolute `DATA_FILE` path. The GitLab read identity must see every
+relevant cross-project dependency. The separately deployed OpenHands service
+must have no inherited credentials, checkout, tools, MCP, mounts or unrestricted
+egress. The flag records an operator check; it does not establish isolation.
+
+The scheduler keeps the native release admission held and stores any validated
+draft in the private directory for manual review. Unconfirmed starts are not
+replayed, including after a restart. No issue, tag or publication is changed.
 
 #### Forgejo release command (observation only)
 
