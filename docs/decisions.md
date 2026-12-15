@@ -2,6 +2,14 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The release flow waits for instance routing (2026-12-15, #1481)
+
+The release path stays on the instance `default` until epic #1412 routes each repository to the instance that hosts it. Routing the release path now is not done: it would change the release gates before the instance model is in place. Epic #3 is closed without it only after #1412 has been finished or this entry is superseded.
+
+## Release tickets stay on Forgejo; the GitLab check is not part of epic #3 (2026-12-15, #1481)
+
+The isolated GitLab preparation is not verified in epic #3. The release kind stays Forgejo until the release plan is generalised (decision of 2026-12-14). The operator check in `docs/e2e.md` for GitLab is not run for epic #3 and is removed from its gaps.
+
 ## Provider block release: a human change is detected and handed back, not prevented (2026-12-15, PR #1495 follow-up)
 
 The forges have no compare-and-delete, so a human change between the read and the removal of a provider block's label cannot be prevented. ForgeHands re-reads the label history after the removal. A change by anyone else after the observed event puts the blocked label back and hands the ticket to a human, instead of requeuing the job. The residual window is accepted. See [docs/adr/provider-block-release-residual-risk.md](adr/provider-block-release-residual-risk.md).
