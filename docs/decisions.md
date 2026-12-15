@@ -2,6 +2,14 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## #173 adds the dependency-blocker writer itself (2026-12-15, #1366)
+
+The operator chose the option of extending #173's file list. #173 gets `src/types.ts`, `src/agent/dispatch.ts`, `src/agent/scheduler.ts` and `src/store/jobs.ts`, and adds the minimal writer of `Job.dependency_blockers` through `readDependencyBlockers` itself. #172 stays closed.
+
+## No evaluation credentials for an isolated Decision provider (2026-12-15, #1306)
+
+The operator declined to provide isolated access to a Decision endpoint for test purposes. The evaluation of #1167 does not go through #1306.
+
 ## Provider block release: a human change is detected and handed back, not prevented (2026-12-15, PR #1495 follow-up)
 
 The forges have no compare-and-delete, so a human change between the read and the removal of a provider block's label cannot be prevented. ForgeHands re-reads the label history after the removal. A change by anyone else after the observed event puts the blocked label back and hands the ticket to a human, instead of requeuing the job. The residual window is accepted. See [docs/adr/provider-block-release-residual-risk.md](adr/provider-block-release-residual-risk.md).
