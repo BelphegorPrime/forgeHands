@@ -6,6 +6,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Release and hotfix label flow (opt-in).** With `RELEASE_TICKETS=1`, a human merge of a pull request with the `release` or `hotfix` label creates the tag and the forge release for the version the merge carries, with the forge token. The changelog section comes from the commits since the last tag. With `artifact_check`, ForgeHands waits for the artifact and proposes the deployment pin as a pull request it never merges. The manual RC tag workflow is removed; see [docs/UPGRADING.md](docs/UPGRADING.md).
 - **Optional exhaustion split depth cap.** In direct mode, `SPLIT_DEPTH` (0–10; default `0` is unlimited) counts ancestor exhaustion splits. When the cap is reached, ForgeHands sends the issue to a human and increments `forgehands_split_refused_total` instead of starting another planner.
 - **Ledger v4.** Adds bounded risk explanations without backfill. Releases that read only through v3 refuse a v4 file; back up the ledger before upgrading.
 - **Optional epic replan labels.** `EPIC_GAP_LABELS` lets operators limit automatic replans to epics with any matching label. An empty list leaves behavior unchanged. An otherwise eligible epic without a matching label goes to the human with its review gaps, without spending a replan.
