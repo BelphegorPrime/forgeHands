@@ -138,7 +138,7 @@ export interface ForgeAccess {
   token: string;
 }
 
-interface BaseConfig {
+export interface BaseConfig {
   /** LOG_LEVEL and LOG_FILE: restart-only, read once when the services start. */
   log: LogConfig;
   /** TZ: the IANA time zone of the digest, the reminders and cron schedules; UTC when unset. */
@@ -200,13 +200,6 @@ export interface ReleaseAuthorization {
   deliveryId: string;
 }
 
-export interface WebhookConfig extends BaseConfig {
-  mode: 'webhook';
-  openhandsSecret: string;
-  endpoint: string;
-  routes: Map<string, { kind?: RouteKind }>;
-}
-
 export type TraceConfig = null | { url: string; timeoutMs: number };
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -218,7 +211,6 @@ export interface LogConfig {
 
 export interface DirectConfig extends BaseConfig {
   tracing: TraceConfig;
-  mode: 'direct';
   apiUrl: string;
   apiKey: string;
   routes: Map<string, Route>;
@@ -388,7 +380,7 @@ export interface E2eConfig {
   queueMinutes: number;
 }
 
-export type Config = WebhookConfig | DirectConfig;
+export type Config = DirectConfig;
 
 /** The state of the clone breaker (see agent/clone-breaker.ts): `closed` starts work, `open` holds every new start, `half_open` may admit one trial. */
 export type BreakerState = 'closed' | 'open' | 'half_open';

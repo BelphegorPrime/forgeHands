@@ -30,6 +30,21 @@ Configuration that must change:
 
 - **`two_keys` in `MERGE_POLICY`** (0.8.2) needs `SECURITY_REVIEWERS` and a `forgejo_token_secret` on every `sensitive_review` route, or ForgeHands does not start. Setups without `two_keys` are not affected.
 
+## Upgrading to the next release: the webhook mode is removed
+
+ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.
+
+**Before you upgrade.** Set up direct mode: `OPENHANDS_API_URL` and `OPENHANDS_API_KEY` (the backend key), and `LABEL_ROUTES` with a route for each trigger label. For most features also set `FORGE_URL` and `FORGE_TOKEN`. The [README](../README.md#openhands-setup) and `.env.example` show the settings.
+
+**What changes.**
+
+- ForgeHands refuses to start without `OPENHANDS_API_URL`.
+- ForgeHands refuses to start while `OPENHANDS_WEBHOOK_URL` or `OPENHANDS_WEBHOOK_SECRET` is set, in the environment or in a mounted config file. Remove both; they are not read any more.
+- The forge's webhook still goes to `/webhooks/forgejo`, `/webhooks/gitea` or `/webhooks/gitlab`, with the same signature check. Its answers no longer include `forwarded`. Configure the events that direct mode uses (see the README's forge setup), not only **Issues**.
+- The OpenHands Automation webhook, its event automation and its secret are no longer needed. Remove them on the OpenHands side when you are done with them.
+
+**Rollback.** Run the image of the release before this one, with its settings.
+
 ## Upgrading to the next release: hotfix stages, forge tokens and the reviewer metadata token
 
 - **A release repository needs the hotfix stage workflow.** When `FORGEJO_HOTFIX_STAGE_ROUTE` is set, ForgeHands refuses to start if a release repository has no `.forgejo/workflows/hotfix-stage-anchor.yaml` on its default branch. Add that workflow to each release repository before you start the new version. Then the refusal does not apply.

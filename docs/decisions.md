@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first.
 
+## Webhook mode is removed (2026-12-15)
+
+The operator decided to remove the webhook mode, the signed relay of issue events to an OpenHands Automation custom webhook. No known installation runs it. ForgeHands runs the direct mode only: `OPENHANDS_API_URL` is required, and `OPENHANDS_WEBHOOK_URL` or `OPENHANDS_WEBHOOK_SECRET` stop the start. The README, `.env.example`, `openapi.yaml` and `docs/UPGRADING.md` follow this decision.
+
 ## Dispatcher wrappers: tests call the owning service (2026-12-14, #1454)
 
 The operator chose Option 1 for #1454: the forwarding methods and getters on the facade `Dispatcher` are deleted, and test files call the owning service directly (for example `dispatcher.ticketCleanup.deleteOld`). Only the call path changes; test assertions are unchanged. The facade keeps composition, the forge-event entries and the tick, as the issue says.

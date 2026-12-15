@@ -24,7 +24,6 @@ test('direct-mode run history is opt-in and off by default', () => {
     ['1', true],
   ] as const) {
     const config = loadConfig(env(value === undefined ? {} : { RUN_HISTORY: value }));
-    assert.equal(config.mode, 'direct');
     assert.equal(config.runHistory, expected);
   }
 });
@@ -32,19 +31,6 @@ test('direct-mode run history is opt-in and off by default', () => {
 test('direct mode rejects malformed RUN_HISTORY values', () => {
   for (const value of ['', 'true', ' 1 '])
     assert.throws(() => loadConfig(env({ RUN_HISTORY: value })), /RUN_HISTORY must be 1 or 0/);
-});
-
-test('webhook mode ignores malformed run history settings without exposing them', () => {
-  const config = loadConfig({
-    ...common,
-    OPENHANDS_WEBHOOK_URL: 'http://openhands:8000/v1/events/org/forgehands',
-    OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-    RUN_HISTORY: 'true',
-    RUN_HISTORY_DAYS: 'bogus',
-  });
-  assert.equal(config.mode, 'webhook');
-  assert.equal(Object.hasOwn(config, 'runHistory'), false);
-  assert.equal(Object.hasOwn(config, 'runHistoryDays'), false);
 });
 
 test('direct-mode run history retention defaults to 90 and accepts both endpoints', () => {
@@ -55,7 +41,6 @@ test('direct-mode run history retention defaults to 90 and accepts both endpoint
     ['3650', 3650],
   ] as const) {
     const config = loadConfig(env({ RUN_HISTORY: '1', ...(value === undefined ? {} : { RUN_HISTORY_DAYS: value }) }));
-    assert.equal(config.mode, 'direct');
     assert.equal(config.runHistoryDays, expected);
   }
 });
@@ -75,7 +60,6 @@ test('run history and conversation deletion use independent durations', () => {
       DELETE_FAILED_AFTER_DAYS: '14',
     }),
   );
-  assert.equal(config.mode, 'direct');
   assert.equal(config.runHistory, false);
   assert.equal(config.runHistoryDays, 30);
   assert.equal(config.deleteAfterDays, 7);
@@ -85,7 +69,6 @@ test('run history and conversation deletion use independent durations', () => {
 test('zero means unlimited retention independently of the capture switch', () => {
   for (const capture of ['0', '1']) {
     const config = loadConfig(env({ RUN_HISTORY: capture, RUN_HISTORY_DAYS: '0' }));
-    assert.equal(config.mode, 'direct');
     assert.equal(config.runHistory, capture === '1');
     assert.equal(config.runHistoryDays, 0);
   }

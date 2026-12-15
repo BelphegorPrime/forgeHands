@@ -222,7 +222,6 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
     RELEASE_REPOS: JSON.stringify({ [repository]: {} }),
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } }),
   });
-  assert.equal(config.mode, 'direct');
   mkdirSync(config.dataFile + '.hotfix-holds', { mode: 0o700 });
   const workerCalls: string[] = [];
   const dispatch = new Dispatcher(

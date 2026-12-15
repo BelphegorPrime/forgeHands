@@ -13,8 +13,6 @@ export async function verifyReviewerIdentity(
   fetchImpl: typeof fetch = fetch,
 ): Promise<VerifyResult> {
   try {
-    // The managed-Epic settings live on the direct-mode config; a webhook config manages no repository.
-    if (config.mode !== 'direct') return { ok: false, reason: 'repository not managed' };
     const repo = repository.trim().toLowerCase();
     if (!config.epicManagedRepos.has(repo)) return { ok: false, reason: 'repository not managed' };
     const entry = config.epicReviewers.get(repo);

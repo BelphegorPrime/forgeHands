@@ -51,7 +51,6 @@ test('restart retries the original checkpoint after work stops but restoration f
     FORGE_URL: 'https://forge.example', FORGE_TOKEN: 't'.repeat(40),
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
   });
-  if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const forge = new FakeForge();
   const baseline = forge.branchTip(repository, 'main');
   const older = forge.createIssue(repository, 'older', '');

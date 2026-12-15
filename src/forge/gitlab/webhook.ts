@@ -59,7 +59,7 @@ export function normalizeGitlabEvent(
 
 // An issue opened with a trigger label, or one whose labels changed. GitLab sends `update` with `changes.labels` (before and after) for a
 // label change. As with Forgejo the label event is flagged when label events are on, so the dispatcher compares with the labels it saw;
-// without them (webhook mode) the added trigger label, known here from the change, is the one that counts.
+// without them the added trigger label, known here from the change, is the one that counts.
 function normalizeIssue(
   payload: Json,
   allowedRepos: Set<string>,

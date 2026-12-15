@@ -12,7 +12,7 @@ import { createTracing } from './trace.ts';
 const version = String(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 const { config, deliveries: store, jobs, watchConfig, logger, closeLog } = createForgeHandsServices();
-const tracing = await createTracing(config.mode === 'direct' ? config.tracing : null, logger);
+const tracing = await createTracing(config.tracing, logger);
 // Lines written inside a span carry its trace_id and span_id; with tracing off they carry none.
 logger.bindTracing(tracing);
 if (config.dryRun)
@@ -24,7 +24,7 @@ if (config.dryRun)
 await store.load();
 let dispatcher: Dispatcher | null = null;
 let e2e: E2eController | null = null;
-if (config.mode === 'direct' && jobs) {
+if (jobs) {
   await jobs.load();
   if (config.statusPublic)
     logger.error(
@@ -90,7 +90,7 @@ const server = createApp(config, store, fetch, logger, dispatcher, e2e);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {
-  logger.info('ForgeHands (' + config.mode + ' mode) listening on ' + config.host + ':' + config.port);
+  logger.info('ForgeHands (direct mode) listening on ' + config.host + ':' + config.port);
 });
 const shutdown = () => {
   stopConfigWatch();

@@ -87,13 +87,12 @@ export function parseReleaseIntake(
   context: {
     humanLogin: string | null;
     forge: string;
-    direct: boolean;
     allowedRepos: Set<string>;
     forgeUrl: string | undefined;
     forgeToken: string | undefined;
   },
 ) {
-  const { humanLogin, forge, direct, allowedRepos, forgeUrl, forgeToken } = context;
+  const { humanLogin, forge, allowedRepos, forgeUrl, forgeToken } = context;
   const releaseAllowedSenders = new Set<string>(parseLoginList(env.RELEASE_ALLOWED_SENDERS, 'RELEASE_ALLOWED_SENDERS'));
   if (humanLogin) releaseAllowedSenders.add(humanLogin.toLowerCase());
   const releaseCommandRecordValue = env.FORGEJO_RELEASE_COMMAND_RECORD || '0';
@@ -102,13 +101,10 @@ export function parseReleaseIntake(
   const releaseCommandRecord = releaseCommandRecordValue === '1';
   const releaseRepos = parseReleaseRepos(env.RELEASE_REPOS);
   const npmArtifactStatusDirectory = env.FORGEJO_NPM_ARTIFACT_STATUS_DIR || null;
-  if (
-    npmArtifactStatusDirectory &&
-    (!direct || forge !== 'forgejo' || !validNpmStatusDirectory(npmArtifactStatusDirectory))
-  )
-    throw new Error('FORGEJO_NPM_ARTIFACT_STATUS_DIR needs a normalized absolute directory and Forgejo direct mode');
+  if (npmArtifactStatusDirectory && (forge !== 'forgejo' || !validNpmStatusDirectory(npmArtifactStatusDirectory)))
+    throw new Error('FORGEJO_NPM_ARTIFACT_STATUS_DIR needs a normalized absolute directory and Forgejo');
   if (releaseCommandRecord) {
-    if (!direct || forge !== 'forgejo') throw new Error('FORGEJO_RELEASE_COMMAND_RECORD needs Forgejo direct mode');
+    if (forge !== 'forgejo') throw new Error('FORGEJO_RELEASE_COMMAND_RECORD needs Forgejo');
     if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
       throw new Error(
         'FORGEJO_RELEASE_COMMAND_RECORD needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS',
@@ -130,14 +126,11 @@ export function parseReleaseIntake(
   if (
     planFrom !== undefined &&
     (releasePlanFrom === null ||
-      !direct ||
       forge !== 'forgejo' ||
       !releaseAllowedSenders.size ||
       ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
   )
-    throw new Error(
-      'FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo direct mode, and an authorized release scope',
-    );
+    throw new Error('FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo, and an authorized release scope');
   const releasePlanProfile = env.FORGEJO_RELEASE_PLAN_PROFILE || null;
   if (releasePlanProfile && (!UUID.test(releasePlanProfile) || releasePlanFrom === null || !forgeUrl || !forgeToken))
     throw new Error(
@@ -148,13 +141,12 @@ export function parseReleaseIntake(
   if (
     hotfixFrom &&
     (hotfixHoldFrom === null ||
-      !direct ||
       forge !== 'forgejo' ||
       !humanLogin ||
       ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
   )
     throw new Error(
-      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo direct mode, HUMAN_LOGIN and a release repository',
+      'FORGEJO_HOTFIX_HOLD_FROM needs an RFC3339 timestamp, Forgejo, HUMAN_LOGIN and a release repository',
     );
   const hotfixStageRoute = env.FORGEJO_HOTFIX_STAGE_ROUTE || null;
   const hotfixStageCutoff = env.FORGEJO_HOTFIX_STAGE_FROM || null;

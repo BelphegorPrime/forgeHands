@@ -22,7 +22,6 @@ test('status counts infrastructure retries separately and keeps queued retries a
     DATA_FILE: join(dir, 'deliveries.json'),
     STATUS_PUBLIC: '1',
   });
-  assert.equal(config.mode, 'direct');
   const event = (number: number): ForgeEvent => ({
     type: 'issues.labeled',
     source: 'forgejo',

@@ -11,10 +11,15 @@ import { parse, stringify } from 'yaml';
 import { historyRoot } from '../src/agent/run-history.ts';
 import { createForgeHandsServices } from '../src/runtime/services.ts';
 
-const relaySettings = { ALLOWED_REPOS: 'owner/test', OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9/' };
+const routes = { 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } };
+const apiSettings = {
+  ALLOWED_REPOS: 'owner/test',
+  OPENHANDS_API_URL: 'http://127.0.0.1:9/',
+  LABEL_ROUTES: JSON.stringify(routes),
+};
 const secrets = {
   FORGE_WEBHOOK_SECRET: 'forge-credential-for-isolated-test',
-  OPENHANDS_WEBHOOK_SECRET: 'openhands-credential-for-isolated-test',
+  OPENHANDS_API_KEY: 'openhands-credential-for-isolated-test',
 };
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-config-'));
@@ -29,7 +34,7 @@ test('first start bootstraps missing defaults without persisting secrets or over
   const canary = 'private-custom-token-for-test';
   const a = createForgeHandsServices({
     ...env,
-    ...relaySettings,
+    ...apiSettings,
     PORT: '9090',
     AGENT_SECRETS: 'CUSTOM_TOKEN',
     CUSTOM_TOKEN: canary,
@@ -40,7 +45,7 @@ test('first start bootstraps missing defaults without persisting secrets or over
   assert.deepEqual(parse(await readFile(file, 'utf8')), {
     version: 1,
     forge: { kind: 'forgejo', allowedRepos: ['owner/test'] },
-    openHands: { webhookUrl: relaySettings.OPENHANDS_WEBHOOK_URL, agentSecretNames: ['CUSTOM_TOKEN'] },
+    openHands: { apiUrl: apiSettings.OPENHANDS_API_URL, agentSecretNames: ['CUSTOM_TOKEN'], routes },
     server: { host: '0.0.0.0', port: 9090, publicStatus: false },
     scheduler: { maxConcurrent: 4, maxConcurrentPerTier: 2, maxRunsPerHour: 30 },
     runHistory: { enabled: false, parentContext: false, retentionDays: 90, ticketSnapshot: false },
@@ -50,7 +55,7 @@ test('first start bootstraps missing defaults without persisting secrets or over
   const custom = stringify({
     version: 1,
     forge: { allowedRepos: ['owner/test'] },
-    openHands: { webhookUrl: relaySettings.OPENHANDS_WEBHOOK_URL },
+    openHands: { apiUrl: apiSettings.OPENHANDS_API_URL, routes },
     server: { port: 9091 },
   });
   await writeFile(file, custom);
@@ -73,12 +78,10 @@ test('container startup with a mounted config keeps the legacy internal Forgejo 
     LABEL_ROUTES: '{"ai:ready":{"profile":"11111111-1111-4111-8111-111111111111"}}',
   };
   const first = createForgeHandsServices(deployedEnv);
-  assert.equal(first.config.mode, 'direct');
   assert.equal(first.config.forgeAccess?.url, deployedEnv.FORGE_URL);
   assert.ok((await readdir(dir)).includes('config.yaml'));
   assert.ok(!(await readFile(file, 'utf8')).includes(deployedEnv.FORGE_TOKEN));
   const restarted = createForgeHandsServices(deployedEnv);
-  assert.equal(restarted.config.mode, 'direct');
   assert.equal(restarted.config.forgeAccess?.url, deployedEnv.FORGE_URL);
 });
 
@@ -109,7 +112,6 @@ test('file settings load in direct mode and state stays together across service 
     read.mock.calls.map(({ arguments: [path] }) => path),
     [jobs.file, deliveries.file],
   );
-  assert.equal(config.mode, 'direct');
   assert.equal(config.runHistory, true);
   assert.equal(config.agentSecrets.FORGEJO_URL, 'https://forge.example');
   assert.equal(config.dataFile, join(state, 'deliveries.json'));
@@ -132,14 +134,14 @@ test('file settings load in direct mode and state stays together across service 
 
 test('existing env-only and explicitly set legacy paths keep their old location', async (t) => {
   const { file, env } = await fixture(t);
-  const legacy = { ...secrets, ...relaySettings, DATA_FILE: './old/custom.json' };
+  const legacy = { ...secrets, ...apiSettings, DATA_FILE: './old/custom.json' };
   assert.equal(createForgeHandsServices(legacy).config.dataFile, './old/custom.json');
   await writeFile(
     file,
     stringify({
       version: 1,
       forge: { allowedRepos: ['owner/test'] },
-      openHands: { webhookUrl: relaySettings.OPENHANDS_WEBHOOK_URL },
+      openHands: { apiUrl: apiSettings.OPENHANDS_API_URL, routes },
     }),
   );
   assert.equal(
@@ -184,7 +186,7 @@ test('node entry point bootstraps config and serves health from a temporary moun
   listener.close();
   await once(listener, 'close');
   const child = spawn(process.execPath, ['src/index.ts'], {
-    env: { ...env, ...relaySettings, HOST: '127.0.0.1', PORT: String(address.port) },
+    env: { ...env, ...apiSettings, HOST: '127.0.0.1', PORT: String(address.port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exit = once(child, 'close');
@@ -197,7 +199,7 @@ test('node entry point bootstraps config and serves health from a temporary moun
     startOutput += String(chunk);
     if (startOutput.includes('listening on')) break;
   }
-  assert.match(startOutput, /ForgeHands \(webhook mode\) listening on/);
+  assert.match(startOutput, /ForgeHands \(direct mode\) listening on/);
   const response = await fetch('http://127.0.0.1:' + address.port + '/healthz', { signal: AbortSignal.timeout(2000) });
   assert.equal(response.status, 200);
   assert.equal(parse(await readFile(file, 'utf8')).version, 1);
@@ -219,7 +221,6 @@ test('a saved live edit changes the running config atomically; partial, unsafe a
   const doc = (sections: Record<string, unknown>) => stringify({ version: 1, ...sections });
   await writeFile(file, doc(initial));
   const runtime = createForgeHandsServices({ ...env, OPENHANDS_API_KEY: 'test-secret' });
-  assert.equal(runtime.config.mode, 'direct');
   const current = runtime.config;
   const logs: string[] = [];
   t.after(runtime.watchConfig((message) => logs.push(message)));

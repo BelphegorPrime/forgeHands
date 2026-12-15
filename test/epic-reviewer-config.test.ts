@@ -13,7 +13,6 @@ const FORGE_TOKEN_VALUE = 'tok-secret-value';
 
 function readDirect(values: Record<string, string>) {
   const config = loadConfig(env(values));
-  assert.equal(config.mode, 'direct');
   return config;
 }
 

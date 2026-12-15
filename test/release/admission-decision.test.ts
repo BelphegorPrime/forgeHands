@@ -15,8 +15,7 @@ function directConfig(extra: Record<string, string | undefined> = {}) {
     ...extra,
   });
   const config = loadConfig(all);
-  assert.equal(config.mode, 'direct');
-  return config as Extract<typeof config, { mode: 'direct' }>;
+  return config;
 }
 
 const evidence = {

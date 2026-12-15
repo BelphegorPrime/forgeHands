@@ -27,7 +27,6 @@ async function fixture(t: TestContext, reply: (method: string, path: string) => 
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
     ...(dry ? { DRY_RUN: '1' } : {}),
   });
-  if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const jobs = new JobStore(file, logger);
   const calls: string[] = [];
   const send: Fetch = async (url, init) => {
@@ -203,7 +202,6 @@ async function restarted(t: TestContext, seed: (add: ReturnType<typeof seeder>) 
     ALLOWED_REPOS: repo,
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222', tier: 'free' } }),
   });
-  if (config.mode !== 'direct') throw new Error('test requires direct mode');
   const before = new JobStore(file, logger);
   const rows = new Map<string, string>();
   seed(seeder(before, rows));

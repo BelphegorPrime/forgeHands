@@ -28,7 +28,6 @@ test('a healthy process and a successful same-version E2E result surviving resta
     E2E_REPO: e2eRepository,
     LABEL_ROUTES: JSON.stringify({ 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } }),
   });
-  assert.equal(config.mode, 'direct');
 
   const dir = await mkdtemp(join(tmpdir(), 'fh-release-rollout-status-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

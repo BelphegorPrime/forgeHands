@@ -2,7 +2,7 @@ import { MAX_CONTROL_CONCURRENT, MAX_CONTROL_RUNS_PER_HOUR } from '../../agent/c
 import { assertRiskStartup } from '../../agent/risk-config.ts';
 import { parseNotify } from '../../notify/config.ts';
 import { RELEASE_PLAN_AGENT_LABEL } from '../../release/plan-agent.ts';
-import type { DirectConfig, WebhookConfig } from '../../types.ts';
+import type { BaseConfig, DirectConfig } from '../../types.ts';
 import { epicGapMaxTicketsOf } from './epics.ts';
 import { parseBotRepos, parseHumanLogin, parseLogins } from './identity.ts';
 import { parseMergePolicy } from './merge-policy.ts';
@@ -33,7 +33,7 @@ import { parseRepoWeights, parseRoutes } from './routes.ts';
 import { parseTracing } from './tracing.ts';
 import { parseCron } from '../../schedule/cron.ts';
 
-type CommonConfig = Omit<WebhookConfig, 'mode' | 'openhandsSecret' | 'endpoint' | 'routes'>;
+type CommonConfig = BaseConfig;
 type StartupContext = Pick<
   DirectConfig,
   'humanLogin' | 'epicCloseHoldRepos' | 'epicManagedRepos' | 'epicReviewers' | 'epicReviewerMetadataToken'
@@ -212,7 +212,6 @@ export function parseDirectConfig(
     );
   return {
     ...common,
-    mode: 'direct',
     tracing: parseTracing(env),
     apiUrl: httpUrl(env.OPENHANDS_API_URL!, 'OPENHANDS_API_URL').toString().replace(/\/$/, ''),
     apiKey: env.OPENHANDS_API_KEY,

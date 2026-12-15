@@ -155,7 +155,6 @@ const named = (tracing: RecordingTracing, name: TraceName) => tracing.spans.filt
 
 const traceConfig = (settings: NodeJS.ProcessEnv): NonNullable<TraceConfig> => {
   const config = loadConfig(env(settings));
-  assert.equal(config.mode, 'direct');
   assert.ok(config.tracing, 'tracing is configured');
   return config.tracing;
 };

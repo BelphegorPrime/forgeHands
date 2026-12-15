@@ -150,12 +150,12 @@ test('dry-run does not persist the receipt or create jobs', async (t) => {
   assert.deepEqual(ctx.calls, []);
 });
 
-test('recording is a strict opt-in limited to Forgejo direct mode and a configured repository and author', () => {
+test('recording is a strict opt-in limited to Forgejo and a configured repository and author', () => {
   assert.equal(loadConfig(env(options)).releaseCommandRecord, false);
   assert.throws(() => loadConfig(env({ ...options, FORGEJO_RELEASE_COMMAND_RECORD: 'true' })), /must be 1 or 0/);
   const enabled = { ...options, FORGEJO_RELEASE_COMMAND_RECORD: '1' };
-  assert.throws(() => loadConfig(env({ ...enabled, FORGE: 'gitea' })), /needs Forgejo direct mode/);
-  assert.throws(() => loadConfig(env({ ...enabled, OPENHANDS_API_URL: '' })), /needs Forgejo direct mode/);
+  assert.throws(() => loadConfig(env({ ...enabled, FORGE: 'gitea' })), /needs Forgejo/);
+  assert.throws(() => loadConfig(env({ ...enabled, OPENHANDS_API_URL: '' })), /OPENHANDS_API_URL is required/);
   assert.throws(
     () => loadConfig(env({ ...enabled, RELEASE_REPOS: '' })),
     /needs an authorized sender and a repository/,

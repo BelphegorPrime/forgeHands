@@ -4,7 +4,7 @@
   <img src="docs/forgeHands-logo.png" alt="ForgeHands logo" width="480">
 </p>
 
-ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **OpenHands**. In **direct mode** it runs the whole loop from a labelled ticket to a merged pull request: it starts OpenHands conversations with the agent profile that belongs to a label, follows the pull request through CI, review, follow-up rounds and merge, keeps branches current, orders tickets by their dependencies and calls a human only when one is needed. In **webhook mode** (the original, simpler use) it only verifies, filters and re-signs Forgejo issue events for an OpenHands Automation custom webhook.
+ForgeHands connects a git forge (**Forgejo**, **Gitea** or **GitLab**) to **OpenHands**. In **direct mode** it runs the whole loop from a labelled ticket to a merged pull request: it starts OpenHands conversations with the agent profile that belongs to a label, follows the pull request through CI, review, follow-up rounds and merge, keeps branches current, orders tickets by their dependencies and calls a human only when one is needed.
 
 The backend runs TypeScript directly on Node.js 26 using type stripping, without a backend build step. The optional web dashboard is built as static assets with Vite.
 
@@ -53,7 +53,7 @@ In this document "pull request" also means a GitLab **merge request**, and "Forg
 
 **Dependency bot pull requests** (Renovate and similar, `BOT_AUTHORS`) join the loop at step 3 without a worker: a green commit is reviewed, an approval merges through the same `MERGE_POLICY`.
 
-Forge API operations need `FORGE_URL` and `FORGE_TOKEN`. Use the neutral names in ForgeHands configuration; the legacy `FORGEJO_*` environment settings were removed in 1.0.0. A route per label, the limits and the policy live in ForgeHands' environment or its trusted mounted config file, never in the target repository: an agent's pull request cannot loosen the rules it is held to. `DRY_RUN=1` lets you watch all of this without a single write.
+Forge API operations need `FORGE_URL` and `FORGE_TOKEN`. Use the neutral names in ForgeHands configuration; the legacy `FORGEJO_*` environment settings were removed in 1.0.0. The webhook mode is removed too: `OPENHANDS_WEBHOOK_URL` and `OPENHANDS_WEBHOOK_SECRET` stop the start (see [docs/UPGRADING.md](docs/UPGRADING.md)). A route per label, the limits and the policy live in ForgeHands' environment or its trusted mounted config file, never in the target repository: an agent's pull request cannot loosen the rules it is held to. `DRY_RUN=1` lets you watch all of this without a single write.
 
 ## Run it
 
@@ -62,7 +62,7 @@ Prerequisites: Docker with the Compose plugin, or Node.js 26+.
 [Forgejo CI](.forgejo/workflows/ci.yaml) type-checks and tests pull requests and pushes to `master` in the primary repository. GitHub is a push mirror; its workflow publishes multi-platform images (`linux/amd64`, `linux/arm64`) to `ghcr.io/belphegorprime/forgehands` with the tags `latest` (the `master` branch), `vX.Y.Z` (a Git tag) and `sha-<full commit sha>`. Pin a version tag in production. The workflow is [`.github/workflows/ghcr.yml`](.github/workflows/ghcr.yml); it publishes with the scoped `GITHUB_TOKEN`, no personal access token is needed. A new package may start private: switch it to public in GitHub, Packages, ForgeHands, Package settings, or log in to the registry with a token that has `read:packages`.
 
 ```sh
-cp .env.example .env          # webhook mode is active; uncomment the direct-mode block for direct mode
+cp .env.example .env          # set OPENHANDS_API_URL, OPENHANDS_API_KEY and LABEL_ROUTES
 docker compose up -d          # pulls the published image, does not build
 docker compose ps
 curl -fsS http://127.0.0.1:8080/healthz
@@ -160,7 +160,7 @@ Add `MERGE_POLICY`, the review and CI routes and the rest from [Configuration](#
 Create a **Forgejo** webhook per allowed repository (Settings, Webhooks):
 
 - URL `https://YOUR-HOST/webhooks/forgejo`, content type `application/json`, secret = the exact `FORGE_WEBHOOK_SECRET` (never an empty one).
-- Events. Webhook mode: **Issues**. Direct mode: **Issues** (including label changes and closed), **Issue comment** (`issue_comment`, see [Comments and earlier work](#comments-and-earlier-work)), **Pull request label**, **Actions run failure** and **success** (`action_run_failure`, `action_run_success`) and **Push**. With `REVIEW_WITHOUT_CI` (the default) also **Pull request** events for opened and updated pull requests (the generic **Pull request** event covers them; the label event you already have is part of it). With `VERDICT_SOURCE=review` or `both` also **Pull request approved** and **Pull request rejected** (see [Reviewer accounts](#reviewer-accounts-native-reviews)). With `HUMAN_LOGIN` and `VERDICT_SOURCE=comment` also **Pull request review approved**, **Pull request review rejected** and **Pull request review comment** (`pull_request_review_approved`, `pull_request_review_rejected`, `pull_request_review_comment`); only the reviews of `HUMAN_LOGIN` count there, and a request for changes of his starts a round (see [Follow-up rounds and escalation](#follow-up-rounds-and-escalation)).
+- Events. **Issues** (including label changes and closed), **Issue comment** (`issue_comment`, see [Comments and earlier work](#comments-and-earlier-work)), **Pull request label**, **Actions run failure** and **success** (`action_run_failure`, `action_run_success`) and **Push**. With `REVIEW_WITHOUT_CI` (the default) also **Pull request** events for opened and updated pull requests (the generic **Pull request** event covers them; the label event you already have is part of it). With `VERDICT_SOURCE=review` or `both` also **Pull request approved** and **Pull request rejected** (see [Reviewer accounts](#reviewer-accounts-native-reviews)). With `HUMAN_LOGIN` and `VERDICT_SOURCE=comment` also **Pull request review approved**, **Pull request review rejected** and **Pull request review comment** (`pull_request_review_approved`, `pull_request_review_rejected`, `pull_request_review_comment`); only the reviews of `HUMAN_LOGIN` count there, and a request for changes of his starts a round (see [Follow-up rounds and escalation](#follow-up-rounds-and-escalation)).
 - Forgejo may not deliver to an HTTPS URL whose certificate comes from a private CA; a plain internal `http://` URL works (the payload is HMAC-signed).
 
 For a clean division of rights, the Forgejo user of ForgeHands is not a person: its token is `FORGE_TOKEN`, it has write access to the allowed repositories and it is not an administrator. It authors the agents' pull requests.
@@ -265,44 +265,6 @@ How a review counts: per reviewer the latest review that is not dismissed, not s
 
 **Git global config per conversation.** ForgeHands already allocates a `GIT_CONFIG_GLOBAL` secret for each conversation and sends it in the start request. It points to `<workspace>/.gitconfig.d/<uuid>.gitconfig`, outside the clone directory. The secret alone does not reach a bare `git clone`: OpenHands passes saved secrets only to commands that name them. The start request accepts `secrets`, not per-conversation environment variables. The shipped trusted prompt directs the agent to run `export GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL"` as the first command, before any other command. This command names the conversation secret so OpenHands injects it, and exports it for later Git commands in the same persistent shell. The trusted rule prohibits any other `GIT_CONFIG_GLOBAL` redirect. **Container level:** For a container-wide alternative, configure `GIT_CONFIG_GLOBAL` in the OpenHands container environment to point to a file other than the shared `/root/.gitconfig`, and periodically empty that file. Periodic cleanup limits rewrite persistence, not exposure before cleanup: a clone started before cleanup can still pick up the rewrite. This is not a boundary against arbitrary filesystem access from the sandbox.
 
-**Webhook mode.** ForgeHands targets the **OpenHands Automation custom webhook** API of the Agent Canvas image (it bundles Canvas, Agent Server and Automation Server). Check that the API exists (401/403 means yes, 404 the wrong image or version): `curl -i http://127.0.0.1:8000/api/automation/v1/webhooks`. Register a source, ideally from the Canvas UI (Automate, Events) or a locally generated request so that secrets stay out of the shell history:
-
-```sh
-curl -X POST "$OPENHANDS_HOST/api/automation/v1/webhooks" \
-  -H "X-Session-API-Key: $OPENHANDS_SESSION_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "ForgeHands Forgejo Issues", "source": "forgehands", "event_key_expr": "type",
-       "signature_header": "X-Signature-256", "signature_scheme": "hmac_sha256_hex",
-       "event_id_header": "X-ForgeHands-Delivery", "webhook_secret": "REPLACE_WITH_OPENHANDS_WEBHOOK_SECRET"}'
-```
-
-For OpenHands Cloud use `Authorization: Bearer $OPENHANDS_API_KEY`. Use the returned `webhook_url` as `OPENHANDS_WEBHOOK_URL` and configure an event automation for source `forgehands` and the keys `issues.labeled` and/or `issues.opened`. The agent prompts should treat issue text as untrusted input. In webhook mode ForgeHands holds no forge or LLM credentials and only the label `ai:ready` triggers a run; the outgoing payload is:
-
-```json
-{
-  "type": "issues.labeled",
-  "source": "forgejo",
-  "action": "labeled",
-  "repository": {
-    "full_name": "team/app",
-    "clone_url": "https://git.example/team/app.git",
-    "html_url": null,
-    "default_branch": "main"
-  },
-  "issue": {
-    "number": 42,
-    "title": "Add tests",
-    "body": "Implement unit tests.",
-    "html_url": null,
-    "labels": ["ai:ready"]
-  },
-  "sender": { "login": "developer" },
-  "delivery_id": "webhook-delivery-id"
-}
-```
-
-Webhook mode follows `FORGE`: it listens on `/webhooks/forgejo`, `/webhooks/gitea` or `/webhooks/gitlab` and verifies the incoming webhook as that forge sends it (`X-Forgejo-Signature` or `X-Gitea-Signature`, HMAC SHA-256 over the raw body; on GitLab the secret token in `X-Gitlab-Token`, the signing token or the weaker secret token, see GitLab setup). The `source` of the outgoing payload is `forgejo`, `gitea` or `gitlab` accordingly. It allows only listed repositories, signs the outgoing body with a distinct secret in `X-Signature-256`, keeps processed delivery IDs for seven days and fails closed on a wrong signature, invalid JSON, an oversized payload or an unlisted repository.
-
 ## Configuration
 
 Every variable ForgeHands reads is listed here. A wrong value stops the start with a message that names the variable.
@@ -323,8 +285,7 @@ Every variable ForgeHands reads is listed here. A wrong value stops the start wi
 | `FORGE_WEBHOOK_SECRET`                              | yes                            | Incoming webhook secret, at least 16 characters. On GitLab it is the signing token (`whsec_...`, checked as an HMAC, see GitLab setup) or, on GitLab before 19.0, the "Secret token".                                                                                                  |
 | `FORGE_URL`, `FORGE_TOKEN`                          | direct mode, for most features | API access of the forge user: merge, reviews, round limits, status checks, dependencies, branch updates, reminders. Without them ForgeHands only logs what it would tell the forge. In `AGENT_SECRETS` the neutral names reach the agent as `FORGEJO_URL` and `FORGEJO_TOKEN`.         |
 | `ALLOWED_REPOS`                                     | yes                            | Comma separated full names, for example `team/app,team/api`; on GitLab with subgroups `group/sub/project`.                                                                                                                                                                             |
-| `OPENHANDS_WEBHOOK_SECRET`, `OPENHANDS_WEBHOOK_URL` | webhook mode                   | Independent secret (at least 16 characters) and complete URL of the OpenHands custom webhook.                                                                                                                                                                                          |
-| `OPENHANDS_API_URL`, `OPENHANDS_API_KEY`            | direct mode                    | Setting `OPENHANDS_API_URL` switches to direct mode; the key reaches the OpenHands backend.                                                                                                                                                                                            |
+| `OPENHANDS_API_URL`, `OPENHANDS_API_KEY`            | yes                    | The OpenHands API the loop runs through; the key reaches the OpenHands backend.                                                                                                                                                                                            |
 | `FORGEHANDS_CONFIG_FILE` | no | Versioned YAML settings file (image default: `/app/data/config.yaml`). Mount its directory; a missing file is seeded with ordinary env settings and defaults, then the file takes precedence. See [File configuration](docs/configuration.md). |
 | `DATA_FILE`, `JOBS_FILE`                            | no                             | Delivery store (`./data/deliveries.json`) and issue ledger (`jobs.json` next to it).                                                                                                                                                                                                   |
 | `PORT`, `HOST`                                      | no                             | Listening port (`8080`) and address (`0.0.0.0`).                                                                                                                                                                                                                                       |
@@ -1315,7 +1276,7 @@ The built release image passes isolated E2E tests in GitHub CI before publishing
 `DRY_RUN=1` receives and judges events as usual and changes nothing. Use it to try a new setup, a new route table or a new forge against real repositories, and to develop locally.
 
 - **Judged as usual:** scheduling, limits, dependencies, the merge policy, the verdict check. `/status` shows what would start, wait or merge.
-- **Only logged:** every write to the forge (comments, labels, reviews, merge, branch update, title change, issue close) as `DRY RUN, not sent: <method> <repository>/<path> <body>`, every OpenHands call that is not a read, and in webhook mode the forward. A job that would start ends as status `dry` with the first message it would have sent kept in the ledger as `dry_prompt`; it holds no slot. Reads stay real, with the real tokens.
+- **Only logged:** every write to the forge (comments, labels, reviews, merge, branch update, title change, issue close) as `DRY RUN, not sent: <method> <repository>/<path> <body>`, and every OpenHands call that is not a read. A job that would start ends as status `dry` with the first message it would have sent kept in the ledger as `dry_prompt`; it holds no slot. Reads stay real, with the real tokens.
 - **Narrowing it:** `DRY_RUN_REPOS=owner/repo,...` makes only those repositories dry and leaves the others live. Every entry must be in `ALLOWED_REPOS`, and it is an error without `DRY_RUN=1` (it would otherwise run live without a word). `DRY_RUN` takes `1` or `0`, nothing else.
 - **Seeing it:** a warning at start, a banner on `/status`, `dry_run` in `/status.json` (repositories and the latest 200 would-be writes, in memory), and the counter `forgehands_dry_run_writes_total`.
 - **Limits:** the dry job finishes at once, so concurrency over a run's duration is not simulated, and what depends on a write (a label that stays, an issue that closes) does not happen, so later events see the unchanged forge. The request body to OpenHands (it carries `AGENT_SECRETS`) is never logged, but `/status.json` shows up to 300 characters of would-be comment bodies: keep it behind `STATUS_TOKEN` or a proxy.
@@ -1335,7 +1296,7 @@ See [SECURITY.md](SECURITY.md) for the trust model in full.
 - A GitLab webhook with a signing token (`whsec_...`) is checked by HMAC like Forgejo and Gitea. With a plain secret token it is authenticated by a shared token in clear, which is weaker; see GitLab setup.
 - `STATUS_TOKEN` protects the status page, the dashboard and the metrics. Without it they are closed, unless `STATUS_PUBLIC=1` opens them on purpose.
 - The delivery store and the ledger are local JSON files: **single instance only**. Use a shared atomic database before scaling out.
-- Retries rely on the forge's retries or a manual redelivery. A failure after OpenHands accepted a webhook-mode request but before ForgeHands recorded it can cause a duplicate; configure OpenHands's `event_id_header` for defense in depth. There is no durable outgoing queue in webhook mode: if OpenHands is down the answer is HTTP 502.
+- Retries rely on the forge's retries or a manual redelivery. A failure after a delivery was accepted but before ForgeHands recorded it can cause a duplicate; the ledger and the delivery store keep what they have seen.
 
 ## Stability and versioning
 

@@ -69,4 +69,4 @@ See [Troubleshooting](TROUBLESHOOTING.md) to distinguish webhook delivery, sched
 
 - Add [CI and review routes](../README.md#ci-events-fix-round-and-review) and the [additional Forgejo webhook events](../README.md#forgejo-setup). Keep merges manual until you've checked the review flow, then decide whether to configure [auto-merge](../README.md#auto-merge).
 - For a dashboard, set a private `STATUS_TOKEN` of at least 16 characters, recreate the service and open the [status UI](../README.md#status-page-and-metrics). Keep `STATUS_PUBLIC` off.
-- Using a different forge or OpenHands Automation instead? See [Gitea](../README.md#gitea-setup), [GitLab](../README.md#gitlab-setup) or [webhook mode under OpenHands setup](../README.md#openhands-setup).
+- Using a different forge instead? See [Gitea](../README.md#gitea-setup) or [GitLab](../README.md#gitlab-setup).

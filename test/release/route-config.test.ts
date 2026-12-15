@@ -19,8 +19,7 @@ const releaseEnv = (extra: Record<string, string | undefined> = {}) =>
 
 function directConfig(extra: Record<string, string | undefined> = {}) {
   const config = loadConfig(env(extra));
-  assert.equal(config.mode, 'direct');
-  return config as Extract<typeof config, { mode: 'direct' }>;
+  return config;
 }
 
 function messageOf(run: () => unknown): string {
@@ -126,37 +125,6 @@ test('a release route may name a fallback route without a fallback of its own', 
   assert.equal(route?.fallbackTo, 'ai:ready');
 });
 
-test('a release route in non-direct mode is rejected before the relay branch', () => {
-  assert.throws(
-    () =>
-      loadConfig(
-        env({
-          OPENHANDS_API_URL: undefined,
-          OPENHANDS_API_KEY: undefined,
-          OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-          OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/v1/events/org/forgehands',
-          LABEL_ROUTES: releaseRoutes(),
-          HUMAN_LOGIN: 'marcel',
-          RELEASE_REPOS: JSON.stringify({ [repo]: {} }),
-        }),
-      ),
-    /release route needs direct mode \(OPENHANDS_API_URL\)/,
-  );
-});
-
-test('a malformed LABEL_ROUTES is ignored by the non-direct release peek', () => {
-  const config = loadConfig(
-    env({
-      OPENHANDS_API_URL: undefined,
-      OPENHANDS_API_KEY: undefined,
-      OPENHANDS_WEBHOOK_SECRET: 'openhands-test-secret-long-enough',
-      OPENHANDS_WEBHOOK_URL: 'http://127.0.0.1:9999/v1/events/org/forgehands',
-      LABEL_ROUTES: 'not json',
-    }),
-  );
-  assert.equal(config.mode, 'webhook');
-});
-
 test('a release route without any authorized sender is rejected', () => {
   assert.throws(
     () =>
@@ -201,15 +169,4 @@ test('config without release routes loads as before', () => {
   assert.equal(config.routes.get('ai:ready')?.kind, 'issue');
   assert.equal(config.releaseAllowedSenders.size, 0);
   assert.equal(config.releaseRepos.size, 0);
-});
-
-test('relay mode does not validate legacy HUMAN_LOGIN without release routes', () => {
-  const config = loadConfig({
-    FORGE_WEBHOOK_SECRET: 'x'.repeat(24),
-    OPENHANDS_WEBHOOK_SECRET: 'x'.repeat(24),
-    OPENHANDS_WEBHOOK_URL: 'https://example.com',
-    ALLOWED_REPOS: 'a/b',
-    HUMAN_LOGIN: 'not a login',
-  });
-  assert.equal(config.mode, 'webhook');
 });

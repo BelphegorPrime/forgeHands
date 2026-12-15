@@ -19,7 +19,6 @@ export const configSections = {
   },
   openHands: {
     apiUrl: ['OPENHANDS_API_URL', 'text'],
-    webhookUrl: ['OPENHANDS_WEBHOOK_URL', 'text'],
     agentSecretNames: ['AGENT_SECRETS', 'list'],
     routes: ['LABEL_ROUTES', 'object'],
   },

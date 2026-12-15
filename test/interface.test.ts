@@ -25,8 +25,8 @@ const code = sources().join('\n');
 const readme = readFileSync('README.md', 'utf8');
 const example = readFileSync('.env.example', 'utf8');
 
-// Variables that are read only to warn that they were removed.
-const REMOVED = new Set(['TIER_WEEKLY_BUDGETS']);
+// Variables that are read only to warn that they were removed. The webhook mode's settings stop the start (src/runtime/config/load.ts).
+const REMOVED = new Set(['TIER_WEEKLY_BUDGETS', 'OPENHANDS_WEBHOOK_URL', 'OPENHANDS_WEBHOOK_SECRET']);
 
 test('every environment variable ForgeHands reads is documented in the README and in .env.example', () => {
   const read = [...new Set([...code.matchAll(/\benv\.([A-Z][A-Z0-9_]+)/g)].map((match) => match[1]))].filter(

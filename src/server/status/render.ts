@@ -273,40 +273,6 @@ function renderLimits(status: Status): string {
   );
 }
 
-function renderReleases(status: Status): string {
-  const snapshot = status.releases;
-  if (!snapshot) return '';
-  const title = '<h2>Releases</h2>';
-  if (!snapshot.available) return title + '<p>Release evidence unavailable.</p>';
-  if (!snapshot.rows.length) return title + '<p>No recent release evidence.</p>';
-  return (
-    title +
-    '<p>Read-only evidence from Forgejo; not a release approval.</p>' +
-    '<table><tr><th>Version</th><th>Stage</th><th>Commit</th><th>Release PR</th><th>Deployment PR</th><th>Rollout confirmation</th></tr>' +
-    snapshot.rows
-      .map(
-        (r) =>
-          '<tr><td>' +
-          escape(r.version) +
-          '</td><td>' +
-          escape(r.state.replaceAll('_', ' ')) +
-          '</td><td>' +
-          escape(r.commit) +
-          '</td><td>' +
-          escape(r.pull_request ? '#' + r.pull_request : '') +
-          '</td><td>' +
-          escape(r.deployment ? r.deployment.repository + '#' + r.deployment.pull_request : '') +
-          '</td><td>' +
-          escape(
-            r.rollout ? r.rollout.result.replaceAll('_', ' ') + ' (run #' + r.rollout.run + ')' : 'not confirmed',
-          ) +
-          '</td></tr>',
-      )
-      .join('') +
-    '</table>'
-  );
-}
-
 export function renderStatus(status: Status): string {
   const line = (issue: Status['issues'][number]) =>
     '<tr><td>' +
@@ -405,7 +371,6 @@ export function renderStatus(status: Status): string {
     renderWorkspace(status) +
     waiting +
     renderE2e(status) +
-    renderReleases(status) +
     (status.npm_artifacts
       ? '<h2>npm artifact verification</h2><p>' +
         (status.npm_artifacts.state === 'unavailable'
