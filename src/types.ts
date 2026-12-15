@@ -817,6 +817,10 @@ export interface Job {
   heldRelease?: true;
   /** A private preparation draft exists; this is never publication approval. */
   legacyReleasePrepared?: true;
+  /** Bounded, persisted read/poll attempts; a stopped preparation still owns its release slot. */
+  legacyReleaseChecks?: number;
+  legacyReleasePolls?: number;
+  legacyReleaseStop?: 'unverified' | 'start_unconfirmed' | 'draft_invalid' | 'read_limit' | 'poll_limit';
   /** Internally staged; never supplied by a webhook or ticket. */
   hotfixWorker?: HotfixWorkerBinding;
   scopeHandback?: boolean;
