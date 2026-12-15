@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { Scheduler, type SchedulerHost } from '../../src/agent/scheduler.ts';
 import { readLegacySchedulerOptions } from '../../src/release/legacy-scheduler.ts';
+import { JobStore } from '../../src/store/jobs.ts';
 import type { DirectConfig, Job } from '../../src/types.ts';
 
 const repo = 'group/project',
@@ -91,7 +92,7 @@ async function fixture(t: TestContext, lostResponse = false) {
   } as Job;
   let time = now;
   const meta: { control?: Record<string, { action: string }> } = {};
-  const request = { posts: 0, polls: 0, scope: '' };
+  const request = { posts: 0, polls: 0, scope: '', running: false };
   const host = {
     config: { ...policy, dataFile, legacyReleasePreparation: options },
     jobs: { meta, list: (status?: string) => (!status || status === job.status ? [job] : []) },
@@ -129,7 +130,8 @@ async function fixture(t: TestContext, lostResponse = false) {
         return Response.json({ id: 'isolated-one' });
       }
       request.polls++;
-      if (!target.search) return Response.json({ id: 'isolated-one', execution_status: 'finished' });
+      if (!target.search)
+        return Response.json({ id: 'isolated-one', execution_status: request.running ? 'running' : 'finished' });
       const draft = {
         status: 'prepared',
         scopeDigest: request.scope,
@@ -161,9 +163,9 @@ async function fixture(t: TestContext, lostResponse = false) {
     request,
     meta,
     job,
-    start: async (delta = 0) => {
+    start: async (delta = 0, row = job) => {
       time += delta;
-      return new Scheduler(host).startJob(job, time);
+      return new Scheduler(host).startJob(row, time);
     },
   };
 }
@@ -207,9 +209,58 @@ test('a lost start response is never posted again, even across a restart or endp
   const f = await fixture(t, true);
   assert.equal(await f.start(), true);
   f.host.config.legacyReleasePreparation = { ...options, endpoint: 'https://other.example/' };
-  assert.equal(await f.start(61_000), true);
+  assert.equal(f.job.legacyReleaseStop, 'start_unconfirmed');
+  assert.equal(await f.start(61_000), false);
   assert.equal(f.request.posts, 1);
   assert.equal(f.request.polls, 0);
   assert.equal(f.job.status, 'queued');
   assert.equal(f.job.conversation_id, undefined);
+});
+
+test('the third unreadable GitLab result stops, survives real ledger reload, and preserves the reservation', async (t) => {
+  const f = await fixture(t);
+  let reads = 0;
+  f.host.forge.listTags = async () => {
+    reads++;
+    throw new Error('test: do not surface sensitive upstream text');
+  };
+  const path = f.host.config.dataFile;
+  const store = new JobStore(path);
+  const old = store.add(f.job);
+  f.host.jobs = store;
+  assert.equal(await f.start(0, old), true);
+  assert.equal(await f.start(60_000, old), true);
+  await store.persist(now + 60_000);
+  const fresh = new JobStore(path);
+  await fresh.load(now + 60_000);
+  const row = fresh.list('queued')[0];
+  f.host.jobs = fresh;
+  assert.equal(row.legacyReleaseChecks, 2);
+  assert.equal(await f.start(60_000, row), true);
+  assert.equal(row.legacyReleaseStop, 'read_limit');
+  assert.equal(row.heldRelease, true);
+  assert.equal(row.conversation_id, undefined);
+  await fresh.persist(now + 120_000);
+  const again = new JobStore(path);
+  await again.load(now + 120_000);
+  f.host.jobs = again;
+  assert.equal(await f.start(3600_000, again.list('queued')[0]), false);
+  assert.equal(reads, 3);
+  assert.equal(f.request.posts, 0);
+});
+
+test('open dependencies do not spend retries, and a stuck isolated run never triggers a second start', async (t) => {
+  const f = await fixture(t);
+  f.host.forge.releaseDependencies = async () => [{ state: 'open' }];
+  for (let i = 0; i < 4; i++) assert.equal(await f.start(60_000), true);
+  assert.equal(f.job.legacyReleaseChecks, undefined);
+  assert.equal(f.request.posts, 0);
+  f.host.forge.releaseDependencies = async () => [];
+  f.request.running = true;
+  assert.equal(await f.start(60_000), true);
+  for (let i = 0; i < 9; i++) assert.equal(await f.start(30_000), true);
+  assert.equal(f.job.legacyReleaseStop, 'poll_limit');
+  assert.equal(f.job.status, 'queued');
+  assert.equal(await f.start(60_000), false);
+  assert.deepEqual([f.request.posts, f.request.polls], [1, 9]);
 });
