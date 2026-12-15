@@ -634,3 +634,11 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - The first reminder pass after a start runs as before. Afterwards a pass runs at the next 08:00 in `TZ`.
 
 **Rollback.** Go back to the previous release and set `NOTIFY_TIMEZONE` again. That release ignores `reminder_sent` and returns to the 24-hour rhythm.
+
+## Upgrading to the next release: the planner's release suggestion (opt-in)
+
+- **New switch, off by default.** `RELEASE_SUGGESTION=1` lets the planner (route `ai:plan`) suggest a release or hotfix in its comment. `0` (the default) changes nothing: the planner suggests nothing.
+- **Create the label first.** In each repository that should show suggestions, create the label `release-suggested` before you set `RELEASE_SUGGESTION=1`. ForgeHands does not create it, and the planner cannot set a label that does not exist.
+- **Tagging clears it.** Once a ticket release is tagged, ForgeHands removes `release-suggested` from every open ticket in that repository that carries it. The planner's ticket is not linked to the release pull request, so the clearing is repository-wide.
+- **Withdrawn suggestions stay.** A suggestion that a human decides against is not cleared automatically. Remove the label by hand.
+- **No change to releases.** The label starts no run and no release decision reads it. A release still starts only when a human merges a pull request with the release or hotfix label.
