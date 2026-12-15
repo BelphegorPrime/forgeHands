@@ -61,6 +61,10 @@ type ForgeCall =
 function fakeForge(options: { failRemove?: boolean } = {}) {
   const calls: ForgeCall[] = [];
   const forge = {
+    labelsOf: async () => [
+      { id: 18, name: evidence.label },
+      { id: 21, name: 'ai:ready' },
+    ],
     removeLabel: async (
       repository: string,
       issue: number,
@@ -97,7 +101,7 @@ test('denyRelease removes only the release label and posts one denial comment', 
     method: 'removeLabel',
     repository: evidence.repository,
     issue: evidence.issue,
-    label: { id: evidence.label, name: evidence.label },
+    label: { id: 18, name: evidence.label },
     on: 'issue',
   });
   assert.equal(calls[1].method, 'addComment');
@@ -128,4 +132,5 @@ test('denyRelease still comments when removing the label fails', async () => {
     ['removeLabel', 'addComment'],
   );
   assert.equal(errors.length, 1);
+  assert.match(calls[1].method === 'addComment' ? calls[1].body : '', /label removal was not confirmed/);
 });
