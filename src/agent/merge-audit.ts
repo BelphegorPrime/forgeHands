@@ -18,6 +18,7 @@ const REFUSALS = new Set([
   'risk_checks_missing',
   'risk_human',
   'risk_stale',
+  'risk_unavailable',
 ]);
 
 // A digest of the outcome, used only to tell two real decisions on one head apart (see sourceKey in the audit store).

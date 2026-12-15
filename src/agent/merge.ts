@@ -404,7 +404,9 @@ export class Merger {
       // limit and hold, so that a review the risk policy adds uses that same hold. Advisory policies never reach here.
       // `riskAdded`: the risk policy, not a legacy guard, is what made this merge a two-key one; only that hold is tied to the risk record.
       let riskAdded = false;
-      if (policy.risk?.mode === 'enforced' && seen.risk) {
+      if (policy.risk?.mode === 'enforced') {
+        // Without this look's assessment (it failed, or a newer look owns the snapshot) the gates cannot be judged: the merge waits, never goes on.
+        if (!seen.risk) return metrics.refused('risk_unavailable');
         const gate = await this.riskGates(repository, number, sha, current ?? pr, seen.risk, twoKeys);
         if (gate.outcome) return gate.outcome;
         riskAdded = gate.twoKeys && !twoKeys;
