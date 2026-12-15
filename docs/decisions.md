@@ -2,6 +2,14 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The release flow waits for instance routing (2026-12-15, #1481)
+
+The release path stays on the instance `default` until epic #1412 routes each repository to the instance that hosts it. Routing the release path now is not done: it would change the release gates before the instance model is in place. Epic #3 is closed without it only after #1412 has been finished or this entry is superseded.
+
+## Release tickets stay on Forgejo; the GitLab check is not part of epic #3 (2026-12-15, #1481)
+
+The isolated GitLab preparation is not verified in epic #3. The release kind stays Forgejo until the release plan is generalised (decision of 2026-12-14). The operator check in `docs/e2e.md` for GitLab is not run for epic #3 and is removed from its gaps.
+
 ## #173 adds the dependency-blocker writer itself (2026-12-15, #1366)
 
 The operator chose the option of extending #173's file list. #173 gets `src/types.ts`, `src/agent/dispatch.ts`, `src/agent/scheduler.ts` and `src/store/jobs.ts`, and adds the minimal writer of `Job.dependency_blockers` through `readDependencyBlockers` itself. #172 stays closed.

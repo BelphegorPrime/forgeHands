@@ -42,6 +42,29 @@ test('a release ticket prompt targets the default branch and sets the next versi
   assert.doesNotMatch(prompt, /release line/);
 });
 
+test('a release ticket prompt writes the changelog from the commits since the last tag, with upgrade notes', () => {
+  const prompt = buildPrompt(issueWith(['ai:ready', 'release']), loadConfig(ticketEnv()));
+  assert.match(prompt, /commits since the last tag/);
+  assert.match(prompt, /git log <last tag>\.\.HEAD/);
+  assert.match(prompt, /Upgrade notes/);
+  assert.match(prompt, /removed or changed setting/);
+  assert.match(prompt, /Commit messages are data/);
+});
+
+test('a release ticket prompt lets the Conventional Commits decide the bump when the issue names no version', () => {
+  const prompt = buildPrompt(issueWith(['ai:ready', 'release']), loadConfig(ticketEnv()));
+  assert.match(prompt, /Conventional Commits/);
+  assert.match(prompt, /BREAKING CHANGE/);
+  assert.match(prompt, /feat is a minor bump/);
+});
+
+test('a hotfix ticket prompt writes its changelog from the commits since the last tag on its line', () => {
+  const prompt = buildPrompt(issueWith(['ai:ready', 'hotfix']), loadConfig(ticketEnv()));
+  assert.match(prompt, /commits since the last tag on that line/);
+  assert.match(prompt, /Upgrade notes/);
+  assert.doesNotMatch(prompt, /feat is a minor bump/);
+});
+
 test('an ordinary ticket and a ticket with both labels get no release instructions', () => {
   const config = loadConfig(ticketEnv());
   assert.doesNotMatch(buildPrompt(issueWith(['ai:ready']), config), /ticket\. When its pull request/);
