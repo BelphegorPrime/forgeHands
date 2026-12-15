@@ -7,11 +7,13 @@ import type { Notify } from '../notify/index.ts';
 import { completedE2eRecord, type JobLedger } from '../store/job-store.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, E2eLedger, E2eRecord, Job, JobStatus, Logger, ProviderWait } from '../types.ts';
+import { parseSemVer } from '../release/semver.ts';
 import { ticketKey } from '../utils/keys.ts';
 import type { Scenario } from './format.ts';
 import { type E2eForge, e2eForgeOf, type LedgerPort, type TicketRun } from './port.ts';
 import { recoverSuite, runSuite, type ScenarioResult, suiteIssues } from './runner.ts';
 import { selectScenarios } from './scenarios.ts';
+import { recordCandidate, runIsGreen } from './verdict.ts';
 
 export interface E2eDeps {
   config: DirectConfig;
@@ -365,6 +367,11 @@ export class E2eController {
     if (error === null) {
       const { running: _running, ...history } = jobs.meta.e2e ?? {};
       await this.save({ ...history, ...record });
+      // A candidate's result outlives the next run of another version, which replaces the last record above; a final needs it (docs/decisions.md).
+      if (parseSemVer(version)?.prerelease.length) {
+        const row = { version, ok: runIsGreen(record), finished: record.finished };
+        await jobs.commitMeta('candidate_e2e', (rows) => recordCandidate(rows ?? [], row), this.now());
+      }
     }
   }
 

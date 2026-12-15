@@ -1040,6 +1040,19 @@ components:
             kind: { type: array, items: { $ref: "#/components/schemas/AttemptGroup" } }
         issue_cohort: { $ref: "#/components/schemas/AttemptCohort" }
         currencies: { type: array, items: { $ref: "#/components/schemas/AttemptCurrency" } }
+    ReleaseStatus:
+      type: object
+      description: One release of the label flow. state is the end-to-end result when there is one (end-to-end green or red), else the stage.
+      required: [repository, tag, version, state, stage, updated_at]
+      properties:
+        repository: { type: string }
+        tag: { type: string }
+        version: { type: [string, "null"] }
+        state:
+          enum: [tagged, awaiting artifact, artifact found, deployment proposed, artifact missing, artifact mismatch, deployment blocked, end-to-end green, end-to-end red]
+        stage:
+          enum: [tagged, awaiting artifact, artifact found, deployment proposed, artifact missing, artifact mismatch, deployment blocked]
+        updated_at: { type: string, format: date-time }
     StatusSnapshot:
       type: object
       required:
@@ -1083,6 +1096,12 @@ components:
                   properties:
                     status: { enum: [verified, blocked] }
                     observed_at: { type: string, format: date-time }
+        releases:
+          description: The releases of the label flow (RELEASE_TICKETS=1), newest first and bounded. Null when the release journal cannot be read. Authenticated status only; not release approval.
+          oneOf:
+            - type: array
+              items: { $ref: "#/components/schemas/ReleaseStatus" }
+            - type: "null"
         control: { $ref: "#/components/schemas/StatusControlSnapshot" }
         generated: &statusGenerated { type: string }
         limits: &statusLimits

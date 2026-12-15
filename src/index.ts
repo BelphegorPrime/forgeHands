@@ -86,7 +86,7 @@ if (jobs) {
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
   e2e?.replaceInterrupted();
 }
-const server = createApp(config, store, fetch, logger, dispatcher, e2e);
+const server = createApp(config, store, fetch, logger, dispatcher, e2e, undefined, version);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {

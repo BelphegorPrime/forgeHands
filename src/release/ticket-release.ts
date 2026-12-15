@@ -27,7 +27,8 @@ export interface TicketPlan {
 
 const defaultArtifactTimeoutMinutes = 60;
 
-export type TicketDecision = { status: 'plan'; plan: TicketPlan } | { status: 'ignored' | 'blocked'; reason: string };
+/** A refusal names one fixed reason; `note` is the words for the human, only where a refusal needs one (the final gate). */
+export type TicketDecision = { status: 'plan'; plan: TicketPlan } | { status: 'ignored' | 'blocked'; reason: string; note?: string };
 
 export interface TicketLabels {
   releaseLabel: string;
@@ -42,6 +43,10 @@ export interface TicketInput {
   releaseAllowedSenders: Set<string>;
   /** ALLOWED_SENDERS when it is set; null otherwise. */
   allowedSenders: Set<string> | null;
+  /** FORGEHANDS_REPOSITORY (lower case): the one repository whose final versions need a green end-to-end run on their last candidate. */
+  forgehandsRepository?: string | null;
+  /** The recorded end-to-end result of a candidate version (true green, false red, undefined none); read from the ledger. */
+  candidateGreen?: (version: string) => boolean | undefined;
 }
 
 const maxSectionBytes = 64 * 1024;
@@ -146,6 +151,16 @@ export async function prepareTicketRelease(input: TicketInput, forge: TicketForg
     const newer = await newerThanLatest(v, tags, settings.tagPattern, line);
     if (!newer.ok) return { status: 'blocked', reason: newer.reason };
   }
+  // ForgeHands' own final version is tagged only after a green end-to-end run on its last candidate (docs/decisions.md). Other repositories
+  // have no run of their own to show, so they are not gated.
+  if (
+    kind === 'release' &&
+    v.prerelease.length === 0 &&
+    input.forgehandsRepository === merge.repository.toLowerCase()
+  ) {
+    const gate = candidateGate(v, tags, settings.tagPattern, input.candidateGreen ?? (() => undefined));
+    if (!gate.ok) return { status: 'blocked', reason: gate.reason, note: gate.note };
+  }
 
   const section = await changelogSection(forge, merge, settings, formatSemVer(v));
   if (!section.ok) return { status: 'blocked', reason: section.reason };
@@ -174,6 +189,44 @@ export async function prepareTicketRelease(input: TicketInput, forge: TicketForg
 }
 
 type Result<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+export type CandidateGate = { ok: true } | { ok: false; reason: 'e2e_candidate_missing' | 'e2e_candidate_red'; note: string };
+
+// The last candidate of a final version is its highest tagged prerelease. Its last end-to-end run must be green in the ledger; the note names it.
+export function candidateGate(
+  v: SemVer,
+  tags: string[],
+  tagPattern: string,
+  greenOf: (version: string) => boolean | undefined,
+): CandidateGate {
+  const core = formatSemVer({ ...v, prerelease: [] });
+  let last: SemVer | null = null;
+  for (const tag of tags) {
+    const found = matchTag(tag, tagPattern);
+    if (!found || found.prerelease.length === 0 || formatSemVer({ ...found, prerelease: [] }) !== core) continue;
+    if (last === null || compareSemVer(found, last) > 0) last = found;
+  }
+  if (last === null)
+    return {
+      ok: false,
+      reason: 'e2e_candidate_missing',
+      note: `${core} is refused: no release candidate of ${core} is tagged, so no end-to-end run of one is on record. Run the end-to-end suite on the last candidate first.`,
+    };
+  const candidate = formatSemVer(last);
+  const green = greenOf(candidate);
+  if (green === true) return { ok: true };
+  if (green === false)
+    return {
+      ok: false,
+      reason: 'e2e_candidate_red',
+      note: `${core} is refused: the last end-to-end run of its last candidate ${candidate} is red. Fix it, make a new candidate and run the suite on it.`,
+    };
+  return {
+    ok: false,
+    reason: 'e2e_candidate_missing',
+    note: `${core} is refused: the end-to-end run of its last candidate ${candidate} is missing from the ledger. Run the end-to-end suite on ${candidate} first.`,
+  };
+}
 
 async function readVersion(forge: TicketForge, merge: MergedPullEvent, settings: ReleaseRepoSettings) {
   const versions = new Set<string>();
@@ -343,8 +396,14 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
     if ((await forge.tagCommit(repository, tag)) !== mergeCommitSha)
       return { status: 'blocked', reason: 'tag_unconfirmed' };
   }
+  // What a later step needs without another read: the version, the release pull request and the closing issue.
+  const fields = {
+    version: plan.version,
+    pullRequest: plan.pullRequest,
+    ...(plan.ticket === null ? {} : { ticket: plan.ticket }),
+  };
   if (record?.state !== 'tagged') {
-    await journal.write(instance, { state: 'tagged', repository, tag, commitSha: mergeCommitSha });
+    await journal.write(instance, { state: 'tagged', repository, tag, commitSha: mergeCommitSha, ...fields });
   }
 
   const release = await forge.releaseByTag(repository, tag);
@@ -371,14 +430,13 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
   await journal.write(
     instance,
     plan.artifactTimeoutMs === null
-      ? { state: 'released', repository, tag, commitSha: mergeCommitSha }
+      ? { state: 'released', repository, tag, commitSha: mergeCommitSha, ...fields }
       : {
           state: 'awaiting_artifact',
           repository,
           tag,
           commitSha: mergeCommitSha,
-          version: plan.version,
-          pullRequest: plan.pullRequest,
+          ...fields,
           deadline: now() + plan.artifactTimeoutMs,
         },
   );
@@ -435,18 +493,26 @@ export interface TicketMergeInput {
   labels: TicketLabels;
   releaseAllowedSenders: Set<string>;
   allowedSenders: Set<string> | null;
+  forgehandsRepository?: string | null;
+  candidateGreen?: (version: string) => boolean | undefined;
   forge: TicketForge;
   journal: TicketJournal;
   instance: string;
   /** DRY_RUN: the decision reads run as usual, and nothing is written. */
   dry: boolean;
   logger: ExecuteDeps['logger'];
+  /** Says a refusal with a note to the human, on the release pull request (the hand-over). Not called in a dry run. */
+  refuse?: (merge: MergedPullEvent, note: string) => Promise<unknown>;
 }
 
 /** One merged pull request, end to end: decide from the forge's facts, then write the tag and release unless this is a dry run. */
 export async function handleTicketMerge(input: TicketMergeInput): Promise<{ status: string; reason?: string }> {
   const decision = await prepareTicketRelease(input, input.forge);
-  if (decision.status !== 'plan') return decision;
+  if (decision.status !== 'plan') {
+    if (decision.status === 'blocked' && decision.note !== undefined && !input.dry)
+      await input.refuse?.(input.merge, decision.note).catch((error) => input.logger.error('refusal failed', error));
+    return decision.status === 'blocked' ? { status: 'blocked', reason: decision.reason } : decision;
+  }
   if (input.dry) return { status: 'dry_run', reason: decision.plan.tag };
   const result = await executeTicketRelease(decision.plan, input);
   return result.status === 'blocked' ? { status: 'blocked', reason: result.reason } : { status: result.status };

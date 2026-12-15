@@ -164,6 +164,15 @@ export function parseReleaseIntake(
       throw new Error('RELEASE_TICKET_LABEL and HOTFIX_TICKET_LABEL must differ');
     if (!forgeUrl || !forgeToken) throw new Error('RELEASE_TICKETS needs FORGE_URL and FORGE_TOKEN');
   }
+  // FORGEHANDS_REPOSITORY names the repository that holds ForgeHands' own source. Without it the end-to-end result is not reported and no
+  // final version is gated, so it must be set for the repository that releases ForgeHands.
+  const forgehandsRepository = (env.FORGEHANDS_REPOSITORY || '').trim().toLowerCase() || null;
+  if (forgehandsRepository !== null) {
+    if (!REPO.test(forgehandsRepository))
+      throw new Error('FORGEHANDS_REPOSITORY must be owner/repository, got ' + forgehandsRepository);
+    if (!allowedRepos.has(forgehandsRepository))
+      throw new Error('FORGEHANDS_REPOSITORY ' + forgehandsRepository + ' is not in ALLOWED_REPOS');
+  }
   const npmArtifactStatusDirectory = env.FORGEJO_NPM_ARTIFACT_STATUS_DIR || null;
   if (npmArtifactStatusDirectory && (forge !== 'forgejo' || !validNpmStatusDirectory(npmArtifactStatusDirectory)))
     throw new Error('FORGEJO_NPM_ARTIFACT_STATUS_DIR needs a normalized absolute directory and Forgejo');
@@ -241,6 +250,7 @@ export function parseReleaseIntake(
     releaseAllowedSenders,
     releaseCommandRecord,
     releaseTickets,
+    forgehandsRepository,
     releaseHoldFrom,
     releaseProposalFrom,
     releasePlanFrom,

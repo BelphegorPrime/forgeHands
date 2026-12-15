@@ -181,6 +181,8 @@ export interface BaseConfig {
   releaseCommandRecord: boolean;
   /** RELEASE_TICKETS=1: a merged pull request with the release or hotfix label creates its tag and release. Null when off. */
   releaseTickets?: { releaseLabel: string; hotfixLabel: string } | null;
+  /** FORGEHANDS_REPOSITORY: the repository that holds ForgeHands' own source (lower case). Its release tickets get the end-to-end result and its final versions need a green candidate. Null when unset. */
+  forgehandsRepository?: string | null;
   /** Optional cutoff for held intents; no held intent is executable. */
   releaseHoldFrom?: number | null;
   /** A separate default-off cutoff for forwarding new signed intents to the RC proposal workflow only. */
@@ -500,6 +502,13 @@ export interface E2eInterruptedRecord extends E2eRunningRecord {
 }
 
 export type E2eLedger = Partial<E2eRecord> & { running?: E2eRunningRecord; interrupted?: E2eInterruptedRecord };
+
+/** The end-to-end result of one release candidate (a prerelease version of ForgeHands), kept per version: the last run of each one. */
+export interface CandidateE2eRecord {
+  version: string;
+  ok: boolean;
+  finished: number;
+}
 
 export interface RepositoryInfo {
   full_name: string;

@@ -14,6 +14,7 @@ import type {
   ControlAction,
   ControlRecord,
   E2eInterruptedRecord,
+  CandidateE2eRecord,
   E2eLedger,
   E2eRecord,
   E2eRunningRecord,
@@ -124,6 +125,8 @@ export type LedgerMeta = {
   /** When the last reminder pass ran (ms); a restart after its time runs it once. */
   reminder_sent?: number;
   e2e?: E2eLedger;
+  /** The last end-to-end result of each release candidate (a prerelease of ForgeHands), newest last; a final version needs a green one. */
+  candidate_e2e?: CandidateE2eRecord[];
   clone_breaker?: CloneBreakerRecord;
   provider_breakers?: Record<string, ProviderBreakerRecord>;
   control?: Record<string, ControlRecord>;
@@ -876,6 +879,9 @@ function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
   );
 }
 
+// Candidate results kept per ledger: far more than the candidates of a few releases, so the file stays small.
+export const candidateE2eMax = 50;
+
 // `control` is additive ledger metadata; keep the version and migrations unchanged.
 const META: Collection = {
   file: 'meta',
@@ -906,6 +912,13 @@ const META: Collection = {
         e2e.interrupted = interrupted.value;
       }
       if (string(raw.e2e.version) || e2e.running || e2e.interrupted) store.ledgerMeta.e2e = e2e;
+    }
+    // Additive: a row that is not a candidate result is dropped, the rest is kept.
+    if (Array.isArray(raw.candidate_e2e)) {
+      const rows = raw.candidate_e2e.filter(
+        (row: Json) => isObject(row) && string(row.version) && typeof row.ok === 'boolean' && notNegative(row.finished),
+      ) as CandidateE2eRecord[];
+      if (rows.length) store.ledgerMeta.candidate_e2e = rows.slice(-candidateE2eMax);
     }
     const breaker = decodeCloneBreaker(raw.clone_breaker);
     if (breaker.ok) store.ledgerMeta.clone_breaker = breaker.value;

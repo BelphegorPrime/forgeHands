@@ -45,6 +45,13 @@ export interface TicketRecord {
   reason?: string;
   /** The deployment pull request, once it is opened or found. */
   deployment?: { repository: string; pullRequest: number };
+  /** The closing issue of the release pull request, when there is one: where the end-to-end result is commented. */
+  ticket?: number;
+  /**
+   * The end-to-end result of this release (ForgeHands' own releases only). `sending` is written before the comment or hand-over; a restart
+   * reads the comments back for the marker before it sends again, and `sent` ends it.
+   */
+  endToEnd?: { result: 'green' | 'red'; state: 'sending' | 'sent' };
 }
 
 const states: ReadonlySet<string> = new Set<string>(['tagged', ...releasedStates]);
@@ -62,7 +69,12 @@ function parseRecord(text: string): TicketRecord {
     typeof row.tag !== 'string' ||
     typeof row.commitSha !== 'string' ||
     (row.deadline !== undefined && !Number.isSafeInteger(row.deadline)) ||
-    (row.pullRequest !== undefined && !Number.isSafeInteger(row.pullRequest))
+    (row.pullRequest !== undefined && !Number.isSafeInteger(row.pullRequest)) ||
+    (row.ticket !== undefined && !Number.isSafeInteger(row.ticket)) ||
+    (row.endToEnd !== undefined &&
+      (typeof row.endToEnd !== 'object' ||
+        !['green', 'red'].includes(row.endToEnd.result) ||
+        !['sending', 'sent'].includes(row.endToEnd.state)))
   )
     throw new Error('ticket record is not valid');
   return row;
@@ -104,6 +116,11 @@ export class TicketJournal {
    * record that cannot be read is not silently skipped.
    */
   async waiting(instance: string): Promise<TicketRecord[]> {
+    return (await this.all(instance)).filter((row) => row.state === 'awaiting_artifact');
+  }
+
+  /** Every record of this instance, in any state. Read completely or the call throws, as `waiting`. */
+  async all(instance: string): Promise<TicketRecord[]> {
     await this.checkDirectory();
     const names = await readdir(this.directory);
     const rows: TicketRecord[] = [];
@@ -114,7 +131,7 @@ export class TicketJournal {
       if (!info.isFile() || info.size > maxRecordBytes) throw new Error('invalid ticket record');
       const row = parseRecord(await readFile(file, 'utf8'));
       if (this.slot(instance, row.repository, row.tag, row.commitSha) !== file) continue;
-      if (row.state === 'awaiting_artifact') rows.push(row);
+      rows.push(row);
     }
     return rows;
   }

@@ -124,6 +124,27 @@ function renderTiers(status: Status): string {
   );
 }
 
+// The releases of the label flow, only when RELEASE_TICKETS is on: the tag, the version and the state of each (see releases.ts).
+function renderReleases(status: Status): string {
+  if (status.releases === undefined) return '';
+  if (status.releases === null) return '<h2>Releases</h2><p>Release journal unavailable.</p>';
+  if (!status.releases.length) return '<h2>Releases</h2><p>No release yet.</p>';
+  return (
+    '<h2>Releases</h2><table><tr><th>Repository</th><th>Tag</th><th>Version</th><th>State</th><th>Updated</th></tr>' +
+    status.releases
+      .map(
+        (release) =>
+          '<tr>' +
+          [release.repository, release.tag, release.version ?? '', release.state, release.updated_at]
+            .map((cell) => '<td>' + escape(cell) + '</td>')
+            .join('') +
+          '</tr>',
+      )
+      .join('') +
+    '</table>'
+  );
+}
+
 // The end-to-end suite, only when it is on: what it runs against, whether it runs now, and the result of each scenario in the last run.
 function renderE2e(status: Status): string {
   const e = status.e2e;
@@ -371,6 +392,7 @@ export function renderStatus(status: Status): string {
     renderWorkspace(status) +
     waiting +
     renderE2e(status) +
+    renderReleases(status) +
     (status.npm_artifacts
       ? '<h2>npm artifact verification</h2><p>' +
         (status.npm_artifacts.state === 'unavailable'

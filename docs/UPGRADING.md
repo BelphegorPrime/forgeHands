@@ -650,3 +650,12 @@ The settings that warned at start since 0.11.0 are removed. A start with one of 
 - **Tagging clears it.** Once a ticket release is tagged, ForgeHands removes `release-suggested` from every open ticket in that repository that carries it. The planner's ticket is not linked to the release pull request, so the clearing is repository-wide.
 - **Withdrawn suggestions stay.** A suggestion that a human decides against is not cleared automatically. Remove the label by hand.
 - **No change to releases.** The label starts no run and no release decision reads it. A release still starts only when a human merges a pull request with the release or hotfix label.
+
+## Upgrading to the next release: the end-to-end result and the final gate (label flow)
+
+- **Set `FORGEHANDS_REPOSITORY`** to the repository that releases ForgeHands (`owner/name`, in `ALLOWED_REPOS`). Unset, no end-to-end result is commented and no final version is gated. The start stops with a clear message when the name is malformed or not allowed.
+- **Finals need a green candidate.** A final version (no prerelease part) of that repository is refused unless the last tagged candidate of the same `X.Y.Z` has a green end-to-end run in the ledger. Run the suite (`POST /e2e/run`) on that candidate before you merge the release label pull request for the final. A refused release gets a comment on its pull request naming the missing or red run, is handed to you, and gets no tag. Results before this upgrade are not converted: run the candidate again.
+- **Results are commented.** After ForgeHands runs the released version, the result of its suite run is commented on the closing issue of the release (red is a hand-over with the failed scenario names). Other repositories get no comment for this.
+- **Not gated:** prereleases, hotfixes (the operator decided that hotfixes skip the staging gate) and every repository other than `FORGEHANDS_REPOSITORY`. The RC workflows in `.forgejo/workflows/rc-*.yaml` are unchanged.
+- **Status:** `/status.json` gains `releases` (see `openapi.yaml`). Clients that read the status with a strict schema should accept the new field.
+- **Rollback:** unset `FORGEHANDS_REPOSITORY`. The release journal keeps the new fields and nothing else changes.

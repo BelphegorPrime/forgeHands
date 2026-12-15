@@ -28,7 +28,9 @@ import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
 import { ArtifactWatch } from '../release/artifact-watch.ts';
+import { ReleaseE2eReport } from '../release/e2e-report.ts';
 import { TicketJournal } from '../release/ticket-journal.ts';
+import { releasesStatus } from './status/releases.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
 import { readReleasePlanProposal } from '../release/plan-proposal-store.ts';
@@ -40,6 +42,8 @@ import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
+import { candidateGreenOf } from '../e2e/verdict.ts';
+import { completedE2eRecord } from '../store/job-store.ts';
 import { e2eSection } from './status/e2e.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
@@ -147,6 +151,8 @@ export function createApp(
   dispatcher: ServerDispatcher | null = null,
   e2e: E2eController | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
+  /** The ForgeHands version (package.json): a release of this version gets its end-to-end result (see ReleaseE2eReport). */
+  version = '',
 ): Server {
   const stagingHotfixes = new Set<string>();
   if (!dispatcher) throw new Error('ForgeHands needs its dispatcher');
@@ -180,6 +186,25 @@ export function createApp(
         })
       : null;
   artifactWatch?.start();
+  // The end-to-end result of ForgeHands' own release, once it runs the released version (docs/decisions.md). Only with FORGEHANDS_REPOSITORY.
+  const forgehandsRepository = config.forgehandsRepository ?? null;
+  const releaseE2e =
+    config.releaseTickets && ticketJournal && dispatcher && forgehandsRepository
+      ? new ReleaseE2eReport({
+          journal: ticketJournal,
+          instance: 'default',
+          repository: forgehandsRepository,
+          version,
+          latestRun: () => completedE2eRecord(dispatcher!.jobs.meta.e2e),
+          forge,
+          handOver: (target, text) =>
+            dispatcher!.handOverTarget(target, text, { reason: 'release_e2e', strict: true }),
+          dry: isDry(config, forgehandsRepository),
+          logger,
+        })
+      : null;
+  releaseE2e?.start();
+  void releaseE2e?.run();
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
@@ -426,7 +451,12 @@ export function createApp(
           ]),
         );
       }
-      const snapshot = { ...status(showAll), ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}) };
+      const releases = ticketJournal ? await releasesStatus(ticketJournal, 'default') : undefined;
+      const snapshot = {
+        ...status(showAll),
+        ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}),
+        ...(releases !== undefined ? { releases } : {}),
+      };
       if (statusPath === '/status.json') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -915,11 +945,20 @@ export function createApp(
             },
             releaseAllowedSenders: config.releaseAllowedSenders,
             allowedSenders: config.allowedSenders,
+            forgehandsRepository,
+            candidateGreen: (candidate) => candidateGreenOf(dispatcher?.jobs.meta.candidate_e2e, candidate),
             forge: ticketForge,
             journal: ticketJournal,
             instance: 'default',
             dry: isDry(config, merged.repository),
             logger,
+            // A final refused for its candidate names the missing run on the release pull request, and the human is handed the pull request.
+            refuse: (refused, note) =>
+              dispatcher!.handOverTarget(
+                { repository: refused.repository, number: refused.pullRequest, pullRequest: true },
+                note,
+                { reason: 'release_gate' },
+              ),
           });
           remember();
           await store.mark(key);

@@ -6,6 +6,7 @@ import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
 import type { E2eState } from '../../e2e/controller.ts';
+import type { ReleaseStatus } from './releases.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
 import type { Factory } from '../factory.ts';
 
@@ -224,6 +225,8 @@ export interface Status {
   idle?: { since: string; reasons: IdleCounts; quota_tiers: string[]; cycles: string[] };
   // The end-to-end suite (E2E_REPO): null while it is off. Added by the server, which owns the controller (see app.ts).
   e2e?: E2eState | null;
+  // The releases of the label flow (RELEASE_TICKETS=1), newest first and bounded; null when the release journal cannot be read.
+  releases?: ReleaseStatus[] | null;
   // The factory health section: what the dashboard shows about the watchdogs, merge decisions, hand-backs, pre-flight, epic review and deletions (see factory.ts).
   factory: Factory;
 }
