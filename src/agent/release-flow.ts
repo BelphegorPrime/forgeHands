@@ -93,7 +93,10 @@ export async function stageHeldHotfix(
 
     if (isDry(config, repository)) return { status: 'dry_run' } as const;
     const key = repository + '#' + issue + ':' + label;
+    // The stage of a comment is a ledger fact: it still holds after the job has left the ledger or the process restarted.
+    const stageKey = repository + '#' + commentId;
     if (
+      host.jobs.meta.hotfix_stages?.[stageKey] ||
       host.jobs
         .list()
         .some(
@@ -134,7 +137,12 @@ export async function stageHeldHotfix(
       },
     });
     try {
-      await host.jobs.persist(host.now());
+      // One write holds the job and its stage; a failed write removes the job again.
+      await host.jobs.commitMeta(
+        'hotfix_stages',
+        (draft) => ({ ...draft, [stageKey]: { jobId: job.id, at: host.now() } }),
+        host.now(),
+      );
     } catch (error) {
       host.jobs.remove(job.id);
       throw error;

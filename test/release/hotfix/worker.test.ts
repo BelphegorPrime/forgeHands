@@ -137,6 +137,49 @@ test('trusted handoff resolves the stored request into exactly one job, never pr
   assert.deepEqual(fresh.list()[0].hotfixWorker, { ...hotfix, baseSha: pin });
 });
 
+test('a held hotfix is staged once: a job that left the ledger, or a restart, does not stage its comment again', async () => {
+  const directory = join(ctx.dir, 'checkout');
+  await mkdir(directory);
+  const git = (...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+  git('init', '-q', '--initial-branch=main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.com');
+  git('commit', '--allow-empty', '-qm', 'stable');
+  const pin = git('rev-parse', 'HEAD');
+  git('tag', 'v1.2.3');
+  ctx.clock = Date.parse('2026-12-12T00:01:00Z');
+  const { config, jobs, dispatcher } = await build(options);
+  const holds = config.dataFile + '.hotfix-holds';
+  await mkdir(holds, { mode: 0o700 });
+  await holdHotfixIntent(
+    holds,
+    { repository: repo, issue: 12, commentId: 61, author: 'marcel', createdAt: ctx.clock - 1 },
+    'release/1.2',
+  );
+  dispatcher.forge.getIssue = async () => ({ number: 12, state: 'open', body: 'Base: main', labels: [] });
+  dispatcher.forge.getRepository = async () => ({ default_branch: 'main' });
+  dispatcher.forge.branchTip = async () => pin;
+  const input = {
+    repository: repo,
+    issue: 12,
+    commentId: 61,
+    evidence: {
+      repository: repo,
+      directory,
+      refsComplete: true,
+      releases: [{ tag: 'v1.2.3', commitSha: pin, published: true }],
+    },
+  };
+  git('update-ref', 'refs/remotes/origin/release/1.2', pin);
+  assert.deepEqual((await dispatcher.stageHeldHotfix(input, label)).status, 'staged');
+  // Retention removes the finished job; the stage of the comment is still in the ledger.
+  for (const job of jobs.list()) jobs.remove(job.id);
+  assert.deepEqual((await dispatcher.stageHeldHotfix(input, label)).status, 'duplicate');
+  const restarted = new JobStore(jobs.file, { error() {} });
+  await restarted.load();
+  assert.deepEqual(Object.keys(restarted.meta.hotfix_stages ?? {}), [repo + '#61']);
+});
+
 test('hotfix review checks the exact PR head, base and CI; normal merge cannot take over', async () => {
   const review = 'ai:review';
   const extra = {

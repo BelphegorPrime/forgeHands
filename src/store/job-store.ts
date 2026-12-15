@@ -127,6 +127,8 @@ export type LedgerMeta = {
   release_tickets?: Record<string, TicketRecord>;
   /** When the release ticket state of the old `.release-tickets` directory was imported; set once, so the directory is never read again. */
   release_tickets_imported?: number;
+  /** The held hotfix comments that were staged into a worker job, keyed by repository and comment: the stage outlives its job (see release-flow.ts). */
+  hotfix_stages?: Record<string, { jobId: string; at: number }>;
 };
 
 // A copy a commit may change freely. A record keyed by a name taken from outside stays prototype-less, so a name such as `__proto__` stays plain data.
@@ -857,6 +859,9 @@ function isProviderRelease(value: unknown): value is ProviderReleaseRecord {
     isProviderBlock(value.block)
   );
 }
+function isHotfixStage(value: unknown): value is { jobId: string; at: number } {
+  return isObject(value) && typeof value.jobId === 'string' && value.jobId !== '' && notNegative(value.at);
+}
 // A provider breaker missing from the ledger starts closed; a malformed tier is dropped so one bad entry cannot poison the rest.
 function isProviderBreaker(value: unknown): value is ProviderBreakerRecord {
   if (!isObject(value) || !CLONE_BREAKER_STATES.includes(value.state)) return false;
@@ -914,6 +919,7 @@ const META: Collection = {
       ['provider_blocks', isProviderBlock],
       ['provider_releases', isProviderRelease],
       ['release_tickets', isTicketRecord],
+      ['hotfix_stages', isHotfixStage],
     ] as const) {
       const raw_map = raw[name];
       if (!isObject(raw_map)) continue;
