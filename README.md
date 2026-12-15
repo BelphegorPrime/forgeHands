@@ -445,8 +445,14 @@ at the third unsuccessful check; preparation still pending after the tenth
 check also stops. An open dependency waits without spending those checks.
 Invalid proof or an unconfirmed start stops immediately. The queue shows a
 fixed reason without remote error details. Counters and stops survive restart;
-the release slot stays held. Before closing the old request and issuing a new
-one, the operator must confirm the isolated worker is no longer active.
+a repository reservation also survives closure of the source issue. A later
+request cannot start while that reservation remains, even if its own evidence
+is valid. Only an exact, confirmed terminal draft that was saved locally
+releases the reservation automatically. For an unresolved start, follow the
+operator recovery procedure for the dedicated single-instance test deployment:
+stop its scheduler, confirm the previous isolated conversation is no longer
+active, and preserve the original attempt record before restoring availability.
+Do not reset a reservation merely because the issue closed or a timeout elapsed.
 No issue, tag or publication is changed.
 
 #### Forgejo release command (observation only)
