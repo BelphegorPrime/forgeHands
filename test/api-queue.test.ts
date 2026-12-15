@@ -164,6 +164,11 @@ test('queue reports dry-run and release states without unsafe ticket URLs', asyn
   assert.equal(held?.reason, 'release held');
   assert.equal(held?.kind, 'release');
   assert.ok(!projection.startable.some((row) => row.issue === 80));
+  release.legacyReleaseStop = 'read_limit';
+  assert.equal(
+    buildQueue(dispatcher, repository, clock()).waiting.find((row) => row.issue === 80)?.reason,
+    'release held: read retry limit reached; operator review needed',
+  );
 });
 
 test('a read-only queue projection does not normalize elapsed clone breaker state in the ledger', async () => {
