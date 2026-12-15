@@ -1,13 +1,33 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { open, readdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
  * The state of one ticket release, kept until a restart: "tagged" once the tag exists, "released" once the release is read back.
+ * With an artifact check the release waits in "awaiting_artifact" and ends in one of the artifact or deployment states below.
  * It lives in its own private directory, like the held intents, because the job ledger holds worker jobs only.
  */
-export type TicketState = 'tagged' | 'released';
+export type TicketState =
+  | 'tagged'
+  | 'released'
+  | 'awaiting_artifact'
+  | 'artifact_verified'
+  | 'artifact_timeout'
+  | 'artifact_mismatch'
+  | 'deployment_proposed'
+  | 'deployment_blocked';
+
+/** States of a release whose tag and release are on the forge: a replayed delivery changes nothing in any of them. */
+export const releasedStates: ReadonlySet<TicketState> = new Set<TicketState>([
+  'released',
+  'awaiting_artifact',
+  'artifact_verified',
+  'artifact_timeout',
+  'artifact_mismatch',
+  'deployment_proposed',
+  'deployment_blocked',
+]);
 
 export interface TicketRecord {
   state: TicketState;
@@ -15,9 +35,38 @@ export interface TicketRecord {
   tag: string;
   commitSha: string;
   updatedAt: number;
+  /** The version of the release (no leading v), kept with the wait so that a restart needs no other read. */
+  version?: string;
+  /** The release pull request the feedback and the deployment link go to. */
+  pullRequest?: number;
+  /** Epoch milliseconds after which a missing artifact is a timeout (awaiting_artifact only). */
+  deadline?: number;
+  /** Why the state was reached, one fixed word (artifact_timeout, deployment_blocked, ...). Never forge text. */
+  reason?: string;
+  /** The deployment pull request, once it is opened or found. */
+  deployment?: { repository: string; pullRequest: number };
 }
 
+const states: ReadonlySet<string> = new Set<string>(['tagged', ...releasedStates]);
+
 const maxRecordBytes = 4096;
+
+// A record is what this module wrote: a known state, the release it names, and only the optional fields of this version.
+function parseRecord(text: string): TicketRecord {
+  const row = JSON.parse(text) as TicketRecord;
+  if (
+    typeof row !== 'object' ||
+    row === null ||
+    !states.has(row.state) ||
+    typeof row.repository !== 'string' ||
+    typeof row.tag !== 'string' ||
+    typeof row.commitSha !== 'string' ||
+    (row.deadline !== undefined && !Number.isSafeInteger(row.deadline)) ||
+    (row.pullRequest !== undefined && !Number.isSafeInteger(row.pullRequest))
+  )
+    throw new Error('ticket record is not valid');
+  return row;
+}
 
 export class TicketJournal {
   private readonly directory: string;
@@ -44,15 +93,30 @@ export class TicketJournal {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw error;
     }
-    const row = JSON.parse(text) as TicketRecord;
-    if (
-      (row.state !== 'tagged' && row.state !== 'released') ||
-      row.repository !== repository ||
-      row.tag !== tag ||
-      row.commitSha !== commitSha
-    )
+    const row = parseRecord(text);
+    if (row.repository !== repository || row.tag !== tag || row.commitSha !== commitSha)
       throw new Error('ticket record does not match its release');
     return row;
+  }
+
+  /**
+   * Every record of this instance that still waits for its artifact. The directory is read completely or the call throws: a
+   * record that cannot be read is not silently skipped.
+   */
+  async waiting(instance: string): Promise<TicketRecord[]> {
+    await this.checkDirectory();
+    const names = await readdir(this.directory);
+    const rows: TicketRecord[] = [];
+    for (const name of names) {
+      if (!/^[0-9a-f]{64}\.json$/.test(name)) continue;
+      const file = join(this.directory, name);
+      const info = await stat(file);
+      if (!info.isFile() || info.size > maxRecordBytes) throw new Error('invalid ticket record');
+      const row = parseRecord(await readFile(file, 'utf8'));
+      if (this.slot(instance, row.repository, row.tag, row.commitSha) !== file) continue;
+      if (row.state === 'awaiting_artifact') rows.push(row);
+    }
+    return rows;
   }
 
   /** Writes the state atomically: a temporary file is synced and renamed over the record. */

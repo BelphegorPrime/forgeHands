@@ -30,19 +30,31 @@ export function parseReleaseFile(value: unknown, ctx: ReleaseFieldContext): stri
   return decoded.value;
 }
 
+// The wait for an artifact after its tag: whole minutes, one to a day. Absent keeps the default of 60 minutes.
+const decodeTimeoutMinutes = (value: unknown): DecodeResult<number | undefined> => {
+  if (value === undefined) return { ok: true, value };
+  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1440)
+    return decodeIssue('invalid_type', ['timeout_minutes']);
+  return { ok: true, value: value as number };
+};
+
 const decodeReleaseArtifact: Decoder<ReleaseArtifact | undefined> = (value) => {
   if (value === undefined) return { ok: true, value };
   // Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
   const decoded = decodePlainConfigObject(value);
   if (!decoded.ok) return decoded;
   const input = decoded.value;
+  const timeout = decodeTimeoutMinutes(input.timeout_minutes);
+  if (!timeout.ok) return timeout;
+  const timeoutMinutes = timeout.value === undefined ? {} : { timeoutMinutes: timeout.value };
   if (input.kind === 'container') {
     const image = decodeNonEmptyConfigText(input.image);
     if (!image.ok) return decodeIssue('invalid_type', ['image']);
-    if (input.tag_forms === undefined) return { ok: true, value: { kind: 'container', image: image.value } };
+    if (input.tag_forms === undefined)
+      return { ok: true, value: { kind: 'container', image: image.value, ...timeoutMinutes } };
     const forms = decodeStringList(input.tag_forms);
     if (!forms.ok || forms.value.some((form) => form.trim() === '')) return decodeIssue('invalid_type', ['tag_forms']);
-    return { ok: true, value: { kind: 'container', image: image.value, tagForms: forms.value } };
+    return { ok: true, value: { kind: 'container', image: image.value, tagForms: forms.value, ...timeoutMinutes } };
   }
   if (input.kind === 'npm') {
     const packageName = decodeNonEmptyConfigText(input.package);
@@ -50,7 +62,7 @@ const decodeReleaseArtifact: Decoder<ReleaseArtifact | undefined> = (value) => {
     const registry = input.registry;
     if (typeof registry !== 'string' || !decodeConfigHttpUrl(registry).ok)
       return decodeIssue('invalid_format', ['registry']);
-    return { ok: true, value: { kind: 'npm', package: packageName.value, registry } };
+    return { ok: true, value: { kind: 'npm', package: packageName.value, registry, ...timeoutMinutes } };
   }
   return decodeIssue('unexpected_value', ['kind']);
 };
@@ -77,6 +89,8 @@ export function parseReleaseArtifact(value: unknown, ctx: ReleaseFieldContext): 
         return 'must be an http(s) URL without credentials';
       case 'kind':
         return 'must be "container" or "npm"';
+      case 'timeout_minutes':
+        return 'must be a whole number of minutes from 1 to 1440';
       default:
         return 'must be an object';
     }

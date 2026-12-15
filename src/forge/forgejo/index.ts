@@ -603,9 +603,15 @@ export class ForgejoForge implements Forge {
   async writeFile(
     repository: string,
     path: string,
-    { message, branch, content, sha }: FileWrite,
+    { message, branch, content, sha, newBranch }: FileWrite,
   ): Promise<string | null> {
-    const body = { content, message, branch, ...(sha ? { sha } : {}) };
+    const body = {
+      content,
+      message,
+      branch,
+      ...(sha ? { sha } : {}),
+      ...(newBranch ? { new_branch: newBranch } : {}),
+    };
     return commitIdOf(await this.call(repository, sha ? 'PUT' : 'POST', '/contents/' + encodePath(path), body));
   }
   // The hotfix flow reads runs and releases and opens its forward-port drafts through these (see src/release/hotfix/).

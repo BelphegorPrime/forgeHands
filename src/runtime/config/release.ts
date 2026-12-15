@@ -72,6 +72,23 @@ export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseR
     const deployment = parseReleaseDeployment(entry.deployment, releaseField(key, 'deployment'), (repository) =>
       REPO.test(repository.toLowerCase()),
     );
+    // A pin changes only after the artifact is proven, and the template must name the artifact's own line, so nothing else of a file moves.
+    if (deployment !== undefined) {
+      if (artifact === undefined) releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
+      if (deployment.repository.toLowerCase() === key) releaseError(key, 'deployment.repository', 'must differ from the repository');
+      const pinOk =
+        artifact.kind === 'container'
+          ? deployment.pinPattern === 'image: ' + artifact.image + ':{version}'
+          : /^[A-Z][A-Z0-9_]*=\{version\}$/.test(deployment.pinPattern);
+      if (!pinOk)
+        releaseError(
+          key,
+          'deployment.pin_pattern',
+          artifact.kind === 'container'
+            ? 'must be "image: <artifact_check image>:{version}" with one {version}'
+            : 'must be NAME={version}, one environment variable line with one {version}',
+        );
+    }
 
     const requiredChecks = parseRequiredChecks(entry.required_checks, key);
 
@@ -134,6 +151,12 @@ export function parseReleaseIntake(
         }
       : null;
   if (releaseTickets) {
+    // The deployment proposal writes to the deployment repository, so it must be one ForgeHands acts on, like the release repository.
+    for (const [key, settings] of releaseRepos)
+      if (settings.deployment && !allowedRepos.has(settings.deployment.repository.toLowerCase()))
+        throw new Error(
+          'RELEASE_REPOS[' + key + '].deployment.repository: must also be in ALLOWED_REPOS (RELEASE_TICKETS=1)',
+        );
     if (forge !== 'forgejo') throw new Error('RELEASE_TICKETS needs Forgejo');
     if (!releaseAllowedSenders.size || ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
       throw new Error('RELEASE_TICKETS needs an authorized sender and a repository in RELEASE_REPOS and ALLOWED_REPOS');

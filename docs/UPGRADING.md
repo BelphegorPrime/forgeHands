@@ -53,6 +53,14 @@ Check the copy, then remove the old directories. Digests are named by a hash of 
 - **Token scope changes.** The forge token that ForgeHands already uses now also creates tags and releases in every release repository. The tag-only secret of the RC workflows is not used by this flow. The operator accepted this in docs/decisions.md.
 - **The RC workflows stay.** They are not removed in this release; the ticket flow does not replace them yet.
 
+## Upgrading to the next release: the artifact wait and the deployment proposal (opt-in)
+
+- **Only with `artifact_check`.** A repository without `artifact_check` in `RELEASE_REPOS` releases exactly as before: no wait, no pull request.
+- **Waiting releases.** With `artifact_check` set, a ticket release waits for its artifact after the tag, up to `timeout_minutes` (default 60). The journal in `DATA_FILE` + `.release-tickets` gets the new states `awaiting_artifact` and the ones after it (see the README release section).
+- **Deployment pull requests.** With `deployment` set as well, a found artifact opens one pull request in the deployment repository, titled `feat(<stack>): <name> v<version>`. It is never merged by ForgeHands; review and merge it as before. The `pin_pattern` must now name the artifact's own line: `image: <artifact_check image>:{version}` for a container, `NAME={version}` for npm. Any other pattern stops the start with a `RELEASE_REPOS[...]` message. `deployment` without `artifact_check` also stops the start.
+- **Allowed repositories.** With `RELEASE_TICKETS=1`, the deployment repository must be in `ALLOWED_REPOS`, or the start stops.
+- **Token.** The deployment branch and pull request use the same forge token as the tag and release, in the deployment repository.
+
 ## Upgrading to the next release: the webhook mode is removed
 
 ForgeHands no longer has a webhook mode. The mode forwarded signed issue events to an OpenHands Automation custom webhook and did not run the loop. Every installation now runs the direct mode, which starts the OpenHands conversations itself. No known installation runs the webhook mode.

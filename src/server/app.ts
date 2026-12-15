@@ -27,6 +27,7 @@ import { freshHeldComment, holdHotfixIntent, holdReleaseIntent } from '../releas
 import { withHotfixStageEvidence } from '../release/hotfix/stage-evidence.ts';
 import { publishedReleasePlan } from '../release/plan-generator.ts';
 import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
+import { ArtifactWatch } from '../release/artifact-watch.ts';
 import { TicketJournal } from '../release/ticket-journal.ts';
 import { proposeReleasePlan, recordReleasePlanRequest } from '../release/plan-intake.ts';
 import { materializeReleasePlan } from '../release/plan-materialize.ts';
@@ -162,6 +163,23 @@ export function createApp(
   // Release and hotfix tickets write the tag and the release through the same forge token as every other call (docs/decisions.md).
   const ticketForge = config.releaseTickets ? ticketForgeOf(createConfiguredForge(config, send)) : null;
   const ticketJournal = config.releaseTickets ? new TicketJournal(config.dataFile + '.release-tickets') : null;
+  // The wait for a release's artifact and its deployment proposal (docs/decisions.md). Only with release tickets and a dispatcher, whose hand-over it uses.
+  const artifactWatch =
+    config.releaseTickets && ticketJournal && dispatcher
+      ? new ArtifactWatch({
+          journal: ticketJournal,
+          instance: 'default',
+          settingsOf: (repository) => config.releaseRepos.get(repository),
+          forge,
+          forgeUrl: config.forgeAccess?.url,
+          send,
+          dry: (repository) => isDry(config, repository),
+          handover: (repository, number, text, reason) =>
+            dispatcher!.handOverTarget({ repository, number, pullRequest: true }, text, { reason }),
+          logger,
+        })
+      : null;
+  artifactWatch?.start();
   // all: closed tickets older than STATUS_HIDE_DAYS are listed too (the query ?all=1 of the status page and /status.json).
   const status = (all = false) => ({
     ...buildStatus(statusInputsOf(dispatcher!, config as DirectConfig, all)),
@@ -1097,5 +1115,7 @@ export function createApp(
           : config.statusPublic,
       () => JSON.stringify(status()),
     );
+  // The release watch's timer ends with the server (index.ts closes the server on SIGTERM and SIGINT).
+  server.on('close', () => artifactWatch?.stop());
   return server;
 }

@@ -74,7 +74,7 @@ import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
-import { type HandoverDeps, handOver, tellHuman, ticketKeyOf } from './handover.ts';
+import { type HandOverOptions, type HandoverDeps, type HandoverTarget, handOver, tellHuman, ticketKeyOf } from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
@@ -936,6 +936,11 @@ export class Dispatcher {
   // A message for the human about the pull request (or, without one, the issue) of this event: kind handover, blocked, conflict or failed.
   tell(kind: string, event: ForgeEvent, facts: Partial<Facts> = {}): void {
     tellHuman(this, kind, event, facts);
+  }
+
+  // A hand-over that is not about an event: the release watch hands a release pull request to a human. The same comment, label and count as any other.
+  handOverTarget(target: HandoverTarget, text: string, options: HandOverOptions): Promise<boolean> {
+    return handOver(this.handoverDeps(), target, text, options);
   }
 
   private handoverDeps(): HandoverDeps {

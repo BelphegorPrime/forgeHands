@@ -4,7 +4,7 @@ import type { MergedPullEvent } from '../webhook/merged-pull.ts';
 import { compareSemVer, formatSemVer, matchTag, parseSemVer, renderTag, type SemVer } from './semver.ts';
 import { latestVersion } from './semver.ts';
 import { RELEASE_SUGGESTED_LABEL } from './suggestion.ts';
-import type { TicketJournal } from './ticket-journal.ts';
+import { releasedStates, type TicketJournal } from './ticket-journal.ts';
 
 export type TicketKind = 'release' | 'hotfix';
 
@@ -21,7 +21,11 @@ export interface TicketPlan {
   ticket: number | null;
   /** Every issue the pull request closes: the release-suggested label comes off them once the tag is confirmed. */
   closes: number[];
+  /** How long the artifact may take after the tag (artifact_check.timeout_minutes); null when the repository has no artifact check. */
+  artifactTimeoutMs: number | null;
 }
+
+const defaultArtifactTimeoutMinutes = 60;
 
 export type TicketDecision = { status: 'plan'; plan: TicketPlan } | { status: 'ignored' | 'blocked'; reason: string };
 
@@ -162,6 +166,9 @@ export async function prepareTicketRelease(input: TicketInput, forge: TicketForg
       body: section.value + '\n\nCommit: ' + merge.mergeCommitSha,
       ticket: await closingTicket(forge, merge, labels),
       closes: merge.closingIssues,
+      artifactTimeoutMs: settings.artifact
+        ? (settings.artifact.timeoutMinutes ?? defaultArtifactTimeoutMinutes) * 60_000
+        : null,
     },
   };
 }
@@ -299,6 +306,8 @@ export interface ExecuteDeps {
   journal: TicketJournal;
   instance: string;
   logger: { error(message: string, ...rest: unknown[]): void };
+  /** Clock for the artifact deadline; the default is the wall clock, which survives a restart. */
+  now?: () => number;
 }
 
 export type ExecuteResult =
@@ -318,7 +327,7 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
   } catch {
     return { status: 'blocked', reason: 'journal_unavailable' };
   }
-  if (record?.state === 'released') {
+  if (record && releasedStates.has(record.state)) {
     await clearReleaseSuggestions(forge, plan, deps.logger);
     return { status: 'already_released', tag };
   }
@@ -357,7 +366,22 @@ export async function executeTicketRelease(plan: TicketPlan, deps: ExecuteDeps):
     const confirmed = await forge.releaseByTag(repository, tag);
     if (confirmed === null) return { status: 'blocked', reason: 'release_unconfirmed' };
   }
-  await journal.write(instance, { state: 'released', repository, tag, commitSha: mergeCommitSha });
+  // With an artifact check the release waits for its artifact; the watch in artifact-watch.ts continues from this record.
+  const now = deps.now ?? Date.now;
+  await journal.write(
+    instance,
+    plan.artifactTimeoutMs === null
+      ? { state: 'released', repository, tag, commitSha: mergeCommitSha }
+      : {
+          state: 'awaiting_artifact',
+          repository,
+          tag,
+          commitSha: mergeCommitSha,
+          version: plan.version,
+          pullRequest: plan.pullRequest,
+          deadline: now() + plan.artifactTimeoutMs,
+        },
+  );
   await clearReleaseSuggestions(forge, plan, deps.logger);
 
   // The feedback is best effort: the release exists already, so a failed comment or close never undoes it.

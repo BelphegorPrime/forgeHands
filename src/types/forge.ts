@@ -153,12 +153,16 @@ export interface FileAt {
   content: string;
 }
 
-/** A commit that writes one file of a branch. Without `sha` the file is created; with it (the blob id now) the file is updated. `content` is base64. */
+/**
+ * A commit that writes one file of a branch. Without `sha` the file is created; with it (the blob id now) the file is updated. `content` is base64.
+ * With `newBranch` the commit creates that branch from `branch` in the same request, and the write refuses an existing branch.
+ */
 export interface FileWrite {
   message: string;
   branch: string;
   content: string;
   sha?: string;
+  newBranch?: string;
 }
 
 /** A commit that deletes one file of a branch (`sha` is the blob id now). */

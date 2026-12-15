@@ -992,8 +992,10 @@ export interface ReleaseFieldContext {
   repository: string;
   field: string;
 }
+/** How the artifact is checked after the tag: `timeoutMinutes` is how long to wait for it (absent: 60). */
 export type ReleaseArtifact =
-  { kind: 'container'; image: string; tagForms?: string[] } | { kind: 'npm'; package: string; registry: string };
+  | { kind: 'container'; image: string; tagForms?: string[]; timeoutMinutes?: number }
+  | { kind: 'npm'; package: string; registry: string; timeoutMinutes?: number };
 export interface ReleaseDeployment {
   repository: string;
   file: string;
