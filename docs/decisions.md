@@ -46,21 +46,17 @@ The operator wants several forge servers at once (epic #1412). The instance list
 ## Cron is ForgeHands' own parser; semver is not used; TZ sets the schedule zone (2026-12-14)
 
 The operator does not adopt `semver` (release versions stay in `src/release/semver.ts`) and does not adopt `cron-parser` or `luxon`. Cron expressions are parsed by ForgeHands' own five-field parser in `src/schedule/cron.ts`, evaluated with `Intl` from the standard library. `TZ` (IANA name, UTC when unset) is the time zone of every schedule: the digest, the reminders and cron jobs. `NOTIFY_TIMEZONE` is removed: it is refused at start, and the digest uses `TZ` too (decided later the same day). These decisions supersede the approvals of `cron-parser`, `luxon` and `semver` from earlier in this file.
-## picomatch and semver approved; logger as a container service (2026-12-14)
+## picomatch approved; logger as a container service (2026-12-14)
 
-The operator approves `picomatch` (4.0.7) and `semver` (7.8.6), both without runtime dependencies, as the fifth and sixth exceptions to the zero-runtime-dependency rule. They replace the hand-written glob matcher in `src/utils/glob.ts` and the release version handling in `src/release/`. The logger is an in-house service in the service container in `src/runtime/services.ts`, not `pino`. It writes one JSON object per line and adds `trace_id` and `span_id` from the already approved `@opentelemetry/api`. Changes to `package.json` and `package-lock.json` for these packages require the `two_keys` security review and a human merge.
-
-## Forge calls go through the Forge interface; several forge servers later (2026-12-14)
-
-Calls that bypass the `Forge` interface are moved into `Forge` methods (option 1), for example the paged label inventory of the queue priority path. The operator also wants ForgeHands to connect several Forgejo, Gitea or GitLab servers later. That is future work tracked as an epic (#1412, no `ai:ready` label, so no agent picks it up); it is not part of the service split and no design is decided by this entry.
+The operator approves `picomatch` (4.0.7), without runtime dependencies, as an exception to the zero-runtime-dependency rule. It is used for the glob matching in `src/utils/glob.ts`. The logger is an in-house service in the service container in `src/runtime/services.ts`, not `pino`. It writes one JSON object per line and adds `trace_id` and `span_id` from the already approved `@opentelemetry/api`. Changes to `package.json` and `package-lock.json` for these packages require the `two_keys` security review and a human merge.
 
 ## Single ForgeHands instance for now (2026-12-14)
 
 ForgeHands stays a single process with one file ledger (option 1). The PostgreSQL and multi-replica proposal in [docs/adr/optional-durable-scheduler.md](adr/optional-durable-scheduler.md) stays *Proposed* and is not scheduled. The service split does not depend on it.
 
-## Runtime packages zod and cron-parser approved, jose deferred (2026-12-14)
+## Runtime package zod approved, jose deferred (2026-12-14)
 
-The operator approves `zod` (4.6.7, no runtime dependencies) for schema validation at the configuration and input boundaries, and `cron-parser` (5.10.7) with its required `luxon` (3.x) for cron expressions in recurring work, as the third and fourth exceptions to the zero-runtime-dependency rule. `jose` is deferred: it is to be decided when backend and frontend communication is secured, and is not approved now. Logging does not use `pino`; the logger stays in-house on the approved `@opentelemetry/api` for trace correlation. Changes to `package.json` and `package-lock.json` for these packages require the `two_keys` security review and a human merge, as the OpenTelemetry packages do. The candidate list is in [docs/dependency-candidates.md](dependency-candidates.md).
+The operator approves `zod` (4.6.7, no runtime dependencies) for schema validation at the configuration and input boundaries, as an exception to the zero-runtime-dependency rule. `jose` is deferred: it is to be decided when backend and frontend communication is secured, and is not approved now. Logging does not use `pino`; the logger stays in-house on the approved `@opentelemetry/api` for trace correlation. Changes to `package.json` and `package-lock.json` for these packages require the `two_keys` security review and a human merge, as the OpenTelemetry packages do. The candidate list is in [docs/dependency-candidates.md](dependency-candidates.md).
 
 ## Service split as soon as possible (2026-12-14)
 
