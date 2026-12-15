@@ -14,9 +14,6 @@ import {
   providerReleaseKey,
 } from './provider-recovery.ts';
 
-// Each release reads the forge, so a backlog is worked off over several passes rather than in one long one.
-export const PROVIDER_BLOCK_SWEEP_LIMIT = 5;
-
 // The map without one key; an empty map becomes undefined so that the ledger key is removed.
 function without<T>(map: Record<string, T> | undefined, key: string): Record<string, T> | undefined {
   const { [key]: _gone, ...rest } = map ?? {};
@@ -41,9 +38,9 @@ export class ProviderBlocks implements ProviderRecoveryPort {
 
   constructor(host: ProviderBlocksHost) {
     this.host = host;
-    // The release is on in every instance: it writes only when the forge gives the complete evidence, and a dry-run repository never writes.
+    // The switch is PROVIDER_BLOCK_RELEASE. The release writes only when the forge gives the complete evidence, and a dry-run repository never writes.
     this.recovery = new ProviderRecovery({
-      enabled: true,
+      enabled: host.config.providerBlocks.release,
       isDry: (repository) => isDry(host.config, repository),
       now: host.now,
       port: this,
@@ -71,6 +68,8 @@ export class ProviderBlocks implements ProviderRecoveryPort {
   // account. A label that was already on the ticket from an earlier block is not taken for this one.
   async record(job: Job, tier: string, watermark: number): Promise<boolean> {
     const { config, forge, jobs, logger } = this.host;
+    // With PROVIDER_BLOCK_RELEASE off no block is recorded, so nothing is ever released; the existing records stay as they are.
+    if (!config.providerBlocks.release) return false;
     const target = targetOf(job.event);
     const subject = target.pullRequest ? 'pull' : 'issue';
     try {
@@ -109,13 +108,16 @@ export class ProviderBlocks implements ProviderRecoveryPort {
     }
   }
 
-  // One pass: the recorded blocks whose tier has recovered are released, at most PROVIDER_BLOCK_SWEEP_LIMIT per pass. A block that the
-  // release decides against (retained, or no longer eligible) is dropped; one that could not be confirmed stays and is tried again.
+  // One pass: the recorded blocks whose tier has recovered are released, at most sweepLimit per pass. Each release reads the forge, so a
+  // backlog is worked off over several passes rather than in one long one. A block that the release decides against (retained, or no
+  // longer eligible) is dropped; one that could not be confirmed stays and is tried again.
   async sweep(): Promise<boolean> {
-    const { jobs, breaker, logger } = this.host;
+    const { config, jobs, breaker, logger } = this.host;
+    // With the switch off the recorded blocks are left alone: no forge read, no write.
+    if (!config.providerBlocks.release) return false;
     const due = Object.entries(jobs.meta.provider_blocks ?? {})
       .filter(([, block]) => breaker.recoveryClosedAt(block.tier) !== null)
-      .slice(0, PROVIDER_BLOCK_SWEEP_LIMIT);
+      .slice(0, config.providerBlocks.sweepLimit);
     let changed = false;
     for (const [key, block] of due) {
       const outcome = await this.recovery.release(block);
