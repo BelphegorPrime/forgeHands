@@ -227,3 +227,103 @@ test('Forgejo npm entry verifies a protected exact release, reports status and g
   assert.equal(status.status, 'blocked');
   assert.equal(status.reason, timeout.reason);
 });
+
+test('protected npm timeout comments once even after a lost response and never changes the issue', async (t) => {
+  const FH_NPM_STATUS_DIR = await mkdtemp(join(tmpdir(), 'fh-npm-workflow-feedback-'));
+  t.after(() => rm(FH_NPM_STATUS_DIR, { recursive: true, force: true }));
+  const base = {
+    ...env,
+    FH_NPM_STATUS_DIR,
+    FH_NPM_TIMEOUT_FEEDBACK: '1',
+    FH_NPM_TIMEOUT_TICKET_TOKEN: 'issue-writer',
+  };
+  const timeout = { phase: 'artifact', status: 'blocked', reason: 'npm_artifact_wait_timeout' } as const;
+  const comments: { body: string; user: { id: number } }[] = [];
+  let writes = 0;
+  let writerReads = 0;
+  let truncated = false;
+  let issueOpen = true;
+  let moved = false;
+  let tagReads = 0;
+  let publicationMismatch = false;
+  const scope = '/api/v1/repos/team/app/';
+  const send: typeof fetch = async (target, init) => {
+    const url = new URL(String(target));
+    assert.equal(url.origin, env.FORGEJO_SERVER_URL);
+    assert.equal(init?.redirect, 'error');
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth === 'token issue-writer') {
+      writerReads++;
+      if (init?.method === 'POST') {
+        assert.equal(url.pathname, scope + 'issues/27/comments');
+        assert.equal(url.search, '');
+        const { body } = JSON.parse(String(init.body));
+        assert.match(body, /before the verification timeout/);
+        assert.match(body, /No deployment draft was created/);
+        assert.match(body, /CHANGELOG\.md#L3/);
+        assert.doesNotMatch(body, /issue-writer|sha512-/);
+        comments.push({ body, user: { id: 8 } });
+        writes++;
+        throw new Error('lost response after write');
+      }
+      assert.equal(init?.method, 'GET');
+      if (url.pathname === '/api/v1/user') return Response.json({ id: 8 });
+      if (url.pathname === scope + 'issues/27')
+        return Response.json({ number: 27, state: issueOpen ? 'open' : 'closed' });
+      assert.equal(url.pathname, scope + 'issues/27/comments');
+      return Response.json(comments, truncated ? { headers: { 'x-total-count': '100' } } : {});
+    }
+    assert.equal(auth, 'token source-read-only');
+    assert.equal(init?.method, 'GET');
+    if (url.pathname === scope + 'commits/' + binding.commitSha + '/status')
+      return Response.json({
+        sha: binding.commitSha,
+        state: 'success',
+        total_count: 1,
+        statuses: [{ context: 'ci / test', status: publicationMismatch ? 'pending' : 'success' }],
+      });
+    if (url.pathname === scope + 'contents/CHANGELOG.md') {
+      assert.equal(url.searchParams.get('ref'), binding.commitSha);
+      const bytes = Buffer.from('# Changelog\n\n## 2.0.0\n\nRelease issue: #27\n');
+      return Response.json({
+        type: 'file',
+        path: 'CHANGELOG.md',
+        encoding: 'base64',
+        size: bytes.length,
+        content: bytes.toString('base64'),
+      });
+    }
+    if (url.pathname === scope + 'issues/27') return Response.json({ number: 27, state: 'open' });
+    assert.equal(url.pathname, scope + 'tags/v2.0.0');
+    return Response.json({
+      name: binding.tag,
+      commit: { sha: moved && ++tagReads > 1 ? 'c'.repeat(40) : binding.commitSha },
+    });
+  };
+  const run = async (change: NodeJS.ProcessEnv = {}, outcome = timeout) =>
+    runForgejoNpmPostPublication({ ...base, ...change }, { send, stage: async () => outcome });
+  const result = await run({ FH_NPM_TIMEOUT_FEEDBACK: undefined });
+  assert.equal(result.status, 'blocked');
+  assert.equal(writerReads, 0);
+  assert.match(
+    JSON.stringify(await run({ FH_NPM_TIMEOUT_TICKET_TOKEN: env.FH_NPM_READ_TOKEN })),
+    /writer_not_configured/,
+  );
+  publicationMismatch = true;
+  assert.deepEqual(await run(), timeout);
+  assert.equal(writerReads, 0);
+  publicationMismatch = false;
+  moved = true;
+  assert.match(JSON.stringify(await run()), /release_evidence_changed/);
+  moved = false;
+  truncated = true;
+  assert.match(JSON.stringify(await run()), /unconfirmed/);
+  truncated = false;
+  issueOpen = false;
+  assert.match(JSON.stringify(await run()), /ticket_closed/);
+  assert.equal(writes, 0);
+  issueOpen = true;
+  assert.match(JSON.stringify(await run()), /"ticketFeedback":"recorded"/);
+  assert.match(JSON.stringify(await run()), /"ticketFeedback":"already_recorded"/);
+  assert.equal(writes, 1);
+});
