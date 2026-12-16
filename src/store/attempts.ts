@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AttemptRecord } from '../types.ts';
 import { ATTEMPT_ID_MAX, REVIEW_VERDICTS } from '../types.ts';
-import { type Decoder, type DecodeResult, decodeWith } from '../utils/decoder.ts';
+import { type DecodeIssue, type Decoder, decodeWith } from '../utils/decoder.ts';
 
 // Every field reports invalid_format when it is wrong, as the hand-written decoder did; zod's own type code is not used.
 const formatted = <T>(schema: z.ZodType<T>) =>
@@ -34,54 +34,56 @@ const tokens = z.object({
   reasoning: formatted(amount),
 });
 
-const attemptSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    jobKey: formatted(jobKey),
-    conversationId: formatted(attemptId),
-    repository: formatted(attemptId),
-    route: formatted(attemptId),
-    profile: formatted(attemptId),
-    tier: formatted(attemptId),
-    workflowKind: formatted(attemptId),
-    workflowStage: formatted(attemptId),
-    terminalReason: formatted(attemptId.nullable()),
-    infrastructureKind: formatted(attemptId.nullable()),
-    requestedModel: formatted(attemptId.nullable()),
-    actualModel: formatted(attemptId.nullable()),
-    actualProvider: formatted(attemptId.nullable()),
-    costCurrency: formatted(attemptId.nullable()),
-    issue: formatted(count.nullable()),
-    pullRequest: formatted(count.nullable()),
-    round: formatted(count),
-    retry: formatted(count),
-    queuedAt: formatted(count.nullable()),
-    startedAt: formatted(count),
-    finishedAt: formatted(count.nullable()),
-    reviewVerdict: z.enum(REVIEW_VERDICTS).nullable(),
-    costAmount: formatted(amount.nullable()),
-    tokens: tokens.nullable(),
-  })
-  // Runs only when every field is valid, so a finish time before the start is reported after the field issues.
-  .superRefine((value, ctx) => {
-    if (value.finishedAt !== null && value.finishedAt < value.startedAt)
-      ctx.addIssue({
-        code: 'custom',
-        path: ['finishedAt'],
-        message: 'unexpected_value',
-        params: { decode: 'unexpected_value' },
-      });
-  });
+const attemptSchema = z.object({
+  schemaVersion: z.literal(1),
+  jobKey: formatted(jobKey),
+  conversationId: formatted(attemptId),
+  repository: formatted(attemptId),
+  route: formatted(attemptId),
+  profile: formatted(attemptId),
+  tier: formatted(attemptId),
+  workflowKind: formatted(attemptId),
+  workflowStage: formatted(attemptId),
+  terminalReason: formatted(attemptId.nullable()),
+  infrastructureKind: formatted(attemptId.nullable()),
+  requestedModel: formatted(attemptId.nullable()),
+  actualModel: formatted(attemptId.nullable()),
+  actualProvider: formatted(attemptId.nullable()),
+  costCurrency: formatted(attemptId.nullable()),
+  issue: formatted(count.nullable()),
+  pullRequest: formatted(count.nullable()),
+  round: formatted(count),
+  retry: formatted(count),
+  queuedAt: formatted(count.nullable()),
+  startedAt: formatted(count),
+  finishedAt: formatted(count.nullable()),
+  reviewVerdict: z.enum(REVIEW_VERDICTS).nullable(),
+  costAmount: formatted(amount.nullable()),
+  tokens: tokens.nullable(),
+});
 
-// The hand-written decoder stopped at its first issue; the caller sees the same single issue.
-function firstIssue<T>(decode: Decoder<T>): Decoder<T> {
-  return (input): DecodeResult<T> => {
-    const result = decode(input);
-    return result.ok ? result : { ok: false, issues: result.issues.slice(0, 1) };
-  };
-}
+// A finish time before the start is read from the input, not from the parsed object: zod runs object checks only when every field
+// passes, and a finish-before-start error must be reported together with the field errors.
+const startedAfterFinish = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) return false;
+  const { startedAt, finishedAt } = value as Record<string, unknown>;
+  return (
+    finishedAt !== null &&
+    count.safeParse(startedAt).success &&
+    count.safeParse(finishedAt).success &&
+    (finishedAt as number) < (startedAt as number)
+  );
+};
 
-export const decodeAttempt: Decoder<AttemptRecord> = firstIssue(decodeWith(attemptSchema));
+const decodeAttemptFields = decodeWith(attemptSchema);
+
+// Every issue of the record is reported together; the order of the issues carries no meaning.
+export const decodeAttempt: Decoder<AttemptRecord> = (value) => {
+  const decoded = decodeAttemptFields(value);
+  if (!startedAfterFinish(value)) return decoded;
+  const order: DecodeIssue = { code: 'unexpected_value', path: ['finishedAt'] };
+  return { ok: false, issues: decoded.ok ? [order] : [...decoded.issues, order] };
+};
 
 export function sanitizeAttempt(value: unknown): AttemptRecord | null {
   const decoded = decodeAttempt(value);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type Decoder, type DecodeResult, decodeIssue, decodeWith } from '../utils/decoder.ts';
+import { type Decoder, decodeIssue, decodeWith } from '../utils/decoder.ts';
 import type { RiskRecord } from './jobs.ts';
 
 const REPOSITORY = /^[a-z0-9._-]+\/[a-z0-9._-]+$/;
@@ -77,15 +77,8 @@ const riskSchema = z.object({
   missingEvidence: entries,
 });
 
-// The hand-written decoder stopped at its first issue; the caller sees the same single issue.
-function firstIssue<T>(decode: Decoder<T>): Decoder<T> {
-  return (input): DecodeResult<T> => {
-    const result = decode(input);
-    return result.ok ? result : { ok: false, issues: result.issues.slice(0, 1) };
-  };
-}
-
-const decodeRisk = firstIssue(decodeWith(riskSchema));
+// Every issue of the record is reported together, across its fields.
+const decodeRisk = decodeWith(riskSchema);
 
 export const decodeRiskRecord: Decoder<RiskRecord> = (value) => {
   try {

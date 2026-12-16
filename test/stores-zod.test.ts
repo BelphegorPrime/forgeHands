@@ -81,6 +81,21 @@ test('an invalid nested attempt field is reported under its full path with the c
   }
 });
 
+test('every invalid field of an attempt is reported together, a finish before the start included', () => {
+  const decoded = decodeAttempt({ ...attempt(), finishedAt: 0, costAmount: -1, round: -1 });
+  assert.equal(decoded.ok, false);
+  const byPath = (a: { path: readonly (string | number)[] }, b: { path: readonly (string | number)[] }) =>
+    a.path.join().localeCompare(b.path.join());
+  assert.deepEqual(
+    [...decoded.issues].sort(byPath),
+    [
+      { code: 'invalid_format', path: ['costAmount'] },
+      { code: 'unexpected_value', path: ['finishedAt'] },
+      { code: 'invalid_format', path: ['round'] },
+    ].sort(byPath),
+  );
+});
+
 test('an invalid nested risk field is reported under its full path with the code of its kind', () => {
   const cases: [string, Record<string, unknown>, unknown][] = [
     [
