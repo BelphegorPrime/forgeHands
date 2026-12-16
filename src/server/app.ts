@@ -16,7 +16,7 @@ import {
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import { buildQueue } from '../agent/queue.ts';
-import { createRouteTable, matchRoute } from './router.ts';
+import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
@@ -116,12 +116,6 @@ export const decodeJsonContentType: Decoder<string> = decodeWith(
 
 // One path segment of word characters, dots and hyphens. A name made only of dots is refused, because "." and ".." name the asset folder or its parent, not a file in it.
 const DASHBOARD_ASSET = /^\/assets\/([\w.-]+)$/;
-// The dashboard's routes: the page, its data and its assets. The asset name itself is checked by decodeDashboardAssetPath.
-const dashboardRoutes = createRouteTable<'page' | 'dashboard' | 'asset'>([
-  { method: 'GET', path: '/', data: 'page' },
-  { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
-  { method: 'GET', path: '/assets/**', data: 'asset' },
-]);
 
 export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
   z.string().transform((path, ctx) => {
@@ -156,6 +150,55 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   }
   return Buffer.concat(chunks);
 }
+
+// Every request route of the server, by name. A route is a method and a path (rou3 matching, see router.ts); the handler checks
+// the rest (the token, the body, the switches). The webhook path is added per forge, in createApp.
+export type ServerRoute =
+  | 'healthz'
+  | 'audit'
+  | 'decisions'
+  | 'decisionsResolve'
+  | 'priority'
+  | 'controlRead'
+  | 'drain'
+  | 'pause'
+  | 'resume'
+  | 'limits'
+  | 'openapi'
+  | 'page'
+  | 'dashboard'
+  | 'asset'
+  | 'queue'
+  | 'status'
+  | 'statusJson'
+  | 'metrics'
+  | 'webhook';
+
+// The audit answers any method itself (405 for the others), so its paths have no method.
+const SERVER_ROUTES: readonly RouteEntry<ServerRoute>[] = [
+  { method: 'GET', path: '/healthz', data: 'healthz' },
+  { method: undefined, path: '/api/audit', data: 'audit' },
+  { method: undefined, path: '/api/audit/export', data: 'audit' },
+  { method: undefined, path: '/api/audit/replay', data: 'audit' },
+  { method: 'GET', path: '/api/decisions', data: 'decisions' },
+  { method: 'POST', path: '/api/decisions/resolve', data: 'decisionsResolve' },
+  { method: 'GET', path: '/api/control/priority', data: 'priority' },
+  { method: 'POST', path: '/api/control/priority', data: 'priority' },
+  { method: 'GET', path: '/api/control', data: 'controlRead' },
+  { method: 'POST', path: '/api/control/drain', data: 'drain' },
+  { method: 'POST', path: '/api/control/pause', data: 'pause' },
+  { method: 'POST', path: '/api/control/resume', data: 'resume' },
+  { method: 'POST', path: '/api/control/limits', data: 'limits' },
+  { method: 'DELETE', path: '/api/control/limits', data: 'limits' },
+  { method: 'GET', path: '/openapi.yaml', data: 'openapi' },
+  { method: 'GET', path: '/', data: 'page' },
+  { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
+  { method: 'GET', path: '/assets/**', data: 'asset' },
+  { method: 'GET', path: '/api/queue', data: 'queue' },
+  { method: 'GET', path: '/status', data: 'status' },
+  { method: 'GET', path: '/status.json', data: 'statusJson' },
+  { method: 'GET', path: '/metrics', data: 'metrics' },
+];
 
 export function createApp(
   config: Config,
@@ -221,12 +264,18 @@ export function createApp(
     return true;
   };
   const priorityOperator = dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
+  const routes = createRouteTable<ServerRoute>([
+    ...SERVER_ROUTES,
+    { method: 'POST', path: forge.webhookPath, data: 'webhook' },
+  ]);
   const server = createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/healthz') {
+    const pathname = req.url?.split('?')[0] ?? '';
+    // rou3 reads an empty path as `/`, so a request without a path matches no route.
+    const route = pathname ? matchRoute(routes, req.method, pathname) : undefined;
+    if (route === 'healthz') {
       return json(res, 200, { status: 'ok' });
     }
-    const pathname = req.url?.split('?')[0];
-    if (pathname === '/api/audit' || pathname === '/api/audit/export' || pathname === '/api/audit/replay') {
+    if (route === 'audit') {
       // The private audit timeline has its own gate (see audit.ts): it is never served by public status.
       if (!dispatcher) return json(res, 404, { error: 'not_found' });
       const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
@@ -247,7 +296,7 @@ export function createApp(
       }
     }
     // The decision inbox list: the status token or session reads it, never a control token (decision-inbox.ts). Off, the route does not exist.
-    if (req.method === 'GET' && pathname === '/api/decisions') {
+    if (route === 'decisions') {
       if (!dispatcher || !config.decisionInbox) return json(res, 404, { error: 'not_found' });
       if (!authenticateStatus(req, res)) return;
       const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
@@ -256,7 +305,7 @@ export function createApp(
       return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
     }
     // The operator's answer to a decision: the control bearer only, never the status token or a browser session (decision-api.ts).
-    if (req.method === 'POST' && pathname === '/api/decisions/resolve') {
+    if (route === 'decisionsResolve') {
       if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
         return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
@@ -287,7 +336,7 @@ export function createApp(
       const answer = resolveResponse(config, outcome, dispatcher.now());
       return json(res, answer.status, answer.body);
     }
-    if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/control/priority') {
+    if (route === 'priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
         res.setHeader('WWW-Authenticate', 'Bearer');
@@ -313,18 +362,10 @@ export function createApp(
       return json(res, result.status, result.body);
     }
 
-    const controlRead = req.method === 'GET' && pathname === '/api/control';
+    const controlRead = route === 'controlRead';
     const controlAction =
-      req.method !== 'POST'
-        ? null
-        : pathname === '/api/control/drain'
-          ? 'drain'
-          : pathname === '/api/control/pause'
-            ? 'pause'
-            : pathname === '/api/control/resume'
-              ? 'resume'
-              : null;
-    const limitsAction = pathname === '/api/control/limits' && (req.method === 'POST' || req.method === 'DELETE');
+      route === 'drain' ? 'drain' : route === 'pause' ? 'pause' : route === 'resume' ? 'resume' : null;
+    const limitsAction = route === 'limits';
     if (controlRead || controlAction || limitsAction) {
       if (!config.controlToken || !dispatcher) return json(res, 404, { error: 'not_found' });
       if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
@@ -415,7 +456,7 @@ export function createApp(
         runtime_limits: runtimeLimitSnapshot(config, dispatcher.jobs, dispatcher.now()),
       });
     }
-    if (req.method === 'GET' && pathname === '/openapi.yaml') {
+    if (route === 'openapi') {
       res.writeHead(200, {
         'content-type': 'application/yaml; charset=utf-8',
         'cache-control': 'no-store',
@@ -424,10 +465,9 @@ export function createApp(
       return;
     }
     // rou3 reads an empty path as `/`, so a request without a path is not matched.
-    const dashboardRoute = pathname ? matchRoute(dashboardRoutes, req.method, pathname) : undefined;
-    if (dispatcher && dashboardRoute) {
+    if (dispatcher && (route === 'page' || route === 'dashboard' || route === 'asset')) {
       if (!authenticateStatus(req, res)) return;
-      if (dashboardRoute === 'dashboard') return json(res, 200, status());
+      if (route === 'dashboard') return json(res, 200, status());
       const decodedAsset = decodeDashboardAssetPath(pathname);
       if (!decodedAsset.ok) return json(res, 404, { error: 'not_found' });
       const asset = decodedAsset.value;
@@ -448,9 +488,8 @@ export function createApp(
       }
     }
     // Read only views of the work in flight (direct mode): /status for people, /status.json for tools, /metrics for Prometheus.
-    const statusPath = req.url?.split('?')[0];
     const showAll = /(?:^|&)all=1(?:&|$)/.test(req.url?.split('?')[1] || '');
-    if (req.method === 'GET' && statusPath === '/api/queue' && dispatcher) {
+    if (route === 'queue' && dispatcher) {
       if (!authenticateStatus(req, res)) return;
       const selection = new URLSearchParams(req.url?.split('?').slice(1).join('?')).getAll('repository');
       if (selection.length !== 1 || !selection[0]) return json(res, 400, { error: 'repository_required' });
@@ -459,15 +498,11 @@ export function createApp(
       return json(res, 200, buildQueue(dispatcher, repository, dispatcher.now()));
     }
 
-    if (
-      req.method === 'GET' &&
-      (statusPath === '/status' || statusPath === '/status.json' || req.url === '/metrics') &&
-      dispatcher
-    ) {
+    if ((route === 'status' || route === 'statusJson' || route === 'metrics') && dispatcher) {
       // With STATUS_TOKEN: `Authorization: Bearer <token>`, or basic auth with the token as password (so that a browser can open it).
       if (!authenticateStatus(req, res)) return;
       const npmArtifacts = await readNpmArtifacts?.();
-      if (req.url === '/metrics') {
+      if (route === 'metrics') {
         res.writeHead(200, {
           'content-type': 'text/plain; version=0.0.4; charset=utf-8',
           'cache-control': 'no-store',
@@ -509,14 +544,14 @@ export function createApp(
         );
       }
       const snapshot = { ...status(showAll), ...(npmArtifacts ? { npm_artifacts: npmArtifacts } : {}) };
-      if (statusPath === '/status.json') return json(res, 200, snapshot);
+      if (route === 'statusJson') return json(res, 200, snapshot);
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
       });
       return res.end(renderStatus(snapshot));
     }
-    if (req.method !== 'POST' || req.url !== forge.webhookPath) {
+    if (route !== 'webhook') {
       return json(res, 404, { error: 'not_found' });
     }
     if (!decodeJsonContentType(String(req.headers['content-type'] || '')).ok) {

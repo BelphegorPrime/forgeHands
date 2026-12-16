@@ -14,7 +14,7 @@ const ROOT = join(import.meta.dirname, '..');
 //    (pathname === "/").
 // 2. src/server/app.ts: attachWebSocket(... "/dashboard/ws" ...) is the websocket path.
 // 3. src/forge/{forgejo,gitea,gitlab}/index.ts: webhookPath ... = '/webhooks/...'.
-// 4. src/server/app.ts: the route table entries { method, path } of the dashboard routes (src/server/router.ts).
+// 4. src/server/app.ts: the route table entries { method, path } of SERVER_ROUTES (see router.ts).
 //    A table path ending in "/**" maps to its prefix, so "/assets/**" is the document path /assets/{file}.
 
 function unquote(s: string): string {
@@ -38,7 +38,7 @@ async function servedPaths(): Promise<string[]> {
   }
 
   // Route table entries: { method: 'GET', path: '/x' }
-  for (const match of app.matchAll(/\{\s*method:\s*'[A-Z]+',\s*path:\s*'(\/[^']*)'/g)) {
+  for (const match of app.matchAll(/\{\s*method:\s*(?:'[A-Z]+'|undefined),\s*path:\s*'(\/[^']*)'/g)) {
     paths.push(match[1]);
   }
 

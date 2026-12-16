@@ -1,9 +1,9 @@
 import { addRoute, createRouter, findRoute, type RouterContext } from 'rou3';
 
-// A route table for one part of the server. A path is exact (`/api/x`) or a prefix (`/assets/**`). The matching is rou3's:
-// one trailing slash is ignored, and a prefix route also matches the bare prefix.
+// The route table of the server. A path is exact (`/api/x`) or a prefix (`/assets/**`); a route with no method answers any
+// method. The matching is rou3's: one trailing slash is ignored, and a prefix route also matches the bare prefix.
 export interface RouteEntry<T> {
-  method: string;
+  method: string | undefined;
   path: string;
   data: T;
 }

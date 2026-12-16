@@ -148,6 +148,8 @@ In Direct Mode, ForgeHands records one attempt for each OpenHands conversation i
 
 See [Status page and metrics](#status-page-and-metrics) for what they show.
 
+Every route is matched by one route table (rou3, see `src/server/router.ts`). A trailing slash on a path is ignored (`/api/dashboard/` is `/api/dashboard`), and a query string on `/healthz`, `/metrics`, `/status`, the status and control endpoints and the webhook path is ignored: the path decides the route. A path with the wrong method, or no route, answers `404 not_found` as before; the audit paths answer `405` for any method but `GET`.
+
 ## Forge setup
 
 ### What works where

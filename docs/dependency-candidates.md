@@ -11,7 +11,7 @@ Versions and dependencies come from the npm registry (checked 2026-12-14). "No r
 | `zod` | 4.6.7 | MIT | none | Config validation in `src/config.ts` and `src/config-decoders.ts`; typed boundary schemas | **Approved** (2026-12-14) |
 | `cron-parser` | 5.10.7 | MIT | `luxon` 3.x | Cron expressions in `src/agent/recurring.ts` | **Approved** with `luxon` (2026-12-14) |
 | `jose` | 6.3.1 | MIT | none | Backend and frontend API authentication (JWT) | **Deferred** until the API security work starts (2026-12-14) |
-| `rou3` | 1.0.0 | MIT | none | Dashboard route table in `src/server/router.ts` | **Approved** (2026-12-16), see [docs/adr/route-table-rou3.md](adr/route-table-rou3.md) |
+| `rou3` | 1.0.0 | MIT | none | Route table of every HTTP route in `src/server/router.ts` | **Approved** (2026-12-16), see [docs/adr/route-table-rou3.md](adr/route-table-rou3.md) |
 | `picomatch` | 4.0.7 | MIT | none | `src/utils/glob.ts` | **Approved** (2026-12-14) |
 | `semver` | 7.8.6 | ISC | none | Version and prerelease handling in `src/release/` | **Approved** (2026-12-14) |
 | `pino` | 10.4.0 | MIT | 10 packages | Logging | **Not pursued**, see below |
