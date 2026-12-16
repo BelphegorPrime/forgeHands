@@ -1,6 +1,14 @@
-import 'reflect-metadata';
 import { dirname, join, resolve } from 'node:path';
-import { container, instanceCachingFactory, type DependencyContainer } from 'tsyringe';
+import { Scope, token } from './container.ts';
+import {
+  clockService,
+  directConfig,
+  fetchService,
+  jobLedger,
+  loggerService,
+  notifierService,
+  tracingService,
+} from './tokens.ts';
 import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
 import { loadConfig } from './config/load.ts';
 import { DeliveryStore } from '../store/delivery-store.ts';
@@ -15,15 +23,14 @@ import { createLogger, type StructuredLogger } from '../logging/logger.ts';
 import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import { fileSink, stdioSink, type FileSink } from '../logging/sink.ts';
 
-const fileService = Symbol('forgehands.files');
-const loggerService = Symbol('forgehands.logger');
-const scheduleService = Symbol('forgehands.schedule');
-const decisionClient = Symbol('ai.decision-client');
-const configService = Symbol('forgehands.config');
-const environmentService = Symbol('forgehands.environment');
-const migrationService = Symbol('forgehands.migrations');
-const deliveryStore = Symbol('forgehands.delivery-store');
-const jobStore = Symbol('forgehands.job-store');
+const fileService = token<FileService>('forgehands.files');
+const scheduleService = token<ScheduleService>('forgehands.schedule');
+const decisionClient = token<DecisionClient>('ai.decision-client');
+const configService = token<ReturnType<typeof createConfigService>>('forgehands.config');
+const environmentService = token<EnvironmentService>('forgehands.environment');
+const migrationService = token<MigrationService>('forgehands.migrations');
+const deliveryStore = token<DeliveryStore>('forgehands.delivery-store');
+const jobStore = token<JobStore | null>('forgehands.job-store');
 type MigrationService = ReturnType<typeof createMigrationService>;
 
 // The scheduler and history read these fields from the same object on each operation.
@@ -122,31 +129,26 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   return { config, watch };
 }
 
-function createServiceContainer(): DependencyContainer {
-  const scope = container.createChildContainer();
-  scope.register<FileService>(fileService, { useFactory: instanceCachingFactory(createFileService) });
-  return scope;
-}
-
 export interface AiServices {
   readonly decisions: DecisionClient;
 }
 
 /** Compose an isolated AI scope. Importing or composing it does not contact a provider. */
 export function createAiServices(config: DecisionClientConfig, request: typeof fetch = fetch): AiServices {
-  const scope = createServiceContainer();
+  const scope = new Scope();
   const decisionConfig = { ...config };
-  scope.register<DecisionClient>(decisionClient, {
-    useFactory: instanceCachingFactory(() => createDecisionClient(decisionConfig, request)),
-  });
-  return Object.freeze({ decisions: scope.resolve<DecisionClient>(decisionClient) });
+  scope.provide(decisionClient, () => createDecisionClient(decisionConfig, request));
+  return Object.freeze({ decisions: scope.resolve(decisionClient) });
 }
 
 // Legacy constructors support standalone tools and tests without booting ForgeHands.
-let standaloneScope: DependencyContainer | undefined;
+let standaloneScope: Scope | undefined;
 function standaloneFiles(): FileService {
-  standaloneScope ??= createServiceContainer();
-  return standaloneScope.resolve<FileService>(fileService);
+  if (!standaloneScope) {
+    standaloneScope = new Scope();
+    standaloneScope.provide(fileService, () => createFileService());
+  }
+  return standaloneScope.resolve(fileService);
 }
 
 export class StandaloneJobStore extends JobStore {
@@ -161,52 +163,44 @@ export class StandaloneDeliveryStore extends DeliveryStore {
   }
 }
 
+// The root scope of the application. Values that come from the process (the environment, the clock, fetch) are registered here; the
+// stores, the logger and the config are built from them. The scope is returned so that the entry point can register the dispatcher
+// and the tracing, which are created after the services, and dispose them at shutdown.
 export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const snapshot = createEnvironmentService(env);
-  const scope = createServiceContainer();
-  scope.register<EnvironmentService>(environmentService, { useValue: snapshot });
-  scope.register<MigrationService>(migrationService, {
-    useFactory: instanceCachingFactory((scope) =>
-      createMigrationService(
-        scope.resolve<EnvironmentService>(environmentService),
-        scope.resolve<FileService>(fileService),
-      ),
-    ),
-  });
+  const scope = new Scope();
+  scope.value(environmentService, snapshot);
+  scope.provide(fileService, () => createFileService());
+  scope.provide(migrationService, (s) => createMigrationService(s.resolve(environmentService), s.resolve(fileService)));
   // The logger needs the log settings, so it is built after the config is loaded. Config problems before that use the console.
-  scope.register(configService, {
-    useFactory: instanceCachingFactory((scope) =>
-      createConfigService(
-        scope.resolve<EnvironmentService>(environmentService),
-        scope.resolve<FileService>(fileService),
-        scope.resolve<MigrationService>(migrationService),
-      ),
-    ),
-  });
-  const { config, watch } = scope.resolve<ReturnType<typeof createConfigService>>(configService);
+  scope.provide(configService, (s) =>
+    createConfigService(s.resolve(environmentService), s.resolve(fileService), s.resolve(migrationService)),
+  );
+  const { config, watch } = scope.resolve(configService);
   // A file is opened here, so an unwritable LOG_FILE stops the start with a clear message.
   const file: FileSink | null = config.log.file ? fileSink(config.log.file) : null;
   const logger = createLogger({ sink: file ?? stdioSink(), level: config.log.level });
-  scope.register<StructuredLogger>(loggerService, { useValue: logger });
-  scope.register<ScheduleService>(scheduleService, { useValue: createScheduleService(config.timezone) });
-  scope.register<DeliveryStore>(deliveryStore, {
-    useFactory: instanceCachingFactory(
-      (scope) => new DeliveryStore(config.dataFile, scope.resolve<FileService>(fileService)),
-    ),
-  });
+  scope.value(loggerService, logger);
+  scope.value(directConfig, config);
+  scope.value(clockService, Date.now);
+  scope.value(fetchService, fetch);
+  scope.value(scheduleService, createScheduleService(config.timezone));
+  scope.provide(deliveryStore, (s) => new DeliveryStore(config.dataFile, s.resolve(fileService)));
   const jobs = config.jobsFile;
-  scope.register<JobStore | null>(jobStore, {
-    useFactory: instanceCachingFactory((scope) =>
-      jobs === null ? null : new JobStore(jobs, logger, scope.resolve<FileService>(fileService)),
-    ),
+  scope.provide(jobStore, (s) => (jobs === null ? null : new JobStore(jobs, logger, s.resolve(fileService))));
+  scope.provide(jobLedger, (s) => {
+    const store = s.resolve(jobStore);
+    if (!store) throw new Error('no job ledger is configured');
+    return store;
   });
   return Object.freeze({
     config,
-    files: scope.resolve<FileService>(fileService),
-    deliveries: scope.resolve<DeliveryStore>(deliveryStore),
-    jobs: scope.resolve<JobStore | null>(jobStore),
-    logger: scope.resolve<StructuredLogger>(loggerService),
-    schedule: scope.resolve<ScheduleService>(scheduleService),
+    files: scope.resolve(fileService),
+    deliveries: scope.resolve(deliveryStore),
+    jobs: scope.resolve(jobStore),
+    logger,
+    schedule: scope.resolve(scheduleService),
+    scope,
     /** Closes the log file, if one is configured. Call it once at shutdown, after the last log line. */
     closeLog: () => file?.close() ?? Promise.resolve(),
     watchConfig: (report: (message: string) => void = (message) => logger.info(message)) => watch(report),

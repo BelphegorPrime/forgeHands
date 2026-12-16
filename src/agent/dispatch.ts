@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+import { inject, injectable } from 'tsyringe';
 import type { Context } from '@opentelemetry/api';
 import { DryLog, isDry, isWrite } from '../dry.ts';
 import { noTracing, type Tracing } from '../trace.ts';
@@ -35,12 +37,18 @@ import { ReviewIntake } from './review-intake.ts';
 import { Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
-import {
-  isReleasePlanAgentJob,
-  startReleasePlanAgent,
-} from '../release/plan-agent.ts';
+import { isReleasePlanAgentJob, startReleasePlanAgent } from '../release/plan-agent.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
+import {
+  clockService,
+  directConfig,
+  fetchService,
+  jobLedger,
+  loggerService,
+  notifierService,
+  tracingService,
+} from '../runtime/tokens.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
@@ -65,16 +73,20 @@ import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import {
-  type LimitOverrides,
-  type RuntimeLimitValues,
-} from './control-limits.ts';
+import { type LimitOverrides, type RuntimeLimitValues } from './control-limits.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
 import { DecisionWorkflow } from './decision-workflow.ts';
-import { type HandOverOptions, type HandoverDeps, type HandoverTarget, handOver, tellHuman, ticketKeyOf } from './handover.ts';
+import {
+  type HandOverOptions,
+  type HandoverDeps,
+  type HandoverTarget,
+  handOver,
+  tellHuman,
+  ticketKeyOf,
+} from './handover.ts';
 import { IdleReporter } from './idle.ts';
 import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
@@ -105,6 +117,8 @@ export { conversationCost, tokenUsage } from './run-states.ts';
  * Starts OpenHands conversations for queued issues and keeps the load inside the configured limits. The clusters it owns live in their own
  * modules (see the fields below); this class wires them together and keeps the delegates the callers use.
  */
+// Autowired by the composition root (src/runtime/services.ts). The constructor stays callable with `new` for tests and tools.
+@injectable()
 export class Dispatcher {
   config: DirectConfig;
   jobs: JobLedger;
@@ -215,13 +229,13 @@ export class Dispatcher {
   readonly runLifecycle: RunLifecycle;
   scheduler: Scheduler;
   constructor(
-    config: DirectConfig,
-    jobs: JobLedger,
-    send: Fetch = fetch,
-    logger: Logger = console,
-    now: () => number = Date.now,
-    notifier?: Notifier,
-    tracing: Tracing = noTracing,
+    @inject(directConfig) config: DirectConfig,
+    @inject(jobLedger) jobs: JobLedger,
+    @inject(fetchService) send: Fetch = fetch,
+    @inject(loggerService) logger: Logger = console,
+    @inject(clockService) now: () => number = Date.now,
+    @inject(notifierService, { isOptional: true }) notifier?: Notifier,
+    @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
     const collaborators = composeCollaborators(this);
     this.nudger = collaborators.nudger;
@@ -976,6 +990,11 @@ export class Dispatcher {
   }
   stop(): void {
     this.loop.stop();
+  }
+
+  // Called by the composition root's scope at shutdown; the same as stop.
+  dispose(): void {
+    this.stop();
   }
 
   // Every OpenHands call passes the gate in ./openhands.ts (dry runs stop its writes there).

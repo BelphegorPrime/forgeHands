@@ -157,7 +157,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 77: the callers go directly to the owning services; the unused hotfix-worker import is gone.
   // 78: the provider blocks (provider-blocks.ts) are built by the dispatcher and handed to the dispatch pass and the run watcher.
   // 78: the decision inbox (decision-workflow.ts, DECISION_INBOX=1) is built by the dispatcher and handed to the hand-back and the dispatch pass.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 78);
+  // 79: the dispatcher's constructor takes its services from the container's tokens (runtime/tokens.ts).
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 79);
 });
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {
@@ -170,24 +171,24 @@ test('outside the store and the composition root, the JobStore class is imported
     .filter((file) => NAMED.test(text.get(file) ?? ''))
     .sort();
   assert.deepEqual(importers, [
-  'src/agent/approval.ts',
-  'src/agent/ci-outcome.ts',
-  'src/agent/closed-issues.ts',
-  'src/agent/comment-restarts.ts',
-  'src/agent/delivery-audit.ts',
-  'src/agent/dependency-waits.ts',
-  'src/agent/dispatch-loop.ts',
-  'src/agent/epic-review.ts',
-  'src/agent/human-takeover.ts',
-  'src/agent/label-tracking.ts',
-  'src/agent/operator-tickets.ts',
-  'src/agent/planner-history.ts',
-  'src/agent/pull-end.ts',
-  'src/agent/push-review.ts',
-  'src/agent/root-age.ts',
-  'src/agent/round-budget.ts',
-  'src/agent/scope-handback.ts',
-  'src/release/hotfix/forward-handoff.ts',
+    'src/agent/approval.ts',
+    'src/agent/ci-outcome.ts',
+    'src/agent/closed-issues.ts',
+    'src/agent/comment-restarts.ts',
+    'src/agent/delivery-audit.ts',
+    'src/agent/dependency-waits.ts',
+    'src/agent/dispatch-loop.ts',
+    'src/agent/epic-review.ts',
+    'src/agent/human-takeover.ts',
+    'src/agent/label-tracking.ts',
+    'src/agent/operator-tickets.ts',
+    'src/agent/planner-history.ts',
+    'src/agent/pull-end.ts',
+    'src/agent/push-review.ts',
+    'src/agent/root-age.ts',
+    'src/agent/round-budget.ts',
+    'src/agent/scope-handback.ts',
+    'src/release/hotfix/forward-handoff.ts',
   ]);
 });
 
