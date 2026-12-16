@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { z } from 'zod';
+import { type Decoder, decodeWith } from '../utils/decoder.ts';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-// Preserve the upgrade handler's base64 decoding and length check; authorization is separate.
-const decodeWebSocketKey: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  return Buffer.from(input, 'base64').length === 16 ? { ok: true, value: input } : decodeIssue('invalid_format');
-};
+// The key must decode from base64 to 16 bytes. Buffer.from skips characters outside the alphabet, so that leniency is kept as it was; authorization is separate.
+export const decodeWebSocketKey: Decoder<string> = decodeWith(
+  z.string().superRefine((key, ctx) => {
+    if (Buffer.from(key, 'base64').length !== 16)
+      ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
+  }),
+);
 
 function frame(opcode: number, payload: Buffer): Buffer {
   const header = payload.length < 126 ? 2 : payload.length <= 0xffff ? 4 : 10;

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { cacheNpmArtifactStatus } from '../release/npm-status.ts';
 import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
 import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
@@ -38,7 +39,7 @@ import { parseReleasePlanRequest } from '../release/plan-request.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
-import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
+import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
@@ -102,19 +103,26 @@ const assetTypes: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// Keep the existing accepted media prefix and the exact dashboard asset path syntax.
-const decodeJsonContentType: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  return input.toLowerCase().startsWith('application/json')
-    ? { ok: true, value: input }
-    : decodeIssue('unexpected_value');
-};
+// The media prefix is matched without case, as the hand-written check did. A non-string is invalid_type; any other media type is unexpected_value.
+export const decodeJsonContentType: Decoder<string> = decodeWith(
+  z.string().superRefine((type, ctx) => {
+    if (!type.toLowerCase().startsWith('application/json'))
+      ctx.addIssue({ code: 'custom', message: 'unexpected_value', params: { decode: 'unexpected_value' } });
+  }),
+);
 
-const decodeDashboardAssetPath: Decoder<string> = (input) => {
-  if (typeof input !== 'string') return decodeIssue('invalid_type');
-  const asset = input === '/' ? 'index.html' : /^\/assets\/([\w.-]+)$/.exec(input)?.[1];
-  return asset ? { ok: true, value: asset } : decodeIssue('invalid_format');
-};
+// Same pattern as before: one path segment of word characters, dots and hyphens. Separators, percent signs, backslashes and null bytes never match.
+const DASHBOARD_ASSET = /^\/assets\/([\w.-]+)$/;
+
+export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
+  z.string().transform((path, ctx) => {
+    if (path === '/') return 'index.html';
+    const asset = DASHBOARD_ASSET.exec(path)?.[1];
+    if (asset !== undefined) return asset;
+    ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
+    return z.NEVER;
+  }),
+);
 
 const openapiPath = fileURLToPath(new URL('../../openapi.yaml', import.meta.url));
 
