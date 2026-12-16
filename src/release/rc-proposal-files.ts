@@ -1,4 +1,5 @@
-import { decodeRecord } from '../utils/decoder.ts';
+import { z } from 'zod';
+import { decodeWith } from '../utils/decoder.ts';
 import { compareSemVer, formatSemVer, matchTag } from './semver.ts';
 
 export interface RcSourceCommit {
@@ -26,25 +27,29 @@ const safePath = (value: string) =>
   !value.split('/').some((part) => part.startsWith('.'));
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-function jsonObject(input: string) {
-  const decoded = decodeRecord(JSON.parse(input));
-  return decoded.ok ? decoded.value : null;
-}
+// Only checks the shape of a version file. The rewrite below must keep every key of the file, so the raw object is used, never a schema's output.
+export const decodeVersionFile = (previous: string) => decodeWith(z.looseObject({ version: z.literal(previous) }));
+export const decodeLockFile = (previous: string) =>
+  decodeWith(
+    z.looseObject({
+      version: z.literal(previous),
+      packages: z.looseObject({ '': z.looseObject({ version: z.literal(previous) }) }),
+    }),
+  );
 
 // Keep serialization of the relevant file families predictable. All input is from the pinned base.
 function versionJson(source: string, previous: string, next: string, isLock: boolean) {
-  const input = jsonObject(source);
-  if (!input || input.version !== previous) return null;
-  let updated: Record<string, unknown> = { ...input, version: next };
+  const input: unknown = JSON.parse(source);
+  if (!(isLock ? decodeLockFile(previous) : decodeVersionFile(previous))(input).ok) return null;
+  const file = input as Record<string, unknown>;
+  let updated: Record<string, unknown> = { ...file, version: next };
   if (isLock) {
-    const packages = decodeRecord(input.packages);
-    if (!packages.ok) return null;
-    const root = decodeRecord(packages.value['']);
-    if (!root.ok || root.value.version !== previous) return null;
-    updated = { ...input, version: next, packages: { ...packages.value, '': { ...root.value, version: next } } };
+    const packages = file.packages as Record<string, unknown>;
+    const root = packages[''] as Record<string, unknown>;
+    updated = { ...file, version: next, packages: { ...packages, '': { ...root, version: next } } };
   }
   // An unexpected JSON format needs operator review, not a bulk reformat bundled into a release.
-  if (JSON.stringify(input, null, 2) + '\n' !== source) return null;
+  if (JSON.stringify(file, null, 2) + '\n' !== source) return null;
   return JSON.stringify(updated, null, 2) + '\n';
 }
 

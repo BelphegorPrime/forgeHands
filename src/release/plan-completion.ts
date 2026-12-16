@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { isDry } from '../dry.ts';
 import type { ReleasePlanReview } from '../types/contracts.ts';
 import type { Forge, Issue } from '../types/forge.ts';
 import type { DirectConfig, Job } from '../types.ts';
 import { plannedReleaseMarker, planReviewMarker } from '../utils/markers.ts';
+import { decodeWith } from '../utils/decoder.ts';
 import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readReleasePlanProposal } from './plan-proposal-store.ts';
@@ -17,6 +19,25 @@ const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{
 const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 const digest = (s: unknown): s is string => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
 const idPattern = /^f(?:[1-9]|1\d|20)$/;
+const positiveNumber = z.int().positive();
+
+// The saved selection: version, the proposal digest, then the feature ids. The caller checks the digest value and the ids against the proposal.
+export const decodeSelectionEnvelope = (digest: string) =>
+  decodeWith(z.tuple([z.literal(1), z.literal(digest), z.unknown()]));
+export const decodeSelectedIds = (featureIds: ReadonlySet<string>, count: number) =>
+  decodeWith(
+    z
+      .array(z.string().regex(idPattern))
+      .min(1)
+      .max(count)
+      .refine((ids) => new Set(ids).size === ids.length, 'duplicate')
+      .refine((ids) => ids.every((id) => featureIds.has(id)), 'unknown'),
+  );
+// A saved child receipt: [version, digest, feature id, milestone]. Its number is decoded separately.
+export const decodeChildAttempt = (digest: string, id: string) =>
+  decodeWith(z.tuple([z.literal(1), z.literal(digest), z.literal(id), positiveNumber]));
+export const decodeCompletedTicket = (digest: string) =>
+  decodeWith(z.looseObject({ digest: z.literal(digest), number: positiveNumber }));
 const blocked = (reason: string) => ({ status: 'blocked', reason }) as const;
 // The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
 function enabled(config: DirectConfig, repository: string) {
@@ -38,40 +59,29 @@ async function approvedSelection(directory: string, repository: string, parent: 
   const bound = await readReleasePlanProposal(directory, repository, parent.number, parsed.request);
   if (bound.status === 'blocked') return bound;
   return withPrivatePlanDirectory(directory, async () => {
-    const selection = JSON.parse((await readSlot(join(directory, key))) ?? 'null');
-    if (!Array.isArray(selection) || selection.length !== 3 || selection[0] !== 1 || selection[1] !== bound.digest)
-      return blocked('release_plan_selection_not_found');
-    const ids = selection[2];
-    if (
-      !Array.isArray(ids) ||
-      !ids.length ||
-      ids.length > bound.proposal.features.length ||
-      new Set(ids).size !== ids.length ||
-      ids.some(
-        (id) => typeof id !== 'string' || !idPattern.test(id) || !bound.proposal.features.some((f) => f.id === id),
-      )
-    )
-      return blocked('release_plan_selection_invalid');
+    const envelope = decodeSelectionEnvelope(bound.digest)(
+      JSON.parse((await readSlot(join(directory, key))) ?? 'null'),
+    );
+    if (!envelope.ok) return blocked('release_plan_selection_not_found');
+    const selection = envelope.value;
+    const featureIds = new Set(bound.proposal.features.map((f) => f.id));
+    const ids = decodeSelectedIds(featureIds, bound.proposal.features.length)(selection[2]);
+    if (!ids.ok) return blocked('release_plan_selection_invalid');
     const children: number[] = [];
     let milestone: number | null = null;
-    for (const id of ids) {
+    for (const id of ids.value) {
       const prefix = join(directory, key + '.' + id);
       const n = JSON.parse((await readSlot(prefix + '.issue')) ?? 'null');
-      const attempt = JSON.parse((await readSlot(prefix + '.attempt')) ?? 'null');
+      const attempt = decodeChildAttempt(bound.digest, id)(JSON.parse((await readSlot(prefix + '.attempt')) ?? 'null'));
       if (
         !positive(n) ||
         n === parent.number ||
         children.includes(n) ||
-        !Array.isArray(attempt) ||
-        attempt.length !== 4 ||
-        attempt[0] !== 1 ||
-        attempt[1] !== bound.digest ||
-        attempt[2] !== id ||
-        !positive(attempt[3]) ||
-        (milestone !== null && milestone !== attempt[3])
+        !attempt.ok ||
+        (milestone !== null && milestone !== attempt.value[3])
       )
         return blocked('release_plan_children_unconfirmed');
-      milestone = attempt[3];
+      milestone = attempt.value[3];
       children.push(n);
     }
     return { status: 'selected', children, milestone, digest: bound.digest, request: parsed.request } as const;
@@ -220,9 +230,9 @@ export async function completeReleasePlanReview(config: DirectConfig, forge: For
   return withPrivatePlanDirectory(directory, async () => {
     const recorded = await readSlot(join(directory, key + '.done'));
     if (recorded !== null) {
-      const row = asRecord(JSON.parse(recorded));
-      return row.digest === selected.digest && positive(row.number)
-        ? ({ status: 'already_created', number: row.number } as const)
+      const row = decodeCompletedTicket(selected.digest)(JSON.parse(recorded));
+      return row.ok
+        ? ({ status: 'already_created', number: row.value.number } as const)
         : blocked('release_plan_ticket_receipt_mismatch');
     }
     const matches = (entry: Issue | null | undefined) =>
