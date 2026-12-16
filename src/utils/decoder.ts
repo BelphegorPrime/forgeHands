@@ -48,6 +48,24 @@ export function shape<T>(check: (value: unknown) => value is T, decode: DecodeIs
   );
 }
 
+/**
+ * Runs `decode` on the value at a nested key path and reports its issues under the full path.
+ * A missing or non-object step is reported as invalid_type at the last reachable key. Keys come from the schema, never from the input, so no path carries a rejected value.
+ */
+export function decodeAt<T>(path: readonly (string | number)[], decode: Decoder<T>): Decoder<T> {
+  return (input) => {
+    let current: unknown = input;
+    for (const [depth, key] of path.entries()) {
+      if (typeof current !== 'object' || current === null) return decodeIssue('invalid_type', path.slice(0, depth));
+      // Own properties only, so an inherited name such as `constructor` is never read as a value.
+      current = Object.hasOwn(current, key) ? (current as Record<string | number, unknown>)[key] : undefined;
+    }
+    const result = decode(current);
+    if (result.ok) return result;
+    return { ok: false, issues: result.issues.map((issue) => ({ path: [...path, ...issue.path], code: issue.code })) };
+  };
+}
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
