@@ -7,12 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
-import {
-  LEDGER_SCHEMAS,
-  decodeControlRecord,
-  isProviderBlock,
-  ledgerDecoder,
-} from '../src/store/ledger-schema.ts';
+import { decodeControlRecord, isProviderBlock, LEDGER_SCHEMAS, ledgerDecoder } from '../src/store/ledger-schema.ts';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;
@@ -50,7 +45,9 @@ function fixtureAt(version) {
   return {
     ...(version === undefined ? {} : { version }),
     jobs: [job('a', 1), waiting],
-    ...(current ? { audit: { events: [], gaps: [{ kind: 'legacy' }], retainedFromSequence: 1, highWaterSequence: 0 } } : {}),
+    ...(current
+      ? { audit: { events: [], gaps: [{ kind: 'legacy' }], retainedFromSequence: 1, highWaterSequence: 0 } }
+      : {}),
     meta: {
       digest_sent: '2023-11-14',
       clone_breaker: {
@@ -108,15 +105,27 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 test('every version from 2 to the current one loads to the same state and is saved in the same shape', async () => {
   const reference = await loadAndSave(fixtureAt(LEDGER_VERSION));
   assert.deepEqual(reference.logs, []);
-  assert.deepEqual(reference.store.list().map((job) => job.id), ['a', 'w']);
+  assert.deepEqual(
+    reference.store.list().map((job) => job.id),
+    ['a', 'w'],
+  );
   assert.equal(reference.saved.version, LEDGER_VERSION);
   assert.equal(reference.saved.meta.control.global.action, 'pause');
   for (const version of [2, 3, 4, 5, 6]) {
     const { store, logs, saved } = await loadAndSave(fixtureAt(version));
     assert.deepEqual(logs, [], `version ${version} logs nothing`);
-    assert.deepEqual(store.list().map((job) => job.id), ['a', 'w'], `version ${version} jobs`);
+    assert.deepEqual(
+      store.list().map((job) => job.id),
+      ['a', 'w'],
+      `version ${version} jobs`,
+    );
     assert.deepEqual(saved, reference.saved, `version ${version} is saved like the current version`);
   }
+});
+
+test('every version from 2 to LEDGER_VERSION has a schema, so a version bump cannot leave one out', () => {
+  for (let version = 2; version <= LEDGER_VERSION; version++)
+    assert.ok(LEDGER_SCHEMAS[version], `no schema for ledger version ${version}`);
 });
 
 test('a version 4 job that waits for numbers gets an empty waiting_for_local, as before', async () => {
@@ -142,7 +151,13 @@ test('one invalid job is dropped and logged while the other jobs still load', as
     version: 7,
     jobs: [job('a', 1), { key: 'no id' }, job('c', 3), { id: '' }],
   });
-  assert.deepEqual(store.list().map((job) => job.id).sort(), ['a', 'c']);
+  assert.deepEqual(
+    store
+      .list()
+      .map((job) => job.id)
+      .sort(),
+    ['a', 'c'],
+  );
   assert.deepEqual(logs, [
     'ledger: dropped an invalid entry of jobs (1)',
     'ledger: dropped an invalid entry of jobs (3)',

@@ -80,7 +80,10 @@ const providerBlock = z
     job: z.string(),
     tier: z.string(),
     route: z.string(),
-    head: z.string().regex(/^[a-f0-9]{40,64}$/).nullable(),
+    head: z
+      .string()
+      .regex(/^[a-f0-9]{40,64}$/)
+      .nullable(),
     label: z.string(),
     actor: z.string(),
     addId: positiveCount,
@@ -91,6 +94,8 @@ const providerBlock = z
 
 // Every version of the file, from version 2 (the oldest one loadable) to LEDGER_VERSION. The migrations since then only added optional
 // fields or defaults (waiting_for_local, audit), and no checked field changed type, so each version checks the same shape.
+// When a format bump changes a checked field, give the new version its own schema here and keep the old entries as they are,
+// since older files are still read through them. A test fails if a version up to LEDGER_VERSION has no entry.
 export const LEDGER_SCHEMAS = {
   2: envelope,
   3: envelope,
@@ -110,7 +115,9 @@ function keepAsRead<T>(schema: z.ZodType): Decoder<T> {
 }
 
 // The file of one version. Only the envelope is checked here; a job is checked by decodePersistedJob, so one bad job does not refuse the file.
-export function ledgerDecoder(version: keyof typeof LEDGER_SCHEMAS): Decoder<{ jobs: unknown[] } & Record<string, unknown>> {
+export function ledgerDecoder(
+  version: keyof typeof LEDGER_SCHEMAS,
+): Decoder<{ jobs: unknown[] } & Record<string, unknown>> {
   return keepAsRead(LEDGER_SCHEMAS[version]);
 }
 
