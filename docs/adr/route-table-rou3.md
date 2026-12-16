@@ -1,7 +1,7 @@
 # ADR: rou3 for the dashboard route table
 
 - **Status:** Accepted, 2026-12-16 (the entry in [docs/decisions.md](../decisions.md)).
-- **Decision scope:** Adds one runtime dependency, `rou3` (1.0.0, MIT, no dependencies of its own). Changes how the dashboard routes (`/`, `/api/dashboard`, `/assets/**`) are matched. Changes no response: every path that was served before is served, and every path that was refused is still refused.
+- **Decision scope:** Adds one runtime dependency, `rou3` (1.0.0, MIT, no dependencies of its own). Changes how the dashboard routes (`/`, `/api/dashboard`, `/assets/**`) are matched. Two paths that were refused before are now answered (see Decision).
 
 ## Context
 
@@ -9,7 +9,7 @@ The HTTP server in `src/server/app.ts` matches its routes with a chain of `if` c
 
 ## Decision
 
-`rou3` is added as a runtime dependency, pinned to 1.0.0. It matches the dashboard routes through a small route table in `src/server/router.ts`. The wrapper keeps the old matching exactly: rou3 ignores one trailing slash and lets `/assets/**` match `/assets`, so the wrapper refuses both. The asset name check and the response code stay where they were.
+`rou3` is added as a runtime dependency, pinned to 1.0.0. It matches the dashboard routes through a small route table in `src/server/router.ts`, with rou3's own matching. Two consequences of that matching are accepted: `/api/dashboard/` (one trailing slash) is answered like `/api/dashboard`, and `/assets` without its slash reaches the asset check, which refuses it with 404 (after the status token check, as for any `/assets` path). The asset name check and the response code stay where they were.
 
 ## Alternatives
 

@@ -4,7 +4,7 @@ Binding operator decisions. Agents read this before asking the operator; a quest
 
 ## rou3 is approved as a runtime dependency for the dashboard routes (2026-12-16)
 
-The operator approves `rou3` (1.0.0, MIT, no runtime dependencies) as an exception to the zero-runtime-dependency rule. It matches the dashboard routes (`/`, `/api/dashboard`, `/assets/**`) through the route table in `src/server/router.ts`. The other routes stay hand-written, and the change serves and refuses the same paths as before. Changes to `package.json` and `package-lock.json` for this package require the `two_keys` security review and a human merge. The reasoning is in [docs/adr/route-table-rou3.md](adr/route-table-rou3.md).
+The operator approves `rou3` (1.0.0, MIT, no runtime dependencies) as an exception to the zero-runtime-dependency rule. It matches the dashboard routes (`/`, `/api/dashboard`, `/assets/**`) through the route table in `src/server/router.ts`. rou3's own matching is used, so `/api/dashboard/` with a trailing slash is answered as `/api/dashboard`. The other routes stay hand-written. Changes to `package.json` and `package-lock.json` for this package require the `two_keys` security review and a human merge. The reasoning is in [docs/adr/route-table-rou3.md](adr/route-table-rou3.md).
 
 ## The decision inbox is built before its live fixture exists (2026-12-15, #1513, #445)
 

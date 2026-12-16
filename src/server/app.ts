@@ -423,7 +423,8 @@ export function createApp(
       res.end(openapi);
       return;
     }
-    const dashboardRoute = matchRoute(dashboardRoutes, req.method, pathname ?? '');
+    // rou3 reads an empty path as `/`, so a request without a path is not matched.
+    const dashboardRoute = pathname ? matchRoute(dashboardRoutes, req.method, pathname) : undefined;
     if (dispatcher && dashboardRoute) {
       if (!authenticateStatus(req, res)) return;
       if (dashboardRoute === 'dashboard') return json(res, 200, status());
