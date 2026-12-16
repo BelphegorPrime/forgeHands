@@ -7,10 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { CONTROL_ACTOR, controlKey, controlSnapshot } from '../agent/control.ts';
 import {
-  controlReason,
   type LimitOverrides,
   limitsSnapshot,
-  MAX_CONTROL_MINUTES,
   readLimitOverrides,
   runtimeLimitSnapshot,
 } from '../agent/control-limits.ts';
@@ -37,6 +35,7 @@ import { noTracing } from '../trace.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
+import { decodeControlAction, decodeLimits } from './request-bodies.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { answerAudit } from './audit.ts';
@@ -63,32 +62,21 @@ function recordFields(value: unknown): Record<string, unknown> {
   return decoded.ok ? decoded.value : {};
 }
 
-const LIMIT_REQUEST_KEYS = new Set([
-  'max_concurrent',
-  'max_concurrent_per_tier',
-  'max_runs_per_hour',
-  'expires_in_minutes',
-  'reason',
-]);
-
 type LimitsMutation =
   { overrides: LimitOverrides; minutes: number; reason: string } | { error: Record<string, unknown> };
 
-// Only the documented fields are accepted; policy values and environment spellings must not reach the scheduler.
-function readLimitsMutation(body: Record<string, unknown>, config: DirectConfig): LimitsMutation {
-  if (Object.keys(body).some((key) => !LIMIT_REQUEST_KEYS.has(key))) return { error: { error: 'invalid_body' } };
-  const reason = controlReason(body.reason, config.controlToken);
-  const minutes = body.expires_in_minutes;
-  if (
-    !reason ||
-    typeof minutes !== 'number' ||
-    !Number.isSafeInteger(minutes) ||
-    minutes < 1 ||
-    minutes > MAX_CONTROL_MINUTES
-  )
-    return { error: { error: 'invalid_body' } };
+// The body is the limits schema (request-bodies.ts): only the documented fields, a reason and the minutes. The override values
+// are read by readLimitOverrides, which names the allowed range; policy values and environment spellings never reach the scheduler.
+function readLimitsMutation(input: unknown, config: DirectConfig): LimitsMutation {
+  const decoded = decodeLimits(config.controlToken)(input);
+  if (!decoded.ok) return { error: { error: 'invalid_body' } };
+  const body = decoded.value;
   try {
-    return { overrides: readLimitOverrides(body, config), minutes, reason };
+    return {
+      overrides: readLimitOverrides(body, config),
+      minutes: body.expires_in_minutes,
+      reason: body.reason,
+    };
   } catch (error) {
     // readLimitOverrides names the allowed range and never includes the submitted value.
     return { error: { error: 'invalid_body', message: (error as Error).message } };
@@ -397,9 +385,8 @@ export function createApp(
           return json(res, error instanceof HttpError ? error.status : 400, { error: 'invalid_body' });
         }
         const decoded = decodeJsonText(raw.toString('utf8'));
-        const body = recordFields(decoded.ok ? decoded.value : null);
         if (limitsAction) {
-          const mutation = readLimitsMutation(body, config);
+          const mutation = readLimitsMutation(decoded.ok ? decoded.value : null, config);
           if ('error' in mutation) {
             await dispatcher.recordControlRefusal('limits_set');
             return json(res, 400, mutation.error);
@@ -413,22 +400,14 @@ export function createApp(
           }
         }
         if (!controlAction) return json(res, 404, { error: 'not_found' });
-        const { reason, repository, route } = body;
-        const trimmed = typeof reason === 'string' ? reason.trim() : '';
-        if (
-          typeof reason !== 'string' ||
-          !trimmed ||
-          trimmed.length > 500 ||
-          /[\p{Cc}\p{Zl}\p{Zp}]/u.test(reason) ||
-          reason.includes(config.controlToken) ||
-          (repository !== undefined && route !== undefined) ||
-          Object.keys(body).some((key) => key !== 'reason' && key !== 'repository' && key !== 'route')
-        ) {
+        const action = decodeControlAction(config.controlToken)(decoded.ok ? decoded.value : null);
+        if (!action.ok) {
           await dispatcher.recordControlRefusal(controlAction);
           return json(res, 400, { error: 'invalid_body' });
         }
-        const repo = typeof repository === 'string' ? repository.trim().toLowerCase() : '';
-        const label = typeof route === 'string' ? route : '';
+        const { reason, repository, route } = action.value;
+        const repo = repository?.trim().toLowerCase() ?? '';
+        const label = route ?? '';
         if (
           (repository !== undefined && !config.allowedRepos.has(repo)) ||
           (route !== undefined && !config.routes.has(label))
@@ -438,7 +417,7 @@ export function createApp(
         }
         const scope = repo ? { repository: repo } : label ? { route: label } : {};
         try {
-          await dispatcher.changeControl(controlAction, scope, trimmed);
+          await dispatcher.changeControl(controlAction, scope, reason);
         } catch {
           logger.error('Control action could not be saved');
           return json(res, 500, { error: 'control_write_failed' });
@@ -448,7 +427,7 @@ export function createApp(
           action: controlAction,
           scope: controlKey(scope),
           actor: CONTROL_ACTOR,
-          reason: trimmed,
+          reason,
         });
       }
       return json(res, 200, {

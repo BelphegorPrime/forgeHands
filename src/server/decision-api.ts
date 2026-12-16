@@ -5,10 +5,10 @@
 import { DECISION_OPTIONS, type DecisionChoice, type ResolveOutcome } from '../agent/decision-workflow.ts';
 import type { DirectConfig } from '../types.ts';
 import { projectDecision } from './decision-inbox.ts';
+import { resolveBody } from './request-bodies.ts';
 
 export const RESOLVE_BODY_LIMIT = 4096;
 export const RESOLVE_REASON_MAX = 500;
-const FIELDS = ['id', 'expectedVersion', 'option', 'reason'] as const;
 // Only the closed field names and fixed codes reach a response; a value of the request is never echoed.
 
 export interface ResolveResponse {
@@ -31,25 +31,16 @@ export function decodeResolveBody(raw: string, secrets: readonly string[]): Reso
   } catch {
     return { ok: false, error: 'invalid_json' };
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    return { ok: false, error: 'invalid_request' };
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.length !== FIELDS.length || !FIELDS.every((key) => keys.includes(key)))
-    return { ok: false, error: 'invalid_request' };
-  const { id, expectedVersion, option, reason } = record;
-  if (typeof id !== 'string' || id.length < 1 || id.length > 200) return { ok: false, error: 'invalid_request' };
-  if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1)
-    return { ok: false, error: 'invalid_request' };
-  if (typeof option !== 'string' || !(DECISION_OPTIONS as readonly string[]).includes(option))
-    return { ok: false, error: 'invalid_request' };
-  if (typeof reason !== 'string') return { ok: false, error: 'invalid_request' };
+  // The shape is the zod schema of the body: exactly the four fields, with their types and ranges.
+  const parsed = resolveBody.safeParse(value);
+  if (!parsed.success) return { ok: false, error: 'invalid_request' };
+  const { id, expectedVersion, option, reason } = parsed.data;
   const trimmed = reason.trim();
   if (trimmed.length < 1 || trimmed.length > RESOLVE_REASON_MAX || /[\u0000-\u001f\u007f]/.test(trimmed))
     return { ok: false, error: 'invalid_request' };
   if (/bearer\s/i.test(trimmed) || secrets.some((secret) => secret.length >= 8 && trimmed.includes(secret)))
     return { ok: false, error: 'reason_refused' };
-  return { ok: true, input: { id, expectedVersion, option: option as DecisionChoice, reason: trimmed } };
+  return { ok: true, input: { id, expectedVersion, option, reason: trimmed } };
 }
 
 /** Browsers are not the operator's client here: any Origin, or a cross-site or same-site Fetch Metadata, is refused. */
