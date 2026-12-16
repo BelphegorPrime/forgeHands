@@ -19,11 +19,11 @@ import {
   mergerFor,
   REVIEWER,
   repo,
+  reviewsRoute,
   securityComment,
   twoKeyRoutes,
   VERDICT_OK,
   WORKER,
-  reviewsRoute,
 } from './helpers/direct.ts';
 
 const HEAD = 'a'.repeat(40);
