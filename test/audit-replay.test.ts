@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import type { AuditEvent, AuditSnapshot } from '#src/store/audit.js';
-import {
-  projectAudit,
-  type AuditReplay,
-  type AuditReplaySelector,
-} from '#src/store/audit-replay.js';
+import { type AuditReplay, type AuditReplaySelector, projectAudit } from '#src/store/audit-replay.js';
 
 async function loadFixture(): Promise<AuditSnapshot> {
   const text = await readFile(join('test/fixtures/audit-ticket.json'), 'utf8');
@@ -161,11 +157,7 @@ test('unknown external review is flagged and not promoted to an accepted review'
   const snapshot = await loadFixture();
   const result = replay(snapshot, { ...SELECTOR, asOfEventId: eventAt(snapshot, 3).eventId });
   assert.equal(result.state.lastReview, undefined);
-  assert.ok(
-    result.nonReplayable.some(
-      (entry) => entry.kind === 'unreconstructible_external' && entry.sequence === 3,
-    ),
-  );
+  assert.ok(result.nonReplayable.some((entry) => entry.kind === 'unreconstructible_external' && entry.sequence === 3));
 });
 
 test('intent outcome is never promoted to success', async () => {
@@ -225,9 +217,7 @@ test('corrupt recorded evidence stays explicit', async () => {
   const snapshot = await loadFixture();
   const result = replay(snapshot, { ...SELECTOR, asOfEventId: eventAt(snapshot, 9).eventId });
   assert.ok(result.gaps.some((gap) => gap.kind === 'corrupt_record' && gap.sequence === 3));
-  assert.ok(
-    result.nonReplayable.some((entry) => entry.kind === 'corrupt_record' && entry.sequence === 3),
-  );
+  assert.ok(result.nonReplayable.some((entry) => entry.kind === 'corrupt_record' && entry.sequence === 3));
 });
 
 test('pruned prefix is reported and not replayed', async () => {

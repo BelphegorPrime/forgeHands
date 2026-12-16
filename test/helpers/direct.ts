@@ -1,25 +1,26 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The setup the direct-mode tests share: environment, fake APIs, builders and the state each test starts from.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '#src/server/app.js';
-import { DeliveryStore } from '#src/store/deliveries.js';
-import { JobStore } from '#src/store/jobs.js';
-import { loadConfig } from '#src/config.js';
-import { buildPrompt } from '#src/agent/prompt.js';
-import { normalizeEvent } from '#src/webhook/events.js';
+import { afterEach, beforeEach, test } from 'node:test';
+import { parseDeclaredFiles } from '#src/agent/files.js';
 import { Merger } from '#src/agent/merge.js';
-import { globToRegExp } from '#src/utils/glob.js';
-import { buildStatus, renderStatus } from '#src/server/status.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
 import { metrics as tierMetrics } from '#src/metrics.js';
-import { parseDeclaredFiles } from '#src/agent/files.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { globToRegExp } from '#src/utils/glob.js';
 import { pathsOverlap } from '#src/utils/path-overlap.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 // The state the tests share, reset before every test: the temporary directory, the fake clock and what the fakes saw.
 export const ctx = {

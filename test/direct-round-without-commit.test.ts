@@ -1,21 +1,22 @@
 // @ts-nocheck -- shares the direct replay fixtures.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   CHANGES,
-  ESCALATE,
+  commentsOf,
   ctx,
+  ESCALATE,
   env,
   fakeApi,
   fakeForgejo,
-  commentsOf,
   prEvent,
   quiet,
   starts,

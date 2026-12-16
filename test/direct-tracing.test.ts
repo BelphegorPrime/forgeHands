@@ -1,5 +1,5 @@
 // @ts-nocheck -- the scenario uses loose fixture envelopes; src/ is checked strictly.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -13,10 +13,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
 import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import type { Tracing, TraceName, TraceResult } from '#src/trace.js';
+import type { TraceName, TraceResult, Tracing } from '#src/trace.js';
 import type { TraceConfig } from '#src/types.js';
 import { env, quiet, repo } from './helpers/direct.ts';
 
@@ -76,12 +77,7 @@ class RecordingTracing implements Tracing {
   async shutdown() {}
 }
 
-async function setup(
-  t: TestContext,
-  tracing: Tracing,
-  extra: Record<string, string> = {},
-  clock = { at: 1_000_000 },
-) {
+async function setup(t: TestContext, tracing: Tracing, extra: Record<string, string> = {}, clock = { at: 1_000_000 }) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-trace-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
   const calls: { method: string; path: string; headers: Record<string, string>; body: unknown }[] = [];
@@ -232,8 +228,10 @@ test('two accepted deliveries keep separate traces across queue wait, dispatch a
 
   const startCalls = h.calls.filter((call) => call.method === 'POST' && call.path === '/api/conversations');
   assert.equal(startCalls.length, 2);
-  for (let i = 0; i < 2; i++) assert.equal(startCalls[i].headers.traceparent, `00-${starts[i].traceId}-${starts[i].spanId}-01`);
-  for (const call of h.calls.filter((call) => call.method !== 'POST')) assert.equal(call.headers.traceparent, undefined);
+  for (let i = 0; i < 2; i++)
+    assert.equal(startCalls[i].headers.traceparent, `00-${starts[i].traceId}-${starts[i].spanId}-01`);
+  for (const call of h.calls.filter((call) => call.method !== 'POST'))
+    assert.equal(call.headers.traceparent, undefined);
 
   const ledger = await readFile(join(h.dir, 'jobs.json'), 'utf8');
   assert.doesNotMatch(ledger, /traceparent|trace_id|span_id/i);
@@ -389,59 +387,55 @@ test('a hanging OTLP receiver never delays the webhook or the conversation start
     assert.ok(!exported.includes(canary), `${canary} must not appear in exports`);
 });
 
-test(
-  'real Collector receives the dispatch trace',
-  { skip: !process.env.OTEL_SMOKE_ENDPOINT },
-  async (t) => {
-    const { createTracing } = await import('#src/trace.js');
-    const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
-    assert.equal(tracing.enabled, true);
-    const h = await setup(t, tracing);
-    await h.dispatcher.changeControl('pause', {}, 'trace test');
-    await h.post(1, 'd1');
-    await h.post(2, 'd2');
-    await h.dispatcher.changeControl('resume', {}, 'trace test');
-    await h.dispatcher.tick();
-    const starts = h.calls
-      .filter((call) => call.method === 'POST' && call.path === '/api/conversations')
-      .map((call) => {
-        const [, traceId, spanId] = call.headers.traceparent!.split('-');
-        return { traceId, spanId };
-      });
-    assert.equal(new Set(starts.map((start) => start.traceId)).size, 2);
-    await tracing.shutdown();
+test('real Collector receives the dispatch trace', { skip: !process.env.OTEL_SMOKE_ENDPOINT }, async (t) => {
+  const { createTracing } = await import('#src/trace.js');
+  const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
+  assert.equal(tracing.enabled, true);
+  const h = await setup(t, tracing);
+  await h.dispatcher.changeControl('pause', {}, 'trace test');
+  await h.post(1, 'd1');
+  await h.post(2, 'd2');
+  await h.dispatcher.changeControl('resume', {}, 'trace test');
+  await h.dispatcher.tick();
+  const starts = h.calls
+    .filter((call) => call.method === 'POST' && call.path === '/api/conversations')
+    .map((call) => {
+      const [, traceId, spanId] = call.headers.traceparent!.split('-');
+      return { traceId, spanId };
+    });
+  assert.equal(new Set(starts.map((start) => start.traceId)).size, 2);
+  await tracing.shutdown();
 
-    const log = process.env.OTEL_SMOKE_COLLECTOR_LOG;
-    if (!log) {
-      t.diagnostic('Export attempted; check the Collector debug log for receipt');
-      return;
-    }
+  const log = process.env.OTEL_SMOKE_COLLECTOR_LOG;
+  if (!log) {
+    t.diagnostic('Export attempted; check the Collector debug log for receipt');
+    return;
+  }
 
-    // Export is fire-and-forget, so wait a bounded time for both four-span chains instead of racing the log.
-    const deadline = performance.now() + 5_000;
-    let spans: CollectorSpan[] = [];
-    do {
-      spans = collectorSpans(await readFile(log, 'utf8'));
-      if (starts.every((start) => chainComplete(spans, start.traceId))) break;
-      await delay(50);
-    } while (performance.now() < deadline);
+  // Export is fire-and-forget, so wait a bounded time for both four-span chains instead of racing the log.
+  const deadline = performance.now() + 5_000;
+  let spans: CollectorSpan[] = [];
+  do {
+    spans = collectorSpans(await readFile(log, 'utf8'));
+    if (starts.every((start) => chainComplete(spans, start.traceId))) break;
+    await delay(50);
+  } while (performance.now() < deadline);
 
-    for (const { traceId, spanId } of starts) {
-      for (const name of ['forgejo.webhook', 'dispatch.queue_wait', 'dispatch.job', 'openhands.start'])
-        assert.ok(
-          spans.some((span) => span.traceId === traceId && span.name === name),
-          `Collector log has ${name} for trace ${traceId}`,
-        );
-      const own = spans.filter((span) => span.traceId === traceId);
-      const webhook = own.find((span) => span.name === 'forgejo.webhook')!;
-      const queue = own.find((span) => span.name === 'dispatch.queue_wait')!;
-      const dispatch = own.find((span) => span.name === 'dispatch.job')!;
-      const start = own.find((span) => span.name === 'openhands.start')!;
-      assert.match(webhook.parentId, /^0*$/, 'the webhook span is a trace root');
-      assert.equal(queue.parentId, webhook.spanId, 'queue wait is a child of the webhook');
-      assert.equal(dispatch.parentId, queue.spanId, 'dispatch is a child of the queue wait');
-      assert.equal(start.parentId, dispatch.spanId, 'start is a child of dispatch');
-      assert.equal(start.spanId, spanId, 'the exported start span is the outbound traceparent span');
-    }
-  },
-);
+  for (const { traceId, spanId } of starts) {
+    for (const name of ['forgejo.webhook', 'dispatch.queue_wait', 'dispatch.job', 'openhands.start'])
+      assert.ok(
+        spans.some((span) => span.traceId === traceId && span.name === name),
+        `Collector log has ${name} for trace ${traceId}`,
+      );
+    const own = spans.filter((span) => span.traceId === traceId);
+    const webhook = own.find((span) => span.name === 'forgejo.webhook')!;
+    const queue = own.find((span) => span.name === 'dispatch.queue_wait')!;
+    const dispatch = own.find((span) => span.name === 'dispatch.job')!;
+    const start = own.find((span) => span.name === 'openhands.start')!;
+    assert.match(webhook.parentId, /^0*$/, 'the webhook span is a trace root');
+    assert.equal(queue.parentId, webhook.spanId, 'queue wait is a child of the webhook');
+    assert.equal(dispatch.parentId, queue.spanId, 'dispatch is a child of the queue wait');
+    assert.equal(start.parentId, dispatch.spanId, 'start is a child of dispatch');
+    assert.equal(start.spanId, spanId, 'the exported start span is the outbound traceparent span');
+  }
+});

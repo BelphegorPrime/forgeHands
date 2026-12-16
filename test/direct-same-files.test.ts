@@ -2,20 +2,20 @@
 // WAIT_FOR_SAME_FILES: tickets that declare the same files wait for each other.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '#src/config.js';
 import { parseDeclaredFiles } from '#src/agent/files.js';
+import { loadConfig } from '#src/config.js';
 import { pathsOverlap } from '#src/utils/path-overlap.js';
 import {
-  env,
-  event,
-  starts,
   API,
-  issue,
-  pull,
-  filesBody,
-  ticket,
   agentPull,
   buildSameFiles,
+  env,
+  event,
+  filesBody,
+  issue,
+  pull,
+  starts,
+  ticket,
 } from './helpers/direct.ts';
 
 test('declared files: the Exact files section is read, notes are ignored, no section declares nothing', () => {

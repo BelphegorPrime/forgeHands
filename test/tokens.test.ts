@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Token metrics: the tokens of a run's conversations (OpenHands' stats, every LLM call of every usage id) are counted when the run ends, per
 // repository, the tier it really ran on, the route kind and the type; the ledger keeps the totals and /status.json the 7-day sums per tier.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { Dispatcher, tokenUsage } from '#src/agent/dispatch.js';
 import { conversationCost } from '#src/agent/run-states.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus, issueUsage } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 

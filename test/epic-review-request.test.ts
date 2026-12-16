@@ -1,11 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; src/ is checked strictly.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 

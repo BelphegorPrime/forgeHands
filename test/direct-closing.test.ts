@@ -1,36 +1,37 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Closing the original pull request for the planner, a security reviewer user, refused closes and BOT_REPOS.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
+import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
-  ctx,
-  WORKER,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
-  withCi,
-  ciEvent,
-  withMerge,
   API,
-  fakeForgejo,
-  issue,
-  withBranches,
-  pull,
-  movedEvent,
+  agentPull,
   BOT,
   BOT_RULES,
   botEvent,
-  twoKeyRoutes,
-  ticket,
-  agentPull,
   buildSplit,
+  ciEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  fakeForgejo,
+  issue,
+  movedEvent,
+  pull,
+  quiet,
+  repo,
+  starts,
+  ticket,
+  twoKeyRoutes,
+  WORKER,
+  withBranches,
+  withCi,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('a ticket labelled for the planner closes its open agent pull request with a comment and drops its other queued jobs', async () => {

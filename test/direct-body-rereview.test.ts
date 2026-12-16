@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeEvent } from '#src/webhook/events.js';
-import { isBodyEdit } from '#src/types.js';
-import { buildCi, ciEvent } from './helpers/direct.ts';
 import { workspaceName } from '#src/agent/prompt.js';
+import { isBodyEdit } from '#src/types.js';
+import { normalizeEvent } from '#src/webhook/events.js';
+import { buildCi, ciEvent } from './helpers/direct.ts';
 
 const repo = 'owner/hello';
 const sha = 'abcdef0123456789abcdef0123456789abcdef01';

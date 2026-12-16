@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The operator's acts in the audit timeline: a hand-over, the answers and expiry of a decision, and the control actions (accepted and
 // refused). Each event is keyed so that observing it twice, or after a restart, adds nothing; no free text of a human is ever recorded.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import {
   handoverAuditInput,
 } from '#src/agent/operator-audit.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';

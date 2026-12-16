@@ -149,5 +149,9 @@ test('risk security review: the legacy securityReview is unchanged for a legacy 
   };
   const merger = await run([legacy]);
   assert.equal(await merger.securityReview('owner/hello', 34, 'cafe0000cafe'), 'OK');
-  assert.equal(await merger.riskSecurityReview('owner/hello', 34, record), null, 'no risk evidence line is no risk verdict');
+  assert.equal(
+    await merger.riskSecurityReview('owner/hello', 34, record),
+    null,
+    'no risk evidence line is no risk verdict',
+  );
 });

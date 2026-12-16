@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
-import { metrics } from '#src/metrics.js';
+import { afterEach, beforeEach, test } from 'node:test';
 import {
-  INFRA_KINDS,
-  INFRA_RETRY_DELAYS_MS,
-  INFRA_RETRY_LIMIT,
-  PROVIDER_RETRY_WINDOW_MS,
   classifyProviderError,
   clipProviderRetryWait,
   countInfraFailure,
+  INFRA_KINDS,
+  INFRA_RETRY_DELAYS_MS,
+  INFRA_RETRY_LIMIT,
   infraBackoff,
+  PROVIDER_RETRY_WINDOW_MS,
   retryInfra,
 } from '#src/agent/infra-failure.js';
 import { UNAVAILABLE_CODES } from '#src/agent/run-states.js';
+import { metrics } from '#src/metrics.js';
+import { JobStore } from '#src/store/jobs.js';
 import { build, ctx, event } from './helpers/direct.ts';
 
 const MINUTE = 60_000;

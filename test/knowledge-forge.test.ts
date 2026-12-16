@@ -2,15 +2,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { createTransport } from '#src/forge/index.js';
 import { test } from 'node:test';
+import { createTransport } from '#src/forge/index.js';
 import {
-  KNOWLEDGE_MAX_BYTES_LIMIT,
-  isKnowledgeRequest,
-  knowledgeResponseCap,
-  readCappedBody,
   decodeBase64,
   decodeKnowledgeText,
+  isKnowledgeRequest,
+  KNOWLEDGE_MAX_BYTES_LIMIT,
+  knowledgeResponseCap,
+  readCappedBody,
 } from '#src/forge/knowledge.js';
 
 const commit = 'a'.repeat(40);
@@ -237,9 +237,18 @@ for (const kind of ['forgejo', 'gitea'] as const) {
       { type: 'file', path: 'case-7.md', encoding: 'base64', content: '/w==' },
       { type: 'file', path: 'case-8.md', encoding: 'base64', content: 'AA==' },
       { type: 'file', path: 'case-9.md', encoding: 'base64', content: Buffer.from('01234567890').toString('base64') },
-      { type: 'file', path: 'case-10.md', encoding: 'base64', content: Buffer.from('0123456789').toString('base64'), size: 11 },
+      {
+        type: 'file',
+        path: 'case-10.md',
+        encoding: 'base64',
+        content: Buffer.from('0123456789').toString('base64'),
+        size: 11,
+      },
     ];
-    const caps = new Map([[9, 10], [10, 10]]);
+    const caps = new Map([
+      [9, 10],
+      [10, 10],
+    ]);
     let missingStatus = 403;
     let destinationHits = 0;
     let chunkedClosed: Promise<void>;
@@ -270,7 +279,7 @@ for (const kind of ['forgejo', 'gitea'] as const) {
         res.write(Buffer.alloc(4096));
         return;
       }
-        if (req.url?.split('?')[0].endsWith('/contents/link.md')) {
+      if (req.url?.split('?')[0].endsWith('/contents/link.md')) {
         res.end(JSON.stringify({ type: 'symlink', path: 'link.md' }));
         return;
       }

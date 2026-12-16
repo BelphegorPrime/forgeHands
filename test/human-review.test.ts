@@ -1,16 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { buildPrompt } from '#src/agent/prompt.js';
-import { loadConfig } from '#src/config.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 
 // HUMAN_REVIEW_ROUNDS: a formal review of HUMAN_LOGIN in comment mode starts the changes round (see README "Follow-up rounds and escalation").

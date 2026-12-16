@@ -1,10 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose (see test/plan-answers.test.ts)
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { InheritDeps } from '#src/agent/inherit-deps.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import {
   API,

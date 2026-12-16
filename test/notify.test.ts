@@ -1,5 +1,5 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { collectDigest } from '#src/notify/digest.js';
 import { mentionOf, Notifier, RETRY_DELAYS_MS } from '#src/notify/index.js';
 import { buildMessage } from '#src/notify/smtp.js';
 import { cleanTitle, digestMessage, immediateMessage } from '#src/notify/texts.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 
@@ -179,16 +180,7 @@ test('SMTP and notification variables are validated and every error names its va
       ok.language,
       ok.humanMention,
     ],
-    [
-      587,
-      'starttls',
-      true,
-      ['a@example.org', 'b@example.org'],
-      ['handover', 'blocked'],
-      '08:00',
-      'de',
-      false,
-    ],
+    [587, 'starttls', true, ['a@example.org', 'b@example.org'], ['handover', 'blocked'], '08:00', 'de', false],
   );
   const bad = (extra, message) =>
     assert.throws(

@@ -1,6 +1,6 @@
-import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { decodeJsonConfigObject } from '../../config-decoders.ts';
 import { parseCommentTime } from '../../release/held-intent.ts';
+import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
 import type { ReleaseFieldContext, ReleaseRepoSettings } from '../../types.ts';
 import { decodeRecord } from '../../utils/decoder.ts';

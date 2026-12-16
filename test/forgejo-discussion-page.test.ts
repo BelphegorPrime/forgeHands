@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ForgejoForge } from '#src/forge/forgejo/index.js';
+
 const repo = 'owner/hello';
 
 const comment = (id) => ({
@@ -50,7 +51,10 @@ test('Forgejo discussion pages cap a page at 50 and report hasMore when later co
     [51],
   );
   assert.equal(page2.hasMore, false);
-  assert.deepEqual(calls.map(([, , path]) => path), ['/issues/7/comments', '/issues/7/comments']);
+  assert.deepEqual(
+    calls.map(([, , path]) => path),
+    ['/issues/7/comments', '/issues/7/comments'],
+  );
 });
 
 test('invalid discussion pagination never calls Forgejo', async () => {

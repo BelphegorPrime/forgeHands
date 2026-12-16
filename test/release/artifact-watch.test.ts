@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ArtifactWatch } from '#src/release/artifact-watch.js';
 import { TicketJournal } from '#src/release/ticket-journal.js';
-import { JobStore } from '#src/store/jobs.js';
 import { handleTicketMerge, ticketForgeOf } from '#src/release/ticket-release.js';
+import { JobStore } from '#src/store/jobs.js';
 import { b64, infraForge } from '../helpers/deployment-fake.ts';
 
 const srcSha = 'a'.repeat(40);

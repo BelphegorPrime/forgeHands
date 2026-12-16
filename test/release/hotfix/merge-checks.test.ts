@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { createForge, createTransport } from '#src/forge/index.js';
 import { GitHubForge, githubTransport } from '#src/forge/github/index.js';
+import { createForge, createTransport } from '#src/forge/index.js';
 import { createHotfixMergeChecks } from '#src/release/hotfix/merge-checks.js';
 
 const sha = '1a'.repeat(20);

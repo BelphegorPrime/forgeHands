@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Control scheduling: a durable control hold keeps the matching jobs queued while unrelated work starts.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { applyControl } from '#src/agent/control.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
-import { ctx, env, event, fakeApi, ESCALATE, starts, WORKER } from './helpers/direct.ts';
+import { ctx, ESCALATE, env, event, fakeApi, starts, WORKER } from './helpers/direct.ts';
 
 let logs = [];
 

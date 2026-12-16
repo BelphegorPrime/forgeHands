@@ -5,8 +5,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { JobStore } from '#src/store/jobs.js';
 import { TicketJournal } from '#src/release/ticket-journal.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const quiet = { error() {} };
 const repo = 'owner/app';

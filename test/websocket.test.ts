@@ -81,7 +81,12 @@ function maskedFrame(opcode: number, payload: Buffer): Buffer {
 
 test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
   const server = createServer();
-  attachWebSocket(server, '/dashboard/ws', () => true, () => '{"snapshot":true}');
+  attachWebSocket(
+    server,
+    '/dashboard/ws',
+    () => true,
+    () => '{"snapshot":true}',
+  );
   const port = await listen(server);
   t.after(() => {
     server.closeAllConnections?.();
@@ -131,7 +136,12 @@ test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
 test('WebSocket handshake authorizes, sends snapshots and handles client frames', async (t) => {
   const server = createServer();
   let authorized = true;
-  attachWebSocket(server, '/dashboard/ws', () => authorized, () => '{"snapshot":"' + 'x'.repeat(65536) + '"}');
+  attachWebSocket(
+    server,
+    '/dashboard/ws',
+    () => authorized,
+    () => '{"snapshot":"' + 'x'.repeat(65536) + '"}',
+  );
   const port = await listen(server);
   t.after(() => {
     server.closeAllConnections?.();

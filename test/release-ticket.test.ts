@@ -4,13 +4,13 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  ticketForgeOf,
-  handleTicketMerge,
-  executeTicketRelease,
-  prepareTicketRelease,
-} from '#src/release/ticket-release.js';
 import { TicketJournal } from '#src/release/ticket-journal.js';
+import {
+  executeTicketRelease,
+  handleTicketMerge,
+  prepareTicketRelease,
+  ticketForgeOf,
+} from '#src/release/ticket-release.js';
 import { JobStore } from '#src/store/jobs.js';
 import { normalizeMergedPull } from '#src/webhook/merged-pull.js';
 

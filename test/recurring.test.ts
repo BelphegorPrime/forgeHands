@@ -2,19 +2,13 @@
 // Recurring findings (RECURRING_REASON_MIN): the NOT OK points of changes rounds are normalized to reasons, counted per repository over 14 days,
 // and at the threshold one check ticket is filed per reason. Off by default; a dry run files nothing; runner limitations are not counted.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  RecurringFindings,
-  isEnvironmentReason,
-  normalizeReason,
-  pointsOf,
-  ticketBody,
-} from '#src/agent/recurring.js';
-import { loadConfig } from '#src/config.js';
+import { test } from 'node:test';
 import { ticketViolations } from '#src/agent/preflight.js';
+import { isEnvironmentReason, normalizeReason, pointsOf, RecurringFindings, ticketBody } from '#src/agent/recurring.js';
+import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';

@@ -1,10 +1,10 @@
-import { test, type TestContext } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
+import { type TestContext, test } from 'node:test';
+import { verifyReviewerIdentity } from '#src/agent/epic-reviewer-identity.js';
 import { loadConfig } from '#src/config.js';
 import type { DirectConfig } from '#src/types.js';
-import { verifyReviewerIdentity } from '#src/agent/epic-reviewer-identity.js';
 import { env } from './helpers/direct.ts';
 
 const REPO = 'owner/hello';

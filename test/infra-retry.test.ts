@@ -1,11 +1,8 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { loadConfig } from '#src/config.js';
-import { JobStore } from '#src/store/jobs.js';
-import { metrics } from '#src/metrics.js';
+import { test } from 'node:test';
 import {
   INFRA_RETRY_DELAYS_MS,
   PROVIDER_RETRY_INTERVAL_MS,
@@ -14,6 +11,10 @@ import {
   silentModelMinutes,
 } from '#src/agent/infra-failure.js';
 import { ERROR_RETRY_DELAY_MS } from '#src/agent/run-states.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   buildQuota,

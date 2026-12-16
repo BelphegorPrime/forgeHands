@@ -1,32 +1,32 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Direct mode basics: routes, limits, retries, the webhook, trigger labels and the ledger across a restart.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { loadConfig } from '#src/config.js';
-import { buildPrompt } from '#src/agent/prompt.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 import {
-  ctx,
-  PLANNER,
-  WORKER,
-  ESCALATE,
-  repo,
-  quiet,
-  env,
-  build,
-  event,
-  starts,
-  webhook,
-  finishAll,
   API,
+  build,
+  ctx,
+  ESCALATE,
+  env,
+  event,
+  finishAll,
   issue,
+  PLANNER,
   pull,
+  quiet,
+  repo,
+  starts,
+  WORKER,
+  webhook,
 } from './helpers/direct.ts';
 
 test('routes each label to its own agent profile with caps', async () => {

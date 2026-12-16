@@ -1,4 +1,3 @@
-import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -10,6 +9,7 @@ import { workspaceName } from '#src/agent/prompt.js';
 import { historyRepositoryDir, historyRoot, RunHistory } from '#src/agent/run-history.js';
 import { Workspace } from '#src/agent/workspace.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import type { DirectConfig, ForgeEvent } from '#src/types.js';
 
@@ -366,4 +366,3 @@ test('pruneHistory leaves the ledger store under the history root', async (t) =>
   assert.match(await readFile(join(store, 'conversation-abc.md'), 'utf8'), /# Run history/);
   assert.equal(await readFile(join(store, 'ticket.json'), 'utf8'), '{"version":1}\n');
 });
-

@@ -1,8 +1,8 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { test } from 'node:test';
 import {
   AUDIT_ACTORS,
   AUDIT_EVENT_TYPES,
@@ -14,14 +14,14 @@ import {
   AUDIT_REASON_CODES,
   AUDIT_RETENTION_MS,
   AUDIT_SOURCES,
-  decodeAuditEvent,
-  projectAudit,
-  reconcileAudit,
-  retainAudit,
   type AuditEvent,
   type AuditGap,
   type AuditInput,
   type AuditSnapshot,
+  decodeAuditEvent,
+  projectAudit,
+  reconcileAudit,
+  retainAudit,
 } from '#src/store/audit.js';
 import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
 
@@ -61,12 +61,19 @@ function roundTrip(event: AuditEvent): Record<string, unknown> {
 // A unique identity per sequence keeps reconciliation tests free of accidental duplicates.
 function eventFor(sequence: number, overrides: Record<string, unknown> = {}): AuditEvent {
   return projected(
-    { sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 100_000 + sequence }, ...overrides },
+    {
+      sourceKey: { producer: 'forgejo', repository: 'marcel/forgehands', pullRequest: 12, review: 100_000 + sequence },
+      ...overrides,
+    },
     sequence,
   );
 }
 
-function snapshotOf(events: AuditEvent[], gaps: AuditGap[] = [], highWaterSequence = events.at(-1)?.sequence ?? 0): AuditSnapshot {
+function snapshotOf(
+  events: AuditEvent[],
+  gaps: AuditGap[] = [],
+  highWaterSequence = events.at(-1)?.sequence ?? 0,
+): AuditSnapshot {
   return {
     events,
     gaps,
@@ -475,7 +482,10 @@ test('retention trims whole sequences older than 30 days and keeps the watermark
   ];
 
   const result = retainAudit(snapshotOf(events), now);
-  assert.deepEqual(result.events.map((event) => event.sequence), [2, 3]);
+  assert.deepEqual(
+    result.events.map((event) => event.sequence),
+    [2, 3],
+  );
   assert.equal(result.retainedFromSequence, 2);
   assert.equal(result.highWaterSequence, 3);
 
@@ -525,13 +535,19 @@ test('retention bounds gap metadata to the newest entries and keeps them while e
   const events = [eventFor(1, { occurredAt: T0 })];
   const result = retainAudit(snapshotOf(events, gaps, 1), T0 + DAY);
   assert.equal(result.gaps.length, AUDIT_MAX_GAPS);
-  assert.deepEqual(result.events.map((event) => event.sequence), [1]);
+  assert.deepEqual(
+    result.events.map((event) => event.sequence),
+    [1],
+  );
   assert.deepEqual(result.gaps, gaps.slice(gaps.length - AUDIT_MAX_GAPS));
 });
 
 test('reconciliation marks holes once, never marks a rotated prefix and is idempotent', () => {
   const result = reconcileAudit(snapshotOf([eventFor(1), eventFor(2), eventFor(5)], [], 5));
-  assert.deepEqual(result.events.map((event) => event.sequence), [1, 2, 5]);
+  assert.deepEqual(
+    result.events.map((event) => event.sequence),
+    [1, 2, 5],
+  );
   assert.deepEqual(result.gaps, [{ kind: 'missing_sequence', sequence: 3 }]);
   assert.deepEqual(reconcileAudit(result), result, 'a second reconciliation does not multiply markers');
 
@@ -541,7 +557,11 @@ test('reconciliation marks holes once, never marks a rotated prefix and is idemp
   assert.equal(rotated.gaps.filter((gap) => gap.kind === 'missing_sequence').length, 1);
 
   const huge = reconcileAudit(snapshotOf([eventFor(1), eventFor(2)], [], Number.MAX_SAFE_INTEGER));
-  assert.deepEqual(huge.gaps, [{ kind: 'missing_sequence', sequence: 3 }], 'a huge watermark is not scanned sequence by sequence');
+  assert.deepEqual(
+    huge.gaps,
+    [{ kind: 'missing_sequence', sequence: 3 }],
+    'a huge watermark is not scanned sequence by sequence',
+  );
 
   const empty = reconcileAudit(snapshotOf([], [], 42));
   assert.equal(empty.retainedFromSequence, 43);
@@ -552,7 +572,10 @@ test('reconciliation treats duplicate and backward records as corrupt without fa
   const one = eventFor(1);
   const two = eventFor(2);
   const result = reconcileAudit(snapshotOf([one, two, eventFor(2), eventFor(1)], [], 2));
-  assert.deepEqual(result.events.map((event) => event.sequence), [1, 2]);
+  assert.deepEqual(
+    result.events.map((event) => event.sequence),
+    [1, 2],
+  );
   assert.deepEqual(
     result.gaps.filter((gap) => gap.kind === 'corrupt_record').map((gap) => gap.sequence),
     [2, 1],
@@ -581,7 +604,8 @@ test('an unmatched external intent is marked, while unknown and mismatched outco
   const laterIntent = intentFor(2);
   const before = outcomeFor(1, laterIntent);
   assert.equal(
-    reconcileAudit(snapshotOf([before, laterIntent], [], 2)).gaps.filter((gap) => gap.kind === 'unpaired_intent').length,
+    reconcileAudit(snapshotOf([before, laterIntent], [], 2)).gaps.filter((gap) => gap.kind === 'unpaired_intent')
+      .length,
     1,
   );
 });
@@ -645,7 +669,10 @@ test('a loaded ledger reports unsupported rows separately and an explicit hole',
     const loaded = new JobStore(file, { error() {} });
     await loaded.load(T0 + DAY);
     const snapshot = loaded.auditSnapshot();
-    assert.deepEqual(snapshot.events.map((event) => event.sequence), [1, 3]);
+    assert.deepEqual(
+      snapshot.events.map((event) => event.sequence),
+      [1, 3],
+    );
     assert.equal(snapshot.highWaterSequence, 4);
     assert.equal(snapshot.gaps.filter((gap) => gap.kind === 'unsupported_record').length, 1);
     assert.deepEqual(
@@ -672,11 +699,17 @@ test('a rotated record no longer dedupes after a restart', async () => {
     assert.ok(second);
     assert.equal(second.sequence, 2);
     await store.persist(later);
-    assert.deepEqual(store.auditSnapshot().events.map((event) => event.sequence), [2]);
+    assert.deepEqual(
+      store.auditSnapshot().events.map((event) => event.sequence),
+      [2],
+    );
 
     const reloaded = new JobStore(file, { error() {} });
     await reloaded.load(later);
-    assert.deepEqual(reloaded.auditSnapshot().events.map((event) => event.sequence), [2]);
+    assert.deepEqual(
+      reloaded.auditSnapshot().events.map((event) => event.sequence),
+      [2],
+    );
     assert.equal(
       reloaded.recordAudit(
         auditStoreInput({
@@ -732,7 +765,10 @@ test('an unmatched durable intent survives a restart and a matching outcome clea
 
     const third = new JobStore(file, { error() {} });
     await third.load(T0 + DAY);
-    assert.deepEqual(third.auditSnapshot().events.map((event) => event.sequence), [1, 2]);
+    assert.deepEqual(
+      third.auditSnapshot().events.map((event) => event.sequence),
+      [1, 2],
+    );
     assert.equal(third.auditSnapshot().gaps.filter((gap) => gap.kind === 'unpaired_intent').length, 0);
   });
 });
@@ -741,7 +777,10 @@ test('a failed rename keeps the previous retained audit state', async () => {
   await withStore(async (store, file) => {
     store.recordAudit(auditStoreInput());
     await store.persist(T0);
-    assert.deepEqual(store.auditSnapshot().events.map((event) => event.sequence), [1]);
+    assert.deepEqual(
+      store.auditSnapshot().events.map((event) => event.sequence),
+      [1],
+    );
 
     await rm(file);
     await mkdir(file);

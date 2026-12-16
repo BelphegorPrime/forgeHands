@@ -465,10 +465,7 @@ test('listing merge requests maps the states, and closed includes merged, newest
   assert.equal(open.calls[0][1], '/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page=50');
   const paged = recorder({});
   await new GitlabForge(paged.call).listPulls(repo, { state: 'all', limit: 50, page: 2 });
-  assert.equal(
-    paged.calls[0][1],
-    '/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=50&page=2',
-  );
+  assert.equal(paged.calls[0][1], '/merge_requests?state=all&order_by=updated_at&sort=desc&per_page=50&page=2');
 });
 
 test('files of a merge request come from /diffs (renames with both names) and a compare from /repository/compare', async () => {

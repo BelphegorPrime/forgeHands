@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // POST /api/decisions/resolve over real loopback HTTP: the control bearer only, the browser refusal, the exact body, the status codes, and
 // replay and concurrent answers through the real ledger and workflow.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
-import { decodeResolveBody, browserRequest } from '#src/server/decision-api.js';
+import { browserRequest, decodeResolveBody } from '#src/server/decision-api.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
 

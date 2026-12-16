@@ -2,25 +2,25 @@
 // A comment of HUMAN_LOGIN restarts the failed run of its issue.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JobStore } from '#src/store/jobs.js';
-import { loadConfig } from '#src/config.js';
 import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
+  buildComments,
   ctx,
-  PLANNER,
-  WORKER,
   ESCALATE,
-  repo,
+  endLast,
   env,
   event,
-  starts,
-  webhook,
   issue,
-  pull,
-  ticket,
-  buildComments,
+  PLANNER,
   postComment,
-  endLast,
+  pull,
+  repo,
+  starts,
+  ticket,
+  WORKER,
+  webhook,
 } from './helpers/direct.ts';
 
 test('a comment of HUMAN_LOGIN restarts the failed run of its label, as a new label would, and the run reads the comment', async () => {

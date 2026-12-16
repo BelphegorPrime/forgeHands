@@ -74,4 +74,3 @@ test('a managed repository matches regardless of the case of the repository name
   const prompt = buildPrompt(event, managedConfig());
   assert.match(prompt, /FORGEHANDS-EPIC-RESULT v1/);
 });
-

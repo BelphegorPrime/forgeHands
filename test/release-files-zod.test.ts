@@ -3,7 +3,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { planKey } from '#src/release/plan-intake.js';
 import { decodeSession } from '#src/release/plan-agent.js';
 import {
   decodeChildAttempt,
@@ -11,6 +10,7 @@ import {
   decodeSelectedIds,
   decodeSelectionEnvelope,
 } from '#src/release/plan-completion.js';
+import { planKey } from '#src/release/plan-intake.js';
 import {
   decodeProposalRecord,
   decodeProposalSourceCommit,

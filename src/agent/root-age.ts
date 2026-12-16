@@ -1,8 +1,9 @@
 // The oldest ticket of a job's `Part of #n` chain. The scheduler starts sub-issues of an old epic before a newer standalone ticket, so the
 // chain is read once when the job is queued and the result is stored on the job.
 import type { Forge } from '../forge/index.ts';
-import type { Logger } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Logger } from '../types.ts';
+
 const PARENT = /^\s*Part of #(\d+)\b/im;
 const MAX_DEPTH = 5;
 export function parentOf(body: string | undefined): number | null {

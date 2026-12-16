@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentBranch, issueOfBranch } from '#src/utils/bot-rules.js';
 import { duration } from '#src/server/status/render.js';
+import { agentBranch, issueOfBranch } from '#src/utils/bot-rules.js';
 import { addTokens, roundCost, sumTokens, TOKEN_FIELDS } from '#src/utils/usage.js';
 import { ageText } from '../ui/src/factory-view.ts';
 

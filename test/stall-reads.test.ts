@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The ticket watchdog's reads (ReviewSweep.watchStalled): a ticket the ledger knows as closed is not read, a read that finds a ticket closed is
 // remembered in the ledger, and a pass starts where the last one stopped, so that every candidate is reached when there are more than STALL_MAX_READS.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';

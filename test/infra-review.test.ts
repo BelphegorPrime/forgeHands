@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
 import {
   API,
-  buildVerdict,
   buildSensitive,
+  buildVerdict,
   commentsOf,
   ctx,
   prWith,

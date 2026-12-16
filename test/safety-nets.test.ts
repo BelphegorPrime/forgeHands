@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Safety nets for merges without a human: the hold of two-key merges (TWO_KEYS_HOLD_MINUTES, HOLD_LABEL), the daily limit and revert on red.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 import { prKey } from '#src/utils/keys.js';

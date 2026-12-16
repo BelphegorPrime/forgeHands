@@ -13,7 +13,11 @@ test('a JSON content type is accepted with or without parameters, whatever the l
 
 test('a content type that is not JSON is rejected as unexpected_value', () => {
   for (const type of ['text/plain', 'application/x-www-form-urlencoded', '', ' application/json']) {
-    assert.deepEqual(decodeJsonContentType(type), { ok: false, issues: [{ path: [], code: 'unexpected_value' }] }, type);
+    assert.deepEqual(
+      decodeJsonContentType(type),
+      { ok: false, issues: [{ path: [], code: 'unexpected_value' }] },
+      type,
+    );
   }
 });
 
@@ -32,31 +36,62 @@ test('a dashboard asset path maps the root to index.html and a plain asset name 
 
 test('a dashboard asset path with a parent-directory segment is rejected', () => {
   for (const path of ['/assets/../package.json', '/assets/..%2fpackage.json', '/assets/x/../../secret']) {
-    assert.deepEqual(decodeDashboardAssetPath(path), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, path);
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
   }
 });
 
 test('a percent-encoded traversal in a dashboard asset path is rejected', () => {
-  for (const path of ['/assets/%2e%2e/package.json', '/assets/%2E%2E%2Fpackage.json', '/assets/%2e%2e%5cpackage.json']) {
-    assert.deepEqual(decodeDashboardAssetPath(path), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, path);
+  for (const path of [
+    '/assets/%2e%2e/package.json',
+    '/assets/%2E%2E%2Fpackage.json',
+    '/assets/%2e%2e%5cpackage.json',
+  ]) {
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
   }
 });
 
 test('a backslash in a dashboard asset path is rejected', () => {
   for (const path of ['/assets/..\\package.json', '/assets/a\\b.css', '/assets\\app.js']) {
-    assert.deepEqual(decodeDashboardAssetPath(path), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, path);
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
   }
 });
 
 test('a null byte in a dashboard asset path is rejected, raw or encoded', () => {
   for (const path of ['/assets/app.js\u0000.css', '/assets/app.js%00.css', '/assets/app.js\0']) {
-    assert.deepEqual(decodeDashboardAssetPath(path), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, path);
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
   }
 });
 
 test('an absolute path or a nested path is not a dashboard asset', () => {
-  for (const path of ['/etc/passwd', '//assets/app.js', 'assets/app.js', '/assets/nested/app.js', '/assets/', '/assets']) {
-    assert.deepEqual(decodeDashboardAssetPath(path), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, path);
+  for (const path of [
+    '/etc/passwd',
+    '//assets/app.js',
+    'assets/app.js',
+    '/assets/nested/app.js',
+    '/assets/',
+    '/assets',
+  ]) {
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
   }
 });
 

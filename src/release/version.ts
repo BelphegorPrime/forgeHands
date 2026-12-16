@@ -1,12 +1,12 @@
-import { parseReleaseRequest, type BumpKind } from './request.ts';
+import { type BumpKind, parseReleaseRequest } from './request.ts';
 import {
   compareSemVer,
   formatSemVer,
   latestVersion,
   parseSemVer,
   renderTag,
-  splitTagPattern,
   type SemVer,
+  splitTagPattern,
 } from './semver.ts';
 
 export type ResolveInput = {

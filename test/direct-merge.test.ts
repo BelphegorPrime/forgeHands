@@ -1,35 +1,36 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Merging an approved pull request: MERGE_POLICY, MERGE_METHOD, WIP titles, mergeability and protected paths.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { loadConfig } from '#src/config.js';
-import { normalizeEvent } from '#src/webhook/events.js';
 import { globToRegExp } from '#src/utils/glob.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
-  ctx,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  webhook,
-  prPayload,
-  prEvent,
-  withMerge,
   API,
+  approvedEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
   fakeForgejo,
   goodRoutes,
-  mergerFor,
-  approvedEvent,
-  wipThenClean,
   issue,
+  mergerFor,
+  prEvent,
+  prPayload,
   pull,
+  quiet,
+  repo,
+  webhook,
+  wipThenClean,
+  withMerge,
 } from './helpers/direct.ts';
 
 test('globs: * stays in a folder, ** crosses folders, a plain name is exact', () => {

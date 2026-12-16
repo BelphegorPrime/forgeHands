@@ -1,7 +1,7 @@
-import { REVIEW_ESCALATE_LABEL } from '../types.ts';
-import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
 import type { Forge } from '../forge/index.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import { REVIEW_ESCALATE_LABEL } from '../types.ts';
 import { prKey } from '../utils/keys.ts';
 import { ROUND_KINDS } from './run-states.ts';
 

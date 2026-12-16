@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
-import { ProviderBreaker } from '#src/agent/provider-breaker.js';
+import { after, before, test } from 'node:test';
 import {
   PROVIDER_BREAKER_HOLD_MS,
   PROVIDER_BREAKER_TRIAL_MS,
   PROVIDER_BREAKER_WINDOW_MS,
+  ProviderBreaker,
 } from '#src/agent/provider-breaker.js';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
 
 const dirs: string[] = [];
 let dir: string;
@@ -685,10 +685,14 @@ test('legacy or invalid close evidence does not authorize recovery or change adm
   await breaker.confirm('tier-a', 'owner-1', 'conv-trial');
   await breaker.settle('tier-a', 'conv-trial', true);
   for (const invalid of [undefined, -1, 0.1, t + 1, 'not a timestamp']) {
-    await jobs.commitMeta('provider_breakers', (records) => {
-      Object.assign(records!['tier-a']!, { recovered_at: invalid });
-      return records!;
-    }, t);
+    await jobs.commitMeta(
+      'provider_breakers',
+      (records) => {
+        Object.assign(records!['tier-a']!, { recovered_at: invalid });
+        return records!;
+      },
+      t,
+    );
     const reopened = new JobStore(file, quiet);
     await reopened.load();
     const next = new ProviderBreaker(reopened, () => t, quiet);

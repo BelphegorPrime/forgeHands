@@ -1,9 +1,9 @@
 // @ts-nocheck -- fixtures follow test/ledger-file.test.ts, whose loose typing is deliberate.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { attemptOutcomes } from '#src/agent/attempt-outcomes.js';
 import { JobStore } from '#src/store/jobs.js';
 
@@ -340,9 +340,7 @@ test('a confirmed revert of a human merge removes completion credit after a ledg
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const humanJobKey = repo + '#8:ai:ready';
   store.add(job({ key: humanJobKey, merged_at: NOW - 100 }));
-  store.recordAttempt(
-    attempt({ jobKey: humanJobKey, issue: 8, pullRequest: 80, conversationId: 'human-delivery' }),
-  );
+  store.recordAttempt(attempt({ jobKey: humanJobKey, issue: 8, pullRequest: 80, conversationId: 'human-delivery' }));
   store.reverts.push({
     repository: repo,
     number: 80,
@@ -492,7 +490,13 @@ test('main-red attempts join by repository and original PR without creating a sy
 
 test('(r) several attempts and review rounds for one issue make one outcome with the latest verdict and every attempt id', () => {
   store.recordAttempt(
-    attempt({ conversationId: 'c1', pullRequest: 50, round: 0, startedAt: NOW - 3 * DAY, reviewVerdict: 'changes_requested' }),
+    attempt({
+      conversationId: 'c1',
+      pullRequest: 50,
+      round: 0,
+      startedAt: NOW - 3 * DAY,
+      reviewVerdict: 'changes_requested',
+    }),
   );
   store.recordAttempt(
     attempt({ conversationId: 'c2', pullRequest: 50, round: 1, startedAt: NOW - 2 * DAY, reviewVerdict: null }),
@@ -504,18 +508,16 @@ test('(r) several attempts and review rounds for one issue make one outcome with
   const outcomes = attemptOutcomes(store, NOW);
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].reviewVerdict, 'approved');
-  assert.deepEqual(outcomes[0].attemptIds, [
-    repo + '#5:ai:ready|c1',
-    repo + '#5:ai:ready|c2',
-    repo + '#5:ai:ready|c3',
-  ]);
+  assert.deepEqual(outcomes[0].attemptIds, [repo + '#5:ai:ready|c1', repo + '#5:ai:ready|c2', repo + '#5:ai:ready|c3']);
   assert.equal(outcomes[0].verifiedCompletions, 1);
 });
 test('(r2) the latest null verdict does not erase an earlier verdict', () => {
   store.recordAttempt(
     attempt({ conversationId: 'c1', pullRequest: 50, startedAt: NOW - 3 * DAY, reviewVerdict: 'changes_requested' }),
   );
-  store.recordAttempt(attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: null }));
+  store.recordAttempt(
+    attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - 2 * DAY, reviewVerdict: null }),
+  );
   store.recordAttempt(attempt({ conversationId: 'c3', pullRequest: 50, startedAt: NOW - DAY, reviewVerdict: null }));
   store.merges.push(merge());
   const outcomes = attemptOutcomes(store, NOW);
@@ -659,9 +661,17 @@ test('(y) a restart round trip through the ledger file reproduces attemptOutcome
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const file = join(dir, 'jobs.json');
   store.recordAttempt(
-    attempt({ conversationId: 'c1', pullRequest: 50, startedAt: NOW - 2 * DAY, finishedAt: NOW - 2 * DAY + 1000, reviewVerdict: 'approved' }),
+    attempt({
+      conversationId: 'c1',
+      pullRequest: 50,
+      startedAt: NOW - 2 * DAY,
+      finishedAt: NOW - 2 * DAY + 1000,
+      reviewVerdict: 'approved',
+    }),
   );
-  store.recordAttempt(attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000 }));
+  store.recordAttempt(
+    attempt({ conversationId: 'c2', pullRequest: 50, startedAt: NOW - DAY, finishedAt: NOW - DAY + 1000 }),
+  );
   store.recordAttempt(attempt({ conversationId: 'c3', issue: 6, jobKey: repo + '#6:ai:ready' }));
   store.merges.push(merge({ number: 60, sha: 'def', merged_at: NOW + 1000 }));
   store.reverts.push({

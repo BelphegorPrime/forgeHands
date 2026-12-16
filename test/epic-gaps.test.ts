@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // An open epic can go back to the planner while gaps shrink, then to the human once per head of the default branch.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { Dispatcher } from '#src/agent/dispatch.js';
 import { notMetQuote, quoteBlock } from '#src/agent/epic-gaps.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 import { normalizeEvent } from '#src/webhook/events.js';

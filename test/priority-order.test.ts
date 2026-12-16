@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The whole order of a repository's startable jobs, end to end (#249): begun work, label priority with aging and inheritance,
 // the root of the chain, the own number, then the queue time. The REPO_WEIGHTS shares stay the same with priorities on.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
+import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
-import { ctx, quiet, env, event, fakeApi, startOrder, buildQueue } from './helpers/direct.ts';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { buildQueue, ctx, env, event, fakeApi, quiet, startOrder } from './helpers/direct.ts';
 
 const HOUR = 3600000;
 const T = 1_000_000;

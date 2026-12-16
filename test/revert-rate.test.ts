@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The revert rate (src/agent/revert-rate.ts): reverted merges over merges of 30 days, the gauge, the status page and REVERT_RATE_ALERT.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { markReverted, revertRate } from '#src/agent/revert-rate.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples, metrics } from '#src/metrics.js';
 import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus, renderStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 

@@ -1,13 +1,14 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { historyRoot, RunHistory } from '#src/agent/run-history.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import { env, event } from './helpers/direct.ts';
 
@@ -152,7 +153,8 @@ test('prune expires only digests completed strictly before the retention cutoff,
   );
   assert.equal(stored.length, 3);
   const [expired, atCutoff, fresh] = runs.map(
-    ({ finished }) => stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
+    ({ finished }) =>
+      stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
   );
   assert.ok(expired && atCutoff && fresh);
 

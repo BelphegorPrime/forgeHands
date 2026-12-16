@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { container as root, type DependencyContainer } from 'tsyringe';
+import { type DependencyContainer, container as root } from 'tsyringe';
 import type { Logger } from '../types.ts';
 
 // A class the container builds. Parameters are typed by the constructor; the container injects them (see the @inject decorators).

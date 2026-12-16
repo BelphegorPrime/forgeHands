@@ -1,11 +1,12 @@
 // @ts-nocheck -- use the shared direct-mode forge and OpenHands doubles.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { INFRA_RETRY_DELAYS_MS } from '#src/agent/infra-failure.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 import {

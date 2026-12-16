@@ -1,19 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The correlation and policy-digest helpers that let audit events be linked and compared without storing any text.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  auditPolicyDigest,
-  prAuditCorrelation,
-  safeAudit,
-  ticketAuditCorrelation,
-} from '#src/agent/audit-context.js';
+import { auditPolicyDigest, prAuditCorrelation, safeAudit, ticketAuditCorrelation } from '#src/agent/audit-context.js';
 import { applyControl } from '#src/agent/control.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import { build, ctx, env, event, quiet } from './helpers/direct.ts';
 

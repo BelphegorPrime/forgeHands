@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The SMTP client against a real loopback server written here. The key pair under test/fixtures is a throwaway self-signed one for 127.0.0.1 and localhost.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import net from 'node:net';
-import tls from 'node:tls';
 import http from 'node:http';
-import { SmtpChannel, quotedPrintable, dotStuff, encodeSubject, headerValue, isAddress } from '#src/notify/smtp.js';
+import net from 'node:net';
+import { test } from 'node:test';
+import tls from 'node:tls';
+import { dotStuff, encodeSubject, headerValue, isAddress, quotedPrintable, SmtpChannel } from '#src/notify/smtp.js';
 import { WebhookChannel } from '#src/notify/webhook.js';
 
 const KEY = readFileSync(new URL('./fixtures/smtp-throwaway-test-key.pem', import.meta.url));

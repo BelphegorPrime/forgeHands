@@ -1,16 +1,17 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // REVERT_RETRIES: a merged revert reopens the ticket of the original merge, quotes the cause once, and starts the worker again (or blocks it).
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
 import { attemptOutcomes } from '#src/agent/attempt-outcomes.js';
-import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '#src/utils/bot-rules.js';
 import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
+import { isBotPull, isPullRef, pullBranch, REVERT_BRANCH } from '#src/utils/bot-rules.js';
 import { redact } from '#src/utils/redact.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -401,7 +402,10 @@ test('a red default branch keeps completion credit when revert retries are disab
   await t.dispatcher.enqueue(red());
   assert.equal(t.jobs.reverts.filter((entry) => entry.issue === 26).length, 0);
   assert.equal(t.dispatcher.revertKeeper.revertOf(repo, 27), undefined);
-  assert.equal(t.jobs.list().some((job) => job.event.revert_retry), false);
+  assert.equal(
+    t.jobs.list().some((job) => job.event.revert_retry),
+    false,
+  );
   const after = attemptOutcomes(t.jobs, clock);
   assert.equal(after.length, 1);
   assert.equal(after[0].issue, 26);

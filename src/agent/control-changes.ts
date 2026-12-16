@@ -1,7 +1,6 @@
 import type { JobLedger } from '../store/jobs.ts';
 import type { ControlAction, ControlScope, Logger } from '../types.ts';
 import { applyControl } from './control.ts';
-import { type ControlAuditAction, controlAuditInput } from './operator-audit.ts';
 import {
   type LimitOverrides,
   type LimitRecord,
@@ -9,6 +8,7 @@ import {
   type RuntimeLimitValues,
   writeLimitRecord,
 } from './control-limits.ts';
+import { type ControlAuditAction, controlAuditInput } from './operator-audit.ts';
 
 /** What the control changes need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface ControlChangesHost {

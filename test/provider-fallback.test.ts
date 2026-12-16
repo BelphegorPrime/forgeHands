@@ -1,6 +1,6 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
 // A provider failure on a tier whose route has fallback_to holds that tier and restarts the job on the fallback route at once.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,7 @@ import { applyControl } from '#src/agent/control.js';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '#src/agent/run-watcher.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { breakersSection } from '#src/server/status/breakers.js';
 import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, FREE, fakeApi, fakeForgejo, falling, quiet, WORKER } from './helpers/direct.ts';

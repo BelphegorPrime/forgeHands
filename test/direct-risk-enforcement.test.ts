@@ -17,8 +17,8 @@ import {
   ctx,
   goodRoutes,
   mergerFor,
-  repo,
   REVIEWER,
+  repo,
   securityComment,
   twoKeyRoutes,
   VERDICT_OK,
@@ -119,9 +119,7 @@ test('diff paths never reach the serialised record', async () => {
 });
 
 test('evaluatePullRisk returns exactly the record of the detailed evaluation', async () => {
-  const forge = forgeFor(() =>
-    Promise.resolve(complete([{ path: 'b.ts', previousPath: 'a.ts', kind: 'renamed' }])),
-  );
+  const forge = forgeFor(() => Promise.resolve(complete([{ path: 'b.ts', previousPath: 'a.ts', kind: 'renamed' }])));
 
   const detailed = await evaluatePullRiskDetailed(forge, 'owner/repo', pull(), policy, 777);
   const record = await evaluatePullRisk(forge, 'owner/repo', pull(), policy, 777);
@@ -248,8 +246,7 @@ async function gateMerge({
   extra = {},
   routes = {},
 } = {}) {
-  const all =
-    comments ?? [{ created_at: '2026-11-15T11:00:00Z', user: { login: 'openhands' }, body: VERDICT_OK }];
+  const all = comments ?? [{ created_at: '2026-11-15T11:00:00Z', user: { login: 'openhands' }, body: VERDICT_OK }];
   const made = await mergerFor(
     goodRoutes({
       ['GET ' + API + '/pulls/34/files']: files.map((filename) => ({ filename })),
@@ -354,7 +351,9 @@ test('risk gates: an unknown severity and an unknown diff hand over', async () =
 });
 
 test('risk gates: gates.human hands over even when everything else would merge', async () => {
-  const { merger, forgejo } = await gateMerge({ rule: { id: 'human', severity: 'low', paths: ['db/**'], human: true } });
+  const { merger, forgejo } = await gateMerge({
+    rule: { id: 'human', severity: 'low', paths: ['db/**'], human: true },
+  });
   assert.equal(await merger.handle(approvedEvent()), 'risk_human');
   assert.ok(!forgejo.wrote().includes('POST /pulls/34/merge'));
   assert.match(commentsOf(forgejo).at(-1), /keeps these changes for a person/);
@@ -426,9 +425,7 @@ test('risk gates: a verdict from a login outside SECURITY_REVIEWERS never satisf
 test('risk gates: an unreadable review is never OK', async () => {
   // The first read is the legacy verdict, which must still approve the commit; the second is the risk review at the gate.
   let reads = 0;
-  const reviewComment = [
-    { created_at: '2026-11-15T11:00:00Z', user: { login: 'openhands' }, body: VERDICT_OK },
-  ];
+  const reviewComment = [{ created_at: '2026-11-15T11:00:00Z', user: { login: 'openhands' }, body: VERDICT_OK }];
   const { merger, forgejo } = await gateMerge({
     rule: { id: 'security', severity: 'elevated', paths: ['db/**'] },
     routes: {

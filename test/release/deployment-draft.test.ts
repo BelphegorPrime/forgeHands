@@ -126,7 +126,13 @@ test('a draft never targets its own source repository, and the source link is th
     'invalid_deployment_policy',
   );
   assert.equal(
-    reason(await proposeDeploymentDraft(receipt, { ...policy, sourceUrl: 'https://forge.example/example/forgehands/' }, forge)),
+    reason(
+      await proposeDeploymentDraft(
+        receipt,
+        { ...policy, sourceUrl: 'https://forge.example/example/forgehands/' },
+        forge,
+      ),
+    ),
     'invalid_deployment_policy',
   );
 });

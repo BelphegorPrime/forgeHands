@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing is a follow-up (src/ is checked strictly).
 // A clone failure reported back in a comment: the breaker records it once, the job waits for a later attempt instead of being escalated or
 // reported, and anything short of a fresh attributable comment keeps the old delivery flow.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
+import { test } from 'node:test';
 import { INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
 import { loadConfig } from '#src/config.js';
-import { ctx, quiet, env, fakeApi, fakeForgejo, event, buildDelivery, API } from './helpers/direct.ts';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { API, buildDelivery, ctx, env, event, fakeApi, fakeForgejo, quiet } from './helpers/direct.ts';
 
 const MARKER = 'DISTINCTIVE-CLONE-TEXT-47';
 const CLONE = 'git clone https://forge.example/owner/hello.git failed: fatal: transport error ' + MARKER;

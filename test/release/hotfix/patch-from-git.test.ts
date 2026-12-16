@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { confirmHotfixDispatch } from '#src/release/hotfix/dispatch-tag.js';
 import { prepareVerifiedHotfixForwardPort } from '#src/release/hotfix/forward-port.js';
 import { createHotfixMetadataCommit } from '#src/release/hotfix/metadata-commit.js';
@@ -18,6 +17,7 @@ import type { PullRequest } from '#src/types/forge.js';
 import type { Json } from '#src/types.js';
 import { anchorHotfixStage } from '../../../tools/hotfix/anchor-stage.ts';
 import { publishHotfix, recordHotfixImage } from '../../../tools/hotfix/publish.ts';
+import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 
 test('render the exact stable patch, prove the reviewed metadata and forward only the bugfix through real Git', async (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'forgehands-hotfix-metadata-'));

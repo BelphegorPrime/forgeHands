@@ -2,15 +2,16 @@
 // A red CI run that failed on the infrastructure is rerun a bounded number of times, then handed over once.
 // The real Forgejo answer of GET /repos/{repo}/commits/{sha}/status carries statuses[].description, which is what the classifier reads
 // (checked read-only against the live forge); the fake below answers the same shape. rerunRun is never called against the real forge.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
-import { API, ctx, ciEvent, env, fakeApi, fakeForgejo, quiet, repo, starts, withCi } from './helpers/direct.ts';
+import { API, ciEvent, ctx, env, fakeApi, fakeForgejo, quiet, repo, starts, withCi } from './helpers/direct.ts';
 
 const SHA = 'abcdef0123456789';
 const TIMEOUT = { context: 'ci/test', status: 'failure', description: 'Has been cancelled: job timed out after 60m' };

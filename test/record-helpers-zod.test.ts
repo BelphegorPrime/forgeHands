@@ -18,7 +18,10 @@ test('the shared record check rejects null, arrays and primitives', () => {
   assert.equal(isRecord('text'), false);
   assert.equal(isRecord(42), false);
   assert.equal(isRecord(true), false);
-  assert.equal(isRecord(() => ({})), false);
+  assert.equal(
+    isRecord(() => ({})),
+    false,
+  );
 });
 
 test('a config file whose top level is a list or a scalar is rejected as having no version', () => {

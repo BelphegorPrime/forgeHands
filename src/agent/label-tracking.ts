@@ -1,6 +1,6 @@
-import { prKey, ticketKey } from '../utils/keys.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Json, Logger } from '../types.ts';
+import { prKey, ticketKey } from '../utils/keys.ts';
 
 const LABEL_CHANGE_ACTIONS = new Set(['label_updated', 'labeled', 'unlabeled', 'label_cleared']);
 

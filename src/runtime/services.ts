@@ -1,5 +1,18 @@
 import { dirname, join, resolve } from 'node:path';
+import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
+import { resolveForgeInstances } from '../forge/instances.ts';
+import { createLogger, type StructuredLogger } from '../logging/logger.ts';
+import { type FileSink, fileSink, stdioSink } from '../logging/sink.ts';
+import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
+import { DeliveryStore } from '../store/delivery-store.ts';
+import { JobStore } from '../store/job-store.ts';
+import type { Config, DirectConfig, Logger } from '../types.ts';
+import { loadConfig } from './config/load.ts';
+import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { Scope, token } from './container.ts';
+import { createEnvironmentService, type EnvironmentService } from './environment.ts';
+import { createFileService, type FileService, type StateFiles } from './files.ts';
+import { createMigrationService } from './migrations.ts';
 import {
   clockService,
   directConfig,
@@ -9,19 +22,6 @@ import {
   notifierService,
   tracingService,
 } from './tokens.ts';
-import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
-import { loadConfig } from './config/load.ts';
-import { DeliveryStore } from '../store/delivery-store.ts';
-import { JobStore } from '../store/job-store.ts';
-import type { Config, DirectConfig, Logger } from '../types.ts';
-import { resolveForgeInstances } from '../forge/instances.ts';
-import { type ConfigFile, readConfigFile } from './config-file.ts';
-import { createEnvironmentService, type EnvironmentService } from './environment.ts';
-import { createFileService, type FileService, type StateFiles } from './files.ts';
-import { createMigrationService } from './migrations.ts';
-import { createLogger, type StructuredLogger } from '../logging/logger.ts';
-import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
-import { fileSink, stdioSink, type FileSink } from '../logging/sink.ts';
 
 const fileService = token<FileService>('forgehands.files');
 const scheduleService = token<ScheduleService>('forgehands.schedule');

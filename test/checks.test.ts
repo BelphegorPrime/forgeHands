@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '#src/config.js';
-import { buildPrompt } from '#src/agent/prompt.js';
 import { checkFacts, checkFactsLines } from '#src/agent/checks.js';
 import { Merger } from '#src/agent/merge.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import { checksMessage } from '#src/notify/checks.js';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';

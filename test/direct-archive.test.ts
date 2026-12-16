@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
-import { ctx, env, withChanges, issue, DAY, buildArchive, endedJob } from './helpers/direct.ts';
+import { buildArchive, ctx, DAY, endedJob, env, issue, withChanges } from './helpers/direct.ts';
 
 test('ARCHIVE_AFTER_DAYS: default one week, 0 switches it off, anything odd is refused', () => {
   assert.equal(loadConfig(env(withChanges())).archiveAfterDays, 7);

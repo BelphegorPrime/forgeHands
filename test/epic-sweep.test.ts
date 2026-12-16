@@ -2,7 +2,7 @@
 // The epic sweep (REVIEW_SWEEP_MINUTES, src/agent/epic-sweep.ts): an open epic whose sub-issues are all closed and that had no epic review since
 // the last close gets its epic_done review, once per default-branch head. Also: the closed event of any sender (HUMAN_LOGIN included) and the
 // epic that carries another label (ai:changes) start it, and /status shows such an epic as "epic review pending".
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { buildFactory } from '#src/server/factory.js';
 import { buildStatus } from '#src/server/status.js';

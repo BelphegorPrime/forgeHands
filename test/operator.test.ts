@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Operator prerequisites (OPERATOR_LABEL): the planner's prompt, an operator ticket that starts no run and is told once, and a worker whose ticket
 // waits for the operator ticket it made, which is not a failed delivery.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { isOperatorTicket, isPlannerRoute, operatorPlannerLines, operatorWorkerL
 import { buildPrompt, OPERATOR_QUESTION_MARKER } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { buildStatus } from '#src/server/status.js';
 import { JobStore } from '#src/store/jobs.js';
 

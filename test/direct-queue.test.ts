@@ -1,24 +1,25 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The queue: dependencies added later, the order within a repository and REPO_WEIGHTS.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
+import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
-  ctx,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
   buildQueue,
-  startOrder,
-  withCi,
   ciEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  quiet,
+  repo,
+  startOrder,
+  starts,
   ticket,
+  withCi,
 } from './helpers/direct.ts';
 
 test('a queued ticket whose dependencies were added afterwards waits instead of starting', async () => {

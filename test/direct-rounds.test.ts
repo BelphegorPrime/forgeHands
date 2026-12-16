@@ -1,27 +1,28 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Rounds on a pull request: route kinds, label events of a pull request, and the human taking over.
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '#src/store/jobs.js';
+import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 import {
-  ctx,
-  repo,
-  quiet,
-  env,
-  fakeApi,
   build,
-  event,
-  starts,
   CHANGES,
-  withChanges,
-  prPayload,
-  prEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
   issue,
+  prEvent,
+  prPayload,
   pull,
+  quiet,
+  repo,
+  starts,
+  withChanges,
 } from './helpers/direct.ts';
 
 test('route kind: only "on": "pull_request" makes a pull request route', () => {

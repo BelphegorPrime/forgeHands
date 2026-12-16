@@ -33,7 +33,8 @@ test('SMTP_HOST accepts a host name, an IPv4 address and a bracketed or bare IPv
 });
 
 test('SMTP_HOST refuses a value with spaces, a URL or an empty string as invalid_format', () => {
-  for (const host of ['smtp example.org', 'https://smtp.example.org', '']) rejects(decodeSmtpHost, host, 'invalid_format');
+  for (const host of ['smtp example.org', 'https://smtp.example.org', ''])
+    rejects(decodeSmtpHost, host, 'invalid_format');
 });
 
 test('SMTP_HOST refuses a non-string as invalid_format, not as invalid_type, and echoes nothing', () => {

@@ -1,8 +1,8 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GitlabForge } from '#src/forge/gitlab/index.js';
 import { ForgejoForge } from '#src/forge/forgejo/index.js';
+import { GitlabForge } from '#src/forge/gitlab/index.js';
 import { LABEL_EVENT_MAX_PAGES } from '#src/forge/label-events.js';
 
 const repo = 'owner/hello';

@@ -1,6 +1,6 @@
-import type { Job } from '../types.ts';
-import type { Comment, Forge, Issue, PullRequest, Subject } from '../types/forge.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { Comment, Forge, Issue, PullRequest, Subject } from '../types/forge.ts';
+import type { Job } from '../types.ts';
 import { extendScopeFiles, parseScopeRequest } from './scope-request.ts';
 
 type Discussion = { issue: Issue; pull: PullRequest | null };
