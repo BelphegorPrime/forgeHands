@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { JobStore } from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
 import { API, approvedEvent, ctx, goodRoutes, mergerFor, repo } from './helpers/direct.ts';
 
 const HEAD = 'a'.repeat(40);

@@ -4,11 +4,11 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { loadConfig } from '#src/config.js';
 
 async function serve(extra, run) {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-openapi-'));

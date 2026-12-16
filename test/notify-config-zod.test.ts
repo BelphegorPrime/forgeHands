@@ -7,7 +7,7 @@ import {
   decodeSmtpHost,
   decodeSmtpSecurity,
   parseNotify,
-} from '../src/notify/config.ts';
+} from '#src/notify/config.js';
 
 // A value no decoder or message may echo back; it is written so that it is recognisable in any output.
 const MARKER = 'LEAK-MARKER-7f3a';

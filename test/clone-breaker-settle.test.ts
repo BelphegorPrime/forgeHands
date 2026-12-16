@@ -4,11 +4,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS } from '../src/agent/clone-breaker.ts';
-import { loadConfig } from '../src/config.ts';
-import { Notifier } from '../src/notify/index.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { CLONE_BREAKER_HOLD_MS, CLONE_BREAKER_TRIAL_MS } from '#src/agent/clone-breaker.js';
+import { loadConfig } from '#src/config.js';
+import { Notifier } from '#src/notify/index.js';
 import { ctx, quiet, env, fakeApi, fakeForgejo, event, starts, API } from './helpers/direct.ts';
 
 const iso = (at) => new Date(at).toISOString();

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type DeploymentDraftForge, proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { type DeploymentDraftForge, proposeDeploymentDraft } from '#src/release/deployment-draft.js';
 import { recordThrough } from '../helpers/record-forge.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';

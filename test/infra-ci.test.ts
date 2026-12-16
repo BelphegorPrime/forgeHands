@@ -5,11 +5,11 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { INFRA_RETRY_LIMIT } from '../src/agent/infra-failure.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { JobStore } from '#src/store/jobs.js';
 import { API, ctx, ciEvent, env, fakeApi, fakeForgejo, quiet, repo, starts, withCi } from './helpers/direct.ts';
 
 const SHA = 'abcdef0123456789';

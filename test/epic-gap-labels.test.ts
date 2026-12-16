@@ -3,10 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { ticketKey } from '../src/utils/keys.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import { ticketKey } from '#src/utils/keys.js';
 import { API, env, event, fakeForgejo, issue, quiet } from './helpers/direct.ts';
 
 const clock = 1_000_000;

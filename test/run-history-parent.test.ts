@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, quiet, repo } from './helpers/direct.ts';
 
 const now = Date.parse('2026-12-11T08:00:00Z');

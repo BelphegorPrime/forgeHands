@@ -10,11 +10,11 @@ import {
   prAuditCorrelation,
   safeAudit,
   ticketAuditCorrelation,
-} from '../src/agent/audit-context.ts';
-import { applyControl } from '../src/agent/control.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+} from '#src/agent/audit-context.js';
+import { applyControl } from '#src/agent/control.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 import { build, ctx, env, event, quiet } from './helpers/direct.ts';
 
 const dispatchEvents = (jobs) =>

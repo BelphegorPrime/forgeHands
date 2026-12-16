@@ -7,12 +7,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { Notifier } from '#src/notify/index.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';
 const repo = 'owner/hello';

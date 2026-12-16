@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import tls from 'node:tls';
 import http from 'node:http';
-import { SmtpChannel, quotedPrintable, dotStuff, encodeSubject, headerValue, isAddress } from '../src/notify/smtp.ts';
-import { WebhookChannel } from '../src/notify/webhook.ts';
+import { SmtpChannel, quotedPrintable, dotStuff, encodeSubject, headerValue, isAddress } from '#src/notify/smtp.js';
+import { WebhookChannel } from '#src/notify/webhook.js';
 
 const KEY = readFileSync(new URL('./fixtures/smtp-throwaway-test-key.pem', import.meta.url));
 const CERT = readFileSync(new URL('./fixtures/smtp-throwaway-test-cert.pem', import.meta.url));

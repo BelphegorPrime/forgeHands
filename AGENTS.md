@@ -1,6 +1,6 @@
 # AGENTS.md
 
-ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, run by type stripping. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
+ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, compiled by `tsc` into `dist/` and run by Node. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
 
 For a quick operational reference, start at the [OKF knowledge index](knowledge/index.md). After editing files under `knowledge/`, regenerate and commit the inventory with `node tools/okf-inventory.mjs --write`.
 

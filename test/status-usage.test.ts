@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '../src/server/status/jobs.ts';
-import { expensiveIssues, issueUsage } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '../src/types.ts';
+import { loadConfig } from '#src/config.js';
+import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '#src/server/status/jobs.js';
+import { expensiveIssues, issueUsage } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '#src/types.js';
 
 const t = (prompt: number, completion: number) => ({ prompt, completion, cache_read: 5, cache_write: 0, reasoning: 1 });
 

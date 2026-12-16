@@ -2,7 +2,7 @@
 // Two keys: protected files merged with a security review.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import {
   env,
   sensitiveRoutes,

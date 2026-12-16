@@ -22,8 +22,8 @@ import {
   type AuditGap,
   type AuditInput,
   type AuditSnapshot,
-} from '../src/store/audit.ts';
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
+} from '#src/store/audit.js';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 0, 1);

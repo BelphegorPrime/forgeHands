@@ -3,14 +3,14 @@ import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore } from '#src/store/jobs.js';
 import {
   WRITABLE_DECISION_KINDS,
   DECISION_STATUSES,
   decisionContinuationKey,
   parseDecisionRequest,
   parseDecisionRecord,
-} from '../src/types/decision.ts';
+} from '#src/types/decision.js';
 
 function validRequest() {
   return {

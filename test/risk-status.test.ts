@@ -7,12 +7,12 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus, RISK_ASSESSMENTS_LIMIT, riskAssessments } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus, RISK_ASSESSMENTS_LIMIT, riskAssessments } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const PR_HEAD = 'a'.repeat(40);

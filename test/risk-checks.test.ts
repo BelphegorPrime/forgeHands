@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readRiskChecks } from '../src/agent/checks.ts';
-import { createForge, createTransport } from '../src/forge/index.ts';
-import type { Forge } from '../src/types/forge.ts';
+import { readRiskChecks } from '#src/agent/checks.js';
+import { createForge, createTransport } from '#src/forge/index.js';
+import type { Forge } from '#src/types/forge.js';
 
 const SHA = 'a'.repeat(40);
 const repo = 'owner/repo';

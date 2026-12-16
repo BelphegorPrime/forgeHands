@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { createTransport } from '../src/forge/index.ts';
+import { createTransport } from '#src/forge/index.js';
 import { test } from 'node:test';
 import {
   KNOWLEDGE_MAX_BYTES_LIMIT,
@@ -11,7 +11,7 @@ import {
   readCappedBody,
   decodeBase64,
   decodeKnowledgeText,
-} from '../src/forge/knowledge.ts';
+} from '#src/forge/knowledge.js';
 
 const commit = 'a'.repeat(40);
 
@@ -219,7 +219,7 @@ for (const forge of ['forgejo', 'gitea'] as const) {
   });
 }
 
-import { createForge } from '../src/forge/index.ts';
+import { createForge } from '#src/forge/index.js';
 
 for (const kind of ['forgejo', 'gitea'] as const) {
   test(`${kind} reads pinned Markdown files and rejects unsafe or non-file responses`, async (t) => {

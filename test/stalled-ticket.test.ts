@@ -6,12 +6,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { stallLine } from '../src/agent/review-sweep.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { stallLine } from '#src/agent/review-sweep.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const API = '/api/v1/repos/owner/hello';

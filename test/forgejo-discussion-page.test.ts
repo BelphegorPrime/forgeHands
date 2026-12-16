@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ForgejoForge } from '../src/forge/forgejo/index.ts';
+import { ForgejoForge } from '#src/forge/forgejo/index.js';
 const repo = 'owner/hello';
 
 const comment = (id) => ({

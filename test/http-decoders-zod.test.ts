@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeDashboardAssetPath, decodeJsonContentType } from '../src/server/app.ts';
-import { decodeWebSocketKey } from '../src/server/websocket.ts';
+import { decodeDashboardAssetPath, decodeJsonContentType } from '#src/server/app.js';
+import { decodeWebSocketKey } from '#src/server/websocket.js';
 
 const VALID_KEY = Buffer.alloc(16, 1).toString('base64');
 

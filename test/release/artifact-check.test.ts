@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { checkArtifact, containerTagForms } from '../../src/release/artifact-check.ts';
+import { checkArtifact, containerTagForms } from '#src/release/artifact-check.js';
 
 const manifest = Buffer.from('{"schemaVersion":2,"manifests":[]}');
 const digest = 'sha256:' + createHash('sha256').update(manifest).digest('hex');

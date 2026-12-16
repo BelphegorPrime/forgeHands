@@ -4,11 +4,11 @@ import { strict as assert } from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { loadConfig } from '../src/config.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import type { Config, DirectConfig, Job } from '../src/types.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { managedReviewerSecrets } from '../src/agent/epic-reviewer-start.ts';
+import { loadConfig } from '#src/config.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import type { Config, DirectConfig, Job } from '#src/types.js';
+import { JobStore } from '#src/store/jobs.js';
+import { managedReviewerSecrets } from '#src/agent/epic-reviewer-start.js';
 import { ctx, env, event, fakeApi, starts } from './helpers/direct.ts';
 
 const REPO = 'owner/hello';

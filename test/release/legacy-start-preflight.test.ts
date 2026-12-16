@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GitlabForge } from '../../src/forge/gitlab/index.ts';
-import { validateLegacyReleaseStart } from '../../src/release/legacy-start-preflight.ts';
-import type { DirectConfig, Job } from '../../src/types.ts';
+import { GitlabForge } from '#src/forge/gitlab/index.js';
+import { validateLegacyReleaseStart } from '#src/release/legacy-start-preflight.js';
+import type { DirectConfig, Job } from '#src/types.js';
 
 const repo = 'group/project';
 const label = 'ai:release';

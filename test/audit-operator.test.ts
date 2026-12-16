@@ -6,16 +6,16 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { DECISION_WINDOW_MS, DecisionWorkflow } from '../src/agent/decision-workflow.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { DECISION_WINDOW_MS, DecisionWorkflow } from '#src/agent/decision-workflow.js';
 import {
   controlAuditInput,
   controlCorrelation,
   decisionAuditInput,
   handoverAuditInput,
-} from '../src/agent/operator-audit.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+} from '#src/agent/operator-audit.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const API = '/api/v1/repos/owner/hello';

@@ -94,7 +94,7 @@ function readLimitsMutation(body: Record<string, unknown>, config: DirectConfig)
   }
 }
 
-const dashboardDirectory = fileURLToPath(new URL('../../dist/dashboard/', import.meta.url));
+const dashboardDirectory = fileURLToPath(new URL('../../dashboard/', import.meta.url));
 const assetTypes: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -124,7 +124,7 @@ export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
   }),
 );
 
-const openapiPath = fileURLToPath(new URL('../../openapi.yaml', import.meta.url));
+const openapiPath = fileURLToPath(new URL('../../../openapi.yaml', import.meta.url));
 
 class HttpError extends Error {
   status: number;

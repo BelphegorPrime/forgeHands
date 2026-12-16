@@ -2,7 +2,7 @@
 // Archiving the conversations of runs that ended (ARCHIVE_AFTER_DAYS).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import { ctx, env, withChanges, issue, DAY, buildArchive, endedJob } from './helpers/direct.ts';
 
 test('ARCHIVE_AFTER_DAYS: default one week, 0 switches it off, anything odd is refused', () => {

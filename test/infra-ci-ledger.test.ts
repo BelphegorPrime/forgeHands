@@ -4,7 +4,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore } from '#src/store/jobs.js';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;

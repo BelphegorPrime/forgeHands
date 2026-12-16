@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { proposeDeploymentDraft } from '#src/release/deployment-draft.js';
 import { npmDeploymentBranch, proposeNpmDeploymentDraft } from '../../tools/npm-release-deployment.ts';
 import { verifyAndStoreNpmRelease } from '../../tools/npm-release-evidence.ts';
 import { forgejoDeploymentDraft } from '../../tools/rc-deployment-forgejo.ts';

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { loadConfig } from '../src/config.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
+import { loadConfig } from '#src/config.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
 import { env } from './helpers/direct.ts';
 
 const PROFILE = '11111111-1111-4111-8111-111111111111';

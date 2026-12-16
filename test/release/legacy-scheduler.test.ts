@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { Scheduler, type SchedulerHost } from '../../src/agent/scheduler.ts';
-import { readLegacySchedulerOptions } from '../../src/release/legacy-scheduler.ts';
-import { JobStore } from '../../src/store/jobs.ts';
-import type { DirectConfig, Job } from '../../src/types.ts';
+import { Scheduler, type SchedulerHost } from '#src/agent/scheduler.js';
+import { readLegacySchedulerOptions } from '#src/release/legacy-scheduler.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { DirectConfig, Job } from '#src/types.js';
 
 const repo = 'group/project',
   label = 'ai:release',

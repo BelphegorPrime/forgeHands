@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { LedgerSync, LEDGER_SYNC_BUDGET } from '../src/agent/ledger-sync.ts';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import { LedgerSync, LEDGER_SYNC_BUDGET } from '#src/agent/ledger-sync.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';

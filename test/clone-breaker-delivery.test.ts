@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT } from '../src/agent/infra-failure.ts';
-import { loadConfig } from '../src/config.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { INFRA_RETRY_DELAYS_MS, INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
+import { loadConfig } from '#src/config.js';
 import { ctx, quiet, env, fakeApi, fakeForgejo, event, buildDelivery, API } from './helpers/direct.ts';
 
 const MARKER = 'DISTINCTIVE-CLONE-TEXT-47';

@@ -3,12 +3,12 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createEnvironmentService } from '../src/runtime/environment.ts';
-import { createFileService } from '../src/runtime/files.ts';
-import { createMigrationService, planConfigMigration } from '../src/runtime/migrations.ts';
-import { ConfigFilesV1 } from '../src/runtime/migrations/1-to-config-files.ts';
-import { MigrationStep } from '../src/runtime/migrations/step.ts';
-import type { ConfigDocument } from '../src/runtime/config-file.ts';
+import { createEnvironmentService } from '#src/runtime/environment.js';
+import { createFileService } from '#src/runtime/files.js';
+import { createMigrationService, planConfigMigration } from '#src/runtime/migrations.js';
+import { ConfigFilesV1 } from '#src/runtime/migrations/1-to-config-files.js';
+import { MigrationStep } from '#src/runtime/migrations/step.js';
+import type { ConfigDocument } from '#src/runtime/config-file.js';
 
 class FixtureStep extends MigrationStep {
   readonly date = '2026-12-14';

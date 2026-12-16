@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildDigest, historyRepositoryDir, type RunHistorySnapshot } from '../src/agent/run-history.ts';
+import { buildDigest, historyRepositoryDir, type RunHistorySnapshot } from '#src/agent/run-history.js';
 
 const run: RunHistorySnapshot = {
   repository: 'marcel/forgeHands',

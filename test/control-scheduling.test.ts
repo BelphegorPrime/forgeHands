@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyControl } from '../src/agent/control.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { applyControl } from '#src/agent/control.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples } from '#src/metrics.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, fakeApi, ESCALATE, starts, WORKER } from './helpers/direct.ts';
 
 let logs = [];

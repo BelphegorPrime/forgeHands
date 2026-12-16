@@ -3,22 +3,22 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { planKey } from '../src/release/plan-intake.ts';
-import { decodeSession } from '../src/release/plan-agent.ts';
+import { planKey } from '#src/release/plan-intake.js';
+import { decodeSession } from '#src/release/plan-agent.js';
 import {
   decodeChildAttempt,
   decodeCompletedTicket,
   decodeSelectedIds,
   decodeSelectionEnvelope,
-} from '../src/release/plan-completion.ts';
+} from '#src/release/plan-completion.js';
 import {
   decodeProposalRecord,
   decodeProposalSourceCommit,
   readReleasePlanProposal,
   saveReleasePlanProposal,
-} from '../src/release/plan-proposal-store.ts';
-import { parseReleasePlanRequest } from '../src/release/plan-request.ts';
-import { decodeLockFile, decodeVersionFile, renderVersionedReleaseFiles } from '../src/release/rc-proposal-files.ts';
+} from '#src/release/plan-proposal-store.js';
+import { parseReleasePlanRequest } from '#src/release/plan-request.js';
+import { decodeLockFile, decodeVersionFile, renderVersionedReleaseFiles } from '#src/release/rc-proposal-files.js';
 
 const repository = 'acme/app';
 const issue = 17;

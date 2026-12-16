@@ -4,16 +4,16 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { Merger } from '../src/agent/merge.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { collectDigest } from '../src/notify/digest.ts';
-import { mentionOf, Notifier, RETRY_DELAYS_MS } from '../src/notify/index.ts';
-import { buildMessage } from '../src/notify/smtp.ts';
-import { cleanTitle, digestMessage, immediateMessage } from '../src/notify/texts.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { Merger } from '#src/agent/merge.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { collectDigest } from '#src/notify/digest.js';
+import { mentionOf, Notifier, RETRY_DELAYS_MS } from '#src/notify/index.js';
+import { buildMessage } from '#src/notify/smtp.js';
+import { cleanTitle, digestMessage, immediateMessage } from '#src/notify/texts.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -616,7 +616,7 @@ test('a reminder sends a message with the days waited and which reminder it is',
   });
   const reminder = dispatcher.reminder;
   reminder.send = send.send;
-  reminder.transport = (await import('../src/forge/index.ts')).createTransport(
+  reminder.transport = (await import('#src/forge/index.js')).createTransport(
     dispatcher.config,
     send.send,
     reminder.dry,

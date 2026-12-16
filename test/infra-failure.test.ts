@@ -3,8 +3,8 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { metrics } from '#src/metrics.js';
 import {
   INFRA_KINDS,
   INFRA_RETRY_DELAYS_MS,
@@ -15,8 +15,8 @@ import {
   countInfraFailure,
   infraBackoff,
   retryInfra,
-} from '../src/agent/infra-failure.ts';
-import { UNAVAILABLE_CODES } from '../src/agent/run-states.ts';
+} from '#src/agent/infra-failure.js';
+import { UNAVAILABLE_CODES } from '#src/agent/run-states.js';
 import { build, ctx, event } from './helpers/direct.ts';
 
 const MINUTE = 60_000;

@@ -5,10 +5,10 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { historyRoot, RunHistory } from '../src/agent/run-history.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { historyRoot, RunHistory } from '#src/agent/run-history.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 import { env, event } from './helpers/direct.ts';
 
 const now = Date.parse('2026-12-11T08:00:00Z');

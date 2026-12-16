@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { metrics } from '../src/metrics.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
+import { metrics } from '#src/metrics.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
 import { API, buildEpic, issue, quiet, repo, starts } from './helpers/direct.ts';
 
 const command = '/forgehands review-epic';

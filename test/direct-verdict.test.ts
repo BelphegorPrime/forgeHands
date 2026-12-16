@@ -2,8 +2,8 @@
 // Review runs and their verdict, and when the human is mentioned.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { loadConfig } from '#src/config.js';
+import { buildPrompt } from '#src/agent/prompt.js';
 import {
   ctx,
   repo,

@@ -3,12 +3,12 @@ import { chmod, mkdir, mkdtemp, readdir, rename, rm, symlink, writeFile } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { dispatchVerifiedHotfixStage } from '../../../src/release/hotfix/stage-dispatch.ts';
+import { dispatchVerifiedHotfixStage } from '#src/release/hotfix/stage-dispatch.js';
 import {
   decodeHotfixStageDispatch,
   readHotfixStageReceipt,
   writeHotfixStageReceipt,
-} from '../../../src/release/hotfix/stage-receipt.ts';
+} from '#src/release/hotfix/stage-receipt.js';
 
 const binding = {
   repository: 'marcel/forgehands',

@@ -2,8 +2,8 @@
 // The hand-over: the metric, the ticket note, the notification, the comment with the mention and the blocked label, in one place.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { handOver, targetOf, tellHuman } from '../src/agent/handover.ts';
-import { loadConfig } from '../src/config.ts';
+import { handOver, targetOf, tellHuman } from '#src/agent/handover.js';
+import { loadConfig } from '#src/config.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';

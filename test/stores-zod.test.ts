@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeAttempt } from '../src/store/attempts.ts';
-import { decodeRiskRecord } from '../src/store/risk-records.ts';
+import { decodeAttempt } from '#src/store/attempts.js';
+import { decodeRiskRecord } from '#src/store/risk-records.js';
 
 const SECRET = 'SECRET-INPUT-VALUE!';
 const SHA = 'a'.repeat(40);

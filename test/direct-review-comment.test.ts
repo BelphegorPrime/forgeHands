@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
 import {
   API,
   approvedEvent,

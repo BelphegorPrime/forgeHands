@@ -4,12 +4,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { PREFLIGHT_REJECTION, splitViolations, ticketRevision, ticketViolations } from '../src/agent/preflight.ts';
-import { preflightNoteLines } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { PREFLIGHT_REJECTION, splitViolations, ticketRevision, ticketViolations } from '#src/agent/preflight.js';
+import { preflightNoteLines } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';

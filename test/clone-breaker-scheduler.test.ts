@@ -6,12 +6,12 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { CLONE_BREAKER_HOLD_MS } from '../src/agent/clone-breaker.ts';
-import { metrics } from '../src/metrics.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { Notifier } from '#src/notify/index.js';
+import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
+import { metrics } from '#src/metrics.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';

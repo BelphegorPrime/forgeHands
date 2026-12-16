@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { applyControl } from '../src/agent/control.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '../src/agent/run-watcher.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { breakersSection } from '../src/server/status/breakers.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { applyControl } from '#src/agent/control.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '#src/agent/run-watcher.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { breakersSection } from '#src/server/status/breakers.js';
+import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, FREE, fakeApi, fakeForgejo, falling, quiet, WORKER } from './helpers/direct.ts';
 
 const unavailable = [

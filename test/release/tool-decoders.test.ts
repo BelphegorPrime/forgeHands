@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeReleaseRequestText, parseReleaseRequest } from '../../src/release/request.ts';
-import { decodeSemVer, decodeTagPattern, parseSemVer, splitTagPattern } from '../../src/release/semver.ts';
+import { decodeReleaseRequestText, parseReleaseRequest } from '#src/release/request.js';
+import { decodeSemVer, decodeTagPattern, parseSemVer, splitTagPattern } from '#src/release/semver.js';
 
 test('release grammar decoders provide stable field paths without changing legacy return values', () => {
   assert.deepEqual(decodeSemVer('1.2.3-rc.2'), {

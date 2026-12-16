@@ -1,8 +1,8 @@
 // @ts-nocheck -- webhook payload fixtures are deliberately loose.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeEvent } from '../src/webhook/events.ts';
-import { normalizeGiteaEvent } from '../src/forge/gitea/webhook.ts';
+import { normalizeEvent } from '#src/webhook/events.js';
+import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
 
 const repo = 'owner/repo';
 const payload = (overrides = {}) => ({

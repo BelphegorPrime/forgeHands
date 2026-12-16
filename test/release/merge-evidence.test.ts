@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessReleaseMerge } from '../../src/release/merge-evidence.ts';
+import { assessReleaseMerge } from '#src/release/merge-evidence.js';
 
 const repository = 'example/project';
 const headSha = 'a'.repeat(40);

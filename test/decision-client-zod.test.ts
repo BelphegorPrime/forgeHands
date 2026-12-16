@@ -5,7 +5,7 @@ import {
   type DecisionInput,
   type DecisionQuestion,
   decodeDecisionResponse,
-} from '../src/ai/decision-client.ts';
+} from '#src/ai/decision-client.js';
 
 const questions: readonly DecisionQuestion[] = [
   { name: 'replaced', kind: 'boolean', instructions: 'Does at least one requirement change?' },

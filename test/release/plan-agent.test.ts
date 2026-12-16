@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadConfig } from '../../src/config.ts';
-import { finalAgentText, RELEASE_PLAN_AGENT_LABEL } from '../../src/release/plan-agent.ts';
+import { loadConfig } from '#src/config.js';
+import { finalAgentText, RELEASE_PLAN_AGENT_LABEL } from '#src/release/plan-agent.js';
 
 const answer = (text: string, source = 'agent', role = 'assistant') => ({
   kind: 'MessageEvent',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseAttemptUsage } from '../src/agent/attempt-usage.ts';
+import { parseAttemptUsage } from '#src/agent/attempt-usage.js';
 
 const zero = {
   prompt_tokens: 0,

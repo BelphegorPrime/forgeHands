@@ -4,12 +4,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
-import { evaluatePullRisk, evaluatePullRiskDetailed } from '../src/agent/risk-assessment.ts';
-import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
-import type { RiskChange, RiskDiff, RiskPolicy } from '../src/agent/risk-rules.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { Forge, PullRequest } from '../src/types/forge.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { evaluatePullRisk, evaluatePullRiskDetailed } from '#src/agent/risk-assessment.js';
+import { riskEvidenceLine } from '#src/agent/risk-review-line.js';
+import type { RiskChange, RiskDiff, RiskPolicy } from '#src/agent/risk-rules.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { Forge, PullRequest } from '#src/types/forge.js';
+import { prKey } from '#src/utils/keys.js';
 import {
   API,
   approvedEvent,

@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { loadConfig } from '#src/config.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   ctx,
   repo,

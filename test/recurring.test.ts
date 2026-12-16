@@ -12,10 +12,10 @@ import {
   normalizeReason,
   pointsOf,
   ticketBody,
-} from '../src/agent/recurring.ts';
-import { loadConfig } from '../src/config.ts';
-import { ticketViolations } from '../src/agent/preflight.ts';
-import { JobStore } from '../src/store/jobs.ts';
+} from '#src/agent/recurring.js';
+import { loadConfig } from '#src/config.js';
+import { ticketViolations } from '#src/agent/preflight.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const REVIEWER = '55555555-5555-4555-8555-555555555555';

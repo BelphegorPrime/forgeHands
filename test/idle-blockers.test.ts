@@ -4,10 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { collectIdleBlockers } from '../src/agent/idle-blockers.ts';
-import { WaitKeeper } from '../src/agent/wait-keeper.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { collectIdleBlockers } from '#src/agent/idle-blockers.js';
+import { WaitKeeper } from '#src/agent/wait-keeper.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const config = loadConfig({

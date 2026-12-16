@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createLogger, type LogSink } from '../src/logging/logger.ts';
-import { fileSink, stdioSink } from '../src/logging/sink.ts';
-import { noTracing } from '../src/trace.ts';
+import { createLogger, type LogSink } from '#src/logging/logger.js';
+import { fileSink, stdioSink } from '#src/logging/sink.js';
+import { noTracing } from '#src/trace.js';
 
 function memorySink() {
   const lines: { line: string; level: string }[] = [];
@@ -186,7 +186,7 @@ test('stdio sink sends warnings and errors to stderr', () => {
 });
 
 test('an active tracing span supplies real ids to the log line', async () => {
-  const { createTracing } = await import('../src/trace.ts');
+  const { createTracing } = await import('#src/trace.js');
   const tracing = await createTracing({ url: 'http://127.0.0.1:9/v1/traces', timeoutMs: 100 });
   try {
     const memory = memorySink();

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessRisk, compileRiskRule } from '../src/agent/risk-rules.ts';
-import type { RiskChange, RiskChangeKind, RiskDiff, RiskPolicy } from '../src/agent/risk-rules.ts';
+import { assessRisk, compileRiskRule } from '#src/agent/risk-rules.js';
+import type { RiskChange, RiskChangeKind, RiskDiff, RiskPolicy } from '#src/agent/risk-rules.js';
 
 // Test rules only: these are fixtures for the reducer, not production path lists.
 const RULES = [

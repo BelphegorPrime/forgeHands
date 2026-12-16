@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import {
   createReleasePreparationTransport,
   type ReleasePreparationInput,
-} from '../../src/release/preparation-transport.ts';
-import type { Fetch } from '../../src/types.ts';
+} from '#src/release/preparation-transport.js';
+import type { Fetch } from '#src/types.js';
 
 const settings = {
   endpoint: 'https://isolated-openhands.example/',

@@ -7,12 +7,12 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { ACTIVE, JobStore } from '../src/store/jobs.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { createApp } from '../src/server/app.ts';
-import { Notifier } from '../src/notify/index.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { ACTIVE, JobStore } from '#src/store/jobs.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { createApp } from '#src/server/app.js';
+import { Notifier } from '#src/notify/index.js';
 import { prng } from './helpers/prng.ts';
 import { createWorld, poster, REPO } from './helpers/world.ts';
 

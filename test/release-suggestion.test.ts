@@ -1,8 +1,8 @@
 // @ts-nocheck -- the issue fixture is deliberately partial, as in the other direct-mode tests.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
 import { env, repo } from './helpers/direct.ts';
 
 const plannerIssue = {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { decodeAt, decodeWith, shape } from '../src/utils/decoder.ts';
+import { decodeAt, decodeWith, shape } from '#src/utils/decoder.js';
 
 const isBoolean = shape((value): value is boolean => typeof value === 'boolean', 'invalid_type');
 

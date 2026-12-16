@@ -6,18 +6,18 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
 import {
   decisionInboxSnapshot,
   decisionPage,
   parseDecisionQuery,
   projectDecision,
-} from '../src/server/decision-inbox.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+} from '#src/server/decision-inbox.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { metrics } from '#src/metrics.js';
 
 const statusToken = 'synthetic-status-token';
 const bearer = { authorization: `Bearer ${statusToken}` };

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, META_UNCHANGED } from '../src/store/jobs.ts';
+import { JobStore, META_UNCHANGED } from '#src/store/jobs.js';
 
 const NOW = 1_700_000_000_000;
 let dir;

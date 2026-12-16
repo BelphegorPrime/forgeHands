@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { DeliveryStore } from '../src/store/deliveries.ts';
+import { DeliveryStore } from '#src/store/deliveries.js';
 
 const day = 24 * 60 * 60 * 1000;
 

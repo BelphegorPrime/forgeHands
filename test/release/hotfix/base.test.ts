@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hotfixBaseFromBody, planHotfixBase } from '../../../src/release/hotfix/base.ts';
+import { hotfixBaseFromBody, planHotfixBase } from '#src/release/hotfix/base.js';
 
 const a = 'a'.repeat(40);
 const b = 'b'.repeat(40);

@@ -5,10 +5,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { auditPolicyDigest, safeAudit } from '../src/agent/audit-context.ts';
-import { mergeDecisionAudit } from '../src/agent/merge-audit.ts';
-import { RevertKeeper } from '../src/agent/revert-keeper.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { auditPolicyDigest, safeAudit } from '#src/agent/audit-context.js';
+import { mergeDecisionAudit } from '#src/agent/merge-audit.js';
+import { RevertKeeper } from '#src/agent/revert-keeper.js';
+import { JobStore } from '#src/store/jobs.js';
 import { approvedEvent, env, goodRoutes, mergerFor, quiet, repo, withMerge } from './helpers/direct.ts';
 
 const merges = (events) => events.filter((entry) => entry.type === 'merge');

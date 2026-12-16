@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildQueue as viewOf } from '../src/agent/queue.ts';
+import { buildQueue as viewOf } from '#src/agent/queue.js';
 import { ctx, buildQueue as setup, startOrder } from './helpers/direct.ts';
 
 // The queue view must list the startable jobs in the order a replay of the scheduler starts them, so that the operator sees what runs next.

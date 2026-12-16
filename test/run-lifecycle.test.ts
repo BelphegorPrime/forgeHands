@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RunLifecycle } from '../src/agent/run-lifecycle.ts';
-import { RELEASE_PLAN_AGENT_LABEL } from '../src/release/plan-agent.ts';
-import type { Job } from '../src/types.ts';
+import { RunLifecycle } from '#src/agent/run-lifecycle.js';
+import { RELEASE_PLAN_AGENT_LABEL } from '#src/release/plan-agent.js';
+import type { Job } from '#src/types.js';
 
 function job(label: string): Job {
   return {

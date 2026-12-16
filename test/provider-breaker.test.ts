@@ -3,13 +3,13 @@ import { after, before, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
-import { ProviderBreaker } from '../src/agent/provider-breaker.ts';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
+import { ProviderBreaker } from '#src/agent/provider-breaker.js';
 import {
   PROVIDER_BREAKER_HOLD_MS,
   PROVIDER_BREAKER_TRIAL_MS,
   PROVIDER_BREAKER_WINDOW_MS,
-} from '../src/agent/provider-breaker.ts';
+} from '#src/agent/provider-breaker.js';
 
 const dirs: string[] = [];
 let dir: string;

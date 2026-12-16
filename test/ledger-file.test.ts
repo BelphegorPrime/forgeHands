@@ -6,15 +6,15 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { projectAudit } from '../src/store/audit.ts';
-import { sanitizeAttempt } from '../src/store/attempts.ts';
+import { projectAudit } from '#src/store/audit.js';
+import { sanitizeAttempt } from '#src/store/attempts.js';
 import {
   AUDIT_DIAGNOSTIC_CODES,
   AUDIT_DIAGNOSTIC_LIMIT,
   JobStore,
   LEDGER_VERSION,
-} from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
+} from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
 
 const DAY = 86400000;
 const NOW = 1_700_000_000_000;

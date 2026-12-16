@@ -6,8 +6,8 @@ import { dirname, join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { JobStore, LEDGER_VERSION } from '../src/store/jobs.ts';
-import type { JobStatus, NewJob } from '../src/types.ts';
+import { JobStore, LEDGER_VERSION } from '#src/store/jobs.js';
+import type { JobStatus, NewJob } from '#src/types.js';
 
 const cli = fileURLToPath(new URL('../tools/rc-dry-run.ts', import.meta.url));
 const repository = 'team/app';

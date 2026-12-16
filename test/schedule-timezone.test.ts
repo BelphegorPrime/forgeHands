@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { parseScheduleTimezone } from '../src/runtime/config/schedule.ts';
-import { parseNotify } from '../src/notify/config.ts';
+import { loadConfig } from '#src/config.js';
+import { parseScheduleTimezone } from '#src/runtime/config/schedule.js';
+import { parseNotify } from '#src/notify/config.js';
 
 const direct = {
   ALLOWED_REPOS: 'owner/repo',

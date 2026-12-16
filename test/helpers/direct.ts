@@ -6,20 +6,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../../src/server/app.ts';
-import { DeliveryStore } from '../../src/store/deliveries.ts';
-import { JobStore } from '../../src/store/jobs.ts';
-import { Dispatcher } from '../../src/agent/dispatch.ts';
-import { loadConfig } from '../../src/config.ts';
-import { buildPrompt } from '../../src/agent/prompt.ts';
-import { normalizeEvent } from '../../src/webhook/events.ts';
-import { Merger } from '../../src/agent/merge.ts';
-import { globToRegExp } from '../../src/utils/glob.ts';
-import { buildStatus, renderStatus } from '../../src/server/status.ts';
-import { normalizeGiteaEvent } from '../../src/forge/gitea/webhook.ts';
-import { metrics as tierMetrics } from '../../src/metrics.ts';
-import { parseDeclaredFiles } from '../../src/agent/files.ts';
-import { pathsOverlap } from '../../src/utils/path-overlap.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { normalizeEvent } from '#src/webhook/events.js';
+import { Merger } from '#src/agent/merge.js';
+import { globToRegExp } from '#src/utils/glob.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
+import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
+import { metrics as tierMetrics } from '#src/metrics.js';
+import { parseDeclaredFiles } from '#src/agent/files.js';
+import { pathsOverlap } from '#src/utils/path-overlap.js';
 
 // The state the tests share, reset before every test: the temporary directory, the fake clock and what the fakes saw.
 export const ctx = {

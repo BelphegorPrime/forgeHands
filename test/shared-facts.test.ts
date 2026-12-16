@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentBranch, issueOfBranch } from '../src/utils/bot-rules.ts';
-import { duration } from '../src/server/status/render.ts';
-import { addTokens, roundCost, sumTokens, TOKEN_FIELDS } from '../src/utils/usage.ts';
+import { agentBranch, issueOfBranch } from '#src/utils/bot-rules.js';
+import { duration } from '#src/server/status/render.js';
+import { addTokens, roundCost, sumTokens, TOKEN_FIELDS } from '#src/utils/usage.js';
 import { ageText } from '../ui/src/factory-view.ts';
 
 test('token helpers agree: the three tier fields of a sum equal the same fields of the five-field sum', () => {

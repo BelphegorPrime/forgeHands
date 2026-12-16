@@ -5,12 +5,12 @@ import { test } from 'node:test';
 import { rm } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { loadConfig } from '#src/config.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   ctx,
   PLANNER,

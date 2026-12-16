@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { commitReleaseTag, type PipelineTags, type VerifiedRelease } from '../../src/release/commit-tag.ts';
+import { commitReleaseTag, type PipelineTags, type VerifiedRelease } from '#src/release/commit-tag.js';
 
 const release: VerifiedRelease = {
   status: 'verified',

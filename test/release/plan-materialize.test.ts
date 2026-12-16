@@ -3,9 +3,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { materializeReleasePlan } from '../../src/release/plan-materialize.ts';
-import { parseReleasePlanRequest } from '../../src/release/plan-request.ts';
-import { bindReleasePlanProposal } from '../../src/release/plan-selection.ts';
+import { materializeReleasePlan } from '#src/release/plan-materialize.js';
+import { parseReleasePlanRequest } from '#src/release/plan-request.js';
+import { bindReleasePlanProposal } from '#src/release/plan-selection.js';
 
 test('approved tickets share one milestone and dependencies; replay cannot create them twice', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'fh-release-plan-'));

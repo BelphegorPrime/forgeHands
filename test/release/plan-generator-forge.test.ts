@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Forge } from '../../src/types/forge.ts';
-import { releasePlanAgentInput } from '../../src/release/plan-generator.ts';
-import { parseReleasePlanRequest } from '../../src/release/plan-request.ts';
+import type { Forge } from '#src/types/forge.js';
+import { releasePlanAgentInput } from '#src/release/plan-generator.js';
+import { parseReleasePlanRequest } from '#src/release/plan-request.js';
 
 const repository = 'marcel/forgehands';
 const commit = 'a'.repeat(40);

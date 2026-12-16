@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { collectFixes, isFixTitle } from '../src/notify/digest.ts';
-import { digestMessage } from '../src/notify/texts.ts';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import { collectFixes, isFixTitle } from '#src/notify/digest.js';
+import { digestMessage } from '#src/notify/texts.js';
 
 const repo = 'owner/hello';
 const HOUR = 3600000;

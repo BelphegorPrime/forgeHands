@@ -4,10 +4,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { handOver as handOverTo } from '../src/agent/handover.ts';
-import { ProviderBlocks } from '../src/agent/provider-blocks.ts';
-import { ForgejoForge } from '../src/forge/forgejo/index.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { handOver as handOverTo } from '#src/agent/handover.js';
+import { ProviderBlocks } from '#src/agent/provider-blocks.js';
+import { ForgejoForge } from '#src/forge/forgejo/index.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const t0 = Date.parse('2026-12-06T15:45:19Z');

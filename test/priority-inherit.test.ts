@@ -3,9 +3,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
 import { ctx, quiet, env, event, fakeApi, startOrder, starts } from './helpers/direct.ts';
 
 const REPO = { full_name: 'o/a', clone_url: 'https://forge.example/o/a.git', default_branch: 'main' };

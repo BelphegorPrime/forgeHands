@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readJsonBody } from '../src/forge/knowledge.ts';
+import { readJsonBody } from '#src/forge/knowledge.js';
 
 const fail = (): never => {
   throw new Error('unavailable');

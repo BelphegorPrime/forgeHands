@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AuditEvent, AuditSnapshot } from '../src/store/audit.ts';
+import type { AuditEvent, AuditSnapshot } from '#src/store/audit.js';
 import {
   projectAudit,
   type AuditReplay,
   type AuditReplaySelector,
-} from '../src/store/audit-replay.ts';
+} from '#src/store/audit-replay.js';
 
 async function loadFixture(): Promise<AuditSnapshot> {
   const text = await readFile(join('test/fixtures/audit-ticket.json'), 'utf8');

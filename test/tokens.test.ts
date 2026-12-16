@@ -6,12 +6,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher, tokenUsage } from '../src/agent/dispatch.ts';
-import { conversationCost } from '../src/agent/run-states.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { buildStatus, issueUsage } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher, tokenUsage } from '#src/agent/dispatch.js';
+import { conversationCost } from '#src/agent/run-states.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { buildStatus, issueUsage } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const CHANGES = '44444444-4444-4444-8444-444444444444';

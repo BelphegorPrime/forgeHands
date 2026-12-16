@@ -6,6 +6,6 @@ developer_instructions = """
 Explore ForgeHands without editing files.
 Start with README.md behavior sections, AGENTS.md, the relevant source, and focused tests.
 Trace the real execution path and cite files and symbols.
-Account for the project's rules: Node standard library only, erasable TypeScript, Forge interface boundaries, DRY_RUN writes, untrusted forge text, and the ledger as durable state.
+Account for the project's rules: Node standard library only, compiled TypeScript, Forge interface boundaries, DRY_RUN writes, untrusted forge text, and the ledger as durable state.
 Do not propose broad rewrites or unrelated cleanup.
 """

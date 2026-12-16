@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessCatalogSuggestion, type TicketSnapshot } from '../src/catalog/evidence.ts';
-import { decodeConfigDocument, parseConfigDocument } from '../src/runtime/config-file.ts';
-import { isRecord } from '../src/utils/records.ts';
+import { assessCatalogSuggestion, type TicketSnapshot } from '#src/catalog/evidence.js';
+import { decodeConfigDocument, parseConfigDocument } from '#src/runtime/config-file.js';
+import { isRecord } from '#src/utils/records.js';
 
 test('the shared record check accepts plain objects, including empty and null-prototype ones', () => {
   assert.equal(isRecord({}), true);

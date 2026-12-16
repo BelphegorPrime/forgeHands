@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { denyRelease, releaseDecision } from '../../src/agent/release-admission.ts';
-import { loadConfig } from '../../src/config.ts';
+import { denyRelease, releaseDecision } from '#src/agent/release-admission.js';
+import { loadConfig } from '#src/config.js';
 import { env, repo, WORKER } from '../helpers/direct.ts';
 
 function directConfig(extra: Record<string, string | undefined> = {}) {

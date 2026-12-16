@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore } from '#src/store/jobs.js';
 // @ts-ignore -- the helper module is untyped
 import { ctx, buildQueue, startOrder } from './helpers/direct.ts';
 

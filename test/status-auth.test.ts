@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { statusSessionCookie } from '../src/server/auth.ts';
-import { decideStatusAccess } from '../src/server/status-auth.ts';
+import { statusSessionCookie } from '#src/server/auth.js';
+import { decideStatusAccess } from '#src/server/status-auth.js';
 
 const basic = (token: string) => 'Basic ' + Buffer.from('user:' + token).toString('base64');
 

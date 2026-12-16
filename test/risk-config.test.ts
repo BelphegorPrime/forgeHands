@@ -2,8 +2,8 @@
 // Parsing the optional `risk` object of a MERGE_POLICY entry: legacy entries stay risk-free, bad input fails at startup with a MERGE_POLICY message.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { parseRiskPolicy } from '../src/agent/risk-config.ts';
+import { loadConfig } from '#src/config.js';
+import { parseRiskPolicy } from '#src/agent/risk-config.js';
 import { env, sensitiveRoutes, withMerge } from './helpers/direct.ts';
 
 const legacy = { deny: ['compose.yaml'], reasons: [null], twoKeys: [] };

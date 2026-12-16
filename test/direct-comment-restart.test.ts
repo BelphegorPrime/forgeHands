@@ -2,9 +2,9 @@
 // A comment of HUMAN_LOGIN restarts the failed run of its issue.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
+import { JobStore } from '#src/store/jobs.js';
+import { loadConfig } from '#src/config.js';
+import { buildPrompt } from '#src/agent/prompt.js';
 import {
   ctx,
   PLANNER,

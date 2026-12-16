@@ -4,11 +4,18 @@
   "description": "Forge (Forgejo, Gitea, GitLab) to OpenHands bridge: runs labelled tickets through pull requests to merge",
   "type": "module",
   "private": true,
+  "imports": {
+    "#src/*.js": {
+      "types": "./src/*.ts",
+      "default": "./dist/src/*.js"
+    }
+  },
   "engines": {
     "node": ">=26"
   },
   "scripts": {
-    "start": "node src/index.ts",
+    "build": "tsc --project tsconfig.build.json",
+    "start": "node dist/src/index.js",
     "ui:dev": "vite --config ui/vite.config.ts",
     "ui:build": "vite build --config ui/vite.config.ts",
     "lint": "biome lint src ui/src test",
@@ -16,9 +23,9 @@
     "format:check": "biome format",
     "typecheck": "tsc --project tsconfig.json && tsc --project ui/tsconfig.json",
     "check:unused": "knip --no-exit-code --no-progress",
-    "pretest": "npm run ui:build",
+    "pretest": "npm run ui:build && npm run build",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "pretest:coverage": "npm run ui:build",
+    "pretest:coverage": "npm run ui:build && npm run build",
     "test:coverage": "node --test --experimental-test-coverage \"test/**/*.test.ts\""
   },
   "license": "MIT",

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkReleasePlanVersion, parseReleasePlanRequest } from '../../src/release/plan-request.ts';
+import { checkReleasePlanVersion, parseReleasePlanRequest } from '#src/release/plan-request.js';
 
 const body =
   'Version: 1.4.0\nTheme: faster reviews\nMax features: 4\nOff limits: API\nBreaking: no\nTarget date: 2028-02-29';

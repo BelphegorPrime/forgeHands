@@ -10,14 +10,14 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
-import { CLONE_BREAKER_HOLD_MS } from '../src/agent/clone-breaker.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { Tracing, TraceName, TraceResult } from '../src/trace.ts';
-import type { TraceConfig } from '../src/types.ts';
+import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { Tracing, TraceName, TraceResult } from '#src/trace.js';
+import type { TraceConfig } from '#src/types.js';
 import { env, quiet, repo } from './helpers/direct.ts';
 
 interface Recorded {
@@ -358,7 +358,7 @@ async function hangingReceiver(t: TestContext) {
 }
 
 test('a hanging OTLP receiver never delays the webhook or the conversation start and sees no canaries', async (t) => {
-  const { createTracing } = await import('../src/trace.ts');
+  const { createTracing } = await import('#src/trace.js');
   const { requests, endpoint } = await hangingReceiver(t);
   const tracing = await createTracing({ url: `${endpoint}/v1/traces`, timeoutMs: 100 });
   assert.equal(tracing.enabled, true);
@@ -393,7 +393,7 @@ test(
   'real Collector receives the dispatch trace',
   { skip: !process.env.OTEL_SMOKE_ENDPOINT },
   async (t) => {
-    const { createTracing } = await import('../src/trace.ts');
+    const { createTracing } = await import('#src/trace.js');
     const tracing = await createTracing(traceConfig({ OTEL_EXPORTER_OTLP_ENDPOINT: process.env.OTEL_SMOKE_ENDPOINT }));
     assert.equal(tracing.enabled, true);
     const h = await setup(t, tracing);

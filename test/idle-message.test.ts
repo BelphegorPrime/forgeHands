@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { Notifier, createChannels } from '../src/notify/index.ts';
-import { idleMessage } from '../src/notify/texts.ts';
+import { loadConfig } from '#src/config.js';
+import { Notifier, createChannels } from '#src/notify/index.js';
+import { idleMessage } from '#src/notify/texts.js';
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
   OPENHANDS_API_URL: 'http://openhands:8000/',

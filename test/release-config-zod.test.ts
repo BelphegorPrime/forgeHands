@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../src/release-config.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '#src/release-config.js';
 
 // The decoders are not exported, so each rejected field is checked through its message: the field path and the rule it names.
 const ctx = { source: 'RELEASE_REPOS', repository: 'acme/app', field: 'deployment' } as const;

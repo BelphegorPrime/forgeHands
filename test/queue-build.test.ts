@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyControl } from '../src/agent/control.ts';
-import { buildQueue } from '../src/agent/queue.ts';
-import type { StuckRecord } from '../src/types.ts';
+import { applyControl } from '#src/agent/control.js';
+import { buildQueue } from '#src/agent/queue.js';
+import type { StuckRecord } from '#src/types.js';
 import { ctx, quiet, buildQueue as setup } from './helpers/direct.ts';
 
 const repository = 'o/a';

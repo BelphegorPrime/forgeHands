@@ -2,9 +2,9 @@
 // WAIT_FOR_SAME_FILES: tickets that declare the same files wait for each other.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { parseDeclaredFiles } from '../src/agent/files.ts';
-import { pathsOverlap } from '../src/utils/path-overlap.ts';
+import { loadConfig } from '#src/config.js';
+import { parseDeclaredFiles } from '#src/agent/files.js';
+import { pathsOverlap } from '#src/utils/path-overlap.js';
 import {
   env,
   event,

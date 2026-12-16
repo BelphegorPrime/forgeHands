@@ -4,10 +4,10 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { classifyHandback, handbackOf, pushLine, quoteOf } from '../src/agent/handback.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { classifyHandback, handbackOf, pushLine, quoteOf } from '#src/agent/handback.js';
+import { JobStore } from '#src/store/jobs.js';
+import { loadConfig } from '#src/config.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';

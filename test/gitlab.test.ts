@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { GitlabForge } from '../src/forge/gitlab/index.ts';
-import { agentApi, createForge, createTransport } from '../src/forge/index.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { GitlabForge } from '#src/forge/gitlab/index.js';
+import { agentApi, createForge, createTransport } from '#src/forge/index.js';
 
 const repo = 'group/sub/hello';
 const allowed = new Set([repo]);
@@ -928,7 +928,7 @@ test('reviews are read as native reviews: the verdict note names the commit, an 
 });
 
 test('the Merger in review mode accepts a GitLab approval of the head commit and refuses one of an older commit', async () => {
-  const { Merger } = await import('../src/agent/merge.ts');
+  const { Merger } = await import('#src/agent/merge.js');
   const make = (head) => {
     const notes = [review(1, 'rev', '## Verdict: OK\n' + 'evidence '.repeat(100), SHA, '2026-01-01T00:00:00Z')];
     const send = async (url) => ({

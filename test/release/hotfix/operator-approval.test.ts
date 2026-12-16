@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
 import { test } from 'node:test';
-import { hotfixApprovalTitle, readHotfixOperatorApproval } from '../../../src/release/hotfix/operator-approval.ts';
+import { hotfixApprovalTitle, readHotfixOperatorApproval } from '#src/release/hotfix/operator-approval.js';
 
 const workflowSha = 'a'.repeat(40);
 const binding = {

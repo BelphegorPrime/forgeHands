@@ -5,13 +5,13 @@ import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt, workspaceName, workspacePath } from '../src/agent/prompt.ts';
-import { nodeFs, Workspace } from '../src/agent/workspace.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { buildPrompt, workspaceName, workspacePath } from '#src/agent/prompt.js';
+import { nodeFs, Workspace } from '#src/agent/workspace.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;

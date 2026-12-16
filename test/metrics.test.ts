@@ -5,13 +5,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { Merger } from '../src/agent/merge.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics, known } from '../src/metrics.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { Merger } from '#src/agent/merge.js';
+import { loadConfig } from '#src/config.js';
+import { metrics, known } from '#src/metrics.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -148,7 +148,7 @@ test('the histogram has cumulative buckets, a sum and a count per kind', () => {
 });
 
 test('dry-run writes are counted', async () => {
-  const { DryLog } = await import('../src/dry.ts');
+  const { DryLog } = await import('#src/dry.js');
   new DryLog(quiet).record('owner/hello', 'POST', '/issues/1/comments', { body: 'x' });
   assert.equal(sample(metrics.render(), 'forgehands_dry_run_writes_total'), 1);
   assert.equal(sample(metrics.render(), 'forgehands_reminders_total'), 0);

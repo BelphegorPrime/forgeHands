@@ -4,15 +4,15 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { normalizeGiteaEvent } from '../src/forge/gitea/webhook.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   API,
   approvedEvent,

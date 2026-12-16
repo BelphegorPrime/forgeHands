@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readRiskDiff } from '../src/agent/risk-diff.ts';
-import { GiteaForge } from '../src/forge/gitea/index.ts';
-import { GitlabForge } from '../src/forge/gitlab/index.ts';
-import type { Forge, Transport } from '../src/types/forge.ts';
+import { readRiskDiff } from '#src/agent/risk-diff.js';
+import { GiteaForge } from '#src/forge/gitea/index.js';
+import { GitlabForge } from '#src/forge/gitlab/index.js';
+import type { Forge, Transport } from '#src/types/forge.js';
 
 const forge = { kind: 'forgejo' } as unknown as Forge;
 

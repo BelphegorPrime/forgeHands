@@ -4,13 +4,13 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { workspaceName } from '../src/agent/prompt.ts';
-import { historyRepositoryDir, historyRoot, RunHistory } from '../src/agent/run-history.ts';
-import { Workspace } from '../src/agent/workspace.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { DirectConfig, ForgeEvent } from '../src/types.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { workspaceName } from '#src/agent/prompt.js';
+import { historyRepositoryDir, historyRoot, RunHistory } from '#src/agent/run-history.js';
+import { Workspace } from '#src/agent/workspace.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { DirectConfig, ForgeEvent } from '#src/types.js';
 
 const repository = 'owner/hello';
 const repositoryDir = historyRepositoryDir(repository);

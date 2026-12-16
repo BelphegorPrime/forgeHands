@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { test } from 'node:test';
-import { attachWebSocket } from '../src/server/websocket.ts';
+import { attachWebSocket } from '#src/server/websocket.js';
 
 const KEY = Buffer.alloc(16, 1).toString('base64');
 

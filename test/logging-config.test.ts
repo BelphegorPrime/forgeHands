@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { parseLogging } from '../src/runtime/config/logging.ts';
+import { loadConfig } from '#src/config.js';
+import { parseLogging } from '#src/runtime/config/logging.js';
 
 const direct = {
   ALLOWED_REPOS: 'owner/repo',

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { decodeConfigHttpUrl, decodeJsonConfigObject } from '../src/config-decoders.ts';
-import { parseNotify } from '../src/notify/config.ts';
+import { loadConfig } from '#src/config.js';
+import { decodeConfigHttpUrl, decodeJsonConfigObject } from '#src/config-decoders.js';
+import { parseNotify } from '#src/notify/config.js';
 
 const direct = {
   ALLOWED_REPOS: 'owner/repo',

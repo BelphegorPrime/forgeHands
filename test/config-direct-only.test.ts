@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import { env } from './helpers/direct.ts';
 
 // The webhook mode was removed: its settings must stop the start, not be ignored, and the OpenHands API is required.

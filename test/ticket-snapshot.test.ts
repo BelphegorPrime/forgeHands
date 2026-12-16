@@ -3,8 +3,8 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RunHistory } from '../src/agent/run-history.ts';
-import { collectTicketSnapshot } from '../src/agent/ticket-snapshot.ts';
+import { RunHistory } from '#src/agent/run-history.js';
+import { collectTicketSnapshot } from '#src/agent/ticket-snapshot.js';
 
 const now = Date.parse('2026-12-11T19:00:00Z');
 const repo = 'owner/repo';

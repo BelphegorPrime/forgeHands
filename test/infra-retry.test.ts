@@ -2,18 +2,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { loadConfig } from '#src/config.js';
+import { JobStore } from '#src/store/jobs.js';
+import { metrics } from '#src/metrics.js';
 import {
   INFRA_RETRY_DELAYS_MS,
   PROVIDER_RETRY_INTERVAL_MS,
   PROVIDER_RETRY_WINDOW_MS,
   retryInfra,
   silentModelMinutes,
-} from '../src/agent/infra-failure.ts';
-import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
+} from '#src/agent/infra-failure.js';
+import { ERROR_RETRY_DELAY_MS } from '#src/agent/run-states.js';
 import {
   API,
   buildQuota,
