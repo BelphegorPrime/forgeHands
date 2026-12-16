@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The revert rate (src/agent/revert-rate.ts): reverted merges over merges of 30 days, the gauge, the status page and REVERT_RATE_ALERT.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { markReverted, revertRate } from '#src/agent/revert-rate.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples, metrics } from '#src/metrics.js';
@@ -93,7 +93,7 @@ async function build(extra = {}, notifier = undefined) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher };
 }
 // A merge ForgeHands made of pull request n, `ago` ms before now, and the done run of its ticket (so that a revert can start it again).

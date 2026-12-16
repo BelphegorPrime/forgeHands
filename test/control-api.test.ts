@@ -1,10 +1,10 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { LimitsSnapshot } from '#src/agent/control-limits.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { statusSessionCookie } from '#src/server/auth.js';
@@ -41,7 +41,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, logger, now);
+  const dispatcher = createDispatcher(config, jobs, upstream, logger, now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -197,7 +197,7 @@ test('temporary limits through HTTP persist, survive restart, expire once and ca
     actor: 'CONTROL_TOKEN',
     reason: 'smaller deployment window',
   });
-  const resumed = new Dispatcher(
+  const resumed = createDispatcher(
     config,
     resumedJobs,
     async () => {

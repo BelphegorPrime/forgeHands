@@ -1,11 +1,11 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { historyRoot, RunHistory } from '#src/agent/run-history.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
@@ -214,7 +214,7 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
     }
     return json({});
   };
-  const dispatcher = new Dispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
   const capture = dispatcher.runHistory.capture.bind(dispatcher.runHistory);
   dispatcher.runHistory.capture = (...args) => {
     const write = capture(...args);

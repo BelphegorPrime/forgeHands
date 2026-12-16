@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // NUDGE_AT_PERCENT: a worker run that has used its share of the iteration limit without a pushed branch is told once to stop exploring and push.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 
@@ -116,7 +116,7 @@ async function setup(extra = {}) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh, forge, logger };
 }
 

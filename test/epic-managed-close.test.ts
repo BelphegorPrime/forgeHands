@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // EPIC_MANAGED_REPOS holds Epic closure at both auto-close callbacks: the merge-driven close and the default-branch push.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -39,7 +39,7 @@ test('the signed approval merges but holds managed Epics at the merge callback',
     const jobs = new JobStore(join(ctx.dir, 'jobs-' + ctx.appCount++ + '.json'));
     await jobs.load();
     if (ledger) jobs.add({ key: repo + '#26:ai:plan', label: 'ai:plan', event: event('ai:plan', 26), status: 'done' });
-    const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+    const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
     const server = createApp(config, store, undefined, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {

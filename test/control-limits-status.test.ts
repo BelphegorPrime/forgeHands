@@ -1,9 +1,9 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -37,7 +37,7 @@ async function serve(t: TestContext, now: () => number) {
   const upstream = async () => {
     throw Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, logger, now);
+  const dispatcher = createDispatcher(config, jobs, upstream, logger, now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

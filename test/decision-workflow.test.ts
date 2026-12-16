@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The decision inbox (DECISION_INBOX=1): a final hand-back becomes a typed retry decision, and only HUMAN_LOGIN or a control call answers it.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { auditMarker, DECISION_WINDOW_MS, handbackDecisionId } from '#src/agent/decision-workflow.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
@@ -129,7 +129,7 @@ async function setup({ extra = {}, labels = ['ai:ready'] } = {}) {
   const api = fakeApi(state, runs);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   await dispatcher.enqueue(event('ai:ready', 26));
   await dispatcher.tick();
   const job = jobs.list()[0];

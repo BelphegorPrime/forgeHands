@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Operator prerequisites (OPERATOR_LABEL): the planner's prompt, an operator ticket that starts no run and is told once, and a worker whose ticket
 // waits for the operator ticket it made, which is not a failed delivery.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { isOperatorTicket, isPlannerRoute, operatorPlannerLines, operatorWorkerLines } from '#src/agent/operator.js';
 import { buildPrompt, OPERATOR_QUESTION_MARKER } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
@@ -119,7 +119,7 @@ async function build(extra = {}) {
     quiet,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock, notifier);
   const starts = () => runs.filter((call) => call.method === 'POST' && call.path.startsWith('/api/conversations'));
   return { config, jobs, dispatcher, runs, starts, states: openhands.states };
 }

@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // REVERT_ON_RED compares the red check with the commit before the merge: a failure that was already there is not reverted, and a failure that
 // was green before the merge gets one rerun of its run (RERUN_TIMEOUT_MINUTES) before the revert.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 
@@ -129,7 +129,7 @@ async function build() {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   jobs.merges.push({
     repository: repo,
     number: 27,

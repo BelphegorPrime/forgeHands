@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The nudge is a message to a running conversation, which answers after the agent's current step: it gets NUDGE_TIMEOUT_SECONDS, is delivered in the
 // background, and a timeout is checked in the events (by a marker) before any resend.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { beforeEach, afterEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 
@@ -126,7 +126,7 @@ async function setup({ timeoutMs = 50, nudgeTimeoutMs = 300 } = {}) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh };
 }
 

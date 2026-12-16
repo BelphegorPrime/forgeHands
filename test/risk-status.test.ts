@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures are deliberately loose; src/ is checked strictly.
 // Risk snapshots on the status and dashboard views: bounded, newest-first, under the current policy revision, and closed
 // to unauthorized callers. The route tests drive the real local HTTP server.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { buildStatus, RISK_ASSESSMENTS_LIMIT, riskAssessments } from '#src/server/status.js';
@@ -69,7 +69,7 @@ async function setup(t, extra = {}) {
   const upstream = async () => {
     throw new Error('the status view must not read a forge');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => Date.now());
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => Date.now());
   return { dir, config, jobs, dispatcher };
 }
 

@@ -1,5 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Merging an approved pull request: MERGE_POLICY, MERGE_METHOD, WIP titles, mergeability and protected paths.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
@@ -7,7 +8,6 @@ import { createHmac } from 'node:crypto';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 import { globToRegExp } from '#src/utils/glob.js';
@@ -347,7 +347,7 @@ test('a round or a review takes back the earlier approval first', async () => {
   const config = loadConfig(env(withMerge()));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     (url, request) =>
@@ -366,7 +366,7 @@ test('the webhook merges an approved agent pull request and says so', async () =
   await store.load();
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
   const server = createApp(config, store, undefined, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = async (labels, delivery) => {
@@ -437,7 +437,7 @@ test('the signed approval still merges but holds managed Epic or unknown issue c
     await store.load();
     const jobs = new JobStore(join(ctx.dir, 'jobs-' + ctx.appCount++ + '.json'));
     await jobs.load();
-    const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+    const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
     const server = createApp(config, store, undefined, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {

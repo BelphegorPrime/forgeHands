@@ -1,4 +1,5 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -8,7 +9,6 @@ import { createHmac } from 'node:crypto';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { Merger } from '#src/agent/merge.js';
 import { loadConfig } from '#src/config.js';
 import { metrics, known } from '#src/metrics.js';
@@ -71,7 +71,7 @@ async function build(extra) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => clock);
   return { config, jobs, dispatcher };
 }
 const event = (label, number = 1) => ({

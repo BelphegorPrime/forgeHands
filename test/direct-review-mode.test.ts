@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Review mode: native reviews as the verdict (VERDICT_SOURCE, REQUIRED_APPROVALS).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
@@ -339,7 +339,7 @@ test('review events are not events at all in comment mode', async () => {
     store,
     undefined,
     quiet,
-    new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock),
+    createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock),
   );
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
@@ -400,7 +400,7 @@ test('a reviewer route hands its own Forgejo token to its conversation as FORGEJ
   );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   jobs.add({
     key: 'owner/hello#26:ci:success:abcdef01',
     label: 'ci:success',
@@ -435,7 +435,7 @@ test('every start always gets a ForgeHands-owned GIT_CONFIG_GLOBAL below WORKSPA
   const config = loadConfig(env({ AGENT_SECRETS: '', WORKSPACE_DIR: '/workspace/checkouts' }));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:ready', 7));
   await dispatcher.tick();
   const body = starts()[0].body;
@@ -471,7 +471,7 @@ test('a configured GIT_CONFIG_GLOBAL is overridden by the per-start path', async
   );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:ready', 9));
   await dispatcher.tick();
   const secrets = starts()[0].body.secrets;
@@ -528,7 +528,7 @@ test('a second reviewer is a second route on ci_success: each starts once per co
     }),
   );
   const api = fakeApi();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     (url, request) =>
@@ -614,7 +614,7 @@ async function startNativeReview(previous?, rebuttalCommentId?: number) {
     ['GET ' + API + '/issues/34/labels']: [],
   });
   const api = fakeApi();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)),

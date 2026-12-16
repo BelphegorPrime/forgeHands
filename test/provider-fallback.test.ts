@@ -1,10 +1,10 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
 // A provider failure on a tier whose route has fallback_to holds that tier and restarts the job on the fallback route at once.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { applyControl } from '#src/agent/control.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '#src/agent/run-watcher.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
@@ -29,7 +29,7 @@ async function build(extra = {}, route = {}, free = {}) {
       return { ok: true, status: 200, json: async () => ({ items: unavailable }) };
     return api(url, request);
   };
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 const running = (jobs, extra = {}) =>
   jobs.add({
@@ -288,7 +288,7 @@ test('real dispatcher publishes the durable provider outage and the exact recove
   assert.deepEqual(transitions(), [opened], 'hydration and the status projection emit no transition');
   const api = fakeApi();
   const forge = fakeForgejo({});
-  const restarted = new Dispatcher(
+  const restarted = createDispatcher(
     config,
     restored,
     (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)),

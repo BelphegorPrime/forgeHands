@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The operator's acts in the audit timeline: a hand-over, the answers and expiry of a decision, and the control actions (accepted and
 // refused). Each event is keyed so that observing it twice, or after a restart, adds nothing; no free text of a human is ever recorded.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { DECISION_WINDOW_MS, DecisionWorkflow } from '#src/agent/decision-workflow.js';
 import {
   controlAuditInput,
@@ -102,7 +102,7 @@ async function ledger(extra = {}) {
   const api = fakeApi(state, runs);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forge(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   return { config, file, jobs, dispatcher, state, runs };
 }
 

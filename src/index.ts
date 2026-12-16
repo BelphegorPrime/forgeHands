@@ -1,6 +1,7 @@
 import { createForgeHandsServices } from './runtime/services.ts';
 import { tracingService } from './runtime/tokens.ts';
-import { Dispatcher } from './agent/dispatch.ts';
+import type { Dispatcher } from './agent/dispatch.ts';
+import { registerDispatcher } from './runtime/dispatcher.ts';
 import { notifyChannels } from './notify/config.ts';
 import { createApp } from './server/app.ts';
 import { createConfiguredForge } from './forge/index.ts';
@@ -63,8 +64,7 @@ if (jobs) {
   if (config.hotfixStageRoute)
     await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
   // The scope builds the dispatcher with its injected services and disposes it at shutdown.
-  scope.singleton(Dispatcher);
-  dispatcher = scope.resolve(Dispatcher);
+  dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
 }
 const server = createApp(config, store, fetch, logger, dispatcher);

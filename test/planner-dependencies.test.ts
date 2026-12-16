@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 import {
@@ -55,7 +55,7 @@ async function buildPlanner(routes, extra = {}) {
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  return { jobs, forgejo, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 
 test('planner label on ticket with open dependency waits instead of starting', async () => {

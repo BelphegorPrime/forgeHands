@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { hasStatusSession, hasToken, statusSessionCookie } from '#src/server/auth.js';
@@ -266,7 +266,7 @@ test('status publishes unchanged-head counts in JSON and the summary table', asy
 async function serve(extra, withEmpty = false) {
   const config = loadConfig(env(extra));
   const jobs = ledger(withEmpty);
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -609,7 +609,7 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
   add(14, { cost: 99 });
   jobs.markClosed(repo + '#14');
   add(15, {});
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -733,7 +733,7 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
 test('ForgeHands notes merges, blocks and splits on the ticket; a human merge does not overwrite its own', () => {
   const config = loadConfig(env());
   const jobs = ledger();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -1019,7 +1019,7 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
   let answered = false;
   const calls = [];
   const jobs = new JobStore(join(dir, 'operator-inbox-status.json'));
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async (url, init) => {

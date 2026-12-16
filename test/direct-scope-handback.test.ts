@@ -1,9 +1,9 @@
 // @ts-nocheck -- shares the direct dispatch fixtures.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 import {
@@ -51,7 +51,7 @@ function setup({ custom = {}, extra = {}, identity = () => undefined } = {}) {
     ['GET ' + API + '/issues/1/dependencies']: [],
     ['GET ' + API + '/pulls/34']: { state: 'open', merged: false, head: { sha: 'a'.repeat(40) } },
   });
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async (url, request) => {

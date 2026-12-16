@@ -1,9 +1,9 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, quiet, repo } from './helpers/direct.ts';
@@ -72,7 +72,7 @@ function fixture(t) {
   async function dispatcher(settings = {}) {
     const jobs = new JobStore(file);
     await jobs.load();
-    return new Dispatcher(loadConfig(env(settings)), jobs, send, quiet, () => now);
+    return createDispatcher(loadConfig(env(settings)), jobs, send, quiet, () => now);
   }
   async function archive(run = {}) {
     const host = await dispatcher();

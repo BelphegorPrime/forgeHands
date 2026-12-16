@@ -2,12 +2,12 @@
 // Stuck pull requests: (1) the last allowed round that ends with a NOT OK verdict on its head hands the pull request to a human at once;
 // (2) the stuck-PR watchdog of the review sweep (STUCK_PR_MINUTES) blocks an agent pull request that nothing moves on from, once per head;
 // (3) tickets that wait behind a blocked pull request are marked on the status page, in the idle summary and in the gauges.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples, metrics } from '#src/metrics.js';
 import { Notifier } from '#src/notify/index.js';
@@ -188,7 +188,7 @@ async function build(extra = {}, immediate = ['blocked']) {
     quiet,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, logger(), () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger(), () => clock, notifier);
   return { config, jobs, dispatcher, channel };
 }
 const logs = [];

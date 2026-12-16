@@ -1,5 +1,6 @@
 // The clone breaker: its transitions, its durable ledger record and the recovery rules. The clock is the test's, so the ten-minute window,
 // the hold and the trial deadline are exercised without waiting.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -14,7 +15,6 @@ import {
 } from '#src/agent/clone-breaker.js';
 import type { CloneFailureReport } from '#src/agent/clone-breaker.js';
 import { INFRA_RETRY_DELAYS_MS } from '#src/agent/infra-failure.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 import { Notifier } from '#src/notify/index.js';
@@ -411,7 +411,7 @@ test('clone handbacks pause scheduling across repositories, survive restarts and
   const restart = async () => {
     const jobs = new JobStore(file, logger);
     await jobs.load();
-    return new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+    return createDispatcher(config, jobs, send, logger, () => clock, notifier);
   };
   let dispatcher = await restart();
   const record = () =>

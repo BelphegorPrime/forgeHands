@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The root request number of a job: the smallest issue number on its chain of `Part of #n` parents.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { parentOf, rootNumber, splitDepth } from '#src/agent/root-age.js';
 import { ctx, quiet, env, fakeApi, event, buildQueue, startOrder } from './helpers/direct.ts';
@@ -181,7 +181,7 @@ test('a ticket that is part of another is queued with the root of its chain', as
       };
     return { ok: true, status: 200, json: async () => [] };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const sub = event('ai:ready', 20);
   sub.issue.body = 'Part of #5\n\n## Goal';
   assert.equal((await dispatcher.enqueue(sub)).status, 'queued');

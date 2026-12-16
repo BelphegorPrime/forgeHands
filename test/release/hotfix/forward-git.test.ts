@@ -1,3 +1,4 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { ForgejoForge, forgejoTransport } from '#src/forge/forgejo/index.js';
 import { forgejoOn, hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
@@ -224,7 +224,7 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
   });
   mkdirSync(config.dataFile + '.hotfix-holds', { mode: 0o700 });
   const workerCalls: string[] = [];
-  const dispatch = new Dispatcher(
+  const dispatch = createDispatcher(
     config,
     ledger,
     async (target, request) => {

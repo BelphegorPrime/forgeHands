@@ -1,3 +1,4 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -137,7 +138,7 @@ async function startFixture(t: TestContext, extraEnv: Record<string, string> = {
   ) as DirectConfig;
   const jobs = new JobStore(jobsFile);
   await jobs.load();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     send,

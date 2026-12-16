@@ -1,9 +1,9 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 import { ticketKey } from '#src/utils/keys.js';
@@ -81,7 +81,7 @@ async function run({
       reviews: [],
     });
   }
-  const dispatcher = new Dispatcher(config, jobs, forge.send as unknown as typeof fetch, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, forge.send as unknown as typeof fetch, quiet, () => clock);
   const handed: { text: string; reason: string }[] = [];
   dispatcher.epicGaps.hooks.hand = async (_event, text, reason) => {
     handed.push({ text, reason });

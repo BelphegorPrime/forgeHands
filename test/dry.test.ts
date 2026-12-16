@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { Merger } from '#src/agent/merge.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
@@ -127,7 +127,7 @@ test('dry run: a job is judged and scheduled, ends as dry with its prompt, and n
   const dry = double({ strict: true });
   const config = loadConfig(env({ DRY_RUN: '1' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(config, jobs, dry.send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, dry.send, quiet, () => clock);
   assert.equal((await dispatcher.enqueue(issue(dryRepo))).status, 'queued');
   await dispatcher.tick();
   const [job] = jobs.list();
@@ -147,7 +147,7 @@ test('dry run: a failure report and an archive write nothing', async () => {
   const dry = double({ strict: true });
   const config = loadConfig(env({ DRY_RUN: '1', ARCHIVE_AFTER_DAYS: '1' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(config, jobs, dry.send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, dry.send, quiet, () => clock);
   const job = jobs.add({
     key: dryRepo + '#1:ai:ready',
     label: 'ai:ready',
@@ -174,7 +174,7 @@ test('DRY_RUN_REPOS: the listed repository is dry, the other runs live', async (
   const both = double({ strict: false });
   const config = loadConfig(env({ DRY_RUN: '1', DRY_RUN_REPOS: dryRepo }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(config, jobs, both.send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, both.send, quiet, () => clock);
   await dispatcher.enqueue(issue(dryRepo, 1));
   await dispatcher.enqueue(issue(live, 2));
   await dispatcher.tick();
@@ -222,7 +222,7 @@ test('dry run: a bot pull request is merged and reviewed as a dry run too, nothi
   );
   assert.deepEqual(dry.writes(), []);
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   const ci = {
     type: 'ci.success',
     label: 'ci:success',

@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Priority inheritance (PRIORITY_INHERIT): an open dependency sorts with the priority of the ticket it blocks (#248).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { ctx, quiet, env, event, fakeApi, startOrder, starts } from './helpers/direct.ts';
 
@@ -25,7 +25,7 @@ async function setUp(extra, api = fakeApi()) {
   );
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  return { jobs, dispatcher: new Dispatcher(config, jobs, api, quiet, () => ctx.clock) };
+  return { jobs, dispatcher: createDispatcher(config, jobs, api, quiet, () => ctx.clock) };
 }
 const ticket = (number) => event('ai:ready', number, { repository: REPO });
 // A queued ticket; `created` orders the queue (the earlier one is the older ticket).

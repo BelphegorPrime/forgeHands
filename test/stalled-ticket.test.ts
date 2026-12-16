@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The ticket watchdog (TICKET_STALL_MINUTES, ReviewSweep.watchStalled): an open ticket whose last run ended without a delivery is started once more,
 // the second time the human is called; the parent-comment hand-back itself is covered in direct.test.ts.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { stallLine } from '#src/agent/review-sweep.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples, metrics } from '#src/metrics.js';
@@ -92,7 +92,7 @@ function build(extra = {}, ticket = {}) {
       return { ok: true, status: 201, json: async () => ({ id: 1, name: 'x' }) };
     return { ok: false, status: 404 };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   return {
     config,
     jobs,

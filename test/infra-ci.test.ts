@@ -2,10 +2,10 @@
 // A red CI run that failed on the infrastructure is rerun a bounded number of times, then handed over once.
 // The real Forgejo answer of GET /repos/{repo}/commits/{sha}/status carries statuses[].description, which is what the classifier reads
 // (checked read-only against the live forge); the fake below answers the same shape. rerunRun is never called against the real forge.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
@@ -39,7 +39,7 @@ async function setup(statuses, { rerun = true, failRerun = false } = {}) {
     const config = loadConfig(env(withCi()));
     const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
     await jobs.load();
-    const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+    const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
     if (!rerun) dispatcher.forge.rerunRun = undefined;
     return { jobs, dispatcher };
   };

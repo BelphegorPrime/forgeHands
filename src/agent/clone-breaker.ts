@@ -164,7 +164,10 @@ export class CloneBreaker {
       if (record.state === 'closed') {
         const conversations = new Set(record.failures.map((entry) => entry.conversation));
         const repositories = new Set(record.failures.map((entry) => entry.repository));
-        if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES) {
+        if (
+          conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS &&
+          repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES
+        ) {
           machine.trip(record, now, TIMING);
           record.incident += 1;
           record.notified = false;

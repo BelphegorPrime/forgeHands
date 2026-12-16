@@ -36,7 +36,8 @@ export async function rootNumber(
   return root;
 }
 
-const SPLIT_COMMENT = /^ForgeHands: the run for (\S(?:.*\S)?) ended with "(max_iterations|stuck|timeout)", so the ticket is probably too big for one run\. It goes to the planner \((\S(?:.*\S)?)\) to be split into slices\.$/;
+const SPLIT_COMMENT =
+  /^ForgeHands: the run for (\S(?:.*\S)?) ended with "(max_iterations|stuck|timeout)", so the ticket is probably too big for one run\. It goes to the planner \((\S(?:.*\S)?)\) to be split into slices\.$/;
 
 export async function splitDepth(
   forge: Pick<Forge, 'getIssue' | 'agentLogin' | 'listComments'>,
@@ -73,8 +74,11 @@ export async function splitDepth(
     if (marked) continue;
     if (!identityRead) {
       identityRead = true;
-      try { login = (await forge.agentLogin?.())?.toLowerCase() ?? null; }
-      catch (error) { logger.error('could not read agent identity for split depth of #' + number + ':', (error as Error)?.message); }
+      try {
+        login = (await forge.agentLogin?.())?.toLowerCase() ?? null;
+      } catch (error) {
+        logger.error('could not read agent identity for split depth of #' + number + ':', (error as Error)?.message);
+      }
     }
     if (!login) continue;
     const pages = new Set<string>();
@@ -85,12 +89,20 @@ export async function splitDepth(
         const signature = JSON.stringify(comments);
         if (pages.has(signature)) break;
         pages.add(signature);
-        if (comments.some(comment => comment.user?.login?.toLowerCase() === login && SPLIT_COMMENT.test(comment.body.split(/\r?\n/, 1)[0]))) {
+        if (
+          comments.some(
+            (comment) =>
+              comment.user?.login?.toLowerCase() === login && SPLIT_COMMENT.test(comment.body.split(/\r?\n/, 1)[0]),
+          )
+        ) {
           depth++;
           break;
         }
       } catch (error) {
-        logger.error('could not read comments on #' + parent + ' for split depth of #' + number + ':', (error as Error)?.message);
+        logger.error(
+          'could not read comments on #' + parent + ' for split depth of #' + number + ':',
+          (error as Error)?.message,
+        );
         break;
       }
     }

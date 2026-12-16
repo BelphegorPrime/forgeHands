@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The private audit timeline, its export and the replay, over real HTTP on loopback: the access gate, the query and cursor rules,
 // the NDJSON encoding, and what an error response may and may not echo.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { answerAudit } from '#src/server/audit.js';
 import { createApp } from '#src/server/app.js';
@@ -64,7 +64,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, issues: number[] 
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => Date.UTC(2026, 0, 3));
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => Date.UTC(2026, 0, 3));
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

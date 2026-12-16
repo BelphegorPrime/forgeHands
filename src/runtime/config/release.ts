@@ -74,8 +74,10 @@ export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseR
     );
     // A pin changes only after the artifact is proven, and the template must name the artifact's own line, so nothing else of a file moves.
     if (deployment !== undefined) {
-      if (artifact === undefined) releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
-      if (deployment.repository.toLowerCase() === key) releaseError(key, 'deployment.repository', 'must differ from the repository');
+      if (artifact === undefined)
+        releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
+      if (deployment.repository.toLowerCase() === key)
+        releaseError(key, 'deployment.repository', 'must differ from the repository');
       const pinOk =
         artifact.kind === 'container'
           ? deployment.pinPattern === 'image: ' + artifact.image + ':{version}'

@@ -1,5 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // An open epic can go back to the planner while gaps shrink, then to the human once per head of the default branch.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -97,7 +98,7 @@ async function build(extra = {}, notifier) {
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock, notifier);
   return { config, jobs, forgejo, dispatcher };
 }
 
@@ -1299,7 +1300,7 @@ test('fileGaps second call after ledger reload creates nothing; distinct head cl
   const t2 = {
     ...t,
     jobs: reloaded,
-    dispatcher: new Dispatcher(
+    dispatcher: createDispatcher(
       t.config,
       reloaded,
       (u, r) => (String(u).startsWith('https://forge.example/') ? t.forgejo.send(u, r) : fakeApi()(u, r)),

@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The dispatcher's slice of the clone breaker: transitions are counted, one hand-over per incident, the claim survives a restart.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig } from '#src/config.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
 import { JobStore } from '#src/store/jobs.js';
 import { Notifier } from '#src/notify/index.js';
@@ -63,7 +63,7 @@ async function build(notifier) {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'jobs.json'), quiet);
   await jobs.load();
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, noNetwork, quiet, () => clock, notifier) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, noNetwork, quiet, () => clock, notifier) };
 }
 const report = (conversation, repository = 'owner/a', failureClass = 'clone_failed') => ({
   class: failureClass,

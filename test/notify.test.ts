@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { Merger } from '#src/agent/merge.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
@@ -129,7 +129,7 @@ async function dispatching(extra, channel = fakeChannel(), immediate) {
     jobs,
     forgejo,
     channel,
-    dispatcher: new Dispatcher(config, jobs, forgejo.send, quiet, () => clock, notifier(channel, immediate)),
+    dispatcher: createDispatcher(config, jobs, forgejo.send, quiet, () => clock, notifier(channel, immediate)),
   };
 }
 
@@ -415,7 +415,7 @@ test('a dry run (DRY_RUN) of the dispatcher notifies nobody', async () => {
   const channel = fakeChannel();
   const config = loadConfig(env({ ...SMTP, NOTIFY_IMMEDIATE: 'blocked', DRY_RUN: '1' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     fakeForgejo(routes()).send,

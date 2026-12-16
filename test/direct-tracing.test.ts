@@ -1,4 +1,5 @@
 // @ts-nocheck -- the scenario uses loose fixture envelopes; src/ is checked strictly.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -11,7 +12,6 @@ import { type TestContext, test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '@opentelemetry/api';
 import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -123,7 +123,7 @@ async function setup(
   );
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock.at, undefined, tracing);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock.at, undefined, tracing);
   const store = new DeliveryStore(config.dataFile);
   const server = createApp(config, store, undefined, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -262,7 +262,7 @@ test('a job recovered after restart starts a new root and reports recovered_or_i
   await copyFile(join(h.dir, 'jobs.json'), snapshot);
   const restoredJobs = new JobStore(snapshot);
   await restoredJobs.load();
-  const restarted = new Dispatcher(h.config, restoredJobs, h.send, quiet, () => h.clock.at, undefined, recovered);
+  const restarted = createDispatcher(h.config, restoredJobs, h.send, quiet, () => h.clock.at, undefined, recovered);
   assert.equal(restoredJobs.list('queued').length, 1);
   h.clock.at += 1_000;
   await restarted.changeControl('resume', {}, 'trace test');

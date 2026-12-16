@@ -44,7 +44,9 @@ export class HumanTakeover {
     if (spent.length || resetReview) {
       for (const job of spent) job.round_reset = true;
       await this.host.jobs.persist(this.host.now());
-      this.host.logger.error(this.host.issueKey(event) + ': ' + login + ' acted on the pull request, the rounds start again');
+      this.host.logger.error(
+        this.host.issueKey(event) + ': ' + login + ' acted on the pull request, the rounds start again',
+      );
     }
     // The block (BLOCKED_LABEL) has other causes than used-up rounds too (a review that ended twice without a verdict, an approval that was not
     // trusted, a failed run): none of them outlasts the human looking at the pull request, and a merge refuses while the label is on.

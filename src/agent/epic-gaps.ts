@@ -43,13 +43,7 @@ export interface EpicGapHooks {
 }
 
 export type EpicGapOutcome =
-  | 'not_checkable'
-  | 'no_forge_access'
-  | 'closed'
-  | 'unreadable'
-  | 'same_sha'
-  | 'replanned'
-  | 'handed';
+  'not_checkable' | 'no_forge_access' | 'closed' | 'unreadable' | 'same_sha' | 'replanned' | 'handed';
 // What a finished replan run (or the sweep for a stalled one) decided: nothing, the sub-issues it created wait, the epic is reviewed once more,
 // or the human was called.
 export type ReplanOutcome = 'skipped' | 'unreadable' | 'waiting' | 'filed_gaps' | 'rereviewed' | 'handed_no_plan';

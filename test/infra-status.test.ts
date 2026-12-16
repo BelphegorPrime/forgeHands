@@ -1,9 +1,9 @@
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -62,7 +62,7 @@ test('status counts infrastructure retries separately and keeps queued retries a
     infra_retry: 1,
     infra_failures: { ci: 1 },
   });
-  const dispatcher = new Dispatcher(config, jobs, fetch, console, () => now);
+  const dispatcher = createDispatcher(config, jobs, fetch, console, () => now);
   const server = createApp(config, new DeliveryStore(config.dataFile), undefined, console, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));

@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Closing the original pull request for the planner, a security reviewer user, refused closes and BOT_REPOS.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import {
   ctx,
@@ -135,7 +135,7 @@ test('a security review route may have a Forgejo user of its own: its token goes
   );
   const jobs = new JobStore(join(ctx.dir, 'sec-token.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   jobs.add({
     key: repo + '#26:sensitive:review:abcdef01',
     label: 'sensitive:review',
@@ -182,7 +182,7 @@ test('a ticket the forge refuses to close does not stop the others, and is not t
     ['POST ' + API + '/issues/53/comments']: {},
     ['POST ' + API + '/issues/54/comments']: {},
   });
-  const dispatcher = new Dispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
   assert.equal(
     await dispatcher.closeMergedTickets(movedEvent()),
     1,

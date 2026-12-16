@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The scheduler's clone breaker gate: while the breaker is not closed no new start leaves the queue, the hold has exactly one half-open trial,
 // and a trial that cannot be confirmed reopens instead of leaving a second start behind.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { Notifier } from '#src/notify/index.js';
 import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
@@ -117,7 +117,7 @@ async function setup(extra = {}, file = 'jobs-' + ++fileCount + '.json') {
     logger,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher, oh, logger };
 }
 

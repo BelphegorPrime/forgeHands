@@ -1,4 +1,5 @@
 // @ts-nocheck -- the scheduler path is driven with the loose direct-mode fixtures, as the other tests in test/ do.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { test, type TestContext } from 'node:test';
 import { strict as assert } from 'node:assert/strict';
 import { once } from 'node:events';
@@ -159,7 +160,7 @@ async function setup(
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const logs: string[] = [];
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     fakeApi(),

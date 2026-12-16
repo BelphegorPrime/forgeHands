@@ -37,7 +37,11 @@ export class ControlChanges {
   }
 
   // The accepted action is an audit event of its own, written after the state change (best effort).
-  private audit(action: ControlAuditAction, scope: { repository?: string; route?: string }, outcome: 'accepted' | 'rejected') {
+  private audit(
+    action: ControlAuditAction,
+    scope: { repository?: string; route?: string },
+    outcome: 'accepted' | 'rejected',
+  ) {
     try {
       this.host.jobs.recordAudit(controlAuditInput(action, scope, outcome, this.host.now()));
     } catch (error) {

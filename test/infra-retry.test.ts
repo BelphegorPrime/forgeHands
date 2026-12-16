@@ -1,8 +1,8 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
 import { metrics } from '#src/metrics.js';
@@ -284,7 +284,7 @@ async function buildSilentFallback(events) {
     if (target.pathname.endsWith('/events/search')) return Response.json({ items: events });
     return api(url, request);
   };
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 async function runningWorker(events, resumed = false, { minutes = 30, build = buildQuota } = {}) {
   const t = await build(events);

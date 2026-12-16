@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 import { buildStatus } from '#src/server/status.js';
@@ -147,7 +147,7 @@ async function setup(extra = {}) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, oh, forge, send, logger };
 }
 
@@ -716,7 +716,7 @@ test('a paused run found after a restart of ForgeHands is resumed from the ledge
   await t.jobs.persist(clock);
   const jobs = new JobStore(t.jobs.file);
   await jobs.load();
-  const again = new Dispatcher(t.config, jobs, t.send, t.logger, () => clock);
+  const again = createDispatcher(t.config, jobs, t.send, t.logger, () => clock);
   assert.equal(jobs.list()[0].status, 'running', 'still running in the ledger');
   await again.tick();
   const restored = jobs.list()[0];
@@ -781,7 +781,7 @@ test('a resumed job survives a restart: the count and the pending state come bac
   await t.jobs.persist(clock);
   const jobs = new JobStore(t.jobs.file);
   await jobs.load();
-  const again = new Dispatcher(t.config, jobs, t.send, t.logger, () => clock);
+  const again = createDispatcher(t.config, jobs, t.send, t.logger, () => clock);
   const restored = jobs.list()[0];
   assert.equal(restored.resumes, 1);
   assert.equal(restored.resumed_from, 'stuck');

@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Paused runs, issue dependencies, the epic review and the status page per issue.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { buildStatus, renderStatus } from '#src/server/status.js';
@@ -47,7 +47,7 @@ test('a paused conversation is resumed on its conversation and keeps its slot un
           json: async () => ({ number: 26, state: 'open', labels: [{ id: 3, name: 'ai:ready' }] }),
         }
       : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(event('ai:ready', 26))).status, 'queued');
   await dispatcher.tick();
   const job = jobs.list()[0];

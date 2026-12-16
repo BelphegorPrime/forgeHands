@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Safety nets for merges without a human: the hold of two-key merges (TWO_KEYS_HOLD_MINUTES, HOLD_LABEL), the daily limit and revert on red.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 import { buildStatus } from '#src/server/status.js';
@@ -142,7 +142,7 @@ function harness(
   const fake = forge(state);
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs.json'));
-  const dispatcher = new Dispatcher(config, jobs, fake.send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fake.send, logger, () => clock);
   return { config, jobs, dispatcher, state, ...fake };
 }
 const approved = () => ({
@@ -237,7 +237,7 @@ test('hold: the hold survives a restart: the ledger keeps the time, the timer me
   const reloaded = new JobStore(join(dir, 'jobs.json'));
   await reloaded.load();
   assert.equal(reloaded.holds.get(prKey(repo, 34)).merge_after, until, 'the end of the hold comes back unchanged');
-  const dispatcher = new Dispatcher(h.config, reloaded, h.send, quiet, () => clock);
+  const dispatcher = createDispatcher(h.config, reloaded, h.send, quiet, () => clock);
   clock += 10 * MINUTE;
   await dispatcher.tick();
   assert.equal(merged(h), false, 'a restart does not shorten the hold');
@@ -337,7 +337,7 @@ test('daily limit: a merge is recorded with its commit (read after the merge) an
   const reloaded = new JobStore(join(dir, 'jobs.json'));
   await reloaded.load();
   assert.equal(reloaded.merges.length, 1);
-  const dispatcher = new Dispatcher(h.config, reloaded, h.send, quiet, () => clock);
+  const dispatcher = createDispatcher(h.config, reloaded, h.send, quiet, () => clock);
   assert.equal(dispatcher.merger.twoKeysToday(repo), 1);
 });
 

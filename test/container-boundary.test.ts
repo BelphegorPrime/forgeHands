@@ -37,11 +37,11 @@ test('only the composition root creates a scope, resolves from it or imports its
   assert.deepEqual(offenders, []);
 });
 
-test('reflect-metadata is loaded only where the container is used', () => {
-  const allowed = new Set(['src/runtime/container.ts', 'src/agent/dispatch.ts']);
-  const offenders = sources().filter(
-    (file) => /from ['"]reflect-metadata['"]/.test(readFileSync(file, 'utf8')) && !allowed.has(file),
-  );
+test('reflect-metadata is loaded exactly by the files that use the container, so its metadata exists before their classes are defined', () => {
+  const offenders = sources().filter((file) => {
+    const text = readFileSync(file, 'utf8');
+    return /['"]reflect-metadata['"]/.test(text) !== /['"]tsyringe['"]/.test(text);
+  });
   assert.deepEqual(offenders, []);
 });
 

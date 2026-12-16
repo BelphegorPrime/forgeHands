@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Control scheduling: a durable control hold keeps the matching jobs queued while unrelated work starts.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { applyControl } from '#src/agent/control.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { gaugeSamples } from '#src/metrics.js';
 import { buildStatus } from '#src/server/status.js';
@@ -33,7 +33,7 @@ async function setup(extra = {}) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), logger, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), logger, () => ctx.clock);
   return { config, jobs, dispatcher, logger };
 }
 const idleLines = () => logs.filter((line) => line.startsWith('idle: '));
@@ -380,7 +380,7 @@ test('expiry applies exactly at the boundary, logs once and is not replayed afte
   const reloaded = new JobStore(join(ctx.dir, 'jobs.json'));
   await reloaded.load();
   assert.equal(reloaded.meta.limit_override?.action, 'expire');
-  const restarted = new Dispatcher(config, reloaded, fakeApi(), logger, () => ctx.clock);
+  const restarted = createDispatcher(config, reloaded, fakeApi(), logger, () => ctx.clock);
   await restarted.tick();
   assert.equal(expiryLines().length, 1);
 });

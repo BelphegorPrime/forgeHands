@@ -1,9 +1,9 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Comment mode: an approval needs a review comment with a verdict.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
@@ -261,7 +261,7 @@ test('comment verdict acceptance changes the next CI review from full to increme
   const config = loadConfig(env(withCi({ VERDICT_SOURCE: 'comment', ALLOWED_SENDERS: 'reviewer,marcel' })));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'), quiet);
   const api = fakeApi();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     (url, request) => (String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request)),

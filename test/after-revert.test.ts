@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // REVERT_RETRIES: a merged revert reopens the ticket of the original merge, quotes the cause once, and starts the worker again (or blocks it).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { attemptOutcomes } from '#src/agent/attempt-outcomes.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { isBotPull, pullBranch, isPullRef, REVERT_BRANCH } from '#src/utils/bot-rules.js';
 import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
@@ -118,7 +118,7 @@ async function build(extra = {}) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher };
 }
 // The ledger before the red default branch: the worker's done run of ticket 26, and the merge of its pull request #27 (ai/issue-26).
@@ -381,7 +381,7 @@ test('a confirmed revert removes completion credit but retains attempts and spen
   await reloaded.load();
   assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
   assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
-  const restarted = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  const restarted = createDispatcher(t.config, reloaded, send, logger, () => clock);
   await restarted.closeMergedTickets(pushDefault());
   assert.deepEqual(attemptOutcomes(reloaded, clock), confirmed);
   assert.deepEqual(reloaded.listAttempts(clock), confirmedRows);
@@ -443,7 +443,7 @@ test('reloaded review metadata is local, scoped by repository and pull request, 
 
   const reloaded = new JobStore(t.jobs.file);
   await reloaded.load();
-  const again = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  const again = createDispatcher(t.config, reloaded, send, logger, () => clock);
   const calls = world.transportCalls;
   const writes = world.writes.length;
   const source = again.revertKeeper.reviewSource('owner/hello', 27);
@@ -550,7 +550,7 @@ test('the revert record survives a restart: the ledger reloads it, and the dupli
   await reloaded.load();
   assert.equal(reloaded.reverts.length, 1);
   assert.equal(reloaded.reverts[0].restarted, true);
-  const again = new Dispatcher(t.config, reloaded, send, logger, () => clock);
+  const again = createDispatcher(t.config, reloaded, send, logger, () => clock);
   assert.equal(again.revertKeeper.reviewSource('owner/hello', 27)?.issue, 26);
   await again.closeMergedTickets(pushDefault());
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);

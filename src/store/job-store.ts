@@ -6,7 +6,13 @@ import {
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import type { DecisionRecord, DecisionRequest, DecisionStatus, DecisionResolution, DecisionContinuation } from '../types/decision.ts';
+import type {
+  DecisionRecord,
+  DecisionRequest,
+  DecisionStatus,
+  DecisionResolution,
+  DecisionContinuation,
+} from '../types/decision.ts';
 import type {
   AttemptRecord,
   BreakerState,

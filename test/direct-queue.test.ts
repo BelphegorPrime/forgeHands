@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The queue: dependencies added later, the order within a repository and REPO_WEIGHTS.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import {
   ctx,
@@ -43,7 +43,7 @@ test('a queued ticket whose dependencies were added afterwards waits instead of 
       json: async () => (path.endsWith('/dependencies') ? (asked++ === 0 ? [] : open) : []),
     };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(event('ai:ready', 132))).status, 'queued');
   await dispatcher.tick();
   assert.equal(starts().length, 0, 'nothing started');

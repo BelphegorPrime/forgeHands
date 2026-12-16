@@ -3,9 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { Scope } from '#src/runtime/container.js';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { registerDispatcher } from '#src/runtime/dispatcher.js';
 import { clockService, directConfig, fetchService, jobLedger, loggerService } from '#src/runtime/tokens.js';
 import { JobStore } from '#src/store/jobs.js';
 import { env, fakeApi, quiet } from './helpers/direct.ts';
@@ -24,9 +25,7 @@ test('the scope builds the dispatcher with the services it is given, and disposi
   scope.value(fetchService, fakeApi() as typeof fetch);
   scope.value(loggerService, quiet);
   scope.value(clockService, () => 1_000_000);
-  scope.singleton(Dispatcher);
-
-  const dispatcher = scope.resolve(Dispatcher);
+  const dispatcher = registerDispatcher(scope);
   assert.ok(dispatcher instanceof Dispatcher);
   assert.equal(scope.resolve(Dispatcher), dispatcher, 'the dispatcher is a singleton of its scope');
 

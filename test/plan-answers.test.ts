@@ -1,5 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // PLAN_ANSWER_RESTARTS: a comment of HUMAN_LOGIN answers a planner that finished without sub-issues, and the planner starts again.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,7 +10,6 @@ import { createHmac } from 'node:crypto';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { buildPrompt } from '#src/agent/prompt.js';
 import { metrics } from '#src/metrics.js';
@@ -93,7 +93,7 @@ async function build(extra = {}, logger = quiet) {
   };
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, issue, forgejo };
 }
 const event = (label, number = 26) => ({
@@ -425,7 +425,7 @@ test('an unreadable forge means nothing happens: no restart, no notice', async (
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? broken.send(url, request) : t.dispatcher.send(url, request);
   // the same ledger, the same clock, a forge whose sub-issue read fails
-  const again = new Dispatcher(t.config, t.jobs, send, quiet, () => clock);
+  const again = createDispatcher(t.config, t.jobs, send, quiet, () => clock);
   assert.equal(
     await again.onComment({
       type: 'issues.commented',

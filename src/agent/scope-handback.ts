@@ -62,12 +62,7 @@ function ambiguousRun(
 
 // Read the discussion as the kind it is: GitLab keeps issue and merge request notes in separate id spaces, while Forgejo answers
 // both kinds from the same numbered list. A forge without this completeness-exposing read cannot prove it saw everything.
-async function commentsOf(
-  forge: Pick<Forge, 'listDiscussionPage'>,
-  repo: string,
-  subject: number,
-  kind: Subject,
-) {
+async function commentsOf(forge: Pick<Forge, 'listDiscussionPage'>, repo: string, subject: number, kind: Subject) {
   const page = await forge.listDiscussionPage?.(repo, subject, kind, MAX_COMMENTS, 1);
   return page?.hasMore === false && Array.isArray(page.comments) && page.comments.length <= MAX_COMMENTS
     ? page.comments

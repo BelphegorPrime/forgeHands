@@ -1,8 +1,8 @@
 // @ts-nocheck -- shares the direct replay fixtures.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { createApp } from '#src/server/app.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -84,7 +84,7 @@ async function replay(
   });
   const api = fakeApi();
   const dispatch = (store) =>
-    new Dispatcher(
+    createDispatcher(
       config,
       store,
       (url, request) => {

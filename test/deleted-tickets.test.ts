@@ -1,12 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Tickets and pull requests deleted in the forge: a 404 of the ticket's own read drops its waiting and queued jobs (status `deleted`, once, one log
 // line); a 404 of the dependencies alone does not; running jobs are left alone; the ledger sync reads waiting and queued tickets as well.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 import { buildStatus } from '#src/server/status.js';
@@ -98,7 +98,7 @@ async function setup(extra = {}) {
       logs.push(args.join(' '));
     },
   };
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, fg, oh };
 }
 

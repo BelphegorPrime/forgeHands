@@ -32,7 +32,7 @@ import { PullEnd } from './pull-end.ts';
 import { SameHeadReviews } from './same-head-review.ts';
 export { namesOnlyBody } from './push-review.ts';
 import { composeCollaborators, releaseFlowPort } from './composition.ts';
-import type { RunLifecycle } from './run-lifecycle.ts';
+import { RunLifecycle } from './run-lifecycle.ts';
 import { ReviewIntake } from './review-intake.ts';
 import { Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
@@ -42,6 +42,10 @@ import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import {
   clockService,
+  deliveryCheckService,
+  runLifecycleService,
+  runWatcherService,
+  schedulerService,
   directConfig,
   fetchService,
   jobLedger,
@@ -231,9 +235,14 @@ export class Dispatcher {
   constructor(
     @inject(directConfig) config: DirectConfig,
     @inject(jobLedger) jobs: JobLedger,
-    @inject(fetchService) send: Fetch = fetch,
-    @inject(loggerService) logger: Logger = console,
-    @inject(clockService) now: () => number = Date.now,
+    @inject(fetchService) send: Fetch,
+    @inject(loggerService) logger: Logger,
+    @inject(clockService) now: () => number,
+    // Built by the container with their ports (src/runtime/dispatcher.ts); the dispatcher only holds them.
+    @inject(deliveryCheckService) deliveryCheck: DeliveryCheck,
+    @inject(runWatcherService) runWatcher: RunWatcher,
+    @inject(runLifecycleService) runLifecycle: RunLifecycle,
+    @inject(schedulerService) scheduler: Scheduler,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
@@ -243,12 +252,12 @@ export class Dispatcher {
     this.revertKeeper = collaborators.revertKeeper;
     this.branchRefresher = collaborators.branchRefresher;
     this.securityReview = collaborators.securityReview;
-    this.deliveryCheck = collaborators.deliveryCheck;
     this.ticketCleanup = collaborators.ticketCleanup;
     this.idleReporter = collaborators.idleReporter;
-    this.runWatcher = collaborators.runWatcher;
-    this.runLifecycle = collaborators.runLifecycle;
-    this.scheduler = collaborators.scheduler;
+    this.deliveryCheck = deliveryCheck;
+    this.runWatcher = runWatcher;
+    this.runLifecycle = runLifecycle;
+    this.scheduler = scheduler;
     this.config = config;
     this.jobs = jobs;
     this.send = send;

@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Rounds on a pull request: route kinds, label events of a pull request, and the human taking over.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { normalizeEvent } from '#src/webhook/events.js';
 import {
@@ -115,7 +115,7 @@ test('an action of the human on the pull request starts the rounds again and lif
           : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(prEvent())).status, 'queued');
   await dispatcher.tick();
   ctx.states[jobs.list().at(-1).conversation_id] = 'finished';

@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { PREFLIGHT_REJECTION, splitViolations, ticketRevision, ticketViolations } from '#src/agent/preflight.js';
 import { preflightNoteLines } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
@@ -121,7 +121,7 @@ async function build(extra = {}, labels = ['ai:ready'], missing = [], pulls = []
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeSend(), quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fakeSend(), quiet, () => clock);
   const forge = fakeForge(labels, missing, pulls);
   dispatcher.preflight.forge = forge;
   return { config, jobs, dispatcher, forge };
@@ -641,7 +641,7 @@ test('rule 4 reads the Forgejo contents API: a 404 breaks the ticket, a file tha
   const config = loadConfig(env({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3,4' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   const broken = ['## Files', '- `src/gone.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
   const rejected = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(rejected.status, 'ticket_rejected');
@@ -683,7 +683,7 @@ test('DRY_RUN writes nothing to the forge and keeps no once-per-revision mark', 
   const config = loadConfig(env({ DRY_RUN: '1', SPLIT_LABEL: 'ai:plan' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeSend(), quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fakeSend(), quiet, () => clock);
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(result.status, 'ticket_rejected');

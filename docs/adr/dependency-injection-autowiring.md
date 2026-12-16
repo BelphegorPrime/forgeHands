@@ -30,7 +30,8 @@ Autowiring needs decorators and emitted parameter types. Node cannot strip them,
 
 - TypeScript cannot check that the parameter type of an `@inject(token)` parameter matches the type of the token. The composition root resolves every token once at start, so a wrong pairing fails at start, not in production.
 - The compiler and the test run take longer than stripping did. The image build is the only place that installs the development dependencies.
-- The first change moves the dispatcher's own constructor into the container. Its collaborators (about 40 classes, built with `new` in `src/agent/composition.ts`) still take the dispatcher as their host. They move to the container one group per pull request, each with the ports it needs.
+- The dispatcher takes its services as constructor parameters, and the composition root (`src/runtime/dispatcher.ts`) builds it with four of its collaborators (scheduler, run watcher, delivery check, run lifecycle) through factories. Those four take ports that read the dispatcher lazily. Their factories are not autowired, because the release tools import their modules and run without a build.
+- About 40 collaborators are still built with `new` in `src/agent/composition.ts`, with the dispatcher as their host. They move to the container one group per pull request, each with the ports it needs.
 
 ## Alternatives
 

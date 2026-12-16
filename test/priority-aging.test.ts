@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Priority aging (PRIORITY_AGING_HOURS): a waiting ticket gains priority over time, so a low label does not starve it (#247).
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { JobStore } from '#src/store/jobs.js';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { loadConfig } from '#src/config.js';
 import { ctx, quiet, env, event, fakeApi, startOrder } from './helpers/direct.ts';
 
@@ -24,7 +24,7 @@ async function queue(extra: Record<string, string>, tickets: Array<[number, numb
     });
     jobs.add({ key: 'o/a#' + number + ':ai:ready', label: 'ai:ready', event: e, status: 'queued', created });
   }
-  return { jobs, dispatcher: new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
+  return { jobs, dispatcher: createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
 }
 // A label on a ticket, set by `setter` (HUMAN_LOGIN by default), as the dispatcher records it.
 const labelled = (jobs, number, labels, setter = 'marcel') => {

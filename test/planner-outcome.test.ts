@@ -1,8 +1,8 @@
 // @ts-nocheck -- use the shared direct-mode forge and OpenHands doubles.
+import { createDispatcher } from '#src/runtime/dispatcher.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '#src/agent/dispatch.js';
 import { INFRA_RETRY_DELAYS_MS } from '#src/agent/infra-failure.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
@@ -78,7 +78,7 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
       result: 'timeout',
     });
   }
-  let dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  let dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event('ai:plan', 26));
   await dispatcher.tick();
   assert.equal(starts().length, 1);
@@ -131,7 +131,7 @@ async function startPlanner({ previousWorker = false, configExtra = {}, usageSam
     async restart() {
       jobs = new JobStore(file);
       await jobs.load();
-      dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+      dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
     },
     tick: () => dispatcher.tick(),
   };
@@ -451,7 +451,7 @@ async function exhaustWorker({ dependencies = [], state = 'max_iterations', chan
   const file = join(ctx.dir, 'jobs.json');
   let jobs = new JobStore(file);
   await jobs.load();
-  let dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  let dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   await dispatcher.enqueue(event(worker.name, 26));
   await dispatcher.tick();
   assert.equal(starts().length, 1);
@@ -471,7 +471,7 @@ async function exhaustWorker({ dependencies = [], state = 'max_iterations', chan
     async replayAfterRestart() {
       jobs = new JobStore(file);
       await jobs.load();
-      dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+      dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
       const hook = await webhook(config, dispatcher);
       try {
         for (const id of ['late-label', 'late-label', 'second-delivery']) {
