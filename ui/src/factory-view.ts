@@ -120,4 +120,3 @@ export function linkParts(text: string, links: Record<string, string> = {}): Tex
       return href ? { text: part, href } : { text: part };
     });
 }
-

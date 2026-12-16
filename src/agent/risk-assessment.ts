@@ -1,7 +1,8 @@
 // Advisory risk at the merge decision boundary: compose the diff and named-check readers into one explanatory record.
 // Nothing here authorizes a merge, and the ledger is never read back to justify a later attempt.
-import type { PullRequest, Forge } from '../types/forge.ts';
+
 import type { RiskRecord } from '../store/jobs.ts';
+import type { Forge, PullRequest } from '../types/forge.ts';
 import { readRiskChecks } from './checks.ts';
 import { readRiskDiff } from './risk-diff.ts';
 import type { RiskChange, RiskPolicy } from './risk-rules.ts';

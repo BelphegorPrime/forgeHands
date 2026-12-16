@@ -1,7 +1,6 @@
 // Deterministic risk rules: a pure reducer from a policy and a changed-file set to the strictest gates that apply. It reads no forge,
 // writes no label and carries no prose; callers turn the assessment into existing mechanisms (named checks, security review, human).
-import { type Decoder, decodeIssue } from '../utils/decoder.ts';
-import { globToRegExp } from '../utils/glob.ts';
+
 // The policy shapes live in the shared contracts, so the shared types do not depend on this module; re-exported for the importers.
 import type {
   RiskChange,
@@ -13,9 +12,13 @@ import type {
   RiskRuleGates,
   RiskSeverity,
 } from '../types/contracts.ts';
+import { type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { globToRegExp } from '../utils/glob.ts';
 
 export type {
+  RiskChange,
   RiskChangeKind,
+  RiskDiff,
   RiskGateSet,
   RiskMode,
   RiskPolicy,
@@ -23,7 +26,6 @@ export type {
   RiskRuleGates,
   RiskSeverity,
 } from '../types/contracts.ts';
-export type { RiskChange, RiskDiff } from '../types/contracts.ts';
 export type RiskAssessment = {
   policyRevision: string;
   diff: { head: string; mergeBase: string } | null;

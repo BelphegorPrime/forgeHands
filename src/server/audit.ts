@@ -4,7 +4,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { AuditEvent, AuditGap, AuditSnapshot } from '../store/audit.ts';
 import { projectAudit } from '../store/audit-replay.ts';
-import { type StatusAuthConfig, type StatusAuthInput, decideStatusAccess } from './status-auth.ts';
+import { decideStatusAccess, type StatusAuthConfig, type StatusAuthInput } from './status-auth.ts';
 
 export const AUDIT_DEFAULT_PAGE = 50;
 export const AUDIT_MAX_PAGE = 100;

@@ -1,5 +1,5 @@
-import { decodeRecord } from '../../utils/decoder.ts';
 import type { Forge } from '../../types/forge.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
 import { decodeHotfixStageDispatch } from './stage-receipt.ts';
 
 const maxAgeMs = 7 * 24 * 60 * 60_000;

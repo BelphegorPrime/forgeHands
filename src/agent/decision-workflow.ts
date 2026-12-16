@@ -3,15 +3,15 @@
 // the forge (re-read by server event ID) or an authenticated control call can resolve one; the forge text of a comment is never obeyed.
 // The decision is persisted before anything runs. A retry is queued only after its audit is confirmed on the forge, and only once.
 import { createHash, randomBytes } from 'node:crypto';
-import { agentBranch } from './bot.ts';
 import { metrics } from '../metrics.ts';
-import type { Forge } from '../types/forge.ts';
-import type { DecisionActor, DecisionRecord, DecisionRequest } from '../types/decision.ts';
-import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import type { JobLedger } from '../store/jobs.ts';
+import type { DecisionActor, DecisionRecord, DecisionRequest } from '../types/decision.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
+import { agentBranch } from './bot.ts';
 import type { HandbackKind } from './handback.ts';
-import { ACTIVE_STATUSES } from './run-states.ts';
 import { decisionAuditInput } from './operator-audit.ts';
+import { ACTIVE_STATUSES } from './run-states.ts';
 
 export const DECISION_OPTIONS = ['retry', 'reject', 'defer'] as const;
 export type DecisionChoice = (typeof DECISION_OPTIONS)[number];

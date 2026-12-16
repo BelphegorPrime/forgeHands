@@ -53,12 +53,6 @@ test('the waiting filter matches waiting and human states case-insensitively', (
 });
 
 test('human issue matching is case-insensitive and accepts only open tickets', () => {
-  assert.equal(
-    matchesFilter({ ...ticket, issue: 'OWNER/REPO#12' }, 'human', new Set(['owner/repo#12'])),
-    true,
-  );
-  assert.equal(
-    matchesFilter({ ...ticket, issue: 'Owner/Repo#12' }, 'human', new Set(['OWNER/REPO#12'])),
-    false,
-  );
+  assert.equal(matchesFilter({ ...ticket, issue: 'OWNER/REPO#12' }, 'human', new Set(['owner/repo#12'])), true);
+  assert.equal(matchesFilter({ ...ticket, issue: 'Owner/Repo#12' }, 'human', new Set(['OWNER/REPO#12'])), false);
 });

@@ -1,12 +1,12 @@
 import type { Forge } from '../forge/index.ts';
-import type { Merger } from './merge.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
-import { handOver, type HandoverDeps } from './handover.ts';
-import type { RunLifecycle } from './run-lifecycle.ts';
+import { type HandoverDeps, handOver } from './handover.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
+import type { Merger } from './merge.ts';
+import type { RunLifecycle } from './run-lifecycle.ts';
 
 /** What the CI outcome handlers need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface CiOutcomesHost {

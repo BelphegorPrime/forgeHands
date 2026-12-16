@@ -2,9 +2,9 @@
 // Forgejo and a CONTROL_TOKEN; the bearer check is the one of the priority route (hasBearerToken, constant time). The body is answered by
 // the same service that a HUMAN_LOGIN comment uses (DecisionWorkflow.resolve), with the server-derived actor control_token. Browsers are
 // refused: a request with an Origin, or a cross-site Fetch Metadata, is 403, and no CORS is ever offered for this mutation.
-import { type DecisionChoice, type ResolveOutcome, DECISION_OPTIONS } from '../agent/decision-workflow.ts';
-import { projectDecision } from './decision-inbox.ts';
+import { DECISION_OPTIONS, type DecisionChoice, type ResolveOutcome } from '../agent/decision-workflow.ts';
 import type { DirectConfig } from '../types.ts';
+import { projectDecision } from './decision-inbox.ts';
 
 export const RESOLVE_BODY_LIMIT = 4096;
 export const RESOLVE_REASON_MAX = 500;

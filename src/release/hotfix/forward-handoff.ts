@@ -1,6 +1,6 @@
-import { agentBranch } from '../../utils/bot-rules.ts';
 import type { JobStore } from '../../store/jobs.ts';
 import type { Forge } from '../../types/forge.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import { proposeHotfixForwardPort } from './forward-pr.ts';
 import { storedHotfixForPull } from './worker.ts';
 

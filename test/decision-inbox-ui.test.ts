@@ -7,8 +7,8 @@ import { test } from 'node:test';
 import {
   answerCommand,
   currentnessOf,
-  initialInbox,
   inboxQuery,
+  initialInbox,
   reduceInbox,
   safeHref,
 } from '../ui/src/lib/decision-inbox.ts';

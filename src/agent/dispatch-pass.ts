@@ -1,24 +1,24 @@
 import type { Forge } from '../forge/index.ts';
-import type { DecisionWorkflow } from './decision-workflow.ts';
+import { isReleasePlanAgentJob } from '../release/plan-agent.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Job, Logger } from '../types.ts';
+import type { BranchRefresher } from './branch-refresh.ts';
+import type { CloneBreaker } from './clone-breaker.ts';
 import { expireControlLimits } from './control-limits.ts';
+import type { DecisionWorkflow } from './decision-workflow.ts';
+import type { EpicGaps } from './epic-gaps.ts';
+import type { IdleReporter } from './idle.ts';
+import type { Merger } from './merge.ts';
 import type { ProviderBlocks } from './provider-blocks.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
-import type { CloneBreaker } from './clone-breaker.ts';
-import type { RunHistory } from './run-history.ts';
-import type { Workspace } from './workspace.ts';
-import type { RunLifecycle } from './run-lifecycle.ts';
-import type { WaitKeeper } from './wait-keeper.ts';
-import type { Scheduler } from './scheduler.ts';
-import type { IdleReporter } from './idle.ts';
-import type { BranchRefresher } from './branch-refresh.ts';
-import type { Merger } from './merge.ts';
-import type { TicketCleanup } from './ticket-cleanup.ts';
-import type { EpicGaps } from './epic-gaps.ts';
 import type { Reminder } from './remind.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
-import { isReleasePlanAgentJob } from '../release/plan-agent.ts';
+import type { RunHistory } from './run-history.ts';
+import type { RunLifecycle } from './run-lifecycle.ts';
+import type { Scheduler } from './scheduler.ts';
+import type { TicketCleanup } from './ticket-cleanup.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
+import type { Workspace } from './workspace.ts';
 
 /** Marks a start that is already inside the dispatch lock (see Dispatcher.startJob). */
 export const DISPATCH_LOCK_HELD = Symbol('dispatch lock held');

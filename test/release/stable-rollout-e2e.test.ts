@@ -106,8 +106,7 @@ function setup(
             id: 42,
             repository: { ...repo, id: 7 },
             trigger_user: { id: 8, login: 'marcel' },
-            title:
-              'Confirm RC rollout v' + rcVersion + ' ' + rc + ' ' + indexDigest,
+            title: 'Confirm RC rollout v' + rcVersion + ' ' + rc + ' ' + indexDigest,
             prettyref: 'master',
             commit_sha: stable,
             workflow_id: 'rc-confirm-rollout.yaml',

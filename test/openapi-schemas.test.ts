@@ -35,16 +35,7 @@ for (const [file, names] of [
   ['src/server/status/types.ts', ['Status', 'Summary', 'TierStats', 'TierTokens', 'CloneBreakerStatus']],
   [
     'ui/src/types.ts',
-    [
-      'DashboardStatus',
-      'Summary',
-      'RevertRate',
-      'TierStats',
-      'Run',
-      'Issue',
-      'FactoryStatus',
-      'CloneBreakerStatus',
-    ],
+    ['DashboardStatus', 'Summary', 'RevertRate', 'TierStats', 'Run', 'Issue', 'FactoryStatus', 'CloneBreakerStatus'],
   ],
 ] as const) {
   const interfaces = interfaceMembers(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));

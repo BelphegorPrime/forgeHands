@@ -28,8 +28,8 @@ import {
   knowledgeResponseCap,
   readCappedBody,
 } from '../knowledge.ts';
-import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
 import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
+import { decodeGitlabApiLabelSnapshot } from '../payload-format.ts';
 import { readGitlabReleaseRange } from './release-range.ts';
 import { normalizeGitlabEvent } from './webhook.ts';
 

@@ -1,14 +1,14 @@
-import type { NpmArtifactStatus } from '../../release/npm-status.ts';
 import type { AttemptAnalytics } from '../../agent/attempt-analytics.ts';
 import { controlSnapshot } from '../../agent/control.ts';
 import { limitsSnapshot, runtimeLimitSnapshot } from '../../agent/control-limits.ts';
 import type { RevertRate } from '../../agent/revert-rate.ts';
 import type { WorkspaceState } from '../../agent/workspace.ts';
 import type { DryWrite } from '../../dry.ts';
+import type { NpmArtifactStatus } from '../../release/npm-status.ts';
 import type { BreakerState, IdleCounts, TokenTotals } from '../../types.ts';
 import type { SpentTokens } from '../../utils/usage.ts';
-import type { Factory } from '../factory.ts';
 import type { DecisionInboxSnapshot } from '../decision-inbox.ts';
+import type { Factory } from '../factory.ts';
 
 // The part a run plays, classified from the configured route kind (see issueRows); absent for a route that is unknown or has no role.
 export type RunRole = 'planner' | 'worker' | 'reviewer' | 'security_review';

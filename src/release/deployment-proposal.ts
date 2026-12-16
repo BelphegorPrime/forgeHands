@@ -1,6 +1,6 @@
 import type { Compare, FileAt, FileWrite, Forge, PullRequest } from '../types/forge.ts';
 import type { ReleaseRepoSettings } from '../types.ts';
-import { planPinUpdate, pinTemplateParts } from './deployment-pin.ts';
+import { pinTemplateParts, planPinUpdate } from './deployment-pin.ts';
 
 /** A proven artifact of the release, as the watch read it: the digest of a container, the integrity of an npm package. */
 export type ProvenArtifact =

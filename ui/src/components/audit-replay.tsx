@@ -1,9 +1,9 @@
 import { type FormEvent, useEffect, useReducer, useRef, useState } from 'react';
 import {
-  type ReplayAnswer,
-  type ReplayEvent,
   completenessNotes,
   initialReplay,
+  type ReplayAnswer,
+  type ReplayEvent,
   reduceReplay,
   replayUrl,
   timelineUrl,

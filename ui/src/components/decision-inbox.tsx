@@ -1,11 +1,11 @@
 import { useEffect, useReducer } from 'react';
 import {
-  type InboxState,
   answerCommand,
   currentnessOf,
-  initialInbox,
-  inboxQuery,
   INBOX_LIMIT,
+  type InboxState,
+  inboxQuery,
+  initialInbox,
   reduceInbox,
   safeHref,
 } from '../lib/decision-inbox.ts';
@@ -43,7 +43,6 @@ export function DecisionInboxPanel({
       });
     return () => controller.abort();
     // The request counter changes with every view, filter or page change, so it alone starts a read.
-    // biome-ignore lint/correctness/useExhaustiveDependencies: state is read at the change that bumps the counter
   }, [enabled, state.request]);
   if (!enabled || !snapshot) return null;
   const shown = visiblePage(state, snapshot);

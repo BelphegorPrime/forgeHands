@@ -2,7 +2,7 @@
 // A release route is held at the scheduler until its follow-up has validated and serialized release starts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WORKER, build, ctx, event, repo, starts } from './helpers/direct.ts';
+import { build, ctx, event, repo, starts, WORKER } from './helpers/direct.ts';
 
 test('a queued release job does not start and is not mutated, while a queued ready job still starts', async () => {
   const { jobs, dispatcher } = await build({

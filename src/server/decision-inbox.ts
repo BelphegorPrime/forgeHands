@@ -1,8 +1,9 @@
 // The decision inbox as read by status: one projection of a typed decision for /api/decisions, /status.json and the dashboard. Reads only;
 // nothing here changes a decision (resolution is in src/agent/decision-workflow.ts). The projection never carries the resolution reason, the
 // actor, the audit nonce or any credential, and forge text is not in it: the evidence is references only.
-import type { DirectConfig } from '../types.ts';
+
 import type { DecisionRecord, DecisionStatus } from '../types/decision.ts';
+import type { DirectConfig } from '../types.ts';
 import { forgeItemUrl } from './forge-links.ts';
 
 export const DECISION_DEFAULT_LIMIT = 25;

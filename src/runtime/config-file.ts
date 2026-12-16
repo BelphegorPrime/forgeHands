@@ -1,8 +1,8 @@
 import { isAbsolute } from 'node:path';
 import { parseDocument, stringify } from 'yaml';
+import { isRecord } from '../utils/records.ts';
 import { configSections, type SettingKind } from './config-schema.ts';
 import type { FileService } from './files.ts';
-import { isRecord } from '../utils/records.ts';
 
 export type ConfigFile = {
   dataDirectory?: string;

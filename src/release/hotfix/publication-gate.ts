@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { agentBranch } from '../../utils/bot-rules.ts';
 import type { Forge } from '../../types/forge.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import { proveHotfixLineCi } from './line-ci.ts';
 import type { createHotfixMergeChecks } from './merge-checks.ts';
 import { planHotfixFromGit } from './patch-from-git.ts';

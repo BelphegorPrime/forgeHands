@@ -542,8 +542,8 @@ export function poster(world, url, secret) {
   };
 }
 
-const b64 = (text) => Buffer.from(text).toString("base64");
-const unb64 = (text) => Buffer.from(text, "base64").toString("utf8");
+const b64 = (text) => Buffer.from(text).toString('base64');
+const unb64 = (text) => Buffer.from(text, 'base64').toString('utf8');
 
 export class FakeForge {
   progress: (forge: FakeForge, action: string) => void;
@@ -705,7 +705,8 @@ export class FakeForge {
     return pr;
   }
   listIssues(_, { state, limit, page }) {
-    return [...this.issues.values()].filter((issue) => state === 'all' || issue.state === state)
+    return [...this.issues.values()]
+      .filter((issue) => state === 'all' || issue.state === state)
       .slice((page - 1) * limit, page * limit);
   }
 
