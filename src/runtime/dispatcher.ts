@@ -1,15 +1,28 @@
+import {
+  deliveryCheckPort,
+  nudgerPort,
+  runLifecycleHost,
+  runWatcherPort,
+  schedulerPort,
+  securityReviewPort,
+  ticketCleanupPort,
+  waitKeeperPort,
+} from '../agent/composition.ts';
+import { DeliveryCheck } from '../agent/delivery.ts';
 import { Dispatcher } from '../agent/dispatch.ts';
+import { Nudger } from '../agent/nudge.ts';
+import { RunLifecycle } from '../agent/run-lifecycle.ts';
+import { RunWatcher } from '../agent/run-watcher.ts';
+import { Scheduler } from '../agent/scheduler.ts';
+import { SecurityReview } from '../agent/security-review.ts';
+import { TicketCleanup } from '../agent/ticket-cleanup.ts';
+import { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
+import { pollReleasePlanAgent } from '../release/plan-agent.ts';
 import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { Scope } from './container.ts';
-import { Scheduler } from '../agent/scheduler.ts';
-import { RunWatcher } from '../agent/run-watcher.ts';
-import { DeliveryCheck } from '../agent/delivery.ts';
-import { RunLifecycle } from '../agent/run-lifecycle.ts';
-import { deliveryCheckPort, runLifecycleHost, runWatcherPort, schedulerPort } from '../agent/composition.ts';
-import { pollReleasePlanAgent } from '../release/plan-agent.ts';
 import {
   clockService,
   deliveryCheckHost,
@@ -19,6 +32,7 @@ import {
   jobLedger,
   loggerService,
   notifierService,
+  nudgerService,
   runLifecycleHost as runLifecycleHostToken,
   runLifecyclePoll,
   runLifecycleService,
@@ -26,11 +40,14 @@ import {
   runWatcherService,
   schedulerHost,
   schedulerService,
+  securityReviewService,
+  ticketCleanupService,
   tracingService,
+  waitKeeperService,
 } from './tokens.ts';
 
-// Registers the dispatcher and the four collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
-// dispatcher can be built after them: the ports are only read once it exists.
+// Registers the dispatcher and the eight collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
+// dispatcher can be built after them: the ports are only read once it exists. The other three are still built by the dispatcher.
 export function registerDispatcher(scope: Scope): Dispatcher {
   let built: Dispatcher | undefined;
   const read = (): Dispatcher => {
@@ -51,6 +68,11 @@ export function registerDispatcher(scope: Scope): Dispatcher {
     (s) =>
       new RunLifecycle(s.resolve(runWatcherService), s.resolve(runLifecyclePoll), s.resolve(runLifecycleHostToken)),
   );
+  // The four with small hosts: the same lazy ports, so they read the dispatcher as it is when they are used.
+  scope.provide(nudgerService, () => new Nudger(nudgerPort(read)));
+  scope.provide(waitKeeperService, () => new WaitKeeper(waitKeeperPort(read)));
+  scope.provide(securityReviewService, () => new SecurityReview(securityReviewPort(read)));
+  scope.provide(ticketCleanupService, () => new TicketCleanup(ticketCleanupPort(read)));
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;

@@ -1,16 +1,18 @@
 // The tokens of the values the application is built from. Declared apart from the composition root so that a class can name the token
 // it is injected with without importing the container. The types are checked where a token is registered and resolved.
-import type { DirectConfig, Fetch, Job, Logger } from '../types.ts';
-import type { SchedulerHost } from '../agent/scheduler.ts';
-import type { RunWatcherHost } from '../agent/run-watcher.ts';
-import type { DeliveryCheckHost } from '../agent/delivery.ts';
+
+import type { DeliveryCheck, DeliveryCheckHost } from '../agent/delivery.ts';
+import type { Nudger } from '../agent/nudge.ts';
 import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
-import type { RunWatcher } from '../agent/run-watcher.ts';
-import type { Scheduler } from '../agent/scheduler.ts';
-import type { DeliveryCheck } from '../agent/delivery.ts';
-import type { JobLedger } from '../store/job-store.ts';
+import type { RunWatcher, RunWatcherHost } from '../agent/run-watcher.ts';
+import type { Scheduler, SchedulerHost } from '../agent/scheduler.ts';
+import type { SecurityReview } from '../agent/security-review.ts';
+import type { TicketCleanup } from '../agent/ticket-cleanup.ts';
+import type { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
+import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
+import type { DirectConfig, Fetch, Job, Logger } from '../types.ts';
 import { token } from './container.ts';
 
 export const directConfig = token<DirectConfig>('forgehands.direct-config');
@@ -34,3 +36,9 @@ export const schedulerService = token<Scheduler>('forgehands.scheduler');
 export const runWatcherService = token<RunWatcher>('forgehands.run-watcher');
 export const deliveryCheckService = token<DeliveryCheck>('forgehands.delivery-check');
 export const runLifecycleService = token<RunLifecycle>('forgehands.run-lifecycle');
+
+// The four collaborators with small hosts, built by the composition root from their ports and injected into the dispatcher.
+export const nudgerService = token<Nudger>('forgehands.nudger');
+export const waitKeeperService = token<WaitKeeper>('forgehands.wait-keeper');
+export const securityReviewService = token<SecurityReview>('forgehands.security-review');
+export const ticketCleanupService = token<TicketCleanup>('forgehands.ticket-cleanup');

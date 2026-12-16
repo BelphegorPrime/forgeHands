@@ -1,16 +1,16 @@
-import type { Dispatcher } from './dispatch.ts';
-import type { DeliveryCheckHost } from './delivery.ts';
-import { Nudger } from './nudge.ts';
-import { RevertKeeper } from './revert-keeper.ts';
 import { BranchRefresher } from './branch-refresh.ts';
-import { SecurityReview } from './security-review.ts';
-import { WaitKeeper } from './wait-keeper.ts';
-import { TicketCleanup } from './ticket-cleanup.ts';
+import type { DeliveryCheckHost } from './delivery.ts';
+import type { Dispatcher } from './dispatch.ts';
 import { IdleReporter } from './idle.ts';
+import type { NudgerHost } from './nudge.ts';
+import type { ReleaseFlowHost } from './release-flow.ts';
+import { RevertKeeper } from './revert-keeper.ts';
+import type { AfterRunHost } from './run-lifecycle.ts';
 import type { RunWatcherHost } from './run-watcher.ts';
 import type { SchedulerHost } from './scheduler.ts';
-import type { AfterRunHost } from './run-lifecycle.ts';
-import type { ReleaseFlowHost } from './release-flow.ts';
+import type { SecurityReviewHost } from './security-review.ts';
+import type { TicketCleanupHost } from './ticket-cleanup.ts';
+import type { WaitKeeperHost } from './wait-keeper.ts';
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
@@ -242,26 +242,108 @@ export function deliveryCheckPort(read: () => Dispatcher): DeliveryCheckHost {
   };
 }
 
+// The ports of the four collaborators that take a small host: each member reads the dispatcher at call time, as above.
+export function nudgerPort(read: () => Dispatcher): NudgerHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    api: (...args) => read().api(...args),
+    branchExists: (...args) => read().branchExists(...args),
+    sendMessage: (...args) => read().sendMessage(...args),
+  };
+}
+
+export function waitKeeperPort(read: () => Dispatcher): WaitKeeperHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    tick: () => read().tick(),
+  };
+}
+
+export function securityReviewPort(read: () => Dispatcher): SecurityReviewHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get merger() {
+      return read().merger;
+    },
+    issueKey: (event) => read().issueKey(event),
+  };
+}
+
+export function ticketCleanupPort(read: () => Dispatcher): TicketCleanupHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get workspace() {
+      return read().workspace;
+    },
+    api: (...args) => read().api(...args),
+  };
+}
+
 // The collaborators the dispatcher still builds itself, with the dispatcher as their host. The four with ports are built by the
-// container (src/runtime/dispatcher.ts).
+// container (src/runtime/dispatcher.ts), and so are the four above.
 export interface Collaborators {
-  nudger: Nudger;
-  waitKeeper: WaitKeeper;
   revertKeeper: RevertKeeper;
   branchRefresher: BranchRefresher;
-  securityReview: SecurityReview;
-  ticketCleanup: TicketCleanup;
   idleReporter: IdleReporter;
 }
 
 export function composeCollaborators(d: Dispatcher): Collaborators {
   return {
-    nudger: new Nudger(d),
-    waitKeeper: new WaitKeeper(d),
     revertKeeper: new RevertKeeper(d),
     branchRefresher: new BranchRefresher(d),
-    securityReview: new SecurityReview(d),
-    ticketCleanup: new TicketCleanup(d),
     idleReporter: new IdleReporter(d),
   };
 }

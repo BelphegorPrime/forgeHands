@@ -1,58 +1,61 @@
 import 'reflect-metadata';
-import { inject, injectable } from 'tsyringe';
 import type { Context } from '@opentelemetry/api';
+import { inject, injectable } from 'tsyringe';
 import { DryLog, isDry, isWrite } from '../dry.ts';
-import { noTracing, type Tracing } from '../trace.ts';
 import type { Forge } from '../forge/index.ts';
 import { createForge, createTransport } from '../forge/index.ts';
 import { metrics } from '../metrics.ts';
 import { DailyDigest } from '../notify/daily-digest.ts';
+import { noTracing, type Tracing } from '../trace.ts';
 import { Admission, type OpenDependencies } from './admission.ts';
-import { namesOnlyBody, PushReview } from './push-review.ts';
-import { MergedTickets } from './merged-tickets.ts';
-import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
-import { EpicReviews } from './epic-review.ts';
-import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
-import { DispatchLoop } from './dispatch-loop.ts';
-import { RoundBudget } from './round-budget.ts';
+import { Approval } from './approval.ts';
 import { CiOutcomes } from './ci-outcome.ts';
-import { ControlChanges } from './control-changes.ts';
-import { ClosedIssues } from './closed-issues.ts';
-import { PlannerHistory } from './planner-history.ts';
-import { OperatorTickets } from './operator-tickets.ts';
 import { CloneBreakerPort } from './clone-breaker-port.ts';
+import { ClosedIssues } from './closed-issues.ts';
+import { CommentRestarts, plannerSubIssues } from './comment-restarts.ts';
+import { ControlChanges } from './control-changes.ts';
+import { DeliveryAudit } from './delivery-audit.ts';
+import { DependencyWaits } from './dependency-waits.ts';
+import { DispatchLoop } from './dispatch-loop.ts';
+import { DISPATCH_LOCK_HELD, DispatchPass } from './dispatch-pass.ts';
+import { EpicReviews } from './epic-review.ts';
+import { HumanTakeover } from './human-takeover.ts';
+import { JobOrigins } from './job-origins.ts';
 import { LabelTracking, labelsOfPayload } from './label-tracking.ts';
 import { livePorts } from './live-ports.ts';
-import { HumanTakeover } from './human-takeover.ts';
-import { DependencyWaits } from './dependency-waits.ts';
-import { DeliveryAudit } from './delivery-audit.ts';
-import { JobOrigins } from './job-origins.ts';
-import { Approval } from './approval.ts';
+import { MergedTickets } from './merged-tickets.ts';
+import { OperatorTickets } from './operator-tickets.ts';
+import { PlannerHistory } from './planner-history.ts';
 import { PullEnd } from './pull-end.ts';
+import { namesOnlyBody, PushReview } from './push-review.ts';
+import { RoundBudget } from './round-budget.ts';
 import { SameHeadReviews } from './same-head-review.ts';
+
 export { namesOnlyBody } from './push-review.ts';
-import { composeCollaborators, releaseFlowPort } from './composition.ts';
-import { RunLifecycle } from './run-lifecycle.ts';
-import { ReviewIntake } from './review-intake.ts';
+
 import { Notifier, pullUrl } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
 import { isReleasePlanAgentJob, startReleasePlanAgent } from '../release/plan-agent.ts';
-import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
-import type { JobLedger } from '../store/jobs.ts';
 import {
   clockService,
   deliveryCheckService,
-  runLifecycleService,
-  runWatcherService,
-  schedulerService,
   directConfig,
   fetchService,
   jobLedger,
   loggerService,
   notifierService,
+  nudgerService,
+  runLifecycleService,
+  runWatcherService,
+  schedulerService,
+  securityReviewService,
+  ticketCleanupService,
   tracingService,
+  waitKeeperService,
 } from '../runtime/tokens.ts';
+import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
+import type { JobLedger } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
 import type {
   BodyEditEvent,
@@ -72,17 +75,17 @@ import type {
   RouteKind,
 } from '../types.ts';
 import { repositoryOfKey, ticketKey } from '../utils/keys.ts';
-import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
+import { composeCollaborators, releaseFlowPort } from './composition.ts';
 import { type LimitOverrides, type RuntimeLimitValues } from './control-limits.ts';
+import { DecisionWorkflow } from './decision-workflow.ts';
 import { DeliveryCheck } from './delivery.ts';
 import { EpicGaps } from './epic-gaps.ts';
 import { ledgerEpics } from './epic-sweep.ts';
 import { HandbackRouter } from './handback.ts';
-import { DecisionWorkflow } from './decision-workflow.ts';
 import {
   type HandOverOptions,
   type HandoverDeps,
@@ -96,6 +99,7 @@ import { InheritDeps } from './inherit-deps.ts';
 import { LedgerSync } from './ledger-sync.ts';
 import { Merger } from './merge.ts';
 import { Nudger } from './nudge.ts';
+import { createOpenHandsApi, type OpenHandsApi } from './openhands.ts';
 import type { OperatorEntry } from './operator.ts';
 import { OperatorInbox } from './operator-inbox.ts';
 import { OperatorInboxRefresh } from './operator-inbox-refresh.ts';
@@ -106,8 +110,10 @@ import { RecurringFindings } from './recurring.ts';
 import { enqueueRelease, enqueueReleasePlanAgent, type ReleaseFlowHost, stageHeldHotfix } from './release-flow.ts';
 import { Reminder } from './remind.ts';
 import { RevertKeeper } from './revert-keeper.ts';
+import { ReviewIntake } from './review-intake.ts';
 import { ReviewSweep } from './review-sweep.ts';
 import { RunHistory } from './run-history.ts';
+import { RunLifecycle } from './run-lifecycle.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
@@ -215,7 +221,7 @@ export class Dispatcher {
   readonly providerBlocks: ProviderBlocks;
   cloneBreakerHydrated = false;
 
-  // Built by composeCollaborators (./composition.ts) at the start of the constructor.
+  // Four are injected, built by the container (src/runtime/dispatcher.ts); the three below are built by composeCollaborators (./composition.ts).
   nudger: Nudger;
   waitKeeper: WaitKeeper;
   revertKeeper: RevertKeeper;
@@ -243,17 +249,21 @@ export class Dispatcher {
     @inject(runWatcherService) runWatcher: RunWatcher,
     @inject(runLifecycleService) runLifecycle: RunLifecycle,
     @inject(schedulerService) scheduler: Scheduler,
+    @inject(nudgerService) nudger: Nudger,
+    @inject(waitKeeperService) waitKeeper: WaitKeeper,
+    @inject(securityReviewService) securityReview: SecurityReview,
+    @inject(ticketCleanupService) ticketCleanup: TicketCleanup,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
     const collaborators = composeCollaborators(this);
-    this.nudger = collaborators.nudger;
-    this.waitKeeper = collaborators.waitKeeper;
     this.revertKeeper = collaborators.revertKeeper;
     this.branchRefresher = collaborators.branchRefresher;
-    this.securityReview = collaborators.securityReview;
-    this.ticketCleanup = collaborators.ticketCleanup;
     this.idleReporter = collaborators.idleReporter;
+    this.nudger = nudger;
+    this.waitKeeper = waitKeeper;
+    this.securityReview = securityReview;
+    this.ticketCleanup = ticketCleanup;
     this.deliveryCheck = deliveryCheck;
     this.runWatcher = runWatcher;
     this.runLifecycle = runLifecycle;
