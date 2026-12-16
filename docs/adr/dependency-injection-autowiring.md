@@ -19,17 +19,18 @@ Autowiring needs decorators and emitted parameter types. Node cannot strip them,
 
 - **Build step.** `tsc` compiles `src/` to `dist/` in the Docker builder stage. The runtime stage copies only the compiled output and the production dependencies, and runs `node dist/index.js`. No bundler and no further package: the compiler is the TypeScript package already in `devDependencies`.
 - **Decorators and metadata.** `tsconfig` enables `experimentalDecorators` and `emitDecoratorMetadata`, the legacy form that tsyringe reads (`reflect-metadata`). Classes that the container builds carry `@injectable()`, and their constructor parameters are injected by type. A parameter that is not a class is injected with `@inject(token)`.
-- **Tests run on the build.** Decorated classes cannot be stripped at run time, and a decorated class pulls in its imports, so `npm test` runs the compiled tests from `dist/`. The test script compiles first.
+- **Tests import the compiled backend.** A decorated class cannot be stripped at run time, and it pulls in its imports, so the backend that tests load is compiled. The test files themselves stay type-stripped; they import the backend through the package imports map (`#src/*.js`, which points at `dist/src` at run time and at `src` for the types). `npm test` compiles first. A test file cannot use decorator syntax, so the few tests that need one apply it as a call.
 - **Typed tokens.** A value that is not a class is registered under a token that carries its type, `Token<T>`. `resolve` takes a `Token<T>` and returns `T` without an assertion. Classes are their own tokens.
-- **Disposal.** A service that holds a resource (a timer, a file, a socket, a span exporter) implements `dispose(): void | Promise<void>`. The scope tracks every resolved service that has one, and `dispose()` calls them in reverse resolution order. Each disposer is best effort: a failure is logged and the rest go on, as network calls do.
-- **Scopes.** The root scope builds the application. Child scopes isolate the AI services, each Forge instance (epic #1412) and the standalone stores. A child scope disposes its own services.
-- **Where the container may be used.** The application composes through the container, so any file under `src/` may import `tsyringe` for `@injectable()` and `@inject()`. Only the composition root (`src/runtime/`) creates a container, resolves from it, or registers services. `test/architecture-ratchet.test.ts` enforces this.
-- **Erasable syntax is not required any more.** `erasableSyntaxOnly` is removed so that the compiler can emit decorators and parameter properties. The rule of plain classes, `type`, `interface` and the `.ts` import extension is kept in the code style, so the change is about what the compiler accepts, not about how the code is written.
+- **Disposal.** A service that holds a resource (a timer, a file, a socket, a span exporter) implements `dispose(): void | Promise<void>`. The scope tracks every service it builds that has one, and `dispose()` calls them newest first, so a dependent goes down before its dependency. Each disposer is best effort: a failure is logged and the rest go on, as network calls do.
+- **Scopes.** The root scope builds the application. Child scopes isolate the AI services and the standalone stores. A child scope per Forge instance (epic #1412) is the next step and is not part of the first change; the first change registers the dispatcher only.
+- **Where the container may be used.** The application composes through the container, so any file under `src/` may import `inject` and `injectable` from `tsyringe` for its constructor. Only the composition root (`src/runtime/` and `src/index.ts`) creates a scope, registers services or resolves from one. `test/container-boundary.test.ts` enforces this, and that no tool under `tools/` reaches a decorated module, because the release workflows run the tools without a build.
+- **Erasable syntax is not required any more.** `erasableSyntaxOnly` is removed so that the compiler can emit decorators and parameter properties. The rule of plain classes, `type`, `interface` and the `.ts` import extension is kept in the code style, so the change is about what the compiler accepts, not about how the code is written. Biome parses parameter decorators only with `unsafeParameterDecoratorsEnabled`, which is set in `biome.json`.
 
 ## Known limits
 
 - TypeScript cannot check that the parameter type of an `@inject(token)` parameter matches the type of the token. The composition root resolves every token once at start, so a wrong pairing fails at start, not in production.
 - The compiler and the test run take longer than stripping did. The image build is the only place that installs the development dependencies.
+- The first change moves the dispatcher's own constructor into the container. Its collaborators (about 40 classes, built with `new` in `src/agent/composition.ts`) still take the dispatcher as their host. They move to the container one group per pull request, each with the ports it needs.
 
 ## Alternatives
 
@@ -42,7 +43,7 @@ Autowiring needs decorators and emitted parameter types. Node cannot strip them,
 
 - The start command changes from `node src/index.ts` to the compiled entry point. Operators who run `node --env-file=.env src/index.ts` (README) must run `npm run build` first. `docs/UPGRADING.md` says so in the same pull request as the change.
 - `npm test` builds before it runs. The `pretest` step that builds the dashboard stays.
-- `tsconfig.json` gets the decorator options and loses `erasableSyntaxOnly`. A separate build configuration emits `dist/` and excludes `ui/`.
+- `tsconfig.json` gets the decorator options and loses `erasableSyntaxOnly`. `tsconfig.build.json` emits `dist/src` from `src/` only; `ui/` and the tests are not compiled into it.
 - The Docker runtime stage no longer contains `src/`. The image is built and checked in the same builder stage.
 - The rule in `AGENTS.md` about erasable TypeScript and the zero-build start changes with this ADR, and the README sections about the start and the build change with the implementation.
 - A change of `tsyringe` or `reflect-metadata` still needs the `two_keys` security review and a human merge.
