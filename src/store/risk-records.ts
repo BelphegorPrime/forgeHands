@@ -1,4 +1,5 @@
-import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { z } from 'zod';
+import { type Decoder, type DecodeResult, decodeIssue, decodeWith } from '../utils/decoder.ts';
 import type { RiskRecord } from './jobs.ts';
 
 const REPOSITORY = /^[a-z0-9._-]+\/[a-z0-9._-]+$/;
@@ -7,103 +8,88 @@ const POLICY_REVISION = /^[A-Za-z0-9._:-]{1,64}$/;
 const ENTRY = /^[A-Za-z0-9._:/ -]+$/;
 const MAX_ENTRIES = 50;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+function isPlainObject(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
-// Duplicate entries are dropped in first-seen order; an invalid item rejects the entire list.
-function decodeEntries(value: unknown, path: readonly string[]): DecodeResult<string[]> {
-  if (!Array.isArray(value)) return decodeIssue('invalid_type', path);
-  if (value.length > MAX_ENTRIES) return decodeIssue('invalid_format', path);
-  const seen = new Set<string>();
-  let index = 0;
-  for (const entry of value) {
-    if (typeof entry !== 'string' || entry.length < 1 || entry.length > 100 || !ENTRY.test(entry))
-      return decodeIssue('invalid_format', [...path, index]);
-    seen.add(entry);
-    index++;
-  }
-  return { ok: true, value: [...seen] };
-}
+// Every field reports invalid_format when it is wrong, as the hand-written decoder did; zod's own type code is not used.
+const formatted = <T>(schema: z.ZodType<T>) =>
+  z
+    .unknown()
+    .superRefine((value, ctx) => {
+      if (!schema.safeParse(value).success)
+        ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
+    })
+    .pipe(schema);
+
+// A value that fails `valid` is reported with `decode` and the rest of the schema is not read, as a hand check would stop there.
+const guarded = <T>(
+  schema: z.ZodType<T>,
+  valid: (value: unknown) => boolean,
+  decode: 'invalid_format' | 'invalid_type',
+) =>
+  z
+    .unknown()
+    .superRefine((value, ctx) => {
+      if (!valid(value)) ctx.addIssue({ code: 'custom', message: decode, params: { decode } });
+    })
+    .pipe(schema);
+
+const repository = formatted(z.string().min(1).max(200).regex(REPOSITORY));
+const pullRequest = formatted(z.int().positive());
+const assessedAt = formatted(z.int().nonnegative());
+const sha = formatted(z.string().regex(SHA));
+const policyRevision = formatted(z.string().regex(POLICY_REVISION));
+const entry = formatted(z.string().min(1).max(100).regex(ENTRY));
+
+// Duplicate entries are dropped in first-seen order; an invalid item rejects the entire list, and an over-long list is refused before its items are read.
+const entries = guarded(
+  z.array(entry).transform((list) => [...new Set(list)]),
+  (value) => !Array.isArray(value) || value.length <= MAX_ENTRIES,
+  'invalid_format',
+);
+
+const gates = guarded(
+  z.object({
+    requiredChecks: entries,
+    migrationProofChecks: entries,
+    securityReview: z.boolean(),
+    human: z.boolean(),
+  }),
+  isPlainObject,
+  'invalid_type',
+);
 
 // Risk records contain explanatory data, not evidence that authorizes anything.
+const riskSchema = z.object({
+  repository,
+  pullRequest,
+  assessedAt,
+  head: sha,
+  mergeBase: formatted(sha.nullable()),
+  policyRevision,
+  mode: z.enum(['advisory', 'enforced']),
+  severity: z.enum(['low', 'elevated', 'high', 'unknown']),
+  gates,
+  matchedRuleIds: entries,
+  missingEvidence: entries,
+});
+
+// The hand-written decoder stopped at its first issue; the caller sees the same single issue.
+function firstIssue<T>(decode: Decoder<T>): Decoder<T> {
+  return (input): DecodeResult<T> => {
+    const result = decode(input);
+    return result.ok ? result : { ok: false, issues: result.issues.slice(0, 1) };
+  };
+}
+
+const decodeRisk = firstIssue(decodeWith(riskSchema));
+
 export const decodeRiskRecord: Decoder<RiskRecord> = (value) => {
   try {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return decodeIssue('invalid_type');
-    const input = value as Record<string, unknown>;
-
-    const repository = input.repository;
-    if (
-      typeof repository !== 'string' ||
-      repository.length < 1 ||
-      repository.length > 200 ||
-      !REPOSITORY.test(repository)
-    )
-      return decodeIssue('invalid_format', ['repository']);
-
-    const pullRequest = input.pullRequest;
-    if (typeof pullRequest !== 'number' || !Number.isSafeInteger(pullRequest) || pullRequest <= 0)
-      return decodeIssue('invalid_format', ['pullRequest']);
-
-    const assessedAt = input.assessedAt;
-    if (typeof assessedAt !== 'number' || !Number.isSafeInteger(assessedAt) || assessedAt < 0)
-      return decodeIssue('invalid_format', ['assessedAt']);
-
-    const head = input.head;
-    if (typeof head !== 'string' || !SHA.test(head)) return decodeIssue('invalid_format', ['head']);
-
-    const mergeBase = input.mergeBase;
-    if (mergeBase !== null && (typeof mergeBase !== 'string' || !SHA.test(mergeBase)))
-      return decodeIssue('invalid_format', ['mergeBase']);
-
-    const policyRevision = input.policyRevision;
-    if (typeof policyRevision !== 'string' || !POLICY_REVISION.test(policyRevision))
-      return decodeIssue('invalid_format', ['policyRevision']);
-
-    const mode = input.mode;
-    if (mode !== 'advisory' && mode !== 'enforced') return decodeIssue('unexpected_value', ['mode']);
-
-    const severity = input.severity;
-    if (severity !== 'low' && severity !== 'elevated' && severity !== 'high' && severity !== 'unknown')
-      return decodeIssue('unexpected_value', ['severity']);
-
-    const gates = input.gates;
-    if (!isPlainObject(gates)) return decodeIssue('invalid_type', ['gates']);
-    const requiredChecks = decodeEntries(gates.requiredChecks, ['gates', 'requiredChecks']);
-    if (!requiredChecks.ok) return requiredChecks;
-    const migrationProofChecks = decodeEntries(gates.migrationProofChecks, ['gates', 'migrationProofChecks']);
-    if (!migrationProofChecks.ok) return migrationProofChecks;
-    if (typeof gates.securityReview !== 'boolean') return decodeIssue('invalid_type', ['gates', 'securityReview']);
-    if (typeof gates.human !== 'boolean') return decodeIssue('invalid_type', ['gates', 'human']);
-
-    const matchedRuleIds = decodeEntries(input.matchedRuleIds, ['matchedRuleIds']);
-    if (!matchedRuleIds.ok) return matchedRuleIds;
-    const missingEvidence = decodeEntries(input.missingEvidence, ['missingEvidence']);
-    if (!missingEvidence.ok) return missingEvidence;
-
-    return {
-      ok: true,
-      value: {
-        repository,
-        pullRequest,
-        head,
-        mergeBase,
-        assessedAt,
-        policyRevision,
-        mode,
-        severity,
-        matchedRuleIds: matchedRuleIds.value,
-        gates: {
-          requiredChecks: requiredChecks.value,
-          migrationProofChecks: migrationProofChecks.value,
-          securityReview: gates.securityReview,
-          human: gates.human,
-        },
-        missingEvidence: missingEvidence.value,
-      },
-    };
+    return decodeRisk(value);
   } catch {
     return decodeIssue('invalid_type');
   }
