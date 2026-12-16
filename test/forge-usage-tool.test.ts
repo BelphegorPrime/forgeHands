@@ -65,7 +65,7 @@ test('Forge audit resolves real member symbols and follows only runtime-reachabl
       export function lazy(input: Forge) { input.getIssue(); }
     `,
     'test/fixture.test.ts': `
-      import { Adapter } from '#src/types/forge.js';
+      import { Adapter } from '../src/types/forge.ts';
       new Adapter().listIssues();
     `,
   });
