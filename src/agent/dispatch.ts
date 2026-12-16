@@ -46,6 +46,7 @@ import {
   loggerService,
   notifierService,
   nudgerService,
+  revertKeeperService,
   runLifecycleService,
   runWatcherService,
   schedulerService,
@@ -221,7 +222,7 @@ export class Dispatcher {
   readonly providerBlocks: ProviderBlocks;
   cloneBreakerHydrated = false;
 
-  // Four are injected, built by the container (src/runtime/dispatcher.ts); the three below are built by composeCollaborators (./composition.ts).
+  // Injected, built by the container (src/runtime/dispatcher.ts); the two below are built by composeCollaborators (./composition.ts).
   nudger: Nudger;
   waitKeeper: WaitKeeper;
   revertKeeper: RevertKeeper;
@@ -253,11 +254,12 @@ export class Dispatcher {
     @inject(waitKeeperService) waitKeeper: WaitKeeper,
     @inject(securityReviewService) securityReview: SecurityReview,
     @inject(ticketCleanupService) ticketCleanup: TicketCleanup,
+    @inject(revertKeeperService) revertKeeper: RevertKeeper,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
     const collaborators = composeCollaborators(this);
-    this.revertKeeper = collaborators.revertKeeper;
+    this.revertKeeper = revertKeeper;
     this.branchRefresher = collaborators.branchRefresher;
     this.idleReporter = collaborators.idleReporter;
     this.nudger = nudger;

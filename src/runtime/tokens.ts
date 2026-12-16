@@ -3,6 +3,7 @@
 
 import type { DeliveryCheck, DeliveryCheckHost } from '../agent/delivery.ts';
 import type { Nudger } from '../agent/nudge.ts';
+import type { RevertKeeper } from '../agent/revert-keeper.ts';
 import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
 import type { RunWatcher, RunWatcherHost } from '../agent/run-watcher.ts';
 import type { Scheduler, SchedulerHost } from '../agent/scheduler.ts';
@@ -42,3 +43,6 @@ export const nudgerService = token<Nudger>('forgehands.nudger');
 export const waitKeeperService = token<WaitKeeper>('forgehands.wait-keeper');
 export const securityReviewService = token<SecurityReview>('forgehands.security-review');
 export const ticketCleanupService = token<TicketCleanup>('forgehands.ticket-cleanup');
+
+// The revert keeper, built by the composition root from its port and injected into the dispatcher.
+export const revertKeeperService = token<RevertKeeper>('forgehands.revert-keeper');

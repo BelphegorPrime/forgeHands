@@ -1,6 +1,7 @@
 import {
   deliveryCheckPort,
   nudgerPort,
+  revertKeeperPort,
   runLifecycleHost,
   runWatcherPort,
   schedulerPort,
@@ -11,6 +12,7 @@ import {
 import { DeliveryCheck } from '../agent/delivery.ts';
 import { Dispatcher } from '../agent/dispatch.ts';
 import { Nudger } from '../agent/nudge.ts';
+import { RevertKeeper } from '../agent/revert-keeper.ts';
 import { RunLifecycle } from '../agent/run-lifecycle.ts';
 import { RunWatcher } from '../agent/run-watcher.ts';
 import { Scheduler } from '../agent/scheduler.ts';
@@ -33,6 +35,7 @@ import {
   loggerService,
   notifierService,
   nudgerService,
+  revertKeeperService,
   runLifecycleHost as runLifecycleHostToken,
   runLifecyclePoll,
   runLifecycleService,
@@ -46,8 +49,8 @@ import {
   waitKeeperService,
 } from './tokens.ts';
 
-// Registers the dispatcher and the eight collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
-// dispatcher can be built after them: the ports are only read once it exists. The other three are still built by the dispatcher.
+// Registers the dispatcher and the nine collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
+// dispatcher can be built after them: the ports are only read once it exists. The other two are still built by the dispatcher.
 export function registerDispatcher(scope: Scope): Dispatcher {
   let built: Dispatcher | undefined;
   const read = (): Dispatcher => {
@@ -73,6 +76,7 @@ export function registerDispatcher(scope: Scope): Dispatcher {
   scope.provide(waitKeeperService, () => new WaitKeeper(waitKeeperPort(read)));
   scope.provide(securityReviewService, () => new SecurityReview(securityReviewPort(read)));
   scope.provide(ticketCleanupService, () => new TicketCleanup(ticketCleanupPort(read)));
+  scope.provide(revertKeeperService, () => new RevertKeeper(revertKeeperPort(read)));
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;

@@ -4,7 +4,7 @@ import type { Dispatcher } from './dispatch.ts';
 import { IdleReporter } from './idle.ts';
 import type { NudgerHost } from './nudge.ts';
 import type { ReleaseFlowHost } from './release-flow.ts';
-import { RevertKeeper } from './revert-keeper.ts';
+import type { RevertKeeperHost } from './revert-keeper.ts';
 import type { AfterRunHost } from './run-lifecycle.ts';
 import type { RunWatcherHost } from './run-watcher.ts';
 import type { SchedulerHost } from './scheduler.ts';
@@ -332,17 +332,45 @@ export function ticketCleanupPort(read: () => Dispatcher): TicketCleanupHost {
   };
 }
 
-// The collaborators the dispatcher still builds itself, with the dispatcher as their host. The four with ports are built by the
-// container (src/runtime/dispatcher.ts), and so are the four above.
+// The port of the revert keeper: each member reads the dispatcher at call time, as above.
+export function revertKeeperPort(read: () => Dispatcher): RevertKeeperHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get notifier() {
+      return read().notifier;
+    },
+    commitRecovered: (...args) => read().commitRecovered(...args),
+    enqueueOne: (...args) => read().enqueueOne(...args),
+    lastRunLabel: (...args) => read().lastRunLabel(...args),
+    secretValues: (...args) => read().secretValues(...args),
+    tell: (...args) => read().tell(...args),
+    tick: () => read().tick(),
+  };
+}
+
+// The collaborators the dispatcher still builds itself, with the dispatcher as their host. Every collaborator with a port is built by
+// the container (src/runtime/dispatcher.ts) instead.
 export interface Collaborators {
-  revertKeeper: RevertKeeper;
   branchRefresher: BranchRefresher;
   idleReporter: IdleReporter;
 }
 
 export function composeCollaborators(d: Dispatcher): Collaborators {
   return {
-    revertKeeper: new RevertKeeper(d),
     branchRefresher: new BranchRefresher(d),
     idleReporter: new IdleReporter(d),
   };
