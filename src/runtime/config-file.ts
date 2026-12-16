@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { parseDocument, stringify } from 'yaml';
 import { configSections, type SettingKind } from './config-schema.ts';
 import type { FileService } from './files.ts';
+import { isRecord } from '../utils/records.ts';
 
 export type ConfigFile = {
   dataDirectory?: string;
@@ -14,10 +15,6 @@ export const CONFIG_VERSION = 1;
 type Values = Record<string, unknown>;
 type AcceptSeed = (key: string, value: string) => boolean;
 const schema: Record<string, Record<string, readonly [string, SettingKind]>> = configSections;
-
-export function record(value: unknown): value is Values {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function asEnv(kind: SettingKind, value: unknown): string | undefined {
   if (kind === 'text' && typeof value === 'string') return value;
@@ -32,7 +29,7 @@ function asEnv(kind: SettingKind, value: unknown): string | undefined {
     value.every((part) => typeof part === 'number' && Number.isInteger(part) && part >= 1 && part <= 4)
   )
     return value.length ? value.join(',') : 'none';
-  if (kind === 'object' && record(value)) return JSON.stringify(value);
+  if (kind === 'object' && isRecord(value)) return JSON.stringify(value);
 }
 
 function seedValue(kind: SettingKind, value: string): unknown {
@@ -52,7 +49,7 @@ function seedValue(kind: SettingKind, value: string): unknown {
   if (kind === 'object') {
     try {
       const parsed: unknown = JSON.parse(value);
-      if (record(parsed)) return parsed;
+      if (isRecord(parsed)) return parsed;
     } catch {
       /* The legacy validator reports invalid env values at startup. */
     }
@@ -112,7 +109,7 @@ export function parseConfigDocument(text: string): ConfigDocument {
       'FORGEHANDS_CONFIG_FILE must contain one valid YAML document without duplicate keys, aliases or custom tags',
     );
   }
-  if (!record(raw) || typeof raw.version !== 'number' || !Number.isSafeInteger(raw.version) || raw.version < 1)
+  if (!isRecord(raw) || typeof raw.version !== 'number' || !Number.isSafeInteger(raw.version) || raw.version < 1)
     throw new Error('FORGEHANDS_CONFIG_FILE requires version: 1 or a later supported integer schema version');
   return { ...raw, version: raw.version };
 }
@@ -130,7 +127,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       forges = group;
       continue;
     }
-    if (!Object.hasOwn(schema, section) || !record(group))
+    if (!Object.hasOwn(schema, section) || !isRecord(group))
       throw new Error('FORGEHANDS_CONFIG_FILE contains an unsupported section or an invalid section value');
     const properties = schema[section]!;
     for (const [property, value] of Object.entries(group)) {

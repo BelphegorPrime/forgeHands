@@ -1,3 +1,5 @@
+import { isRecord } from '../utils/records.ts';
+
 /** Evidence is supplied by a trusted collector/operator, never by the advisory model. */
 export interface TicketSnapshot {
   repository: string;
@@ -39,8 +41,6 @@ export type CatalogAssessment =
       implementationCitations: string[];
     };
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const boundedId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 160;
 
 /**
@@ -81,7 +81,7 @@ export function assessCatalogSuggestion(
   )
     return unknown('invalid-snapshot');
   if (
-    !record(suggestion) ||
+    !isRecord(suggestion) ||
     currentRevision !== snapshot.revision ||
     suggestion.revision !== currentRevision ||
     suggestion.repository !== snapshot.repository ||
