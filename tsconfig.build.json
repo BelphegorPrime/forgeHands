@@ -6,7 +6,7 @@
     "rewriteRelativeImportExtensions": true,
     "rootDir": "src",
     "outDir": "dist/src",
-    "sourceMap": false,
+    "sourceMap": true,
     "declaration": false
   },
   "include": ["src"]

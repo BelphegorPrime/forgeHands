@@ -39,7 +39,7 @@ jobs:
 
       - name: Test and measure backend coverage
         run: |
-          ./node_modules/.bin/c8 --all --include 'src/**/*.ts' --extension .ts \
+          ./node_modules/.bin/c8 --all --include 'dist/src/**/*.js' --extension .js \
             --temp-directory "$RUNNER_TEMP/forgehands-suite-v8" \
             --reporter text-summary --reporter json-summary --reporter lcov \
             --reports-dir "$RUNNER_TEMP/forgehands-suite-coverage" npm test
@@ -142,6 +142,10 @@ jobs:
 
       - name: Install locked reporting dependencies
         run: npm ci
+
+      # The coverage report maps the image's compiled backend back to src/ through the source maps of this build.
+      - name: Build the backend for the coverage map
+        run: npm run build
 
       - name: Download the built image
         uses: actions/download-artifact@v8
