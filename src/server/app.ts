@@ -16,6 +16,7 @@ import {
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import { buildQueue } from '../agent/queue.ts';
+import { createRouteTable, matchRoute } from './router.ts';
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
@@ -115,6 +116,12 @@ export const decodeJsonContentType: Decoder<string> = decodeWith(
 
 // One path segment of word characters, dots and hyphens. A name made only of dots is refused, because "." and ".." name the asset folder or its parent, not a file in it.
 const DASHBOARD_ASSET = /^\/assets\/([\w.-]+)$/;
+// The dashboard's routes: the page, its data and its assets. The asset name itself is checked by decodeDashboardAssetPath.
+const dashboardRoutes = createRouteTable<'page' | 'dashboard' | 'asset'>([
+  { method: 'GET', path: '/', data: 'page' },
+  { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
+  { method: 'GET', path: '/assets/**', data: 'asset' },
+]);
 
 export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
   z.string().transform((path, ctx) => {
@@ -416,13 +423,10 @@ export function createApp(
       res.end(openapi);
       return;
     }
-    if (
-      dispatcher &&
-      req.method === 'GET' &&
-      (pathname === '/' || pathname === '/api/dashboard' || pathname?.startsWith('/assets/'))
-    ) {
+    const dashboardRoute = matchRoute(dashboardRoutes, req.method, pathname ?? '');
+    if (dispatcher && dashboardRoute) {
       if (!authenticateStatus(req, res)) return;
-      if (pathname === '/api/dashboard') return json(res, 200, status());
+      if (dashboardRoute === 'dashboard') return json(res, 200, status());
       const decodedAsset = decodeDashboardAssetPath(pathname);
       if (!decodedAsset.ok) return json(res, 404, { error: 'not_found' });
       const asset = decodedAsset.value;

@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## rou3 is approved as a runtime dependency for the dashboard routes (2026-12-16)
+
+The operator approves `rou3` (1.0.0, MIT, no runtime dependencies) as an exception to the zero-runtime-dependency rule. It matches the dashboard routes (`/`, `/api/dashboard`, `/assets/**`) through the route table in `src/server/router.ts`. The other routes stay hand-written, and the change serves and refuses the same paths as before. Changes to `package.json` and `package-lock.json` for this package require the `two_keys` security review and a human merge. The reasoning is in [docs/adr/route-table-rou3.md](adr/route-table-rou3.md).
+
 ## The decision inbox is built before its live fixture exists (2026-12-15, #1513, #445)
 
 The operator releases #445 from its open prerequisite #1513 (a writable disposable Forgejo fixture). #445 and the chain after it (#446 to #449, #463, #465, #466, #467) are implemented against fake forge APIs. The live acceptance smoke steps of #445 are not run and stay open until a fixture exists; the operator records the result when one does. The steps of #446 to #449 that need an enabled staging service also stay open. The inbox remains opt-in (`DECISION_INBOX=1`).
