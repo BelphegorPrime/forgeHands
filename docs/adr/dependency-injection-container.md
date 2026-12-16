@@ -1,6 +1,6 @@
 # ADR: Dependency injection container (tsyringe)
 
-- **Status:** Accepted (operator decision, 2026-12-14, see [docs/decisions.md](../decisions.md)).
+- **Status:** Superseded by [Autowiring container with a build step](dependency-injection-autowiring.md) (operator decision, 2026-12-16). This was accepted on 2026-12-14 and described the token- and factory-only container.
 - **Decision scope:** Which package composes the services, where it is allowed, and how it is used. This ADR changes no runtime behaviour; it records the container that `src/runtime/services.ts` already uses.
 
 ## Context
