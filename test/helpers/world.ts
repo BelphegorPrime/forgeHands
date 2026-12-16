@@ -266,8 +266,16 @@ export function createWorld(issueCount, clock) {
         (world.deps[m[1]] ?? []).some((n) => world.issues[n].state === 'open')
       )
         return answer({}, 422);
-      // A ticket closed right after a bot's pull request was merged: a bot's pull request belongs to no ticket (see the replay invariants).
-      if (request.method === 'PATCH' && body?.state === 'closed' && world.lastMerge?.author === 'renovate')
+      // A ticket closed while a bot's pull request is the last merge belongs to that merge, unless its own agent pull request merged:
+      // the close of a merged agent pull request's ticket is the default-branch sweep (src/agent/merged-tickets.ts), whichever push
+      // triggers it. A bot's pull request belongs to no ticket (see the replay invariants).
+      const ownMerged = Object.values(world.pulls).some((pr) => pr.merged && pr.branch === 'ai/issue-' + m[1]);
+      if (
+        request.method === 'PATCH' &&
+        body?.state === 'closed' &&
+        world.lastMerge?.author === 'renovate' &&
+        !ownMerged
+      )
         (world.botClosed ??= []).push(Number(m[1]));
       if (request.method === 'PATCH' && body?.state) item.state = body.state;
       return answer(
