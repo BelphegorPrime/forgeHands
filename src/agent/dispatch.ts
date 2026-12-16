@@ -38,10 +38,12 @@ import type { Facts } from '../notify/texts.ts';
 import { planHeldHotfix } from '../release/hotfix/preflight.ts';
 import { isReleasePlanAgentJob, startReleasePlanAgent } from '../release/plan-agent.ts';
 import {
+  branchRefresherService,
   clockService,
   deliveryCheckService,
   directConfig,
   fetchService,
+  idleReporterService,
   jobLedger,
   loggerService,
   notifierService,
@@ -80,7 +82,7 @@ import { isBotPull } from './bot.ts';
 import { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import { CloneBreaker } from './clone-breaker.ts';
-import { composeCollaborators, releaseFlowPort } from './composition.ts';
+import { releaseFlowPort } from './composition.ts';
 import { type LimitOverrides, type RuntimeLimitValues } from './control-limits.ts';
 import { DecisionWorkflow } from './decision-workflow.ts';
 import { DeliveryCheck } from './delivery.ts';
@@ -222,7 +224,7 @@ export class Dispatcher {
   readonly providerBlocks: ProviderBlocks;
   cloneBreakerHydrated = false;
 
-  // Injected, built by the container (src/runtime/dispatcher.ts); the two below are built by composeCollaborators (./composition.ts).
+  // All built by the container (src/runtime/dispatcher.ts) and injected below.
   nudger: Nudger;
   waitKeeper: WaitKeeper;
   revertKeeper: RevertKeeper;
@@ -255,13 +257,14 @@ export class Dispatcher {
     @inject(securityReviewService) securityReview: SecurityReview,
     @inject(ticketCleanupService) ticketCleanup: TicketCleanup,
     @inject(revertKeeperService) revertKeeper: RevertKeeper,
+    @inject(branchRefresherService) branchRefresher: BranchRefresher,
+    @inject(idleReporterService) idleReporter: IdleReporter,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
-    const collaborators = composeCollaborators(this);
     this.revertKeeper = revertKeeper;
-    this.branchRefresher = collaborators.branchRefresher;
-    this.idleReporter = collaborators.idleReporter;
+    this.branchRefresher = branchRefresher;
+    this.idleReporter = idleReporter;
     this.nudger = nudger;
     this.waitKeeper = waitKeeper;
     this.securityReview = securityReview;

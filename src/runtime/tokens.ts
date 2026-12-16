@@ -1,7 +1,9 @@
 // The tokens of the values the application is built from. Declared apart from the composition root so that a class can name the token
 // it is injected with without importing the container. The types are checked where a token is registered and resolved.
 
+import type { BranchRefresher } from '../agent/branch-refresh.ts';
 import type { DeliveryCheck, DeliveryCheckHost } from '../agent/delivery.ts';
+import type { IdleReporter } from '../agent/idle.ts';
 import type { Nudger } from '../agent/nudge.ts';
 import type { RevertKeeper } from '../agent/revert-keeper.ts';
 import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
@@ -46,3 +48,5 @@ export const ticketCleanupService = token<TicketCleanup>('forgehands.ticket-clea
 
 // The revert keeper, built by the composition root from its port and injected into the dispatcher.
 export const revertKeeperService = token<RevertKeeper>('forgehands.revert-keeper');
+export const branchRefresherService = token<BranchRefresher>('forgehands.branch-refresher');
+export const idleReporterService = token<IdleReporter>('forgehands.idle-reporter');

@@ -1,7 +1,7 @@
-import { BranchRefresher } from './branch-refresh.ts';
+import type { BranchRefresherHost } from './branch-refresh.ts';
 import type { DeliveryCheckHost } from './delivery.ts';
 import type { Dispatcher } from './dispatch.ts';
-import { IdleReporter } from './idle.ts';
+import type { IdleReporterHost } from './idle.ts';
 import type { NudgerHost } from './nudge.ts';
 import type { ReleaseFlowHost } from './release-flow.ts';
 import type { RevertKeeperHost } from './revert-keeper.ts';
@@ -362,17 +362,63 @@ export function revertKeeperPort(read: () => Dispatcher): RevertKeeperHost {
   };
 }
 
-// The collaborators the dispatcher still builds itself, with the dispatcher as their host. Every collaborator with a port is built by
-// the container (src/runtime/dispatcher.ts) instead.
-export interface Collaborators {
-  branchRefresher: BranchRefresher;
-  idleReporter: IdleReporter;
+// The port of the branch refresher: each member reads the dispatcher at call time, as above.
+export function branchRefresherPort(read: () => Dispatcher): BranchRefresherHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get merger() {
+      return read().merger;
+    },
+    issueKey: (event) => read().issueKey(event),
+    conflictRoundsOf: (event) => read().conflictRoundsOf(event),
+    tick: () => read().tick(),
+    roundsUsedUp: (...args) => read().roundsUsedUp(...args),
+    markForHuman: (...args) => read().markForHuman(...args),
+  };
 }
 
-export function composeCollaborators(d: Dispatcher): Collaborators {
+// The port of the idle reporter: each member reads the dispatcher at call time, so a replaced scheduler or waitKeeper is seen as before.
+export function idleReporterPort(read: () => Dispatcher): IdleReporterHost {
   return {
-    branchRefresher: new BranchRefresher(d),
-    idleReporter: new IdleReporter(d),
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get lastStart() {
+      return read().lastStart;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get notifier() {
+      return read().notifier;
+    },
+    get reminder() {
+      return read().reminder;
+    },
+    get scheduler() {
+      return read().scheduler;
+    },
+    get waitKeeper() {
+      return read().waitKeeper;
+    },
+    operatorWaiting: () => read().operatorWaiting(),
   };
 }
 

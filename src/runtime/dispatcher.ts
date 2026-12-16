@@ -1,5 +1,8 @@
+import { BranchRefresher } from '../agent/branch-refresh.ts';
 import {
+  branchRefresherPort,
   deliveryCheckPort,
+  idleReporterPort,
   nudgerPort,
   revertKeeperPort,
   runLifecycleHost,
@@ -11,6 +14,7 @@ import {
 } from '../agent/composition.ts';
 import { DeliveryCheck } from '../agent/delivery.ts';
 import { Dispatcher } from '../agent/dispatch.ts';
+import { IdleReporter } from '../agent/idle.ts';
 import { Nudger } from '../agent/nudge.ts';
 import { RevertKeeper } from '../agent/revert-keeper.ts';
 import { RunLifecycle } from '../agent/run-lifecycle.ts';
@@ -26,11 +30,13 @@ import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { Scope } from './container.ts';
 import {
+  branchRefresherService,
   clockService,
   deliveryCheckHost,
   deliveryCheckService,
   directConfig,
   fetchService,
+  idleReporterService,
   jobLedger,
   loggerService,
   notifierService,
@@ -49,8 +55,8 @@ import {
   waitKeeperService,
 } from './tokens.ts';
 
-// Registers the dispatcher and the nine collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
-// dispatcher can be built after them: the ports are only read once it exists. The other two are still built by the dispatcher.
+// Registers the dispatcher and the eleven collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
+// dispatcher can be built after them: the ports are only read once it exists.
 export function registerDispatcher(scope: Scope): Dispatcher {
   let built: Dispatcher | undefined;
   const read = (): Dispatcher => {
@@ -77,6 +83,8 @@ export function registerDispatcher(scope: Scope): Dispatcher {
   scope.provide(securityReviewService, () => new SecurityReview(securityReviewPort(read)));
   scope.provide(ticketCleanupService, () => new TicketCleanup(ticketCleanupPort(read)));
   scope.provide(revertKeeperService, () => new RevertKeeper(revertKeeperPort(read)));
+  scope.provide(branchRefresherService, () => new BranchRefresher(branchRefresherPort(read)));
+  scope.provide(idleReporterService, () => new IdleReporter(idleReporterPort(read)));
   scope.singleton(Dispatcher);
   built = scope.resolve(Dispatcher);
   return built;
