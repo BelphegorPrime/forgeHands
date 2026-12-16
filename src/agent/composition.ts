@@ -1,17 +1,16 @@
+import type { BranchRefresherHost } from './branch-refresh.ts';
+import type { DeliveryCheckHost } from './delivery.ts';
 import type { Dispatcher } from './dispatch.ts';
-import { DeliveryCheck, type DeliveryCheckHost } from './delivery.ts';
-import { Nudger } from './nudge.ts';
-import { RevertKeeper } from './revert-keeper.ts';
-import { BranchRefresher } from './branch-refresh.ts';
-import { SecurityReview } from './security-review.ts';
-import { WaitKeeper } from './wait-keeper.ts';
-import { TicketCleanup } from './ticket-cleanup.ts';
-import { IdleReporter } from './idle.ts';
-import { RunWatcher, type RunWatcherHost } from './run-watcher.ts';
-import { Scheduler, type SchedulerHost } from './scheduler.ts';
-import { RunLifecycle } from './run-lifecycle.ts';
+import type { IdleReporterHost } from './idle.ts';
+import type { NudgerHost } from './nudge.ts';
 import type { ReleaseFlowHost } from './release-flow.ts';
-import { pollReleasePlanAgent } from '../release/plan-agent.ts';
+import type { RevertKeeperHost } from './revert-keeper.ts';
+import type { AfterRunHost } from './run-lifecycle.ts';
+import type { RunWatcherHost } from './run-watcher.ts';
+import type { SchedulerHost } from './scheduler.ts';
+import type { SecurityReviewHost } from './security-review.ts';
+import type { TicketCleanupHost } from './ticket-cleanup.ts';
+import type { WaitKeeperHost } from './wait-keeper.ts';
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
@@ -52,236 +51,388 @@ export function releaseFlowPort(d: Dispatcher): ReleaseFlowHost {
   };
 }
 
-export function runWatcherPort(d: Dispatcher): RunWatcherHost {
+export function runWatcherPort(read: () => Dispatcher): RunWatcherHost {
   return {
     get providerBlocks() {
-      return d.providerBlocks;
+      return read().providerBlocks;
     },
     get config() {
-      return d.config;
+      return read().config;
     },
     get jobs() {
-      return d.jobs;
+      return read().jobs;
     },
     get forge() {
-      return d.forge;
+      return read().forge;
     },
     get logger() {
-      return d.logger;
+      return read().logger;
     },
     get now() {
-      return d.now;
+      return read().now;
     },
     get cooldowns() {
-      return d.scheduler.cooldowns;
+      return read().scheduler.cooldowns;
     },
     get runHistory() {
-      return d.runHistory;
+      return read().runHistory;
     },
     get providerBreaker() {
-      return d.providerBreaker;
+      return read().providerBreaker;
     },
     get scheduler() {
-      return d.scheduler;
+      return read().scheduler;
     },
     get branchRefresher() {
-      return d.branchRefresher;
+      return read().branchRefresher;
     },
     get deliveryCheck() {
-      return d.deliveryCheck;
+      return read().deliveryCheck;
     },
     get epicGaps() {
-      return d.epicGaps;
+      return read().epicGaps;
     },
     get inheritDeps() {
-      return d.inheritDeps;
+      return read().inheritDeps;
     },
     get nudger() {
-      return d.nudger;
+      return read().nudger;
     },
     get securityReview() {
-      return d.securityReview;
+      return read().securityReview;
     },
     get waitKeeper() {
-      return d.waitKeeper;
+      return read().waitKeeper;
     },
-    api: (...args) => d.api(...args),
-    sendMessage: (...args) => d.sendMessage(...args),
-    enqueue: (...args) => d.enqueue(...args),
-    enqueueSameHeadReview: (...args) => d.enqueueSameHeadReview(...args),
-    checkRoundsAfterRun: (...args) => d.checkRoundsAfterRun(...args),
-    reportCloneFailure: (...args) => d.reportCloneFailure(...args),
-    settleCloneTrial: (...args) => d.settleCloneTrial(...args),
-    markForHuman: (...args) => d.markForHuman(...args),
-    tell: (...args) => d.tell(...args),
-    noteTicket: (...args) => d.noteTicket(...args),
-    issueKey: (...args) => d.issueKey(...args),
-    route: (...args) => d.route(...args),
-    tierOf: (...args) => d.tierOf(...args),
-    escalationTarget: (...args) => d.escalationTarget(...args),
-    isPlannerLabel: (...args) => d.isPlannerLabel(...args),
-    plannerWorkerLabel: (...args) => d.plannerWorkerLabel(...args),
-    plannerReturnedToWorker: (...args) => d.plannerReturnedToWorker(...args),
+    api: (...args) => read().api(...args),
+    sendMessage: (...args) => read().sendMessage(...args),
+    enqueue: (...args) => read().enqueue(...args),
+    enqueueSameHeadReview: (...args) => read().enqueueSameHeadReview(...args),
+    checkRoundsAfterRun: (...args) => read().checkRoundsAfterRun(...args),
+    reportCloneFailure: (...args) => read().reportCloneFailure(...args),
+    settleCloneTrial: (...args) => read().settleCloneTrial(...args),
+    markForHuman: (...args) => read().markForHuman(...args),
+    tell: (...args) => read().tell(...args),
+    noteTicket: (...args) => read().noteTicket(...args),
+    issueKey: (...args) => read().issueKey(...args),
+    route: (...args) => read().route(...args),
+    tierOf: (...args) => read().tierOf(...args),
+    escalationTarget: (...args) => read().escalationTarget(...args),
+    isPlannerLabel: (...args) => read().isPlannerLabel(...args),
+    plannerWorkerLabel: (...args) => read().plannerWorkerLabel(...args),
+    plannerReturnedToWorker: (...args) => read().plannerReturnedToWorker(...args),
   };
 }
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
-export function schedulerPort(d: Dispatcher): SchedulerHost {
+export function schedulerPort(read: () => Dispatcher): SchedulerHost {
   return {
-    sendLegacyPreparation: (...args) => d.send(...args),
+    sendLegacyPreparation: (...args) => read().send(...args),
     get config() {
-      return d.config;
+      return read().config;
     },
     get jobs() {
-      return d.jobs;
+      return read().jobs;
     },
     get forge() {
-      return d.forge;
+      return read().forge;
     },
     get logger() {
-      return d.logger;
+      return read().logger;
     },
     get now() {
-      return d.now;
+      return read().now;
     },
     get cloneBreaker() {
-      return d.cloneBreaker;
+      return read().cloneBreaker;
     },
     get providerBreaker() {
-      return d.providerBreaker;
+      return read().providerBreaker;
     },
     get workspace() {
-      return d.workspace;
+      return read().workspace;
     },
     get merger() {
-      return d.merger;
+      return read().merger;
     },
     get deliveryCheck() {
-      return d.deliveryCheck;
+      return read().deliveryCheck;
     },
     get nudger() {
-      return d.nudger;
+      return read().nudger;
     },
     get preflight() {
-      return d.preflight;
+      return read().preflight;
     },
     get revertKeeper() {
-      return d.revertKeeper;
+      return read().revertKeeper;
     },
     get securityReview() {
-      return d.securityReview;
+      return read().securityReview;
     },
     get waitKeeper() {
-      return d.waitKeeper;
+      return read().waitKeeper;
     },
     get runHistory() {
-      return d.runHistory;
+      return read().runHistory;
     },
     get tracing() {
-      return d.tracing;
+      return read().tracing;
     },
-    takeJobOrigin: (...args) => d.takeJobOrigin(...args),
-    api: (...args) => d.api(...args),
-    abandonCloneTrial: (...args) => d.abandonCloneTrial(...args),
-    admitCloneTrial: (...args) => d.admitCloneTrial(...args),
-    confirmCloneTrial: (...args) => d.confirmCloneTrial(...args),
-    commitGreen: (...args) => d.commitGreen(...args),
-    commitRecovered: (...args) => d.commitRecovered(...args),
-    effectiveRoute: (...args) => d.effectiveRoute(...args),
-    escalationTarget: (...args) => d.escalationTarget(...args),
-    forgeLoginForToken: (...args) => d.forgeLoginForToken(...args),
-    holdsCiOutcome: (...args) => d.holdsCiOutcome(...args),
-    isPlannerLabel: (...args) => d.isPlannerLabel(...args),
-    isStale: (...args) => d.isStale(...args),
-    limitFor: (...args) => d.limitFor(...args),
-    openDependencies: (...args) => d.openDependencies(...args),
-    roundsUsedUp: (...args) => d.roundsUsedUp(...args),
-    route: (...args) => d.route(...args),
-    sameHeadReviewEligible: (...args) => d.sameHeadReviewEligible(...args),
-    secretValues: (...args) => d.secretValues(...args),
-    tierOf: (...args) => d.tierOf(...args),
-    usedFor: (...args) => d.usedFor(...args),
+    takeJobOrigin: (...args) => read().takeJobOrigin(...args),
+    api: (...args) => read().api(...args),
+    abandonCloneTrial: (...args) => read().abandonCloneTrial(...args),
+    admitCloneTrial: (...args) => read().admitCloneTrial(...args),
+    confirmCloneTrial: (...args) => read().confirmCloneTrial(...args),
+    commitGreen: (...args) => read().commitGreen(...args),
+    commitRecovered: (...args) => read().commitRecovered(...args),
+    effectiveRoute: (...args) => read().effectiveRoute(...args),
+    escalationTarget: (...args) => read().escalationTarget(...args),
+    forgeLoginForToken: (...args) => read().forgeLoginForToken(...args),
+    holdsCiOutcome: (...args) => read().holdsCiOutcome(...args),
+    isPlannerLabel: (...args) => read().isPlannerLabel(...args),
+    isStale: (...args) => read().isStale(...args),
+    limitFor: (...args) => read().limitFor(...args),
+    openDependencies: (...args) => read().openDependencies(...args),
+    roundsUsedUp: (...args) => read().roundsUsedUp(...args),
+    route: (...args) => read().route(...args),
+    sameHeadReviewEligible: (...args) => read().sameHeadReviewEligible(...args),
+    secretValues: (...args) => read().secretValues(...args),
+    tierOf: (...args) => read().tierOf(...args),
+    usedFor: (...args) => read().usedFor(...args),
   };
 }
 
 // The ports of the three collaborators that used to hold the whole dispatcher. Each getter and delegate reads the dispatcher at call
 // time, so a replaced member is seen the same way it was before.
-export function deliveryCheckPort(d: Dispatcher): DeliveryCheckHost {
+export function deliveryCheckPort(read: () => Dispatcher): DeliveryCheckHost {
   return {
     get config() {
-      return d.config;
+      return read().config;
     },
     get forge() {
-      return d.forge;
+      return read().forge;
     },
     get jobs() {
-      return d.jobs;
+      return read().jobs;
     },
     get logger() {
-      return d.logger;
+      return read().logger;
     },
     get now() {
-      return d.now;
+      return read().now;
     },
     get handback() {
-      return d.handback;
+      return read().handback;
     },
     get merger() {
-      return d.merger;
+      return read().merger;
     },
     get runWatcher() {
-      return d.runWatcher;
+      return read().runWatcher;
     },
-    forgeLoginForToken: (...args) => d.forgeLoginForToken(...args),
-    isPlannerLabel: (...args) => d.isPlannerLabel(...args),
-    markForHuman: (...args) => d.markForHuman(...args),
-    operatorDependencies: (...args) => d.operatorDependencies(...args),
-    waitForOperator: (...args) => d.waitForOperator(...args),
-    reportCloneFailure: (...args) => d.reportCloneFailure(...args),
-    settleCloneTrial: (...args) => d.settleCloneTrial(...args),
+    forgeLoginForToken: (...args) => read().forgeLoginForToken(...args),
+    isPlannerLabel: (...args) => read().isPlannerLabel(...args),
+    markForHuman: (...args) => read().markForHuman(...args),
+    operatorDependencies: (...args) => read().operatorDependencies(...args),
+    waitForOperator: (...args) => read().waitForOperator(...args),
+    reportCloneFailure: (...args) => read().reportCloneFailure(...args),
+    settleCloneTrial: (...args) => read().settleCloneTrial(...args),
   };
 }
 
-// The collaborators the dispatcher owns. They are built here, in one place, before the dispatcher's own state is set; each one holds only
-// its port (or, for the modules not yet narrowed, the dispatcher itself).
-export interface Collaborators {
-  nudger: Nudger;
-  waitKeeper: WaitKeeper;
-  revertKeeper: RevertKeeper;
-  branchRefresher: BranchRefresher;
-  securityReview: SecurityReview;
-  deliveryCheck: DeliveryCheck;
-  ticketCleanup: TicketCleanup;
-  idleReporter: IdleReporter;
-  runWatcher: RunWatcher;
-  scheduler: Scheduler;
-  runLifecycle: RunLifecycle;
+// The ports of the four collaborators that take a small host: each member reads the dispatcher at call time, as above.
+export function nudgerPort(read: () => Dispatcher): NudgerHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    api: (...args) => read().api(...args),
+    branchExists: (...args) => read().branchExists(...args),
+    sendMessage: (...args) => read().sendMessage(...args),
+  };
 }
 
-export function composeCollaborators(d: Dispatcher): Collaborators {
-  const runWatcher = new RunWatcher(runWatcherPort(d));
+export function waitKeeperPort(read: () => Dispatcher): WaitKeeperHost {
   return {
-    nudger: new Nudger(d),
-    waitKeeper: new WaitKeeper(d),
-    revertKeeper: new RevertKeeper(d),
-    branchRefresher: new BranchRefresher(d),
-    securityReview: new SecurityReview(d),
-    deliveryCheck: new DeliveryCheck(deliveryCheckPort(d)),
-    ticketCleanup: new TicketCleanup(d),
-    idleReporter: new IdleReporter(d),
-    runWatcher,
-    scheduler: new Scheduler(schedulerPort(d)),
-    runLifecycle: new RunLifecycle(runWatcher, (job, now) => pollReleasePlanAgent(d, job, now), {
-      config: () => d.config,
-      forge: () => d.forge,
-      logger: () => d.logger,
-      merger: () => d.merger,
-      issueKey: (event) => d.issueKey(event),
-      roundKindOf: (job) => d.roundKindOf(job),
-      rounds: (event) => d.rounds(event),
-      roundLimit: (event) => d.roundLimit(event),
-      roundsUsedUp: (event) => d.roundsUsedUp(event),
-    }),
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    tick: () => read().tick(),
+  };
+}
+
+export function securityReviewPort(read: () => Dispatcher): SecurityReviewHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get merger() {
+      return read().merger;
+    },
+    issueKey: (event) => read().issueKey(event),
+  };
+}
+
+export function ticketCleanupPort(read: () => Dispatcher): TicketCleanupHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get workspace() {
+      return read().workspace;
+    },
+    api: (...args) => read().api(...args),
+  };
+}
+
+// The port of the revert keeper: each member reads the dispatcher at call time, as above.
+export function revertKeeperPort(read: () => Dispatcher): RevertKeeperHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get notifier() {
+      return read().notifier;
+    },
+    commitRecovered: (...args) => read().commitRecovered(...args),
+    enqueueOne: (...args) => read().enqueueOne(...args),
+    lastRunLabel: (...args) => read().lastRunLabel(...args),
+    secretValues: (...args) => read().secretValues(...args),
+    tell: (...args) => read().tell(...args),
+    tick: () => read().tick(),
+  };
+}
+
+// The port of the branch refresher: each member reads the dispatcher at call time, as above.
+export function branchRefresherPort(read: () => Dispatcher): BranchRefresherHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
+    get merger() {
+      return read().merger;
+    },
+    issueKey: (event) => read().issueKey(event),
+    conflictRoundsOf: (event) => read().conflictRoundsOf(event),
+    tick: () => read().tick(),
+    roundsUsedUp: (...args) => read().roundsUsedUp(...args),
+    markForHuman: (...args) => read().markForHuman(...args),
+  };
+}
+
+// The port of the idle reporter: each member reads the dispatcher at call time, so a replaced scheduler or waitKeeper is seen as before.
+export function idleReporterPort(read: () => Dispatcher): IdleReporterHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get lastStart() {
+      return read().lastStart;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get notifier() {
+      return read().notifier;
+    },
+    get reminder() {
+      return read().reminder;
+    },
+    get scheduler() {
+      return read().scheduler;
+    },
+    get waitKeeper() {
+      return read().waitKeeper;
+    },
+    operatorWaiting: () => read().operatorWaiting(),
+  };
+}
+
+// The host of the run observer. Each member reads the dispatcher at call time.
+export function runLifecycleHost(read: () => Dispatcher): AfterRunHost {
+  return {
+    config: () => read().config,
+    forge: () => read().forge,
+    logger: () => read().logger,
+    merger: () => read().merger,
+    issueKey: (event) => read().issueKey(event),
+    roundKindOf: (job) => read().roundKindOf(job),
+    rounds: (event) => read().rounds(event),
+    roundLimit: (event) => read().roundLimit(event),
+    roundsUsedUp: (event) => read().roundsUsedUp(event),
   };
 }

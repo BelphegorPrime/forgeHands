@@ -1,11 +1,12 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose (see test/plan-answers.test.ts)
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { InheritDeps } from '../src/agent/inherit-deps.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { InheritDeps } from '#src/agent/inherit-deps.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   ctx,
@@ -248,7 +249,7 @@ test('a finished planner through the dispatcher tick copies only verified local 
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : openHands(url, request);
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(loadConfig(env()), jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(loadConfig(env()), jobs, send, quiet, () => ctx.clock);
 
   assert.equal((await dispatcher.enqueue(event('ai:plan', 26))).status, 'queued');
   await dispatcher.tick();

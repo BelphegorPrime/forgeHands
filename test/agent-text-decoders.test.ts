@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeBlockingFinding, parseReviewEvidence } from '../src/agent/review-evidence.ts';
-import { decodeScopeRequest, parseScopeRequest } from '../src/agent/scope-request.ts';
+import { decodeBlockingFinding, parseReviewEvidence } from '#src/agent/review-evidence.js';
+import { decodeScopeRequest, parseScopeRequest } from '#src/agent/scope-request.js';
 
 test('scope text decoder reports a field path without echoing an invalid input; the parser still returns null', () => {
   const valid = 'Needs files: src/a.ts, src/a.ts — add coverage';

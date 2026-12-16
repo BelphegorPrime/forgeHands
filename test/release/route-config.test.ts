@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import { env, repo, WORKER } from '../helpers/direct.ts';
 
 const releaseRoutes = (extra: Record<string, unknown> = {}) =>

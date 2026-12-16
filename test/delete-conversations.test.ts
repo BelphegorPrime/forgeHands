@@ -1,14 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // DELETE_AFTER_DAYS: the OpenHands conversation of an archived run goes after the limit; the ledger keeps the run.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -57,7 +58,7 @@ async function build(extra = {}, answer) {
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const api = openhands(answer);
-  const dispatcher = new Dispatcher(config, jobs, api.send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, api.send, quiet, () => clock);
   return { config, jobs, dispatcher, deletes: api.deletes };
 }
 

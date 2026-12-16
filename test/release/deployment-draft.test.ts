@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { type DeploymentDraftForge, proposeDeploymentDraft } from '../../src/release/deployment-draft.ts';
+import { type DeploymentDraftForge, proposeDeploymentDraft } from '#src/release/deployment-draft.js';
 import { recordThrough } from '../helpers/record-forge.ts';
 
 const image = 'ghcr.io/belphegorprime/forgehands';
@@ -126,7 +126,13 @@ test('a draft never targets its own source repository, and the source link is th
     'invalid_deployment_policy',
   );
   assert.equal(
-    reason(await proposeDeploymentDraft(receipt, { ...policy, sourceUrl: 'https://forge.example/example/forgehands/' }, forge)),
+    reason(
+      await proposeDeploymentDraft(
+        receipt,
+        { ...policy, sourceUrl: 'https://forge.example/example/forgehands/' },
+        forge,
+      ),
+    ),
     'invalid_deployment_policy',
   );
 });

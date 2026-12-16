@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,16 +17,16 @@ try {
   assert.ok(files.length >= 2, 'Expected V8 coverage from both ForgeHands processes across the restart');
   for (const file of files) {
     const { result } = JSON.parse(await readFile(join(raw, file), 'utf8'));
-    const service = result.filter(({ url }) => url.startsWith('file:///app/src/'));
+    const service = result.filter(({ url }) => url.startsWith('file:///app/dist/src/'));
     assert.ok(
-      service.some(({ url }) => url === 'file:///app/src/index.ts'),
+      service.some(({ url }) => url === 'file:///app/dist/src/index.js'),
       'The snapshot must be from the ForgeHands process',
     );
     for (const entry of service) {
-      // The image runs the same TypeScript sources with Node's whitespace-preserving type stripping.
-      // Rebase these URLs onto the checked-out revision; never count fixture or dependency code.
+      // The image runs the compiled backend. Its JavaScript maps back to src/*.ts through the source maps that the build
+      // writes next to dist/src, so the checked-out build is the file to rebase onto. Never count fixture or dependency code.
       const relative = entry.url.slice('file:///app/'.length);
-      assert.match(relative, /^src\/[A-Za-z0-9_./-]+\.ts$/);
+      assert.match(relative, /^dist\/src\/[A-Za-z0-9_./-]+\.js$/);
       assert.ok(!relative.split('/').includes('..'));
       const source = new URL(relative, root);
       assert.ok((await stat(source)).isFile());
@@ -46,11 +46,11 @@ try {
       report,
       '--all',
       '--src',
-      'src',
+      'dist/src',
       '--include',
-      'src/**/*.ts',
+      'dist/src/**/*.js',
       '--extension',
-      '.ts',
+      '.js',
       '--reporter',
       'text-summary',
       '--reporter',

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { isDry } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import type { DirectConfig, ForgeEvent, Job, Logger, ProviderBlockRecord } from '../types.ts';
 import type { PullRequest } from '../types/forge.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger, ProviderBlockRecord } from '../types.ts';
 import { type HandOverOptions, type HandoverTarget, targetOf } from './handover.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import {

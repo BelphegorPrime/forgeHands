@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import type { LimitsSnapshot } from '../src/agent/control-limits.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { statusSessionCookie } from '../src/server/auth.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import type { LimitsSnapshot } from '#src/agent/control-limits.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { statusSessionCookie } from '#src/server/auth.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const token = 'synthetic-control-token';
 const statusToken = 'synthetic-status-token';
@@ -41,7 +41,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, logger, now);
+  const dispatcher = createDispatcher(config, jobs, upstream, logger, now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
@@ -142,10 +142,7 @@ test('control validates scopes and reasons and returns the persisted snapshot', 
 });
 
 test('control is absent when unset, even with public status', async (t) => {
-  for (const extra of [
-    { STATUS_PUBLIC: '1' },
-    { STATUS_TOKEN: statusToken },
-  ]) {
+  for (const extra of [{ STATUS_PUBLIC: '1' }, { STATUS_TOKEN: statusToken }]) {
     const { get, post } = await serve(t, extra);
     assert.equal((await get('', bearer)).status, 404);
     for (const action of ['drain', 'pause', 'resume']) assert.equal((await post(action, null)).status, 404);
@@ -197,7 +194,7 @@ test('temporary limits through HTTP persist, survive restart, expire once and ca
     actor: 'CONTROL_TOKEN',
     reason: 'smaller deployment window',
   });
-  const resumed = new Dispatcher(
+  const resumed = createDispatcher(
     config,
     resumedJobs,
     async () => {
@@ -238,7 +235,9 @@ test('a later limits mutation replaces the whole override and DELETE restores th
       body: JSON.stringify(body),
     });
 
-  const first = (await (await post({ reason: 'first', expires_in_minutes: 60, max_concurrent: 1 })).json()) as LimitsSnapshot;
+  const first = (await (
+    await post({ reason: 'first', expires_in_minutes: 60, max_concurrent: 1 })
+  ).json()) as LimitsSnapshot;
   assert.equal(first.effective.max_concurrent, 1);
   assert.equal(first.effective.max_runs_per_hour, 30);
   assert.equal(first.expires_at, new Date(now + 60 * 60000).toISOString());
@@ -339,23 +338,18 @@ test('runtime limit mutations use only the dedicated control bearer', async (t) 
     for (const method of ['POST', 'DELETE']) {
       const response = await control({
         method,
-        headers:
-          method === 'POST'
-            ? { 'content-type': 'application/json', ...headers }
-            : headers,
-        ...(method === 'POST' ? { body: JSON.stringify({ reason: 'x', expires_in_minutes: 5, max_concurrent: 1 }) } : {}),
+        headers: method === 'POST' ? { 'content-type': 'application/json', ...headers } : headers,
+        ...(method === 'POST'
+          ? { body: JSON.stringify({ reason: 'x', expires_in_minutes: 5, max_concurrent: 1 }) }
+          : {}),
       });
       assert.equal(response.status, 401, `${method} ${JSON.stringify(headers)}`);
       assert.match(response.headers.get('www-authenticate') ?? '', /^Bearer\b/);
     }
   }
   assert.equal((await control({ method: 'DELETE', headers: bearer })).status, 200);
-  for (const extra of [
-    { STATUS_PUBLIC: '1' },
-    { STATUS_TOKEN: statusToken },
-  ]) {
+  for (const extra of [{ STATUS_PUBLIC: '1' }, { STATUS_TOKEN: statusToken }]) {
     const { control: disabled } = await serve(t, extra);
-    for (const method of ['POST', 'DELETE'])
-      assert.equal((await disabled({ method, headers: bearer })).status, 404);
+    for (const method of ['POST', 'DELETE']) assert.equal((await disabled({ method, headers: bearer })).status, 404);
   }
 });

@@ -1,28 +1,53 @@
-import {
-  decodeConfigHttpUrl,
-  decodeNonEmptyConfigText,
-  decodePlainConfigObject,
-  decodeStringList,
-} from './config-decoders.ts';
+import { URL } from 'node:url';
+import { z } from 'zod';
 import type { ReleaseArtifact, ReleaseDeployment, ReleaseFieldContext } from './types.ts';
-import { type DecodeResult, type Decoder, decodeIssue } from './utils/decoder.ts';
+import { type DecodeIssue, type DecodeResult, type Decoder, decodeWith, isRecord } from './utils/decoder.ts';
 
 function fail(ctx: ReleaseFieldContext, text: string): never {
   throw new Error(ctx.source + '[' + ctx.repository + '].' + ctx.field + ': ' + text);
 }
 
-const decodeReleaseFile: Decoder<string> = (value) => {
-  if (typeof value !== 'string') return decodeIssue('invalid_type');
-  if (
+// A rule reports one of our own codes in place of zod's message, so no rejected value leaves the decoder.
+function ensure<T>(schema: z.ZodType<T>, ok: (value: T) => boolean, code: DecodeIssue['code']): z.ZodType<T> {
+  return schema.superRefine((value, ctx) => {
+    if (!ok(value)) ctx.addIssue({ code: 'custom', message: code, params: { decode: code } });
+  });
+}
+
+const isSafeRelativeFile = (value: string): boolean =>
+  !(
     value.trim() === '' ||
     value.startsWith('/') ||
     value.startsWith('\\') ||
     /^[A-Za-z]:/.test(value) ||
     value.split(/[\\/]/).some((segment) => segment === '..')
-  )
-    return decodeIssue('invalid_format');
-  return { ok: true, value };
+  );
+
+const isNonBlank = (value: string): boolean => value.trim() !== '';
+
+const isHttpUrl = (value: string): boolean => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password;
 };
+
+// Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
+const plainObject = ensure(
+  z.any(),
+  (value): boolean => {
+    if (!isRecord(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  },
+  'invalid_type',
+).transform((value) => value as Record<string, unknown>);
+
+const releaseFileSchema = ensure(z.string(), isSafeRelativeFile, 'invalid_format');
+const decodeReleaseFile = decodeWith(releaseFileSchema);
 
 export function parseReleaseFile(value: unknown, ctx: ReleaseFieldContext): string {
   const decoded = decodeReleaseFile(value);
@@ -31,40 +56,57 @@ export function parseReleaseFile(value: unknown, ctx: ReleaseFieldContext): stri
 }
 
 // The wait for an artifact after its tag: whole minutes, one to a day. Absent keeps the default of 60 minutes.
-const decodeTimeoutMinutes = (value: unknown): DecodeResult<number | undefined> => {
-  if (value === undefined) return { ok: true, value };
-  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > 1440)
-    return decodeIssue('invalid_type', ['timeout_minutes']);
-  return { ok: true, value: value as number };
-};
+const timeoutMinutes = ensure(
+  z.any(),
+  (value) =>
+    value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 1440),
+  'invalid_type',
+).optional();
+
+// A tag form list: an array of non-blank strings; absent is allowed and handled by the caller.
+const tagForms = ensure(
+  z.any(),
+  (value) =>
+    value === undefined ||
+    (Array.isArray(value) && [...value].every((item) => typeof item === 'string' && isNonBlank(item))),
+  'invalid_type',
+).optional();
+
+const artifactHead = z.looseObject({ timeout_minutes: timeoutMinutes, kind: z.enum(['container', 'npm']) });
+
+// Each variant repeats timeout_minutes so the value survives the union; the head has already checked it.
+const containerArtifact = z.object({
+  kind: z.literal('container'),
+  timeout_minutes: timeoutMinutes,
+  image: ensure(z.string(), isNonBlank, 'invalid_type'),
+  tag_forms: tagForms,
+});
+
+const npmArtifact = z.object({
+  kind: z.literal('npm'),
+  timeout_minutes: timeoutMinutes,
+  package: ensure(z.string(), isNonBlank, 'invalid_type'),
+  registry: ensure(z.any(), (value) => typeof value === 'string' && isHttpUrl(value), 'invalid_format'),
+});
+
+const artifactVariants = z.discriminatedUnion('kind', [containerArtifact, npmArtifact]);
+
+function toArtifact(input: z.infer<typeof artifactVariants>): ReleaseArtifact {
+  const timeout = input.timeout_minutes as number | undefined;
+  const timeoutFields = timeout === undefined ? {} : { timeoutMinutes: timeout };
+  if (input.kind === 'container') {
+    const forms = input.tag_forms as string[] | undefined;
+    if (forms === undefined) return { kind: 'container', image: input.image, ...timeoutFields };
+    return { kind: 'container', image: input.image, tagForms: forms, ...timeoutFields };
+  }
+  return { kind: 'npm', package: input.package, registry: input.registry as string, ...timeoutFields };
+}
+
+const artifactDecoder = decodeWith(plainObject.pipe(artifactHead).pipe(artifactVariants).transform(toArtifact));
 
 const decodeReleaseArtifact: Decoder<ReleaseArtifact | undefined> = (value) => {
   if (value === undefined) return { ok: true, value };
-  // Only a plain object carries configuration; a class instance can hide behaviour behind its prototype.
-  const decoded = decodePlainConfigObject(value);
-  if (!decoded.ok) return decoded;
-  const input = decoded.value;
-  const timeout = decodeTimeoutMinutes(input.timeout_minutes);
-  if (!timeout.ok) return timeout;
-  const timeoutMinutes = timeout.value === undefined ? {} : { timeoutMinutes: timeout.value };
-  if (input.kind === 'container') {
-    const image = decodeNonEmptyConfigText(input.image);
-    if (!image.ok) return decodeIssue('invalid_type', ['image']);
-    if (input.tag_forms === undefined)
-      return { ok: true, value: { kind: 'container', image: image.value, ...timeoutMinutes } };
-    const forms = decodeStringList(input.tag_forms);
-    if (!forms.ok || forms.value.some((form) => form.trim() === '')) return decodeIssue('invalid_type', ['tag_forms']);
-    return { ok: true, value: { kind: 'container', image: image.value, tagForms: forms.value, ...timeoutMinutes } };
-  }
-  if (input.kind === 'npm') {
-    const packageName = decodeNonEmptyConfigText(input.package);
-    if (!packageName.ok) return decodeIssue('invalid_type', ['package']);
-    const registry = input.registry;
-    if (typeof registry !== 'string' || !decodeConfigHttpUrl(registry).ok)
-      return decodeIssue('invalid_format', ['registry']);
-    return { ok: true, value: { kind: 'npm', package: packageName.value, registry, ...timeoutMinutes } };
-  }
-  return decodeIssue('unexpected_value', ['kind']);
+  return artifactDecoder(value);
 };
 
 function releaseConfigValue<T>(
@@ -97,20 +139,25 @@ export function parseReleaseArtifact(value: unknown, ctx: ReleaseFieldContext): 
   });
 }
 
+// A deployment's file is checked for every type, so any non-string is reported as invalid_format, as before.
 function releaseDeploymentDecoder(isRepositoryKey: (key: string) => boolean): Decoder<ReleaseDeployment | undefined> {
+  const deploymentSchema = plainObject.pipe(
+    z.object({
+      repository: ensure(z.any(), (value) => typeof value === 'string' && isRepositoryKey(value), 'invalid_format'),
+      file: ensure(z.any(), (value) => typeof value === 'string' && isSafeRelativeFile(value), 'invalid_format'),
+      pin_pattern: ensure(z.string(), isNonBlank, 'invalid_type'),
+    }),
+  );
+  const decodeDeployment = decodeWith(
+    deploymentSchema.transform((input) => ({
+      repository: input.repository as string,
+      file: input.file as string,
+      pinPattern: input.pin_pattern,
+    })),
+  );
   return (value) => {
     if (value === undefined) return { ok: true, value };
-    const decoded = decodePlainConfigObject(value);
-    if (!decoded.ok) return decoded;
-    const input = decoded.value;
-    const repository = input.repository;
-    if (typeof repository !== 'string' || !isRepositoryKey(repository))
-      return decodeIssue('invalid_format', ['repository']);
-    const file = decodeReleaseFile(input.file);
-    if (!file.ok) return decodeIssue('invalid_format', ['file']);
-    const pinPattern = decodeNonEmptyConfigText(input.pin_pattern);
-    if (!pinPattern.ok) return decodeIssue('invalid_type', ['pin_pattern']);
-    return { ok: true, value: { repository, file: file.value, pinPattern: pinPattern.value } };
+    return decodeDeployment(value);
   };
 }
 

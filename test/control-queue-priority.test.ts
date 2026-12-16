@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { type TestContext, test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { statusSessionCookie } from '../src/server/auth.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import type { Fetch } from '../src/types.ts';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { statusSessionCookie } from '#src/server/auth.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import type { Fetch } from '#src/types.js';
 import { buildQueue, ctx, env, quiet } from './helpers/direct.ts';
 
 const controlToken = 'queue-control-test-bearer';

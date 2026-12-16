@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { REMINDER_SCHEDULE, reminderDue } from '../src/agent/remind.ts';
-import { createScheduleService } from '../src/schedule/service.ts';
+import { REMINDER_SCHEDULE, reminderDue } from '#src/agent/remind.js';
+import { createScheduleService } from '#src/schedule/service.js';
 
 const schedule = createScheduleService('Europe/Berlin');
 const ms = (iso: string) => Date.parse(iso);

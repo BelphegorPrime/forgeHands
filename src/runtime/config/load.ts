@@ -5,11 +5,11 @@ import { parseDirectConfig } from './direct.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
-import { parseScheduleTimezone } from './schedule.ts';
 import { statusPublicOf } from './operations.ts';
 import { REPO, wholeOf } from './primitives.ts';
 import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
+import { parseScheduleTimezone } from './schedule.ts';
 
 // Settings removed in 1.0.0, with what to set instead. One that is still set stops the start: ignoring it would leave the forge unconfigured
 // (an old name of the URL, token or secret) or change behaviour unnoticed (a switch that was set to 0).

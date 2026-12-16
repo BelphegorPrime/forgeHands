@@ -1,11 +1,7 @@
-import { ROUND_KINDS } from './run-states.ts';
-import { rootNumber } from './root-age.ts';
-import { admittedReleases } from './release-flow.ts';
 import type { Forge } from '../forge/index.ts';
+import { RELEASE_PLAN_AGENT_LABEL } from '../release/plan-agent.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import { isOperatorTicket } from './operator.ts';
-import { prKey } from '../utils/keys.ts';
 import {
   type DirectConfig,
   type ForgeEvent,
@@ -14,7 +10,11 @@ import {
   REVIEW_ESCALATE_LABEL,
   type RouteKind,
 } from '../types.ts';
-import { RELEASE_PLAN_AGENT_LABEL } from '../release/plan-agent.ts';
+import { prKey } from '../utils/keys.ts';
+import { isOperatorTicket } from './operator.ts';
+import { admittedReleases } from './release-flow.ts';
+import { rootNumber } from './root-age.ts';
+import { ROUND_KINDS } from './run-states.ts';
 
 // The places a second pull request, an issue or a commit may take: the admission of one event under one route. It decides whether a run is
 // queued, deferred or refused, and says why in the audit log. Everything it asks of the dispatcher comes through this host.

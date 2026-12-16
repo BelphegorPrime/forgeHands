@@ -1,24 +1,25 @@
 // @ts-nocheck -- shares the direct dispatch fixtures.
+
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   CHANGES,
-  ESCALATE,
-  PLANNER,
-  WORKER,
   ctx,
+  ESCALATE,
   env,
   event,
   fakeApi,
   fakeForgejo,
+  PLANNER,
   prEvent,
   starts,
+  WORKER,
 } from './helpers/direct.ts';
 
 const DEFAULT = 'fixture-default-token';
@@ -51,7 +52,7 @@ function setup({ custom = {}, extra = {}, identity = () => undefined } = {}) {
     ['GET ' + API + '/issues/1/dependencies']: [],
     ['GET ' + API + '/pulls/34']: { state: 'open', merged: false, head: { sha: 'a'.repeat(40) } },
   });
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async (url, request) => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GitlabForge, gitlabTransport } from '../../src/forge/gitlab/index.ts';
-import type { Fetch } from '../../src/types.ts';
+import { GitlabForge, gitlabTransport } from '#src/forge/gitlab/index.js';
+import type { Fetch } from '#src/types.js';
 
 const repo = 'group/sub/project';
 const projectPath = '/api/v4/projects/' + encodeURIComponent(repo);

@@ -1,23 +1,24 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The decision inbox as status reads it: the query and its pages, the projection (no resolution data, no evidence text), the status
 // snapshot and the gauges, and GET /api/decisions over real loopback HTTP with the status gate.
+
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
 import {
   decisionInboxSnapshot,
   decisionPage,
   parseDecisionQuery,
   projectDecision,
-} from '../src/server/decision-inbox.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+} from '#src/server/decision-inbox.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const statusToken = 'synthetic-status-token';
 const bearer = { authorization: `Bearer ${statusToken}` };
@@ -75,7 +76,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, records = []) {
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => NOW);
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => NOW);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

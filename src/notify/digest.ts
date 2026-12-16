@@ -1,4 +1,3 @@
-import { issueOfBranch, pullBranch } from '../utils/bot-rules.ts';
 import type { OperatorInboxEntry } from '../agent/operator-inbox.ts';
 import { forgeItemUrl } from '../server/forge-links.ts';
 import type { JobLedger } from '../store/jobs.ts';
@@ -6,6 +5,7 @@ import type { Forge, PullRequest } from '../types/forge.ts';
 // The daily digest: what is for the human right now, read from the ledger, the reminder's list of waiting pull requests and the quota holds.
 // No message when there is nothing (the operator wants no "all fine" mail).
 import type { DirectConfig, Job } from '../types.ts';
+import { issueOfBranch, pullBranch } from '../utils/bot-rules.ts';
 import { botKey, ticketKey } from '../utils/keys.ts';
 import type { DigestData, DigestItem, FixPair, FixQuote } from './texts.ts';
 import { cleanTitle } from './texts.ts';

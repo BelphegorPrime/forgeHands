@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
-import { test, beforeEach, afterEach } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { createHmac } from 'node:crypto';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { agentApi, createForge } from '../src/forge/index.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { agentApi, createForge } from '#src/forge/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -248,7 +249,7 @@ test("the Gitea webhook: X-Gitea-Event and X-Gitea-Signature on /webhooks/gitea,
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
   const send = async () => ({ ok: true, status: 200, json: async () => ({ id: 'c1' }) });
-  const dispatcher = new Dispatcher(config, jobs, send, quiet);
+  const dispatcher = createDispatcher(config, jobs, send, quiet);
   const server = createApp(config, store, undefined, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = (path, headers, body) =>
@@ -383,7 +384,7 @@ test('the hand-over comment names the forge it runs on', async () => {
     );
     const jobs = new JobStore(join(dir, 'jobs-' + kind + '.json'));
     await jobs.load();
-    const dispatcher = new Dispatcher(
+    const dispatcher = createDispatcher(
       config,
       jobs,
       async () => ({ ok: true, status: 200, json: async () => ({}) }),
@@ -400,7 +401,7 @@ test("a run of a pull request that closed meanwhile is stale, since Gitea's run 
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(
+  const dispatcher = createDispatcher(
     config,
     jobs,
     async () => ({ ok: true, status: 200, json: async () => ({}) }),

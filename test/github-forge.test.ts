@@ -1,7 +1,7 @@
 // The GitHub prototype: the read-only transport and the two action run reads the hotfix mirror check needs. Every other member is refused.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GitHubForge, githubTransport } from '../src/forge/github/index.ts';
+import { GitHubForge, githubTransport } from '#src/forge/github/index.js';
 
 const token = 'ghp_fixture_token_value';
 const sha = 'a'.repeat(40);

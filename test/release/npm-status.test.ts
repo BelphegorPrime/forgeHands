@@ -4,9 +4,9 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readNpmArtifactStatus } from '../../src/release/npm-status.ts';
-import { createApp } from '../../src/server/app.ts';
-import { DeliveryStore } from '../../src/store/deliveries.ts';
+import { readNpmArtifactStatus } from '#src/release/npm-status.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
 import { npmReleaseStatusJournal } from '../../tools/npm-release-stage.ts';
 import { build, quiet } from '../helpers/direct.ts';
 

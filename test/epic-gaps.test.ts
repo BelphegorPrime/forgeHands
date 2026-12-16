@@ -1,17 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // An open epic can go back to the planner while gaps shrink, then to the human once per head of the default branch.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { notMetQuote, quoteBlock } from '../src/agent/epic-gaps.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { Dispatcher } from '#src/agent/dispatch.js';
+import { notMetQuote, quoteBlock } from '#src/agent/epic-gaps.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -97,7 +99,7 @@ async function build(extra = {}, notifier) {
   const api = fakeApi();
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock, notifier);
   return { config, jobs, forgejo, dispatcher };
 }
 
@@ -1299,7 +1301,7 @@ test('fileGaps second call after ledger reload creates nothing; distinct head cl
   const t2 = {
     ...t,
     jobs: reloaded,
-    dispatcher: new Dispatcher(
+    dispatcher: createDispatcher(
       t.config,
       reloaded,
       (u, r) => (String(u).startsWith('https://forge.example/') ? t.forgejo.send(u, r) : fakeApi()(u, r)),

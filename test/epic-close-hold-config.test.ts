@@ -1,6 +1,6 @@
-import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { loadConfig } from '../src/config.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
 import { env } from './helpers/direct.ts';
 
 function readDirect(values: Record<string, string>) {

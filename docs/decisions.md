@@ -110,9 +110,9 @@ The operator approves `zod` (4.6.7, no runtime dependencies) for schema validati
 
 The split of the dispatcher into services (the plan of 2026-12-14, starting with the architecture ratchet test in `test/architecture-ratchet.test.ts`) is done as soon as possible and is not postponed behind roadmap phase 4. Every later move would add dependencies and more rework. This decision does not change the hold on the tickets of the previous entry.
 
-## Dependency injection with tsyringe (2026-12-14)
+## Autowiring container with a build step, typed tokens and disposal (2026-12-16)
 
-The operator approves `tsyringe` (4.10.0) and its required `reflect-metadata` (0.2.2) as a second exception to the zero-runtime-dependency rule, for the service container in `src/runtime/services.ts`. The container stays token- and factory-based without decorators, so the code remains erasable TypeScript. No other runtime package falls under this exception. A change of either version needs the `two_keys` security review and a human merge, as the OpenTelemetry packages do. The reasoning is in [docs/adr/dependency-injection-container.md](adr/dependency-injection-container.md).
+The operator approves a build step for the backend: `tsc` compiles `src/` to `dist/` in the Docker builder stage, and the runtime image runs the compiled output. The erasable-only rule is lifted for this purpose. Decorators (`@injectable()`, `@inject()`) with `experimentalDecorators` and `emitDecoratorMetadata` are approved for autowiring with the already approved `tsyringe` (4.10.0) and `reflect-metadata` (0.2.2). No bundler and no other package comes with it. The container composes the whole application, not only `src/runtime/services.ts`; only the composition root creates or resolves from it. Every value resolved from the container has a typed token, so a wrong registration is a compile error and not an unchecked cast. Every service that holds a resource implements `dispose()`, and the scope disposes its services in reverse order at shutdown. The change of either package version still needs the `two_keys` security review and a human merge. The reasoning is in [docs/adr/dependency-injection-autowiring.md](adr/dependency-injection-autowiring.md), which replaces the container ADR of 2026-12-14.
 
 ## Official OpenTelemetry packages only (2026-12-09, #780)
 

@@ -96,12 +96,13 @@ unavailable Collector does not block webhook handling or dispatch.
 ## Isolated Collector smoke check
 
 The smoke check sends a real, correlated dispatch trace to a real Collector and fails
-if receipt or the span hierarchy is wrong. It needs Docker, and `npm ci` must have run
+if receipt or the span hierarchy is wrong. It needs Docker, and `npm ci` and `npm run build` must have run
 under Node 26 in the checkout (the test container mounts the checkout read-only, so
-`node_modules` must already be there).
+`node_modules` and `dist/` must already be there).
 
 ```sh
 npm ci
+npm run build
 bash scripts/otel-trace-smoke.sh
 ```
 

@@ -1,7 +1,7 @@
+import type { Forge } from '../../types/forge.ts';
 import { confirmHotfixTag } from './confirm-tag.ts';
 import { readHotfixOperatorApproval } from './operator-approval.ts';
 import { readNativeHotfixStage } from './stage-native.ts';
-import type { Forge } from '../../types/forge.ts';
 import { readHotfixStageReceipt } from './stage-receipt.ts';
 
 type Candidate = Parameters<typeof confirmHotfixTag>[0];

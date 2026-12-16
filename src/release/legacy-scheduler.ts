@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDry } from '../dry.ts';
-import type { DirectConfig, Fetch, Job, LegacyReleasePreparationConfig } from '../types.ts';
 import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, Fetch, Job, LegacyReleasePreparationConfig } from '../types.ts';
 import { parseCommentTime } from './held-intent.ts';
 import { beginLegacyReleaseForReview, type LegacyPreparationHost } from './legacy-preparation.ts';
 import { withPrivatePlanDirectory } from './plan-intake.ts';

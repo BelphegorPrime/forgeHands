@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 test('the removed scenario suite has no run route (404) and no end-to-end section in the status, even with its old setting', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'forgehands-e2e-removed-'));
@@ -28,7 +28,7 @@ test('the removed scenario suite has no run route (404) and no end-to-end sectio
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, new JobStore(config.jobsFile), upstream, logger, Date.now);
+  const dispatcher = createDispatcher(config, new JobStore(config.jobsFile), upstream, logger, Date.now);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, logger, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(

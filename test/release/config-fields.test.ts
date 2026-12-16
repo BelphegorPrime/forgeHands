@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../src/release-config.ts';
+import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '#src/release-config.js';
 
 const ctx = { source: 'RELEASE_REPOS', repository: 'acme/app', field: 'deployment.file' } as const;
 const unsafe = /must be a safe relative file path/;

@@ -1,10 +1,10 @@
-import type { DirectConfig, Logger } from '../types.ts';
-import type { Forge } from '../types/forge.ts';
+import { isDry } from '../dry.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import { digestDue, collectDigest, collectFixes } from './digest.ts';
+import type { Forge } from '../types/forge.ts';
+import type { DirectConfig, Logger } from '../types.ts';
+import { collectDigest, collectFixes, digestDue } from './digest.ts';
 import type { Notifier } from './index.ts';
 import { digestIsEmpty, digestMessage } from './texts.ts';
-import { isDry } from '../dry.ts';
 
 // The daily digest: one message a day, sent once per local date. The dispatcher hands over what it knows through this host; the sender
 // keeps only the date it last sent, so a restart with a ledger that already has the date does not send it twice.

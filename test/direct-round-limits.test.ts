@@ -1,28 +1,29 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Round limits per issue.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { join } from 'node:path';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
-  ctx,
-  quiet,
-  env,
-  fakeApi,
   build,
+  ctx,
+  env,
   event,
+  fakeApi,
+  issue,
+  prEvent,
+  prPayload,
+  pull,
+  quiet,
   starts,
   webhook,
   withChanges,
-  prPayload,
-  prEvent,
-  issue,
-  pull,
 } from './helpers/direct.ts';
 
 test('rounds are limited per issue; the pull request is told and marked when they are used up', async () => {
@@ -42,7 +43,7 @@ test('rounds are limited per issue; the pull request is told and marked when the
     const body = request.method === 'GET' ? [] : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   for (let round = 0; round < 2; round++) {
     assert.equal((await dispatcher.enqueue(prEvent())).status, 'queued');
     await dispatcher.tick();
@@ -91,7 +92,7 @@ test('the webhook delivers a label on a pull request to a round', async () => {
   await store.load();
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
   const server = createApp(config, store, undefined, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {

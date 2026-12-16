@@ -1,5 +1,5 @@
-import { agentBranch } from '../../utils/bot-rules.ts';
 import type { PullRequest } from '../../types/forge.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import { createHotfixMetadataCommit } from './metadata-commit.ts';
 import { dispatchVerifiedHotfixStage, type HotfixStageDispatch } from './stage-dispatch.ts';
 import { writeHotfixStageReceipt } from './stage-receipt.ts';

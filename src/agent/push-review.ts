@@ -1,11 +1,11 @@
 import type { Forge } from '../forge/index.ts';
 import { forgeTraits } from '../forge/traits.ts';
-import type { BodyEditEvent, BranchPushEvent, DirectConfig, ForgeEvent, Json, Logger } from '../types.ts';
 import type { JobStore } from '../store/jobs.ts';
-import { issueOfBranch, isBotPull, pullBranch } from './bot.ts';
+import type { BodyEditEvent, BranchPushEvent, DirectConfig, ForgeEvent, Json, Logger } from '../types.ts';
+import { ticketKey } from '../utils/keys.ts';
+import { isBotPull, issueOfBranch, pullBranch } from './bot.ts';
 import type { Merger } from './merge.ts';
 import type { ReviewSweep } from './review-sweep.ts';
-import { ticketKey } from '../utils/keys.ts';
 
 /**
  * What the push and body-edit reviews need from the dispatcher, read at call time (the same port style as ./composition.ts), so a replaced

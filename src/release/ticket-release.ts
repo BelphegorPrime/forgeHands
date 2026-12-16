@@ -1,8 +1,7 @@
 import type { Forge, Label } from '../types/forge.ts';
 import type { ReleaseRepoSettings } from '../types.ts';
 import type { MergedPullEvent } from '../webhook/merged-pull.ts';
-import { compareSemVer, formatSemVer, matchTag, parseSemVer, renderTag, type SemVer } from './semver.ts';
-import { latestVersion } from './semver.ts';
+import { compareSemVer, formatSemVer, latestVersion, matchTag, parseSemVer, renderTag, type SemVer } from './semver.ts';
 import { RELEASE_SUGGESTED_LABEL } from './suggestion.ts';
 import { releasedStates, type TicketJournal } from './ticket-journal.ts';
 

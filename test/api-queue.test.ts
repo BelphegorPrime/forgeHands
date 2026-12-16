@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
-import { applyControl } from '../src/agent/control.ts';
-import { buildQueue } from '../src/agent/queue.ts';
-import { createApp } from '../src/server/app.ts';
-import { statusSessionCookie } from '../src/server/auth.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import type { QueueView } from '../src/types/queue.ts';
+import { applyControl } from '#src/agent/control.js';
+import { buildQueue } from '#src/agent/queue.js';
+import { createApp } from '#src/server/app.js';
+import { statusSessionCookie } from '#src/server/auth.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import type { QueueView } from '#src/types/queue.js';
 import { ctx, quiet, buildQueue as setup, startOrder } from './helpers/direct.ts';
 
 const repository = 'o/a';

@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // POST /api/decisions/resolve over real loopback HTTP: the control bearer only, the browser refusal, the exact body, the status codes, and
 // replay and concurrent answers through the real ledger and workflow.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { decodeResolveBody, browserRequest } from '../src/server/decision-api.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { browserRequest, decodeResolveBody } from '#src/server/decision-api.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const CONTROL = 'synthetic-control-token-0123';
 const STATUS = 'synthetic-status-token-0123';
@@ -70,7 +71,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}) {
       return { ok: true, status: 200, json: async () => ({ login: 'openhands' }) };
     return { ok: true, status: 201, json: async () => ({}) };
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => NOW);
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => NOW);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

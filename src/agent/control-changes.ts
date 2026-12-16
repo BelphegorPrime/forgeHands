@@ -1,7 +1,6 @@
 import type { JobLedger } from '../store/jobs.ts';
 import type { ControlAction, ControlScope, Logger } from '../types.ts';
 import { applyControl } from './control.ts';
-import { type ControlAuditAction, controlAuditInput } from './operator-audit.ts';
 import {
   type LimitOverrides,
   type LimitRecord,
@@ -9,6 +8,7 @@ import {
   type RuntimeLimitValues,
   writeLimitRecord,
 } from './control-limits.ts';
+import { type ControlAuditAction, controlAuditInput } from './operator-audit.ts';
 
 /** What the control changes need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface ControlChangesHost {
@@ -37,7 +37,11 @@ export class ControlChanges {
   }
 
   // The accepted action is an audit event of its own, written after the state change (best effort).
-  private audit(action: ControlAuditAction, scope: { repository?: string; route?: string }, outcome: 'accepted' | 'rejected') {
+  private audit(
+    action: ControlAuditAction,
+    scope: { repository?: string; route?: string },
+    outcome: 'accepted' | 'rejected',
+  ) {
     try {
       this.host.jobs.recordAudit(controlAuditInput(action, scope, outcome, this.host.now()));
     } catch (error) {

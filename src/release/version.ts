@@ -1,12 +1,12 @@
-import { parseReleaseRequest, type BumpKind } from './request.ts';
+import { type BumpKind, parseReleaseRequest } from './request.ts';
 import {
   compareSemVer,
   formatSemVer,
   latestVersion,
   parseSemVer,
   renderTag,
-  splitTagPattern,
   type SemVer,
+  splitTagPattern,
 } from './semver.ts';
 
 export type ResolveInput = {
@@ -17,8 +17,7 @@ export type ResolveInput = {
   prereleaseIdentifier: string;
 };
 export type ResolveResult =
-  | { ok: true; version: string; tag: string; previous: string | null }
-  | { ok: false; error: string };
+  { ok: true; version: string; tag: string; previous: string | null } | { ok: false; error: string };
 
 function bumpVersion(bump: BumpKind, latest: SemVer | null, id: string, latestTag: string | null): SemVer | string {
   const { major, minor, patch, prerelease } = latest ?? { major: 0, minor: 0, patch: 0, prerelease: [] };

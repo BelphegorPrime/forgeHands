@@ -4,8 +4,6 @@ import type { TraceSpan, Tracing } from '../trace.ts';
 
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
-import { isHeldRelease } from './release-admission.ts';
 import { isDry } from '../dry.ts';
 import { forgeTraits } from '../forge/traits.ts';
 import { metrics } from '../metrics.ts';
@@ -16,6 +14,7 @@ import {
   readHotfixWorker,
   storedHotfixForPull,
 } from '../release/hotfix/worker.ts';
+import { advanceLegacyRelease } from '../release/legacy-scheduler.ts';
 import type { AuditEvent, AuditInput, AuditScope, AuditSnapshot } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
@@ -50,10 +49,11 @@ import type { TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
+import { isHeldRelease } from './release-admission.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
-import { parentHistoryContext } from './run-history-parent.ts';
 import type { RunHistory } from './run-history.ts';
+import { parentHistoryContext } from './run-history-parent.ts';
 import { MAX_ATTEMPTS, RECENT_STARTS, RETRY_BASE_MS, ROUND_KINDS } from './run-states.ts';
 import type { SecurityReview } from './security-review.ts';
 import type { WaitKeeper } from './wait-keeper.ts';

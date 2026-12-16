@@ -1,5 +1,5 @@
-import { decodeRecord } from '../../utils/decoder.ts';
 import type { Forge } from '../../types/forge.ts';
+import { decodeRecord } from '../../utils/decoder.ts';
 import { nativeHotfixStageRunId } from './stage-native.ts';
 import { readHotfixWorker } from './worker.ts';
 

@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // Waits that close a cycle: a same-files wait is not taken when the older ticket already waits for this one (explicit dependencies and the waits in
 // force); an explicit dependency cycle is reported, counted as idle and alerted, but not broken.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -122,7 +123,7 @@ async function setup(extra = {}) {
     logger,
     () => {},
   );
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock, notifier);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock, notifier);
   return { config, jobs, dispatcher, fg, oh, ledgerPath };
 }
 

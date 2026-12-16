@@ -5,21 +5,21 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Dispatcher } from '../../../src/agent/dispatch.ts';
-import { loadConfig } from '../../../src/config.ts';
-import { ForgejoForge, forgejoTransport } from '../../../src/forge/forgejo/index.ts';
+import { loadConfig } from '#src/config.js';
+import { ForgejoForge, forgejoTransport } from '#src/forge/forgejo/index.js';
+import { createForgejoHotfixForwardWriter } from '#src/release/hotfix/forward-forgejo.js';
+import { createForgejoHotfixForwardGit, createLocalHotfixForwardGit } from '#src/release/hotfix/forward-git.js';
+import { forwardConfirmedHotfix } from '#src/release/hotfix/forward-handoff.js';
+import { prepareHotfixForwardPort } from '#src/release/hotfix/forward-port.js';
+import { createForgejoHotfixPublicationReader } from '#src/release/hotfix/publication-forgejo.js';
+import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '#src/release/hotfix/settlement.js';
+import { withHotfixStageEvidence } from '#src/release/hotfix/stage-evidence.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { signPayload } from '#src/webhook/security.js';
 import { forgejoOn, hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
-import { createForgejoHotfixForwardWriter } from '../../../src/release/hotfix/forward-forgejo.ts';
-import { createForgejoHotfixForwardGit, createLocalHotfixForwardGit } from '../../../src/release/hotfix/forward-git.ts';
-import { forwardConfirmedHotfix } from '../../../src/release/hotfix/forward-handoff.ts';
-import { prepareHotfixForwardPort } from '../../../src/release/hotfix/forward-port.ts';
-import { createForgejoHotfixPublicationReader } from '../../../src/release/hotfix/publication-forgejo.ts';
-import { forwardRecordedHotfix, recordConfirmedHotfixSettlement } from '../../../src/release/hotfix/settlement.ts';
-import { withHotfixStageEvidence } from '../../../src/release/hotfix/stage-evidence.ts';
-import { createApp } from '../../../src/server/app.ts';
-import { DeliveryStore } from '../../../src/store/deliveries.ts';
-import { JobStore } from '../../../src/store/jobs.ts';
-import { signPayload } from '../../../src/webhook/security.ts';
 
 function fixture(t: { after: (callback: () => void) => void }) {
   const directory = mkdtempSync(join(tmpdir(), 'fh-forward-writer-test-'));
@@ -224,7 +224,7 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
   });
   mkdirSync(config.dataFile + '.hotfix-holds', { mode: 0o700 });
   const workerCalls: string[] = [];
-  const dispatch = new Dispatcher(
+  const dispatch = createDispatcher(
     config,
     ledger,
     async (target, request) => {

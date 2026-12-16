@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The whole order of a repository's startable jobs, end to end (#249): begun work, label priority with aging and inheritance,
 // the root of the chain, the own number, then the queue time. The REPO_WEIGHTS shares stay the same with priorities on.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { ctx, quiet, env, event, fakeApi, startOrder, buildQueue } from './helpers/direct.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { buildQueue, ctx, env, event, fakeApi, quiet, startOrder } from './helpers/direct.ts';
 
 const HOUR = 3600000;
 const T = 1_000_000;
@@ -39,7 +40,7 @@ async function queueAt(extra, tickets) {
       created,
     });
   }
-  return { jobs, dispatcher: new Dispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
+  return { jobs, dispatcher: createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock) };
 }
 
 // A ticket held back by open dependencies (`waitingFor`), optionally with a priority label set by HUMAN_LOGIN.
@@ -110,7 +111,7 @@ test('sub-issues of an old epic start before a newer standalone ticket', async (
     if (path.endsWith('/dependencies')) return { ok: true, status: 200, json: async () => [] };
     return api(url, request);
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const sub = (number) => {
     const e = event('ai:ready', number);
     e.issue.body = 'Part of #5\n\n## Goal';
@@ -172,7 +173,7 @@ test('a prioritized ticket never overtakes its open dependency', async () => {
     created: ctx.clock,
   });
   waiting(jobs, 9, [3], ctx.clock + 1, 'prio:urgent');
-  const dispatcher = new Dispatcher(config, jobs, forgeSays({ 9: [3] }), quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, forgeSays({ 9: [3] }), quiet, () => ctx.clock);
   for (let i = 0; i < 4; i++) {
     await dispatcher.tick();
     for (const job of jobs.list('running')) ctx.states[job.conversation_id] = 'finished';

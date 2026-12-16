@@ -3,7 +3,9 @@ import { assertRiskStartup } from '../../agent/risk-config.ts';
 import { parseNotify } from '../../notify/config.ts';
 import { readLegacySchedulerOptions } from '../../release/legacy-scheduler.ts';
 import { RELEASE_PLAN_AGENT_LABEL } from '../../release/plan-agent.ts';
+import { parseCron } from '../../schedule/cron.ts';
 import type { BaseConfig, DirectConfig } from '../../types.ts';
+import { assertControlTokenApart, parseDecisionInbox } from './decision.ts';
 import { epicGapMaxTicketsOf } from './epics.ts';
 import { parseBotRepos, parseHumanLogin, parseLogins } from './identity.ts';
 import { parseMergePolicy } from './merge-policy.ts';
@@ -33,8 +35,6 @@ import { httpUrl, positiveInt, switchDefault, switchOff, wholeOf } from './primi
 import { parseReleaseSuggestion } from './release-suggestion.ts';
 import { parseRepoWeights, parseRoutes } from './routes.ts';
 import { parseTracing } from './tracing.ts';
-import { parseCron } from '../../schedule/cron.ts';
-import { assertControlTokenApart, parseDecisionInbox } from './decision.ts';
 
 type CommonConfig = BaseConfig;
 type StartupContext = Pick<

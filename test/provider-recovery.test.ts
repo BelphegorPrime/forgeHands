@@ -4,7 +4,7 @@ import {
   type OwnedProviderBlock,
   ProviderRecovery,
   type ProviderRecoveryObservation,
-} from '../src/agent/provider-recovery.ts';
+} from '#src/agent/provider-recovery.js';
 
 const block: OwnedProviderBlock = {
   repository: 'owner/repo',

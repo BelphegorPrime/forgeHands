@@ -2,9 +2,9 @@
 // The security review of a green commit that touches a protected path.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
-import { loadConfig } from '../src/config.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { riskEvidenceLine } from '#src/agent/risk-review-line.js';
+import { loadConfig } from '#src/config.js';
 import {
   API,
   approvedEvent,

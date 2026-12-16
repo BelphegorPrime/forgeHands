@@ -2,6 +2,10 @@
 
 The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each section covers one release, oldest first, and says what changes for an operator. [CHANGELOG.md](../CHANGELOG.md) lists everything else.
 
+## The backend is compiled (unreleased)
+
+The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
+
 ## Removing startup E2E runs
 
 Remove `E2E_ON_START` from your deployment. ForgeHands ignores the old variable and no longer starts a new suite at startup. The former default scenarios run against isolated test services before the release image is published. Keep `E2E_REPO` only if you want to run the live suite manually. Historical startup results remain readable.

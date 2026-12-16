@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeGitlabEvent } from '../src/forge/gitlab/webhook.ts';
+import { normalizeGitlabEvent } from '#src/forge/gitlab/webhook.js';
 import {
   decodeForgeCommitPrefix,
   decodeForgejoLabelSnapshot,
@@ -8,7 +8,7 @@ import {
   decodeGitlabApiLabelSnapshot,
   decodeGitlabHookLabelSnapshot,
   decodePositiveForgeNumber,
-} from '../src/forge/payload-format.ts';
+} from '#src/forge/payload-format.js';
 
 test('forge formats retain label spelling, order, and each provider field preference', () => {
   const values = ['one', { name: 'two', title: 'three' }, { name: '', title: 'four' }, null];

@@ -1,6 +1,6 @@
 import type { Forge } from '../../types/forge.ts';
-import { need } from '../../utils/need.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
+import { need } from '../../utils/need.ts';
 import type { proposeHotfixForwardPort } from './forward-pr.ts';
 
 type Writer = Parameters<typeof proposeHotfixForwardPort>[0]['writer'];

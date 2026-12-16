@@ -1,4 +1,4 @@
-import type { Json } from '../types.ts';
+import { isRecord } from '../utils/records.ts';
 import {
   AUDIT_GAP_KINDS,
   AUDIT_SCHEMA_VERSION,
@@ -12,8 +12,6 @@ import {
   reconcileAudit,
   retainAudit,
 } from './audit.ts';
-
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
 /** Safe in-process codes; the audit diagnostics never carry a payload or a raw error. */
 export const AUDIT_DIAGNOSTIC_CODES = [
@@ -46,7 +44,7 @@ function isAuditInteger(value: unknown): value is number {
 
 /** Keep only the bounded fields of a gap, so a caller cannot stage arbitrary text or unknown keys. */
 function decodeAuditGap(value: unknown): AuditGap | null {
-  if (!isObject(value) || Array.isArray(value)) return null;
+  if (!isRecord(value)) return null;
   if (typeof value.kind !== 'string' || !(AUDIT_GAP_KINDS as readonly string[]).includes(value.kind)) return null;
   const gap: AuditGap = { kind: value.kind as AuditGapKind };
   if (value.sequence !== undefined) {
@@ -180,13 +178,13 @@ export class AuditLedger {
       this.refreshRetention();
       return;
     }
-    if (!isObject(raw) || Array.isArray(raw)) {
+    if (!isRecord(raw)) {
       this.gaps = [{ kind: 'corrupt_record' }];
       this.noteDiagnostic('load_corrupt');
       this.refreshRetention();
       return;
     }
-    const record = raw as Record<string, unknown>;
+    const record = raw;
 
     const events: AuditEvent[] = [];
     const eventIds = new Set<string>();
@@ -210,7 +208,7 @@ export class AuditLedger {
           const event = decodeAuditEvent(row);
           if (!event) {
             const unsupported =
-              isObject(row) && typeof row.schemaVersion === 'number' && row.schemaVersion !== AUDIT_SCHEMA_VERSION;
+              isRecord(row) && typeof row.schemaVersion === 'number' && row.schemaVersion !== AUDIT_SCHEMA_VERSION;
             if (unsupported) {
               gaps.push({ kind: 'unsupported_record' });
               this.noteDiagnostic('load_unsupported');

@@ -1,14 +1,4 @@
-import {
-  Activity,
-  CircleCheck,
-  ClipboardCheck,
-  GitMerge,
-  Hand,
-  Layers3,
-  Timer,
-  Undo2,
-  UserRound,
-} from 'lucide-react';
+import { Activity, CircleCheck, ClipboardCheck, GitMerge, Hand, Layers3, Timer, Undo2, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ageText, countRows, operatorRows, percent, reasonLabel, revertRows } from '../factory-view.ts';
 import type { DashboardStatus } from '../types.ts';

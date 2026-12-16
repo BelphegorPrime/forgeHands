@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRiskEvidenceLines, type RiskTuple, riskEvidenceLine } from '../src/agent/risk-review-line.ts';
+import { parseRiskEvidenceLines, type RiskTuple, riskEvidenceLine } from '#src/agent/risk-review-line.js';
 
 const HEAD_40 = 'a'.repeat(40);
 const HEAD_64 = 'b'.repeat(64);

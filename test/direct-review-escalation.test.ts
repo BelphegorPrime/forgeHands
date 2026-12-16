@@ -1,14 +1,15 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; src/ is checked strictly.
+
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
 import {
   API,
   commentsOf,
@@ -83,7 +84,7 @@ async function fixture(source = 'comment', settings = {}) {
       if (this.jobs) await this.jobs.writes;
       this.jobs = new JobStore(file, quiet);
       await this.jobs.load();
-      this.dispatcher = new Dispatcher(config, this.jobs, forge.send, quiet, () => ctx.clock);
+      this.dispatcher = createDispatcher(config, this.jobs, forge.send, quiet, () => ctx.clock);
     },
     comment(id, body, login = 'reviewer', at = `2026-11-15T11:${String(id).padStart(2, '0')}:00Z`) {
       comments.push({ ...verdict(body, at, login), id });

@@ -1,4 +1,4 @@
-import { META_UNCHANGED, type JobLedger } from '../store/job-store.ts';
+import { type JobLedger, META_UNCHANGED } from '../store/job-store.ts';
 import type { BreakerSnapshot, BreakerState, Logger, ProviderBreakerRecord } from '../types.ts';
 import * as machine from './breaker-machine.ts';
 import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
@@ -14,7 +14,13 @@ const TIMING: machine.BreakerTiming = {
   trialMs: PROVIDER_BREAKER_TRIAL_MS,
 };
 const SAFE_TIER = /^[^\u0000-\u001f]{1,200}$/;
-const emptyRecord = (): ProviderBreakerRecord => ({ state: 'closed', opened_at: null, retry_at: null, trial: null, failures: [] });
+const emptyRecord = (): ProviderBreakerRecord => ({
+  state: 'closed',
+  opened_at: null,
+  retry_at: null,
+  trial: null,
+  failures: [],
+});
 
 type Transition = [string, BreakerState, BreakerState];
 /** What one change to a tier decided: whether the record is written, what the caller gets, and what it gets if the ledger refuses the write. */
@@ -33,20 +39,31 @@ export class ProviderBreaker {
   private listeners = new Set<(from: BreakerState, to: BreakerState, tier: string) => void>();
 
   constructor(jobs: JobLedger, now: () => number = Date.now, logger: Logger = console) {
-    this.jobs = jobs; this.now = now; this.logger = logger;
+    this.jobs = jobs;
+    this.now = now;
+    this.logger = logger;
   }
 
   snapshot(tier: string): BreakerSnapshot {
     const record = this.read(tier);
     machine.normalize(record, this.now(), TIMING);
-    return { state: record.state, since: record.opened_at, retry_at: record.retry_at, trial_until: record.trial?.deadline ?? null };
+    return {
+      state: record.state,
+      since: record.opened_at,
+      retry_at: record.retry_at,
+      trial_until: record.trial?.deadline ?? null,
+    };
   }
 
   /** Read committed recovery evidence without changing admission or touching the forge. */
   recoveryClosedAt(tier: string): number | null {
     const record = this.read(tier);
     const at = record.recovered_at;
-    return record.state === 'closed' && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= this.now()
+    return record.state === 'closed' &&
+      typeof at === 'number' &&
+      Number.isSafeInteger(at) &&
+      at >= 0 &&
+      at <= this.now()
       ? at
       : null;
   }
@@ -72,18 +89,22 @@ export class ProviderBreaker {
     const now = this.now();
     const transitions: Transition[] = [];
     try {
-      const written = await this.jobs.commitMeta('provider_breakers', (records) => {
-        if (!records) return META_UNCHANGED;
-        let changed = false;
-        for (const tier of Object.keys(records)) {
-          if (!this.validTier(tier)) continue;
-          const record = records[tier]!;
-          const from = record.state;
-          changed = machine.normalize(record, now, TIMING) || changed;
-          if (from !== record.state) transitions.push([tier, from, record.state]);
-        }
-        return changed ? records : META_UNCHANGED;
-      }, now);
+      const written = await this.jobs.commitMeta(
+        'provider_breakers',
+        (records) => {
+          if (!records) return META_UNCHANGED;
+          let changed = false;
+          for (const tier of Object.keys(records)) {
+            if (!this.validTier(tier)) continue;
+            const record = records[tier]!;
+            const from = record.state;
+            changed = machine.normalize(record, now, TIMING) || changed;
+            if (from !== record.state) transitions.push([tier, from, record.state]);
+          }
+          return changed ? records : META_UNCHANGED;
+        },
+        now,
+      );
       if (written) this.emit(transitions);
     } catch (error) {
       this.log(error);
@@ -115,7 +136,8 @@ export class ProviderBreaker {
 
   /** Bind the claimed trial to the conversation it created: only the owner may confirm, only while unconfirmed. */
   confirm(tier: string, owner: string, conversation: string): Promise<void> {
-    if (!this.validTier(tier) || !SAFE_OWNER.test(owner) || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve();
+    if (!this.validTier(tier) || !SAFE_OWNER.test(owner) || !SAFE_CONVERSATION.test(conversation))
+      return Promise.resolve();
     return this.change<void>(tier, undefined, (record, now, transitions) => {
       this.normalize(tier, record, now, transitions);
       // The trial is only ever the owner's unconfirmed claim; machine.confirmTrial also refuses past the deadline, which normalize has handled.
@@ -138,7 +160,8 @@ export class ProviderBreaker {
     if (!this.validTier(tier) || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve();
     return this.change<void>(tier, undefined, (record, now, transitions) => {
       this.normalize(tier, record, now, transitions);
-      if (!machine.settleTrial(record, conversation, successful ? 'checkout' : 'failed', now, TIMING)) return { write: false, result: undefined };
+      if (!machine.settleTrial(record, conversation, successful ? 'checkout' : 'failed', now, TIMING))
+        return { write: false, result: undefined };
       if (successful) record.recovered_at = now;
       transitions.push([tier, 'half_open', successful ? 'closed' : 'open']);
       return { write: true, result: undefined };
@@ -146,7 +169,8 @@ export class ProviderBreaker {
   }
 
   reportFailure(tier: string, conversation: string): Promise<boolean> {
-    if (!this.validTier(tier) || typeof conversation !== 'string' || !SAFE_CONVERSATION.test(conversation)) return Promise.resolve(false);
+    if (!this.validTier(tier) || typeof conversation !== 'string' || !SAFE_CONVERSATION.test(conversation))
+      return Promise.resolve(false);
     return this.change<boolean>(tier, false, (record, now, transitions) => {
       const changed = this.normalize(tier, record, now, transitions);
       if (record.state === 'open') {
@@ -164,7 +188,8 @@ export class ProviderBreaker {
         return { write: changed, result: true, onRefused: false };
       }
       // closed: count failures toward the threshold.
-      if (record.failures.some((entry) => entry.conversation === conversation)) return { write: changed, result: false };
+      if (record.failures.some((entry) => entry.conversation === conversation))
+        return { write: changed, result: false };
       record.failures.push({ conversation, at: now });
       record.last_failure_at = now;
       if (new Set(record.failures.map((entry) => entry.conversation)).size >= PROVIDER_BREAKER_MIN_CONVERSATIONS) {
@@ -195,14 +220,18 @@ export class ProviderBreaker {
     const transitions: Transition[] = [];
     let outcome: Change<T> | undefined;
     try {
-      const written = await this.jobs.commitMeta('provider_breakers', (draft) => {
-        const records = draft ?? Object.create(null);
-        const record = Object.hasOwn(records, tier) ? records[tier] : emptyRecord();
-        outcome = apply(record, now, transitions);
-        if (!outcome.write) return META_UNCHANGED;
-        records[tier] = record;
-        return records;
-      }, now);
+      const written = await this.jobs.commitMeta(
+        'provider_breakers',
+        (draft) => {
+          const records = draft ?? Object.create(null);
+          const record = Object.hasOwn(records, tier) ? records[tier] : emptyRecord();
+          outcome = apply(record, now, transitions);
+          if (!outcome.write) return META_UNCHANGED;
+          records[tier] = record;
+          return records;
+        },
+        now,
+      );
       if (written) this.emit(transitions);
       return outcome!.result;
     } catch (error) {
@@ -217,11 +246,20 @@ export class ProviderBreaker {
     return record ? structuredClone(record) : emptyRecord();
   }
 
-  private validTier(tier: string): boolean { return typeof tier === 'string' && SAFE_TIER.test(tier); }
-  private emit(transitions: Transition[]): void {
-    for (const [tier, from, to] of transitions) for (const listener of this.listeners) {
-      try { listener(from, to, tier); } catch (error) { this.log(error); }
-    }
+  private validTier(tier: string): boolean {
+    return typeof tier === 'string' && SAFE_TIER.test(tier);
   }
-  private log(error: unknown): void { this.logger.error('provider breaker: the ledger could not be written:', (error as Error)?.message); }
+  private emit(transitions: Transition[]): void {
+    for (const [tier, from, to] of transitions)
+      for (const listener of this.listeners) {
+        try {
+          listener(from, to, tier);
+        } catch (error) {
+          this.log(error);
+        }
+      }
+  }
+  private log(error: unknown): void {
+    this.logger.error('provider breaker: the ledger could not be written:', (error as Error)?.message);
+  }
 }

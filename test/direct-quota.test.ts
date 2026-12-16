@@ -2,7 +2,7 @@
 // Rate limits, used-up quotas and model outages.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildStatus } from '../src/server/status.ts';
+import { buildStatus } from '#src/server/status.js';
 import {
   buildQuota,
   ciEvent,

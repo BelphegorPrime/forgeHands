@@ -1,5 +1,5 @@
-import { isBotPull, issueOfBranch } from '../../utils/bot-rules.ts';
 import type { ForgeEvent, Json, NormalizedEvent, PushEvent } from '../../types.ts';
+import { isBotPull, issueOfBranch } from '../../utils/bot-rules.ts';
 import type { NormalizeOptions } from '../../webhook/events.ts';
 import {
   decodeForgeCommitPrefix,

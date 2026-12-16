@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
+import { z } from 'zod';
 import type { CloneBreaker } from '../agent/clone-breaker.ts';
 import { controlBlocks } from '../agent/control.ts';
 import type { ProviderBreaker } from '../agent/provider-breaker.ts';
@@ -10,6 +11,7 @@ import { metrics } from '../metrics.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, Job, Logger, Route } from '../types.ts';
+import { decodeWith } from '../utils/decoder.ts';
 import { asRecord } from '../utils/records.ts';
 import { currentReleasePlan, publishReleasePlanAgentAnswer, releasePlanAgentInput } from './plan-generator.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
@@ -31,13 +33,27 @@ export interface ReleasePlanHost {
 
 export const RELEASE_PLAN_AGENT_LABEL = 'forgehands:release-plan-agent';
 const agentEvent = 'release.plan.requested';
-const sha = (s: unknown): s is string => typeof s === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s);
-const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
-async function wireRecord(response: Response, cap: number) {
+const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
+const sha = (s: unknown): s is string => typeof s === 'string' && shaPattern.test(s);
+const validId = (id: unknown): id is string => typeof id === 'string' && idPattern.test(id);
+// The saved session of this run. Its profile is compared with the job's profile by the caller.
+export const decodeSession = decodeWith(
+  z.looseObject({
+    id: z.string().regex(idPattern),
+    profile: z.unknown().optional(),
+    commit: z.string().regex(shaPattern),
+    baseline: z.string(),
+  }),
+);
+// A response that is not an object reads as no fields, so a lookup on it yields undefined.
+const decodeWireObject = decodeWith(z.record(z.string(), z.unknown()));
+async function wireRecord(response: Response, cap: number): Promise<Record<string, unknown>> {
   if (!response.ok) throw new Error('OpenHands proposal request failed');
   const raw = await readCappedBody(response, cap);
   if (raw === null) throw new Error('OpenHands proposal response too large');
-  return asRecord(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)));
+  const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
+  return decodeWireObject(data).ok ? (data as Record<string, unknown>) : {};
 }
 
 // The release and hotfix flow is Forgejo-only (FORGEJO_RELEASE_*): it reads Forgejo's own statuses and reviews, so it checks the forge by name.
@@ -113,14 +129,14 @@ export async function startReleasePlanAgent(host: ReleasePlanHost, job: Job, now
       if (!current) return finish(job, now, 'failed', 'release_plan_request_changed');
       const previous = await readSlot(join(directory, slot + '.session'));
       if (previous !== null) {
-        const saved = asRecord(JSON.parse(previous));
-        if (saved.profile !== profile || !validId(saved.id) || !sha(saved.commit) || typeof saved.baseline !== 'string')
+        const saved = decodeSession(JSON.parse(previous));
+        if (!saved.ok || saved.value.profile !== profile)
           return finish(job, now, 'failed', 'release_plan_agent_receipt_invalid');
         Object.assign(job, {
           status: 'running',
-          conversation_id: saved.id,
+          conversation_id: saved.value.id,
           started: now,
-          releasePlanInput: { commit: saved.commit, baseline: saved.baseline },
+          releasePlanInput: { commit: saved.value.commit, baseline: saved.value.baseline },
         });
         return true;
       }
@@ -236,17 +252,18 @@ export async function pollReleasePlanAgent(host: ReleasePlanHost, job: Job, now:
   const path = '/api/conversations/' + encodeURIComponent(job.conversation_id);
   try {
     const saved = await withPrivatePlanDirectory(directory, async () =>
-      asRecord(
+      decodeSession(
         JSON.parse(
           (await readSlot(join(directory, planKey(repo, job.event.issue.number) + '.agent.session'))) ?? 'null',
         ),
       ),
     );
     if (
-      saved.id !== job.conversation_id ||
-      saved.profile !== job.event.release_plan_profile ||
-      saved.commit !== job.releasePlanInput.commit ||
-      saved.baseline !== job.releasePlanInput.baseline
+      !saved.ok ||
+      saved.value.id !== job.conversation_id ||
+      saved.value.profile !== job.event.release_plan_profile ||
+      saved.value.commit !== job.releasePlanInput.commit ||
+      saved.value.baseline !== job.releasePlanInput.baseline
     )
       return finish(job, now, 'failed', 'release_plan_agent_receipt_invalid');
   } catch {

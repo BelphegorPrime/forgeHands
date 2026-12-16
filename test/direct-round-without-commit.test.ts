@@ -1,21 +1,22 @@
 // @ts-nocheck -- shares the direct replay fixtures.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   CHANGES,
-  ESCALATE,
+  commentsOf,
   ctx,
+  ESCALATE,
   env,
   fakeApi,
   fakeForgejo,
-  commentsOf,
   prEvent,
   quiet,
   starts,
@@ -84,7 +85,7 @@ async function replay(
   });
   const api = fakeApi();
   const dispatch = (store) =>
-    new Dispatcher(
+    createDispatcher(
       config,
       store,
       (url, request) => {

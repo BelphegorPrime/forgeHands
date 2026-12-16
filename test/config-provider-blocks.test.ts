@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig } from '#src/config.js';
 import { env } from './helpers/direct.ts';
 
 test('the provider block defaults keep the release on, a sweep of 5, 120 quiet minutes and 2 releases per block', () => {

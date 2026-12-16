@@ -1,14 +1,15 @@
 // @ts-nocheck -- follow the existing loose HTTP test fixtures.
+
 import assert from 'node:assert/strict';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { historyRoot, RunHistory } from '../src/agent/run-history.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { historyRoot, RunHistory } from '#src/agent/run-history.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import { env, event } from './helpers/direct.ts';
 
 const now = Date.parse('2026-12-11T08:00:00Z');
@@ -152,7 +153,8 @@ test('prune expires only digests completed strictly before the retention cutoff,
   );
   assert.equal(stored.length, 3);
   const [expired, atCutoff, fresh] = runs.map(
-    ({ finished }) => stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
+    ({ finished }) =>
+      stored.find(({ digest }) => digest.includes('Finished: ' + new Date(finished).toISOString()))?.file,
   );
   assert.ok(expired && atCutoff && fresh);
 
@@ -214,7 +216,7 @@ async function dispatcherFixture(t, settings = {}, events = async () => json({ i
     }
     return json({});
   };
-  const dispatcher = new Dispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
+  const dispatcher = createDispatcher(config, jobs, fetch, { error: (m) => logs.push(m) }, () => clock);
   const capture = dispatcher.runHistory.capture.bind(dispatcher.runHistory);
   dispatcher.runHistory.capture = (...args) => {
     const write = capture(...args);

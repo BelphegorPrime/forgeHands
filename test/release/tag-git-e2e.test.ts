@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { commitReleaseTag } from '../../src/release/commit-tag.ts';
-import { assessReleaseMerge } from '../../src/release/merge-evidence.ts';
+import { commitReleaseTag } from '#src/release/commit-tag.js';
+import { assessReleaseMerge } from '#src/release/merge-evidence.js';
 import { pipelineGitTags } from '../../tools/rc-git-tags.ts';
 
 test('verified release tags a real remote once, while missing approval and competing tags do not write', (t) => {

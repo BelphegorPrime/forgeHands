@@ -3,11 +3,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '../src/server/status/jobs.ts';
-import { expensiveIssues, issueUsage } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '../src/types.ts';
+import { loadConfig } from '#src/config.js';
+import { type CostRankingRow, issueRows, mostExpensiveOpenIssues } from '#src/server/status/jobs.js';
+import { expensiveIssues, issueUsage } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
+import type { DirectConfig, ForgeEvent, JobStatus, TokenTotals } from '#src/types.js';
 
 const t = (prompt: number, completion: number) => ({ prompt, completion, cache_read: 5, cache_write: 0, reasoning: 1 });
 
@@ -214,7 +214,12 @@ test('issueRows keeps per-round metrics distinct and the round count unchanged',
 test('issueRows sums each job once, keeps zeros and leaves unclassified runs out of role totals', async () => {
   const { base, config, jobs } = await setup();
   try {
-    addJob(jobs, { label: 'ai:ready', created: NOW - 700, tokens: { prompt: 100, completion: 10, cache_read: 0 }, cost: 1.2345 });
+    addJob(jobs, {
+      label: 'ai:ready',
+      created: NOW - 700,
+      tokens: { prompt: 100, completion: 10, cache_read: 0 },
+      cost: 1.2345,
+    });
     addJob(jobs, { label: 'ai:ready', created: NOW - 650 });
     addJob(jobs, { label: 'ai:plan', created: NOW - 600, tokens: { prompt: 50 }, cost: 0.0006 });
     addJob(jobs, { label: 'ai:review', created: NOW - 500, tokens: { prompt: 0, reasoning: 0 }, cost: 0 });
@@ -374,7 +379,10 @@ test('issueRows supplies the open-issue ranking without a forge read', async () 
         ['other/repo#7', 2],
       ],
     );
-    assert.ok(issues.some((row) => row.issue === 'owner/hello!pr7'), 'the synthetic row is in the snapshot');
+    assert.ok(
+      issues.some((row) => row.issue === 'owner/hello!pr7'),
+      'the synthetic row is in the snapshot',
+    );
     assert.ok(issues.some((row) => row.issue === 'owner/hello#9' && row.closed));
     assert.ok(issues.some((row) => row.issue === 'owner/hello#11' && row.state === 'deleted'));
   } finally {

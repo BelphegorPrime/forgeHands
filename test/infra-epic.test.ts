@@ -1,8 +1,8 @@
 // @ts-nocheck -- replay fixture follows the neighbouring epic tests' loose fixtures.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EpicGaps } from '../src/agent/epic-gaps.ts';
-import { RunWatcher } from '../src/agent/run-watcher.ts';
+import { EpicGaps } from '#src/agent/epic-gaps.js';
+import { RunWatcher } from '#src/agent/run-watcher.js';
 
 const make = (job) => {
   const event = { repository: { full_name: 'owner/repo' }, issue: { number: 9 } };

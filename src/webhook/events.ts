@@ -1,12 +1,12 @@
-import type { NormalizeOptions } from '../types/contracts.ts';
-import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../utils/bot-rules.ts';
 import {
   decodeForgeCommitPrefix,
   decodeForgejoLabelSnapshot,
   decodeForgeRepositoryName,
   decodePositiveForgeNumber,
 } from '../forge/payload-format.ts';
+import type { NormalizeOptions } from '../types/contracts.ts';
 import type { BodyEditEvent, BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
+import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../utils/bot-rules.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 
 export type { NormalizeOptions } from '../types/contracts.ts';

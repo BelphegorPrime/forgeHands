@@ -1,7 +1,7 @@
 // @ts-nocheck
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sanitizeAttempt } from '../src/store/attempts.ts';
+import { sanitizeAttempt } from '#src/store/attempts.js';
 
 const record = () => ({
   schemaVersion: 1,

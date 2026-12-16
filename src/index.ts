@@ -1,13 +1,16 @@
-import { createForgeHandsServices } from './runtime/services.ts';
-import { Dispatcher } from './agent/dispatch.ts';
-import { notifyChannels } from './notify/config.ts';
-import { createApp } from './server/app.ts';
+import type { Dispatcher } from './agent/dispatch.ts';
 import { createConfiguredForge } from './forge/index.ts';
+import { notifyChannels } from './notify/config.ts';
 import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
+import { registerDispatcher } from './runtime/dispatcher.ts';
+import { createForgeHandsServices } from './runtime/services.ts';
+import { tracingService } from './runtime/tokens.ts';
+import { createApp } from './server/app.ts';
 import { createTracing } from './trace.ts';
 
-const { config, deliveries: store, jobs, watchConfig, logger, closeLog } = createForgeHandsServices();
+const { config, deliveries: store, jobs, watchConfig, logger, closeLog, scope } = createForgeHandsServices();
 const tracing = await createTracing(config.tracing, logger);
+scope.value(tracingService, tracing);
 // Lines written inside a span carry its trace_id and span_id; with tracing off they carry none.
 logger.bindTracing(tracing);
 if (config.dryRun)
@@ -60,7 +63,8 @@ if (jobs) {
   // Hotfix staging starts its workflow in every release repository; a repository without it refuses the start here, not at dispatch.
   if (config.hotfixStageRoute)
     await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
-  dispatcher = new Dispatcher(config, jobs, fetch, logger, Date.now, undefined, tracing);
+  // The scope builds the dispatcher with its injected services and disposes it at shutdown.
+  dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
 }
 const server = createApp(config, store, fetch, logger, dispatcher);
@@ -71,7 +75,7 @@ server.listen(config.port, config.host, () => {
 });
 const shutdown = () => {
   stopConfigWatch();
-  dispatcher?.stop();
+  void scope.dispose(logger);
   server.close();
   void tracing.shutdown();
   void closeLog();

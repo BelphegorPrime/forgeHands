@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { decodeRecord } from '../utils/decoder.ts';
+import { z } from 'zod';
+import { decodeWith } from '../utils/decoder.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { type parseReleasePlanRequest } from './plan-request.ts';
 import { bindReleasePlanProposal } from './plan-selection.ts';
@@ -8,13 +9,36 @@ import { readSlot, reservePlanSlot } from './plan-slot.ts';
 type Request = Extract<ReturnType<typeof parseReleasePlanRequest>, { status: 'parsed' }>['request'];
 type Plan = Pick<Parameters<typeof bindReleasePlanProposal>[0], 'repository' | 'issue' | 'request'>;
 
+// The saved request marker. The caller compares repository, issue and plan with the current request.
+const decodeRequestMarker = decodeWith(
+  z.looseObject({
+    version: z.literal(1),
+    kind: z.literal('release-plan-request'),
+    repository: z.string(),
+    issue: z.number(),
+    plan: z.unknown().optional(),
+  }),
+);
+
+// The saved proposal. Its digest and features are checked against a rebuilt binding by the caller.
+export const decodeProposalRecord = decodeWith(
+  z.looseObject({
+    version: z.literal(1),
+    baseline: z.string(),
+    features: z.unknown().optional(),
+    digest: z.unknown().optional(),
+    sourceCommit: z.unknown().optional(),
+  }),
+);
+
+// An optional source commit must be a string when present; null or a number is a mismatch, not a missing proposal.
+export const decodeProposalSourceCommit = decodeWith(z.looseObject({ sourceCommit: z.string().optional() }));
+
 export async function planRequestMatches(directory: string, plan: Plan) {
   const raw = await readSlot(join(directory, planKey(plan.repository, plan.issue) + '.request'));
-  const slot = decodeRecord(raw === null ? null : JSON.parse(raw));
+  const slot = decodeRequestMarker(raw === null ? null : JSON.parse(raw));
   return (
     slot.ok &&
-    slot.value.version === 1 &&
-    slot.value.kind === 'release-plan-request' &&
     slot.value.repository === plan.repository &&
     slot.value.issue === plan.issue &&
     JSON.stringify(slot.value.plan) === JSON.stringify(plan.request)
@@ -52,12 +76,12 @@ export async function readReleasePlanProposal(directory: string, repository: str
     const plan = { repository, issue, request };
     if (!(await planRequestMatches(directory, plan))) return blocked('release_plan_request_changed');
     const slot = await readSlot(join(directory, pathForProposal(plan)));
-    const decoded = decodeRecord(slot === null ? null : JSON.parse(slot));
-    if (!decoded.ok || decoded.value.version !== 1 || typeof decoded.value.baseline !== 'string')
-      return blocked('release_plan_proposal_missing');
-    const { baseline, features, digest, sourceCommit } = decoded.value;
-    if (sourceCommit !== undefined && typeof sourceCommit !== 'string')
-      return blocked('release_plan_proposal_mismatch');
+    const decoded = decodeProposalRecord(slot === null ? null : JSON.parse(slot));
+    if (!decoded.ok) return blocked('release_plan_proposal_missing');
+    const commit = decodeProposalSourceCommit(decoded.value);
+    if (!commit.ok) return blocked('release_plan_proposal_mismatch');
+    const { baseline, features, digest } = decoded.value;
+    const { sourceCommit } = commit.value;
     const bound = bindReleasePlanProposal({ ...plan, baseline, sourceCommit, features });
     if (bound.status !== 'proposed' || bound.digest !== digest) return blocked('release_plan_proposal_mismatch');
     return bound;

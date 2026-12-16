@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessCatalogSuggestion, type TicketSnapshot } from '../src/catalog/evidence.ts';
+import { assessCatalogSuggestion, type TicketSnapshot } from '#src/catalog/evidence.js';
 
 const baseline: TicketSnapshot = {
   repository: 'example/widgets',

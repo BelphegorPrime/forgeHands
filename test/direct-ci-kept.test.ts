@@ -2,8 +2,8 @@
 // CI outcomes that are not acted on at once: cancelled, recovered, stale or kept while an agent works.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildStatus } from '../src/server/status.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { buildStatus } from '#src/server/status.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   buildCi,
   buildCiWithHead,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OperatorInbox, oldestUnansweredOperatorQuestion } from '../src/agent/operator-inbox.ts';
-import type { Comment } from '../src/types/forge.ts';
+import { OperatorInbox, oldestUnansweredOperatorQuestion } from '#src/agent/operator-inbox.js';
+import type { Comment } from '#src/types/forge.js';
 
 const first = '2026-12-01T10:00:00Z';
 const next = '2026-12-01T11:00:00Z';

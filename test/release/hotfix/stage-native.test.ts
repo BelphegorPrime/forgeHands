@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readNativeHotfixStage } from '#src/release/hotfix/stage-native.js';
+import { encodeHotfixStageDispatch } from '#src/release/hotfix/stage-receipt.js';
 import { hotfixForgeOn } from '../../helpers/hotfix-forge.ts';
-import { readNativeHotfixStage } from '../../../src/release/hotfix/stage-native.ts';
-import { encodeHotfixStageDispatch } from '../../../src/release/hotfix/stage-receipt.ts';
 
 const master = 'a'.repeat(40);
 const head = 'b'.repeat(40);

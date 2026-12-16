@@ -1,32 +1,33 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // A worker run that ends without delivering: run once more, escalation, comments on the parent, failed rounds and SPLIT_LABEL.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
-  ctx,
-  WORKER,
-  ESCALATE,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
-  withChanges,
-  prEvent,
-  buildWatched,
+  API,
   buildDelivery,
+  buildWatched,
+  ctx,
   DELIVERY_ROUTES,
+  ESCALATE,
+  env,
+  event,
   FALLBACK_FREE,
   FALLBACK_ROUTES,
-  API,
+  fakeApi,
   issue,
-  verdict,
+  prEvent,
   pull,
+  quiet,
+  starts,
   ticket,
+  verdict,
+  WORKER,
+  withChanges,
 } from './helpers/direct.ts';
 
 test('a worker run that finishes without a pull request or a comment is run once more, then a human is called', async () => {
@@ -408,7 +409,7 @@ test('the human also lifts a block that did not come from used-up rounds (a revi
           : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal(jobs.list().length, 0, 'no round was ever started');
   await dispatcher.enqueue(prEvent([], { sender: { login: 'openhands' } }));
   assert.ok(!forgejo.some((call) => call.method === 'DELETE'), 'an agent never lifts it');

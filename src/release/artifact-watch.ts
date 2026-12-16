@@ -1,11 +1,11 @@
 import type { Forge } from '../types/forge.ts';
 import type { ReleaseRepoSettings } from '../types.ts';
-import { checkArtifact, type ArtifactResult } from './artifact-check.ts';
+import { type ArtifactResult, checkArtifact } from './artifact-check.ts';
 import {
-  deploymentForgeOf,
-  proposeDeploymentPin,
   type DeploymentOutcome,
+  deploymentForgeOf,
   type ProvenArtifact,
+  proposeDeploymentPin,
 } from './deployment-proposal.ts';
 import { type TicketJournal, type TicketRecord } from './ticket-journal.ts';
 

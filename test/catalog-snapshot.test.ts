@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { captureCatalogRevision } from '../src/catalog/snapshot.ts';
+import { captureCatalogRevision } from '#src/catalog/snapshot.js';
 
 const args = {
   repository: 'sample/catalog',

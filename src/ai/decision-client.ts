@@ -1,3 +1,6 @@
+import { z } from 'zod';
+import { type DecodeIssue, type Decoder, decodeAt, decodeWith } from '../utils/decoder.ts';
+
 export type DecisionProtocol = 'system-one' | 'openai-decisions';
 type Option = { value: string; description: string };
 type BaseQuestion = { name: string; instructions: string };
@@ -35,21 +38,119 @@ export interface DecisionClientConfig {
   apiKey?: string;
   timeoutMs?: number;
 }
-type RecordValue = Record<string, unknown>;
+
+/** The fields the client reads from a provider response; anything else in it is ignored. */
+export interface DecodedDecisionResponse {
+  reportedModel: string | null;
+  answers: Readonly<Record<string, DecisionAnswer>>;
+}
+
+// One message for every rejected response, so no part of the response reaches the error.
+const REJECTED = 'Invalid decision provider response';
+
+type Entries = [string, unknown][];
+type Path = readonly (string | number)[];
 type Adapter = {
   encode: (input: DecisionInput, model: string) => unknown;
-  answers: (body: RecordValue) => Map<string, RecordValue>;
-  distribution: (raw: unknown) => [string, unknown][];
+  /** Checks the answer container and maps each question name to the path of its answer. */
+  locate: (questions: readonly DecisionQuestion[]) => Decoder<Map<string, Path>>;
+  /** Reads one answer's distribution as name/probability entries, in the provider's order. */
+  distribution: z.ZodType<Entries>;
   boolean: { tag: string; field: string };
 };
 
-const invalid = (): never => {
-  throw new Error('Invalid decision provider response');
-};
-const object = (value: unknown): RecordValue =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : invalid();
-const probability = (value: unknown): number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : invalid();
+// Zod rejects NaN and Infinity, and a JSON number such as 1e400 parses to Infinity, so it is refused too.
+const probability = z.number().min(0).max(1);
+const confidence = probability.nullish().transform((value) => value ?? null);
+const unexpected = () => ({
+  code: 'custom' as const,
+  message: 'unexpected_value',
+  params: { decode: 'unexpected_value' as const },
+});
+
+/** Entries whose keys are exactly the question's values, each once, with probabilities that sum to 1. */
+function distributionOf(values: readonly string[]) {
+  return z
+    .array(z.tuple([z.string(), probability]))
+    .superRefine((entries, ctx) => {
+      const byValue = new Map(entries);
+      if (entries.length !== values.length || byValue.size !== values.length || !values.every((v) => byValue.has(v)))
+        ctx.addIssue(unexpected());
+      else if (Math.abs(values.reduce((sum, v) => sum + (byValue.get(v) ?? 0), 0) - 1) > 0.02)
+        ctx.addIssue(unexpected());
+    })
+    .transform((entries): [string, number][] => {
+      const byValue = new Map(entries);
+      return values.map((v) => [v, byValue.get(v) ?? 0]);
+    });
+}
+
+/** A system-one answer is a record keyed by value; its entries are checked against the question. */
+const recordEntries = z.looseObject({}).transform((record): Entries => Object.entries(record));
+/** An OpenAI Decisions distribution is an array of rows; a value is a string or a safe integer. */
+const rowEntries = z
+  .array(z.looseObject({ value: z.union([z.string(), z.int()]), probability: z.unknown() }))
+  .transform((rows): Entries => rows.map((row) => [String(row.value), row.probability]));
+
+function answerDecoder(adapter: Adapter, q: DecisionQuestion): Decoder<DecisionAnswer> {
+  const refusal = decodeWith(z.looseObject({ type: z.literal('refusal') }));
+  const typed = typedAnswer(adapter, q);
+  return (input) => (refusal(input).ok ? { ok: true, value: { kind: 'refusal' } } : typed(input));
+}
+
+function typedAnswer(adapter: Adapter, q: DecisionQuestion): Decoder<DecisionAnswer> {
+  if (q.kind === 'boolean') {
+    const { tag, field } = adapter.boolean;
+    return decodeWith(
+      z
+        .looseObject({ type: z.literal(tag), [field]: probability })
+        .transform((answer): DecisionAnswer => ({ kind: 'boolean', probability: answer[field] as number })),
+    );
+  }
+  if (q.kind === 'choice') {
+    const values = q.options.map((o) => o.value);
+    return decodeWith(
+      z
+        .looseObject({
+          type: z.literal('choice'),
+          choice: z.string().superRefine((choice, ctx) => {
+            if (!values.includes(choice)) ctx.addIssue(unexpected());
+          }),
+          confidence,
+          probabilities: adapter.distribution.pipe(distributionOf(values)),
+        })
+        .transform(
+          (answer): DecisionAnswer => ({
+            kind: 'choice',
+            value: answer.choice,
+            probabilities: answer.probabilities,
+            confidence: answer.confidence,
+          }),
+        ),
+    );
+  }
+  const values = q.levels.map((_, i) => String(i));
+  return decodeWith(
+    z
+      .looseObject({
+        type: z.literal('score'),
+        score: z
+          .number()
+          .min(0)
+          .max(values.length - 1),
+        confidence,
+        probabilities: adapter.distribution.pipe(distributionOf(values)),
+      })
+      .transform(
+        (answer): DecisionAnswer => ({
+          kind: 'score',
+          value: answer.score,
+          probabilities: answer.probabilities,
+          confidence: answer.confidence,
+        }),
+      ),
+  );
+}
 
 const adapters: Record<DecisionProtocol, Adapter> = {
   'system-one': {
@@ -70,8 +171,20 @@ const adapters: Record<DecisionProtocol, Adapter> = {
         ]),
       ),
     }),
-    answers: (body) => new Map(Object.entries(object(body.answers)).map(([key, answer]) => [key, object(answer)])),
-    distribution: (raw) => Object.entries(object(raw)),
+    locate: (questions) =>
+      decodeWith(
+        z
+          .looseObject({
+            // Exactly one answer per requested question; a missing or extra name fails the whole response.
+            answers: z.looseObject({}).superRefine((answers, ctx) => {
+              const names = questions.map((q) => q.name);
+              if (Object.keys(answers).length !== names.length || !names.every((n) => Object.hasOwn(answers, n)))
+                ctx.addIssue(unexpected());
+            }),
+          })
+          .transform(() => new Map(questions.map((q): [string, Path] => [q.name, ['answers', q.name]]))),
+      ),
+    distribution: recordEntries,
     boolean: { tag: 'noul', field: 'noul' },
   },
   'openai-decisions': {
@@ -86,27 +199,71 @@ const adapters: Record<DecisionProtocol, Adapter> = {
         ...(q.kind === 'score' ? { levels: q.levels } : {}),
       })),
     }),
-    answers: (body) => {
-      if (!Array.isArray(body.answers)) return invalid();
-      const named = new Map<string, RecordValue>();
-      for (const raw of body.answers) {
-        const answer = object(raw);
-        if (typeof answer.name !== 'string' || named.has(answer.name)) return invalid();
-        named.set(answer.name, answer);
-      }
-      return named;
-    },
-    distribution: (raw) => {
-      if (!Array.isArray(raw)) return invalid();
-      return raw.map((item) => {
-        const { value, probability } = object(item);
-        if (typeof value !== 'string' && !Number.isSafeInteger(value)) return invalid();
-        return [String(value), probability];
-      });
-    },
+    locate: (questions) =>
+      decodeWith(
+        z
+          .looseObject({
+            // One row per requested question, each named once; rows are matched by name, not by position.
+            answers: z.array(z.looseObject({ name: z.string() })).superRefine((rows, ctx) => {
+              const names = new Set(rows.map((row) => row.name));
+              if (
+                rows.length !== questions.length ||
+                names.size !== rows.length ||
+                !questions.every((q) => names.has(q.name))
+              )
+                ctx.addIssue(unexpected());
+            }),
+          })
+          .transform(
+            ({ answers }) =>
+              new Map(
+                questions.map((q): [string, Path] => [
+                  q.name,
+                  ['answers', answers.findIndex((row) => row.name === q.name)],
+                ]),
+              ),
+          ),
+      ),
+    distribution: rowEntries,
     boolean: { tag: 'predicate', field: 'probability' },
   },
 };
+
+const reportedModel = decodeWith(
+  // A reported model that is not a string, or is missing, is reported as unknown rather than rejecting the answers.
+  z
+    .looseObject({ model: z.unknown().optional() })
+    .transform((body) => (typeof body.model === 'string' ? body.model : null)),
+);
+
+/**
+ * Checks a parsed provider response against the questions asked. Only the fields the client reads are checked,
+ * and a failure reports the code and path of each issue, never the value that was rejected.
+ */
+export function decodeDecisionResponse(
+  protocol: DecisionProtocol,
+  questions: readonly DecisionQuestion[],
+): Decoder<DecodedDecisionResponse> {
+  const adapter = adapters[protocol];
+  const locate = adapter.locate(questions);
+  const answerOf = questions.map((q) => [q.name, answerDecoder(adapter, q)] as const);
+  return (input) => {
+    const located = locate(input);
+    if (!located.ok) return located;
+    const issues: DecodeIssue[] = [];
+    const answers: [string, DecisionAnswer][] = [];
+    for (const [name, decode] of answerOf) {
+      const result = decodeAt(located.value.get(name) ?? [], decode)(input);
+      if (result.ok) answers.push([name, result.value]);
+      else issues.push(...result.issues);
+    }
+    if (issues.length > 0) return { ok: false, issues };
+    const model = reportedModel(input);
+    if (!model.ok) return model;
+    // Object.fromEntries defines each name as an own property, so a name such as __proto__ stays a key.
+    return { ok: true, value: { reportedModel: model.value, answers: Object.fromEntries(answers) } };
+  };
+}
 
 function validateInput(input: DecisionInput): void {
   if (
@@ -136,39 +293,11 @@ function validateInput(input: DecisionInput): void {
   }
 }
 
-function normalize(adapter: Adapter, q: DecisionQuestion, answer: RecordValue): DecisionAnswer {
-  if (answer.type === 'refusal') return { kind: 'refusal' };
-  if (q.kind === 'boolean') {
-    if (answer.type !== adapter.boolean.tag) return invalid();
-    return { kind: 'boolean', probability: probability(answer[adapter.boolean.field]) };
-  }
-  if (answer.type !== q.kind) return invalid();
-  const values = q.kind === 'choice' ? q.options.map((o) => o.value) : q.levels.map((_, i) => String(i));
-  const distribution = adapter.distribution(answer.probabilities);
-  const byValue = new Map(distribution);
-  if (byValue.size !== values.length || distribution.length !== values.length) return invalid();
-  const probabilities = values.map((value): [string, number] => [value, probability(byValue.get(value))]);
-  if (Math.abs(probabilities.reduce((sum, [, p]) => sum + p, 0) - 1) > 0.02) return invalid();
-  const confidence = answer.confidence == null ? null : probability(answer.confidence);
-  if (q.kind === 'choice') {
-    if (typeof answer.choice !== 'string' || !byValue.has(answer.choice)) return invalid();
-    return { kind: 'choice', value: answer.choice, probabilities, confidence };
-  }
-  if (
-    typeof answer.score !== 'number' ||
-    !Number.isFinite(answer.score) ||
-    answer.score < 0 ||
-    answer.score > values.length - 1
-  )
-    return invalid();
-  return { kind: 'score', value: answer.score, probabilities, confidence };
-}
-
 const MAX_REQUEST = 64 * 1024;
 const MAX_RESPONSE = 128 * 1024;
 async function readJson(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
-  if (!reader) return invalid();
+  if (!reader) throw new Error(REJECTED);
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
@@ -178,7 +307,7 @@ async function readJson(response: Response): Promise<unknown> {
       length += next.value.byteLength;
       if (length > MAX_RESPONSE) {
         await reader.cancel();
-        return invalid();
+        throw new Error(REJECTED);
       }
       chunks.push(next.value);
     }
@@ -228,22 +357,19 @@ export function createDecisionClient(config: DecisionClientConfig, request: type
         void response.body?.cancel().catch(() => undefined);
         throw new Error('Decision provider HTTP ' + response.status);
       }
-      let payload: RecordValue;
+      let payload: unknown;
       try {
-        payload = object(await readJson(response));
+        payload = await readJson(response);
       } catch {
-        return invalid();
+        throw new Error(REJECTED);
       }
-      const raw = adapter.answers(payload);
-      if (raw.size !== input.questions.length) return invalid();
-      const answers = Object.fromEntries(
-        input.questions.map((q) => [q.name, normalize(adapter, q, raw.get(q.name) ?? invalid())]),
-      );
+      const decoded = decodeDecisionResponse(protocol, input.questions)(payload);
+      if (!decoded.ok) throw new Error(REJECTED);
       return {
         protocol,
         requestedModel: model,
-        reportedModel: typeof payload.model === 'string' ? payload.model : null,
-        answers,
+        reportedModel: decoded.value.reportedModel,
+        answers: decoded.value.answers,
       };
     },
   };

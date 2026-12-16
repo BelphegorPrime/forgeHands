@@ -2,15 +2,16 @@
 // A red CI run that failed on the infrastructure is rerun a bounded number of times, then handed over once.
 // The real Forgejo answer of GET /repos/{repo}/commits/{sha}/status carries statuses[].description, which is what the classifier reads
 // (checked read-only against the live forge); the fake below answers the same shape. rerunRun is never called against the real forge.
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { INFRA_RETRY_LIMIT } from '../src/agent/infra-failure.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { API, ctx, ciEvent, env, fakeApi, fakeForgejo, quiet, repo, starts, withCi } from './helpers/direct.ts';
+import { INFRA_RETRY_LIMIT } from '#src/agent/infra-failure.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { API, ciEvent, ctx, env, fakeApi, fakeForgejo, quiet, repo, starts, withCi } from './helpers/direct.ts';
 
 const SHA = 'abcdef0123456789';
 const TIMEOUT = { context: 'ci/test', status: 'failure', description: 'Has been cancelled: job timed out after 60m' };
@@ -39,7 +40,7 @@ async function setup(statuses, { rerun = true, failRerun = false } = {}) {
     const config = loadConfig(env(withCi()));
     const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
     await jobs.load();
-    const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+    const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
     if (!rerun) dispatcher.forge.rerunRun = undefined;
     return { jobs, dispatcher };
   };

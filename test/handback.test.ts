@@ -1,13 +1,14 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { classifyHandback, handbackOf, pushLine, quoteOf } from '../src/agent/handback.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { loadConfig } from '../src/config.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { classifyHandback, handbackOf, pushLine, quoteOf } from '#src/agent/handback.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -116,7 +117,7 @@ async function setup({ extra = {}, comments = [], pulls = [], labels = ['ai:read
   const api = fakeApi(state, runs);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forge.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   await dispatcher.enqueue(event('ai:ready', 26));
   await dispatcher.tick();
   const job = jobs.list()[0];

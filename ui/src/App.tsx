@@ -5,10 +5,10 @@ import {
   CircleDashed,
   ClipboardCheck,
   Clock3,
-  Inbox,
   Coins,
   GitPullRequest,
   HeartPulse,
+  Inbox,
   Layers3,
   Search,
   ShieldAlert,
@@ -19,11 +19,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { decodeJsonText } from '../../src/utils/json-decoder.ts';
+import { AuditReplayPanel } from './components/audit-replay.tsx';
 import { ControlPanel } from './components/control-panel.tsx';
+import { DecisionInboxPanel } from './components/decision-inbox.tsx';
 import { FactoryHealth, OperatorCard, WaitingForHuman } from './components/factory-health.tsx';
 import { LinkedText } from './components/forge-link.tsx';
-import { AuditReplayPanel } from './components/audit-replay.tsx';
-import { DecisionInboxPanel } from './components/decision-inbox.tsx';
 import { QueuePanel } from './components/queue-view.tsx';
 import { Badge } from './components/ui/badge.tsx';
 import { Button } from './components/ui/button.tsx';
@@ -31,8 +31,6 @@ import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card.t
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table.tsx';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.tsx';
 import { listedIssues, reasonLabel } from './factory-view.ts';
-import type { IssueFilter } from './ticket-filter.ts';
-import { matchesFilter } from './ticket-filter.ts';
 import {
   formatTokenCount,
   modelTokenRows,
@@ -42,6 +40,8 @@ import {
   tokenRanking,
   tokenRows,
 } from './run-usage.ts';
+import type { IssueFilter } from './ticket-filter.ts';
+import { matchesFilter } from './ticket-filter.ts';
 import type {
   CloneBreakerStatus,
   DashboardStatus,

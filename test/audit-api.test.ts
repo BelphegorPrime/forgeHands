@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The private audit timeline, its export and the replay, over real HTTP on loopback: the access gate, the query and cursor rules,
 // the NDJSON encoding, and what an error response may and may not echo.
+
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { answerAudit } from '../src/server/audit.ts';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { answerAudit } from '#src/server/audit.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const statusToken = 'synthetic-status-token';
 const bearer = { authorization: `Bearer ${statusToken}` };
@@ -64,7 +65,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, issues: number[] 
   const upstream = async () => {
     throw new Error('unexpected upstream request');
   };
-  const dispatcher = new Dispatcher(config, jobs, upstream, quiet, () => Date.UTC(2026, 0, 3));
+  const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => Date.UTC(2026, 0, 3));
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));

@@ -10,8 +10,8 @@ import {
   limitsSnapshot,
   readLimitOverrides,
   writeLimitRecord,
-} from '../src/agent/control-limits.ts';
-import { JobStore } from '../src/store/jobs.ts';
+} from '#src/agent/control-limits.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const NOW = 1_700_000_000_000;
 const ACTOR = 'CONTROL_TOKEN';

@@ -3,9 +3,9 @@
 // clone directory must not collide with a legacy security review of the same head.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildPrompt, workspaceName } from '../src/agent/prompt.ts';
-import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
-import { loadConfig } from '../src/config.ts';
+import { buildPrompt, workspaceName } from '#src/agent/prompt.js';
+import { riskEvidenceLine } from '#src/agent/risk-review-line.js';
+import { loadConfig } from '#src/config.js';
 import { ciEvent, env, sensitiveRoutes, withMerge } from './helpers/direct.ts';
 
 const HEAD = 'a'.repeat(40);

@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 // HUMAN_REVIEW_ROUNDS: a formal review of HUMAN_LOGIN in comment mode starts the changes round (see README "Follow-up rounds and escalation").
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -128,7 +129,7 @@ async function app(extra = {}, st = {}) {
   const forgejo = forge(state);
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : openhandsApi(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   const store = new DeliveryStore(config.dataFile);
   await store.load();
   const server = createApp(config, store, undefined, quiet, dispatcher);

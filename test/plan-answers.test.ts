@@ -1,18 +1,19 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // PLAN_ANSWER_RESTARTS: a comment of HUMAN_LOGIN answers a planner that finished without sub-issues, and the planner starts again.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { buildPrompt } from '../src/agent/prompt.ts';
-import { metrics } from '../src/metrics.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -93,7 +94,7 @@ async function build(extra = {}, logger = quiet) {
   };
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? forgejo.send(url, request) : api(url, request);
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher, issue, forgejo };
 }
 const event = (label, number = 26) => ({
@@ -425,7 +426,7 @@ test('an unreadable forge means nothing happens: no restart, no notice', async (
   const send = (url, request) =>
     String(url).startsWith('https://forge.example/') ? broken.send(url, request) : t.dispatcher.send(url, request);
   // the same ledger, the same clock, a forge whose sub-issue read fails
-  const again = new Dispatcher(t.config, t.jobs, send, quiet, () => clock);
+  const again = createDispatcher(t.config, t.jobs, send, quiet, () => clock);
   assert.equal(
     await again.onComment({
       type: 'issues.commented',

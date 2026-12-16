@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import type { StateFiles } from '../runtime/files.ts';
 import {
   decodeLimitRecord,
   decodeRuntimeLimitRecord,
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import type { DecisionRecord, DecisionRequest, DecisionStatus, DecisionResolution, DecisionContinuation } from '../types/decision.ts';
+import type { StateFiles } from '../runtime/files.ts';
+import type {
+  DecisionContinuation,
+  DecisionRecord,
+  DecisionRequest,
+  DecisionResolution,
+  DecisionStatus,
+} from '../types/decision.ts';
 import type {
   AttemptRecord,
   BreakerState,
@@ -29,7 +35,6 @@ import type {
   ProviderBlockRecord,
   ProviderBreakerRecord,
   ProviderReleaseRecord,
-  ReleaseAuthorization,
   RerunRecord,
   RevertRecord,
   ReviewRoundRecord,
@@ -38,21 +43,30 @@ import type {
   StuckRecord,
 } from '../types.ts';
 import {
-  CLONE_FAILURE_CLASSES,
   REVIEW_ESCALATION_TEXT_LIMIT,
   REVIEW_FINDING_KEY_LIMIT,
   REVIEW_FINDING_LIMIT,
   REVIEW_HISTORY_LIMIT,
 } from '../types.ts';
-import { type DecodeResult, type Decoder, decodeIssue } from '../utils/decoder.ts';
+import { type DecodeResult, decodeIssue } from '../utils/decoder.ts';
 import { issueOfKey, prKey, repositoryOfKey, ticketKey } from '../utils/keys.ts';
 import { decodeAttempt, sanitizeAttempt } from './attempts.ts';
 import type { AuditEvent, AuditGap, AuditInput, AuditSnapshot } from './audit.ts';
-import { AuditLedger, type AuditDiagnostic } from './audit-ledger.ts';
+import { type AuditDiagnostic, AuditLedger } from './audit-ledger.ts';
 import { DecisionLedger, type DecisionResult } from './decision-ledger.ts';
+import {
+  decodeCloneBreaker,
+  decodeControlRecord,
+  decodePersistedJob,
+  decodeReleaseAuthorization,
+  isProviderBlock,
+  ledgerDecoder,
+} from './ledger-schema.ts';
 import { isTicketRecord, type TicketRecord } from './release-tickets.ts';
+
 export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
 export type { DecisionResult } from './decision-ledger.ts';
+
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -697,32 +711,8 @@ type Keep<T> = { age: (value: T) => number } | 'held' | 'kept';
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
 
-// Validate only the envelope and the legacy row identity. Compatibility intentionally does not require
-// every field of a Job to be present in older ledgers; collections still make their own drop decisions.
-const decodeLedger: Decoder<{ jobs: unknown[] } & Record<string, unknown>> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!Array.isArray(value.jobs)) return decodeIssue('invalid_type', ['jobs']);
-  return { ok: true, value };
-};
-
-type PersistedJobRow = Record<string, unknown> & { id: string };
-const decodePersistedJob: Decoder<PersistedJobRow> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (typeof value.id !== 'string' || !value.id) return decodeIssue('invalid_format', ['id']);
-  return { ok: true, value };
-};
-
-// This validates persisted evidence shape only; it cannot establish release authorization.
-const decodeReleaseAuthorization: Decoder<ReleaseAuthorization> = (value) => {
-  if (!isObject(value) || Array.isArray(value)) return decodeIssue('invalid_type');
-  for (const key of ['repository', 'label', 'login', 'deliveryId'] as const) {
-    if (typeof value[key] !== 'string' || !value[key].trim()) return decodeIssue('invalid_format', [key]);
-  }
-  if (!Number.isSafeInteger(value.issue) || value.issue <= 0) return decodeIssue('invalid_format', ['issue']);
-  const { repository, issue, label, login, deliveryId } = value;
-  return { ok: true, value: { repository, issue, label, login, deliveryId } };
-};
-
+// The ledger file of the current version: see ledger-schema.ts for the checks and why an older file still loads.
+const decodeLedger = ledgerDecoder(LEDGER_VERSION);
 // A collection kept as a map in the store and as an object in the file.
 function mapOf<T>(
   file: string,
@@ -779,76 +769,7 @@ const string = (value: unknown): value is string => typeof value === 'string';
 // The meta facts: each one is read only when it has its expected shape, anything else in the file is left out.
 const CLONE_BREAKER_STATES: BreakerState[] = ['closed', 'open', 'half_open'];
 const notNegative = (value: unknown): value is number => number(value) && Number.isFinite(value) && value >= 0;
-const positiveInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const nullable = (value: unknown, valid: (entry: unknown) => boolean): boolean => value === null || valid(value);
-// A ledger without the breaker is a closed breaker; a broken one is left out so that the run starts closed instead of acting on junk.
-const decodeCloneBreaker: Decoder<CloneBreakerRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!CLONE_BREAKER_STATES.includes(value.state)) return decodeIssue('unexpected_value', ['state']);
-  if (!notNegative(value.incident)) return decodeIssue('invalid_format', ['incident']);
-  if (!nullable(value.opened_at, notNegative)) return decodeIssue('invalid_format', ['opened_at']);
-  if (!nullable(value.retry_at, notNegative)) return decodeIssue('invalid_format', ['retry_at']);
-  if (typeof value.notified !== 'boolean') return decodeIssue('invalid_type', ['notified']);
-  if (
-    !nullable(
-      value.trial,
-      (trial) =>
-        isObject(trial) &&
-        string(trial.owner) &&
-        nullable(trial.conversation, string) &&
-        notNegative(trial.started) &&
-        notNegative(trial.deadline),
-    )
-  )
-    return decodeIssue('invalid_format', ['trial']);
-  if (!Array.isArray(value.failures)) return decodeIssue('invalid_type', ['failures']);
-  const invalid = value.failures.findIndex(
-    (failure: Json) =>
-      !(
-        isObject(failure) &&
-        CLONE_FAILURE_CLASSES.includes(failure.class) &&
-        string(failure.repository) &&
-        notNegative(failure.at) &&
-        string(failure.conversation)
-      ),
-  );
-  if (invalid !== -1) return decodeIssue('invalid_format', ['failures', invalid]);
-  return { ok: true, value: value as CloneBreakerRecord };
-};
-
-const decodeControlRecord: Decoder<ControlRecord> = (value) => {
-  if (!isObject(value)) return decodeIssue('invalid_type');
-  if (!string(value.scope)) return decodeIssue('invalid_type', ['scope']);
-  if (!['drain', 'pause', 'resume'].includes(value.action)) return decodeIssue('unexpected_value', ['action']);
-  if (
-    !string(value.since) ||
-    !Number.isFinite(Date.parse(value.since)) ||
-    new Date(Date.parse(value.since)).toISOString() !== value.since
-  )
-    return decodeIssue('invalid_format', ['since']);
-  if (!string(value.actor)) return decodeIssue('invalid_type', ['actor']);
-  if (!string(value.reason)) return decodeIssue('invalid_type', ['reason']);
-  return { ok: true, value: value as ControlRecord };
-};
-// A provider block or release that does not parse is dropped on load: the job it names then stays blocked for a human, which is the safe default.
-function isProviderBlock(value: unknown): value is ProviderBlockRecord {
-  return (
-    isObject(value) &&
-    string(value.repository) &&
-    positiveInt(value.number) &&
-    (value.subject === 'issue' || value.subject === 'pull') &&
-    string(value.job) &&
-    string(value.tier) &&
-    string(value.route) &&
-    (value.head === null || (typeof value.head === 'string' && /^[a-f0-9]{40,64}$/.test(value.head))) &&
-    (value.subject === 'pull') === (value.head !== null) &&
-    string(value.label) &&
-    string(value.actor) &&
-    positiveInt(value.addId) &&
-    positiveInt(value.addedAt) &&
-    (value.releases === undefined || notNegative(value.releases))
-  );
-}
 function isProviderRelease(value: unknown): value is ProviderReleaseRecord {
   return (
     isObject(value) &&

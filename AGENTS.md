@@ -1,13 +1,14 @@
 # AGENTS.md
 
-ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, run by type stripping. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
+ForgeHands is a bridge between a git forge (Forgejo, Gitea or GitLab) and OpenHands: a small Node.js 26 service in TypeScript, compiled by `tsc` into `dist/` and run by Node. The README is the specification: "How the loop works" and "Behaviour in detail" describe what the code must do. Read the section for the behaviour you change before you touch it.
 
 For a quick operational reference, start at the [OKF knowledge index](knowledge/index.md). After editing files under `knowledge/`, regenerate and commit the inventory with `node tools/okf-inventory.mjs --write`.
 
 ## Rules of the project
 
 - **Prefer Node's standard library.** Use the existing runtime dependencies only where required; the service container reuses TSyringe. Prefer Node's standard library (`fetch`, `node:crypto`, `node:test`, `node:fs`). A feature that seems to need a package gets written by hand, small, such as the glob matcher in `src/utils/glob.ts`.
-- **Erasable TypeScript only.** Node strips the types and runs the files as they are; nothing is built. `tsconfig.json` enforces `erasableSyntaxOnly`: use `type`, `interface` and plain classes, and import with the `.ts` extension. Enums, namespaces and constructor parameter properties are not erasable, so they are out.
+- **Compiled, typed TypeScript.** `tsc` compiles `src/` to `dist/` in the Docker builder stage and for the tests; Node runs the compiled output, not the sources (see [docs/adr/dependency-injection-autowiring.md](docs/adr/dependency-injection-autowiring.md)). Use `type`, `interface` and plain classes, and keep the `.ts` extension in imports. Decorators are used only for the container (`@injectable()`, `@inject()`). Enums and namespaces stay out of the code. Tests import the compiled backend through `#src/*.js`; a test file itself stays type-stripped and has no decorator syntax.
+- **Dependencies come from the container.** Classes that the application builds are `@injectable()` and receive their collaborators through the constructor. Only the composition root in `src/runtime/` creates a container or resolves from it. A value that is not a class is registered under a typed `Token<T>`, never an unchecked cast. A service that holds a resource implements `dispose()`, and the composition root disposes it at shutdown.
 - **Policy lives in operator-owned ForgeHands configuration, never in the repository it acts on.** Routes, limits, `MERGE_POLICY` and who may trigger come from environment settings or the trusted mounted config file. Do not mount that file from an agent checkout. Secrets stay in the environment.
 - **Text from the forge is untrusted input.** Issue and pull request text, comments and bot changelogs go into prompts between markers and are labelled as data. Only `ALLOWED_SENDERS` (else the sender of the label) can steer an agent.
 - **A human is mentioned only when one is needed** (`HUMAN_LOGIN`). Every new hand-over goes through `handOver` (`src/agent/handover.ts`, via `markForHuman`) or `remark`, so this stays in one place.

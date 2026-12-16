@@ -1,15 +1,16 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // REVIEW_SWEEP_MINUTES: the reconciler that starts the review of a pull request head that has none in the ledger.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { metrics } from '../src/metrics.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { prKey } from '../src/utils/keys.ts';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { prKey } from '#src/utils/keys.js';
 
 const REVIEWER = '55555555-5555-4555-8555-555555555555';
 const repo = 'owner/hello';
@@ -145,7 +146,7 @@ async function build(extra = {}) {
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
-  const dispatcher = new Dispatcher(config, jobs, send, logger, () => clock);
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
   return { config, jobs, dispatcher };
 }
 // A ledger job: a run on issue `issue` (or on the pull request `pr` with the commit `commit` of a review), in `status`.

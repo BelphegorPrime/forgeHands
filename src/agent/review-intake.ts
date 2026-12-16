@@ -2,12 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Forge } from '../forge/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import { reviewEscalationMarker } from '../utils/markers.ts';
-import { prKey } from '../utils/keys.ts';
 import {
   type DirectConfig,
-  type Json,
   type ForgeEvent,
+  type Json,
   type Logger,
   REVIEW_ESCALATE_LABEL,
   REVIEW_ESCALATION_TEXT_LIMIT,
@@ -16,9 +14,11 @@ import {
   REVIEW_HISTORY_LIMIT,
   type ReviewRoundRecord,
 } from '../types.ts';
+import { prKey } from '../utils/keys.ts';
+import { reviewEscalationMarker } from '../utils/markers.ts';
 import type { Merger, VerdictEvidence } from './merge.ts';
-import { parseReviewEvidence } from './review-evidence.ts';
 import type { RecurringFindings } from './recurring.ts';
+import { parseReviewEvidence } from './review-evidence.ts';
 
 // The intake of a review: a verdict on a pull request becomes a changes round, a human review, or an escalation. The dispatcher hands over
 // what it knows through this host; the rounds of one pull request are serialized here, so a replayed or mirrored verdict cannot spend a

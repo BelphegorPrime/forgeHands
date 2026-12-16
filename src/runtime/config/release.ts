@@ -1,6 +1,6 @@
-import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { decodeJsonConfigObject } from '../../config-decoders.ts';
 import { parseCommentTime } from '../../release/held-intent.ts';
+import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
 import type { ReleaseFieldContext, ReleaseRepoSettings } from '../../types.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
@@ -74,8 +74,10 @@ export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseR
     );
     // A pin changes only after the artifact is proven, and the template must name the artifact's own line, so nothing else of a file moves.
     if (deployment !== undefined) {
-      if (artifact === undefined) releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
-      if (deployment.repository.toLowerCase() === key) releaseError(key, 'deployment.repository', 'must differ from the repository');
+      if (artifact === undefined)
+        releaseError(key, 'deployment', 'needs artifact_check: the pin changes only after the artifact is found');
+      if (deployment.repository.toLowerCase() === key)
+        releaseError(key, 'deployment.repository', 'must differ from the repository');
       const pinOk =
         artifact.kind === 'container'
           ? deployment.pinPattern === 'image: ' + artifact.image + ':{version}'

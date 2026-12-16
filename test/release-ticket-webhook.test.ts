@@ -1,9 +1,9 @@
 // @ts-nocheck -- shares the deliberately loose direct-mode fixtures.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { signPayload } from '../src/webhook/security.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { signPayload } from '#src/webhook/security.js';
 import { build, quiet, repo } from './helpers/direct.ts';
 
 const sha = 'a'.repeat(40);

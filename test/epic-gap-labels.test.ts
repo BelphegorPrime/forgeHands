@@ -3,10 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { ticketKey } from '../src/utils/keys.ts';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { ticketKey } from '#src/utils/keys.js';
 import { API, env, event, fakeForgejo, issue, quiet } from './helpers/direct.ts';
 
 const clock = 1_000_000;
@@ -81,7 +81,7 @@ async function run({
       reviews: [],
     });
   }
-  const dispatcher = new Dispatcher(config, jobs, forge.send as unknown as typeof fetch, quiet, () => clock);
+  const dispatcher = createDispatcher(config, jobs, forge.send as unknown as typeof fetch, quiet, () => clock);
   const handed: { text: string; reason: string }[] = [];
   dispatcher.epicGaps.hooks.hand = async (_event, text, reason) => {
     handed.push({ text, reason });

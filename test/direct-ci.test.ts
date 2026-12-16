@@ -1,30 +1,30 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // CI outcomes: fix rounds on a red commit and the review of a green one.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { createHmac } from 'node:crypto';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { loadConfig } from '../src/config.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
+  buildCi,
+  CHANGES,
+  CI_ROUTES,
+  ciEvent,
   ctx,
-  repo,
-  quiet,
   env,
   event,
+  issue,
+  prEvent,
+  pull,
+  quiet,
+  REVIEWER,
+  repo,
+  runPayload,
   starts,
   webhook,
-  CHANGES,
-  prEvent,
-  REVIEWER,
   withCi,
-  CI_ROUTES,
-  runPayload,
-  ciEvent,
-  buildCi,
-  issue,
-  pull,
 } from './helpers/direct.ts';
 
 test('CI runs: route kinds, event shape and everything that is ignored', () => {

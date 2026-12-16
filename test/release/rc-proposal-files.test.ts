@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildRcProposalFiles } from '../../src/release/rc-proposal-files.ts';
+import { buildRcProposalFiles } from '#src/release/rc-proposal-files.js';
 
 const versionFiles = ['package.json', 'package-lock.json', 'openapi.yaml'];
 const changelogPath = 'CHANGELOG.md';

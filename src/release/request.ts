@@ -5,8 +5,7 @@ export type BumpKind = 'patch' | 'minor' | 'major' | 'rc' | 'final';
 export type ReleaseRequest = { kind: 'bump'; bump: BumpKind } | { kind: 'version'; version: string };
 
 export type RequestResult =
-  | { ok: true; request: ReleaseRequest; source: 'title' | 'body' }
-  | { ok: false; error: string };
+  { ok: true; request: ReleaseRequest; source: 'title' | 'body' } | { ok: false; error: string };
 
 type BodyRequest = { request: ReleaseRequest; line: number };
 type FieldError = { error: string };

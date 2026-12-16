@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createApp } from '../src/server/app.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { signPayload } from '../src/webhook/security.ts';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { signPayload } from '#src/webhook/security.js';
 import { build, quiet, repo, starts, WORKER } from './helpers/direct.ts';
 
 const release = 'ai:release';

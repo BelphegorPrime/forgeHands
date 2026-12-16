@@ -11,8 +11,8 @@ import type { JobLedger, RiskRecord } from '../store/jobs.ts';
 import type { Forge, PullRequest, Transport } from '../types/forge.ts';
 import type { DirectConfig, Fetch, ForgeEvent, Json, Logger } from '../types.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
-import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { auditPolicyDigest } from './audit-context.ts';
+import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
@@ -45,8 +45,10 @@ const riskText = (value: string, max = RISK_ITEM_MAX): string => {
 const riskList = (values: string[]): string =>
   values.length === 0
     ? 'none'
-    : values.slice(0, RISK_ITEMS).map((value) => riskText(value)).join(',') +
-      (values.length > RISK_ITEMS ? ',+' + (values.length - RISK_ITEMS) : '');
+    : values
+        .slice(0, RISK_ITEMS)
+        .map((value) => riskText(value))
+        .join(',') + (values.length > RISK_ITEMS ? ',+' + (values.length - RISK_ITEMS) : '');
 const riskFields = (risk: RiskRecord): string =>
   'risk ' +
   risk.severity +
@@ -252,7 +254,9 @@ export class Merger {
     if (this.decisionLogged.size > 1000)
       for (const [key, at] of [...this.decisionLogged])
         if (now - at >= DECISION_LOG_MS) this.decisionLogged.delete(key);
-    this.logger.error(repository + '#' + number + ': not merged: ' + outcome + (risk ? ' [' + riskFields(risk) + ']' : ''));
+    this.logger.error(
+      repository + '#' + number + ': not merged: ' + outcome + (risk ? ' [' + riskFields(risk) + ']' : ''),
+    );
   }
 
   // One audit record per decision that ends on this head (see merge-audit.ts). A dry run decided nothing, so it writes none.
@@ -716,11 +720,7 @@ export class Merger {
 
   // The trusted verdict for a risk record: the latest comment by an allowlisted reviewer that names exactly the record's own
   // head, merge base and policy revision in the canonical evidence line. The allowlist is mandatory here; anything else is no verdict.
-  async riskSecurityReview(
-    repository: string,
-    number: number,
-    record: RiskRecord,
-  ): Promise<'OK' | 'CONCERNS' | null> {
+  async riskSecurityReview(repository: string, number: number, record: RiskRecord): Promise<'OK' | 'CONCERNS' | null> {
     return (await this.riskReviewOutcome(repository, number, record)).verdict;
   }
 
@@ -799,7 +799,9 @@ export class Merger {
     if (record.gates.human) reasons.push('the risk policy keeps these changes for a person');
     for (const code of record.missingEvidence)
       if (code.startsWith('migration_proof_missing:'))
-        reasons.push('the migration proof check `' + code.slice('migration_proof_missing:'.length) + '` did not report success');
+        reasons.push(
+          'the migration proof check `' + code.slice('migration_proof_missing:'.length) + '` did not report success',
+        );
     if (reasons.length)
       return { outcome: await this.handOverRisk(repository, number, pr, record, reasons, 'none'), twoKeys };
     if (!record.gates.securityReview) return { outcome: null, twoKeys };

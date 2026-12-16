@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { botKey, issueOfKey, prKey, repositoryOfKey, ticketKey } from '../src/utils/keys.ts';
+import { botKey, issueOfKey, prKey, repositoryOfKey, ticketKey } from '#src/utils/keys.js';
 
 test('ticket, pull request and bot keys lower-case the repository, so a lookup never misses on spelling', () => {
   assert.equal(ticketKey('Owner/Hello', 7), 'owner/hello#7');
@@ -20,7 +20,7 @@ test('a key is read back to its repository and issue number in all three forms',
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
+import { JobStore } from '#src/store/jobs.js';
 
 const job = (key: string, extra: object = {}) => ({
   key,
@@ -51,7 +51,7 @@ test('a ticket is closed when every job of it is archived, and a merged but arch
   }
 });
 
-import { localWaits, waitGraph } from '../src/agent/waits.ts';
+import { localWaits, waitGraph } from '#src/agent/waits.js';
 
 test('only verified same-repository numbers make an edge of the wait graph', () => {
   const waiting = {

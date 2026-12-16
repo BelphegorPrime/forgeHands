@@ -1,24 +1,25 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The queue: dependencies added later, the order within a repository and REPO_WEIGHTS.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
-  ctx,
-  repo,
-  quiet,
-  env,
-  fakeApi,
-  event,
-  starts,
   buildQueue,
-  startOrder,
-  withCi,
   ciEvent,
+  ctx,
+  env,
+  event,
+  fakeApi,
+  quiet,
+  repo,
+  startOrder,
+  starts,
   ticket,
+  withCi,
 } from './helpers/direct.ts';
 
 test('a queued ticket whose dependencies were added afterwards waits instead of starting', async () => {
@@ -43,7 +44,7 @@ test('a queued ticket whose dependencies were added afterwards waits instead of 
       json: async () => (path.endsWith('/dependencies') ? (asked++ === 0 ? [] : open) : []),
     };
   };
-  const dispatcher = new Dispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   assert.equal((await dispatcher.enqueue(event('ai:ready', 132))).status, 'queued');
   await dispatcher.tick();
   assert.equal(starts().length, 0, 'nothing started');

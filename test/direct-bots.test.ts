@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { loadConfig } from '../src/config.ts';
-import { createApp } from '../src/server/app.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { normalizeEvent } from '../src/webhook/events.ts';
+import { loadConfig } from '#src/config.js';
+import { createApp } from '#src/server/app.js';
+import { buildStatus } from '#src/server/status.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import {
   API,
   BOT,

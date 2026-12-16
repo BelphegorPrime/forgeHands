@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { globToRegExp } from '../src/utils/glob.ts';
+import { globToRegExp } from '#src/utils/glob.js';
 
 // The expectations are what the hand-written matcher answered before picomatch replaced it, so a protected path keeps its meaning.
 const cases: [glob: string, path: string, matches: boolean][] = [

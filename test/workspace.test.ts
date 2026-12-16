@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { buildPrompt, workspaceName, workspacePath } from '../src/agent/prompt.ts';
-import { nodeFs, Workspace } from '../src/agent/workspace.ts';
-import { loadConfig } from '../src/config.ts';
-import { gaugeSamples, metrics } from '../src/metrics.ts';
-import { buildStatus } from '../src/server/status.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { buildPrompt, workspaceName, workspacePath } from '#src/agent/prompt.js';
+import { nodeFs, Workspace } from '#src/agent/workspace.js';
+import { loadConfig } from '#src/config.js';
+import { gaugeSamples, metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { buildStatus } from '#src/server/status.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -292,7 +293,7 @@ test('below DISK_MIN_FREE_GB no new run starts and the status says why; a cleanu
   const send = async () => {
     throw new Error('no request expected: nothing may start');
   };
-  const dispatcher = new Dispatcher(s.config, s.jobs, send, s.logger, () => NOW, {
+  const dispatcher = createDispatcher(s.config, s.jobs, send, s.logger, () => NOW, {
     wants: () => false,
     notify: () => {},
   });

@@ -13,7 +13,7 @@ import {
   reopen,
   settleTrial,
   trip,
-} from '../src/agent/breaker-machine.ts';
+} from '#src/agent/breaker-machine.js';
 
 const timing: BreakerTiming = { windowMs: 1000, holdMs: 500, trialMs: 200 };
 const T = 10_000;

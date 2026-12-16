@@ -1,17 +1,18 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // The dispatcher's slice of the clone breaker: transitions are counted, one hand-over per incident, the claim survives a restart.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '../src/config.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { CLONE_BREAKER_HOLD_MS } from '../src/agent/clone-breaker.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { Notifier } from '../src/notify/index.ts';
-import { immediateMessage } from '../src/notify/texts.ts';
-import { metrics } from '../src/metrics.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { CLONE_BREAKER_HOLD_MS } from '#src/agent/clone-breaker.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { Notifier } from '#src/notify/index.js';
+import { immediateMessage } from '#src/notify/texts.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -63,7 +64,7 @@ async function build(notifier) {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'jobs.json'), quiet);
   await jobs.load();
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, noNetwork, quiet, () => clock, notifier) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, noNetwork, quiet, () => clock, notifier) };
 }
 const report = (conversation, repository = 'owner/a', failureClass = 'clone_failed') => ({
   class: failureClass,

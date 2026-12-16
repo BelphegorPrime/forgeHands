@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseReleasePlanRequest } from '../../src/release/plan-request.ts';
-import { bindReleasePlanProposal, selectReleasePlanFeatures } from '../../src/release/plan-selection.ts';
+import { parseReleasePlanRequest } from '#src/release/plan-request.js';
+import { bindReleasePlanProposal, selectReleasePlanFeatures } from '#src/release/plan-selection.js';
 
 const feature = { title: 'Review telemetry', reason: 'Supports the release theme', size: 'M', breaking: false };
 function fixture(version = '1.4.0', breaking = 'no') {

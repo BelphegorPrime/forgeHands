@@ -2,8 +2,8 @@
 // The summary per tier, closed issues on the status page and the closed-ticket sweep.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { metrics as tierMetrics } from '../src/metrics.ts';
-import { buildStatus, renderStatus } from '../src/server/status.ts';
+import { metrics as tierMetrics } from '#src/metrics.js';
+import { buildStatus, renderStatus } from '#src/server/status.js';
 import {
   API,
   build,

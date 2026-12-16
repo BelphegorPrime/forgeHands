@@ -1,13 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { collectFixes, isFixTitle } from '../src/notify/digest.ts';
-import { digestMessage } from '../src/notify/texts.ts';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { collectFixes, isFixTitle } from '#src/notify/digest.js';
+import { digestMessage } from '#src/notify/texts.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const repo = 'owner/hello';
 const HOUR = 3600000;

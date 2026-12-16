@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Forge, Issue } from '../src/types/forge.ts';
-import { readDependencyBlockers } from '../src/agent/dependency-read.ts';
+import { readDependencyBlockers } from '#src/agent/dependency-read.js';
+import type { Forge, Issue } from '#src/types/forge.js';
 
 function fake(
   listed: unknown,

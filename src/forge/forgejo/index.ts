@@ -28,7 +28,6 @@ import type {
 } from '../../types/forge.ts';
 import type { Config, Fetch, ForgeAccess, Json } from '../../types.ts';
 import { type Decoder, decodeIssue } from '../../utils/decoder.ts';
-import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
 import { normalizeEvent } from '../../webhook/events.ts';
 import { deliveryId, verifyForgejoSignature } from '../../webhook/security.ts';
 import {
@@ -38,8 +37,9 @@ import {
   knowledgeResponseCap,
   readCappedBody,
 } from '../knowledge.ts';
-import { readForgejoRiskDiff } from './risk-diff.ts';
+import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
 import { createReleasePlanForge } from './release-plan.ts';
+import { readForgejoRiskDiff } from './risk-diff.ts';
 
 const isCommentPageEntry = (entry: Json): entry is Comment =>
   entry !== null &&

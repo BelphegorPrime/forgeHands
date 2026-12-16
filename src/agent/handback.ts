@@ -4,9 +4,9 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
 import { agentBranch } from './bot.ts';
+import type { DecisionWorkflow } from './decision-workflow.ts';
 import type { HandOverOptions } from './handover.ts';
 import { handoverAuditInput } from './operator-audit.ts';
-import type { DecisionWorkflow } from './decision-workflow.ts';
 
 // Hand-backs. A worker run on an issue route that ends with a comment, and leaves no pull request from
 // ai/issue-<n> changed since it began, did not deliver: the comment hands the ticket back. The comment is classified by phrases, in English and

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closesFence, openingFence } from '../src/utils/markdown-fence.ts';
+import { closesFence, openingFence } from '#src/utils/markdown-fence.js';
 
 test('a backtick line opens a fence only when its info string has no backtick, as the forges render it', () => {
   assert.deepEqual(openingFence('```sh'), { char: '`', width: 3 });

@@ -1,12 +1,12 @@
-import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
-import type { RevertKeeper } from './revert-keeper.ts';
-import type { WaitKeeper } from './wait-keeper.ts';
-import type { TicketCleanup } from './ticket-cleanup.ts';
 import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig, Logger, PushEvent } from '../types.ts';
-import { issueOfBranch, pullBranch } from './bot.ts';
 import { ticketKey } from '../utils/keys.ts';
+import { issueOfBranch, pullBranch } from './bot.ts';
+import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
+import type { RevertKeeper } from './revert-keeper.ts';
+import type { TicketCleanup } from './ticket-cleanup.ts';
+import type { WaitKeeper } from './wait-keeper.ts';
 
 /** What closing the tickets of merged pull requests needs from the dispatcher, read at call time (see ./push-review.ts). */
 export interface MergedTicketsHost {

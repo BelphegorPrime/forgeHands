@@ -8,7 +8,7 @@ import {
   planReviewMarker,
   releasePlanMarker,
   reviewEscalationMarker,
-} from '../src/utils/markers.ts';
+} from '#src/utils/markers.js';
 
 const digest = 'a'.repeat(64);
 const head = 'b'.repeat(40);

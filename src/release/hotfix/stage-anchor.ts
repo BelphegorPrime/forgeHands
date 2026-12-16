@@ -1,5 +1,5 @@
-import { agentBranch } from '../../utils/bot-rules.ts';
 import type { PullRequest } from '../../types/forge.ts';
+import { agentBranch } from '../../utils/bot-rules.ts';
 import { planHotfixFromGit } from './patch-from-git.ts';
 import type { HotfixStageReceipt } from './stage-receipt.ts';
 import { hotfixPullMatches } from './worker.ts';

@@ -3,8 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createScheduleService } from '../src/schedule/service.ts';
-import { createForgeHandsServices } from '../src/runtime/services.ts';
+import { createForgeHandsServices } from '#src/runtime/services.js';
+import { createScheduleService } from '#src/schedule/service.js';
 
 const direct = {
   ALLOWED_REPOS: 'owner/repo',

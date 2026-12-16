@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ForgeRegistry, parseForgeInstances } from '../src/forge/instances.ts';
-import type { Forge } from '../src/types/forge.ts';
+import { ForgeRegistry, parseForgeInstances } from '#src/forge/instances.js';
+import type { Forge } from '#src/types/forge.js';
 
 const env = {
   FORGE_A_TOKEN: 'token-for-a',

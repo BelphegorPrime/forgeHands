@@ -1,7 +1,7 @@
 // @ts-nocheck -- fixtures and fakes follow the direct dispatcher tests.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detectCloneFailure } from '../src/agent/infra-failure.ts';
+import { detectCloneFailure } from '#src/agent/infra-failure.js';
 
 const started = Date.parse('2026-11-30T20:00:00Z');
 const repository = 'owner/repo';

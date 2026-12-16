@@ -4,18 +4,18 @@
 //
 // The durable record holds only the normalized failure class, the repository, the time and the conversation: never raw clone output, a clone
 // URL, or a secret. It lives in the ledger (meta.clone_breaker), so a restart keeps the hold, the single-trial claim and the one notification.
-import { META_UNCHANGED, type JobLedger } from '../store/job-store.ts';
-import * as machine from './breaker-machine.ts';
-import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
+import { type JobLedger, META_UNCHANGED } from '../store/job-store.ts';
 import type {
-  CloneBreakerRecord,
   BreakerSnapshot,
   BreakerState,
+  CloneBreakerRecord,
   CloneFailureClass,
   CloneFailureRecord,
   Logger,
 } from '../types.ts';
 import { CLONE_FAILURE_CLASSES } from '../types.ts';
+import * as machine from './breaker-machine.ts';
+import { SAFE_CONVERSATION, SAFE_OWNER } from './breaker-machine.ts';
 
 /** The window in which confirmed failures count toward the threshold. */
 export const CLONE_BREAKER_WINDOW_MS = 10 * 60_000;
@@ -164,7 +164,10 @@ export class CloneBreaker {
       if (record.state === 'closed') {
         const conversations = new Set(record.failures.map((entry) => entry.conversation));
         const repositories = new Set(record.failures.map((entry) => entry.repository));
-        if (conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS && repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES) {
+        if (
+          conversations.size >= CLONE_BREAKER_MIN_CONVERSATIONS &&
+          repositories.size >= CLONE_BREAKER_MIN_REPOSITORIES
+        ) {
           machine.trip(record, now, TIMING);
           record.incident += 1;
           record.notified = false;

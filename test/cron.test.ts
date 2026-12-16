@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nextCronRun, parseCron } from '../src/schedule/cron.ts';
+import { nextCronRun, parseCron } from '#src/schedule/cron.js';
 
 const at = (iso: string) => new Date(iso);
 const next = (expression: string, from: string, zone = 'UTC') => {

@@ -2,7 +2,7 @@
 // The trusted risk-review verdict reader: an allowlisted reviewer comment that carries the exact tuple of the record.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { riskEvidenceLine } from '../src/agent/risk-review-line.ts';
+import { riskEvidenceLine } from '#src/agent/risk-review-line.js';
 import { API, goodRoutes, mergerFor } from './helpers/direct.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -149,5 +149,9 @@ test('risk security review: the legacy securityReview is unchanged for a legacy 
   };
   const merger = await run([legacy]);
   assert.equal(await merger.securityReview('owner/hello', 34, 'cafe0000cafe'), 'OK');
-  assert.equal(await merger.riskSecurityReview('owner/hello', 34, record), null, 'no risk evidence line is no risk verdict');
+  assert.equal(
+    await merger.riskSecurityReview('owner/hello', 34, record),
+    null,
+    'no risk evidence line is no risk verdict',
+  );
 });

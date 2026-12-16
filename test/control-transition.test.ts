@@ -1,12 +1,13 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
+
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { controlSnapshot } from '../src/agent/control.ts';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
+import { controlSnapshot } from '#src/agent/control.js';
+import { loadConfig } from '#src/config.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, fakeApi, finishAll, quiet, starts } from './helpers/direct.ts';
 
 async function setup({ latchStarts = true, logger = quiet } = {}) {
@@ -26,7 +27,7 @@ async function setup({ latchStarts = true, logger = quiet } = {}) {
     }
     return base(url, request);
   };
-  const dispatcher = new Dispatcher(config, jobs, api, logger, () => ctx.clock);
+  const dispatcher = createDispatcher(config, jobs, api, logger, () => ctx.clock);
   function seed(number) {
     const e = event('ai:ready', number, {
       repository: {

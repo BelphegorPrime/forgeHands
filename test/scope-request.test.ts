@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extendScopeFiles, parseScopeRequest } from '../src/agent/scope-request.ts';
+import { extendScopeFiles, parseScopeRequest } from '#src/agent/scope-request.js';
 
 const report = 'Needs files: src/a.ts, .forgejo/workflows/ci.yaml, src/a.ts — Update the checks';
 

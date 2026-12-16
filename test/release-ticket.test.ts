@@ -4,15 +4,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { TicketJournal } from '#src/release/ticket-journal.js';
 import {
-  ticketForgeOf,
-  handleTicketMerge,
   executeTicketRelease,
+  handleTicketMerge,
   prepareTicketRelease,
-} from '../src/release/ticket-release.ts';
-import { TicketJournal } from '../src/release/ticket-journal.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { normalizeMergedPull } from '../src/webhook/merged-pull.ts';
+  ticketForgeOf,
+} from '#src/release/ticket-release.js';
+import { JobStore } from '#src/store/jobs.js';
+import { normalizeMergedPull } from '#src/webhook/merged-pull.js';
 
 const repo = 'owner/repo';
 const sha = 'a'.repeat(40);

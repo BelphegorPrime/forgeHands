@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { collectIdleBlockers } from '../src/agent/idle-blockers.ts';
+import { collectIdleBlockers } from '#src/agent/idle-blockers.js';
 import { build, ctx, event, repo, starts } from './helpers/direct.ts';
 
 const hour = 3_600_000;

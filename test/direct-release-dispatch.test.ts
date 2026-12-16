@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { WORKER, build, ctx, event, repo, starts } from './helpers/direct.ts';
+import { build, ctx, event, repo, starts, WORKER } from './helpers/direct.ts';
 
 const label = 'ai:release';
 const config = {

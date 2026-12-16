@@ -1,8 +1,8 @@
 import { CLONE_BREAKER_STATES, known, metrics } from '../metrics.ts';
 import type { Notifier } from '../notify/index.ts';
 import { immediateMessage } from '../notify/texts.ts';
-import type { CloneBreaker, CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import type { BreakerState, DirectConfig, Logger } from '../types.ts';
+import type { CloneBreaker, CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 
 /** What the clone breaker's wrappers need from the dispatcher, read at call time (see ./push-review.ts). */
 export interface CloneBreakerPortHost {

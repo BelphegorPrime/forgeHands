@@ -1,9 +1,9 @@
 // @ts-nocheck -- the fakes implement only the calls under test; their shapes are checked by the behaviour they drive.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deploymentForgeOf, proposeDeploymentPin } from '../../src/release/deployment-proposal.ts';
-import { ForgejoForge } from '../../src/forge/forgejo/index.ts';
-import { infraForge, b64, text } from '../helpers/deployment-fake.ts';
+import { ForgejoForge } from '#src/forge/forgejo/index.js';
+import { deploymentForgeOf, proposeDeploymentPin } from '#src/release/deployment-proposal.js';
+import { b64, infraForge, text } from '../helpers/deployment-fake.ts';
 
 const source = 'team/app';
 const infra = 'team/infra';

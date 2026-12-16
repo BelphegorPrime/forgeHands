@@ -1,11 +1,11 @@
 // @ts-nocheck
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore } from '../src/store/jobs.ts';
-import { applyControl, CONTROL_ACTOR, controlBlocks, controlKey, controlSnapshot } from '../src/agent/control.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { applyControl, CONTROL_ACTOR, controlBlocks, controlKey, controlSnapshot } from '#src/agent/control.js';
+import { JobStore } from '#src/store/jobs.js';
 
 const NOW = 1_700_000_000_000;
 let dir;

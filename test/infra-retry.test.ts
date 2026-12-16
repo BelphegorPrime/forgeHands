@@ -1,19 +1,20 @@
 // @ts-nocheck -- replay fixtures share the deliberately loose direct test helpers.
+
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { JobStore } from '../src/store/jobs.ts';
-import { metrics } from '../src/metrics.ts';
+import { test } from 'node:test';
 import {
   INFRA_RETRY_DELAYS_MS,
   PROVIDER_RETRY_INTERVAL_MS,
   PROVIDER_RETRY_WINDOW_MS,
   retryInfra,
   silentModelMinutes,
-} from '../src/agent/infra-failure.ts';
-import { ERROR_RETRY_DELAY_MS } from '../src/agent/run-states.ts';
+} from '#src/agent/infra-failure.js';
+import { ERROR_RETRY_DELAY_MS } from '#src/agent/run-states.js';
+import { loadConfig } from '#src/config.js';
+import { metrics } from '#src/metrics.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
 import {
   API,
   buildQuota,
@@ -284,7 +285,7 @@ async function buildSilentFallback(events) {
     if (target.pathname.endsWith('/events/search')) return Response.json({ items: events });
     return api(url, request);
   };
-  return { config, jobs, dispatcher: new Dispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 async function runningWorker(events, resumed = false, { minutes = 30, build = buildQuota } = {}) {
   const t = await build(events);

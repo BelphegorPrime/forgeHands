@@ -2,17 +2,18 @@
 // Replay tests: seeded random sequences of forge events, ended conversations, ticks and restarts are run against the real dispatcher in a tiny
 // world (test/helpers/world.ts), and invariants are checked after every step. A failure prints its seed and steps; FUZZ_SEED=<n> replays one
 // seed, FUZZ_SEEDS=<n> runs more of them.
+
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Dispatcher } from '../src/agent/dispatch.ts';
-import { loadConfig } from '../src/config.ts';
-import { ACTIVE, JobStore } from '../src/store/jobs.ts';
-import { DeliveryStore } from '../src/store/deliveries.ts';
-import { createApp } from '../src/server/app.ts';
-import { Notifier } from '../src/notify/index.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { loadConfig } from '#src/config.js';
+import { Notifier } from '#src/notify/index.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createApp } from '#src/server/app.js';
+import { DeliveryStore } from '#src/store/deliveries.js';
+import { ACTIVE, JobStore } from '#src/store/jobs.js';
 import { prng } from './helpers/prng.ts';
 import { createWorld, poster, REPO } from './helpers/world.ts';
 
@@ -172,7 +173,7 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       quiet,
       () => {},
     );
-    state.dispatcher = new Dispatcher(config, state.jobs, send, quiet, () => state.clock, notifier);
+    state.dispatcher = createDispatcher(config, state.jobs, send, quiet, () => state.clock, notifier);
     state.server = createApp(config, new DeliveryStore(config.dataFile), send, quiet, state.dispatcher);
     await new Promise((resolve) => state.server.listen(0, '127.0.0.1', resolve));
     // Default-branch push cleanup outlives the webhook response and is not part of dispatcher.current.

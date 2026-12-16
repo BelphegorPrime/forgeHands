@@ -1,11 +1,11 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 // JobStore.commitMeta: one meta fact changed, written, and taken back when the write fails, all in one queue.
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobStore, META_UNCHANGED } from '../src/store/jobs.ts';
+import { afterEach, beforeEach, test } from 'node:test';
+import { JobStore, META_UNCHANGED } from '#src/store/jobs.js';
 
 const NOW = 1_700_000_000_000;
 let dir;

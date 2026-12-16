@@ -1,10 +1,10 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { normalizeEvent } from '../src/webhook/events.ts';
-import { isBodyEdit } from '../src/types.ts';
+import { workspaceName } from '#src/agent/prompt.js';
+import { isBodyEdit } from '#src/types.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 import { buildCi, ciEvent } from './helpers/direct.ts';
-import { workspaceName } from '../src/agent/prompt.ts';
 
 const repo = 'owner/hello';
 const sha = 'abcdef0123456789abcdef0123456789abcdef01';
@@ -140,7 +140,7 @@ test('body edits from another user or with a code finding do not queue reviews',
 });
 
 test('namesOnlyBody requires actual findings and rejects code references', async () => {
-  const { namesOnlyBody } = await import('../src/agent/dispatch.ts');
+  const { namesOnlyBody } = await import('#src/agent/dispatch.js');
   assert.equal(namesOnlyBody(['## Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence.']), true);
   assert.equal(
     namesOnlyBody(['Verdict: NOT OK', 'Reviewed head: ' + sha, 'Add acceptance evidence to src/foo.ts.']),

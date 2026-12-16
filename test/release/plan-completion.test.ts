@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { test } from 'node:test';
-import { buildPrompt } from '../../src/agent/prompt.ts';
-import { completeReleasePlanReview, releasePlanReviewMarker } from '../../src/release/plan-completion.ts';
-import { recordReleasePlanRequest } from '../../src/release/plan-intake.ts';
-import { materializeReleasePlan } from '../../src/release/plan-materialize.ts';
-import { saveReleasePlanProposal } from '../../src/release/plan-proposal-store.ts';
-import { parseReleasePlanRequest } from '../../src/release/plan-request.ts';
+import { buildPrompt } from '#src/agent/prompt.js';
+import { completeReleasePlanReview, releasePlanReviewMarker } from '#src/release/plan-completion.js';
+import { recordReleasePlanRequest } from '#src/release/plan-intake.js';
+import { materializeReleasePlan } from '#src/release/plan-materialize.js';
+import { saveReleasePlanProposal } from '#src/release/plan-proposal-store.js';
+import { parseReleasePlanRequest } from '#src/release/plan-request.js';
 import { buildEpic, ctx, event, issue, repo, starts } from '../helpers/direct.ts';
 
 const body = 'Version: 1.1.0\nTheme: Queue\nMax features: 2\nOff limits: API\nBreaking: no';
