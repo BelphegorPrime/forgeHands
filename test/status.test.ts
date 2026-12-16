@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -565,6 +566,37 @@ test('status.json and metrics expose the attempt analytics through the real serv
     assert.match(metrics, /# TYPE forgehands_jobs gauge/);
     assert.equal((await fetch(base + '/metrics')).status, 401);
     assert.equal((await fetch(base + '/metrics', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+  } finally {
+    await close();
+  }
+});
+
+// Raw request: fetch would resolve "/assets/.." to "/" before the server sees it.
+function rawGet(port: number, path: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: '127.0.0.1', port, path, method: 'GET' }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => {
+        body += chunk;
+      });
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, body }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+test('dashboard answers 404 for dot-only asset paths and reads nothing outside the asset folder', async () => {
+  const { base, close } = await serve();
+  const port = Number(new URL(base).port);
+  try {
+    assert.match((await rawGet(port, '/')).body, /ForgeHands Operations/);
+    for (const path of ['/assets/..', '/assets/.', '/assets/...']) {
+      const response = await rawGet(port, path);
+      assert.equal(response.status, 404, path);
+      assert.deepEqual(JSON.parse(response.body), { error: 'not_found' }, path);
+    }
   } finally {
     await close();
   }

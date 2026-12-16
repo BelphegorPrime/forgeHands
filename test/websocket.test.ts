@@ -101,6 +101,10 @@ test('WebSocket handshake rejects invalid upgrade requests', async (t) => {
   assert.equal(badKey.response, 'HTTP/1.1 400 Bad Request');
   badKey.socket.destroy();
 
+  const urlSafeKey = await upgrade(port, { 'Sec-WebSocket-Key': 'AQE-AQEBAQEBAQEBAQEBAQ==' });
+  assert.equal(urlSafeKey.response, 'HTTP/1.1 400 Bad Request');
+  urlSafeKey.socket.destroy();
+
   const badUpgrade = await upgrade(port, { Upgrade: 'h2c' });
   assert.equal(badUpgrade.response, 'HTTP/1.1 400 Bad Request');
   badUpgrade.socket.destroy();

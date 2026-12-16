@@ -103,22 +103,24 @@ const assetTypes: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// The media prefix is matched without case, as the hand-written check did. A non-string is invalid_type; any other media type is unexpected_value.
+// A prefix match let application/jsonp through, so the media type must end at ';' or the end of the value. A non-string is invalid_type; any other media type is unexpected_value.
+const JSON_MEDIA_TYPE = /^application\/json(?:;|$)/i;
+
 export const decodeJsonContentType: Decoder<string> = decodeWith(
   z.string().superRefine((type, ctx) => {
-    if (!type.toLowerCase().startsWith('application/json'))
+    if (!JSON_MEDIA_TYPE.test(type))
       ctx.addIssue({ code: 'custom', message: 'unexpected_value', params: { decode: 'unexpected_value' } });
   }),
 );
 
-// Same pattern as before: one path segment of word characters, dots and hyphens. Separators, percent signs, backslashes and null bytes never match.
+// One path segment of word characters, dots and hyphens. A name made only of dots is refused, because "." and ".." name the asset folder or its parent, not a file in it.
 const DASHBOARD_ASSET = /^\/assets\/([\w.-]+)$/;
 
 export const decodeDashboardAssetPath: Decoder<string> = decodeWith(
   z.string().transform((path, ctx) => {
     if (path === '/') return 'index.html';
     const asset = DASHBOARD_ASSET.exec(path)?.[1];
-    if (asset !== undefined) return asset;
+    if (asset !== undefined && !/^\.+$/.test(asset)) return asset;
     ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
     return z.NEVER;
   }),

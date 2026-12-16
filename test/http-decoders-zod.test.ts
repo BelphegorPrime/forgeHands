@@ -21,6 +21,21 @@ test('a content type that is not JSON is rejected as unexpected_value', () => {
   }
 });
 
+test('a media type that only starts with application/json is rejected as unexpected_value', () => {
+  for (const type of [
+    'application/jsonp',
+    'application/json-seq',
+    'application/jsonx; charset=utf-8',
+    'application/json ',
+  ]) {
+    assert.deepEqual(
+      decodeJsonContentType(type),
+      { ok: false, issues: [{ path: [], code: 'unexpected_value' }] },
+      type,
+    );
+  }
+});
+
 test('a content type that is not a string is rejected as invalid_type', () => {
   for (const type of [undefined, null, 42, ['application/json']]) {
     assert.deepEqual(decodeJsonContentType(type), { ok: false, issues: [{ path: [], code: 'invalid_type' }] });
@@ -36,6 +51,16 @@ test('a dashboard asset path maps the root to index.html and a plain asset name 
 
 test('a dashboard asset path with a parent-directory segment is rejected', () => {
   for (const path of ['/assets/../package.json', '/assets/..%2fpackage.json', '/assets/x/../../secret']) {
+    assert.deepEqual(
+      decodeDashboardAssetPath(path),
+      { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
+      path,
+    );
+  }
+});
+
+test('a dashboard asset path whose name is only dots is rejected, so . and .. never name a folder', () => {
+  for (const path of ['/assets/..', '/assets/.', '/assets/...']) {
     assert.deepEqual(
       decodeDashboardAssetPath(path),
       { ok: false, issues: [{ path: [], code: 'invalid_format' }] },
@@ -113,6 +138,19 @@ test('a WebSocket key that decodes to fewer or more than 16 bytes is rejected as
   const short = Buffer.alloc(8, 1).toString('base64');
   const long = Buffer.alloc(32, 1).toString('base64');
   for (const key of ['', short, long, 'AAAA']) {
+    assert.deepEqual(decodeWebSocketKey(key), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, key);
+  }
+});
+
+test('a 24-character WebSocket key with characters outside the base64 alphabet is rejected', () => {
+  // Node's base64 decoder accepts the URL-safe "-" and skips "*", so these keys decode to 16 bytes but are not base64.
+  for (const key of ['AQE-AQEBAQEBAQEBAQEBAQ==', 'AQE*AQEBAQEBAQEBAQEBAQ==']) {
+    assert.deepEqual(decodeWebSocketKey(key), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, key);
+  }
+});
+
+test('a WebSocket key without the "==" padding is rejected as invalid_format', () => {
+  for (const key of ['AQEBAQEBAQEBAQEBAQEBAQ', 'AQEBAQEBAQEBAQEBAQEBAQ=A']) {
     assert.deepEqual(decodeWebSocketKey(key), { ok: false, issues: [{ path: [], code: 'invalid_format' }] }, key);
   }
 });

@@ -6,10 +6,12 @@ import { type Decoder, decodeWith } from '../utils/decoder.ts';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-// The key must decode from base64 to 16 bytes. Buffer.from skips characters outside the alphabet, so that leniency is kept as it was; authorization is separate.
+// A client nonce is 16 random bytes, which encode to exactly 24 base64 characters ending in "==". Buffer.from skips characters outside the alphabet, so the shape is checked first, then the decoded length.
+const WEBSOCKET_KEY = /^[A-Za-z0-9+/]{22}==$/;
+
 export const decodeWebSocketKey: Decoder<string> = decodeWith(
   z.string().superRefine((key, ctx) => {
-    if (Buffer.from(key, 'base64').length !== 16)
+    if (!WEBSOCKET_KEY.test(key) || Buffer.from(key, 'base64').length !== 16)
       ctx.addIssue({ code: 'custom', message: 'invalid_format', params: { decode: 'invalid_format' } });
   }),
 );

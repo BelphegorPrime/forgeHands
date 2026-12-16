@@ -6,6 +6,16 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
 
+## Unreleased: stricter HTTP input checks
+
+Three checks now refuse what they used to accept. Most clients are unaffected.
+
+- **WebSocket key.** `GET /dashboard/ws` (and any other WebSocket upgrade) answers `400` unless `Sec-WebSocket-Key` is the standard form: 24 base64 characters ending in `==`, decoding to 16 bytes. A key without the `==` padding, or with a character such as `-` or `*`, is refused. A client that follows RFC 6455 already sends this form.
+- **JSON content type.** A webhook POST, or any other request that checks it, with a media type such as `application/jsonp` now gets `415` (`expected_json`). Only `application/json`, in any letter case and optionally followed by `;` and parameters, is accepted. Check any tool that sent a longer type; it must send `application/json`.
+- **Dashboard asset path.** `/assets/.` and `/assets/..` (and `/assets/...`) get `404` with no file read. Dashboard assets are never requested by these names.
+
+Nothing else changes: the routes, the status codes and the authentication stay as they were.
+
 ## Removing startup E2E runs
 
 Remove `E2E_ON_START` from your deployment. ForgeHands ignores the old variable and no longer starts a new suite at startup. The former default scenarios run against isolated test services before the release image is published. Keep `E2E_REPO` only if you want to run the live suite manually. Historical startup results remain readable.
