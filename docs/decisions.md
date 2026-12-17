@@ -173,3 +173,7 @@ The ForgeHands control bearer `CONTROL_TOKEN` is staged in Infisical, is not in 
 ## OpenHands API key stays away from agents (2026-12-02, #211, #277)
 
 Agents get no OpenHands API key: with the backend key a run could read and steer other conversations. E2E quiescence is verified against the fake OpenHands API of the replay harness; the live check is done by the operator at rollout.
+
+## Open pull requests of closed tickets are closed (2026-12-17, #1540)
+
+A CI event of an agent pull request whose ticket is closed starts no run and closes the pull request (comment first, branch kept), so the factory cleans up after itself. On by default; `CLOSE_PULL_ON_CLOSED_TICKET=0` keeps the pull request open. Epic reviews are excluded, since their ticket is closed by design.

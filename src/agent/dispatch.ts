@@ -950,6 +950,10 @@ export class Dispatcher {
     return this.ciOutcomes.commitGreen(event);
   }
 
+  endPullOfClosedTicket(event: ForgeEvent): Promise<void> {
+    return this.ciOutcomes.endPullOfClosedTicket(event);
+  }
+
   commitRecovered(event: ForgeEvent): Promise<boolean> {
     return this.ciOutcomes.commitRecovered(event);
   }

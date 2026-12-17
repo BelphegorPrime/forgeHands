@@ -6,6 +6,10 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
 
+## Unreleased: open pull requests of closed tickets are closed
+
+A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.
+
 ## Unreleased: stricter HTTP input checks
 
 Three checks now refuse what they used to accept. Most clients are unaffected.
