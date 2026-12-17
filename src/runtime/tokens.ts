@@ -10,6 +10,7 @@ import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
 import type { RunWatcher, RunWatcherHost } from '../agent/run-watcher.ts';
 import type { Scheduler, SchedulerHost } from '../agent/scheduler.ts';
 import type { SecurityReview } from '../agent/security-review.ts';
+import type { BranchCleanup } from '../agent/branch-cleanup.ts';
 import type { TicketCleanup } from '../agent/ticket-cleanup.ts';
 import type { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
@@ -45,6 +46,7 @@ export const nudgerService = token<Nudger>('forgehands.nudger');
 export const waitKeeperService = token<WaitKeeper>('forgehands.wait-keeper');
 export const securityReviewService = token<SecurityReview>('forgehands.security-review');
 export const ticketCleanupService = token<TicketCleanup>('forgehands.ticket-cleanup');
+export const branchCleanupService = token<BranchCleanup>('forgehands.branch-cleanup');
 
 // The revert keeper, built by the composition root from its port and injected into the dispatcher.
 export const revertKeeperService = token<RevertKeeper>('forgehands.revert-keeper');

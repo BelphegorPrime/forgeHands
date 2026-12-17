@@ -408,6 +408,8 @@ export interface Forge {
   releaseByTag?(repository: string, tag: string): Promise<Json | null>;
   /** Every pull request (any state) whose head is this branch. Complete or it throws: a partial list must never look like an empty one. */
   pullsByHead?(repository: string, head: string): Promise<Json[]>;
+  /** Deletes a branch. 'gone' when it did not exist any more. Absent where the forge cannot; then branch cleanup (BRANCH_CLEANUP_MINUTES) does nothing. */
+  removeBranch?(repository: string, branch: string): Promise<'deleted' | 'gone'>;
   /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
   createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
   /** The commit a tag points at, or null when the tag does not exist. Throws on any other failure. */

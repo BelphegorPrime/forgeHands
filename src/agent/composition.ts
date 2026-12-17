@@ -9,6 +9,7 @@ import type { AfterRunHost } from './run-lifecycle.ts';
 import type { RunWatcherHost } from './run-watcher.ts';
 import type { SchedulerHost } from './scheduler.ts';
 import type { SecurityReviewHost } from './security-review.ts';
+import type { BranchCleanupHost } from './branch-cleanup.ts';
 import type { TicketCleanupHost } from './ticket-cleanup.ts';
 import type { WaitKeeperHost } from './wait-keeper.ts';
 
@@ -306,6 +307,26 @@ export function securityReviewPort(read: () => Dispatcher): SecurityReviewHost {
       return read().merger;
     },
     issueKey: (event) => read().issueKey(event),
+  };
+}
+
+export function branchCleanupPort(read: () => Dispatcher): BranchCleanupHost {
+  return {
+    get config() {
+      return read().config;
+    },
+    get forge() {
+      return read().forge;
+    },
+    get jobs() {
+      return read().jobs;
+    },
+    get logger() {
+      return read().logger;
+    },
+    get now() {
+      return read().now;
+    },
   };
 }
 

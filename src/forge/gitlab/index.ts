@@ -396,6 +396,16 @@ export class GitlabForge implements Forge {
   }
   // The merge method of GitLab (merge commit, semi-linear, fast-forward) is a setting of the project, not a parameter of the call; only
   // `squash` can be asked for. The `sha` makes GitLab refuse (409) when the branch moved since the checks.
+  // A 404 means the branch is gone already, which is the state the caller wants; any other failure throws.
+  async removeBranch(repository: string, branch: string): Promise<'deleted' | 'gone'> {
+    try {
+      await this.call(repository, 'DELETE', '/repository/branches/' + encodeURIComponent(branch));
+      return 'deleted';
+    } catch (error) {
+      if (/HTTP 404\b/.test(error.message)) return 'gone';
+      throw error;
+    }
+  }
   async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
     await this.call(repository, 'PUT', '/merge_requests/' + number + '/merge', {
       sha: headSha,

@@ -16,6 +16,7 @@ import type { RevertKeeper } from './revert-keeper.ts';
 import type { RunHistory } from './run-history.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
 import type { Scheduler } from './scheduler.ts';
+import type { BranchCleanup } from './branch-cleanup.ts';
 import type { TicketCleanup } from './ticket-cleanup.ts';
 import type { WaitKeeper } from './wait-keeper.ts';
 import type { Workspace } from './workspace.ts';
@@ -41,6 +42,7 @@ export interface DispatchPassHost {
   readonly branchRefresher: BranchRefresher;
   readonly merger: Merger;
   readonly ticketCleanup: TicketCleanup;
+  readonly branchCleanup: BranchCleanup;
   readonly epicGaps: EpicGaps;
   readonly providerBlocks: Pick<ProviderBlocks, 'sweep'>;
   readonly reminder: Reminder;
@@ -116,6 +118,7 @@ export class DispatchPass {
     if (await this.host.ticketCleanup.archiveOld(now)) changed = true;
     if (await this.host.ticketCleanup.deleteOld(now)) changed = true;
     if (await this.host.ticketCleanup.sweepClosed(now)) changed = true;
+    await this.host.branchCleanup.sweep(now);
     if (await this.host.epicGaps.sweep(now)) changed = true;
     // A provider block whose tier has recovered goes back to the queue (see provider-blocks.ts).
     if (await this.host.providerBlocks.sweep()) changed = true;

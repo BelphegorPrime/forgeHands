@@ -64,6 +64,7 @@ export const configSections = {
     minReviewChars: ['MIN_REVIEW_CHARS', 'number'],
     requiredApprovals: ['REQUIRED_APPROVALS', 'number'],
     reviewSweepMinutes: ['REVIEW_SWEEP_MINUTES', 'number'],
+    branchCleanupMinutes: ['BRANCH_CLEANUP_MINUTES', 'number'],
     reviewWithoutCi: ['REVIEW_WITHOUT_CI', 'flag'],
     stuckPrMinutes: ['STUCK_PR_MINUTES', 'number'],
     verdictSource: ['VERDICT_SOURCE', 'text'],

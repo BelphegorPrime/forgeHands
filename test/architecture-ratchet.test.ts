@@ -158,7 +158,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 78: the provider blocks (provider-blocks.ts) are built by the dispatcher and handed to the dispatch pass and the run watcher.
   // 78: the decision inbox (decision-workflow.ts, DECISION_INBOX=1) is built by the dispatcher and handed to the hand-back and the dispatch pass.
   // 79: the dispatcher's constructor takes its services from the container's tokens (runtime/tokens.ts).
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 79);
+  // 80: the branch cleanup (agent/branch-cleanup.ts, BRANCH_CLEANUP_MINUTES) is injected through its token and imported for its type.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 80);
 });
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {

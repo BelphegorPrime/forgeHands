@@ -9,6 +9,7 @@ import {
   runWatcherPort,
   schedulerPort,
   securityReviewPort,
+  branchCleanupPort,
   ticketCleanupPort,
   waitKeeperPort,
 } from '../agent/composition.ts';
@@ -21,6 +22,7 @@ import { RunLifecycle } from '../agent/run-lifecycle.ts';
 import { RunWatcher } from '../agent/run-watcher.ts';
 import { Scheduler } from '../agent/scheduler.ts';
 import { SecurityReview } from '../agent/security-review.ts';
+import { BranchCleanup } from '../agent/branch-cleanup.ts';
 import { TicketCleanup } from '../agent/ticket-cleanup.ts';
 import { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
@@ -51,6 +53,7 @@ import {
   schedulerService,
   securityReviewService,
   ticketCleanupService,
+  branchCleanupService,
   tracingService,
   waitKeeperService,
 } from './tokens.ts';
@@ -82,6 +85,7 @@ export function registerDispatcher(scope: Scope): Dispatcher {
   scope.provide(waitKeeperService, () => new WaitKeeper(waitKeeperPort(read)));
   scope.provide(securityReviewService, () => new SecurityReview(securityReviewPort(read)));
   scope.provide(ticketCleanupService, () => new TicketCleanup(ticketCleanupPort(read)));
+  scope.provide(branchCleanupService, () => new BranchCleanup(branchCleanupPort(read)));
   scope.provide(revertKeeperService, () => new RevertKeeper(revertKeeperPort(read)));
   scope.provide(branchRefresherService, () => new BranchRefresher(branchRefresherPort(read)));
   scope.provide(idleReporterService, () => new IdleReporter(idleReporterPort(read)));

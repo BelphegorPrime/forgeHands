@@ -287,6 +287,8 @@ export function parseDirectConfig(
     reviewWithoutCi: reviewSwitch(env.REVIEW_WITHOUT_CI),
     // A CI event of an agent pull request whose ticket is closed is dropped, and the pull request is closed too (on by default, 0 keeps it open).
     closePullOnClosedTicket: switchDefault(env.CLOSE_PULL_ON_CLOSED_TICKET, true, 'CLOSE_PULL_ON_CLOSED_TICKET'),
+    // BRANCH_CLEANUP_MINUTES (default 0 = off, at most 1440): the sweep that deletes the branch of a merged agent pull request (agent/branch-cleanup.ts).
+    branchCleanupMinutes: wholeOf(env.BRANCH_CLEANUP_MINUTES, 0, 'BRANCH_CLEANUP_MINUTES', 1440),
     // The forge's check result of a commit is what the reviewer is given and what a failed commit is refused by (agent/checks.ts). 0 switches it off.
     checksFromCi: checksFromCiOf(env.CHECKS_FROM_CI),
     // Off unless 1: a ticket whose declared files ('## Exact files' in its body) overlap those of an older open ticket or agent pull request waits.

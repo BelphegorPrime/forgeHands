@@ -54,6 +54,7 @@ import {
   schedulerService,
   securityReviewService,
   ticketCleanupService,
+  branchCleanupService,
   tracingService,
   waitKeeperService,
 } from '../runtime/tokens.ts';
@@ -120,6 +121,7 @@ import { RunLifecycle } from './run-lifecycle.ts';
 import { RunWatcher } from './run-watcher.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
+import { BranchCleanup } from './branch-cleanup.ts';
 import { TicketCleanup } from './ticket-cleanup.ts';
 import { WaitKeeper } from './wait-keeper.ts';
 import { Workspace } from './workspace.ts';
@@ -232,6 +234,7 @@ export class Dispatcher {
   securityReview: SecurityReview;
   deliveryCheck: DeliveryCheck;
   ticketCleanup: TicketCleanup;
+  branchCleanup: BranchCleanup;
   idleReporter: IdleReporter;
   readonly runHistory: RunHistory;
   private readonly operatorInbox: OperatorInbox;
@@ -256,6 +259,7 @@ export class Dispatcher {
     @inject(waitKeeperService) waitKeeper: WaitKeeper,
     @inject(securityReviewService) securityReview: SecurityReview,
     @inject(ticketCleanupService) ticketCleanup: TicketCleanup,
+    @inject(branchCleanupService) branchCleanup: BranchCleanup,
     @inject(revertKeeperService) revertKeeper: RevertKeeper,
     @inject(branchRefresherService) branchRefresher: BranchRefresher,
     @inject(idleReporterService) idleReporter: IdleReporter,
@@ -269,6 +273,7 @@ export class Dispatcher {
     this.waitKeeper = waitKeeper;
     this.securityReview = securityReview;
     this.ticketCleanup = ticketCleanup;
+    this.branchCleanup = branchCleanup;
     this.deliveryCheck = deliveryCheck;
     this.runWatcher = runWatcher;
     this.runLifecycle = runLifecycle;
@@ -468,6 +473,7 @@ export class Dispatcher {
           'branchRefresher',
           'merger',
           'ticketCleanup',
+          'branchCleanup',
           'epicGaps',
           'providerBlocks',
           'reminder',

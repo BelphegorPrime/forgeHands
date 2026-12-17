@@ -177,3 +177,7 @@ Agents get no OpenHands API key: with the backend key a run could read and steer
 ## Open pull requests of closed tickets are closed (2026-12-17, #1540)
 
 A CI event of an agent pull request whose ticket is closed starts no run and closes the pull request (comment first, branch kept), so the factory cleans up after itself. On by default; `CLOSE_PULL_ON_CLOSED_TICKET=0` keeps the pull request open. Epic reviews are excluded, since their ticket is closed by design.
+
+## Merged agent branches are deleted by a sweep, off by default (2026-12-17)
+
+The branch of a merged agent pull request (`ai/issue-<n>`, `ai/revert-<n>`) is deleted by a periodic sweep, also for merges by a human. `BRANCH_CLEANUP_MINUTES` defaults to `0`, so operators opt in; the suggested value is `60`. Closed, unmerged pull requests keep their branch, because their work only lives there.

@@ -269,6 +269,8 @@ export interface DirectConfig extends BaseConfig {
   reviewWithoutCi: boolean;
   /** CLOSE_PULL_ON_CLOSED_TICKET: a CI event of an agent pull request whose ticket is closed closes that pull request, with a comment; its branch stays. */
   closePullOnClosedTicket: boolean;
+  /** BRANCH_CLEANUP_MINUTES (0 = off, at most 1440): how often a sweep deletes the branches of merged agent pull requests (see BranchCleanup). */
+  branchCleanupMinutes: number;
   /** CHECKS_FROM_CI: the forge's check result of the head is given to the reviewer as data, and a failed head never gets an OK verdict (see agent/checks.ts). */
   checksFromCi: boolean;
   waitForSameFiles: boolean;
