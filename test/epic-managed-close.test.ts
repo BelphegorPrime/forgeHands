@@ -41,7 +41,7 @@ test('the signed approval merges but holds managed Epics at the merge callback',
     await jobs.load();
     if (ledger) jobs.add({ key: repo + '#26:ai:plan', label: 'ai:plan', event: event('ai:plan', 26), status: 'done' });
     const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
-    const server = createApp(config, store, undefined, quiet, dispatcher);
+    const server = createApp(config, store, fetch, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const raw = Buffer.from(JSON.stringify(prPayload(['ai:approved'])));
@@ -102,7 +102,7 @@ test('the signed default-branch push holds managed Epics and still closes the or
   jobs.add({ key: repo + '#54:ai:plan', label: 'ai:plan', event: event('ai:plan', 54), status: 'done' });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));
@@ -161,7 +161,7 @@ test('a repository in neither hold set still closes its ai:plan issue at the pus
   );
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));

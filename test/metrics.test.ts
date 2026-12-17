@@ -89,7 +89,7 @@ const sample = (text, series) => {
 };
 async function serve(extra) {
   const built = await build(extra);
-  const server = createApp(built.config, new DeliveryStore(built.config.dataFile), undefined, quiet, built.dispatcher);
+  const server = createApp(built.config, new DeliveryStore(built.config.dataFile), fetch, quiet, built.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   return {

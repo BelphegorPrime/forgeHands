@@ -21,7 +21,7 @@ const tickets = [5, 11, 80, 90, 101, 200].map((n) => [repository, n]);
 async function serve(t: TestContext, config: NodeJS.ProcessEnv, file: string) {
   const built = await setup(config, [...tickets, ['o/b', 1]], file);
   const c = built.dispatcher.config;
-  const server = createApp(c, new DeliveryStore(c.dataFile), undefined, quiet, built.dispatcher);
+  const server = createApp(c, new DeliveryStore(c.dataFile), fetch, quiet, built.dispatcher);
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   t.after(() => new Promise<void>((ok) => server.close(() => ok())));
   const address = server.address();

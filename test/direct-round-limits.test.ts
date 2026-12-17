@@ -93,7 +93,7 @@ test('the webhook delivers a label on a pull request to a round', async () => {
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(prPayload(['ai:changes'])));

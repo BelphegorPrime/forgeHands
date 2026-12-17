@@ -1,7 +1,7 @@
 // PROTOTYPE: a read-only GitHub client for the hotfix mirror check. It is not in FORGES and createForge does not build it, so no
 // configuration can route a repository to it. Only the two action run reads are implemented; every other member throws, so it cannot write.
 import type { AgentApi, Forge, PagedRead, Transport } from '../../types/forge.ts';
-import type { Json, NormalizedEvent } from '../../types.ts';
+import type { Fetch, Json, NormalizedEvent } from '../../types.ts';
 
 const apiBase = 'https://api.github.com';
 // owner/name as GitHub allows them in lower case. The name goes into a URL path, so "." and ".." are refused too (they would leave /repos/).
@@ -31,7 +31,7 @@ function positiveTextOrThrow(value: unknown, error: string): string {
 
 // The read-only transport: GET calls under the repository's /repos/ path, with the token as a bearer when one is given. Failures name the
 // method, the path and the status; the token is never part of an error, a path or a log line.
-export function githubTransport(config: GitHubTransportConfig, send: typeof fetch = fetch): Transport {
+export function githubTransport(config: GitHubTransportConfig, send: Fetch): Transport {
   const base = config.baseUrl ?? apiBase;
   return async (repository, method, path, _body, _maxBytes, readPaging) => {
     // A write would go through the same transport, so it is refused here before any request is sent.
@@ -43,7 +43,7 @@ export function githubTransport(config: GitHubTransportConfig, send: typeof fetc
       method,
       headers,
       redirect: 'error',
-      signal: AbortSignal.timeout(config.timeoutMs),
+      timeoutMs: config.timeoutMs,
     });
     if (!response.ok) throw new Error(method + ' ' + path + ' -> HTTP ' + response.status);
     readPaging?.({

@@ -6,7 +6,7 @@ import { parseCommentTime } from './held-intent.ts';
 import { beginLegacyReleaseForReview, type LegacyPreparationHost } from './legacy-preparation.ts';
 import { withPrivatePlanDirectory } from './plan-intake.ts';
 import { reservePlanSlot } from './plan-slot.ts';
-import { createReleasePreparationTransport } from './preparation-transport.ts';
+import { createReleasePreparationTransport, releasePreparationOrigin } from './preparation-transport.ts';
 
 export function readLegacySchedulerOptions(
   env: NodeJS.ProcessEnv,
@@ -27,7 +27,7 @@ export function readLegacySchedulerOptions(
     !config.allowedRepos.has(repository) ||
     ![...config.releaseRepos.keys()].some((repo) => repo.toLowerCase() === repository) ||
     from === null ||
-    !createReleasePreparationTransport(options) ||
+    !releasePreparationOrigin(options) ||
     new URL(endpoint).hostname === new URL(ordinary.url).hostname ||
     (ordinary.forgeUrl && new URL(endpoint).hostname === new URL(ordinary.forgeUrl).hostname) ||
     [ordinary.key, ordinary.forgeKey, ...Object.values(ordinary.forwarded)].includes(apiKey)

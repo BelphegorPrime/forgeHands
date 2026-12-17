@@ -6,7 +6,8 @@ import { type FileSink, fileSink, stdioSink } from '../logging/sink.ts';
 import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
 import { DeliveryStore } from '../store/delivery-store.ts';
 import { JobStore } from '../store/job-store.ts';
-import type { Config, DirectConfig, Logger } from '../types.ts';
+import type { Config, DirectConfig, Fetch, Logger } from '../types.ts';
+import { DEFAULT_RETRY, DEFAULT_TIMEOUT_MS, resilientFetch } from '../utils/resilient-fetch.ts';
 import { loadConfig } from './config/load.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { Scope, token } from './container.ts';
@@ -134,7 +135,7 @@ export interface AiServices {
 }
 
 /** Compose an isolated AI scope. Importing or composing it does not contact a provider. */
-export function createAiServices(config: DecisionClientConfig, request: typeof fetch = fetch): AiServices {
+export function createAiServices(config: DecisionClientConfig, request: Fetch): AiServices {
   const scope = new Scope();
   const decisionConfig = { ...config };
   scope.provide(decisionClient, () => createDecisionClient(decisionConfig, request));
@@ -183,7 +184,15 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   scope.value(loggerService, logger);
   scope.value(directConfig, config);
   scope.value(clockService, Date.now);
-  scope.value(fetchService, fetch);
+  // The one HTTP client: every call of the application (forges, OpenHands, webhooks, AI endpoints) goes through it.
+  scope.value(
+    fetchService,
+    resilientFetch(fetch, {
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      retry: DEFAULT_RETRY,
+      log: (message) => logger.log?.(message),
+    }),
+  );
   scope.value(scheduleService, createScheduleService(config.timezone));
   scope.provide(deliveryStore, (s) => new DeliveryStore(config.dataFile, s.resolve(fileService)));
   const jobs = config.jobsFile;
@@ -199,6 +208,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
     deliveries: scope.resolve(deliveryStore),
     jobs: scope.resolve(jobStore),
     logger,
+    send: scope.resolve(fetchService),
     schedule: scope.resolve(scheduleService),
     scope,
     /** Closes the log file, if one is configured. Call it once at shutdown, after the last log line. */

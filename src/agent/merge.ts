@@ -134,7 +134,7 @@ export class Merger {
 
   constructor(
     config: DirectConfig,
-    send: Fetch = fetch,
+    send: Fetch,
     logger: Logger = console,
     later: (run: () => void, ms: number) => void = (run, ms) => {
       setTimeout(run, ms).unref();

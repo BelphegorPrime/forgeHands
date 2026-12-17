@@ -109,7 +109,7 @@ export async function forgejoCall(
     method,
     headers: { authorization: 'token ' + token, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(config.timeoutMs),
+    timeoutMs: config.timeoutMs,
     redirect: 'error',
   }).catch((error) => {
     metrics.apiError('forgejo', null);

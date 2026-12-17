@@ -8,7 +8,7 @@ import { tracingService } from './runtime/tokens.ts';
 import { createApp } from './server/app.ts';
 import { createTracing } from './trace.ts';
 
-const { config, deliveries: store, jobs, watchConfig, logger, closeLog, scope } = createForgeHandsServices();
+const { config, deliveries: store, jobs, watchConfig, logger, closeLog, scope, send } = createForgeHandsServices();
 const tracing = await createTracing(config.tracing, logger);
 scope.value(tracingService, tracing);
 // Lines written inside a span carry its trace_id and span_id; with tracing off they carry none.
@@ -62,12 +62,12 @@ if (jobs) {
   );
   // Hotfix staging starts its workflow in every release repository; a repository without it refuses the start here, not at dispatch.
   if (config.hotfixStageRoute)
-    await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, fetch));
+    await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, send));
   // The scope builds the dispatcher with its injected services and disposes it at shutdown.
   dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
 }
-const server = createApp(config, store, fetch, logger, dispatcher);
+const server = createApp(config, store, send, logger, dispatcher);
 
 const stopConfigWatch = watchConfig();
 server.listen(config.port, config.host, () => {

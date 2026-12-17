@@ -117,7 +117,7 @@ async function fixture(t: TestContext, lostResponse = false) {
     api: () => {
       throw new Error('ordinary OpenHands cannot be called');
     },
-    sendLegacyPreparation: async (target: URL, init: RequestInit) => {
+    send: async (target: URL, init: RequestInit) => {
       assert.equal(target.origin, 'https://isolated.example');
       assert.equal(new Headers(init.headers).get('X-Session-API-Key'), options.apiKey);
       if (init.method === 'POST') {

@@ -98,7 +98,7 @@ export function registerDispatcher(scope: Scope): Dispatcher {
 export function createDispatcher(
   config: DirectConfig,
   jobs: JobLedger,
-  send: Fetch = fetch,
+  send: Fetch,
   logger: Logger = console,
   now: () => number = Date.now,
   notifier?: Notifier,

@@ -123,7 +123,7 @@ let deliveries = 0;
 // One delivery of a comment of `login` on issue 26, as Forgejo sends it to the webhook.
 async function postComment(t, { login = 'marcel', id = 601, number = 26, action = 'created', pull = false } = {}) {
   const store = new DeliveryStore(t.config.dataFile);
-  const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
+  const server = createApp(t.config, store, fetch, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = JSON.stringify({

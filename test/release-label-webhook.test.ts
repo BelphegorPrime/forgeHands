@@ -37,7 +37,7 @@ async function fixture(t, options = {}) {
   const start = async () => {
     const store = new DeliveryStore(config.dataFile);
     await store.load();
-    const bridge = createApp(config, store, undefined, quiet, dispatcher);
+    const bridge = createApp(config, store, fetch, quiet, dispatcher);
     await new Promise((resolve) => bridge.listen(0, '127.0.0.1', resolve));
     const close = async () => new Promise((resolve) => (bridge.listening ? bridge.close(resolve) : resolve()));
     t.after(close);

@@ -63,7 +63,7 @@ test('status counts infrastructure retries separately and keeps queued retries a
     infra_failures: { ci: 1 },
   });
   const dispatcher = createDispatcher(config, jobs, fetch, console, () => now);
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, console, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, console, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
   const address = server.address();

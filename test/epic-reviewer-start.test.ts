@@ -161,10 +161,14 @@ async function setup(
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const logs: string[] = [];
+  // The reviewer key is read from the local forge of the test with the metadata token only; every other call is answered by fakeApi.
+  const api = fakeApi();
+  const metadataRead = (url, init) =>
+    String(url).startsWith(forgeUrl) && new Headers(init?.headers).get('authorization') === 'token ' + METADATA_TOKEN;
   const dispatcher = createDispatcher(
     config,
     jobs,
-    fakeApi(),
+    (url, init) => (metadataRead(url, init) ? fetch(url, init) : api(url, init)),
     { error: (...args: unknown[]) => logs.push(args.join(' ')) },
     () => ctx.clock,
   );

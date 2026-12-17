@@ -10,7 +10,7 @@ export class WebhookChannel implements Channel {
   send_: Fetch;
   timeoutMs: number;
 
-  constructor(url: string, auth: string | null, send: Fetch = fetch, timeoutMs = 10000) {
+  constructor(url: string, auth: string | null, send: Fetch, timeoutMs = 10_000) {
     this.url = url;
     this.auth = auth;
     this.send_ = send;
@@ -29,7 +29,7 @@ export class WebhookChannel implements Channel {
           link: message.link ?? null,
           kind: message.kind,
         }),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        timeoutMs: this.timeoutMs,
         redirect: 'error',
       });
     } catch {

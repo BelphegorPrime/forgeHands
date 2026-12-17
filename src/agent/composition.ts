@@ -129,7 +129,9 @@ export function runWatcherPort(read: () => Dispatcher): RunWatcherHost {
 // time, so a replaced member is seen the same way it was before.
 export function schedulerPort(read: () => Dispatcher): SchedulerHost {
   return {
-    sendLegacyPreparation: (...args) => read().send(...args),
+    get send() {
+      return read().send;
+    },
     get config() {
       return read().config;
     },

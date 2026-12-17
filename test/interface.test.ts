@@ -165,7 +165,7 @@ async function serveBreaker(record) {
     { error() {} },
     () => BREAKER_NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, { error() {} }, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, { error() {} }, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     base: 'http://127.0.0.1:' + server.address().port,

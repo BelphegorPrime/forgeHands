@@ -97,7 +97,7 @@ test('idle is accepted as immediate notification kind', () => {
   );
 });
 test('idle travels through the configured immediate webhook', async () => {
-  assert.deepEqual(createChannels(loadConfig(env()).notify), []);
+  assert.deepEqual(createChannels(loadConfig(env()).notify, fetch), []);
   const quietLogger = { error() {} };
   const message = idleMessage('en', {
     reasons,
@@ -134,7 +134,7 @@ test('idle travels through the configured immediate webhook', async () => {
     const port = await listen(optedIn.server);
     const config = loadConfig(env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'idle' }));
     const notifier = new Notifier(
-      createChannels(config.notify),
+      createChannels(config.notify, fetch),
       config.notify.immediate,
       () => false,
       quietLogger,
@@ -160,7 +160,7 @@ test('idle travels through the configured immediate webhook', async () => {
     const port = await listen(notOptedIn.server);
     const config = loadConfig(env({ NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${port}/hook`, NOTIFY_IMMEDIATE: 'failed' }));
     const notifier = new Notifier(
-      createChannels(config.notify),
+      createChannels(config.notify, fetch),
       config.notify.immediate,
       () => false,
       quietLogger,

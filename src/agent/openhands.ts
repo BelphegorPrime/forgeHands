@@ -39,7 +39,7 @@ export function createOpenHandsApi(current: () => OpenHandsDeps): OpenHandsApi {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      timeoutMs,
       redirect: 'error',
     }).catch((error) => {
       metrics.apiError('openhands', null);

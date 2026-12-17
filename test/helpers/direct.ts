@@ -120,7 +120,7 @@ beforeEach(async () => {
 afterEach(() => rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
 export async function webhook(config, dispatcher) {
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   let n = 0;
@@ -892,7 +892,7 @@ export async function reviewApp(extra = {}, routes = {}, reviews = []) {
   const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = async (name, payload, id) => {
     const raw = Buffer.from(JSON.stringify(payload));
@@ -1052,7 +1052,7 @@ export async function postComment(
   } = {},
 ) {
   const store = new DeliveryStore(t.config.dataFile);
-  const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
+  const server = createApp(t.config, store, fetch, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = JSON.stringify({

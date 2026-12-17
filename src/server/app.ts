@@ -191,7 +191,7 @@ const SERVER_ROUTES: readonly RouteEntry<ServerRoute>[] = [
 export function createApp(
   config: Config,
   store: DeliveryStore,
-  send: Fetch = fetch,
+  send: Fetch,
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,

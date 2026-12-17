@@ -11,6 +11,7 @@ import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
+import { resilientFetch } from '#src/utils/resilient-fetch.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const repo = 'owner/hello';
@@ -120,8 +121,12 @@ async function setup({ timeoutMs = 50, nudgeTimeoutMs = 300 } = {}) {
   const jobs = new JobStore(join(dir, 'jobs-' + n++ + '.json'));
   await jobs.load();
   const oh = openhands();
-  const send = (url, request) =>
-    String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request);
+  // The application's client: a timeout is a signal of each attempt. One attempt only, since these tests count the sends.
+  const send = resilientFetch(
+    (url, request) =>
+      String(url).startsWith('https://forge.example/') ? forgeSend(url, request) : oh.send(url, request),
+    { timeoutMs: 30_000, retry: { retries: 0, baseDelayMs: 0, maxDelayMs: 0 } },
+  );
   const logger = {
     error(...args) {
       logs.push(args.join(' '));

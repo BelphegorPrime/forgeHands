@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readCappedBody } from '../forge/knowledge.ts';
-import type { ReleaseArtifact } from '../types.ts';
+import type { Fetch, ReleaseArtifact } from '../types.ts';
 import { parseSemVer } from './semver.ts';
 
 /**
@@ -52,7 +52,7 @@ export async function checkArtifact(
   artifact: ReleaseArtifact,
   tagPattern: string,
   version: string,
-  send: typeof fetch = fetch,
+  send: Fetch,
 ): Promise<ArtifactResult> {
   if (artifact.kind === 'npm') return checkNpmArtifact(artifact, version, send);
   const forms = containerTagForms(artifact, tagPattern, version);
@@ -85,7 +85,7 @@ type ManifestRead =
 
 // Anonymous pull. A registry that asks for a bearer token (ghcr.io does, for public images too) gets one token request for the
 // scope it names; credentials are never sent. The digest comes from the manifest bytes and must equal the registry's own header.
-async function checkContainerTag(image: string, tag: string, send: typeof fetch): Promise<ManifestRead> {
+async function checkContainerTag(image: string, tag: string, send: Fetch): Promise<ManifestRead> {
   const registry = registryOf(image);
   if (!registry) return { status: 'unavailable', reason: 'invalid_image' };
   const url = new URL('https://' + registry.host + '/v2/' + registry.path + '/manifests/' + tag);
@@ -119,8 +119,8 @@ async function checkContainerTag(image: string, tag: string, send: typeof fetch)
   }
 }
 
-async function get(send: typeof fetch, url: URL, headers: Record<string, string>): Promise<Response> {
-  return send(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000), headers });
+async function get(send: Fetch, url: URL, headers: Record<string, string>): Promise<Response> {
+  return send(url, { method: 'GET', redirect: 'error', timeoutMs: 10_000, headers });
 }
 
 function bearerChallenge(header: string | null): { realm: string; service?: string; scope?: string } | null {
@@ -132,7 +132,7 @@ function bearerChallenge(header: string | null): { realm: string; service?: stri
 }
 
 async function tokenFor(
-  send: typeof fetch,
+  send: Fetch,
   challenge: { realm: string; service?: string; scope?: string },
 ): Promise<string | null> {
   const realm = URL.parse(challenge.realm);
@@ -160,7 +160,7 @@ async function tokenFor(
 async function checkNpmArtifact(
   artifact: Extract<ReleaseArtifact, { kind: 'npm' }>,
   version: string,
-  send: typeof fetch,
+  send: Fetch,
 ): Promise<ArtifactResult> {
   const base = URL.parse(artifact.registry);
   if (!base || base.protocol !== 'https:' || base.username || base.password || base.search || base.hash)
@@ -210,7 +210,7 @@ async function checkNpmArtifact(
 type NpmRead = { status: 'ok'; bytes: Uint8Array } | { status: 'missing' } | { status: 'unavailable'; reason: string };
 
 // A 404 without Retry-After is "not published"; a 404 with it is a registry asking to come back later, so it is not evidence either way.
-async function npmRead(send: typeof fetch, url: URL, accept: string, cap: number): Promise<NpmRead> {
+async function npmRead(send: Fetch, url: URL, accept: string, cap: number): Promise<NpmRead> {
   let response: Response;
   try {
     response = await get(send, url, { accept });
