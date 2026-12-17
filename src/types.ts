@@ -267,6 +267,8 @@ export interface DirectConfig extends BaseConfig {
   updateBranches: boolean;
   /** REVIEW_WITHOUT_CI: a pull request in a repository without any workflow file is reviewed without waiting for a green CI run. */
   reviewWithoutCi: boolean;
+  /** CLOSE_PULL_ON_CLOSED_TICKET: a CI event of an agent pull request whose ticket is closed closes that pull request, with a comment; its branch stays. */
+  closePullOnClosedTicket: boolean;
   /** CHECKS_FROM_CI: the forge's check result of the head is given to the reviewer as data, and a failed head never gets an OK verdict (see agent/checks.ts). */
   checksFromCi: boolean;
   waitForSameFiles: boolean;

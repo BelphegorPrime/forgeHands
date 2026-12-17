@@ -193,6 +193,7 @@ export function schedulerPort(read: () => Dispatcher): SchedulerHost {
     holdsCiOutcome: (...args) => read().holdsCiOutcome(...args),
     isPlannerLabel: (...args) => read().isPlannerLabel(...args),
     isStale: (...args) => read().isStale(...args),
+    endPullOfClosedTicket: (...args) => read().endPullOfClosedTicket(...args),
     limitFor: (...args) => read().limitFor(...args),
     openDependencies: (...args) => read().openDependencies(...args),
     roundsUsedUp: (...args) => read().roundsUsedUp(...args),

@@ -1,8 +1,11 @@
+import { isDry } from '../dry.ts';
 import type { Forge } from '../forge/index.ts';
 import type { Notifier } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobLedger, JobStore } from '../store/jobs.ts';
+import type { PullRequest } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
+import { issueOfBranch } from './bot.ts';
 import { type HandoverDeps, handOver } from './handover.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -41,10 +44,58 @@ export class CiOutcomes {
       const pr = await this.host.forge.getPull(event.repository.full_name, event.pull_request!.number);
       // A pull request that closed meanwhile has nothing left to fix or review (Gitea's run event does not say whether it is open).
       if (pr?.state === 'closed' || pr?.merged === true) return true;
+      // The same holds once its ticket is closed: a run would work on a ticket that is already done (#1540).
+      if ((await this.closedTicket(event, pr)) !== 0) return true;
       return Boolean(pr?.head?.sha) && pr.head.sha !== event.ci!.commit_sha;
     } catch (error) {
       this.host.logger.error('could not read the head of #' + event.pull_request!.number + ':', error.message);
       return false;
+    }
+  }
+
+  // The ticket of an agent pull request (branch ai/issue-<n>) when that ticket is closed, else 0. An unknown state counts as open, so a
+  // forge that cannot answer does not stop a run. A branch the forge reports only as refs/pull/<n>/head has no ticket here.
+  private async closedTicket(event: ForgeEvent, pr: PullRequest | undefined): Promise<number> {
+    const ticket = issueOfBranch(pr?.head?.ref);
+    if (ticket === null) return 0;
+    try {
+      const issue = await this.host.forge.getIssue(event.repository.full_name, ticket);
+      return issue?.state === 'closed' ? ticket : 0;
+    } catch (error) {
+      this.host.logger.error('could not read the ticket #' + ticket + ':', error.message);
+      return 0;
+    }
+  }
+
+  // A CI job of a pull request whose ticket is closed is dropped (isStale), and with CLOSE_PULL_ON_CLOSED_TICKET the pull request is closed
+  // too, so that the factory does not keep an open pull request for a finished ticket. Its branch stays. Best effort: a failure is logged.
+  async endPullOfClosedTicket(event: ForgeEvent): Promise<void> {
+    if (!this.host.config.forgeAccess || !this.host.config.closePullOnClosedTicket || !event.pull_request) return;
+    const repository = event.repository.full_name;
+    const number = event.pull_request.number;
+    try {
+      const pr = await this.host.forge.getPull(repository, number);
+      if (pr?.state !== 'open' || pr.merged) return;
+      const ticket = await this.closedTicket(event, pr);
+      if (ticket === 0) return;
+      if (isDry(this.host.config, repository)) {
+        this.host.logger.error(
+          'DRY RUN: pull request #' + number + ' would be closed, its ticket #' + ticket + ' is closed',
+        );
+        return;
+      }
+      await this.host.forge.addComment(
+        repository,
+        number,
+        'ForgeHands: the ticket #' +
+          ticket +
+          ' is closed, so this pull request is closed too. Its work stays in the branch.',
+        'pull',
+      );
+      await this.host.forge.closePull(repository, number);
+      this.host.logger.error('closed pull request #' + number + ' of #' + ticket + ', its ticket is closed');
+    } catch (error) {
+      this.host.logger.error('could not close pull request #' + number + ' of a closed ticket:', error.message);
     }
   }
 

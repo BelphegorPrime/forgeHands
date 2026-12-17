@@ -285,6 +285,8 @@ export function parseDirectConfig(
     // A repository without any workflow file never reports a CI run, so a pull request there would never be reviewed: with this on (the
     // default) the review starts on the new commit without waiting. A repository with workflows is not affected. 0 switches it off.
     reviewWithoutCi: reviewSwitch(env.REVIEW_WITHOUT_CI),
+    // A CI event of an agent pull request whose ticket is closed is dropped, and the pull request is closed too (on by default, 0 keeps it open).
+    closePullOnClosedTicket: switchDefault(env.CLOSE_PULL_ON_CLOSED_TICKET, true, 'CLOSE_PULL_ON_CLOSED_TICKET'),
     // The forge's check result of a commit is what the reviewer is given and what a failed commit is refused by (agent/checks.ts). 0 switches it off.
     checksFromCi: checksFromCiOf(env.CHECKS_FROM_CI),
     // Off unless 1: a ticket whose declared files ('## Exact files' in its body) overlap those of an older open ticket or agent pull request waits.

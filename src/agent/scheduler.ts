@@ -196,6 +196,7 @@ export interface SchedulerHost {
   holdsCiOutcome(job: Job, event: ForgeEvent): boolean;
   isPlannerLabel(label: string): boolean;
   isStale(event: ForgeEvent): Promise<boolean>;
+  endPullOfClosedTicket(event: ForgeEvent): Promise<void>;
   limitFor(event: ForgeEvent, kind: RouteKind | undefined): number;
   openDependencies(event: NormalizedEvent, number: number): Promise<number[] & { local?: number[] }>;
   roundsUsedUp(event: ForgeEvent, limitName?: 'CONFLICT_ROUNDS' | 'MAX_ROUNDS', onMarked?: () => void): Promise<void>;
@@ -516,6 +517,9 @@ export class Scheduler {
       start = false;
     }
     if (!start) {
+      // A CI event whose ticket is closed also closes its pull request (CLOSE_PULL_ON_CLOSED_TICKET); other drops change nothing here.
+      if (kind === 'ci_success' || kind === 'ci_failure' || kind === 'sensitive_review')
+        await this.host.endPullOfClosedTicket(event);
       this.host.jobs.remove(job.id);
       return true;
     }
