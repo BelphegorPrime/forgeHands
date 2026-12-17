@@ -75,7 +75,20 @@ export class BranchCleanup {
         );
       }
     }
+    if (deleted) await this.syncMirrors(repository);
     return deleted;
+  }
+
+  // A deletion does not reach a push mirror until the mirror pushes, so the mirrors of the repository are synced once after the deletions.
+  // Best effort: a refused sync is logged and the mirror catches up on its own schedule. A dry run syncs nothing.
+  private async syncMirrors(repository: string): Promise<void> {
+    const { forge } = this.host;
+    if (!forge.syncMirrors || isDry(this.host.config, repository)) return;
+    try {
+      await forge.syncMirrors(repository);
+    } catch (error) {
+      this.host.logger.error('could not sync the mirrors of ' + repository + ':', error.message);
+    }
   }
 
   // The branch of one merged pull request goes when it is an agent branch of this repository, nothing open or queued still uses it, and its

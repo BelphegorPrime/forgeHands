@@ -294,6 +294,10 @@ export class ForgejoForge implements Forge {
       throw error;
     }
   }
+  // A mirror pushes only on a commit or its interval, so a deleted branch stays on the mirror until this runs (checked on the live instance).
+  async syncMirrors(repository: string): Promise<void> {
+    await this.call(repository, 'POST', '/push_mirrors-sync');
+  }
   async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
     await this.call(repository, 'POST', '/pulls/' + number + '/merge', {
       Do: method,

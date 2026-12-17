@@ -410,6 +410,8 @@ export interface Forge {
   pullsByHead?(repository: string, head: string): Promise<Json[]>;
   /** Deletes a branch. 'gone' when it did not exist any more. Absent where the forge cannot; then branch cleanup (BRANCH_CLEANUP_MINUTES) does nothing. */
   removeBranch?(repository: string, branch: string): Promise<'deleted' | 'gone'>;
+  /** Pushes the repository's push mirrors now, so that a deletion reaches them (a mirror otherwise pushes on a commit or its interval). Absent where the forge has none. */
+  syncMirrors?(repository: string): Promise<void>;
   /** Opens a draft pull request from `head` into `base`. Throws when the forge refuses. */
   createPull?(repository: string, input: { head: string; base: string; title: string; body: string }): Promise<void>;
   /** The commit a tag points at, or null when the tag does not exist. Throws on any other failure. */

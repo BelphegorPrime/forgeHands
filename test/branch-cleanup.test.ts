@@ -12,7 +12,7 @@ function pr(number, head, { merged = true, state = 'closed', repo = REPO } = {})
 }
 
 // A forge with the given closed pull requests, issue states and open pulls per branch. Every call is recorded.
-function fakeForge({ pulls = [], issues = {}, openOnBranch = [], gone = [] } = {}) {
+function fakeForge({ pulls = [], issues = {}, openOnBranch = [], gone = [], syncFails = false } = {}) {
   const calls = [];
   return {
     calls,
@@ -27,6 +27,10 @@ function fakeForge({ pulls = [], issues = {}, openOnBranch = [], gone = [] } = {
     async getIssue(repository, number) {
       calls.push(['getIssue', number]);
       return { number, state: issues[number] ?? 'closed' };
+    },
+    async syncMirrors(repository) {
+      calls.push(['syncMirrors', repository]);
+      if (syncFails) throw new Error('HTTP 500');
     },
     async removeBranch(repository, branch) {
       calls.push(['removeBranch', branch]);
@@ -141,4 +145,39 @@ test('branch cleanup: a forge without removeBranch does nothing', async () => {
     forge.calls.some((call) => call[0] === 'listPulls'),
     false,
   );
+});
+
+const synced = (forge) => forge.calls.filter((call) => call[0] === 'syncMirrors').length;
+
+test('branch cleanup: the mirrors are synced once after the branches were deleted', async () => {
+  const forge = fakeForge({ pulls: [pr(1408, 'ai/issue-506'), pr(1500, 'ai/revert-1500')] });
+  await cleanup(forge).sweep(0);
+  assert.deepEqual(removed(forge), ['ai/issue-506', 'ai/revert-1500']);
+  assert.equal(synced(forge), 1);
+});
+
+test('branch cleanup: a sweep that deletes nothing does not sync the mirrors', async () => {
+  const forge = fakeForge({ pulls: [pr(7, 'feature/x')] });
+  await cleanup(forge).sweep(0);
+  assert.equal(synced(forge), 0);
+});
+
+test('branch cleanup: a dry run does not sync the mirrors', async () => {
+  const forge = fakeForge({ pulls: [pr(1408, 'ai/issue-506')] });
+  await cleanup(forge, { dryRun: true }).sweep(0);
+  assert.equal(synced(forge), 0);
+});
+
+test('branch cleanup: a refused mirror sync does not stop the sweep', async () => {
+  const forge = fakeForge({ pulls: [pr(1408, 'ai/issue-506')], syncFails: true });
+  await cleanup(forge).sweep(0);
+  assert.deepEqual(removed(forge), ['ai/issue-506']);
+  assert.equal(synced(forge), 1);
+});
+
+test('branch cleanup: a forge without syncMirrors still deletes the branches', async () => {
+  const forge = fakeForge({ pulls: [pr(1408, 'ai/issue-506')] });
+  delete forge.syncMirrors;
+  await cleanup(forge).sweep(0);
+  assert.deepEqual(removed(forge), ['ai/issue-506']);
 });
