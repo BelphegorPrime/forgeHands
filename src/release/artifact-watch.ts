@@ -1,5 +1,5 @@
 import type { Forge } from '../types/forge.ts';
-import type { ReleaseRepoSettings } from '../types.ts';
+import type { Fetch, ReleaseRepoSettings } from '../types.ts';
 import { type ArtifactResult, checkArtifact } from './artifact-check.ts';
 import {
   type DeploymentOutcome,
@@ -23,7 +23,7 @@ export interface ArtifactWatchDeps {
   /** The web address of the forge, for links in the deployment pull request. */
   forgeUrl?: string;
   /** Registry and package reads. */
-  send: typeof fetch;
+  send: Fetch;
   /** DRY_RUN for a repository: nothing is read as a wait and nothing is written. */
   dry: (repository: string) => boolean;
   /** The one hand-over of the service (handOver): it comments, labels and mentions the human. Resolves to whether the comment is on. */

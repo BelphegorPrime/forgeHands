@@ -947,6 +947,18 @@ A name in `Steps` is a file when it has a file extension of a repository (`ts`, 
 **Declare local modules.** List the module's file in `Files`, then name the import in `Interfaces`: an explicit relative reference such as `./knowledge/rules` matches a listed file with the same path and any extension. This is accepted:
 
 ```markdown
+### HTTP calls: timeouts and retries
+
+Every call ForgeHands makes to a forge, OpenHands, a notification webhook or an AI endpoint goes through one client. Each attempt has its own timeout: 10 s for a forge, OpenHands, a webhook or an artifact check, and `NUDGE_TIMEOUT_SECONDS` for a nudge. A failed call is not a stop: the tick goes on, as before.
+
+A failed attempt is sent again up to two more times, with a delay that starts at 0.5 s and doubles up to 10 s. A `Retry-After` header is honoured; a longer wait than 10 s is not taken, and the failed answer is handled at once. Which requests are sent again:
+
+- A `GET`, `HEAD`, `OPTIONS`, `PUT` or `DELETE` that fails with a timeout, a network error, or HTTP 500, 502, 503 or 504 is sent again.
+- Any request that the server answers with HTTP 429 (too many requests) is sent again, since the server turned it away before it acted on it.
+- A `POST` that fails with a timeout, a network error or a 5xx answer is not sent again. A second `POST` could create a comment, an issue or a conversation a second time, and a network error does not say whether the server acted.
+
+A retry is logged at `info` level as the method and the HTTP status, never with the address of the request. The retries add requests to a forge that is slow or limits its rate. A call that still fails after its last retry is handled as a failure, as before.
+
 ## Logging
 
 ForgeHands writes one JSON object per line: `time`, `level` (`debug`, `info`, `warn`, `error`), `msg` and the fields of the event. `LOG_LEVEL` sets the lowest level that is written (default `info`). `warn` and `error` go to stderr, the rest to stdout.

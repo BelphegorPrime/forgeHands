@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GitHubForge, githubTransport } from '#src/forge/github/index.js';
+import type { FetchInit } from '#src/types.js';
 
 const token = 'ghp_fixture_token_value';
 const sha = 'a'.repeat(40);
@@ -143,9 +144,9 @@ test('the transport refuses any method other than GET before any request is sent
   assert.equal(calls.length, 0);
 });
 
-test('requests refuse redirects and carry a timeout signal', async () => {
+test('requests refuse redirects and carry their timeout', async () => {
   const { send, calls } = fakeFetch();
   await forgeWith(send).actionRunJobList('owner/repo', '77', 3);
   assert.equal(calls[0].init.redirect, 'error');
-  assert.ok(calls[0].init.signal instanceof AbortSignal);
+  assert.equal((calls[0].init as FetchInit).timeoutMs, 5000);
 });

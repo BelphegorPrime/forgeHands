@@ -199,7 +199,7 @@ test('a restored ledger keeps the same bounded snapshot', async (t) => {
 
 async function serve(t, extra = {}) {
   const built = await setup(t, extra);
-  const server = createApp(built.config, new DeliveryStore(built.config.dataFile), undefined, quiet, built.dispatcher);
+  const server = createApp(built.config, new DeliveryStore(built.config.dataFile), fetch, quiet, built.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(() => resolve())));
   const address = server.address();

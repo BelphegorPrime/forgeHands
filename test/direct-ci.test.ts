@@ -137,7 +137,7 @@ test('the webhook delivers a CI outcome of an agent pull request', async () => {
   const { config, jobs, dispatcher } = await buildCi({});
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(runPayload('failure')));

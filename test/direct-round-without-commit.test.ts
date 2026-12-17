@@ -28,7 +28,7 @@ const pull = (sha) => ({ state: 'open', merged: false, head: { sha } });
 
 async function roundMetrics(dispatcher, event) {
   const config = loadConfig(env());
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/metrics`);

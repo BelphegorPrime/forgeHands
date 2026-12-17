@@ -192,7 +192,7 @@ test('ledger survives a restart and keeps polling the running job', async () => 
 test('webhook enqueues, ignores strangers, and acknowledges duplicates', async () => {
   const { config, dispatcher } = await build({ ALLOWED_SENDERS: 'marcel' });
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   const post = async (login, delivery) => {
@@ -247,7 +247,7 @@ test('TIER_WEEKLY_BUDGETS, removed in 0.4.0, is no longer mentioned at start', (
 test('label added to an existing issue (real Forgejo event: issues/label_updated) starts one run and never a repeat', async () => {
   const { config, dispatcher, jobs } = await build();
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/forgejo';
   const post = async (delivery, labels, action = 'label_updated', kind = 'issues') => {

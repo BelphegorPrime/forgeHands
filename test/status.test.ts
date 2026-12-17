@@ -275,7 +275,7 @@ async function serve(extra, withEmpty = false) {
     quiet,
     () => NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   return { base, jobs, close: () => new Promise((resolve) => server.close(resolve)) };
@@ -649,7 +649,7 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
     quiet,
     () => NOW,
   );
-  const server = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const server = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   const expected = [
@@ -1083,7 +1083,7 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
     quiet,
     () => NOW,
   );
-  const app = createApp(config, new DeliveryStore(config.dataFile), undefined, quiet, dispatcher);
+  const app = createApp(config, new DeliveryStore(config.dataFile), fetch, quiet, dispatcher);
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + app.address().port;
   const get = (path) => fetch(base + path, { headers: { authorization: 'Bearer ' + TOKEN } });

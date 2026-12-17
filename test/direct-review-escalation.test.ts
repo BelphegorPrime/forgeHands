@@ -194,7 +194,7 @@ for (const source of ['comment', 'both']) {
 
     const store = new DeliveryStore(f.config.dataFile);
     await store.load();
-    const server = createApp(f.config, store, undefined, quiet, f.dispatcher);
+    const server = createApp(f.config, store, fetch, quiet, f.dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const raw = JSON.stringify({ ...prPayload(['ai:approved']), sender: { login: 'reviewer' } });

@@ -153,7 +153,7 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
 export function createApp(
   config: Config,
   store: DeliveryStore,
-  send: Fetch = fetch,
+  send: Fetch,
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,

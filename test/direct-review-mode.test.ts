@@ -338,7 +338,7 @@ test('review events are not events at all in comment mode', async () => {
   const server = createApp(
     config,
     store,
-    undefined,
+    fetch,
     quiet,
     createDispatcher(config, jobs, fakeApi(), quiet, () => ctx.clock),
   );

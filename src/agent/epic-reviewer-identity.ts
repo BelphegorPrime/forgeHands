@@ -1,5 +1,5 @@
 import { createForgeWithAccess } from '../forge/index.ts';
-import type { Config } from '../types.ts';
+import type { Config, Fetch } from '../types.ts';
 
 type VerifyResult = { ok: true } | { ok: false; reason: string };
 
@@ -10,7 +10,7 @@ const unavailable: VerifyResult = { ok: false, reason: 'metadata unavailable' };
 export async function verifyReviewerIdentity(
   config: Config,
   repository: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: Fetch,
 ): Promise<VerifyResult> {
   try {
     const repo = repository.trim().toLowerCase();

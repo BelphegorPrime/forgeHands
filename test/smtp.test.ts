@@ -398,7 +398,7 @@ test('webhook channel: posts the message as JSON with the optional Authorization
   await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + srv.address().port + '/hook/secret-path-token';
   try {
-    await new WebhookChannel(url, 'Bearer tok-1').send({
+    await new WebhookChannel(url, 'Bearer tok-1', fetch).send({
       kind: 'blocked',
       subject: 'S',
       text: 'T',
@@ -407,12 +407,12 @@ test('webhook channel: posts the message as JSON with the optional Authorization
     assert.deepEqual(seen[0].body, { subject: 'S', text: 'T', link: 'https://x/y', kind: 'blocked' });
     assert.equal(seen[0].auth, 'Bearer tok-1');
     assert.equal(seen[0].type, 'application/json');
-    await new WebhookChannel(url, null).send({ kind: 'digest', subject: 'S', text: 'T' });
+    await new WebhookChannel(url, null, fetch).send({ kind: 'digest', subject: 'S', text: 'T' });
     assert.equal(seen[1].auth, undefined);
     assert.equal(seen[1].body.link, null);
     status = 500;
     await assert.rejects(
-      new WebhookChannel(url, 'Bearer tok-1').send({ kind: 'digest', subject: 'S', text: 'T' }),
+      new WebhookChannel(url, 'Bearer tok-1', fetch).send({ kind: 'digest', subject: 'S', text: 'T' }),
       (error) => {
         assert.match(error.message, /HTTP 500/);
         assert.doesNotMatch(error.message, /secret-path-token|tok-1/);
@@ -423,7 +423,7 @@ test('webhook channel: posts the message as JSON with the optional Authorization
     srv.close();
   }
   await assert.rejects(
-    new WebhookChannel('http://127.0.0.1:1/secret-path-token', 'Bearer tok-1').send({
+    new WebhookChannel('http://127.0.0.1:1/secret-path-token', 'Bearer tok-1', fetch).send({
       kind: 'digest',
       subject: 'S',
       text: 'T',

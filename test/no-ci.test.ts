@@ -407,7 +407,7 @@ test('end to end: the push webhook of an agent branch starts the review, a stran
   };
   const serve = async (extra) => {
     const { config, dispatcher } = await build(extra);
-    const server = createApp(config, new DeliveryStore(config.dataFile), undefined, logger, dispatcher);
+    const server = createApp(config, new DeliveryStore(config.dataFile), fetch, logger, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     return { server, dispatcher };
   };

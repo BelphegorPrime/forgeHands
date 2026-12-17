@@ -1,3 +1,4 @@
+import type { Fetch } from '../../types.ts';
 import { decodeRecord } from '../../utils/decoder.ts';
 import { forgejoTransport } from './index.ts';
 
@@ -13,7 +14,7 @@ export function createNpmTimeoutDiscussion(
   repository: string,
   issue: number,
   token: string,
-  send: typeof fetch,
+  send: Fetch,
 ) {
   const call = forgejoTransport(
     { forgeAccess: { url: origin, token }, timeoutMs: 10_000, dryRun: false, dryRunRepos: new Set<string>() },

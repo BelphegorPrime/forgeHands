@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createReleasePreparationTransport, type ReleasePreparationInput } from '#src/release/preparation-transport.js';
-import type { Fetch } from '#src/types.js';
+import type { Fetch, FetchInit } from '#src/types.js';
 
 const settings = {
   endpoint: 'https://isolated-openhands.example/',
@@ -114,7 +114,7 @@ test('sends one scoped text-only POST then polls the exact conversation for a st
   assert.equal(f.calls[0].url, 'https://isolated-openhands.example/api/conversations');
   assert.equal(new Headers(f.calls[0].init.headers).get('X-Session-API-Key'), settings.apiKey);
   assert.equal(f.calls[0].init.redirect, 'error');
-  assert.ok(f.calls[0].init.signal instanceof AbortSignal);
+  assert.equal((f.calls[0].init as FetchInit).timeoutMs, 10_000);
   const body = f.calls[0].body;
   assert.ok(body);
   assert.deepEqual(Object.keys(body).sort(), [

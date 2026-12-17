@@ -265,7 +265,7 @@ test('a closed event that the server accepts from any sender starts the review (
   const t = await build({ ALLOWED_SENDERS: 'someone-else' });
   run(t, KEY + ':ai:plan', 'ai:plan', 'done', clock - 2 * HOUR);
   const store = new DeliveryStore(t.config.dataFile);
-  const server = createApp(t.config, store, undefined, quiet, t.dispatcher);
+  const server = createApp(t.config, store, fetch, quiet, t.dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const raw = JSON.stringify({
     action: 'closed',

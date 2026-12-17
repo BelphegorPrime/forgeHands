@@ -121,7 +121,7 @@ async function setup(t: TestContext, tracing: Tracing, extra: Record<string, str
   await jobs.load();
   const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock.at, undefined, tracing);
   const store = new DeliveryStore(config.dataFile);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const address = server.address();

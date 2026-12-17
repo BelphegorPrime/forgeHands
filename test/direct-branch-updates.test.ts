@@ -396,7 +396,7 @@ test('the webhook turns a push to the default branch into a scheduled look at th
   });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));
@@ -458,7 +458,7 @@ test('the signed default-branch push holds managed, remembered and unclassified 
   jobs.add({ key: repo + '#54:ai:plan', label: 'ai:plan', event: event('ai:plan', 54), status: 'done' });
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const raw = Buffer.from(JSON.stringify(pushPayload()));

@@ -21,6 +21,7 @@ import type { Forge } from '../types/forge.ts';
 import type {
   AttemptRecord,
   DirectConfig,
+  Fetch,
   ForgeEvent,
   Job,
   Json,
@@ -154,7 +155,8 @@ function auditRouteToken(label: string): string {
 // What Scheduler reaches on the dispatcher, and nothing else: the dispatcher satisfies it structurally. Read through the host on every call,
 // so that a test that swaps the config or a fake keeps working.
 export interface SchedulerHost {
-  sendLegacyPreparation?: typeof fetch;
+  /** The application's HTTP client: the legacy release preparation and the reviewer identity of a managed epic go through it. */
+  send: Fetch;
   config: DirectConfig;
   jobs: JobLedger;
   forge: Forge;
@@ -754,7 +756,6 @@ export class Scheduler {
     if (isHeldRelease(this.host.config, job)) {
       if (
         !this.host.config.legacyReleasePreparation ||
-        !this.host.sendLegacyPreparation ||
         !job.heldRelease ||
         job.event.repository.full_name !== this.host.config.legacyReleasePreparation.repository ||
         job.created <= this.host.config.legacyReleasePreparation.from ||
@@ -773,7 +774,7 @@ export class Scheduler {
         {
           config: this.host.config,
           forge: this.host.forge,
-          send: this.host.sendLegacyPreparation,
+          send: this.host.send,
           canProceed,
         },
         job,
@@ -911,7 +912,7 @@ export class Scheduler {
     const managed = job.event.type === 'epic.done' && this.host.config.epicManagedRepos.has(repository.toLowerCase());
     let managedReviewer: { profile: string; secrets: Record<string, string> } | undefined;
     if (managed) {
-      const identity = await verifyReviewerIdentity(this.host.config, repository);
+      const identity = await verifyReviewerIdentity(this.host.config, repository, this.host.send);
       const entry = this.host.config.epicReviewers.get(repository.trim().toLowerCase());
       const secrets = entry ? managedReviewerSecrets(this.host.config, repository, gitConfigGlobal) : null;
       if (!identity.ok || !entry || !secrets) {

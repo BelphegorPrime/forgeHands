@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Fetch } from '../types.ts';
 import { type DecodeIssue, type Decoder, decodeAt, decodeWith } from '../utils/decoder.ts';
 
 export type DecisionProtocol = 'system-one' | 'openai-decisions';
@@ -318,7 +319,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 /** Protocol selection belongs at composition time; instantiation performs no I/O. */
-export function createDecisionClient(config: DecisionClientConfig, request: typeof fetch = fetch): DecisionClient {
+export function createDecisionClient(config: DecisionClientConfig, request: Fetch): DecisionClient {
   const { protocol, model, apiKey, timeoutMs = 10_000 } = config;
   if (!Object.hasOwn(adapters, protocol)) throw new Error('Unsupported decision API protocol');
   const adapter = adapters[protocol];
@@ -340,13 +341,13 @@ export function createDecisionClient(config: DecisionClientConfig, request: type
       validateInput(input);
       const body = JSON.stringify(adapter.encode(input, model));
       if (Buffer.byteLength(body) > MAX_REQUEST) throw new Error('Decision request too large');
-      const deadline = AbortSignal.timeout(timeoutMs);
       let response: Response;
       try {
         response = await request(endpoint.href, {
           method: 'POST',
           redirect: 'error',
-          signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+          timeoutMs,
+          signal,
           headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: 'Bearer ' + apiKey } : {}) },
           body,
         });

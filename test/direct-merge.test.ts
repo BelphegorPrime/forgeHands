@@ -368,7 +368,7 @@ test('the webhook merges an approved agent pull request and says so', async () =
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = async (labels, delivery) => {
     const raw = Buffer.from(JSON.stringify(prPayload(labels)));
@@ -439,7 +439,7 @@ test('the signed approval still merges but holds managed Epic or unknown issue c
     const jobs = new JobStore(join(ctx.dir, 'jobs-' + ctx.appCount++ + '.json'));
     await jobs.load();
     const dispatcher = createDispatcher(config, jobs, forgejo.send, quiet, () => ctx.clock);
-    const server = createApp(config, store, undefined, quiet, dispatcher);
+    const server = createApp(config, store, fetch, quiet, dispatcher);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const raw = Buffer.from(JSON.stringify(prPayload(['ai:approved'])));

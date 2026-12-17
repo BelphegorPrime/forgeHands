@@ -4,7 +4,11 @@ export type Json = any;
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
 
-export type Fetch = typeof fetch;
+/** A fetch request. `timeoutMs` bounds each attempt (see utils/resilient-fetch.ts) and replaces a hand-made AbortSignal.timeout. */
+export type FetchInit = RequestInit & { timeoutMs?: number };
+
+/** The HTTP client of the application: the resilient wrapper around the global fetch, or a double in a test. */
+export type Fetch = (input: string | URL | Request, init?: FetchInit) => Promise<Response>;
 
 export interface Logger {
   error: (...args: unknown[]) => void;

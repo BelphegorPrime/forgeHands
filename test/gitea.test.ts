@@ -250,7 +250,7 @@ test("the Gitea webhook: X-Gitea-Event and X-Gitea-Signature on /webhooks/gitea,
   await jobs.load();
   const send = async () => ({ ok: true, status: 200, json: async () => ({ id: 'c1' }) });
   const dispatcher = createDispatcher(config, jobs, send, quiet);
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const post = (path, headers, body) =>
     fetch('http://127.0.0.1:' + server.address().port + path, {

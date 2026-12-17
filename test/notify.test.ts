@@ -413,7 +413,7 @@ test('a dry run (DRY_RUN) of the dispatcher notifies nobody', async () => {
     fakeForgejo(routes()).send,
     quiet,
     () => clock,
-    Notifier.fromConfig(config),
+    Notifier.fromConfig(config, fetch),
   );
   dispatcher.notifier.channels = [channel];
   await dispatcher.roundsUsedUp({
@@ -644,7 +644,7 @@ test('NOTIFY_IMMEDIATE decides which kinds are sent; the comments are written ei
   assert.equal(none.forgejo.comments().length, 1);
   // Without NOTIFY_IMMEDIATE (today's behaviour) the built notifier wants nothing.
   const config = loadConfig(env({ ...SMTP }));
-  assert.equal(Notifier.fromConfig(config).wants('handover'), false);
+  assert.equal(Notifier.fromConfig(config, fetch).wants('handover'), false);
 });
 
 test('HUMAN_MENTION=0 writes the same comments without the @login and nothing else changes', async () => {

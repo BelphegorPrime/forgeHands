@@ -199,11 +199,8 @@ function answer(data: Record<string, unknown>) {
   return output || wireFailure();
 }
 
-/** A text-only client. Validation prevents consumption of malformed drafts; it does not attest or sandbox a remote profile. */
-export function createReleasePreparationTransport(
-  options: ReleasePreparationEndpoint,
-  send: Fetch = fetch,
-): ReleasePreparationTransport | null {
+/** The endpoint's origin when the settings are valid, else null. Checking needs no client, so the config reader calls this alone. */
+export function releasePreparationOrigin(options: ReleasePreparationEndpoint): URL | null {
   let origin: URL;
   try {
     origin = new URL(options.endpoint);
@@ -224,6 +221,16 @@ export function createReleasePreparationTransport(
     !uuid.test(options.profile)
   )
     return null;
+  return origin;
+}
+
+/** A text-only client. Validation prevents consumption of malformed drafts; it does not attest or sandbox a remote profile. */
+export function createReleasePreparationTransport(
+  options: ReleasePreparationEndpoint,
+  send: Fetch,
+): ReleasePreparationTransport | null {
+  const origin = releasePreparationOrigin(options);
+  if (!origin) return null;
   // Pin the chosen origin, key and profile now; later mutation of config cannot switch a conversation's destination.
   const endpoint = origin.origin;
   const { apiKey, profile } = options;
@@ -233,7 +240,7 @@ export function createReleasePreparationTransport(
       headers: { 'X-Session-API-Key': apiKey, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 10_000,
     });
     return asRecord(await readJsonBody(response, maxResponse, wireFailure));
   }

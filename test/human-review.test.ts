@@ -132,7 +132,7 @@ async function app(extra = {}, st = {}) {
   const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   // Posts a native review event (header name, payload) under a delivery id and returns the status the webhook answered with.
   const post = async (name, payload, id) => {

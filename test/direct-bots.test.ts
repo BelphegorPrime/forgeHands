@@ -243,7 +243,7 @@ test('the webhook lets a bot CI outcome in even when its sender is not in ALLOWE
   );
   const store = new DeliveryStore(config.dataFile);
   await store.load();
-  const server = createApp(config, store, undefined, quiet, dispatcher);
+  const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const send = async (payload, id) => {
