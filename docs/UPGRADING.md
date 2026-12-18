@@ -146,6 +146,11 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 - **Operator acts in the timeline.** Hand-overs to a human, decision answers and expiries, and accepted or refused control actions (drain, pause, resume, limit set or clear) are now events of the timeline. Each is keyed so that a restart adds no second event. A control event names no ticket, and no event holds an operator's reason or a worker's comment. Expect more events per ticket after the upgrade; the 30-day and 10,000-event bounds are unchanged.
 - **Check the read-only endpoint.** After the upgrade, with `STATUS_TOKEN` set, `curl -fsS -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/api/audit?limit=1"` returns 200 and one page. The same request without the token returns 401, and without `STATUS_TOKEN` in the environment the route returns 403, even with `STATUS_PUBLIC=1`. Public status never carries audit records.
 
+## Upgrading to 1.0.0-rc.10: the mounted configuration file
+
+- **Docker writes a config file on first start.** If `/app/data/config.yaml` is missing, ForgeHands writes it with mode `0600`, with safe defaults and the ordinary settings migrated from your environment. Check the file after the first start. An existing file is never replaced.
+- **An existing file takes precedence.** Settings it omits still fall back to the environment. Credentials stay in environment variables. Mount the directory, not the single file. See [the configuration guide](configuration.md).
+
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
 - **The ledger is version 7.** A hold that a risk gate adds in `enforced` mode now also records the pull request's merge base (`risk_merge_base`) and the policy revision (`risk_policy_revision`). Both fields come as a pair, or not at all. Holds written before the upgrade and holds of other kinds keep their shape. Version 6 files load unchanged and are saved as version 7 on the next write.

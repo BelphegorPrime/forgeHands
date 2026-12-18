@@ -7,23 +7,12 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 ### Added
 
 - **GitHub as a full forge kind (`FORGE=github`).** ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies on GitHub, and receives its webhooks at `/webhooks/github` (checked with `X-Hub-Signature-256`). Tags and releases, milestones, file reads and writes, workflow dispatch and reruns are available too. The hotfix checks and the release plan stay off there, because they read Forgejo's own records. Writes honour `DRY_RUN`. Setup is in the README's GitHub section. Existing installations change nothing.
-- **Mounted YAML configuration.** Docker reads `/app/data/config.yaml`; if the file is absent, schema v1 is initialized from supported non-secret environment values and defaults. An existing file takes precedence, with environment fallback for omitted values. Mount the directory, keep credentials in environment variables, and see the [configuration guide](docs/configuration.md). Supported scheduler and run-history settings reload on save; invalid or restart-only edits keep the last valid settings active. Ledger and run-history data formats are unchanged.
+- **Mounted YAML configuration.** Docker reads `/app/data/config.yaml`; if the file is absent, schema v1 is initialized from supported non-secret environment values and defaults. An existing file takes precedence, with environment fallback for omitted values. Mount the directory, keep credentials in environment variables, and see the [configuration guide](docs/configuration.md). Supported scheduler and run-history settings reload on save; invalid or restart-only edits keep the last valid settings active. The ledger moves to version 8; see [docs/UPGRADING.md](docs/UPGRADING.md).
 - **Opt-in release automation for Forgejo.** A signed request can lead to a release proposal and draft PR. The protected tag step requires separate approval and green checks for the exact merged commit, including both image architectures. Publication is not enabled by upgrading. An optional isolated OpenHands profile can help draft release notes without a provider key in ForgeHands.
 - **Hotfixes from the affected release line.** The opt-in workflow verifies the stable Git base, keeps unrelated master changes out, and separates patch publication and forward-porting to master.
 - **Protected npm artifact verification.** Enrolled repositories can wait for an exact version, verify an independently pinned SHA-512 digest, and record durable proof. An optional deployment draft updates one configured pin only after separate approval.
 - **Repository queues and operator controls.** Inspect queue order by repository and use guarded priority controls, scoped pause and drain, and expiring runtime limits when configured.
 - **Run diagnostics.** Optional OTLP trace export, redacted run-history context, ticket usage summaries, and bounded review-risk evidence make runs easier to inspect.
-
-### Fixed
-
-- A new dependency discovered during start preparation defers the worker without leaving an open start record.
-- A cached self-dependency is removed only when a fresh, complete Forgejo dependency read proves it stale. Real and ambiguous dependencies are kept.
-- Provider recovery uses a single trial per tier and does not clear manual ticket holds.
-
-### Release verification
-
-- The isolated release test exercises the signed request through tagging in temporary Git. Wrong commit evidence, failed checks, or a missing architecture prevent tagging.
-- Before a live rollout, follow the [operator-run release candidate check](docs/e2e.md#operator-run-release-candidate-rollout-check) against the exact published digest. This draft and the isolated CI tests are not evidence of a deployed rollout.
 
 ### Changed
 
@@ -31,6 +20,9 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- A new dependency discovered during start preparation defers the worker without leaving an open start record.
+- A cached self-dependency is removed only when a fresh, complete Forgejo dependency read proves it stale. Real and ambiguous dependencies are kept.
+- Provider recovery uses a single trial per tier and does not clear manual ticket holds.
 - **RC proposals accept an Unreleased section.** The proposal renames `## Unreleased` to the new version and keeps its entries, instead of refusing a changelog whose first heading is not the last release.
 
 ## 1.0.0-rc.9
