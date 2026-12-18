@@ -400,20 +400,30 @@ export const runPayload = (
 });
 export const ciEvent = (outcome, extra) =>
   normalizeEvent('action_run_' + outcome, runPayload(outcome, extra), new Set([repo]), [], { ci: CI_ROUTES });
-// the commit status of Forgejo and the calls made to it
+// the Forgejo of buildCi answers every call with `status`; its pull request head follows the CI event being enqueued so the
+// helper keeps modelling a current head without every caller passing one.
 export async function buildCi(status, extra = {}) {
   const config = loadConfig(env(withCi(extra)));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
   const forgejo = [];
+  let head = 'abcdef0123456789';
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
-    forgejo.push({ method: request.method, path: new URL(url).pathname });
+    const path = new URL(url).pathname;
+    forgejo.push({ method: request.method, path });
+    if (path.endsWith('/pulls/34')) return { ok: true, status: 200, json: async () => ({ head: { sha: head } }) };
     if (status === 'error') return { ok: false, status: 500 };
     return { ok: true, status: 200, json: async () => status };
   };
-  return { config, jobs, forgejo, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);
+  const enqueue = dispatcher.enqueue.bind(dispatcher);
+  dispatcher.enqueue = async (event, options) => {
+    if (event?.ci?.commit_sha) head = event.ci.commit_sha;
+    return enqueue(event, options);
+  };
+  return { config, jobs, forgejo, dispatcher };
 }
 export const MERGE = { 'owner/hello': { deny: ['compose.yaml', '.github/**', 'docs/**/*.secret'] } };
 export const withMerge = (extra = {}) => withCi({ MERGE_POLICY: JSON.stringify(MERGE), ...extra });
@@ -525,11 +535,12 @@ export async function buildCiWithHead(head, status = { state: 'success', total_c
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
-    return {
-      ok: true,
-      status: 200,
-      json: async () => (path.endsWith('/pulls/34') ? { head: { sha: current() } } : status),
-    };
+    if (path.endsWith('/pulls/34')) {
+      const sha = current();
+      if (!sha) return { ok: false, status: 503 };
+      return { ok: true, status: 200, json: async () => ({ head: { sha } }) };
+    }
+    return { ok: true, status: 200, json: async () => status };
   };
   return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
