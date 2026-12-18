@@ -897,9 +897,34 @@ export class Scheduler {
       delete job.waiting_for_files;
     }
     // A head that moved while the job waited (or a pull request/ticket that closed) makes the CI outcome stale: it starts no work.
-    if (job.event.ci && job.event.pull_request && (await this.host.isStale(job.event))) {
-      this.host.jobs.remove(job.id);
-      return true;
+    // A queued fix round also needs a readable head matching the failed commit; an unavailable head defers the job.
+    if (job.event.ci && job.event.pull_request) {
+      if (await this.host.isStale(job.event)) {
+        this.host.jobs.remove(job.id);
+        return true;
+      }
+      if (this.host.config.routes.get(job.label)?.kind === 'ci_failure') {
+        let head: string | undefined;
+        if (this.host.config.forgeAccess) {
+          try {
+            const pull = await this.host.forge.getPull(
+              job.event.repository.full_name,
+              job.event.pull_request.number,
+            );
+            head = pull?.head?.sha;
+          } catch (error) {
+            this.host.logger.error(
+              'could not read the head of #' + job.event.pull_request.number + ':',
+              error.message,
+            );
+          }
+        }
+        if (!head) return false;
+        if (head !== job.event.ci.commit_sha) {
+          this.host.jobs.remove(job.id);
+          return true;
+        }
+      }
     }
     if (
       job.event.ci &&

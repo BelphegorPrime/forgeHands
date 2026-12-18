@@ -78,7 +78,12 @@ test('a red commit of a bot pull request starts nothing unless BOT_FIX_ROUNDS is
 });
 
 test('a green bot commit starts the review once per commit, with a prompt for dependency updates; the ledger key is per pull request', async () => {
-  const { dispatcher, jobs } = await buildCi({ state: 'success', total_count: 2 }, BOT);
+  let head = 'abcdef0123456789';
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'success', total_count: 2 },
+    BOT,
+  );
   const e = botEvent('success');
   assert.equal((await dispatcher.enqueue(e, { wake: false })).status, 'queued');
   assert.equal((await dispatcher.enqueue(e, { wake: false })).status, 'duplicate_job');
@@ -100,8 +105,9 @@ test('a green bot commit starts the review once per commit, with a prompt for de
   // the same commit is not reviewed twice, a new commit is (once the run is over)
   ctx.states[jobs.list()[0].conversation_id] = 'finished';
   await dispatcher.tick();
+  head = 'ffffff0123456789';
   assert.equal(
-    (await dispatcher.enqueue(botEvent('success', { sha: 'ffffff0123456789' }), { wake: false })).status,
+    (await dispatcher.enqueue(botEvent('success', { sha: head }), { wake: false })).status,
     'queued',
   );
   assert.equal(dispatcher.rounds(e), 0);
@@ -166,6 +172,29 @@ test('a red bot commit whose head moves after it was queued starts no fix round'
   await dispatcher.tick();
   assert.equal(starts().length, 0);
   assert.equal(jobs.list().filter((job) => job.label === 'ci:failure').length, 0);
+});
+
+test('a queued red bot commit waits while its head is unavailable and starts once the head is confirmed', async () => {
+  const failed = '1111111100';
+  let head = failed;
+  const { dispatcher, jobs } = await buildCiWithHead(
+    () => head,
+    { state: 'failure', total_count: 1 },
+    { ...BOT, BOT_FIX_ROUNDS: '1' },
+  );
+  assert.equal(
+    (await dispatcher.enqueue(botEvent('failure', { sha: failed }, { ...BOT_RULES, fixRounds: 1 }), { wake: false }))
+      .status,
+    'queued',
+  );
+  head = undefined;
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.equal(jobs.list('queued').filter((job) => job.label === 'ci:failure').length, 1);
+  head = failed;
+  await dispatcher.tick();
+  assert.equal(starts().length, 1);
+  assert.match(starts()[0].body.initial_message.content[0].text, /Its CI failed: workflow ci\.yaml/);
 });
 
 test('a review of a bot pull request that asks for changes is handed to a human when no worker fixes it', async () => {
