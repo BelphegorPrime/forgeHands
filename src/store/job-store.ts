@@ -636,7 +636,7 @@ export class JobStore {
 }
 
 // The version of the ledger file this code writes and reads.
-export const LEDGER_VERSION = 7;
+export const LEDGER_VERSION = 8;
 
 // The steps from one version of the ledger file to the next: MIGRATIONS[n] turns a version n file into a version n + 1 file. A change to the
 // file format bumps LEDGER_VERSION and adds its step here, with a test that loads a file of the old version (test/ledger-file.test.ts).
@@ -668,6 +668,8 @@ const MIGRATIONS: Record<number, (content: Json) => Json> = {
         },
   // Holds keep their shape: the risk fields (risk_merge_base, risk_policy_revision) are optional and only enforced risk holds write them.
   6: (content) => content,
+  // Release ticket deployment evidence is optional; older rows stay as they are without invented fields.
+  7: (content) => content,
 };
 
 // Brings a parsed ledger file to LEDGER_VERSION. Every object file since v0.2.5 says `version: 2`; one without a version is still taken as 2, as it
