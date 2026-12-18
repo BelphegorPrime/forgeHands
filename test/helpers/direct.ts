@@ -514,18 +514,24 @@ export function wipThenClean(turnsTrueAt) {
   });
   return { routes, reads: () => reads };
 }
-// the Forgejo of buildCi answers every call with `status`; this one answers the pull request with its head commit
-export async function buildCiWithHead(head, status = { state: 'success', total_count: 1 }) {
-  const config = loadConfig(env(withCi()));
+// the Forgejo of buildCi answers every call with `status`; this one answers the pull request with its head commit, which may
+// be a function when the head moves between events.
+export async function buildCiWithHead(head, status = { state: 'success', total_count: 1 }, extra = {}) {
+  const config = loadConfig(env(withCi(extra)));
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
   const api = fakeApi();
+  const current = () => (typeof head === 'function' ? head() : head);
   const send = async (url, request) => {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
-    return { ok: true, status: 200, json: async () => (path.endsWith('/pulls/34') ? { head: { sha: head } } : status) };
+    return {
+      ok: true,
+      status: 200,
+      json: async () => (path.endsWith('/pulls/34') ? { head: { sha: current() } } : status),
+    };
   };
-  return { jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
+  return { config, jobs, dispatcher: createDispatcher(config, jobs, send, quiet, () => ctx.clock) };
 }
 // ---- epic flow: issues wait for their dependencies, an epic is reviewed when its last dependency closes
 export const withEpic = (extra = {}) => ({
