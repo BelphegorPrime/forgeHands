@@ -285,9 +285,12 @@ test('a planner question survives a restart and only the operator can restart it
   assert.equal(run.status().waiting_for_human.length, 1);
   ctx.clock += 1000;
   assert.equal(await run.answer('marcel'), 'queued');
+  await run.tick();
+  assert.equal(starts().length, 2, 'the operator answer starts the planner again');
   assert.equal(await run.answer('marcel'), 'duplicate_comment');
   assert.equal(run.status().waiting_for_human.length, 0);
   assert.equal(run.jobs.list().at(-1).event.plan_answer, true);
+  await run.finish();
 });
 
 test('a hold hides the question and prevents restarting it on an operator answer', async () => {
@@ -298,9 +301,13 @@ test('a hold hides the question and prevents restarting it on an operator answer
   run.jobs.setLabels('owner/hello#26', ['ai:plan', 'ai:hold'], ctx.clock);
   assert.equal(run.status().waiting_for_human.length, 0);
   assert.equal(await run.answer('marcel'), 'plan_stopped');
+  await run.tick();
+  assert.equal(starts().length, 1, 'the held planner is not started again by the operator answer');
   assert.equal(run.jobs.list().length, 1);
   run.jobs.markClosed('owner/hello#26');
   run.jobs.setLabels('owner/hello#26', ['ai:plan'], ctx.clock);
+  await run.tick();
+  assert.equal(starts().length, 1);
   assert.equal(run.status().waiting_for_human.length, 0);
 });
 
