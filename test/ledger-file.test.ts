@@ -1524,6 +1524,109 @@ test('a large audit batch commits without exceeding the argument limit', async (
   assert.deepEqual(saved.audit.gaps, snapshot.gaps, 'disk and snapshot agree after a large commit');
 });
 
+test('a version 7 ledger keeps a legacy release deployment without inventing artifact evidence', async () => {
+  const key = 'a'.repeat(64);
+  const legacy = {
+    state: 'deployment_proposed',
+    repository: 'owner/hello',
+    tag: 'v1.2.0',
+    commitSha: 'b'.repeat(40),
+    updatedAt: NOW,
+    pullRequest: 7,
+    deployment: { repository: 'team/infra', pullRequest: 40 },
+  };
+  const ledger = { ...fullLedger(), version: 7, meta: { ...fullLedger().meta, release_tickets: { [key]: legacy } } };
+  const { saved } = await roundTrip(ledger);
+  assert.equal(saved.version, LEDGER_VERSION);
+  assert.deepEqual(saved.meta.release_tickets[key], legacy);
+  assert.equal(Object.hasOwn(saved.meta.release_tickets[key].deployment, 'artifactIdentity'), false);
+  const reloaded = new JobStore(join(dir, 'jobs.json'), { error() {} });
+  await reloaded.load();
+  assert.deepEqual(reloaded.meta.release_tickets[key], legacy);
+});
+
+test('release ticket deployment evidence survives reload while malformed evidence drops only its row', async () => {
+  const file = join(dir, 'jobs.json');
+  const key = (char) => char.repeat(64);
+  const base = {
+    state: 'deployment_proposed',
+    repository: 'owner/hello',
+    tag: 'v1.2.0',
+    commitSha: 'b'.repeat(40),
+    updatedAt: NOW,
+    pullRequest: 7,
+  };
+  const identity = 'ghcr.io/team/app@sha256:' + 'c'.repeat(64);
+  const rows = {
+    [key('1')]: { ...base, deployment: { repository: 'team/infra', pullRequest: 40, artifactIdentity: identity } },
+    [key('2')]: {
+      ...base,
+      deployment: {
+        repository: 'team/infra',
+        pullRequest: 41,
+        artifactIdentity: '@team/app@1.2.0 (' + 'sha512-' + 'A'.repeat(86) + '==)',
+        observation: { mergeSha: 'd'.repeat(40), state: 'deployment_succeeded' },
+      },
+    },
+    [key('3')]: {
+      ...base,
+      deployment: {
+        repository: 'team/infra',
+        pullRequest: 42,
+        observation: { mergeSha: 'd'.repeat(40), state: 'configuration_merged' },
+      },
+    },
+    [key('4')]: {
+      ...base,
+      deployment: {
+        repository: 'team/infra',
+        pullRequest: 43,
+        observation: { mergeSha: 'd'.repeat(40), state: 'deployment_failed' },
+      },
+    },
+    [key('5')]: { ...base, deployment: { repository: 'team/infra', pullRequest: 44, artifactIdentity: 42 } },
+    [key('6')]: {
+      ...base,
+      deployment: {
+        repository: 'team/infra',
+        pullRequest: 45,
+        observation: { mergeSha: 'd'.repeat(40), state: 'other' },
+      },
+    },
+    [key('7')]: {
+      ...base,
+      deployment: {
+        repository: 'team/infra',
+        pullRequest: 46,
+        observation: { state: 'deployment_succeeded' },
+      },
+    },
+  };
+  await writeFile(
+    file,
+    JSON.stringify({
+      ...fullLedger(),
+      version: 7,
+      meta: { ...fullLedger().meta, release_tickets: rows },
+    }),
+  );
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  await store.persist(NOW);
+  const reloaded = new JobStore(file, { error() {} });
+  await reloaded.load();
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.version, LEDGER_VERSION);
+  const expected = {
+    [key('1')]: rows[key('1')],
+    [key('2')]: rows[key('2')],
+    [key('3')]: rows[key('3')],
+    [key('4')]: rows[key('4')],
+  };
+  assert.deepEqual({ ...reloaded.meta.release_tickets }, expected);
+  assert.deepEqual(saved.meta.release_tickets, expected);
+});
+
 test('a version 6 ledger keeps its holds as they are, legacy or with a complete risk pair, and drops a half risk pair', async () => {
   const base = { repository: 'owner/hello', number: 4, sha: 'abc', since: NOW, merge_after: null, check_at: NOW };
   const { store, saved } = await roundTrip({

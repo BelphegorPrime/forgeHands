@@ -93,9 +93,9 @@ const providerBlock = z
   .refine((block) => (block.subject === 'pull') === (block.head !== null));
 
 // Every version of the file, from version 2 (the oldest one loadable) to LEDGER_VERSION. The migrations since then only added optional
-// fields or defaults (waiting_for_local, audit), and no checked field changed type, so each version checks the same shape.
-// When a format bump changes a checked field, give the new version its own schema here and keep the old entries as they are,
-// since older files are still read through them. A test fails if a version up to LEDGER_VERSION has no entry.
+// fields or defaults (waiting_for_local, audit, deployment evidence), and no checked field changed type, so each version checks the
+// same shape. When a format bump changes a checked field, give the new version its own schema here and keep the old entries as they
+// are, since older files are still read through them. A test fails if a version up to LEDGER_VERSION has no entry.
 export const LEDGER_SCHEMAS = {
   2: envelope,
   3: envelope,
@@ -103,6 +103,7 @@ export const LEDGER_SCHEMAS = {
   5: envelope,
   6: envelope,
   7: envelope,
+  8: envelope,
 } as const;
 
 // Validates with the schema and returns the value as it was read, unknown fields included, as the store has always kept it.

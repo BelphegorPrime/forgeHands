@@ -12,6 +12,13 @@ import { type TicketJournal, type TicketRecord } from './ticket-journal.ts';
 /** How often the waiting releases are looked at. A pass reads the registry once per tag form; it is not a retry loop. */
 const artifactWatchIntervalMs = 60_000;
 
+// The immutable identity of a verified artifact, saved as evidence beside the deployment pull request.
+function verifiedArtifactIdentity(result: Extract<ArtifactResult, { status: 'found' }>): string {
+  return result.kind === 'container'
+    ? result.image + '@' + result.digest
+    : result.package + '@' + result.version + ' (' + result.integrity + ')';
+}
+
 export interface ArtifactWatchDeps {
   journal: TicketJournal;
   /** The instance the release tickets were written for (the journal key). */
@@ -137,7 +144,11 @@ export class ArtifactWatch {
     }
     await this.journal(record, {
       state: 'deployment_proposed',
-      deployment: { repository: outcome.repository, pullRequest: outcome.pullRequest },
+      deployment: {
+        repository: outcome.repository,
+        pullRequest: outcome.pullRequest,
+        artifactIdentity: verifiedArtifactIdentity(result),
+      },
     });
     // The link is a plain comment: the human is not mentioned for a proposal that needs no decision yet.
     const link = deps.forgeUrl

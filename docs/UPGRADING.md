@@ -153,6 +153,12 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 - **What changes after the upgrade.** Before a merge in `enforced` mode, ForgeHands reads the pull request again. If its head or merge base no longer matches the assessed record, the merge is refused with `risk_stale` and nothing is merged. A risk hold starts again when its base or the policy revision changes.
 - **Rollback is not compatible.** A ForgeHands below this version refuses a version 7 file with the message that it was written by a newer ForgeHands. To roll back, stop ForgeHands, restore the backup taken before the upgrade, and start the older version. Changes made after the backup are lost. Do not edit the file's version to bypass the check.
 
+## Upgrading to ledger version 8: deployment proposals record the artifact
+
+- **The ledger is version 8.** A deployment proposal that ForgeHands creates or adopts now also records the verified artifact identity (`artifactIdentity` on the release ticket's deployment record). Version 7 files load unchanged and are saved as version 8 on the next write. Release tickets written before the upgrade get no invented identity.
+- **Before you upgrade,** stop ForgeHands and back up the ledger (`JOBS_FILE`, normally `jobs.json`).
+- **Rollback is not compatible.** A ForgeHands below this version refuses a version 8 file with the message that it was written by a newer ForgeHands. To roll back, stop ForgeHands, restore the backup taken before the upgrade, and start the older version. Changes made after the backup are lost. Do not edit the file's version to bypass the check.
+
 ## Upgrading to ledger version 4
 
 - Before starting the new version, stop ForgeHands and back up the configured ledger (`JOBS_FILE`, normally `jobs.json`).

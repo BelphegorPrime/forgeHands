@@ -94,7 +94,8 @@ function watchOf(journal, forge, overrides = {}) {
 }
 
 test('an artifact found under the second tag form proposes the deployment and links it on the release pull request', async (t) => {
-  const journal = new TicketJournal(await journalLedger(t));
+  const jobs = await journalLedger(t);
+  const journal = new TicketJournal(jobs);
   await waitingRelease(journal);
   const { forge, state } = infraForge(yaml);
   const registry = containerRegistry({ '1.2.0-rc.1': digest });
@@ -104,7 +105,18 @@ test('an artifact found under the second tag form proposes the deployment and li
   assert.deepEqual(registry.requests, ['/v2/team/app/manifests/v1.2.0-rc.1', '/v2/team/app/manifests/1.2.0-rc.1']);
   const record = await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
   assert.equal(record.state, 'deployment_proposed');
-  assert.deepEqual(record.deployment, { repository: 'team/infra', pullRequest: 40 });
+  const evidence = {
+    repository: 'team/infra',
+    pullRequest: 40,
+    artifactIdentity: 'ghcr.io/team/app@' + digest,
+  };
+  assert.deepEqual(record.deployment, evidence);
+  const reloaded = new JobStore(jobs.file, quiet);
+  await reloaded.load();
+  assert.deepEqual(
+    (await new TicketJournal(reloaded).read('default', 'team/app', 'v1.2.0-rc.1', srcSha)).deployment,
+    evidence,
+  );
   assert.equal(state.pulls.length, 1);
   assert.equal(state.pulls[0].title, 'feat(app): app v1.2.0-rc.1');
   const [repository, number, body] = state.comments[0];
@@ -112,6 +124,28 @@ test('an artifact found under the second tag form proposes the deployment and li
   assert.match(body, /https:\/\/forge\.example\/team\/infra\/pulls\/40/);
   assert.doesNotMatch(body, /@/, 'the link comment names nobody');
   assert.deepEqual(handovers, []);
+});
+
+test('an existing matching deployment pull request is adopted with its artifact evidence and not opened again', async (t) => {
+  const journal = new TicketJournal(await journalLedger(t));
+  await waitingRelease(journal);
+  const { forge, state } = infraForge(yaml);
+  const registry = containerRegistry({ '1.2.0-rc.1': digest });
+  await watchOf(journal, forge, { send: registry.send }).watch.pass();
+  const proposalWrites = state.writes.filter(([name]) => name === 'writeFile' || name === 'createPull').length;
+
+  // A fresh wait for the same release finds the existing pull request instead of opening a second one.
+  await waitingRelease(journal);
+  await watchOf(journal, forge, { send: registry.send }).watch.pass();
+  const record = await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
+  assert.equal(record.state, 'deployment_proposed');
+  assert.deepEqual(record.deployment, {
+    repository: 'team/infra',
+    pullRequest: 40,
+    artifactIdentity: 'ghcr.io/team/app@' + digest,
+  });
+  assert.equal(state.pulls.length, 1);
+  assert.equal(state.writes.filter(([name]) => name === 'writeFile' || name === 'createPull').length, proposalWrites);
 });
 
 test('a missing artifact is looked at until the deadline, then the release is handed to the human', async (t) => {
@@ -154,6 +188,11 @@ test('a restart continues the same wait from the journal, with the same deadline
   const record = await afterRestart.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
   assert.equal(record.state, 'deployment_proposed');
   assert.equal(record.deadline, t0 + 60 * minute);
+  assert.deepEqual(record.deployment, {
+    repository: 'team/infra',
+    pullRequest: 40,
+    artifactIdentity: 'ghcr.io/team/app@' + digest,
+  });
   assert.equal(state.pulls.length, 1);
 });
 
@@ -183,6 +222,7 @@ test('a deployment whose pin line is not found is handed over with its reason, a
   const record = await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
   assert.equal(record.state, 'deployment_blocked');
   assert.equal(record.reason, 'deployment_pin_missing_or_ambiguous');
+  assert.equal(record.deployment, undefined);
   assert.deepEqual(state.writes, []);
   assert.equal(handovers[0].reason, 'deployment_blocked');
 });
@@ -194,7 +234,9 @@ test('a dry run reads no registry and writes nothing while a release waits', asy
   const { watch, handovers } = watchOf(journal, forge, { send: nothing, dry: true, now: () => t0 + minute });
 
   assert.equal(await watch.pass(), 0);
-  assert.equal((await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha)).state, 'awaiting_artifact');
+  const record = await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
+  assert.equal(record.state, 'awaiting_artifact');
+  assert.equal(record.deployment, undefined);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(handovers, []);
 });
@@ -319,7 +361,13 @@ test('an npm package is found under its version when its tarball hashes to the i
     now: () => t0 + minute,
   });
   await watch.pass();
-  assert.equal((await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha)).state, 'deployment_proposed');
+  const record = await journal.read('default', 'team/app', 'v1.2.0-rc.1', srcSha);
+  assert.equal(record.state, 'deployment_proposed');
+  assert.deepEqual(record.deployment, {
+    repository: 'team/infra',
+    pullRequest: 40,
+    artifactIdentity: '@team/app@1.2.0-rc.1 (' + integrity + ')',
+  });
   assert.equal(state.writes.filter(([name]) => name === 'createPull').length, 1);
   assert.equal(state.pulls[0].title, 'feat(app): app v1.2.0-rc.1');
   assert.deepEqual(handovers, []);
