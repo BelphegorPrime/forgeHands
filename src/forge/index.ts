@@ -17,21 +17,27 @@ type ForgeConfig = Pick<Config, 'forge' | 'timeoutMs' | 'dryRun' | 'dryRunRepos'
 
 // The lowest layer: one HTTP call with the forge's credentials. DRY_RUN stops writes here and API errors are counted here.
 export function createTransport(config: ForgeConfig, send: Fetch, dry: DryLog = new DryLog()): Transport {
-  if (config.forge === 'github') {
-    // FORGE_URL is the API base of the GitHub instance (https://api.github.com for github.com); the token is the forge token.
-    return githubTransport(
-      {
-        token: config.forgeAccess?.token,
-        baseUrl: config.forgeAccess?.url,
-        timeoutMs: config.timeoutMs,
-        dryRun: config.dryRun,
-        dryRunRepos: config.dryRunRepos,
-      },
-      send,
-      dry,
-    );
+  switch (config.forge) {
+    case 'github':
+      // FORGE_URL is the API base of the GitHub instance (https://api.github.com for github.com); the token is the forge token.
+      return githubTransport(
+        {
+          token: config.forgeAccess?.token,
+          baseUrl: config.forgeAccess?.url,
+          timeoutMs: config.timeoutMs,
+          dryRun: config.dryRun,
+          dryRunRepos: config.dryRunRepos,
+        },
+        send,
+        dry,
+      );
+    case 'gitlab':
+      return gitlabTransport(config, send, dry);
+    case 'forgejo':
+    case 'gitea':
+    default:
+      return forgejoTransport(config, send, dry);
   }
-  return config.forge === 'gitlab' ? gitlabTransport(config, send, dry) : forgejoTransport(config, send, dry);
 }
 
 // A forge over a transport. The owner (Dispatcher, Merger, Reminder) passes its own, so a test can replace the wire and keep the paths.
