@@ -22,6 +22,8 @@ Each phase is one pull request and keeps the suite green.
 3. **Write path, and `github` in `FORGES`.** Comments, labels, closing and reopening, merges, reviews, branch updates, reruns and dispatches. Every write goes through the transport, so `DRY_RUN` applies.
 4. **Optional capabilities.** Releases and tags, milestones, action run lists for the hotfix checks, dependencies, file reads and writes. Each one is added only when it can be read completely; otherwise it stays absent.
 
+   Status: done, with these members left absent. `actionRun` and `actionRunJobs` (the hotfix checks read Forgejo's run records: workflow id, trigger user, event payload), `readVerifiedReleaseRange`, `getReleaseIssue`, `releaseDependencies` and `dispatchReleaseProposal` (the release plan), `syncMirrors` (GitHub is not a push-mirror source), `riskCommitStatus` (no complete risk evidence) and `deployKey` (GitHub does not send the fingerprint the caller checks). The core refuses those paths on GitHub.
+
 ## Consequences
 
 - A GitHub repository can be routed to ForgeHands directly. The operator must configure a token and a webhook secret per instance, and the token needs the rights of the capabilities it is used for.
