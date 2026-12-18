@@ -24,6 +24,7 @@ let clock;
 let logs;
 let openhands;
 let world;
+let dispatchers;
 let counter = 0;
 const logger = {
   error(...args) {
@@ -147,6 +148,7 @@ async function build(extra = {}) {
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
   const dispatcher = createDispatcher(config, jobs, send, logger, () => clock);
+  dispatchers.push(dispatcher);
   return { config, jobs, dispatcher };
 }
 // A ledger job: a run on issue `issue` (or on the pull request `pr` with the commit `commit` of a review), in `status`.
@@ -177,9 +179,15 @@ beforeEach(async () => {
   clock = Date.parse('2026-11-18T12:00:00Z');
   logs = [];
   openhands = [];
+  dispatchers = [];
   world = freshWorld();
 });
-afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+afterEach(async () => {
+  // A sweep start wakes the dispatcher in the background. Drain those passes before the next test replaces the fake
+  // Forgejo and OpenHands, or a previous fixture's job would start a review in the next test's list.
+  await Promise.all(dispatchers.map((dispatcher) => dispatcher.exclusive(() => Promise.resolve())));
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
 
 test('levelUp #71: a round that rebased and ended without a commit leaves the new head unreviewed; the sweep starts exactly one review for it', async () => {
   const t = await build();
@@ -210,7 +218,43 @@ test('a pull request with approved, changes, blocked or hold is skipped', async 
     const t = await build({ TWO_KEYS_HOLD_MINUTES: '0' });
     world = freshWorld();
     world.pulls = [pull(34, NEW, { labels: [{ name: label }] })];
+    let enqueued = 0;
+    t.dispatcher.sweep.enqueue = async () => {
+      enqueued += 1;
+      return { status: 'queued' };
+    };
     assert.equal(await t.dispatcher.sweep.run(), 0, label);
+    assert.equal(enqueued, 0, label + ' never reaches enqueue');
+    assert.deepEqual(t.jobs.list(), [], label + ' queues no job');
+    assert.equal(reviews().length, 0);
+  }
+});
+
+test('configured approved, changes, blocked and hold labels are skipped for ordinary review', async () => {
+  const routes = {
+    'ai:ready': { profile: REVIEWER, tier: 'free' },
+    'team/changes': { profile: REVIEWER, tier: 'free', on: 'pull_request' },
+    'pr:conflict': { profile: REVIEWER, tier: 'free', on: 'conflict' },
+    'ci:success': { profile: REVIEWER, tier: 'strong', max_iterations: 60, on: 'ci_success' },
+  };
+  for (const label of ['team/approved', 'team/changes', 'team/blocked', 'team/hold']) {
+    const t = await build({
+      APPROVED_LABEL: 'team/approved',
+      BLOCKED_LABEL: 'team/blocked',
+      HOLD_LABEL: 'team/hold',
+      LABEL_ROUTES: JSON.stringify(routes),
+      TWO_KEYS_HOLD_MINUTES: '0',
+    });
+    world = freshWorld();
+    world.pulls = [pull(34, NEW, { labels: [{ name: label }] })];
+    let enqueued = 0;
+    t.dispatcher.sweep.enqueue = async () => {
+      enqueued += 1;
+      return { status: 'queued' };
+    };
+    assert.equal(await t.dispatcher.sweep.run(), 0, label);
+    assert.equal(enqueued, 0, label + ' never reaches enqueue');
+    assert.deepEqual(t.jobs.list(), [], label + ' queues no job');
     assert.equal(reviews().length, 0);
   }
 });
@@ -398,6 +442,11 @@ function approvedWorld(files = ['src/a.mjs'], labels = ['ai:approved']) {
 test('approval safety net: an approved, green pull request with an OK verdict that is not merged is handed to the merger; the merge follows', async () => {
   const t = await build(APPROVAL_ENV);
   const merges = approvedWorld();
+  let enqueued = 0;
+  t.dispatcher.sweep.enqueue = async () => {
+    enqueued += 1;
+    return { status: 'queued' };
+  };
   await t.dispatcher.sweep.run();
   assert.equal(merges.length, 1, 'the pull request is merged');
   assert.ok(
@@ -410,6 +459,7 @@ test('approval safety net: an approved, green pull request with an OK verdict th
     ),
   );
   assert.ok(logs.includes('owner/hello#34: merged (' + NEW.slice(0, 7) + ')'));
+  assert.equal(enqueued, 0, 'the safety net starts no review elsewhere');
   assert.equal(reviews().length, 0, 'an approved pull request starts no review');
 });
 
@@ -453,6 +503,38 @@ test('approval safety net: a held, blocked, protected or unverdicted pull reques
   world.routes['GET /issues/34/comments'] = [];
   await unverdicted.dispatcher.sweep.run();
   assert.equal(noVerdict.length, 0, 'no OK verdict for the head: nothing is merged');
+});
+
+test('approval safety net: a stale verdict or pending CI is ineligible and starts no review', async () => {
+  for (const [why, setup] of [
+    [
+      'stale verdict',
+      (target) => {
+        target.routes['GET /issues/34/comments'] = [
+          { created_at: '2026-11-15T09:00:00Z', user: { login: 'reviewer' }, body: VERDICT },
+        ];
+      },
+    ],
+    [
+      'pending CI',
+      (target) => {
+        target.statuses[NEW] = { state: 'pending', total_count: 2 };
+      },
+    ],
+  ]) {
+    const t = await build(APPROVAL_ENV);
+    const merges = approvedWorld(['src/a.mjs']);
+    let enqueued = 0;
+    t.dispatcher.sweep.enqueue = async () => {
+      enqueued += 1;
+      return { status: 'queued' };
+    };
+    setup(world);
+    assert.equal(await t.dispatcher.sweep.run(), 0, why);
+    assert.equal(merges.length, 0, why + ' does not merge');
+    assert.equal(enqueued, 0, why + ' starts no review');
+    assert.equal(reviews().length, 0, why + ' starts no review');
+  }
 });
 
 test('approval safety net: a pull request whose ledger hold is running is left to the hold timer', async () => {
