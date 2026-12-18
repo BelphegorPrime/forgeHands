@@ -42,12 +42,17 @@ export function createTransport(config: ForgeConfig, send: Fetch, dry: DryLog = 
 
 // A forge over a transport. The owner (Dispatcher, Merger, Reminder) passes its own, so a test can replace the wire and keep the paths.
 export function createForge(config: Pick<Config, 'forge'>, call: Transport): Forge {
-  if (config.forge === 'github') return new GitHubForge(call);
-  return config.forge === 'gitlab'
-    ? new GitlabForge(call)
-    : config.forge === 'gitea'
-      ? new GiteaForge(call)
-      : new ForgejoForge(call);
+  switch (config.forge) {
+    case 'github':
+      return new GitHubForge(call);
+    case 'gitlab':
+      return new GitlabForge(call);
+    case 'gitea':
+      return new GiteaForge(call);
+    case 'forgejo':
+    default:
+      return new ForgejoForge(call);
+  }
 }
 
 // A forge of the configured server that acts with another credential (the priority enrollment, the identity check of a token). The
@@ -63,10 +68,15 @@ export function createConfiguredForge(config: ForgeConfig, send: Fetch, dry?: Dr
 
 // The paths an agent calls itself, for the prompts: they need no connection, only the kind of forge.
 export function agentApi(config: Pick<Config, 'forge'>, repository: string): AgentApi {
-  if (config.forge === 'github') return githubAgentApi(repository);
-  return config.forge === 'gitlab'
-    ? gitlabAgentApi(repository)
-    : config.forge === 'gitea'
-      ? giteaAgentApi(repository)
-      : forgejoAgentApi(repository);
+  switch (config.forge) {
+    case 'github':
+      return githubAgentApi(repository);
+    case 'gitlab':
+      return gitlabAgentApi(repository);
+    case 'gitea':
+      return giteaAgentApi(repository);
+    case 'forgejo':
+    default:
+      return forgejoAgentApi(repository);
+  }
 }
