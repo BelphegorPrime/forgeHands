@@ -1,7 +1,37 @@
-// PROTOTYPE: a read-only GitHub client for the hotfix mirror check. It is not in FORGES and createForge does not build it, so no
-// configuration can route a repository to it. Only the two action run reads are implemented; every other member throws, so it cannot write.
-import type { AgentApi, Forge, PagedRead, Transport } from '../../types/forge.ts';
+// A GitHub client in phases (docs/adr/github-forge.md). Phase 1: the read members are implemented and checked against recorded answers.
+// It is not in FORGES yet, so no configuration can route a repository to it. The writes still throw: they come in phase 3.
+import type {
+  AgentApi,
+  ChangedFile,
+  Comment,
+  Compare,
+  CommitStatus,
+  Forge,
+  Issue,
+  Label,
+  ListPullsOptions,
+  PagedRead,
+  PullRequest,
+  Subject,
+  Transport,
+} from '../../types/forge.ts';
 import type { Fetch, Json, NormalizedEvent } from '../../types.ts';
+import {
+  type GhCheckRun,
+  type GhComment,
+  type GhIssue,
+  type GhLabel,
+  type GhLegacyStatus,
+  type GhPull,
+  GITHUB_WIP,
+  combinedStatus,
+  mapChangedFile,
+  mapComment,
+  mapIssue,
+  mapLabel,
+  mapPull,
+  readAllPages,
+} from './read.ts';
 
 const apiBase = 'https://api.github.com';
 // owner/name as GitHub allows them in lower case. The name goes into a URL path, so "." and ".." are refused too (they would leave /repos/).
@@ -54,6 +84,13 @@ export function githubTransport(config: GitHubTransportConfig, send: Fetch): Tra
   };
 }
 
+// An object answer; anything else is a broken answer and throws, so a read never returns a value of the wrong shape.
+function objectAnswer<T>(value: Json | null, what: string): T {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('github_answer_invalid ' + what);
+  return value as unknown as T;
+}
+
 function unsupported(): never {
   throw new Error('github_prototype_unsupported');
 }
@@ -73,6 +110,162 @@ export class GitHubForge implements Forge {
       next = paging.next;
     });
     return { body, total: null, next };
+  }
+
+  // Reads. Each answer is mapped by ./read.ts; a list is read in full or the call throws, so a partial list never looks complete.
+  async getRepository(repository: string): Promise<{ full_name?: string; default_branch: string }> {
+    const body = objectAnswer<{ full_name?: string; default_branch?: string }>(
+      await this.call(repository, 'GET', ''),
+      'repository',
+    );
+    if (typeof body.default_branch !== 'string') throw new Error('github_answer_invalid repository');
+    return { full_name: body.full_name?.toLowerCase(), default_branch: body.default_branch };
+  }
+
+  async getPull(repository: string, number: number): Promise<PullRequest> {
+    const path = '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid');
+    return mapPull(objectAnswer<GhPull>(await this.call(repository, 'GET', path), path));
+  }
+
+  async listPulls(repository: string, options: ListPullsOptions): Promise<PullRequest[]> {
+    const search = new URLSearchParams({
+      state: options.state,
+      per_page: String(Math.min(options.limit, 100)),
+      page: String(options.page ?? 1),
+      sort: options.sort === 'recentupdate' ? 'updated' : 'created',
+      direction: 'desc',
+    });
+    const page = await this.listPage<GhPull>(repository, '/pulls?' + search.toString());
+    return page.items.map(mapPull);
+  }
+
+  async pullFiles(repository: string, number: number, limit: number, page = 1): Promise<ChangedFile[]> {
+    const path = '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid') + '/files';
+    const search = new URLSearchParams({ per_page: String(Math.min(limit, 100)), page: String(page) });
+    const got = await this.listPage<{ filename: string; previous_filename?: string }>(
+      repository,
+      path + '?' + search.toString(),
+    );
+    return got.items.slice(0, limit).map(mapChangedFile);
+  }
+
+  // GitHub returns at most 300 changed files of a comparison; a comparison that reaches that count is not complete, so it throws.
+  async compare(repository: string, base: string, head: string): Promise<Compare> {
+    const path = '/compare/' + encodeURIComponent(base) + '...' + encodeURIComponent(head);
+    const body = objectAnswer<{ total_commits?: number; files?: { filename: string; previous_filename?: string }[] }>(
+      await this.call(repository, 'GET', path),
+      path,
+    );
+    const files = body.files ?? [];
+    if (files.length >= 300) throw new Error('github_compare_incomplete');
+    return { total_commits: body.total_commits, files: files.map(mapChangedFile) };
+  }
+
+  isWip(title: string): boolean {
+    return GITHUB_WIP.test(title);
+  }
+
+  stripWip(title: string): string {
+    return title.replace(GITHUB_WIP, '');
+  }
+
+  async branchTip(repository: string, branch: string): Promise<string | null> {
+    try {
+      const body = objectAnswer<{ commit?: { sha?: string } }>(
+        await this.call(repository, 'GET', '/branches/' + encodeURIComponent(branch)),
+        'branch',
+      );
+      return body.commit?.sha ?? null;
+    } catch (error) {
+      if (/-> HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+  }
+
+  async commitStatus(repository: string, sha: string): Promise<CommitStatus> {
+    if (!commitText.test(sha)) throw new Error('github_head_sha_invalid');
+    const statuses = await readAllPages(
+      async (page) => {
+        const body = objectAnswer<{ statuses?: GhLegacyStatus[] }>(
+          await this.call(repository, 'GET', '/commits/' + sha + '/status?per_page=100&page=' + page),
+          'status',
+        );
+        const items = body.statuses ?? [];
+        return { items, next: items.length === 100 };
+      },
+      20,
+      'statuses of ' + sha,
+    );
+    const checks = await readAllPages(
+      async (page) => {
+        const body = objectAnswer<{ check_runs?: GhCheckRun[] }>(
+          await this.call(repository, 'GET', '/commits/' + sha + '/check-runs?per_page=100&page=' + page),
+          'check-runs',
+        );
+        const items = body.check_runs ?? [];
+        return { items, next: items.length === 100 };
+      },
+      20,
+      'check runs of ' + sha,
+    );
+    return combinedStatus(sha, statuses, checks);
+  }
+
+  async commitTime(repository: string, sha: string): Promise<string | null> {
+    if (!commitText.test(sha)) throw new Error('github_head_sha_invalid');
+    const body = objectAnswer<{ commit?: { committer?: { date?: string } } }>(
+      await this.call(repository, 'GET', '/commits/' + sha),
+      'commit',
+    );
+    return body.commit?.committer?.date ?? null;
+  }
+
+  async getIssue(repository: string, number: number): Promise<Issue> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid');
+    return mapIssue(objectAnswer<GhIssue>(await this.call(repository, 'GET', path), path));
+  }
+
+  async listComments(repository: string, number: number, limit: number, _on?: Subject, page = 1): Promise<Comment[]> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/comments';
+    const search = new URLSearchParams({ per_page: String(Math.min(limit, 100)), page: String(page) });
+    const got = await this.listPage<GhComment>(repository, path + '?' + search.toString());
+    return got.items.map(mapComment);
+  }
+
+  // Labels of an issue or pull request (GitHub keeps one list for both), read in full.
+  async labelsOf(repository: string, number: number, _on?: Subject): Promise<Label[]> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/labels';
+    const labels = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<GhLabel>(repository, path + '?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      20,
+      path,
+    );
+    return labels.map(mapLabel);
+  }
+
+  async listTags(repository: string): Promise<string[]> {
+    const tags = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<{ name: string }>(repository, '/tags?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      100,
+      'tags',
+    );
+    return tags.map((tag) => tag.name);
+  }
+
+  // One page of a list answer, with whether the forge says a later page exists.
+  private async listPage<T>(repository: string, path: string): Promise<{ items: T[]; next: boolean }> {
+    let next = false;
+    const body = await this.call(repository, 'GET', path, undefined, undefined, (paging) => {
+      next = paging.next;
+    });
+    if (!Array.isArray(body)) throw new Error('github_answer_invalid ' + path);
+    return { items: body as unknown as T[], next };
   }
 
   async actionRunsOf(
@@ -124,28 +317,10 @@ export class GitHubForge implements Forge {
   normalizeEvent(..._args: unknown[]): NormalizedEvent | null {
     return unsupported();
   }
-  getPull(..._args: unknown[]): never {
-    return unsupported();
-  }
-  listPulls(..._args: unknown[]): never {
-    return unsupported();
-  }
-  pullFiles(..._args: unknown[]): never {
-    return unsupported();
-  }
-  compare(..._args: unknown[]): never {
-    return unsupported();
-  }
   updateBranch(..._args: unknown[]): never {
     return unsupported();
   }
   mergePull(..._args: unknown[]): never {
-    return unsupported();
-  }
-  isWip(..._args: unknown[]): boolean {
-    return unsupported();
-  }
-  stripWip(..._args: unknown[]): string {
     return unsupported();
   }
   closePull(..._args: unknown[]): never {
@@ -161,18 +336,6 @@ export class GitHubForge implements Forge {
     return unsupported();
   }
   submitReview(..._args: unknown[]): never {
-    return unsupported();
-  }
-  commitStatus(..._args: unknown[]): never {
-    return unsupported();
-  }
-  commitTime(..._args: unknown[]): never {
-    return unsupported();
-  }
-  branchTip(..._args: unknown[]): never {
-    return unsupported();
-  }
-  getIssue(..._args: unknown[]): never {
     return unsupported();
   }
   closeIssue(..._args: unknown[]): never {
@@ -193,25 +356,16 @@ export class GitHubForge implements Forge {
   addDependency(..._args: unknown[]): never {
     return unsupported();
   }
-  listComments(..._args: unknown[]): never {
-    return unsupported();
-  }
   addComment(..._args: unknown[]): never {
     return unsupported();
   }
   findOrCreateLabel(..._args: unknown[]): never {
     return unsupported();
   }
-  labelsOf(..._args: unknown[]): never {
-    return unsupported();
-  }
   addLabels(..._args: unknown[]): never {
     return unsupported();
   }
   removeLabel(..._args: unknown[]): never {
-    return unsupported();
-  }
-  listTags(..._args: unknown[]): never {
     return unsupported();
   }
 }

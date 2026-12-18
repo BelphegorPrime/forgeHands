@@ -17,9 +17,9 @@ Add `github` as a routable kind. Each GitHub instance is configured like the oth
 
 Each phase is one pull request and keeps the suite green.
 
-1. **Read path and kind.** `github` in `FORGES`; the `Forge` read methods (pulls, commits, statuses, issues, comments, labels, tags, files); configuration and token handling; the `ForgeTraits` entry (`src/forge/traits.ts`). Tests against recorded fixtures.
+1. **Read path.** The `Forge` read methods (pulls, commits, statuses, issues, comments, labels, tags, files) in `src/forge/github/`, mapped by `read.ts` and tested on recorded answers and a live read of the mirror. A commit's status combines its legacy statuses and its check runs, because GitHub Actions reports check runs only. `github` stays out of `FORGES` in this phase, so no configuration can route to it. The writes still throw. Configuration, token handling and the `ForgeTraits` entry come with phase 3.
 2. **Webhooks.** Signature check, event normalization for issues, pull requests, reviews, comments, check runs and workflow runs; delivery ids from `X-GitHub-Delivery`.
-3. **Write path.** Comments, labels, closing and reopening, merges, reviews, branch updates, reruns and dispatches. Every write goes through the transport, so `DRY_RUN` applies.
+3. **Write path, and `github` in `FORGES`.** Comments, labels, closing and reopening, merges, reviews, branch updates, reruns and dispatches. Every write goes through the transport, so `DRY_RUN` applies.
 4. **Optional capabilities.** Releases and tags, milestones, action run lists for the hotfix checks, dependencies, file reads and writes. Each one is added only when it can be read completely; otherwise it stays absent.
 
 ## Consequences

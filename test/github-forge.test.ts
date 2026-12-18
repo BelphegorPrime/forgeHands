@@ -127,13 +127,14 @@ test('the job list goes to the per-attempt jobs path with per_page 100 and page 
   assert.equal(url.searchParams.get('page'), '1');
 });
 
-test('every member other than the two action run reads throws github_prototype_unsupported and never calls fetch', async () => {
+test('every write throws github_prototype_unsupported and never calls fetch: the writes come in phase 3', async () => {
   const { send, calls } = fakeFetch();
   const forge = forgeWith(send);
-  assert.throws(() => forge.getPull('owner/repo', 1), /github_prototype_unsupported/);
-  assert.throws(() => forge.listTags('owner/repo'), /github_prototype_unsupported/);
+  assert.throws(() => forge.closePull('owner/repo', 1), /github_prototype_unsupported/);
+  assert.throws(() => forge.addComment('owner/repo', 1, 'x'), /github_prototype_unsupported/);
+  assert.throws(() => forge.mergePull('owner/repo', 1, {} as never), /github_prototype_unsupported/);
+  assert.throws(() => forge.addLabels('owner/repo', 1, [], 'pull' as never), /github_prototype_unsupported/);
   assert.throws(() => forge.webhookPath, /github_prototype_unsupported/);
-  assert.throws(() => forge.isWip('title'), /github_prototype_unsupported/);
   assert.equal(calls.length, 0);
 });
 
