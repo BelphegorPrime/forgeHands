@@ -2,6 +2,12 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+### Added
+
+- **GitHub as a full forge kind (`FORGE=github`).** ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies on GitHub, and receives its webhooks at `/webhooks/github` (checked with `X-Hub-Signature-256`). Tags and releases, milestones, file reads and writes, workflow dispatch and reruns are available too. The hotfix checks and the release plan stay off there, because they read Forgejo's own records. Writes honour `DRY_RUN`. Setup is in the README's GitHub section. Existing installations change nothing.
+
 ## 1.0.0-rc.9
 
 ### Added
