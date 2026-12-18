@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 // A GitHub client in phases (docs/adr/github-forge.md). Phase 1: the read members are implemented and checked against recorded answers.
 // It is not in FORGES yet, so no configuration can route a repository to it. The writes still throw: they come in phase 3.
 import type {
@@ -16,6 +17,8 @@ import type {
   Transport,
 } from '../../types/forge.ts';
 import type { Fetch, Json, NormalizedEvent } from '../../types.ts';
+import type { NormalizeOptions } from '../../webhook/events.ts';
+import { githubDeliveryId, normalizeGitHubEvent, verifyGitHubSignature } from './webhook.ts';
 import {
   type GhCheckRun,
   type GhComment,
@@ -110,6 +113,36 @@ export class GitHubForge implements Forge {
       next = paging.next;
     });
     return { body, total: null, next };
+  }
+
+  // Webhooks (see ./webhook.ts): the signature is X-Hub-Signature-256, the event name and delivery id come from GitHub's own headers.
+  readonly webhookPath: string = '/webhooks/github';
+
+  verifyWebhook(secret: string, raw: Buffer, headers: IncomingHttpHeaders): boolean {
+    return verifyGitHubSignature(secret, raw, headers['x-hub-signature-256']);
+  }
+
+  eventName(headers: IncomingHttpHeaders): unknown {
+    return headers['x-github-event'];
+  }
+
+  deliveryId(headers: IncomingHttpHeaders, raw: Buffer, event: unknown): string {
+    return githubDeliveryId(headers, raw, event);
+  }
+
+  normalizeEvent(
+    event: unknown,
+    payload: Json,
+    allowedRepos: Set<string>,
+    labels: string[],
+    options: NormalizeOptions,
+  ): NormalizedEvent | null {
+    return normalizeGitHubEvent(event, payload, allowedRepos, labels, options);
+  }
+
+  // Agent prompts for GitHub are not written yet (phase 3, with the writes).
+  agent(_repository: string): AgentApi {
+    return unsupported();
   }
 
   // Reads. Each answer is mapped by ./read.ts; a list is read in full or the call throws, so a partial list never looks complete.
@@ -299,24 +332,6 @@ export class GitHubForge implements Forge {
   }
 
   // Everything below is not part of the prototype. Each throws, so no caller can use it for a read or a write.
-  agent(..._args: unknown[]): AgentApi {
-    return unsupported();
-  }
-  get webhookPath(): string {
-    return unsupported();
-  }
-  verifyWebhook(..._args: unknown[]): boolean {
-    return unsupported();
-  }
-  eventName(..._args: unknown[]): unknown {
-    return unsupported();
-  }
-  deliveryId(..._args: unknown[]): string {
-    return unsupported();
-  }
-  normalizeEvent(..._args: unknown[]): NormalizedEvent | null {
-    return unsupported();
-  }
   updateBranch(..._args: unknown[]): never {
     return unsupported();
   }
