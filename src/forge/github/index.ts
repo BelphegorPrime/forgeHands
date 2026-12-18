@@ -1,15 +1,19 @@
 import type { IncomingHttpHeaders } from 'node:http';
-// A GitHub client in phases (docs/adr/github-forge.md). Phase 1: the read members are implemented and checked against recorded answers.
-// It is not in FORGES yet, so no configuration can route a repository to it. The writes still throw: they come in phase 3.
+// The GitHub client (docs/adr/github-forge.md). Every member the core can use on GitHub is here; the ones GitHub cannot answer faithfully
+// are left out, so the core refuses those paths instead of guessing.
 import type {
   AgentApi,
   ChangedFile,
   Comment,
   Compare,
   CommitStatus,
+  FileAt,
+  FileDelete,
+  FileWrite,
   Forge,
   Issue,
   Label,
+  LabelEvent,
   ListPullsOptions,
   MergeOptions,
   PagedRead,
@@ -23,6 +27,8 @@ import type {
 import { DryLog, isDry, isWrite } from '../../dry.ts';
 import type { Config, Fetch, Json, NormalizedEvent } from '../../types.ts';
 import type { NormalizeOptions } from '../../webhook/events.ts';
+import { type LabelEntry, readLabelEventPages, timeOf } from '../label-events.ts';
+import { decodeBase64, decodeKnowledgeText, isKnowledgeRequest } from '../knowledge.ts';
 import { githubDeliveryId, normalizeGitHubEvent, verifyGitHubSignature } from './webhook.ts';
 import {
   type GhCheckRun,
@@ -111,8 +117,54 @@ function objectAnswer<T>(value: Json | null, what: string): T {
   return value as unknown as T;
 }
 
-function unsupported(): never {
-  throw new Error('github_prototype_unsupported');
+// A repository path (a file path, or a git ref such as heads/feature/x): each segment is encoded, the slashes between them are kept.
+function encodePath(path: string): string {
+  if (path === '' || path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..'))
+    throw new Error('github_path_invalid');
+  return path.split('/').map(encodeURIComponent).join('/');
+}
+
+// A branch or tag name, without its refs/heads/ or refs/tags/ prefix (the caller adds the one it means). The slashes of the name are
+// encoded too, as the branch deletion has always sent them.
+function refPath(name: string): string {
+  if (name === '' || name.startsWith('refs/')) throw new Error('github_ref_invalid');
+  return encodeURIComponent(name);
+}
+
+// The commit a contents write made, as GitHub names it; null when the answer does not name one (a dry run answers without it).
+function commitIdOf(answer: Json): string | null {
+  const sha = answer?.commit?.sha;
+  return typeof sha === 'string' ? sha : null;
+}
+
+// One timeline entry of an issue or pull request: only label changes count, the others are skipped.
+function githubLabelEntry(entry: unknown): LabelEntry {
+  if (typeof entry !== 'object' || entry === null) return null;
+  const item = entry as {
+    id?: unknown;
+    event?: unknown;
+    label?: { name?: unknown } | null;
+    actor?: { login?: unknown } | null;
+    created_at?: unknown;
+  };
+  if (item.event !== 'labeled' && item.event !== 'unlabeled') return 'skip';
+  const at = timeOf(item.created_at);
+  if (
+    typeof item.id !== 'number' ||
+    !Number.isSafeInteger(item.id) ||
+    typeof item.label?.name !== 'string' ||
+    at === null
+  )
+    return null;
+  if (item.actor !== undefined && item.actor !== null && typeof item.actor.login !== 'string') return null;
+  return {
+    id: item.id,
+    action: item.event === 'labeled' ? 'add' : 'remove',
+    label: item.label.name,
+    // Logins compare in lower case, as the agent login does.
+    actor: typeof item.actor?.login === 'string' ? item.actor.login.toLowerCase() : null,
+    at,
+  };
 }
 
 // The API an agent calls itself, for the prompts: the same REST API as ForgeHands uses, with the base in the agent's GITHUB_URL secret.
@@ -224,7 +276,7 @@ export class GitHubForge implements Forge {
     // GitHub does not delete the head branch in the merge call; the branch of a fork is somebody else's and stays.
     const pr = await this.getPull(repository, number);
     if ((pr.head.repo?.full_name ?? '').toLowerCase() !== repository.toLowerCase()) return;
-    await this.call(repository, 'DELETE', '/git/refs/heads/' + encodeURIComponent(pr.head.ref)).catch((error) => {
+    await this.call(repository, 'DELETE', '/git/refs/heads/' + refPath(pr.head.ref)).catch((error) => {
       if (!/-> HTTP 404\b/.test(error.message)) throw error;
     });
   }
@@ -583,5 +635,386 @@ export class GitHubForge implements Forge {
     return this.read(repo, '/actions/runs/' + run + '/attempts/' + attemptText + '/jobs?per_page=100&page=1');
   }
 
-  // Everything below is not part of the prototype. Each throws, so no caller can use it for a read or a write.
+  // Phase 4: the optional members. A list is read in full or the call throws; a value GitHub did not send in the shape the core needs
+  // throws too. Members GitHub cannot answer faithfully (action run rows in the Forgejo shape, fingerprints of deploy keys, release
+  // planning, push mirrors) are not defined here, so the core refuses those paths.
+
+  // The login of the token's user, in lower case, as the agent's own identity.
+  async agentLogin(): Promise<string | null> {
+    const body = objectAnswer<{ login?: unknown }>(await this.call('', 'GET', '/user'), 'user');
+    if (typeof body.login !== 'string' || body.login === '') throw new Error('github_answer_invalid user');
+    return body.login.toLowerCase();
+  }
+
+  // The contents API answers 404 for a missing path; a folder answers with a list, and a 200 with no body is not an answer.
+  private async contentAt(repository: string, path: string, ref?: string): Promise<Json | null> {
+    const query = ref === undefined ? '' : '?ref=' + encodeURIComponent(ref);
+    let answer: Json;
+    try {
+      answer = await this.call(repository, 'GET', '/contents/' + encodePath(path) + query);
+    } catch (error) {
+      if (/-> HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+    if (answer === null || answer === undefined) throw new Error('github_answer_invalid ' + path);
+    return answer;
+  }
+
+  async commitParents(repository: string, sha: string): Promise<string[]> {
+    if (!commitText.test(sha)) throw new Error('github_head_sha_invalid');
+    const body = objectAnswer<{ parents?: { sha?: unknown }[] }>(
+      await this.call(repository, 'GET', '/commits/' + sha),
+      'commit',
+    );
+    if (!Array.isArray(body.parents)) throw new Error('github_answer_invalid parents');
+    return body.parents.map((parent) => {
+      if (typeof parent?.sha !== 'string') throw new Error('github_answer_invalid parents');
+      return parent.sha;
+    });
+  }
+
+  // A missing folder means no workflows; any other answer that is not a folder listing throws, so "unknown" never reads as "no CI".
+  async hasWorkflows(repository: string, sha: string): Promise<boolean> {
+    if (!commitText.test(sha)) throw new Error('github_head_sha_invalid');
+    const listing = await this.contentAt(repository, '.github/workflows', sha);
+    if (listing === null) return false;
+    if (!Array.isArray(listing)) throw new Error('github_answer_invalid .github/workflows');
+    return listing.length > 0;
+  }
+
+  // A folder is not a file: only a file at the path counts.
+  async fileExists(repository: string, path: string, ref?: string): Promise<boolean> {
+    const answer = await this.contentAt(repository, path, ref);
+    if (answer === null || Array.isArray(answer)) return false;
+    return answer.type === 'file';
+  }
+
+  // The file as the contents API sends it: base64 text, the same form Forgejo answers with.
+  async readFile(repository: string, path: string, ref: string): Promise<FileAt | null> {
+    const answer = await this.contentAt(repository, path, ref);
+    if (answer === null) return null;
+    if (Array.isArray(answer) || answer.type !== 'file') throw new Error('github_not_a_file ' + path);
+    if (typeof answer.sha !== 'string' || answer.encoding !== 'base64' || typeof answer.content !== 'string')
+      throw new Error('github_answer_invalid ' + path);
+    return { sha: answer.sha, content: answer.content.replace(/\n/g, '') };
+  }
+
+  // Best effort: a file that is missing, forbidden, too big or not UTF-8 text is simply absent (null).
+  async readKnowledgeFile(repository: string, path: string, commit: string, maxBytes: number): Promise<string | null> {
+    if (!isKnowledgeRequest(path, commit, maxBytes)) return null;
+    let answer: Json | null;
+    try {
+      answer = await this.contentAt(repository, path, commit);
+    } catch (error) {
+      if (/-> HTTP 403\b/.test(error.message)) return null;
+      throw error;
+    }
+    if (answer === null || Array.isArray(answer)) return null;
+    if (
+      answer.type !== 'file' ||
+      answer.path !== path ||
+      typeof answer.size !== 'number' ||
+      answer.size > maxBytes ||
+      answer.encoding !== 'base64' ||
+      typeof answer.content !== 'string'
+    )
+      return null;
+    const bytes = decodeBase64(answer.content);
+    return bytes === null ? null : decodeKnowledgeText(bytes, maxBytes);
+  }
+
+  // A new branch starts at the tip of the branch the write names; the write then goes to the new branch only.
+  async writeFile(repository: string, path: string, change: FileWrite): Promise<string | null> {
+    let branch = change.branch;
+    if (change.newBranch !== undefined) {
+      const tip = await this.branchTip(repository, change.branch);
+      if (tip === null) throw new Error('github_branch_missing ' + change.branch);
+      await this.call(repository, 'POST', '/git/refs', { ref: 'refs/heads/' + change.newBranch, sha: tip });
+      branch = change.newBranch;
+    }
+    const answer = await this.call(repository, 'PUT', '/contents/' + encodePath(path), {
+      message: change.message,
+      content: change.content,
+      branch,
+      ...(change.sha ? { sha: change.sha } : {}),
+    });
+    return commitIdOf(answer);
+  }
+
+  async deleteFile(repository: string, path: string, change: FileDelete): Promise<string | null> {
+    const answer = await this.call(repository, 'DELETE', '/contents/' + encodePath(path), {
+      message: change.message,
+      branch: change.branch,
+      sha: change.sha,
+    });
+    return commitIdOf(answer);
+  }
+
+  async createIssue(repository: string, title: string, body: string): Promise<Issue> {
+    return mapIssue(objectAnswer<GhIssue>(await this.call(repository, 'POST', '/issues', { title, body }), '/issues'));
+  }
+
+  // GitHub's issue list also names pull requests; they are not issues here.
+  async listIssues(
+    repository: string,
+    options: { state: 'open' | 'closed' | 'all'; limit: number; page: number },
+  ): Promise<Issue[]> {
+    const search = new URLSearchParams({
+      state: options.state,
+      per_page: String(Math.min(options.limit, 100)),
+      page: String(options.page),
+    });
+    const got = await this.listPage<GhIssue>(repository, '/issues?' + search.toString());
+    return got.items.filter((item) => item.pull_request === undefined).map(mapIssue);
+  }
+
+  async issuesWithLabel(repository: string, label: string, limit: number): Promise<Issue[]> {
+    // GitHub separates the labels of its filter with commas, so a name that holds one cannot be asked for.
+    if (label === '' || label.includes(',')) throw new Error('github_label_invalid');
+    const search = new URLSearchParams({
+      state: 'open',
+      labels: label,
+      per_page: String(Math.min(limit, 100)),
+      page: '1',
+    });
+    const got = await this.listPage<GhIssue>(repository, '/issues?' + search.toString());
+    return got.items.filter((item) => item.pull_request === undefined).map(mapIssue);
+  }
+
+  // The labels as GitHub sends them; the caller checks the shape.
+  async labelInventoryPage(repository: string, page: number, limit: number): Promise<unknown> {
+    const search = new URLSearchParams({ per_page: String(Math.min(limit, 100)), page: String(page) });
+    const got = await this.listPage<unknown>(repository, '/labels?' + search.toString());
+    return got.items;
+  }
+
+  // The issue timeline holds the label changes; the events API keeps them for issues and pull requests alike.
+  labelEvents(repository: string, number: number, _on?: Subject): Promise<LabelEvent[] | null> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/events';
+    return readLabelEventPages(
+      (page) => this.call(repository, 'GET', path + '?per_page=100&page=' + page),
+      100,
+      githubLabelEntry,
+    );
+  }
+
+  async listIssueCommentPage(
+    repository: string,
+    number: number,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    const search = new URLSearchParams({ per_page: String(Math.min(limit, 100)), page: String(page) });
+    const got = await this.listPage<GhComment>(
+      repository,
+      '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/comments?' + search.toString(),
+    );
+    return { comments: got.items.map(mapComment), hasMore: got.next };
+  }
+
+  // Comments of an issue and of a pull request are one list on GitHub.
+  listDiscussionPage(
+    repository: string,
+    number: number,
+    _on: Subject,
+    limit: number,
+    page: number,
+  ): Promise<{ comments: Comment[]; hasMore: boolean }> {
+    return this.listIssueCommentPage(repository, number, limit, page);
+  }
+
+  // The milestone named `version`, created when it is missing. Read back: a create whose answer was lost is confirmed or refused here.
+  async ensureMilestone(repository: string, version: string): Promise<number> {
+    const found = await this.findMilestone(repository, version);
+    if (found !== null) return found;
+    await this.call(repository, 'POST', '/milestones', { title: version, state: 'open' });
+    const after = await this.findMilestone(repository, version);
+    if (after === null) throw new Error('github_milestone_unconfirmed');
+    return after;
+  }
+
+  private async findMilestone(repository: string, title: string): Promise<number | null> {
+    const path = '/milestones?state=open';
+    const items = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<{ number?: unknown; title?: unknown }>(
+          repository,
+          path + '&per_page=100&page=' + page,
+        );
+        return { items: got.items, next: got.next };
+      },
+      20,
+      path,
+    );
+    const matches = items.filter((item) => item.title === title);
+    if (matches.length > 1) throw new Error('github_milestone_ambiguous');
+    const number = matches[0]?.number;
+    if (matches.length === 0) return null;
+    if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0)
+      throw new Error('github_answer_invalid milestone');
+    return number;
+  }
+
+  // Creates the issue in the milestone and reads it back: its number is returned only when the forge confirms the milestone.
+  async createMilestonedIssue(repository: string, title: string, body: string, milestone: number): Promise<number> {
+    const created = objectAnswer<{ number?: unknown }>(
+      await this.call(repository, 'POST', '/issues', { title, body, milestone }),
+      '/issues',
+    );
+    if (typeof created.number !== 'number') throw new Error('github_answer_invalid issue number');
+    const back = objectAnswer<GhIssue & { milestone?: { number?: unknown } | null }>(
+      await this.call(repository, 'GET', '/issues/' + positiveTextOrThrow(created.number, 'github_number_invalid')),
+      'issue',
+    );
+    if (back.title !== title || back.milestone?.number !== milestone) throw new Error('github_milestone_unconfirmed');
+    return created.number;
+  }
+
+  // Opens a draft: GitHub keeps the head branch and the base as named, so the caller's read-back sees them.
+  async createPull(
+    repository: string,
+    input: { head: string; base: string; title: string; body: string },
+  ): Promise<void> {
+    await this.call(repository, 'POST', '/pulls', {
+      head: input.head,
+      base: input.base,
+      title: input.title,
+      body: input.body,
+      draft: true,
+    });
+  }
+
+  // Every pull request (any state) whose head is this branch of the repository: complete, or it throws.
+  async pullsByHead(repository: string, head: string): Promise<Json[]> {
+    const owner = repositoryOrThrow(repository).split('/')[0];
+    const path = '/pulls?state=all&head=' + encodeURIComponent(owner + ':' + head);
+    return readAllPages(
+      async (page) => {
+        const got = await this.listPage<Json>(repository, path + '&per_page=100&page=' + page);
+        return { items: got.items, next: got.next };
+      },
+      20,
+      path,
+    );
+  }
+
+  // 'gone' when the branch did not exist any more.
+  async removeBranch(repository: string, branch: string): Promise<'deleted' | 'gone'> {
+    try {
+      await this.call(repository, 'DELETE', '/git/refs/heads/' + refPath(branch));
+      return 'deleted';
+    } catch (error) {
+      if (/-> HTTP 404\b/.test(error.message)) return 'gone';
+      throw error;
+    }
+  }
+
+  // The commit a tag points at. An annotated tag points at a tag object, which names the commit; a prefix of other tags' names is not
+  // this tag, so such a list answer is read for the exact name only.
+  async tagCommit(repository: string, tag: string): Promise<string | null> {
+    const path = '/git/ref/tags/' + refPath(tag);
+    let answer: Json;
+    try {
+      answer = await this.call(repository, 'GET', path);
+    } catch (error) {
+      if (/-> HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+    const ref = Array.isArray(answer) ? answer.find((item) => item?.ref === 'refs/tags/' + tag) : answer;
+    if (!ref) return null;
+    const object = ref.object as { type?: unknown; sha?: unknown } | undefined;
+    if (typeof object?.sha !== 'string' || !commitText.test(object.sha)) throw new Error('github_answer_invalid tag');
+    if (object.type === 'commit') return object.sha;
+    if (object.type !== 'tag') throw new Error('github_answer_invalid tag');
+    const tagObject = objectAnswer<{ object?: { type?: unknown; sha?: unknown } }>(
+      await this.call(repository, 'GET', '/git/tags/' + object.sha),
+      'tag object',
+    );
+    if (
+      tagObject.object?.type !== 'commit' ||
+      typeof tagObject.object.sha !== 'string' ||
+      !commitText.test(tagObject.object.sha)
+    )
+      throw new Error('github_answer_invalid tag object');
+    return tagObject.object.sha;
+  }
+
+  // A lightweight tag; the caller reads it back to confirm it.
+  async createTag(repository: string, tag: string, commitSha: string): Promise<void> {
+    if (!commitText.test(commitSha)) throw new Error('github_head_sha_invalid');
+    await this.call(repository, 'POST', '/git/refs', { ref: 'refs/tags/' + refPath(tag), sha: commitSha });
+  }
+
+  // The release of a tag as GitHub sends it, or null when there is none.
+  async releaseByTag(repository: string, tag: string): Promise<Json | null> {
+    try {
+      return objectAnswer<Json>(
+        await this.call(repository, 'GET', '/releases/tags/' + encodeURIComponent(tag)),
+        'release',
+      );
+    } catch (error) {
+      if (/-> HTTP 404\b/.test(error.message)) return null;
+      throw error;
+    }
+  }
+
+  // A published release (not a draft) for the tag at the commit.
+  async createRelease(
+    repository: string,
+    input: { tag: string; commitSha: string; name: string; body: string; prerelease: boolean },
+  ): Promise<void> {
+    if (!commitText.test(input.commitSha)) throw new Error('github_head_sha_invalid');
+    await this.call(repository, 'POST', '/releases', {
+      tag_name: input.tag,
+      target_commitish: input.commitSha,
+      name: input.name,
+      body: input.body,
+      prerelease: input.prerelease,
+      draft: false,
+    });
+  }
+
+  // GitHub answers a dispatch with 204 and no body, so the run it started is not named: the answer is null.
+  async dispatchWorkflow(repository: string, workflow: string, ref: string, inputs: Json): Promise<Json | null> {
+    const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+    if (branch === '') throw new Error('github_branch_invalid');
+    return this.call(repository, 'POST', '/actions/workflows/' + encodeURIComponent(workflow) + '/dispatches', {
+      ref: branch,
+      inputs,
+    });
+  }
+
+  async rerunRun(repository: string, runId: number | string): Promise<void> {
+    await this.call(
+      repository,
+      'POST',
+      '/actions/runs/' + positiveTextOrThrow(runId, 'github_run_id_invalid') + '/rerun',
+    );
+  }
+
+  // Forgejo's words for the state of a run: a completed run has its conclusion, a queued one waits, a running one runs.
+  async runStatus(repository: string, runId: number | string): Promise<string | null> {
+    const run = objectAnswer<{ status?: unknown; conclusion?: unknown }>(
+      await this.call(repository, 'GET', '/actions/runs/' + positiveTextOrThrow(runId, 'github_run_id_invalid')),
+      'run',
+    );
+    if (run.status === 'completed') return typeof run.conclusion === 'string' ? run.conclusion : null;
+    if (run.status === 'queued') return 'waiting';
+    if (run.status === 'in_progress') return 'running';
+    return typeof run.status === 'string' ? run.status : null;
+  }
+
+  // The commit's statuses as one list (legacy statuses and check runs), paged here: the total is the whole list.
+  async commitStatusPage(repository: string, sha: string, page: number, limit: number): Promise<PagedRead> {
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1)
+      throw new Error('github_page_invalid');
+    const all = await this.commitStatus(repository, sha);
+    const rows = all.statuses ?? [];
+    const start = (page - 1) * limit;
+    return {
+      body: { state: all.state, total_count: rows.length, sha, statuses: rows.slice(start, start + limit) },
+      total: String(rows.length),
+      next: start + limit < rows.length,
+    };
+  }
 }
