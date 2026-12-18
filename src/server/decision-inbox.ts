@@ -61,9 +61,10 @@ export interface DecisionInboxSnapshot {
   items: DecisionItem[];
 }
 
-// The effective status of a record at a time: an unanswered pending decision past its window reads as expired (no option is applied).
+// The effective status of a record at a time: an unanswered pending or deferred decision at its window's end reads as expired (no option is applied).
 export function effectiveStatus(record: DecisionRecord, now: number): DecisionStatus {
-  if (record.status === 'pending' && Date.parse(record.expiresAt) <= now) return 'expired';
+  if ((record.status === 'pending' || record.status === 'deferred') && Date.parse(record.expiresAt) <= now)
+    return 'expired';
   return record.status;
 }
 

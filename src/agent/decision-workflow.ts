@@ -167,7 +167,7 @@ export class DecisionWorkflow {
     const current = this.deps.jobs.getDecision(input.id);
     if (!current) return { outcome: 'not_found', reason: 'unknown' };
     const now = this.deps.now();
-    if (current.status === 'pending' && Date.parse(current.expiresAt) <= now) {
+    if ((current.status === 'pending' || current.status === 'deferred') && Date.parse(current.expiresAt) <= now) {
       await this.expire(current);
       return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(input.id)! };
     }
@@ -220,7 +220,11 @@ export class DecisionWorkflow {
   async reconcile(): Promise<void> {
     if (!this.enabled) return;
     for (const record of this.deps.jobs.listDecisions()) {
-      if (record.status === 'pending' && Date.parse(record.expiresAt) <= this.deps.now()) await this.expire(record);
+      if (
+        (record.status === 'pending' || record.status === 'deferred') &&
+        Date.parse(record.expiresAt) <= this.deps.now()
+      )
+        await this.expire(record);
       else if (record.status === 'resolved' && record.continuation.state === 'claimed')
         await this.continueRetry(record.id);
     }
