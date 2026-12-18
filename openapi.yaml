@@ -372,6 +372,23 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/GiteaPayload" }
       responses: *webhookResponses
+  /webhooks/github:
+    post:
+      operationId: receiveGithubWebhook
+      summary: Receive a GitHub webhook
+      description: Only the webhook path matching the configured `FORGE` is served. The signature is `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, `sha256=` prefix).
+      security:
+        - githubSignature: []
+      parameters:
+        - { name: X-GitHub-Event, in: header, required: true, description: GitHub event name., schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: false, description: Delivery id GitHub sends; a derived id is used when it is missing., schema: { type: string } }
+        - { name: X-Hub-Signature-256, in: header, required: true, description: 'The text sha256= followed by the hex HMAC of the raw body.', schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses: *webhookResponses
   /webhooks/gitlab:
     post:
       operationId: receiveGitlabWebhook
@@ -809,6 +826,11 @@ components:
       in: header
       name: X-Gitea-Signature
       description: Hex HMAC-SHA256 of the raw request body using the configured webhook secret, with no prefix.
+    githubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: Hex HMAC-SHA256 of the raw request body under the webhook secret, with the `sha256=` prefix.
     gitlabToken:
       type: apiKey
       in: header

@@ -49,7 +49,7 @@ async function servedPaths(): Promise<string[]> {
   }
 
   // webhookPath from each forge
-  for (const forge of ['forgejo', 'gitea', 'gitlab']) {
+  for (const forge of ['forgejo', 'gitea', 'gitlab', 'github']) {
     const src = await readFile(join(ROOT, `src/forge/${forge}/index.ts`), 'utf8');
     for (const match of src.matchAll(/webhookPath[^=]*=\s*("([^"]+)"|'([^']+)')/g)) {
       const lit = match[2] ?? match[3];
@@ -90,6 +90,7 @@ test('documented methods match the served routes', async () => {
     '/webhooks/forgejo',
     '/webhooks/gitea',
     '/webhooks/gitlab',
+    '/webhooks/github',
     '/api/control/drain',
     '/api/control/pause',
     '/api/control/resume',

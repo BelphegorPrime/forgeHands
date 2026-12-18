@@ -45,7 +45,7 @@ test('FORGE defaults to forgejo, and an unsupported forge is refused with a clea
   assert.equal(loadConfig(env()).forge, 'forgejo');
   assert.equal(loadConfig(env({ FORGE: 'Forgejo' })).forge, 'forgejo');
   assert.equal(loadConfig(env({ FORGE: 'gitea' })).forge, 'gitea');
-  assert.throws(() => loadConfig(env({ FORGE: 'github' })), /FORGE must be forgejo, gitea or gitlab, not github/);
+  assert.throws(() => loadConfig(env({ FORGE: 'bitbucket' })), /FORGE must be forgejo, gitea, gitlab or github, not bitbucket/);
 });
 
 test('FORGE_URL, FORGE_TOKEN and FORGE_WEBHOOK_SECRET configure the forge', () => {

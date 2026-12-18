@@ -11,12 +11,17 @@ import type {
   Issue,
   Label,
   ListPullsOptions,
+  MergeOptions,
   PagedRead,
   PullRequest,
+  Review,
+  ReviewVerdict,
   Subject,
   Transport,
+  UpdateBranchResult,
 } from '../../types/forge.ts';
-import type { Fetch, Json, NormalizedEvent } from '../../types.ts';
+import { DryLog, isDry, isWrite } from '../../dry.ts';
+import type { Config, Fetch, Json, NormalizedEvent } from '../../types.ts';
 import type { NormalizeOptions } from '../../webhook/events.ts';
 import { githubDeliveryId, normalizeGitHubEvent, verifyGitHubSignature } from './webhook.ts';
 import {
@@ -33,7 +38,9 @@ import {
   mapIssue,
   mapLabel,
   mapPull,
+  mapReview,
   readAllPages,
+  type GhReview,
 } from './read.ts';
 
 const apiBase = 'https://api.github.com';
@@ -62,19 +69,29 @@ function positiveTextOrThrow(value: unknown, error: string): string {
   return text;
 }
 
-// The read-only transport: GET calls under the repository's /repos/ path, with the token as a bearer when one is given. Failures name the
-// method, the path and the status; the token is never part of an error, a path or a log line.
-export function githubTransport(config: GitHubTransportConfig, send: Fetch): Transport {
+// The transport: calls under the repository's /repos/ path, with the token as a bearer when one is given. A write (any method but GET) is
+// stopped by DRY_RUN before any request, and is recorded for the dry-run log instead. Failures name the method, the path and the status;
+// the token is never part of an error, a path or a log line.
+export interface GitHubTransportOptions extends GitHubTransportConfig {
+  dryRun?: boolean;
+  dryRunRepos?: Set<string>;
+}
+
+export function githubTransport(config: GitHubTransportOptions, send: Fetch, dry: DryLog = new DryLog()): Transport {
   const base = config.baseUrl ?? apiBase;
-  return async (repository, method, path, _body, _maxBytes, readPaging) => {
-    // A write would go through the same transport, so it is refused here before any request is sent.
-    if (method !== 'GET') throw new Error('github_prototype_read_only');
+  return async (repository, method, path, body, _maxBytes, readPaging) => {
+    if (isWrite(method) && isDry(config as Pick<Config, 'dryRun' | 'dryRunRepos'>, repository)) {
+      dry.record(repository, method, path, body);
+      return { id: 0, dry_run: true };
+    }
     const url = base + (repository ? '/repos/' + repositoryOrThrow(repository) : '') + path;
     const headers: Record<string, string> = { accept: 'application/vnd.github+json' };
     if (config.token !== undefined) headers.authorization = 'Bearer ' + config.token;
+    if (body !== undefined) headers['content-type'] = 'application/json';
     const response = await send(url, {
       method,
       headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'error',
       timeoutMs: config.timeoutMs,
     });
@@ -98,9 +115,52 @@ function unsupported(): never {
   throw new Error('github_prototype_unsupported');
 }
 
+// The API an agent calls itself, for the prompts: the same REST API as ForgeHands uses, with the base in the agent's GITHUB_URL secret.
+export function githubAgentApi(repository: string): AgentApi {
+  const api = '$GITHUB_URL/repos/' + repository;
+  return {
+    name: 'GitHub',
+    workflows: '.github/workflows',
+    secrets: 'the GITHUB_TOKEN and GITHUB_URL secrets',
+    issue: (number) => api + '/issues/' + number,
+    issueComments: (number) => api + '/issues/' + number + '/comments',
+    pullComments: (number) => api + '/issues/' + number + '/comments',
+    pull: (number) => api + '/pulls/' + number,
+    pullDiff: (number) => api + '/pulls/' + number,
+    pullReviews: (number) => api + '/pulls/' + number + '/reviews',
+    pulls: () => api + '/pulls?state=all',
+    labels: () => api + '/labels',
+    issueLabels: (number) => api + '/issues/' + number + '/labels',
+    pullLabels: (number) => api + '/issues/' + number + '/labels',
+    // GitHub names a label in its URL, not by an id.
+    issueLabel: (number, name) => api + '/issues/' + number + '/labels/' + name,
+    pullLabel: (number, name) => api + '/issues/' + number + '/labels/' + name,
+    addLabelsBody: '{"labels":["<label name>"]}',
+    addLabelsMethod: 'POST',
+    removeLabelMethod: 'DELETE',
+    closeBody: '{"state":"closed"}',
+    closeMethod: 'PATCH',
+    issues: () => api + '/issues',
+    issueCreateBody: '{"title":"<title>","body":"<body>","labels":["<label name>"]}',
+    dependencyAdd: (number) => api + '/issues/' + number + '/dependencies/blocked_by',
+    dependencyBody: '{"issue_id":<the internal id of the issue it depends on, from GET ' + api + '/issues/<number>>}',
+  };
+}
+
+const GITHUB_MERGE_METHODS = new Set(['merge', 'squash', 'rebase']);
+const GITHUB_REVIEW_EVENT: Partial<Record<ReviewVerdict, string>> = {
+  approve: 'APPROVE',
+  request_changes: 'REQUEST_CHANGES',
+  comment: 'COMMENT',
+};
+
 export class GitHubForge implements Forge {
   readonly kind = 'github' as const;
   private readonly call: Transport;
+
+  agent(repository: string): AgentApi {
+    return githubAgentApi(repository);
+  }
 
   constructor(call: Transport) {
     this.call = call;
@@ -140,9 +200,201 @@ export class GitHubForge implements Forge {
     return normalizeGitHubEvent(event, payload, allowedRepos, labels, options);
   }
 
-  // Agent prompts for GitHub are not written yet (phase 3, with the writes).
-  agent(_repository: string): AgentApi {
-    return unsupported();
+  // Writes. Each one is a call through the transport, so DRY_RUN stops it there. Comments and labels of an issue and a pull request are one
+  // resource on GitHub, so `on` does not change the call.
+  async updateBranch(repository: string, number: number): Promise<UpdateBranchResult> {
+    const path = '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid') + '/update-branch';
+    try {
+      await this.call(repository, 'PUT', path, {});
+      return 'updated';
+    } catch (error) {
+      // GitHub answers 422 when the branch cannot be merged cleanly; 409 is the same refusal on other forges.
+      if (/-> HTTP (?:409|422)\b/.test(error.message)) return 'conflict';
+      throw error;
+    }
+  }
+
+  async mergePull(repository: string, number: number, { method, headSha, deleteBranch }: MergeOptions): Promise<void> {
+    const n = positiveTextOrThrow(number, 'github_number_invalid');
+    if (!GITHUB_MERGE_METHODS.has(method)) throw new Error('github_merge_method_unsupported ' + method);
+    if (!commitText.test(headSha)) throw new Error('github_head_sha_invalid');
+    // GitHub's merge takes the head commit as `sha`, so a head that moved since the check is refused by the forge itself.
+    await this.call(repository, 'PUT', '/pulls/' + n + '/merge', { sha: headSha, merge_method: method });
+    if (!deleteBranch) return;
+    // GitHub does not delete the head branch in the merge call; the branch of a fork is somebody else's and stays.
+    const pr = await this.getPull(repository, number);
+    if ((pr.head.repo?.full_name ?? '').toLowerCase() !== repository.toLowerCase()) return;
+    await this.call(repository, 'DELETE', '/git/refs/heads/' + encodeURIComponent(pr.head.ref)).catch((error) => {
+      if (!/-> HTTP 404\b/.test(error.message)) throw error;
+    });
+  }
+
+  async closePull(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid'), {
+      state: 'closed',
+    });
+  }
+
+  async setPullTitle(repository: string, number: number, title: string): Promise<void> {
+    await this.call(repository, 'PATCH', '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid'), { title });
+  }
+
+  async submitReview(
+    repository: string,
+    number: number,
+    verdict: ReviewVerdict,
+    body: string,
+    commitSha?: string,
+  ): Promise<void> {
+    const event = GITHUB_REVIEW_EVENT[verdict];
+    if (!event) throw new Error('github_review_verdict_invalid');
+    await this.call(repository, 'POST', '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid') + '/reviews', {
+      event,
+      body,
+      ...(commitSha ? { commit_id: commitSha } : {}),
+    });
+  }
+
+  async closeIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + positiveTextOrThrow(number, 'github_number_invalid'), {
+      state: 'closed',
+    });
+  }
+
+  async reopenIssue(repository: string, number: number): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + positiveTextOrThrow(number, 'github_number_invalid'), {
+      state: 'open',
+    });
+  }
+
+  async updateIssueBody(repository: string, number: number, body: string): Promise<void> {
+    await this.call(repository, 'PATCH', '/issues/' + positiveTextOrThrow(number, 'github_number_invalid'), { body });
+  }
+
+  async addComment(repository: string, number: number, body: string, _on?: Subject): Promise<void> {
+    await this.call(
+      repository,
+      'POST',
+      '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/comments',
+      { body },
+    );
+  }
+
+  // GitHub names a label by its name; the colour is set only when the label is created.
+  async findOrCreateLabel(repository: string, name: string, color: string): Promise<Label> {
+    const path = '/labels/' + encodeURIComponent(name);
+    try {
+      const found = objectAnswer<GhLabel>(await this.call(repository, 'GET', path), path);
+      return mapLabel(found);
+    } catch (error) {
+      if (!/-> HTTP 404\b/.test(error.message)) throw error;
+    }
+    const created = objectAnswer<GhLabel>(await this.call(repository, 'POST', '/labels', { name, color }), '/labels');
+    return mapLabel(created);
+  }
+
+  async addLabels(repository: string, number: number, labels: Label[], _on?: Subject): Promise<void> {
+    await this.call(repository, 'POST', '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/labels', {
+      labels: labels.map((label) => label.name),
+    });
+  }
+
+  async removeLabel(repository: string, number: number, label: Label, _on?: Subject): Promise<void> {
+    const path =
+      '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/labels/' + encodeURIComponent(label.name);
+    await this.call(repository, 'DELETE', path).catch((error) => {
+      // A label that is not on the issue any more is the state the caller wants.
+      if (!/-> HTTP 404\b/.test(error.message)) throw error;
+    });
+  }
+
+  // Dependencies: GitHub's own blocked-by links between issues of the repository.
+  async dependencies(
+    repository: string,
+    number: number,
+    pagination?: { page: number; limit: number },
+  ): Promise<Issue[]> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/dependencies/blocked_by';
+    if (pagination) {
+      const search = new URLSearchParams({
+        per_page: String(Math.min(pagination.limit, 100)),
+        page: String(pagination.page),
+      });
+      const got = await this.listPage<GhIssue>(repository, path + '?' + search.toString());
+      return got.items.map(mapIssue);
+    }
+    const items = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<GhIssue>(repository, path + '?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      20,
+      path,
+    );
+    return items.map(mapIssue);
+  }
+
+  async blocks(repository: string, number: number): Promise<Issue[]> {
+    const path = '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/dependencies/blocking';
+    const items = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<GhIssue>(repository, path + '?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      20,
+      path,
+    );
+    return items.map(mapIssue);
+  }
+
+  // GitHub links issues by their internal id, not their number, so the id is read first.
+  async addDependency(repository: string, number: number, dependsOn: number): Promise<void> {
+    const target = objectAnswer<{ id?: number }>(
+      await this.call(repository, 'GET', '/issues/' + positiveTextOrThrow(dependsOn, 'github_number_invalid')),
+      'issue',
+    );
+    if (typeof target.id !== 'number') throw new Error('github_answer_invalid issue id');
+    await this.call(
+      repository,
+      'POST',
+      '/issues/' + positiveTextOrThrow(number, 'github_number_invalid') + '/dependencies/blocked_by',
+      {
+        issue_id: target.id,
+      },
+    );
+  }
+
+  // Reviews. GitHub's states are mapped to the names the core reads (APPROVED, REQUEST_CHANGES, COMMENT); a dismissed review keeps its state
+  // and is marked dismissed.
+  async listReviews(repository: string, number: number): Promise<Review[]> {
+    const path = '/pulls/' + positiveTextOrThrow(number, 'github_number_invalid') + '/reviews';
+    const items = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<GhReview>(repository, path + '?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      20,
+      path,
+    );
+    return items.map(mapReview);
+  }
+
+  async listReviewComments(repository: string, number: number, reviewId: Review['id']): Promise<Comment[]> {
+    const path =
+      '/pulls/' +
+      positiveTextOrThrow(number, 'github_number_invalid') +
+      '/reviews/' +
+      positiveTextOrThrow(reviewId, 'github_review_id_invalid') +
+      '/comments';
+    const items = await readAllPages(
+      async (page) => {
+        const got = await this.listPage<GhComment>(repository, path + '?per_page=100&page=' + page);
+        return { items: got.items, next: got.items.length === 100 };
+      },
+      20,
+      path,
+    );
+    return items.map(mapComment);
   }
 
   // Reads. Each answer is mapped by ./read.ts; a list is read in full or the call throws, so a partial list never looks complete.
@@ -332,55 +584,4 @@ export class GitHubForge implements Forge {
   }
 
   // Everything below is not part of the prototype. Each throws, so no caller can use it for a read or a write.
-  updateBranch(..._args: unknown[]): never {
-    return unsupported();
-  }
-  mergePull(..._args: unknown[]): never {
-    return unsupported();
-  }
-  closePull(..._args: unknown[]): never {
-    return unsupported();
-  }
-  setPullTitle(..._args: unknown[]): never {
-    return unsupported();
-  }
-  listReviews(..._args: unknown[]): never {
-    return unsupported();
-  }
-  listReviewComments(..._args: unknown[]): never {
-    return unsupported();
-  }
-  submitReview(..._args: unknown[]): never {
-    return unsupported();
-  }
-  closeIssue(..._args: unknown[]): never {
-    return unsupported();
-  }
-  updateIssueBody(..._args: unknown[]): never {
-    return unsupported();
-  }
-  reopenIssue(..._args: unknown[]): never {
-    return unsupported();
-  }
-  dependencies(..._args: unknown[]): never {
-    return unsupported();
-  }
-  blocks(..._args: unknown[]): never {
-    return unsupported();
-  }
-  addDependency(..._args: unknown[]): never {
-    return unsupported();
-  }
-  addComment(..._args: unknown[]): never {
-    return unsupported();
-  }
-  findOrCreateLabel(..._args: unknown[]): never {
-    return unsupported();
-  }
-  addLabels(..._args: unknown[]): never {
-    return unsupported();
-  }
-  removeLabel(..._args: unknown[]): never {
-    return unsupported();
-  }
 }
