@@ -1,7 +1,7 @@
 // Mapping of GitHub's REST answers into the shapes the core reads (see src/types/forge.ts). Pure functions: no request is made here,
 // so the mapping is tested on recorded answers. A list that cannot be read completely throws, because a partial list must never look
 // like a complete one.
-import type { ChangedFile, Comment, CommitStatus, Issue, Label, PullRequest } from '../../types/forge.ts';
+import type { ChangedFile, Comment, CommitStatus, Issue, Label, PullRequest, Review } from '../../types/forge.ts';
 
 export interface GhRef {
   ref: string;
@@ -122,6 +122,38 @@ export function mapComment(comment: GhComment): Comment {
     created_at: comment.created_at,
     body: comment.body ?? '',
     user: { login: comment.user?.login },
+  };
+}
+
+export interface GhReview {
+  id: number;
+  state: string;
+  body?: string | null;
+  commit_id?: string;
+  user?: { login?: string } | null;
+  submitted_at?: string;
+  html_url?: string;
+}
+
+// GitHub's review states, named the way the core reads them (APPROVED, REQUEST_CHANGES, COMMENT); a dismissed review is also marked so.
+const REVIEW_STATE: Record<string, string> = {
+  APPROVED: 'APPROVED',
+  CHANGES_REQUESTED: 'REQUEST_CHANGES',
+  COMMENTED: 'COMMENT',
+  DISMISSED: 'DISMISSED',
+  PENDING: 'PENDING',
+};
+
+export function mapReview(review: GhReview): Review {
+  const state = REVIEW_STATE[review.state] ?? review.state;
+  return {
+    id: review.id,
+    state,
+    body: review.body ?? '',
+    commit_id: review.commit_id,
+    user: { login: review.user?.login },
+    submitted_at: review.submitted_at,
+    dismissed: state === 'DISMISSED',
   };
 }
 

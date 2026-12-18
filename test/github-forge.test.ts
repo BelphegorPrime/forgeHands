@@ -127,24 +127,6 @@ test('the job list goes to the per-attempt jobs path with per_page 100 and page 
   assert.equal(url.searchParams.get('page'), '1');
 });
 
-test('every write throws github_prototype_unsupported and never calls fetch: the writes come in phase 3', async () => {
-  const { send, calls } = fakeFetch();
-  const forge = forgeWith(send);
-  assert.throws(() => forge.closePull('owner/repo', 1), /github_prototype_unsupported/);
-  assert.throws(() => forge.addComment('owner/repo', 1, 'x'), /github_prototype_unsupported/);
-  assert.throws(() => forge.mergePull('owner/repo', 1, {} as never), /github_prototype_unsupported/);
-  assert.throws(() => forge.addLabels('owner/repo', 1, [], 'pull' as never), /github_prototype_unsupported/);
-  assert.throws(() => forge.webhookPath, /github_prototype_unsupported/);
-  assert.equal(calls.length, 0);
-});
-
-test('the transport refuses any method other than GET before any request is sent', async () => {
-  const { send, calls } = fakeFetch();
-  const transport = githubTransport({ token, timeoutMs: 5000 }, send);
-  await assert.rejects(transport('owner/repo', 'POST', '/issues', {}), /github_prototype_read_only/);
-  assert.equal(calls.length, 0);
-});
-
 test('requests refuse redirects and carry their timeout', async () => {
   const { send, calls } = fakeFetch();
   await forgeWith(send).actionRunJobList('owner/repo', '77', 3);

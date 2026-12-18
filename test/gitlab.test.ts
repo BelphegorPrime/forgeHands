@@ -119,7 +119,7 @@ test('FORGE=gitlab is accepted and picks the GitLab implementation, webhook path
   assert.equal(config.forge, 'gitlab');
   assert.equal(createForge(config, async () => null).webhookPath, '/webhooks/gitlab');
   assert.equal(createForge(config, async () => null).kind, 'gitlab');
-  assert.throws(() => loadConfig(env({ FORGE: 'github' })), /FORGE must be forgejo, gitea or gitlab/);
+  assert.throws(() => loadConfig(env({ FORGE: 'bitbucket' })), /FORGE must be forgejo, gitea, gitlab or github/);
 });
 
 test('the GitLab webhook token is compared in constant time on hashes, and a missing, empty or wrong one is refused', () => {

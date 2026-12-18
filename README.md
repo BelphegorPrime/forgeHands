@@ -19,7 +19,7 @@ In this document "pull request" also means a GitLab **merge request**, and "Forg
 - [Getting Started](docs/GETTING_STARTED.md)
 - [How the loop works](#how-the-loop-works-direct-mode)
 - [Run it](#run-it)
-- [Forge setup](#forge-setup): [what works where](#what-works-where), [Forgejo](#forgejo-setup), [Gitea](#gitea-setup), [GitLab](#gitlab-setup)
+- [Forge setup](#forge-setup): [what works where](#what-works-where), [Forgejo](#forgejo-setup), [Gitea](#gitea-setup), [GitLab](#gitlab-setup), [GitHub](#github-setup)
 - [Reviewer accounts](#reviewer-accounts-native-reviews)
 - [OpenHands setup](#openhands-setup)
 - [Configuration](#configuration)
@@ -170,7 +170,7 @@ All three need the same from you: a **user of its own** for ForgeHands and the a
 A minimal direct-mode setup, the same on every forge but for `FORGE`:
 
 ```sh
-FORGE=forgejo                      # or gitea, gitlab
+FORGE=forgejo                      # or gitea, gitlab, github
 FORGE_URL=https://git.example.com
 FORGE_TOKEN=...                    # the ForgeHands user's token
 FORGE_WEBHOOK_SECRET=...           # at least 16 characters, the same as in the webhook
@@ -231,6 +231,15 @@ What does not work, or differs, on GitLab:
 - **Native reviews** (`VERDICT_SOURCE=review` or `both`): GitLab's REST API has no review object and no "request changes". A review is a **note** that begins with `## Verdict: OK` or `## Verdict: NOT OK` and ends with `Commit: <sha>`, plus, for OK, the reviewer's **approval** (pinned with `sha`). ForgeHands reads the notes and the approvals: an OK counts only with the approval of its author, NOT OK is a request for changes, the newest note per reviewer wins, and the commit in the note must be the head (so an old approval does not survive a push). The agent prompt tells the reviewer to post exactly that. `approval` / `unapproval` events of the merge request trigger the check like Forgejo's review events (they come with **Merge request events**).
 - The agent reads review comments from the merge request's discussions (`.../discussions`). The issue-note page omits system notes but uses the raw page size to decide whether to continue.
 - Metrics count GitLab API errors under the `forgehands_forgejo_api_errors_total` series (one family).
+
+### GitHub setup
+
+Set `FORGE=github` with `FORGE_URL` (the API base: `https://api.github.com` for github.com, `https://HOST/api/v3` for GitHub Enterprise), `FORGE_TOKEN` and `FORGE_WEBHOOK_SECRET`. GitHub is a full forge kind (see [docs/adr/github-forge.md](docs/adr/github-forge.md)): ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies there, the same way as on Forgejo. The agent gets `GITHUB_TOKEN` and `GITHUB_URL`.
+
+- **Token**: a fine-grained personal access token (or a GitHub App token) with read and write access to the repository's issues, pull requests, contents and actions. Use an account of its own, like the other forges.
+- **Webhook** per allowed repository (Settings, Webhooks): URL `https://YOUR-HOST/webhooks/github`, content type `application/json`, secret = the exact `FORGE_WEBHOOK_SECRET`. Triggers: **Issues**, **Issue comments**, **Pull requests**, **Pull request reviews**, **Pushes** and **Workflow runs**. Each delivery is checked against `X-Hub-Signature-256`.
+- **Check runs**: GitHub Actions reports check runs, not legacy commit statuses. ForgeHands combines both: a commit with no check run and no status is pending, never green.
+- **Known limits**: GitHub cannot delete a fork's branch through a merge, so ForgeHands leaves it. The merge method `fast-forward-only` is not offered there (use `merge`, `squash` or `rebase`). Releases, milestones and workflow dispatch are not implemented on GitHub yet; the features that need them stay off.
 
 ## Reviewer accounts (native reviews)
 

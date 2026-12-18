@@ -3,8 +3,8 @@ import type { Json, NormalizedEvent } from '../types.ts';
 import type { NormalizeOptions, RiskDiff } from './contracts.ts';
 
 /**
- * The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). `github` is a prototype: a
- * read-only client for the GitHub mirror, not a routable forge (it is not in FORGES), so no configuration can make it a repository's forge.
+ * The forges ForgeHands can talk to. Each has its own implementation of `Forge` (Gitea shares Forgejo's). `github` is a full forge
+ * (docs/adr/github-forge.md): it is routable like the others, and its implementation lives in src/forge/github/.
  */
 export type ForgeKind = 'forgejo' | 'gitea' | 'gitlab' | 'github';
 
