@@ -44,7 +44,7 @@ export function hotfixBaseFromBody(body: string): string | null {
 }
 
 export function ticketBaseFromBody(body: string): TicketBase {
-  const directive = scanBaseFromBody(body);
+  const directive = scanBaseFromBody(body.replace(/\r\n?/g, '\n'));
   if (directive.kind !== 'explicit') return directive;
   if (maintenanceBranch.test(directive.value)) return { kind: 'explicit', branch: directive.value };
   const tag = matchTag(directive.value, 'v{version}');

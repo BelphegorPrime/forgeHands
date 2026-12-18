@@ -98,6 +98,8 @@ test('ticket base parser ignores quoted Base lines in fences and block quotes', 
   assert.deepEqual(ticketBaseFromBody('```\nBase: release/1.0\n```\n\nFix page.'), { kind: 'absent' });
   assert.deepEqual(ticketBaseFromBody('~~~text\nBase: v1.0.0\n~~~'), { kind: 'absent' });
   assert.deepEqual(ticketBaseFromBody('> Base: release/1.0'), { kind: 'absent' });
+  assert.deepEqual(ticketBaseFromBody('```\r\nBase: release/1.0\r\n```\r\n'), { kind: 'absent' });
+  assert.deepEqual(ticketBaseFromBody('~~~\r\nBase: release/1.0\r\n~~~\r\n'), { kind: 'absent' });
   assert.deepEqual(ticketBaseFromBody('```text\nBase: release/1.0\n```\nBase: release/2.0'), {
     kind: 'explicit',
     branch: 'release/2.0',
