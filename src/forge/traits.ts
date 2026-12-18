@@ -8,11 +8,15 @@ import { githubTraits } from './github/traits.ts';
 import { gitlabTraits } from './gitlab/traits.ts';
 
 export function forgeTraits(config: Pick<Config, 'forge'>): ForgeTraits {
-  return config.forge === 'gitlab'
-    ? gitlabTraits
-    : config.forge === 'gitea'
-      ? giteaTraits
-      : config.forge === 'github'
-        ? githubTraits
-        : forgejoTraits;
+  switch (config.forge) {
+    case 'gitlab':
+      return gitlabTraits;
+    case 'gitea':
+      return giteaTraits;
+    case 'github':
+      return githubTraits;
+    case 'forgejo':
+    default:
+      return forgejoTraits;
+  }
 }
