@@ -1014,6 +1014,8 @@ export interface ReleaseRepoSettings {
   upgradeNotesPath?: string;
   artifact?: ReleaseArtifact;
   deployment?: ReleaseDeployment;
+  /** Opt-in GitOps outcome observation: trusts only this lowercase Forge account login as status_publisher. */
+  gitops?: { statusPublisher: string };
   /** Commit-status contexts that must be green at the merge commit before a ticket release. Absent refuses the release; [] states that no gate is wanted. */
   requiredChecks?: string[];
 }

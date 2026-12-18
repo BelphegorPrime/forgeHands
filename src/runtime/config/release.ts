@@ -1,4 +1,4 @@
-import { decodeJsonConfigObject } from '../../config-decoders.ts';
+import { decodeConfigLogin, decodeJsonConfigObject, decodePlainConfigObject } from '../../config-decoders.ts';
 import { parseCommentTime } from '../../release/held-intent.ts';
 import { validNpmStatusDirectory } from '../../release/npm-status.ts';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '../../release-config.ts';
@@ -16,7 +16,7 @@ function releaseField(repository: string, field: string): ReleaseFieldContext {
 }
 
 // RELEASE_REPOS: {"owner/repo": {"tag_pattern": "v{version}", "version_files": ["package.json"], "changelog_path": "CHANGELOG.md",
-// "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}}}. Opt-in only: a repository
+// "prerelease_identifier": "rc", "upgrade_notes_path": "...", "artifact_check": {...}, "deployment": {...}, "gitops": {...}}}. Opt-in only: a repository
 // without an entry gets no release settings, and loading them starts no route. Every error names the repository and field, never the value.
 export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseRepoSettings> {
   const repos = new Map<string, ReleaseRepoSettings>();
@@ -93,15 +93,34 @@ export function parseReleaseRepos(raw: string | undefined): Map<string, ReleaseR
     }
 
     const requiredChecks = parseRequiredChecks(entry.required_checks, key);
+    const gitops = parseReleaseGitops(entry.gitops, key);
+    if (gitops !== undefined && (deployment === undefined || artifact === undefined))
+      releaseError(key, 'gitops', 'needs deployment and artifact_check');
 
     const settings: ReleaseRepoSettings = { tagPattern, versionFiles, changelogPath, prereleaseIdentifier };
     if (requiredChecks !== undefined) settings.requiredChecks = requiredChecks;
     if (upgradeNotesPath !== undefined) settings.upgradeNotesPath = upgradeNotesPath;
     if (artifact !== undefined) settings.artifact = artifact;
     if (deployment !== undefined) settings.deployment = deployment;
+    if (gitops !== undefined) settings.gitops = gitops;
     repos.set(key, settings);
   }
   return repos;
+}
+
+// gitops is opt-in outcome observation: exactly one status_publisher login, no wildcard, list or credential field.
+function parseReleaseGitops(value: unknown, key: string): { statusPublisher: string } | undefined {
+  if (value === undefined) return undefined;
+  const decoded = decodePlainConfigObject(value);
+  if (!decoded.ok) releaseError(key, 'gitops', 'must be an object with only status_publisher');
+  const record = decoded.value;
+  for (const field of Object.keys(record))
+    if (field !== 'status_publisher') releaseError(key, 'gitops', 'unknown key; only status_publisher is allowed');
+  const raw = record.status_publisher;
+  const login = typeof raw === 'string' ? decodeConfigLogin(raw) : null;
+  if (login === null || !login.ok)
+    releaseError(key, 'gitops.status_publisher', 'must be one nonempty Forge account login, not a wildcard or list');
+  return { statusPublisher: login.value.toLowerCase() };
 }
 
 // required_checks: commit-status contexts that must be green at the merge commit. Absent refuses a ticket release; [] is an explicit "no gate".
