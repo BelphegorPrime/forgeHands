@@ -2,16 +2,11 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
-## Unreleased
-
-### Added
-
-- **GitHub as a full forge kind (`FORGE=github`).** ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies on GitHub, and receives its webhooks at `/webhooks/github` (checked with `X-Hub-Signature-256`). Tags and releases, milestones, file reads and writes, workflow dispatch and reruns are available too. The hotfix checks and the release plan stay off there, because they read Forgejo's own records. Writes honour `DRY_RUN`. Setup is in the README's GitHub section. Existing installations change nothing.
-
 ## 1.0.0-rc.10
 
 ### Added
 
+- **GitHub as a full forge kind (`FORGE=github`).** ForgeHands reads and writes pull requests, reviews, comments, labels, issues and their dependencies on GitHub, and receives its webhooks at `/webhooks/github` (checked with `X-Hub-Signature-256`). Tags and releases, milestones, file reads and writes, workflow dispatch and reruns are available too. The hotfix checks and the release plan stay off there, because they read Forgejo's own records. Writes honour `DRY_RUN`. Setup is in the README's GitHub section. Existing installations change nothing.
 - **Mounted YAML configuration.** Docker reads `/app/data/config.yaml`; if the file is absent, schema v1 is initialized from supported non-secret environment values and defaults. An existing file takes precedence, with environment fallback for omitted values. Mount the directory, keep credentials in environment variables, and see the [configuration guide](docs/configuration.md). Supported scheduler and run-history settings reload on save; invalid or restart-only edits keep the last valid settings active. Ledger and run-history data formats are unchanged.
 - **Opt-in release automation for Forgejo.** A signed request can lead to a release proposal and draft PR. The protected tag step requires separate approval and green checks for the exact merged commit, including both image architectures. Publication is not enabled by upgrading. An optional isolated OpenHands profile can help draft release notes without a provider key in ForgeHands.
 - **Hotfixes from the affected release line.** The opt-in workflow verifies the stable Git base, keeps unrelated master changes out, and separates patch publication and forward-porting to master.
