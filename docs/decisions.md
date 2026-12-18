@@ -6,6 +6,10 @@ Binding operator decisions. Agents read this before asking the operator; a quest
 
 The operator decided that no isolated or disposable Forgejo instance exists and none will be created. #1513 (the writable disposable fixture) is therefore not a prerequisite that can be met. The live acceptance steps that needed such an instance are not run and stay recorded as not verified live: the live smoke steps of #445, the live steps of #446 to #449, #463, #465, #466 and #467, and the isolated release acceptance run of epic #3 (#98, #1378). How those steps are verified instead is the operator's decision and is not yet recorded.
 
+## GitHub is a full forge kind, mirror of the Forgejo source (2026-12-18)
+
+The operator chose option 3 of [the ADR](adr/github-forge.md): `github` becomes a routable forge kind in `FORGES` with a full `Forge` implementation (`src/forge/github/`). The Forgejo instance stays the source of truth, and the push mirror stays git only; issues and their state are not mirrored. The prototype that was read-only and not routable is superseded. Implementation starts in phases, each with its own pull request, as the ADR lists.
+
 ## rou3 is approved as a runtime dependency for the HTTP route table (2026-12-16)
 
 The operator approves `rou3` (1.0.0, MIT, no runtime dependencies) as an exception to the zero-runtime-dependency rule. Every HTTP route of the server is matched through one route table (`src/server/app.ts`, `src/server/router.ts`), with rou3's own matching: a trailing slash is ignored, and a query string does not change the route. Changes to `package.json` and `package-lock.json` for this package require the `two_keys` security review and a human merge. The reasoning is in [docs/adr/route-table-rou3.md](adr/route-table-rou3.md).
@@ -85,7 +89,7 @@ The operator chose Option 1 for #1454: the forwarding methods and getters on the
 
 The staging workflow start (`hotfix-stage-anchor.yaml`) goes through the `dispatchWorkflow` method of the forge, with the forge's configured token (`FORGE_TOKEN`), like the other hotfix calls. The separate staging token is removed. The operator accepts that the general token can also start the staging workflow. The host comes from the forge instance, not from a constant. Every release repository must carry the stage workflow: a repository without it refuses the start.
 
-A GitHub client (`src/forge/github/`) is added as a prototype: read-only, reads the mirror's run and job lists for the hotfix merge checks, and is not a routable forge kind (it is not in `FORGES`). The merge checks read the source forge and the mirror through their forge instances. The metadata token is merged with `FORGE_TOKEN` (see the entry above).
+The merge checks read the source forge and the mirror through their forge instances. The metadata token is merged with `FORGE_TOKEN` (see the entry above). The GitHub prototype part of this entry is superseded by the entry on GitHub as a full forge.
 
 ## The reviewer metadata token may equal FORGE_TOKEN (2026-12-14, #1453)
 

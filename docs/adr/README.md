@@ -48,3 +48,4 @@ The matching entry in [docs/decisions.md](../decisions.md) has the date, the tic
 - [Cron schedules for periodic jobs](cron-job-schedules.md): Proposed.
 - [Optional durable scheduler and PostgreSQL ledger](optional-durable-scheduler.md): Proposed.
 - [Provider block release and the residual risk of the label removal](provider-block-release-residual-risk.md): Accepted, 2026-12-15.
+- [GitHub as a full forge kind](github-forge.md): Accepted, 2026-12-18.
