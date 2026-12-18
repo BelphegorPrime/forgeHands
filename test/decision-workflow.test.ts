@@ -9,6 +9,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { auditMarker, DECISION_WINDOW_MS, handbackDecisionId } from '#src/agent/decision-workflow.js';
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { decisionPage, parseDecisionQuery, projectDecision } from '#src/server/decision-inbox.js';
 import { JobStore } from '#src/store/jobs.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -384,4 +385,100 @@ test('a comment on an issue without a typed decision keeps the legacy restart pa
   const t = await setup();
   const result = await t.dispatcher.decisions.onNativeComment(t.human(9010, 'hello'));
   assert.equal(result, null);
+});
+
+test('a deferred decision expires at its original deadline when answered at the boundary, without queueing a retry', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'deferred');
+  assert.equal(t.jobs.getDecision(t.decision.id).expiresAt, t.decision.expiresAt, 'defer does not extend expiry');
+  clock = deadline;
+  const answer = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 2, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(answer.outcome, 'expired');
+  assert.equal(answer.reason, 'expired');
+  const record = t.jobs.getDecision(t.decision.id);
+  assert.equal(record.status, 'expired');
+  assert.equal(record.expiresAt, t.decision.expiresAt);
+  assert.equal(record.resolution.option, 'defer');
+  assert.equal(record.continuation.state, 'none');
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.starts().length, 1);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1, 'expiry queues no retry');
+});
+
+test('reconcile expires an overdue deferred decision on its own record without applying a new option or starting a run', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  assert.equal(deferred.record.status, 'deferred');
+  assert.equal(deferred.record.expiresAt, t.decision.expiresAt);
+  clock = deadline;
+  await t.dispatcher.decisions.reconcile();
+  const record = t.jobs.getDecision(t.decision.id);
+  assert.equal(record.status, 'expired');
+  assert.equal(record.resolution.option, 'defer');
+  assert.equal(record.continuation.state, 'none');
+  assert.equal(record.expiresAt, t.decision.expiresAt);
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.starts().length, 1);
+  assert.equal(t.jobs.list().filter((job) => job.status === 'queued').length, 0);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1);
+});
+
+test('the real inbox projection keeps a deferred decision pending before the cutoff and reads it expired at the cutoff without a write', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  clock = deadline - 1;
+  const deferred = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(deferred.outcome, 'accepted');
+  const before = t.jobs.getDecision(t.decision.id);
+  const config = { ...t.config, decisionInbox: true };
+  const open = projectDecision(config, before, deadline - 1);
+  assert.equal(open.status, 'deferred');
+  assert.equal(open.resolvable, true);
+  assert.deepEqual(
+    decisionPage(config, [before], parseDecisionQuery('').query, deadline - 1).items.map((item) => item.id),
+    [t.decision.id],
+  );
+  const expired = projectDecision(config, before, deadline);
+  assert.equal(expired.status, 'expired');
+  assert.equal(expired.resolvable, false);
+  assert.equal(decisionPage(config, [before], parseDecisionQuery('').query, deadline).items.length, 0);
+  const history = decisionPage(config, [before], parseDecisionQuery('view=history').query, deadline);
+  assert.deepEqual(
+    history.items.map((item) => [item.id, item.status]),
+    [[t.decision.id, 'expired']],
+  );
+  assert.deepEqual(t.jobs.getDecision(t.decision.id), before, 'the projection persists nothing');
+});
+
+test('reconcile leaves an answered terminal decision unexpired past its original deadline', async () => {
+  const t = await handedBack();
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'reject', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  clock = Date.parse(t.decision.expiresAt);
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'rejected');
 });
