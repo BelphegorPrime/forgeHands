@@ -2,9 +2,13 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Epic #3 closes without the isolated release run (2026-12-19, #98)
+
+The operator decided that #98 (the isolated release acceptance run of epic #3, #1378) is done for epic #3 and is not a precondition for RC 10 or for later releases. The run was not executed live and is recorded as not verified live. The release flow is accepted on the evidence of its tests and the label flow of the 2026-12-15 entries.
+
 ## No isolated Forgejo instance for live acceptance (2026-12-18, #1513, #445)
 
-The operator decided that no isolated or disposable Forgejo instance exists and none will be created. #1513 (the writable disposable fixture) is therefore not a prerequisite that can be met. The live acceptance steps that needed such an instance are not run and stay recorded as not verified live: the live smoke steps of #445, the live steps of #446 to #449, #463, #465, #466 and #467, and the isolated release acceptance run of epic #3 (#98, #1378). How those steps are verified instead is the operator's decision and is not yet recorded.
+The operator decided that no isolated or disposable Forgejo instance exists and none will be created. #1513 (the writable disposable fixture) is therefore not a prerequisite that can be met. The live acceptance steps that needed such an instance are not run and stay recorded as not verified live: the live smoke steps of #445, the live steps of #446 to #449, #463, #465, #466 and #467. How those steps are verified instead is the operator's decision and is not yet recorded.
 
 ## GitHub is a full forge kind, mirror of the Forgejo source (2026-12-18)
 
