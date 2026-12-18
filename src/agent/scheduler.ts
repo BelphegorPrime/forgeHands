@@ -896,6 +896,11 @@ export class Scheduler {
       }
       delete job.waiting_for_files;
     }
+    // A head that moved while the job waited (or a pull request/ticket that closed) makes the CI outcome stale: it starts no work.
+    if (job.event.ci && job.event.pull_request && (await this.host.isStale(job.event))) {
+      this.host.jobs.remove(job.id);
+      return true;
+    }
     if (
       job.event.ci &&
       this.host.config.routes.get(job.label)?.kind === 'ci_failure' &&
