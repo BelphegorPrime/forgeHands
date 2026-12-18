@@ -1,5 +1,6 @@
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SyntaxKind } from 'typescript/ast';
 import {
   isBindingElement,
   isCallExpression,
@@ -9,9 +10,8 @@ import {
   isInterfaceDeclaration,
   isPropertyAccessExpression,
   isStringLiteral,
-  SyntaxKind,
-} from 'typescript/unstable/ast';
-import { API } from 'typescript/unstable/sync';
+} from 'typescript/ast/is';
+import { API } from 'typescript/sync';
 
 // TypeScript 7's installed checker resolves both interface calls and concrete implementations.
 function report(cwd) {
@@ -24,7 +24,7 @@ function report(cwd) {
   const config = resolve(cwd, 'tsconfig.json');
   const api = new API({ cwd });
   try {
-    using snapshot = api.updateSnapshot({ openProjects: [config] });
+    using snapshot = api.createSnapshot({ openProjects: [config] });
     const project = snapshot.getProject(config);
     if (!project) throw new Error('TypeScript could not open tsconfig.json');
     const { program, checker } = project;
@@ -73,7 +73,7 @@ function report(cwd) {
           const tally = { production: 0, test: 0, outsideEntry: 0, directProductionCalls: 0 };
           const locations = [];
           const seen = new Set();
-          for (const { name } of checker.getSignatureUsage(method)) {
+          for (const { name } of project.languageService.getSignatureUsage(method)) {
             if (!local(name.path)) continue;
             const node = name.resolve();
             const parent = node?.parent;
