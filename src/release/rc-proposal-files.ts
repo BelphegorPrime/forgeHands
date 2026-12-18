@@ -132,24 +132,30 @@ export function renderVersionedReleaseFiles(input: RenderInput, oldVersion: stri
   const changelog = input.files.get(input.changelogPath);
   if (!changelog || changelog.length > 2_000_000) return fail('missing_release_file');
   const firstHeading = changelog.indexOf('\n## ');
+  if (firstHeading < 0) return fail('changelog_base_does_not_match');
+  // An Unreleased section (AGENTS.md: feature pull requests write their entries under it) becomes the release's section: its
+  // hand-written body stays as it is, and the commit entries follow it. The released history below it must start with the old version.
+  const unreleased = changelog.slice(firstHeading + 1).split('\n', 1)[0] === '## Unreleased';
+  const baseStart = unreleased ? changelog.indexOf('\n## ', firstHeading + 1) : firstHeading;
   if (
-    firstHeading < 0 ||
+    baseStart < 0 ||
     changelog
-      .slice(firstHeading + 4)
+      .slice(baseStart + 4)
       .split('\n', 1)[0]
       .split(' - ')[0] !== oldVersion
   )
     return fail('changelog_base_does_not_match');
   const entries = input.commits.map(({ sha, subject }) => '- ' + sha.slice(0, 12) + ' ' + plainSubject(subject));
+  const tail = changelog.slice(baseStart);
   result.set(
     input.changelogPath,
-    changelog.slice(0, firstHeading) +
-      '\n## ' +
-      newVersion +
-      '\n\n' +
-      entries.join('\n') +
-      '\n' +
-      changelog.slice(firstHeading),
+    unreleased
+      ? changelog.slice(0, firstHeading) +
+          changelog.slice(firstHeading, baseStart).replace(/^\n## Unreleased/, '\n## ' + newVersion) +
+          entries.join('\n') +
+          '\n' +
+          tail
+      : changelog.slice(0, firstHeading) + '\n## ' + newVersion + '\n\n' + entries.join('\n') + '\n' + tail,
   );
   return { status: 'planned', version: newVersion, files: result } as const;
 }

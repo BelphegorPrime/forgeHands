@@ -57,6 +57,60 @@ test('a pinned RC range produces only configured version files and an append-onl
   assert.deepEqual(buildRcProposalFiles(plan), change);
 });
 
+// The changelog line of the test commit: plainSubject keeps the words of the link and the mention, not their markup.
+const entry = '- aaaaaaaaaaaa fix: close 16, see external (https: example.test) user';
+
+// The same plan with a changelog of its own, so each test states the layout it depends on.
+function withChangelog(text: string) {
+  return buildRcProposalFiles({ ...plan, files: new Map(files).set(changelogPath, text) });
+}
+
+test('an Unreleased section is renamed to the new version, keeps its entries, and the released history below is unchanged', () => {
+  const released = '\n## ' + ver + '\n\n### Added\n\n- Old entry.\n\n## 0.0.1\n\n- Older.\n';
+  const change = withChangelog(
+    '# Changelog\n\n## Unreleased\n\n### Added\n\n- **GitHub.** Written by hand.\n' + released,
+  );
+  assert.equal(change.status, 'planned');
+  const changelog = change.files.get(changelogPath) ?? '';
+  assert.ok(
+    changelog.startsWith(
+      '# Changelog\n\n## ' +
+        next +
+        '\n\n### Added\n\n- **GitHub.** Written by hand.\n- aaaaaaaaaaaa fix: close 16, see external (https: example.test) user\n\n## ' +
+        ver,
+    ),
+  );
+  assert.ok(changelog.endsWith(released));
+  assert.equal(changelog.includes('## Unreleased'), false);
+});
+
+test('an Unreleased section followed by a version other than the last release is refused', () => {
+  assert.deepEqual(withChangelog('# Changelog\n\n## Unreleased\n\n- Entry.\n\n## 0.0.1\n\n- Older.\n'), {
+    status: 'blocked',
+    reason: 'changelog_base_does_not_match',
+  });
+});
+
+test('an Unreleased section with no released version below it is refused', () => {
+  assert.deepEqual(withChangelog('# Changelog\n\n## Unreleased\n\n- Entry.\n'), {
+    status: 'blocked',
+    reason: 'changelog_base_does_not_match',
+  });
+});
+
+test('a changelog without an Unreleased section gets the new section above the last release', () => {
+  const change = withChangelog('# Changelog\n\n## ' + ver + '\n\n- Old entry.\n');
+  assert.equal(change.status, 'planned');
+  assert.equal(
+    change.files.get(changelogPath),
+    '# Changelog\n\n## ' +
+      next +
+      '\n\n- aaaaaaaaaaaa fix: close 16, see external (https: example.test) user\n\n## ' +
+      ver +
+      '\n\n- Old entry.\n',
+  );
+});
+
 test('docs-only or empty evidence cannot produce a release proposal', () => {
   for (const change of [{ releaseRelevantChanges: false }, { commits: [] }]) {
     assert.deepEqual(buildRcProposalFiles({ ...plan, ...change }), {

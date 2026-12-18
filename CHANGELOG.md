@@ -25,6 +25,14 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - The isolated release test exercises the signed request through tagging in temporary Git. Wrong commit evidence, failed checks, or a missing architecture prevent tagging.
 - Before a live rollout, follow the [operator-run release candidate check](docs/e2e.md#operator-run-release-candidate-rollout-check) against the exact published digest. This draft and the isolated CI tests are not evidence of a deployed rollout.
 
+### Changed
+
+- **Deployment proposals record the verified artifact.** A release ticket's deployment proposal that ForgeHands creates or adopts keeps the verified artifact identity (`image@digest` or `package@version (integrity)`) beside its pull request. Ledger version 8 carries it; tickets from before the upgrade are not backfilled.
+
+### Fixed
+
+- **RC proposals accept an Unreleased section.** The proposal renames `## Unreleased` to the new version and keeps its entries, instead of refusing a changelog whose first heading is not the last release.
+
 ## 1.0.0-rc.9
 
 ### Added
