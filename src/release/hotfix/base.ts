@@ -14,8 +14,11 @@ export interface HotfixReleaseRef {
 export type HotfixBranchEvidence =
   { kind: 'absent' } | { kind: 'unknown' } | { kind: 'present'; branch: string; tip: string; verifiedAncestor: string };
 
+type BaseDirective = { kind: 'absent' } | { kind: 'invalid' } | { kind: 'explicit'; value: string };
+export type TicketBase = { kind: 'absent' } | { kind: 'invalid' } | { kind: 'explicit'; branch: string };
+
 // A Base line inside a fenced block is quoted text. The block rules are the shared ones, so this reads the body as the forges render it.
-export function hotfixBaseFromBody(body: string): string | null {
+function scanBaseFromBody(body: string): BaseDirective {
   let fence: FenceMark | null = null;
   let base: string | null = null;
   for (const line of body.split('\n')) {
@@ -29,10 +32,25 @@ export function hotfixBaseFromBody(body: string): string | null {
       continue;
     }
     const candidate = /^ {0,3}Base:\s*(\S+)\s*$/i.exec(line)?.[1];
-    if (/^ {0,3}Base:/i.test(line) && (base !== null || !candidate)) return null;
+    if (/^ {0,3}Base:/i.test(line) && (base !== null || !candidate)) return { kind: 'invalid' };
     if (candidate) base = candidate;
   }
-  return base;
+  return base === null ? { kind: 'absent' } : { kind: 'explicit', value: base };
+}
+
+export function hotfixBaseFromBody(body: string): string | null {
+  const directive = scanBaseFromBody(body);
+  return directive.kind === 'explicit' ? directive.value : null;
+}
+
+export function ticketBaseFromBody(body: string): TicketBase {
+  const directive = scanBaseFromBody(body.replace(/\r\n?/g, '\n'));
+  if (directive.kind !== 'explicit') return directive;
+  if (maintenanceBranch.test(directive.value)) return { kind: 'explicit', branch: directive.value };
+  const tag = matchTag(directive.value, 'v{version}');
+  if (tag !== null && tag.prerelease.length === 0)
+    return { kind: 'explicit', branch: 'release/' + tag.major + '.' + tag.minor };
+  return { kind: 'invalid' };
 }
 
 /** All publication and ancestry evidence must come from the trusted forge/Git, not the issue. */
