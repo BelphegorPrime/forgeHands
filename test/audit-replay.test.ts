@@ -11,6 +11,8 @@ async function loadFixture(): Promise<AuditSnapshot> {
 }
 
 const SELECTOR: AuditReplaySelector = { repository: 'marcel/forgehands', issue: 42 };
+const FIXTURE_HEAD = 'abcdef0123456789abcdef0123456789abcdef01';
+const REVERT_REVISION = '0123456789abcdef0123456789abcdef01234567';
 
 function replay(snapshot: AuditSnapshot, selector: AuditReplaySelector = SELECTOR): AuditReplay {
   const result = projectAudit(snapshot, selector);
@@ -36,6 +38,46 @@ test('full projection reconstructs the ticket through merge and revert', async (
   assert.deepEqual(result.state.lastReview, { outcome: 'accepted', time: '2026-01-02T06:00:00.000Z' });
   assert.deepEqual(result.state.lastResolution, { outcome: 'accepted', time: '2026-01-02T07:00:00.000Z' });
   assert.equal(result.events.length, 10);
+  assert.deepEqual(
+    result.events.map((event) => event.sequence),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+  );
+  for (let index = 1; index < result.events.length; index += 1) {
+    assert.ok(
+      Date.parse(result.events[index].occurredAt) > Date.parse(result.events[index - 1].occurredAt),
+      `event ${result.events[index].sequence} is later than the previous event`,
+    );
+  }
+  const provenance = result.events.filter(
+    (event) =>
+      (event.type === 'review' && event.outcome === 'accepted') || event.type === 'merge' || event.type === 'revert',
+  );
+  assert.deepEqual(
+    provenance.map((event) => ({ type: event.type, sequence: event.sequence, revision: event.revision })),
+    [
+      { type: 'review', sequence: 7, revision: FIXTURE_HEAD },
+      { type: 'merge', sequence: 9, revision: FIXTURE_HEAD },
+      { type: 'revert', sequence: 10, revision: REVERT_REVISION },
+    ],
+  );
+  const revert = provenance[2];
+  assert.ok(revert);
+  assert.equal(revert.reasonCode, 'completed');
+  assert.deepEqual(
+    result.events.map((event) => event.correlationId),
+    ['marcel/forgehands#issue42', ...Array.from({ length: 9 }, () => 'marcel/forgehands#pr42')],
+  );
+  assert.deepEqual(
+    result.events
+      .filter((event) => event.evidence !== undefined)
+      .map((event) => ({ sequence: event.sequence, evidence: event.evidence })),
+    [
+      { sequence: 3, evidence: [{ kind: 'review', id: 7 }] },
+      { sequence: 7, evidence: [{ kind: 'review', id: 9 }] },
+      { sequence: 9, evidence: [{ kind: 'pull_request', id: 42 }] },
+      { sequence: 10, evidence: [{ kind: 'pull_request', id: 43 }] },
+    ],
+  );
   assert.deepEqual(result.completeness, {
     retainedFromSequence: 1,
     highWaterSequence: 10,

@@ -113,6 +113,7 @@
       "repository": "marcel/forgehands",
       "issue": 42,
       "pullRequest": 42,
+      "revision": "abcdef0123456789abcdef0123456789abcdef01",
       "evidence": [
         {
           "kind": "review",
@@ -150,6 +151,7 @@
       "repository": "marcel/forgehands",
       "issue": 42,
       "pullRequest": 42,
+      "revision": "abcdef0123456789abcdef0123456789abcdef01",
       "evidence": [
         {
           "kind": "pull_request",
@@ -166,11 +168,12 @@
       "source": "forgejo",
       "type": "revert",
       "outcome": "accepted",
-      "reasonCode": "failed",
+      "reasonCode": "completed",
       "occurredAt": "2026-01-02T09:00:00.000Z",
       "repository": "marcel/forgehands",
       "issue": 42,
       "pullRequest": 42,
+      "revision": "0123456789abcdef0123456789abcdef01234567",
       "evidence": [
         {
           "kind": "pull_request",
