@@ -7,6 +7,7 @@ import {
   type ProvenArtifact,
   proposeDeploymentPin,
 } from './deployment-proposal.ts';
+import { observeRollout } from './operator-rollout.ts';
 import { type TicketJournal, type TicketRecord } from './ticket-journal.ts';
 
 /** How often the waiting releases are looked at. A pass reads the registry once per tag form; it is not a retry loop. */
@@ -97,7 +98,53 @@ export class ArtifactWatch {
         );
       }
     }
+    await this.observeRollouts();
     return looked;
+  }
+
+  // The rollout of each deployment proposal is read after the waits. It only records what the GitOps bridge reports; a failure is
+  // logged and the next pass reads it again, and nothing here dispatches or retries a deploy.
+  private async observeRollouts(): Promise<void> {
+    const { deps } = this;
+    let proposals: TicketRecord[];
+    try {
+      proposals = await deps.journal.deploymentProposals(deps.instance);
+    } catch (error) {
+      deps.logger.error('rollout watch failed:', (error as Error).message);
+      return;
+    }
+    for (const record of proposals) {
+      const settings = deps.settingsOf(record.repository.toLowerCase());
+      const destination = settings?.deployment?.repository.toLowerCase();
+      if (!settings || !destination) continue;
+      // A dry source or destination is never read as a rollout, and no record is written for it.
+      if (deps.dry(record.repository) || deps.dry(destination)) continue;
+      try {
+        const observed = await observeRollout(deps.forge, record, settings);
+        const current = record.deployment?.observation;
+        if (!observed || (current?.state === observed.state && current.mergeSha === observed.mergeSha)) continue;
+        // A terminal outcome is written after the merge itself is on record, so a restart never skips straight to a result.
+        if (current === undefined && observed.state !== 'configuration_merged') {
+          await this.journalObservation(record, { mergeSha: observed.mergeSha, state: 'configuration_merged' });
+        }
+        await this.journalObservation(record, observed);
+      } catch (error) {
+        deps.logger.error(
+          'rollout watch of ' + record.repository + ' ' + record.tag + ' failed:',
+          (error as Error).message,
+        );
+      }
+    }
+  }
+
+  private async journalObservation(
+    record: TicketRecord,
+    observation: NonNullable<TicketRecord['deployment']>['observation'],
+  ) {
+    await this.journal(record, {
+      state: record.state,
+      deployment: { ...record.deployment!, observation },
+    });
   }
 
   private async advance(record: TicketRecord): Promise<void> {

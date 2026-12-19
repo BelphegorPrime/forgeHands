@@ -6,6 +6,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Rollout outcome of a deployment proposal.** With `gitops` set in `RELEASE_REPOS`, ForgeHands reads the merged deployment's commit status from the configured publisher and records success, failure, or only the merge (`configuration_merged`). A merge alone never counts as success.
 - **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
 
 ### Fixed
