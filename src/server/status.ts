@@ -4,7 +4,7 @@ import { limitsSnapshot, runtimeLimitSnapshot } from '../agent/control-limits.ts
 import { notifyChannels } from '../notify/config.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { DirectConfig } from '../types.ts';
-import { decisionInboxSnapshot } from './decision-inbox.ts';
+import { DECISION_DEFAULT_LIMIT, decisionInboxSnapshot, humanBlockerItems } from './decision-inbox.ts';
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
 import type { StatusInputs } from './status/inputs.ts';
@@ -66,6 +66,7 @@ export function riskAssessments(
 export function buildStatus(inputs: StatusInputs): Status {
   const { config, jobs, now = Date.now(), dry, waiting = [], workspace = null } = inputs;
   const runtimeLimits = runtimeLimitSnapshot(config, jobs, now);
+  const decisions = jobs.listDecisions();
   const limits = limitsSnapshot(config, jobs, now);
   const { issues, hidden, closed } = issueRows({
     config,
@@ -96,7 +97,13 @@ export function buildStatus(inputs: StatusInputs): Status {
     },
     ...breakersSection(config, jobs, now),
     summary: summarySection(config, jobs, now),
-    decision_inbox: decisionInboxSnapshot(config, jobs.listDecisions(), now),
+    decision_inbox: decisionInboxSnapshot(
+      config,
+      decisions,
+      now,
+      DECISION_DEFAULT_LIMIT,
+      humanBlockerItems(config, jobs, decisions, now),
+    ),
     attempt_analytics: attemptAnalytics(jobs, now, config.allowedRepos, {
       routes: new Set(config.routes.keys()),
       models: config.attemptPublicModels,

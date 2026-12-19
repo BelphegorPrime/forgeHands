@@ -315,12 +315,15 @@ export interface DecisionItem {
   reason: string;
   scope: string;
   options: DecisionOption[];
-  recommendation: string;
-  risk: string;
+  /** Null on a blocker row (legacy_handback, native_gate), which has no options. */
+  recommendation: string | null;
+  /** Null on a blocker row. */
+  risk: string | null;
   provenance: string;
   evidence: { type: string; id: string; sha?: string }[];
   createdAt: string;
-  expiresAt: string;
+  /** Null on a blocker row: it has no window. */
+  expiresAt: string | null;
   stale: boolean;
   resolvable: boolean;
 }

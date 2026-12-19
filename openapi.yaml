@@ -632,8 +632,10 @@ paths:
       operationId: listDecisions
       summary: Read one page of the decision inbox
       description: >-
-        Typed decisions of the inbox, newest first, with the ID as the tie-break. `view=pending` (default) lists the decisions that
-        still wait for an answer, `view=history` the answered and ended ones. Read-only: it never answers a decision (an answer is
+        Typed decisions of the inbox and read-only blocker rows, newest first, with the ID as the tie-break. `view=pending` (default)
+        lists the decisions that still wait for an answer and the blocker rows (kind legacy_handback or native_gate: a hand-back the
+        human still has to take, or a pull request the watchdog found blocked; no options, resolvable false), `view=history` only the
+        answered and ended typed decisions. Read-only: it never answers a decision (an answer is
         a comment of HUMAN_LOGIN on the issue, or the control API). Needs the status token or a status session, as /status.json does.
         Exists only with DECISION_INBOX=1; otherwise it answers 404. Reasons of resolutions, actors and audit markers are never listed.
       security: *statusSecurity
@@ -646,7 +648,7 @@ paths:
           schema: { type: string, example: owner/repo }
         - name: kind
           in: query
-          schema: { type: string, enum: [retry_handback] }
+          schema: { type: string, enum: [retry_handback, legacy_handback, native_gate] }
         - name: page
           in: query
           schema: { type: integer, minimum: 1, maximum: 10000, default: 1 }
@@ -961,16 +963,16 @@ components:
         pr: { type: [integer, "null"] }
         issue_url: { type: [string, "null"], description: The forge's own address of the issue, built by ForgeHands; never from evidence text. }
         pr_url: { type: [string, "null"] }
-        kind: { type: string, enum: [retry_handback] }
+        kind: { type: string, enum: [retry_handback, legacy_handback, native_gate] }
         status: { type: string, enum: [pending, resolved, rejected, deferred, expired, stale] }
-        reason: { type: string, description: The fixed reason code of the hand-back, not forge text. }
+        reason: { type: string, description: The fixed reason code (of the hand-back, or of the gate: stalled_ticket, stuck_rounds, stuck_conflict, label), not forge text. }
         scope: { type: string }
         options:
           type: array
           items: { $ref: "#/components/schemas/DecisionOption" }
-        recommendation: { type: string }
-        risk: { type: string, enum: [low, medium, high] }
-        provenance: { type: string }
+        recommendation: { type: [string, "null"], description: Null on a blocker row, which has no options. }
+        risk: { type: [string, "null"], enum: [low, medium, high, null] }
+        provenance: { type: string, description: "run:... for a typed decision, ledger for a blocker row." }
         evidence:
           type: array
           items:
@@ -980,8 +982,8 @@ components:
               type: { type: string }
               id: { type: string }
               sha: { type: string }
-        createdAt: { type: string, format: date-time }
-        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time, description: For a blocker row, when the human was called or the pull request was blocked. }
+        expiresAt: { type: [string, "null"], format: date-time, description: Null on a blocker row, which has no window. }
         stale: { type: boolean, description: Durable stale result; an unverified head is not reported as fresh. }
         resolvable: { type: boolean, description: Workflow eligibility, not the viewer's permission. }
     DecisionPage:
@@ -1003,7 +1005,7 @@ components:
         oldest_pending_age_seconds: { type: integer, minimum: 0, description: Zero when nothing is pending or the inbox is off. }
         items:
           type: array
-          description: The first bounded page of pending items (at most 25).
+          description: The first bounded page of pending items (at most 25), typed decisions and blocker rows together. pending_count counts both.
           items: { $ref: "#/components/schemas/DecisionItem" }
     AuditTimeline:
       type: object
