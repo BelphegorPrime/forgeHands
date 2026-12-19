@@ -356,6 +356,60 @@ test('a retry is refused while the issue carries ai:hold, and the hold is never 
   assert.ok(t.state.labels.some((label) => label.name === 'ai:hold'));
 });
 
+// The stored record is read back as a copy, so a test changes what the workflow reads by changing the copy it is given.
+function withRecord(t, change) {
+  const real = t.jobs.getDecision.bind(t.jobs);
+  t.jobs.getDecision = (id) => {
+    const record = real(id);
+    if (record) change(record);
+    return record;
+  };
+}
+
+test('a retry is refused when the recorded hand-back policy is not the live one, and nothing is written or queued', async () => {
+  const t = await handedBack();
+  withRecord(t, (record) => {
+    record.policyVersion = 'handback/0';
+  });
+  const comments = t.state.comments.length;
+  const calls = t.forge.calls.length;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'blocked');
+  assert.equal(outcome.reason, 'policy_changed');
+  assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+  assert.equal(t.state.comments.length, comments, 'no audit comment');
+  assert.equal(t.forge.calls.length, calls, 'the policy is checked without a forge read');
+  assert.equal(t.job.status, 'failed');
+});
+
+test('a retry is refused when the recorded run evidence is missing, names another head, or another run, and nothing is queued', async () => {
+  const cases = [
+    ['evidence_missing', (record) => (record.evidence = [])],
+    [
+      'evidence_mismatch',
+      (record) => (record.evidence = [{ type: 'run', id: record.evidence[0].id, sha: 'c'.repeat(40) }]),
+    ],
+    ['evidence_mismatch', (record) => (record.provenance = 'run:other-job')],
+  ];
+  for (const [reason, change] of cases) {
+    const t = await handedBack();
+    withRecord(t, change);
+    const comments = t.state.comments.length;
+    const outcome = await t.dispatcher.decisions.resolve(
+      { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+      { type: 'control_token' },
+    );
+    assert.equal(outcome.outcome, 'blocked', reason);
+    assert.equal(outcome.reason, reason);
+    assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+    assert.equal(t.state.comments.length, comments, 'no audit comment');
+    assert.equal(t.job.status, 'failed');
+  }
+});
+
 test('an unanswered decision expires after seven days, applies no option and starts nothing', async () => {
   const t = await handedBack();
   clock += DECISION_WINDOW_MS + 1000;
