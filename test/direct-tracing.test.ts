@@ -131,7 +131,7 @@ async function setup(t: TestContext, tracing: Tracing, extra: Record<string, str
     const raw = JSON.stringify({
       action: 'opened',
       sender: { login: 'marcel' },
-      repository: { full_name: repo },
+      repository: { full_name: repo, default_branch: 'main' },
       number,
       issue: { number, body: 'body-canary-value', labels: [{ name: 'ai:ready' }] },
     });

@@ -1,4 +1,5 @@
 import type { Forge } from '../forge/index.ts';
+import { ticketBaseFromBody } from '../release/hotfix/base.ts';
 import { RELEASE_PLAN_AGENT_LABEL } from '../release/plan-agent.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
@@ -232,6 +233,16 @@ export class Admission {
       (await this.host.preflightRejects(event, label))
     )
       return { status: 'ticket_rejected' };
+    // The branch a worker's ticket is for is resolved here, before any job is stored, so a queued or waiting job keeps the branch it was admitted on.
+    let baseBranch: string | undefined;
+    if (!event.pull_request && kind === 'issue' && !this.host.isPlannerLabel(label)) {
+      const resolved = await this.resolveWorkerBase(event);
+      if (resolved.kind === 'refused') {
+        this.host.auditDelivery(event, 'route', 'rejected', resolved.reasonCode, label);
+        return { status: resolved.status };
+      }
+      baseBranch = resolved.branch;
+    }
     // An issue that depends on open issues waits until the last of them closes (Forgejo's issue dependencies).
     const open =
       !event.pull_request && kind === 'issue' ? await this.host.openDependencies(event, event.issue.number) : [];
@@ -268,6 +279,7 @@ export class Admission {
       status: open.length ? 'waiting' : 'queued',
       ...(authorization ? { releaseAuthorization: authorization, heldRelease: true as const } : {}),
       ...(open.length ? { waiting_for: [...open], waiting_for_local: open.local ?? [] } : {}),
+      ...(baseBranch ? { base_branch: baseBranch } : {}),
       ...(root !== event.issue.number ? { root } : {}),
       created: this.host.now(),
     });
@@ -285,5 +297,29 @@ export class Admission {
     if (kind === 'ci_success') await this.host.startSecurityReview(event);
     if (wake) this.host.tick().catch((error) => this.host.logger().error('dispatch failed:', error.message));
     return { status: 'queued' };
+  }
+
+  // A worker's ticket runs on the branch its Base line names, or on the default branch when it names none. A Base the forge cannot confirm
+  // refuses the ticket, because a run would check out a branch nobody verified.
+  private async resolveWorkerBase(
+    event: ForgeEvent,
+  ): Promise<{ kind: 'ok'; branch: string } | { kind: 'refused'; status: string; reasonCode: AuditReasonCode }> {
+    const directive = ticketBaseFromBody(event.issue.body);
+    if (directive.kind === 'invalid') return { kind: 'refused', status: 'base_invalid', reasonCode: 'policy' };
+    if (directive.kind === 'absent') {
+      const branch = event.repository.default_branch;
+      return branch ? { kind: 'ok', branch } : { kind: 'refused', status: 'base_unavailable', reasonCode: 'unknown' };
+    }
+    let tip: string | null = null;
+    try {
+      tip = await this.host.forge().branchTip(event.repository.full_name, directive.branch);
+    } catch (error) {
+      this.host
+        .logger()
+        .error('could not read the Base branch of #' + event.issue.number + ':', (error as Error)?.message);
+    }
+    return tip
+      ? { kind: 'ok', branch: directive.branch }
+      : { kind: 'refused', status: 'base_unavailable', reasonCode: 'unknown' };
   }
 }

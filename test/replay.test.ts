@@ -717,3 +717,31 @@ test('HTTP repository pause holds only matching work', async (t) => {
     [REPO],
   );
 });
+
+test('a worker job keeps the Base branch it was admitted on, and a Base the forge cannot confirm starts no job, across a restart', async () => {
+  const file = join(dir, 'base-admission.json');
+  const { state, world, apply, close } = await harness(file, 'comment');
+  // A branch the forge confirms; a literal Base, a Base given as a version tag, a fenced Base and a missing branch and a repeated Base.
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Fix the page.';
+  world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
+  world.issues[3].body = 'Base: v1.0.0\n\nFix the page.';
+  world.issues[4].body = 'Base: release/9.9\n\nFix the page.';
+  world.issues[5].body = 'Base: main\nBase: main\n\nFix the page.';
+  world.issues[6].body = '```\nBase: release/1.0\n```\n\nFix the page.';
+  world.deps[2] = [6];
+  for (const number of [1, 2, 3, 4, 5, 6]) await apply({ kind: 'label', number, label: 'ai:ready' });
+  const admitted = (jobs) =>
+    Object.fromEntries(
+      jobs.filter((job) => job.event.issue.number <= 6).map((job) => [job.event.issue.number, job.base_branch ?? null]),
+    );
+  const before = admitted(state.jobs.list());
+  assert.deepEqual(before, { 1: 'main', 2: 'release/1.0', 3: 'release/1.0', 6: 'main' });
+  assert.equal(state.jobs.list().find((job) => job.event.issue.number === 2).status, 'waiting');
+  await close();
+  await state.jobs.persist(state.clock);
+  await state.jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(admitted(reloaded.list()), before, 'the Base branch survives a reload of the ledger');
+});

@@ -128,7 +128,7 @@ export async function webhook(config, dispatcher) {
     const raw = JSON.stringify({
       action,
       sender: { login: 'marcel' },
-      repository: { full_name: repo },
+      repository: { full_name: repo, default_branch: 'main' },
       number,
       issue: { number, labels: labels.map((name) => ({ name })) },
     });

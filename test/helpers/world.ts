@@ -74,7 +74,7 @@ export function createWorld(issueCount, clock) {
     number: issue.number,
     state: issue.state,
     title: 'Issue ' + issue.number,
-    body: 'B',
+    body: issue.body ?? 'B',
     html_url: 'https://forge.example/' + REPO + '/issues/' + issue.number,
     labels: labelsOf(issue.labels),
     user: { login: 'marcel' },

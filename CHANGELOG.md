@@ -12,6 +12,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.
 - **Scope request outcomes are counted.** `forgehands_scope_requests_total{outcome}` counts each committed `requested`, `extended` or `blocked` change of a worker's request for more ticket files, once per change; no path, issue, repository or reason is in a label.
+- **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run. Runs still check out the default branch until the checkout reads the stored branch.
 
 ### Fixed
 

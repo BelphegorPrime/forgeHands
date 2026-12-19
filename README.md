@@ -965,6 +965,12 @@ A name in `Steps` is a file when it has a file extension of a repository (`ts`, 
 **Declare local modules.** List the module's file in `Files`, then name the import in `Interfaces`: an explicit relative reference such as `./knowledge/rules` matches a listed file with the same path and any extension. This is accepted:
 
 ```markdown
+### The branch a worker runs on
+
+A worker's ticket (an issue on a worker route, not a planner and not a pull request) is meant to run on the branch its `Base:` line names, or on the default branch when it names none. The line is read like the hotfix `Base:` line (a fenced block does not count, and two `Base:` lines are invalid). `Base: release/1.2` and `Base: v1.2.0` both name `release/1.2`; a pre-release or any other tag is invalid.
+
+ForgeHands resolves the branch when the ticket is admitted, before a run or a waiting job is stored, and stores it on the job as `base_branch`. A named branch must exist on the forge, or the ticket starts no run and nothing is queued. An invalid `Base:` line starts no run either. Jobs stored before this change have no `base_branch`. The worker's checkout does not read `base_branch` yet, so a run still starts on the default branch until that part lands; pull requests and planners are not resolved here at all.
+
 ### HTTP calls: timeouts and retries
 
 Every call ForgeHands makes to a forge, OpenHands, a notification webhook or an AI endpoint goes through one client. Each attempt has its own timeout: 10 s for a forge, OpenHands, a webhook or an artifact check, and `NUDGE_TIMEOUT_SECONDS` for a nudge. A failed call is not a stop: the tick goes on, as before.

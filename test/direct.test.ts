@@ -200,7 +200,7 @@ test('webhook enqueues, ignores strangers, and acknowledges duplicates', async (
       action: 'labeled',
       label: { name: 'ai:plan' },
       sender: { login },
-      repository: { full_name: repo },
+      repository: { full_name: repo, default_branch: 'main' },
       issue: { number: 9, labels: [{ name: 'ai:plan' }] },
     });
     const response = await fetch(url, {
@@ -254,7 +254,7 @@ test('label added to an existing issue (real Forgejo event: issues/label_updated
     const raw = JSON.stringify({
       action,
       sender: { login: 'marcel' },
-      repository: { full_name: repo },
+      repository: { full_name: repo, default_branch: 'main' },
       number: 4,
       commit_id: '',
       issue: { number: 4, labels: labels.map((name) => ({ name })) },
