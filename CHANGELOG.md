@@ -7,6 +7,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 ### Added
 
 - **Rollout outcome of a deployment proposal.** With `gitops` set in `RELEASE_REPOS`, ForgeHands reads the merged deployment's commit status from the configured publisher and records success, failure, or only the merge (`configuration_merged`). A merge alone never counts as success.
+- **Human blockers in the decision inbox.** With `DECISION_INBOX=1`, a ticket that waits for a human after a hand-back, and a pull request the watchdog found blocked, appear in `/api/decisions`, the status page and the Decisions page as read-only rows with no options. They never take an answer.
 - **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
 - **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.

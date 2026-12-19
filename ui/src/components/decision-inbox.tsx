@@ -86,6 +86,8 @@ export function DecisionInboxPanel({
           <select value={state.kind} onChange={(event) => dispatch({ type: 'kind', kind: event.target.value })}>
             <option value="">All</option>
             <option value="retry_handback">Retry after hand-back</option>
+            <option value="legacy_handback">Hand-back waiting for a human</option>
+            <option value="native_gate">Blocked pull request</option>
           </select>
         </label>
       </header>
@@ -160,12 +162,16 @@ function DecisionCard({ item }: { item: DecisionItem }) {
         )}
       </p>
       <p className="table-muted">
-        Scope {item.scope} · reason {item.reason} · risk {item.risk} · provenance {item.provenance}
+        Scope {item.scope} · reason {item.reason} · risk {item.risk ?? 'none'} · provenance {item.provenance}
       </p>
       <p className="table-muted">
         {currentness === 'expired' && 'Expired: no option was applied.'}
         {currentness === 'stale' && 'Marked stale: check the ticket before any answer.'}
         {currentness === 'recorded' &&
+          item.expiresAt === null &&
+          'Waiting for the human on the forge. No window and no option here.'}
+        {currentness === 'recorded' &&
+          item.expiresAt !== null &&
           `Recorded; expires ${item.expiresAt}. This view does not re-check the branch head.`}
         {currentness === 'closed' && `Answered as ${item.status}.`}
       </p>

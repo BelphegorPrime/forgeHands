@@ -41,7 +41,7 @@ import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { answerAudit } from './audit.ts';
 import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
 import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
-import { decisionPage, parseDecisionQuery } from './decision-inbox.ts';
+import { decisionPage, humanBlockerItems, parseDecisionQuery } from './decision-inbox.ts';
 import type { ServerDispatcher } from './dispatcher-port.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
@@ -290,7 +290,10 @@ export function createApp(
       const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
       const query = parseDecisionQuery(search);
       if (!query.ok) return json(res, 400, { error: query.error });
-      return json(res, 200, decisionPage(config, dispatcher.jobs.listDecisions(), query.query, dispatcher.now()));
+      const records = dispatcher.jobs.listDecisions();
+      const now = dispatcher.now();
+      const blockers = humanBlockerItems(config, dispatcher.jobs, records, now);
+      return json(res, 200, decisionPage(config, records, query.query, now, blockers));
     }
     // The operator's answer to a decision: the control bearer only, never the status token or a browser session (decision-api.ts).
     if (route === 'decisionsResolve') {

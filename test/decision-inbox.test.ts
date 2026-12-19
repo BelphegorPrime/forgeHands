@@ -12,8 +12,10 @@ import { metrics } from '#src/metrics.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import {
+  decisionGauges,
   decisionInboxSnapshot,
   decisionPage,
+  humanBlockerItems,
   parseDecisionQuery,
   projectDecision,
 } from '#src/server/decision-inbox.js';
@@ -232,4 +234,176 @@ test('the status document and the metrics show the pending decisions, and the me
   assert.match(metricsText, /^forgehands_decision_inbox_oldest_pending_age_seconds 3600$/m);
   assert.doesNotMatch(metricsText, /decision_id|hb_0001/);
   metrics.reset();
+});
+
+// The ledger's human blockers as the inbox reads them: a stalled ticket that waits for a human (legacy hand-back) and a blocked pull request
+// (native gate). A fake ledger carries only the three members the projection reads.
+function blockerLedger(stalled = [], stuck = [], closed = []) {
+  return {
+    stalled: new Map(stalled.map((record) => [`${record.repository}#${record.issue}`.toLowerCase(), record])),
+    stuck: new Map(stuck.map((record) => [`${record.repository}#pr${record.number}`.toLowerCase(), record])),
+    closedTickets: () => new Set(closed),
+  };
+}
+const stall = (issue, extra = {}) => ({
+  repository: 'owner/repo',
+  issue,
+  run: 'run-' + issue,
+  restarts: 1,
+  human: true,
+  at: NOW - 3600 * 1000,
+  ...extra,
+});
+const gate = (number, extra = {}) => ({
+  repository: 'owner/repo',
+  issue: number,
+  number: number + 100,
+  sha: HEAD,
+  why: 'stuck_rounds',
+  blocked: true,
+  eligible_at: NOW - 7200 * 1000,
+  blocked_at: NOW - 1800 * 1000,
+  ...extra,
+});
+
+test('a human blocker is a read-only row: no options, no window, not resolvable, with a distinct id per kind', () => {
+  const config = loadConfig({ ...env, DECISION_INBOX: '1' });
+  const rows = humanBlockerItems(config, blockerLedger([stall(7)], [gate(8)]), [], NOW);
+  assert.deepEqual(
+    rows.map((row) => [row.kind, row.id]),
+    [
+      ['native_gate', 'blocker:native_gate:owner/repo#pr108'],
+      ['legacy_handback', 'blocker:legacy_handback:owner/repo#7'],
+    ],
+  );
+  for (const row of rows) {
+    assert.deepEqual(
+      [row.status, row.options, row.resolvable, row.stale, row.expiresAt],
+      ['pending', [], false, false, null],
+    );
+    assert.equal(row.recommendation, null);
+    assert.equal(row.risk, null);
+    assert.equal(row.provenance, 'ledger');
+  }
+  const native = rows[0];
+  assert.equal(native.pr, 108);
+  assert.equal(native.reason, 'stuck_rounds');
+  assert.equal(native.createdAt, new Date(NOW - 1800 * 1000).toISOString());
+  assert.deepEqual(native.evidence, [{ type: 'pull_request', id: '108', sha: HEAD }]);
+  assert.equal(native.pr_url, 'http://forge.test/owner/repo/pulls/108');
+  assert.equal(rows[1].pr, null);
+  assert.equal(rows[1].reason, 'stalled_ticket');
+  assert.deepEqual(rows[1].evidence, []);
+  assert.equal(rows[1].issue_url, 'http://forge.test/owner/repo/issues/7');
+});
+
+test('a blocker row is shown only while the inbox is on, and never in the history view', () => {
+  const on = loadConfig({ ...env, DECISION_INBOX: '1' });
+  const off = loadConfig({ ...env, DECISION_INBOX: '0' });
+  const ledger = blockerLedger([stall(7)], [gate(8)]);
+  assert.deepEqual(humanBlockerItems(off, ledger, [], NOW), []);
+  const snapshot = decisionInboxSnapshot(off, [], NOW, 25, humanBlockerItems(off, ledger, [], NOW));
+  assert.deepEqual(snapshot, { enabled: false, pending_count: 0, oldest_pending_age_seconds: 0, items: [] });
+  const blockers = humanBlockerItems(on, ledger, [], NOW);
+  const history = decisionPage(on, [], { view: 'history', page: 1, limit: 25 }, NOW, blockers);
+  assert.deepEqual([history.total, history.items], [0, []]);
+});
+
+test('blocker rows and typed decisions share one newest-first list, with the total and the filters covering both', () => {
+  const config = loadConfig({ ...env, DECISION_INBOX: '1' });
+  const typed = [request(1, NOW - 10 * 60000), request(2, NOW - 20 * 60000, 'other/repo')].map((record) => ({
+    ...record,
+    status: 'pending',
+    version: 1,
+    continuation: { key: 'decision:' + record.id, state: 'none' },
+  }));
+  const blockers = humanBlockerItems(
+    config,
+    blockerLedger([stall(7, { at: NOW - 60 * 60000 })], [gate(8)]),
+    typed,
+    NOW,
+  );
+  const page = decisionPage(config, typed, { view: 'pending', page: 1, limit: 2 }, NOW, blockers);
+  assert.equal(page.total, 4);
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    ['hb_0001', 'hb_0002'],
+  );
+  const second = decisionPage(config, typed, { view: 'pending', page: 2, limit: 2 }, NOW, blockers);
+  assert.deepEqual(
+    second.items.map((item) => item.id),
+    ['blocker:native_gate:owner/repo#pr108', 'blocker:legacy_handback:owner/repo#7'],
+  );
+  const byKind = decisionPage(
+    config,
+    typed,
+    { view: 'pending', page: 1, limit: 25, kind: 'legacy_handback' },
+    NOW,
+    blockers,
+  );
+  assert.deepEqual(
+    byKind.items.map((item) => item.id),
+    ['blocker:legacy_handback:owner/repo#7'],
+  );
+  const byRepo = decisionPage(
+    config,
+    typed,
+    { view: 'pending', page: 1, limit: 25, repository: 'other/repo' },
+    NOW,
+    blockers,
+  );
+  assert.deepEqual(
+    byRepo.items.map((item) => item.id),
+    ['hb_0002'],
+  );
+});
+
+test('a stalled ticket with a pending typed decision is one row, and closed tickets and unblocked gates leave no row', () => {
+  const config = loadConfig({ ...env, DECISION_INBOX: '1' });
+  const typed = [
+    { ...request(3), status: 'pending', version: 1, continuation: { key: 'decision:hb_0003', state: 'none' } },
+  ];
+  const ledger = blockerLedger(
+    [stall(3), stall(4), stall(5, { human: false }), stall(6)],
+    [gate(9, { blocked: false }), gate(10), gate(11, { issue: 0 })],
+    ['owner/repo#6'],
+  );
+  const rows = humanBlockerItems(config, ledger, typed, NOW);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['blocker:native_gate:owner/repo#pr110', 'blocker:legacy_handback:owner/repo#4'],
+  );
+});
+
+test('the status snapshot counts a blocker row as pending, and the gauges count typed decisions only', () => {
+  const config = loadConfig({ ...env, DECISION_INBOX: '1' });
+  const typed = [
+    {
+      ...request(1, NOW - 60000),
+      status: 'pending',
+      version: 1,
+      continuation: { key: 'decision:hb_0001', state: 'none' },
+    },
+  ];
+  const blockers = humanBlockerItems(config, blockerLedger([stall(7)], []), typed, NOW);
+  const snapshot = decisionInboxSnapshot(config, typed, NOW, 25, blockers);
+  assert.equal(snapshot.pending_count, 2);
+  assert.equal(snapshot.oldest_pending_age_seconds, 3600);
+  assert.deepEqual(
+    snapshot.items.map((item) => item.id),
+    ['hb_0001', 'blocker:legacy_handback:owner/repo#7'],
+  );
+  assert.deepEqual(decisionGauges(config, typed, NOW), { pending: 1, oldestAgeSeconds: 60 });
+});
+
+test('GET /api/decisions lists a blocker row beside the typed decisions and no id of it is a decision', async (t) => {
+  const records = [request(1)];
+  const on = await serve(t, { DECISION_INBOX: '1', STATUS_TOKEN: statusToken }, records);
+  on.jobs.stalled.set('owner/repo#7', stall(7));
+  const body = await (await on.get('/api/decisions?kind=legacy_handback', bearer)).json();
+  assert.deepEqual([body.total, body.items.map((item) => item.id)], [1, ['blocker:legacy_handback:owner/repo#7']]);
+  assert.equal(body.items[0].resolvable, false);
+  assert.equal(on.jobs.getDecision('blocker:legacy_handback:owner/repo#7'), null);
+  const status = await (await on.get('/status.json', bearer)).json();
+  assert.equal(status.decision_inbox.pending_count, 2);
 });
