@@ -151,6 +151,36 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 - **Docker writes a config file on first start.** If `/app/data/config.yaml` is missing, ForgeHands writes it with mode `0600`, with safe defaults and the ordinary settings migrated from your environment. Check the file after the first start. An existing file is never replaced.
 - **An existing file takes precedence.** Settings it omits still fall back to the environment. Credentials stay in environment variables. Mount the directory, not the single file. See the file configuration in the [README](../README.md).
 
+## Risk rules: advisory by default, enforced on opt-in
+
+Upgrading changes nothing for a repository whose `MERGE_POLICY` entry has no `risk` object. The schema and its validation are in the [README's Risk rules section](../README.md#risk-rules). The `risk` object sits in the repository's `MERGE_POLICY` entry, set by the operator in the environment or the trusted mounted config file, never in the repository. There is no separate variable. ForgeHands reads `MERGE_POLICY` at start, so restart after you change it.
+
+- **The default is advisory.** A `risk` object without `mode` is `advisory`. There are no built-in rules, path globs or named checks: `rules` defaults to none and `trusted_check_publishers` to `[]`. Adding `risk` removes no existing `deny` or `two_keys` entry and grants no access.
+- **Advisory changes no merge.** It records one assessment per merge decision in the ledger's `risk_records` (at most 500, newest first) and shows the newest 20 under `risk_assessments` in `/status.json`, `GET /api/dashboard` and the dashboard's read-only **Risk assessments** section.
+
+**Before you opt into `enforced`, check in advisory mode:**
+
+1. In the dashboard or `/status.json`, each row's severity, matched rule ids and missing evidence match what the pull request changes. Check the merge decision log line too: it names the policy revision, head, severity, rule ids and missing evidence.
+2. Missing evidence has stable codes: `diff_unknown`, `check_missing:<name>`, `migration_proof_missing:<name>`. A check name must be the exact name the forge reports.
+3. Trusted check publishers are dedicated CI logins, never the pull request worker. Each named check reports `success` on the exact head from one of them.
+4. A rule above `low`, or one with `security_review: true`, needs `SECURITY_REVIEWERS` and a `sensitive_review` route with its own `forgejo_token_secret`. Startup names whichever of these is missing and refuses to start. A complete configuration starts.
+
+**Enforced mode** (`"mode": "enforced"`) adds requirements after every existing guard. It can only wait or hand over; it never merges a pull request that a guard refuses. A pull request waits or goes to a human in these cases:
+
+- `risk_checks_missing`: a named check has not reported `success` on this head from a trusted publisher. The next look decides again.
+- `migration_proof_missing:<name>`: a named migration proof did not report `success`. The pull request goes to a human.
+- `awaiting_security_review`, `security_review_missing`, `security_review_stale`, or `CONCERNS` in the review: the review must be an exact `OK` from a `SECURITY_REVIEWERS` login that names this head, merge base and policy revision. A missing, stale or unreadable comment is no verdict.
+- `risk_stale`: the head or merge base moved since the assessment. `risk_unavailable`: this look has no assessment. Neither merges.
+- `human: true`, an unknown severity or an unverifiable diff: the pull request goes to a human.
+
+Unreadable evidence never means low risk. A diff ForgeHands cannot verify has unknown severity, and a status whose creator cannot be attributed counts as missing evidence.
+
+**What a hand-over does.** ForgeHands writes one comment per pull request for each head, merge base, policy revision and reason. It mentions `HUMAN_LOGIN`, and it sends one notice to the operator's notification channels. A restart can repeat that once. The risk gates write no typed decision record: the decision inbox does not see them until the shared decision contract (#175) is in. The workflow-backed gates (#177 and #178) are not built, so this rollout gives no workflow stage gate.
+
+**Rollback without a ledger change.** Set the repository's `mode` back to `"advisory"`, or remove the `risk` object, and restart. The gates stop on the next look. Holds an enforced run recorded stay in the ledger with their risk fields; with no risk record, ForgeHands does not compare those fields, so they run out as ordinary two-key holds. Changing `rules` changes the policy revision, so under `enforced` a hold tied to the old revision starts again.
+
+**Rollback to an older build (ledger).** The current build writes ledger version 8, and a build below that refuses the file. Risk records came with version 4 and risk hold fields with version 7, so any build older than this one needs the same restore. Before the upgrade, stop ForgeHands or drain it, then back up the ledger (`JOBS_FILE`, normally `jobs.json`). To roll back, stop ForgeHands, restore that backup and start the older version. Jobs, audit events and risk records written after the backup are lost. Do not edit the file's `version` to bypass the check.
+
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
 - **The ledger is version 7.** A hold that a risk gate adds in `enforced` mode now also records the pull request's merge base (`risk_merge_base`) and the policy revision (`risk_policy_revision`). Both fields come as a pair, or not at all. Holds written before the upgrade and holds of other kinds keep their shape. Version 6 files load unchanged and are saved as version 7 on the next write.
