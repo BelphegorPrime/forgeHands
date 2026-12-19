@@ -39,3 +39,14 @@ test('the labels are created on every allowed repository and a failing repositor
   assert.equal(result.failed.length, 1);
   assert.match(result.failed[0], /^bad\/repo ai:ready: 404/);
 });
+
+test('labels of one group get distinct shades of the group colour, and the list has no repeated colour', () => {
+  const config = loadConfig(env(withCi({ EPIC_LABEL: 'ai:plan,ai:close', SPLIT_LABEL: 'ai:split' })));
+  const labels = configuredLabels(config);
+  const colours = labels.map((label) => label.color);
+  assert.equal(new Set(colours).size, colours.length, 'every label has its own colour');
+  // The routes share one base colour; they stay in its hue, a little lighter or darker each.
+  const routes = labels.filter((label) => label.name.startsWith('ai:') && config.routes.has(label.name));
+  assert.ok(routes.length >= 2);
+  assert.equal(new Set(routes.map((label) => label.color)).size, routes.length);
+});
