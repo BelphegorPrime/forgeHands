@@ -14,6 +14,7 @@ import { browserRequest, decodeResolveBody } from '#src/server/decision-api.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
 
+const REPO = '/api/v1/repos/owner/repo';
 const CONTROL = 'synthetic-control-token-0123';
 const STATUS = 'synthetic-status-token-0123';
 const NOW = Date.UTC(2026, 0, 10, 12);
@@ -66,10 +67,27 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}) {
   await jobs.load();
   assert.ok((await jobs.createDecision(request(), NOW)).ok);
   const quiet = { error() {}, log() {} };
+  // The forge keeps its comments, so a retry can read back the audit comment it wrote; the branch head and the issue are the decision's.
+  const forgeComments = [];
   const upstream = async (url, init) => {
-    if (String(init?.method).toUpperCase() === 'GET' && String(url).endsWith('/api/v1/user'))
-      return { ok: true, status: 200, json: async () => ({ login: 'openhands' }) };
-    return { ok: true, status: 201, json: async () => ({}) };
+    const method = String(init?.method).toUpperCase();
+    const path = new URL(url).pathname;
+    const reply = (value, status = 200) => ({ ok: true, status, json: async () => value });
+    if (method === 'GET' && path === '/api/v1/user') return reply({ login: 'openhands' });
+    if (method === 'GET' && path === REPO + '/branches/ai%2Fissue-1') return reply({ commit: { id: 'c'.repeat(40) } });
+    if (method === 'GET' && path === REPO + '/issues/1') return reply({ number: 1, state: 'open', labels: [] });
+    if (path === REPO + '/issues/1/comments') {
+      if (method === 'POST') {
+        forgeComments.push({
+          id: forgeComments.length + 1,
+          body: JSON.parse(init.body).body,
+          user: { login: 'openhands' },
+        });
+        return reply({}, 201);
+      }
+      return reply(forgeComments);
+    }
+    return reply({}, 201);
   };
   const dispatcher = createDispatcher(config, jobs, upstream, quiet, () => NOW);
   const server = createApp(config, new DeliveryStore(config.dataFile), upstream, quiet, dispatcher);
@@ -82,7 +100,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}) {
       headers,
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
-  return { post, jobs, config };
+  return { post, jobs, config, forgeComments };
 }
 
 const answer = (overrides = {}) => ({
@@ -167,14 +185,50 @@ test('a stale version, a replay and a different answer to a closed decision are 
   assert.equal(unknown.status, 404);
 });
 
-test('concurrent conflicting answers persist exactly one of them', async (t) => {
+test('concurrent conflicting answers persist exactly one of them, and the loser is a conflict', async (t) => {
   const { post, jobs } = await serve(t);
-  const [a, b] = await Promise.all([
+  const responses = await Promise.all([
     post(answer({ option: 'reject', reason: 'no' })),
     post(answer({ option: 'defer', reason: 'later' })),
   ]);
-  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
-  assert.ok(['rejected', 'deferred'].includes(jobs.getDecision('hb_0001').status));
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+  const loser = responses.find((r) => r.status === 409);
+  assert.equal((await loser.json()).error, 'conflict', 'a competing answer is not a generic stale version');
+  const winner = await responses.find((r) => r.status === 200).json();
+  const persisted = jobs.getDecision('hb_0001');
+  assert.equal(persisted.version, 2);
+  assert.equal(persisted.status, winner.decision.status, 'the persisted decision is the winner');
+});
+
+test('a retry replayed over HTTP is one resolution, one audit comment and one queued run', async (t) => {
+  const { post, jobs, forgeComments } = await serve(t);
+  const key = 'owner/repo#1:ai:ready';
+  const job = {
+    id: 'job-1',
+    key,
+    label: 'ai:ready',
+    status: 'failed',
+    result: 'handback',
+    created: NOW,
+    attempts: 1,
+    event: { type: 'issues.labeled', repository: { full_name: 'owner/repo' }, issue: { number: 1 } },
+  };
+  jobs.jobs.set(key, job);
+  const retry = answer({ option: 'retry', reason: 'try again', expectedVersion: 1 });
+  const first = await post(retry);
+  assert.equal(first.status, 200);
+  assert.equal(job.status, 'queued');
+  const auditComments = forgeComments.length;
+  assert.equal(auditComments, 1, 'the control answer is audited on the forge once');
+  const replay = await post(retry);
+  assert.equal(replay.status, 409);
+  assert.equal((await replay.json()).error, 'replay');
+  assert.equal(forgeComments.length, auditComments, 'no second audit comment');
+  assert.equal(job.status, 'queued', 'no second queue transition');
+  assert.equal(jobs.list().filter((entry) => entry.key === key).length, 1);
+  const record = jobs.getDecision('hb_0001');
+  assert.equal(record.resolution.option, 'retry');
+  assert.equal(record.continuation.state, 'resumed');
 });
 
 test('the route is absent unless DECISION_INBOX=1 and a CONTROL_TOKEN are set, and a CONTROL_TOKEN equal to a credential stops the start', async (t) => {

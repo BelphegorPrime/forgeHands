@@ -68,6 +68,16 @@ export function auditMarker(nonce: string): string {
   return sha('forgehands-decision|' + nonce).slice(0, 32);
 }
 
+// Two answers that race for the same version: the one persisted first wins. The loser is a conflict when it names another option, a
+// duplicate when it names the same one, and only a version that moved for another reason stays a plain stale refusal.
+function versionRace(current: DecisionRecord | undefined, option: DecisionChoice): ResolveOutcome {
+  if (current?.resolution) {
+    if (current.resolution.option === option) return { outcome: 'duplicate', record: current };
+    return { outcome: 'conflict', reason: 'closed', record: current };
+  }
+  return { outcome: 'stale', reason: 'version', record: current };
+}
+
 function validInput(input: ResolveInput): string | null {
   if (typeof input.id !== 'string' || input.id.length < 1 || input.id.length > 200) return 'id';
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) return 'expectedVersion';
@@ -204,7 +214,7 @@ export class DecisionWorkflow {
       now,
     );
     if (!result.ok) {
-      if (result.reason === 'stale_version') return { outcome: 'stale', reason: 'version', record: result.current };
+      if (result.reason === 'stale_version') return versionRace(result.current, option);
       return { outcome: 'unavailable', reason: 'not_persisted' };
     }
     metrics.inc('forgehands_decisions_total', { event: option });
