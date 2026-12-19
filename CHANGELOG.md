@@ -2,6 +2,12 @@
 
 What changed in each release, from 0.4.0 on, taken from the commits. Behaviour that an operator has to act on is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
+## Unreleased
+
+### Added
+
+- **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
+
 ## 1.0.0-rc.10
 
 ### Added

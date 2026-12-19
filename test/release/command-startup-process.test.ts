@@ -54,6 +54,16 @@ test('the real entry point records only a release receipt and dedupes a redelive
       res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
       return;
     }
+    // The label sync at start: no label exists yet, so each configured label is created. A failure here would be retried by the
+    // HTTP client and hold the process past its shutdown, so the fixture answers like a healthy forge.
+    if (req.method === 'GET' && req.url === '/api/v1/repos/' + repo + '/labels?limit=100') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/api/v1/repos/' + repo + '/labels') {
+      res.writeHead(201, { 'content-type': 'application/json' }).end('{"id":1}');
+      return;
+    }
     res.writeHead(500).end();
   });
   const shutdowns: (() => Promise<unknown[]>)[] = [];
@@ -187,9 +197,12 @@ test('the real entry point records only a release receipt and dedupes a redelive
   assert.deepEqual(await readFile(dataFile), receipt);
   assert.deepEqual(await readFile(jobsFile), originalJobs);
   // The background inbox may identify its reader and scan once at startup. The release receipt itself must not call upstream.
+  // The label sync at start reads the repository's labels and creates the configured ones that are missing (src/agent/label-sync.ts).
   const allowedInbox = new Set([
     'GET /api/v1/user',
     'GET /api/v1/repos/' + repo + '/issues?state=open&type=issues&limit=25&page=1',
+    'GET /api/v1/repos/' + repo + '/labels?limit=100',
+    'POST /api/v1/repos/' + repo + '/labels',
   ]);
   assert.deepEqual(
     upstreamRequests.filter((request) => !allowedInbox.has(request)),

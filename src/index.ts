@@ -1,4 +1,5 @@
 import type { Dispatcher } from './agent/dispatch.ts';
+import { configuredLabels, syncConfiguredLabels } from './agent/label-sync.ts';
 import { createConfiguredForge } from './forge/index.ts';
 import { notifyChannels } from './notify/config.ts';
 import { requireHotfixStageWorkflows } from './release/hotfix/stage-workflows.ts';
@@ -63,6 +64,13 @@ if (jobs) {
   // Hotfix staging starts its workflow in every release repository; a repository without it refuses the start here, not at dispatch.
   if (config.hotfixStageRoute)
     await requireHotfixStageWorkflows(config.releaseRepos.keys(), createConfiguredForge(config, send));
+  // The labels the configuration names exist on every allowed repository before the first run. Best effort: the start does not wait for it.
+  void syncConfiguredLabels(createConfiguredForge(config, send), config.allowedRepos, configuredLabels(config)).then(
+    (result) => {
+      logger.info('labels: ' + result.ensured + ' ensured on ' + config.allowedRepos.size + ' repositories');
+      for (const failure of result.failed) logger.error('label sync failed: ' + failure);
+    },
+  );
   // The scope builds the dispatcher with its injected services and disposes it at shutdown.
   dispatcher = registerDispatcher(scope);
   dispatcher.start().catch((error) => logger.error('dispatcher start failed:', error.message));
