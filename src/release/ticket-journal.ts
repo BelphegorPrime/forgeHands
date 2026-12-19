@@ -51,6 +51,23 @@ export class TicketJournal {
     return rows;
   }
 
+  /**
+   * Every deployment proposal of this instance whose rollout is not yet a success or failure. A legacy entry without its artifact
+   * identity is left out: its observation would not be bound to a verified artifact.
+   */
+  async deploymentProposals(instance: string): Promise<TicketRecord[]> {
+    await this.ready();
+    const rows: TicketRecord[] = [];
+    for (const [key, row] of Object.entries(this.jobs.meta.release_tickets ?? {})) {
+      if (row.state !== 'deployment_proposed' || row.deployment?.artifactIdentity === undefined) continue;
+      const observed = row.deployment.observation?.state;
+      if (observed === 'deployment_succeeded' || observed === 'deployment_failed') continue;
+      if (this.key(instance, row.repository, row.tag, row.commitSha) !== key) continue;
+      rows.push(structuredClone(row));
+    }
+    return rows;
+  }
+
   /** Writes the state through the ledger: the change is on disk when the call resolves, and a failed write is rolled back by the ledger. */
   async write(instance: string, record: Omit<TicketRecord, 'updatedAt'>): Promise<void> {
     await this.ready();
