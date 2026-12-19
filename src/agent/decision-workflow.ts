@@ -331,8 +331,11 @@ export class DecisionWorkflow {
     }
   }
 
-  // The checks a retry needs right before it is accepted and again before it is queued: the head of the branch, an open issue, no hold.
+  // The checks a retry needs right before it is accepted and again before it is queued: the recorded evidence first, then the head of the
+  // branch, an open issue and no hold on the forge.
   private async retryBlocker(record: DecisionRecord): Promise<string | null> {
+    const evidence = this.evidenceBlocker(record);
+    if (evidence) return evidence;
     const repository = record.repository;
     try {
       const head = await this.deps.forge.branchTip(repository, record.branch);
@@ -344,6 +347,17 @@ export class DecisionWorkflow {
     } catch {
       return 'forge_unavailable';
     }
+    return null;
+  }
+
+  // A decision written under another hand-back policy, or whose run reference does not name the run and head it was written for, is not
+  // retried. Only the record is read here, so the refusal costs no forge call and needs no network.
+  private evidenceBlocker(record: DecisionRecord): string | null {
+    if (record.policyVersion !== HANDBACK_POLICY) return 'policy_changed';
+    const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
+    if (!run) return 'evidence_missing';
+    if (run.sha !== record.head) return 'evidence_mismatch';
+    if (record.provenance !== 'run:' + run.id) return 'evidence_mismatch';
     return null;
   }
 
