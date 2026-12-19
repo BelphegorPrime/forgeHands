@@ -98,6 +98,7 @@ const METRICS = [
   'forgehands_review_sweep_starts_total',
   'forgehands_run_duration_seconds',
   'forgehands_rounds_without_commit_total',
+  'forgehands_scope_requests_total',
   'forgehands_runs_finished_total',
   'forgehands_runs_started_total',
   'forgehands_split_refused_total',

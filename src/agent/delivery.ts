@@ -294,6 +294,9 @@ export class DeliveryCheck {
       this.host.logger.error('could not persist scope hand-back:', error.message);
       return true;
     }
+    // Counted after the ledger write, so a failed write counts nothing; a replay or a repeated blocked report changes no phase and counts nothing.
+    if (!prior) metrics.inc('forgehands_scope_requests_total', { outcome: needsHuman ? 'blocked' : 'requested' });
+    else if (needsHuman) metrics.inc('forgehands_scope_requests_total', { outcome: 'blocked' });
     if (needsHuman)
       await this.host.markForHuman(
         job.event,

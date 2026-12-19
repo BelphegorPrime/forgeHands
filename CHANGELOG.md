@@ -11,6 +11,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
 - **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.
+- **Scope request outcomes are counted.** `forgehands_scope_requests_total{outcome}` counts each committed `requested`, `extended` or `blocked` change of a worker's request for more ticket files, once per change; no path, issue, repository or reason is in a label.
 
 ### Fixed
 

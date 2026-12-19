@@ -104,6 +104,8 @@ const COUNTERS: Record<string, string> = {
   forgehands_provider_breaker_transitions_total: 'Durable per-tier provider breaker state transitions.',
   forgehands_clone_breaker_transitions_total:
     'Transitions of the clone breaker, by the state before and after (closed, open, half_open).',
+  forgehands_scope_requests_total:
+    'Committed transitions of a ticket file-scope request, by outcome: requested (recorded, a planner may take it), extended (the scope was widened and the worker restarted), blocked (handed to a human). A repeated report or a replay counts nothing.',
 };
 const GAUGES: Record<string, string> = {
   forgehands_npm_artifact_journal_available:
@@ -319,6 +321,7 @@ const LABELLED: Record<string, true> = Object.fromEntries(
     'forgehands_preflight_total',
     'forgehands_provider_breaker_transitions_total',
     'forgehands_clone_breaker_transitions_total',
+    'forgehands_scope_requests_total',
   ].map((name) => [name, true]),
 );
 

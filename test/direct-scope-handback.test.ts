@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { metrics } from '#src/metrics.js';
 import { JobStore } from '#src/store/jobs.js';
 import {
   API,
@@ -571,6 +572,93 @@ test('a follow-up scope report does not spend the last round and invalid planner
   assert.doesNotMatch(notices[0][1], /test-only marker/);
   assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
   assert.equal(notices.length, 1);
+});
+
+// A worker report on an unchanged, recently discussed PR, with a planner route: the first report becomes pending.
+async function pendingReport() {
+  const subject = await reportSetup();
+  const { dispatcher, state, pullPage, issuePage } = subject;
+  dispatcher.config.splitLabel = 'ai:plan';
+  state.pulls[0].updated_at = new Date(ctx.clock).toISOString();
+  pullPage.comments = issuePage.comments;
+  issuePage.comments = [];
+  return subject;
+}
+
+test('a new scope request counts one requested outcome and a repeated poll or replay counts nothing more', async () => {
+  metrics.reset();
+  const subject = await pendingReport();
+  const { dispatcher, job } = subject;
+  await completeReport(subject);
+  assert.equal(job.scopeHandback, true);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), undefined);
+  // The same job polled again returns at once, and a new job that repeats the same paths is a replay of the stored request.
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
+  const replay = { ...job, id: 'replay', scopeHandback: undefined };
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/new.ts'];
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(replay), true);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), undefined);
+});
+
+test('a second distinct scope request is handed to a human and counts one blocked outcome without spending a round', async () => {
+  metrics.reset();
+  const subject = await pendingReport();
+  const { dispatcher, job, jobs } = subject;
+  await completeReport(subject);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
+  const notices = [];
+  dispatcher.markForHuman = async (...args) => {
+    notices.push(args);
+  };
+  const second = { ...job, id: 'second', scopeHandback: undefined };
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/other.ts'];
+  dispatcher.checkRoundsAfterRun = () => assert.fail('ordinary round accounting must not run');
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(second), true);
+  assert.equal(second.scopeHandback, true);
+  assert.equal(dispatcher.countsAsRound(second), false);
+  assert.equal(jobs.scopeRequests.get('owner/hello#1')?.phase, 'blocked');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][2], 'scope_handback');
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
+  // A third poll of the blocked request, with another distinct path, changes no phase and counts nothing.
+  const third = { ...job, id: 'third', scopeHandback: undefined };
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/third.ts'];
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(third), true);
+  assert.equal(notices.length, 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
+});
+
+test('a scope request with no planner route is blocked at once and counts only a blocked outcome', async () => {
+  metrics.reset();
+  const subject = await reportSetup();
+  const { dispatcher, job, jobs } = subject;
+  dispatcher.config.splitLabel = undefined;
+  const notices = [];
+  dispatcher.markForHuman = async (...args) => {
+    notices.push(args);
+  };
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
+  assert.equal(jobs.scopeRequests.get('owner/hello#1')?.phase, 'blocked');
+  assert.equal(notices.length, 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), undefined);
+});
+
+test('a scope request that the ledger cannot persist counts no outcome', async () => {
+  metrics.reset();
+  const subject = await pendingReport();
+  const { dispatcher, job, jobs } = subject;
+  jobs.persist = async () => {
+    throw new Error('disk full');
+  };
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(job), true);
+  assert.equal(
+    [...metrics.counters.keys()].filter((key) => key.startsWith('forgehands_scope_requests_total')).length,
+    0,
+  );
 });
 
 test('after ledger reload reordered paths are a replay and a distinct report blocks only once', async () => {
