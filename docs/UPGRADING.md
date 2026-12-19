@@ -149,7 +149,7 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 ## Upgrading to 1.0.0-rc.10: the mounted configuration file
 
 - **Docker writes a config file on first start.** If `/app/data/config.yaml` is missing, ForgeHands writes it with mode `0600`, with safe defaults and the ordinary settings migrated from your environment. Check the file after the first start. An existing file is never replaced.
-- **An existing file takes precedence.** Settings it omits still fall back to the environment. Credentials stay in environment variables. Mount the directory, not the single file. See [the configuration guide](configuration.md).
+- **An existing file takes precedence.** Settings it omits still fall back to the environment. Credentials stay in environment variables. Mount the directory, not the single file. See the file configuration in the [README](../README.md).
 
 ## Upgrading to ledger version 7: risk holds record their base and policy
 
