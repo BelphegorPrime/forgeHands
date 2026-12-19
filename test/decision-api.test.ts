@@ -7,6 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import { HANDBACK_POLICY, handbackDecisionId } from '#src/agent/decision-workflow.js';
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
@@ -59,13 +60,13 @@ function request(id = 'hb_0001') {
 }
 
 // The forge is a stub that accepts every write: the audit comment of a control answer is written through it.
-async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}) {
+async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}, { seedDecision = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'decision-api-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const config = loadConfig({ ...env, ...extra, DATA_FILE: join(dir, 'deliveries.json') });
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  assert.ok((await jobs.createDecision(request(), NOW)).ok);
+  if (seedDecision) assert.ok((await jobs.createDecision(request(), NOW)).ok);
   const quiet = { error() {}, log() {} };
   // The forge keeps its comments, so a retry can read back the audit comment it wrote; the branch head and the issue are the decision's.
   const forgeComments = [];
@@ -100,7 +101,7 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv = {}) {
       headers,
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
-  return { post, jobs, config, forgeComments };
+  return { post, jobs, config, forgeComments, dispatcher };
 }
 
 const answer = (overrides = {}) => ({
@@ -201,7 +202,7 @@ test('concurrent conflicting answers persist exactly one of them, and the loser 
 });
 
 test('a retry replayed over HTTP is one resolution, one audit comment and one queued run', async (t) => {
-  const { post, jobs, forgeComments } = await serve(t);
+  const { post, jobs, forgeComments, dispatcher } = await serve(t, {}, { seedDecision: false });
   const key = 'owner/repo#1:ai:ready';
   const job = {
     id: 'job-1',
@@ -210,11 +211,18 @@ test('a retry replayed over HTTP is one resolution, one audit comment and one qu
     status: 'failed',
     result: 'handback',
     created: NOW,
+    started: NOW - 1000,
     attempts: 1,
     event: { type: 'issues.labeled', repository: { full_name: 'owner/repo' }, issue: { number: 1 } },
   };
   jobs.jobs.set(key, job);
-  const retry = answer({ option: 'retry', reason: 'try again', expectedVersion: 1 });
+  const decision = await dispatcher.decisions.openHandback(job, 'blocker');
+  assert.ok(decision, 'the source hand-back decision is recorded');
+  assert.equal(decision.id, handbackDecisionId('owner/repo', 1, job, 'blocker'));
+  assert.equal(decision.head, 'c'.repeat(40));
+  assert.equal(decision.policyVersion, HANDBACK_POLICY);
+  assert.deepEqual(decision.evidence, [{ type: 'run', id: key, sha: 'c'.repeat(40) }]);
+  const retry = answer({ id: decision.id, option: 'retry', reason: 'try again', expectedVersion: 1 });
   const first = await post(retry);
   assert.equal(first.status, 200);
   assert.equal(job.status, 'queued');
@@ -226,7 +234,8 @@ test('a retry replayed over HTTP is one resolution, one audit comment and one qu
   assert.equal(forgeComments.length, auditComments, 'no second audit comment');
   assert.equal(job.status, 'queued', 'no second queue transition');
   assert.equal(jobs.list().filter((entry) => entry.key === key).length, 1);
-  const record = jobs.getDecision('hb_0001');
+  const record = jobs.getDecision(decision.id);
+  assert.equal(record.status, 'resolved');
   assert.equal(record.resolution.option, 'retry');
   assert.equal(record.continuation.state, 'resumed');
 });
