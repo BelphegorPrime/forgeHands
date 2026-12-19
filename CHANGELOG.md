@@ -7,6 +7,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 ### Added
 
 - **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
+- **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 
 ### Fixed
 
