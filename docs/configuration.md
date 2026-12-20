@@ -70,6 +70,46 @@ To return one setting to Env control, remove that key from the file.
 Credentials and named secret values always come from the actual environment,
 not YAML. The migration does not copy credential-bearing endpoint URLs.
 
+## Opt-in repository-role credentials
+
+The example below shows the planned opt-in syntax for dedicated repository-role
+credentials. Do not add `openHands.repositoryCredentials` to a live config until
+your ForgeHands version includes parser support from #1627.
+
+Keys are canonical, lowercase `owner/repo` paths. Each role entry names a
+dedicated uppercase environment binding, never the credential value. Follow
+[File configuration](#file-configuration): keep the mounted directory private
+and outside agent-managed workspaces, with mode `0600` on `config.yaml`.
+Credential values always come from the trusted process environment, not YAML.
+
+```yaml
+version: 1
+openHands:
+  repositoryCredentials:
+    marcel/forgehands:
+      worker: FORGEHANDS_WORKER_TOKEN
+      reviewer: FORGEHANDS_REVIEWER_TOKEN
+    marcel/infra:
+      worker: FORGEHANDS_INFRA_WORKER_TOKEN
+      managedReviewer: FORGEHANDS_INFRA_MANAGED_REVIEWER_TOKEN
+    marcel/brokered:
+      reviewer: broker-required
+```
+
+The exact roles are `worker`, `reviewer` and `managedReviewer`. The exact
+value `broker-required` is a reserved sentinel, not an environment binding:
+that repository-role combination requires the credential broker and has no
+static fallback.
+
+Once implemented, the parser will only read and validate the mapping. It will not
+change dispatch, it does not provision or grant anything, it does not enroll
+repositories automatically, it does not infer scope, and it does not fill
+omitted roles from legacy secrets. Once dispatch enforcement is implemented,
+omitted roles are denied for enrolled repositories. Static identities (the
+environment bindings referenced above) must have repository-limited
+permissions, verified by the operator at enrollment time. There is no new
+public environment setting for this policy.
+
 ## Reloading settings while running
 
 In direct mode ForgeHands checks the file about twice a second. Changes to
