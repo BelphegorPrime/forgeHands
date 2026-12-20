@@ -72,15 +72,15 @@ not YAML. The migration does not copy credential-bearing endpoint URLs.
 
 ## Opt-in repository-role credentials
 
-Repositories that need dedicated per-repository credentials can opt in with
-`openHands.repositoryCredentials`. Keys are canonical, lowercase `owner/repo`
-paths. Each role entry names a dedicated uppercase environment binding that
-holds the credential; the file only ever holds the binding name, never the
-credential value. Bindings are resolved from the trusted secret environment of
-the mounted config file described above — the same guidance applies here: keep
-the directory private, mode `0600`, and out of any agent-managed workspace.
-Values are always read from the actual environment, as with every other
-credential.
+The example below shows the planned opt-in syntax for dedicated repository-role
+credentials. Do not add `openHands.repositoryCredentials` to a live config until
+your ForgeHands version includes parser support from #1627.
+
+Keys are canonical, lowercase `owner/repo` paths. Each role entry names a
+dedicated uppercase environment binding, never the credential value. Follow
+[File configuration](#file-configuration): keep the mounted directory private
+and outside agent-managed workspaces, with mode `0600` on `config.yaml`.
+Credential values always come from the trusted process environment, not YAML.
 
 ```yaml
 version: 1
@@ -101,7 +101,7 @@ value `broker-required` is a reserved sentinel, not an environment binding:
 that repository-role combination requires the credential broker and has no
 static fallback.
 
-This configuration parser only reads and validates the mapping. It does not
+Once implemented, the parser will only read and validate the mapping. It will not
 change dispatch, it does not provision or grant anything, it does not enroll
 repositories automatically, it does not infer scope, and it does not fill
 omitted roles from legacy secrets. Once dispatch enforcement is implemented,
