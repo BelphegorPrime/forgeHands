@@ -70,6 +70,46 @@ To return one setting to Env control, remove that key from the file.
 Credentials and named secret values always come from the actual environment,
 not YAML. The migration does not copy credential-bearing endpoint URLs.
 
+## Opt-in repository-role credentials
+
+Repositories that need dedicated per-repository credentials can opt in with
+`openHands.repositoryCredentials`. Keys are canonical, lowercase `owner/repo`
+paths. Each role entry names a dedicated uppercase environment binding that
+holds the credential; the file only ever holds the binding name, never the
+credential value. Bindings are resolved from the trusted secret environment of
+the mounted config file described above — the same guidance applies here: keep
+the directory private, mode `0600`, and out of any agent-managed workspace.
+Values are always read from the actual environment, as with every other
+credential.
+
+```yaml
+version: 1
+openHands:
+  repositoryCredentials:
+    marcel/forgehands:
+      worker: FORGEHANDS_WORKER_TOKEN
+      reviewer: FORGEHANDS_REVIEWER_TOKEN
+    marcel/infra:
+      worker: FORGEHANDS_INFRA_WORKER_TOKEN
+      managedReviewer: FORGEHANDS_INFRA_MANAGED_REVIEWER_TOKEN
+    marcel/brokered:
+      reviewer: broker-required
+```
+
+The exact roles are `worker`, `reviewer` and `managedReviewer`. The exact
+value `broker-required` is a reserved sentinel, not an environment binding:
+that repository-role combination requires the credential broker and has no
+static fallback.
+
+This configuration parser only reads and validates the mapping. It does not
+change dispatch, it does not provision or grant anything, it does not enroll
+repositories automatically, it does not infer scope, and it does not fill
+omitted roles from legacy secrets. Once dispatch enforcement is implemented,
+omitted roles are denied for enrolled repositories. Static identities (the
+environment bindings referenced above) must have repository-limited
+permissions, verified by the operator at enrollment time. There is no new
+public environment setting for this policy.
+
 ## Reloading settings while running
 
 In direct mode ForgeHands checks the file about twice a second. Changes to
