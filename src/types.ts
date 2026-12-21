@@ -18,6 +18,9 @@ export interface Logger {
 /** VERDICT_SOURCE: where the verdict of a review comes from. */
 export type VerdictSource = 'comment' | 'review' | 'both';
 
+/** REVIEWER_FAMILY_POLICY: whether the reviewer's executed model family must differ from the worker's. Off by default; set by the operator only. */
+export type ReviewerFamilyPolicy = 'off' | 'preferred' | 'required';
+
 export type ControlScope =
   { repository?: never; route?: never } | { repository: string; route?: never } | { route: string; repository?: never };
 export type ControlAction = 'drain' | 'pause' | 'resume';
@@ -283,6 +286,8 @@ export interface DirectConfig extends BaseConfig {
   minReviewChars: number;
   /** VERDICT_SOURCE: a `Verdict:` comment with the approval label (comment), native Forgejo reviews (review) or either (both). */
   verdictSource: VerdictSource;
+  /** REVIEWER_FAMILY_POLICY: off (default), preferred (report an unknown or same family) or required (hold the run on it). See agent/reviewer-family.ts. */
+  reviewerFamilyPolicy?: ReviewerFamilyPolicy;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;
