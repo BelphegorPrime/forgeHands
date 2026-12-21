@@ -492,6 +492,7 @@ test('a retry is refused when the ledger job of its recorded run is not the fail
     ],
     ['evidence_mismatch', (t) => withRecord(t, (record) => (record.reason = 'handback:other'))],
     ['evidence_mismatch', (t) => (t.job.event.issue.number = 27)],
+    ['evidence_mismatch', (t) => (t.job.event.repository.full_name = 'owner/other')],
     ['evidence_mismatch', (t) => (t.job.event.pull_request = { number: 26 })],
     ['evidence_mismatch', (t) => (t.job.event.bot = true)],
     ['evidence_mismatch', (t) => (t.job.started = (t.job.started ?? 0) + 1)],
@@ -514,6 +515,43 @@ test('a retry is refused when the ledger job of its recorded run is not the fail
     assert.equal(t.forge.calls.length, calls, 'the ledger is checked without a forge read');
     assert.equal(t.starts().length, 1, 'nothing is queued');
   }
+});
+
+test('a retry is refused when the forge cannot read the branch head, and nothing is written or queued', async () => {
+  const t = await handedBack();
+  const real = t.forge.send;
+  t.forge.send = async (url, request) =>
+    request.method === 'GET' ? { ok: false, status: 503, json: async () => ({}) } : real(url, request);
+  const comments = t.state.comments.length;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'blocked');
+  assert.equal(outcome.reason, 'forge_unavailable');
+  assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+  assert.equal(t.jobs.listDecisions()[0].version, 1, 'the decision version is unchanged');
+  assert.equal(t.state.comments.length, comments, 'no audit comment');
+  assert.equal(t.starts().length, 1, 'nothing is queued');
+});
+
+test('a retry accepted before its audit is confirmed is never requeued for a replacement that reuses the job key', async () => {
+  const t = await handedBack();
+  t.dispatcher.decisions.deps.nonce = () => 'replaced';
+  t.state.failComments = true;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  assert.equal(t.job.status, 'failed');
+  // The ledger job is replaced under the same key: another start, so another generation.
+  t.job.started = (t.job.started ?? 0) + 1;
+  t.state.failComments = false;
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'failed', 'the replacement is not requeued');
+  assert.equal(t.starts().length, 1, 'no run is started for it');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'failed');
 });
 
 test('an unanswered decision expires after seven days, applies no option and starts nothing', async () => {

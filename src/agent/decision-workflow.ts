@@ -446,12 +446,14 @@ export class DecisionWorkflow {
         this.deps.logger.error(record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + blocker);
         return;
       }
-      const jobKey = record.evidence[0]?.id;
+      const jobKey = (record.evidence ?? []).find((ref) => ref.type === 'run')?.id;
       const job = this.deps.jobs.list().find((entry) => entry.key === jobKey);
       if (!job) return this.setContinuation(id, { state: 'failed' });
       if (isWriting(job) || job.status === 'queued')
         return this.setContinuation(id, { state: 'resumed', jobId: job.key });
       if (job.status !== 'failed' || job.result !== 'handback') return this.setContinuation(id, { state: 'failed' });
+      // A replacement that reuses the key after the acceptance is not the failed run the decision names: it is never requeued.
+      if (this.sourceBlocker(record)) return this.setContinuation(id, { state: 'failed' });
       // A failed write is logged and changes nothing; the claim stays on the ledger, and the next reconcile tries the same commit again.
       let committed: DecisionRetryResult;
       try {
