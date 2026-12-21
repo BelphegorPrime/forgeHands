@@ -225,8 +225,22 @@ export interface LegacyReleasePreparationConfig {
   from: number;
 }
 
+/** The roles a repository can be given a dedicated credential for (see docs/configuration.md, repository-role credentials). */
+export type RepositoryCredentialRole = 'worker' | 'reviewer' | 'managedReviewer';
+
+/** One role's credential: a static value resolved from the trusted environment, or the reserved sentinel that needs the credential broker. */
+export type RepositoryCredential = { mode: 'static'; value: string } | { mode: 'broker-required' };
+
+/** Keys are canonical lowercase `owner/repo` paths; a role that is omitted from an entry has no credential. */
+export type RepositoryCredentials = ReadonlyMap<
+  string,
+  Readonly<Partial<Record<RepositoryCredentialRole, RepositoryCredential>>>
+>;
+
 export interface DirectConfig extends BaseConfig {
   legacyReleasePreparation?: LegacyReleasePreparationConfig;
+  /** openHands.repositoryCredentials from the trusted config file (decoded by runtime/config/repository-credentials.ts). Absent unless the operator sets it. */
+  repositoryCredentials?: RepositoryCredentials;
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;
