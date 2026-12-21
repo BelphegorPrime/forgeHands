@@ -347,6 +347,7 @@ test('a round or a review takes back the earlier approval first', async () => {
       { id: 6, name: 'bug' },
     ],
     ['DELETE ' + API + '/issues/34/labels/5']: {},
+    ['GET ' + API + '/pulls/34']: { number: 34, base: { ref: 'main' } },
   });
   const api = fakeApi();
   const config = loadConfig(env(withMerge()));

@@ -884,7 +884,7 @@ export interface Job {
   /** The older issues whose files this one shares (WAIT_FOR_SAME_FILES); it starts when they are closed or their pull requests are gone. */
   waiting_for_files?: number[];
   waiting_for_run?: boolean;
-  /** The resolved branch a worker's run checks out (a branch name, not a tag or full ref), set at admission; absent on older jobs and on jobs that need none. */
+  /** The resolved branch a run works from (a branch name, not a tag or full ref), set at admission: a worker's ticket's Base, or the base the forge reports for a pull request. Absent on older jobs and on jobs that need none. */
   base_branch?: string;
   conversation_id?: string;
   releasePlanInput?: { commit: string; baseline: string };

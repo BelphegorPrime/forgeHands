@@ -9,7 +9,7 @@ import { buildCi, ciEvent } from './helpers/direct.ts';
 const repo = 'owner/hello';
 const sha = 'abcdef0123456789abcdef0123456789abcdef01';
 const head = { ref: 'ai/issue-5', sha, repo: { full_name: repo } };
-const pull = { number: 12, state: 'open', merged: false, head };
+const pull = { number: 12, state: 'open', merged: false, base: { ref: 'main' }, head };
 const payload = {
   action: 'edited',
   changes: { body: { from: 'old body' } },
