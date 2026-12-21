@@ -5,7 +5,7 @@ import {
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import type { StateFiles } from '../runtime/files.ts';
+import { type StateFiles, unreadableLedger } from '../runtime/files.ts';
 import type {
   DecisionContinuation,
   DecisionRecord,
@@ -400,8 +400,15 @@ export class JobStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
-    const ledger = decodeLedger(migrate(JSON.parse(text), this.file));
-    if (!ledger.ok) throw Error('Invalid job store');
+    // A damaged file stops the start with a recovery message; a newer or unsupported version is reported by migrate() instead.
+    let parsed: Json;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw unreadableLedger('Invalid job store', this.file, 'it is not valid JSON');
+    }
+    const ledger = decodeLedger(migrate(parsed, this.file));
+    if (!ledger.ok) throw unreadableLedger('Invalid job store', this.file, 'it does not match the ledger schema');
     const content = ledger.value;
     const drop = (collection: string, key: string) =>
       this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
@@ -675,7 +682,8 @@ export class JobStore {
     }
     content.decisions = this.decisionLedger.save();
     try {
-      await this.files.writeText(this.file, JSON.stringify(content));
+      // The generation being replaced is kept as <file>.bak, so a damaged ledger has a last good copy to restore by hand.
+      await this.files.writeText(this.file, JSON.stringify(content), { keepPrevious: true });
     } catch (error) {
       // Keep the batch retryable, but mark that a commit attempt failed so the next successful write explains the history gap.
       this.auditLedger.markWriteFailed();
