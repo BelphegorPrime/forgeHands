@@ -3,6 +3,7 @@ import type { ForgeInstance } from '../../forge/instances.ts';
 import type { ForgeKind } from '../../types/forge.ts';
 import type { Config, Logger } from '../../types.ts';
 import { parseDirectConfig } from './direct.ts';
+import type { FactoryProfiles } from './factory-profiles.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
@@ -20,6 +21,8 @@ export type TrustedFileSettings = {
   repositoryCredentials?: unknown;
   /** The forge servers of the file's forges list, as resolveForgeInstances returned them. */
   forgeInstances?: readonly ForgeInstance[];
+  /** The factory profiles of the file, checked by parseFactoryProfiles. Nothing reads them yet, so they change no behaviour. */
+  factoryProfiles?: FactoryProfiles;
 };
 
 // Fixed secrets of the process: no repository role may use their names or their values.

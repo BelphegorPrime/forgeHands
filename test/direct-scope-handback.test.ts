@@ -640,6 +640,29 @@ test('a second distinct scope request is handed to a human and counts one blocke
   assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
 });
 
+test('a scope request of the worker an approval restarted is a first request again, not a second distinct one', async () => {
+  metrics.reset();
+  const subject = await pendingReport();
+  const { dispatcher, job, jobs } = subject;
+  await completeReport(subject);
+  metrics.reset();
+  const key = 'owner/hello#1';
+  // The approval extended the ticket and queued the replacement; its own later request must not be blocked as a second one.
+  jobs.scopeRequests.set(key, { ...jobs.scopeRequests.get(key), phase: 'extended', restartJobId: 'restart-run' });
+  const restarted = { ...job, id: 'restart-run', scopeHandback: undefined };
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/after.ts'];
+  const notices = [];
+  dispatcher.markForHuman = async (...args) => {
+    notices.push(args);
+  };
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(restarted), true);
+  assert.equal(restarted.scopeHandback, true);
+  assert.deepEqual(jobs.scopeRequests.get(key), { jobId: 'restart-run', paths: ['src/after.ts'], phase: 'pending' });
+  assert.equal(notices.length, 0, 'a request that is queued for approval hands nothing over');
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), undefined);
+});
+
 test('a scope request with no planner route is blocked at once and counts only a blocked outcome', async () => {
   metrics.reset();
   const subject = await reportSetup();

@@ -276,7 +276,10 @@ export class DeliveryCheck {
     if (this.superseded(job)) return true;
 
     const key = ticketKey(repository.full_name, issue.number);
-    const prior = jobs.scopeRequests.get(key);
+    const stored = jobs.scopeRequests.get(key);
+    // The worker that an approval restarted has spent that round: its own later request is a first request again, not a second one.
+    const spent = stored?.phase === 'extended' && stored.restartJobId === job.id;
+    const prior = spent ? undefined : stored;
     const replay =
       prior &&
       (prior.jobId === job.id ||
