@@ -57,7 +57,10 @@ test('a release ticket write goes to the ledger and creates no directory beside 
   const { dir, file } = await ledgerFile(t);
   const journal = new TicketJournal(await loadedStore(file), join(dir, 'jobs.json.release-tickets'));
   await journal.write('default', { state: 'tagged', repository: repo, tag: 'v1.2.0', commitSha: sha });
-  assert.deepEqual(await readdir(dir), ['jobs.json']);
+  // The ledger keeps its previous generation as jobs.json.bak; only a directory beside it is a regression.
+  const entries = await readdir(dir, { withFileTypes: true });
+  assert.equal(entries.filter((entry) => entry.isDirectory()).length, 0);
+  assert.ok(entries.some((entry) => entry.name === 'jobs.json'));
 });
 
 test('an old release ticket directory is imported once and is not read again after the ledger moves on', async (t) => {

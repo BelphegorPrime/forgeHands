@@ -206,7 +206,8 @@ test('a ledger whose job list is not a list is refused at the envelope, as befor
   const file = join(dir, 'jobs.json');
   await writeFile(file, JSON.stringify({ version: 7, jobs: 'x' }));
   const store = new JobStore(file, { error() {} });
-  await assert.rejects(store.load(NOW), (error) => error.message === 'Invalid job store');
+  // The refusal now names the file and the .bak recovery path, so only the label is compared.
+  await assert.rejects(store.load(NOW), (error) => error.message.startsWith('Invalid job store: '));
 });
 
 test('the schema of each version accepts a file of that version and rejects a job list that is not a list', () => {
