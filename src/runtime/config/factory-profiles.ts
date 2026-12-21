@@ -1,0 +1,220 @@
+import { createHash } from 'node:crypto';
+import { isRecord } from '../../utils/records.ts';
+import type { CheckRegistry, PinnedCheck } from '../extensions.ts';
+import { positiveInt, REPO } from './primitives.ts';
+
+// Operator-owned factory profiles (epic #1607, #1618). They come from the trusted config file only, never from a repository, and a profile
+// can be reused by several repositories. A repository may override only the limits its profile lists as overridable, and only to tighten them.
+
+export const FACTORY_LIMIT_KEYS = ['tier', 'max_iterations', 'max_budget', 'max_concurrent'] as const;
+export type FactoryLimitKey = (typeof FACTORY_LIMIT_KEYS)[number];
+
+export type FactoryLimits = {
+  tier: string;
+  maxIterations: number;
+  maxBudget: number | null;
+  maxConcurrent: number | null;
+};
+
+export type FactoryProfile = {
+  id: string;
+  version: number;
+  limits: FactoryLimits;
+  overridable: FactoryLimitKey[];
+  checks: PinnedCheck[];
+};
+
+/** The effective settings of one repository: its profile with its authorized overrides applied, and a revision that changes with any of it. */
+export type ResolvedFactory = {
+  repository: string;
+  profile: string;
+  profileVersion: number;
+  limits: FactoryLimits;
+  checks: PinnedCheck[];
+  revision: string;
+};
+
+export type FactoryProfiles = {
+  profiles: FactoryProfile[];
+  factories: ResolvedFactory[];
+};
+
+const PROFILE_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const TIER = /^[a-z0-9_-]{1,50}$/i;
+const PROFILE_KEYS = [
+  'id',
+  'version',
+  'tier',
+  'max_iterations',
+  'max_budget',
+  'max_concurrent',
+  'overridable',
+  'checks',
+];
+const FACTORY_KEYS = ['repository', 'profile', 'profile_version', 'overrides'];
+
+// Missing values keep the defaults of LABEL_ROUTES, so a profile reads like a route.
+function limitValue(key: FactoryLimitKey, value: unknown, name: string): FactoryLimits[keyof FactoryLimits] {
+  if (key === 'tier') {
+    if (typeof value !== 'string' || !TIER.test(value))
+      throw new Error(name + ' needs a tier of letters, digits, dash or underscore');
+    return value;
+  }
+  if (key === 'max_budget') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || !(value > 0))
+      throw new Error(name + ' must be a number above 0');
+    return value;
+  }
+  if (key === 'max_iterations') return positiveInt(value, 100, name, 1000) as number;
+  return positiveInt(value, null, name, 100);
+}
+
+function limitsOf(entry: Record<string, unknown>, name: string): FactoryLimits {
+  return {
+    tier: entry.tier === undefined ? 'default' : (limitValue('tier', entry.tier, name + ' tier') as string),
+    maxIterations: limitValue('max_iterations', entry.max_iterations, name + ' max_iterations') as number,
+    maxBudget:
+      entry.max_budget === undefined
+        ? null
+        : (limitValue('max_budget', entry.max_budget, name + ' max_budget') as number),
+    maxConcurrent: limitValue('max_concurrent', entry.max_concurrent, name + ' max_concurrent') as number | null,
+  };
+}
+
+function onlyKeys(entry: Record<string, unknown>, allowed: readonly string[], name: string): void {
+  for (const key of Object.keys(entry))
+    if (!allowed.includes(key)) throw new Error(name + ' has an unsupported setting: ' + key);
+}
+
+function listOf(value: unknown, name: string): unknown[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(name + ' must be a list');
+  return value;
+}
+
+// The revision covers the profile's identity, its effective limits and its pinned checks, so any change to a run's settings changes it.
+function revisionOf(profile: FactoryProfile, limits: FactoryLimits, checks: readonly PinnedCheck[]): string {
+  const canonical = JSON.stringify([
+    profile.id,
+    profile.version,
+    [limits.tier, limits.maxIterations, limits.maxBudget, limits.maxConcurrent],
+    checks.map((check) => [check.id, check.version, check.revision]),
+  ]);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+function parseProfile(entry: unknown, checks: CheckRegistry): FactoryProfile {
+  if (!isRecord(entry)) throw new Error('a factory profile must be a mapping');
+  onlyKeys(entry, PROFILE_KEYS, 'a factory profile');
+  if (typeof entry.id !== 'string' || !PROFILE_ID.test(entry.id))
+    throw new Error('a factory profile needs an id of lowercase letters, digits and dashes');
+  const id = entry.id;
+  const name = 'factory profile ' + id;
+  if (!Number.isSafeInteger(entry.version) || (entry.version as number) < 1)
+    throw new Error(name + ' needs a version that is a whole number of at least 1');
+  const overridable: FactoryLimitKey[] = [];
+  for (const key of listOf(entry.overridable, name + ' overridable')) {
+    if (typeof key !== 'string' || !(FACTORY_LIMIT_KEYS as readonly string[]).includes(key))
+      throw new Error(name + ' lists an overridable setting that does not exist');
+    if (overridable.includes(key as FactoryLimitKey)) throw new Error(name + ' lists ' + key + ' twice');
+    overridable.push(key as FactoryLimitKey);
+  }
+  const pinned = listOf(entry.checks, name + ' checks').map((selection) => {
+    if (!isRecord(selection) || typeof selection.id !== 'string' || !Number.isSafeInteger(selection.version))
+      throw new Error(name + ' checks need an id and a whole-number version');
+    onlyKeys(selection, ['id', 'version'], name + ' check');
+    // The operator config is the only source: a check that is not registered, or at another version, stops the start.
+    return checks.select({ id: selection.id, version: selection.version as number }, 'operator');
+  });
+  const limits = limitsOf(entry, name);
+  const profile: FactoryProfile = { id, version: entry.version as number, limits, overridable, checks: pinned };
+  return profile;
+}
+
+function resolveFactory(entry: unknown, profiles: ReadonlyMap<string, FactoryProfile>): ResolvedFactory {
+  if (!isRecord(entry)) throw new Error('a factory must be a mapping');
+  onlyKeys(entry, FACTORY_KEYS, 'a factory');
+  if (typeof entry.repository !== 'string' || !REPO.test(entry.repository.toLowerCase()))
+    throw new Error('a factory needs a repository of the form owner/repo');
+  const repository = entry.repository.toLowerCase();
+  const name = 'factory ' + repository;
+  const profile = typeof entry.profile === 'string' ? profiles.get(entry.profile) : undefined;
+  if (!profile) throw new Error(name + ' names a profile that is not defined');
+  if (entry.profile_version !== undefined && entry.profile_version !== profile.version)
+    throw new Error(
+      name +
+        ' pins profile ' +
+        profile.id +
+        ' at version ' +
+        String(entry.profile_version) +
+        ', but it is at ' +
+        profile.version,
+    );
+  if (entry.overrides !== undefined && !isRecord(entry.overrides))
+    throw new Error(name + ' overrides must be a mapping');
+  const overrides = isRecord(entry.overrides) ? entry.overrides : {};
+  const limits: FactoryLimits = { ...profile.limits };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (
+      !(FACTORY_LIMIT_KEYS as readonly string[]).includes(key) ||
+      !profile.overridable.includes(key as FactoryLimitKey)
+    )
+      throw new Error(name + ' may not override ' + key + ' in profile ' + profile.id);
+    const override = limitValue(key as FactoryLimitKey, value, name + ' ' + key);
+    // A repository may only tighten a limit: a higher value than the profile's would relax it.
+    if (key === 'tier') limits.tier = override as string;
+    else if (key === 'max_budget') {
+      const limit = profile.limits.maxBudget;
+      if (limit !== null && (override as number) > limit)
+        throw new Error(name + ' may not raise max_budget above the profile');
+      limits.maxBudget = override as number;
+    } else if (key === 'max_iterations') {
+      if ((override as number) > profile.limits.maxIterations)
+        throw new Error(name + ' may not raise max_iterations above the profile');
+      limits.maxIterations = override as number;
+    } else {
+      const limit = profile.limits.maxConcurrent;
+      if (limit !== null && (override as number) > limit)
+        throw new Error(name + ' may not raise max_concurrent above the profile');
+      limits.maxConcurrent = override as number;
+    }
+  }
+  return {
+    repository,
+    profile: profile.id,
+    profileVersion: profile.version,
+    limits,
+    checks: profile.checks,
+    revision: revisionOf(profile, limits, profile.checks),
+  };
+}
+
+/**
+ * Reads the factory_profiles section of the trusted config file. An absent section is undefined, so an existing install keeps its
+ * behaviour. Every problem stops the start (or refuses a reload) and names the entry at fault, never a value.
+ */
+export function parseFactoryProfiles(raw: unknown, checks: CheckRegistry): FactoryProfiles | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) throw new Error('factory_profiles must be a mapping with profiles and factories lists');
+  onlyKeys(raw, ['profiles', 'factories'], 'factory_profiles');
+  const profiles = new Map<string, FactoryProfile>();
+  for (const entry of listOf(raw.profiles, 'factory_profiles.profiles')) {
+    const profile = parseProfile(entry, checks);
+    if (profiles.has(profile.id)) throw new Error('factory profile ' + profile.id + ' is defined twice');
+    profiles.set(profile.id, profile);
+  }
+  const factories: ResolvedFactory[] = [];
+  for (const entry of listOf(raw.factories, 'factory_profiles.factories')) {
+    const factory = resolveFactory(entry, profiles);
+    // One repository has one factory: two would make the limits of a run ambiguous.
+    if (factories.some((other) => other.repository === factory.repository))
+      throw new Error('factory ' + factory.repository + ' is assigned more than once');
+    factories.push(factory);
+  }
+  return { profiles: [...profiles.values()], factories };
+}
+
+/** The factory of a repository, or undefined when the operator assigned it none (the legacy settings apply). */
+export function factoryOf(profiles: FactoryProfiles | undefined, repository: string): ResolvedFactory | undefined {
+  return profiles?.factories.find((factory) => factory.repository === repository.toLowerCase());
+}

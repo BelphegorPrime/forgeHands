@@ -182,6 +182,7 @@ test('a scope request with no planner route is blocked and handed to a human wit
   assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
   await dispatcher.tick();
   assert.equal(notices.length, 1, 'a blocked request is handed over once');
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1, 'and counted once');
 });
 
 test('a scope approval run in a dry run is queued like any run and sends no write to OpenHands', async () => {
@@ -340,6 +341,22 @@ test('a replayed pass after a reload writes no body and queues no second restart
   assert.deepEqual(t.forge.wrote(), ['PATCH /issues/7'], 'one body write in total');
   assert.equal(restarts(loaded).length, 1);
   assert.equal(loaded.scopeRequests.get('owner/hello#7').restartJobId, restart.id);
+});
+
+test('a repeated pass after a reload counts the extended outcome once and no other outcome', async () => {
+  metrics.reset();
+  const t = resumeSetup();
+  t.state.comments = [comment(decision(t))];
+  await endApproval(t);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="extended"}'), 1);
+  const loaded = new JobStore(t.jobs.file);
+  await loaded.load();
+  const again = t.make(loaded);
+  await again.tick();
+  await again.tick();
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="extended"}'), 1);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), undefined);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), undefined);
 });
 
 test('a body already extended by a pass that crashed before its ledger write is not written again', async () => {
