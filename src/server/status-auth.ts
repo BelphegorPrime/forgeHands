@@ -1,12 +1,18 @@
-import { hasStatusSession, hasToken, statusSessionCookie } from './auth.ts';
+import { hasStatusSession, hasToken, statusSessionCookie, type StatusSessions } from './auth.ts';
 
 export type StatusAuthInput = {
   authorization?: string | string[] | undefined;
   cookie?: string | undefined;
-  forwardedProto?: string | string[] | undefined;
+  /** The request arrived over TLS on this socket. A header from a client never counts (see statusCookieSecure). */
+  tls?: boolean;
 };
 
-export type StatusAuthConfig = { statusToken?: string | null; statusPublic?: boolean };
+export type StatusAuthConfig = {
+  statusToken?: string | null;
+  statusPublic?: boolean;
+  /** STATUS_COOKIE_SECURE=1: the operator's TLS proxy in front, so the session cookie is marked Secure. */
+  statusCookieSecure?: boolean;
+};
 
 export type StatusAuthDecision =
   | { allowed: true; setCookie?: string }
@@ -19,6 +25,7 @@ export type StatusAuthDecision =
 export function decideStatusAccess(
   config: StatusAuthConfig,
   input: StatusAuthInput,
+  sessions: Pick<StatusSessions, 'generation'>,
   now = Date.now(),
 ): StatusAuthDecision {
   const jsonHeaders = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
@@ -36,7 +43,7 @@ export function decideStatusAccess(
     };
   }
   const authorized = hasToken(input.authorization, config.statusToken);
-  if (!authorized && !hasStatusSession(input.cookie, config.statusToken, now)) {
+  if (!authorized && !hasStatusSession(input.cookie, config.statusToken, sessions.generation, now)) {
     return {
       allowed: false,
       status: 401,
@@ -45,10 +52,7 @@ export function decideStatusAccess(
     };
   }
   if (!authorized) return { allowed: true };
-  const secure =
-    String(input.forwardedProto || '')
-      .split(',')[0]
-      .trim()
-      .toLowerCase() === 'https';
-  return { allowed: true, setCookie: statusSessionCookie(config.statusToken, now, secure) };
+  // Secure comes from the socket or the operator's setting only: a client header could switch it on or off.
+  const secure = input.tls === true || config.statusCookieSecure === true;
+  return { allowed: true, setCookie: statusSessionCookie(config.statusToken, sessions.generation, now, secure) };
 }

@@ -22,6 +22,16 @@ A ticket whose runs end three times in a row without a comment and without a pul
 
 A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.
 
+## Unreleased: status session revoke and the Secure flag
+
+The status session cookie (`forgehands_status`, 8 hours) is now signed with a generation that lives in memory. Three things change for an operator.
+
+- **Behind a TLS proxy, set `STATUS_COOKIE_SECURE=1`.** The cookie used to be `Secure` when the proxy sent `X-Forwarded-Proto: https`. ForgeHands no longer reads that header, so a browser behind a TLS-terminating proxy gets a cookie without `Secure` unless you set `STATUS_COOKIE_SECURE=1`. Any other value than `0` or `1` stops the start. Plain HTTP without the setting stays without `Secure`.
+- **A restart ends the browser sessions.** Each process starts a new generation, so after an upgrade or a restart a browser logs in again with `STATUS_TOKEN`. Bearer and basic auth are unchanged.
+- **A new control route** `POST /api/control/status-sessions/revoke` ends every status session at once. It needs the `CONTROL_TOKEN` bearer; a `STATUS_TOKEN` or a session cookie is refused. Use it after a session may have leaked.
+
+Check it after the upgrade: with `STATUS_TOKEN` set, `curl -fsS -D - -o /dev/null -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/status.json"` prints a `set-cookie` header, which ends in `; Secure` only when the connection is TLS or `STATUS_COOKIE_SECURE=1` is set.
+
 ## Unreleased: stricter HTTP input checks
 
 Three checks now refuse what they used to accept. Most clients are unaffected.
