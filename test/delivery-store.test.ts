@@ -61,3 +61,28 @@ test('a failed delivery-store write does not poison the next save after the file
   assert.equal(reloaded.acquire('finished-before-recovery'), 'completed');
   assert.equal(reloaded.acquire('finished-after-recovery'), 'completed');
 });
+
+test('a damaged delivery store stops the start with a message that names the backup', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'delivery-store-damaged-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'deliveries.json');
+  await writeFile(file, '{"fresh": ');
+  const store = new DeliveryStore(file);
+  await assert.rejects(store.load(), (error: Error) => {
+    assert.match(error.message, /Invalid delivery store/);
+    assert.ok(error.message.includes(file + '.bak'), error.message);
+    return true;
+  });
+});
+
+test('a delivery write keeps the previous generation as deliveries.json.bak', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'delivery-store-bak-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'deliveries.json');
+  const store = new DeliveryStore(file);
+  await store.mark('a');
+  const first = await readFile(file, 'utf8');
+  await store.mark('b');
+  assert.equal(await readFile(file + '.bak', 'utf8'), first);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(file, 'utf8'))).sort(), ['a', 'b']);
+});

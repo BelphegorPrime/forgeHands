@@ -310,6 +310,8 @@ export class Merger {
       );
       if (!bot && issueOfBranch(pullBranch(pr)) === null) return 'not_an_agent_branch';
       const sha = pr.head.sha;
+      // The base the decision is for: the merge must land on it, and the ledger keeps it. A pull request without a base ref is read as the default branch.
+      const base: string | null = pr.base?.ref || null;
       seen.sha = sha;
       if (!bot) seen.issue = issueOfBranch(pullBranch(pr)) ?? undefined;
       // Advisory only, and read before the verdict and CI so a refusal also carries the snapshot. It is recomputed on every look,
@@ -440,9 +442,12 @@ export class Merger {
       // a revert and a two-key merge without TWO_KEYS_HOLD_MINUTES stay unmerged while it is on. Taking it off is a label change that carries
       // the approval, so the merge is looked at again then.
       if (labels.includes(this.config.holdLabel)) return metrics.refused('held_label');
+      // The pull request is read again before it merges. A retarget since the decision means the approval, the review and the gates were for
+      // another base, so nothing merges into the new one; an unreadable pull request does not merge either.
+      const fresh = await this.forge.getPull(repository, number);
+      if (!fresh || (fresh.base?.ref || null) !== base) return metrics.refused('base_changed');
       // The risk assessment is of one head and one merge base. If either moved since it was read, the merge waits for a new assessment.
       if (policy.risk?.mode === 'enforced' && seen.risk) {
-        const fresh = await this.forge.getPull(repository, number);
         if (fresh?.head?.sha !== seen.risk.head || (fresh.merge_base || null) !== seen.risk.mergeBase)
           return metrics.refused('risk_stale');
       }
@@ -452,7 +457,7 @@ export class Merger {
         deleteBranch: true,
       });
       metrics.inc('forgehands_merges_total', { repository: repository.toLowerCase() });
-      await this.recordMerge(repository, number, pullBranch(pr), twoKeys);
+      await this.recordMerge(repository, number, pullBranch(pr), twoKeys, base);
       this.note(this.ticketOf(repository, number, bot ? null : pullBranch(pr)), 'merged');
       const checks = ci === 'no_ci' ? 'there is no CI in this repository' : 'CI green';
       await this.remark(
@@ -544,7 +549,13 @@ export class Merger {
 
   // What ForgeHands merged goes to the ledger: the merge commit, read from the pull request after the merge (Forgejo's merge call does not return
   // it), and whether two keys merged it. A dry run merged nothing; a failed read keeps the record without the commit. Best effort.
-  async recordMerge(repository: string, number: number, branch: string, twoKeys: boolean): Promise<void> {
+  async recordMerge(
+    repository: string,
+    number: number,
+    branch: string,
+    twoKeys: boolean,
+    base: string | null,
+  ): Promise<void> {
     if (!this.ledger || isDry(this.config, repository)) return;
     let sha: string | null = null;
     try {
@@ -560,6 +571,8 @@ export class Merger {
       sha,
       merged_at: this.now(),
       two_keys: twoKeys,
+      // A merge into the default branch is written without a base too, as before this was kept; REVERT_ON_RED reads both the same way.
+      ...(base ? { base } : {}),
     });
     await this.saveLedger();
   }

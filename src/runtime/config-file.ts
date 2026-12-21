@@ -9,6 +9,8 @@ export type ConfigFile = {
   settings: NodeJS.ProcessEnv;
   /** The top-level forges list as written; parseForgeInstances checks it once the environment is known. */
   forges?: unknown;
+  /** openHands.repositoryCredentials as written; it is never an environment setting, so only this trusted file can supply it. */
+  repositoryCredentials?: unknown;
 };
 export type ConfigDocument = Record<string, unknown> & { version: number };
 export const CONFIG_VERSION = 1;
@@ -118,6 +120,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
   if (raw.version !== CONFIG_VERSION) throw new Error('FORGEHANDS_CONFIG_FILE requires version: ' + CONFIG_VERSION);
   let dataDirectory: string | undefined;
   let forges: unknown;
+  let repositoryCredentials: unknown;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
     if (section === 'version') continue;
@@ -131,6 +134,11 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       throw new Error('FORGEHANDS_CONFIG_FILE contains an unsupported section or an invalid section value');
     const properties = schema[section]!;
     for (const [property, value] of Object.entries(group)) {
+      // The policy is decoded by its own parser. It has no environment name, so an environment value can never supply it.
+      if (section === 'openHands' && property === 'repositoryCredentials') {
+        repositoryCredentials = value;
+        continue;
+      }
       if (section === 'storage' && property === 'directory') {
         if (typeof value !== 'string' || !isAbsolute(value) || value.includes('\0'))
           throw new Error('storage.directory must be an absolute path');
@@ -147,7 +155,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       settings[envName] = encoded;
     }
   }
-  return { dataDirectory, settings, forges };
+  return { dataDirectory, settings, forges, repositoryCredentials };
 }
 
 export function readConfigFile(files: FileService, path: string): ConfigFile {

@@ -1,6 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
@@ -666,7 +667,9 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
     assert.deepEqual(json.most_expensive_open_issues, expected);
     assert.deepEqual(dashboard.most_expensive_open_issues, expected);
     assert.ok(Array.isArray(json.expensive), 'the existing token ranking stays');
-    const cookie = statusSessionCookie(TOKEN).split(';')[0];
+    const cookie = (await fetch(base + '/status.json', { headers: authorized })).headers
+      .get('set-cookie')
+      .split(';')[0];
     assert.deepEqual((await webSocketSnapshot(base, cookie)).most_expensive_open_issues, expected);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -715,11 +718,34 @@ test('dashboard session cookies protect its API and WebSocket without exposing t
 });
 
 test('dashboard session cookies expire and reject tampering', () => {
-  const cookie = statusSessionCookie(TOKEN, NOW);
-  assert.equal(hasStatusSession(cookie, TOKEN, NOW + 1000), true);
-  assert.equal(hasStatusSession(cookie, TOKEN, NOW + 9 * HOUR), false);
-  assert.equal(hasStatusSession(cookie.replace(/[A-Za-z0-9_-](?=;)/, 'x'), TOKEN, NOW), false);
-  assert.equal(hasStatusSession(cookie, 'another-long-status-token', NOW), false);
+  const generation = 'G'.repeat(22);
+  const cookie = statusSessionCookie(TOKEN, generation, NOW);
+  assert.equal(hasStatusSession(cookie, TOKEN, generation, NOW + 1000), true);
+  assert.equal(hasStatusSession(cookie, TOKEN, generation, NOW + 9 * HOUR), false);
+  assert.equal(hasStatusSession(cookie.replace(/[A-Za-z0-9_-](?=;)/, 'x'), TOKEN, generation, NOW), false);
+  assert.equal(hasStatusSession(cookie, 'another-long-status-token', generation, NOW), false);
+  assert.equal(hasStatusSession(cookie, TOKEN, 'H'.repeat(22), NOW), false);
+});
+
+test('the status session cookie is Secure only from STATUS_COOKIE_SECURE, never from a forwarded proto header', async () => {
+  const authorized = { authorization: 'Bearer ' + TOKEN };
+  const plain = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const forged = await fetch(plain.base + '/status.json', {
+      headers: { ...authorized, 'x-forwarded-proto': 'https' },
+    });
+    assert.equal(forged.status, 200);
+    assert.doesNotMatch(forged.headers.get('set-cookie'), /; Secure/, 'a client header does not set Secure');
+  } finally {
+    await plain.close();
+  }
+  const proxied = await serve({ STATUS_TOKEN: TOKEN, STATUS_COOKIE_SECURE: '1' });
+  try {
+    const response = await fetch(proxied.base + '/status.json', { headers: authorized });
+    assert.match(response.headers.get('set-cookie'), /; Secure$/, 'the setting marks the cookie Secure');
+  } finally {
+    await proxied.close();
+  }
 });
 
 test('dry-run jobs stay out of the summary, a bot pull request counts as a ticket', () => {
@@ -761,6 +787,93 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
   );
   const week = buildStatus({ config, jobs, now: NOW }).summary[repo].last_7_days;
   assert.deepEqual([week.merged, week.merged_without_human, week.cost], [2, 2, 2.25]);
+});
+
+test('status rows show the stored base branch of a run, the default branch for an older job, and nothing when neither is known', async () => {
+  const config = loadConfig(env());
+  const file = join(dir, 'base-branch-status.json');
+  const jobs = new JobStore(file, quiet);
+  const event = (number, repository) => ({ repository, issue: { number, title: 'Ticket ' + number } });
+  jobs.add({
+    key: repo + '#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: NOW - HOUR,
+    base_branch: 'release/1.0',
+    event: event(1, { full_name: repo, default_branch: 'master' }),
+  });
+  jobs.add({
+    key: repo + '#2:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - 2 * HOUR,
+    event: event(2, { full_name: repo, default_branch: 'master' }),
+  });
+  jobs.add({
+    key: repo + '#3:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - 3 * HOUR,
+    event: event(3, { full_name: repo }),
+  });
+  await jobs.persist(NOW);
+  await jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  const runOf = (issues, number) => issues.find((row) => row.title === 'Ticket ' + number).runs[0];
+  const { issues } = buildStatus({ config, jobs: reloaded, now: NOW });
+  assert.equal(runOf(issues, 1).base_branch, 'release/1.0', 'the stored base survives a reload');
+  assert.equal(runOf(issues, 2).base_branch, 'master', 'an older job falls back to the event default branch');
+  assert.equal('base_branch' in runOf(issues, 3), false, 'no base is shown when neither the job nor the event has one');
+});
+
+test('status rows never show the default branch for a pull request run without a stored base, keep it for a ticket run, and show a stored base for both', () => {
+  const config = loadConfig(env());
+  const jobs = ledger();
+  const repository = { full_name: repo, default_branch: 'master' };
+  jobs.add({
+    key: repo + '!pr9:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    event: {
+      repository,
+      pull_request: { number: 9, title: 'Fix on release' },
+      issue: { number: 9, title: 'Fix on release' },
+    },
+  });
+  jobs.add({
+    key: repo + '!pr10:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    base_branch: 'release/1.0',
+    event: {
+      repository,
+      pull_request: { number: 10, title: 'Stored base' },
+      issue: { number: 10, title: 'Stored base' },
+    },
+  });
+  jobs.add({
+    key: repo + '#11:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    event: { repository, issue: { number: 11, title: 'Ticket' } },
+  });
+  const { issues } = buildStatus({ config, jobs, now: NOW });
+  const runFor = (key) => issues.find((row) => row.issue === key).runs[0];
+  assert.equal(
+    'base_branch' in runFor(repo + '!pr9'),
+    false,
+    'a pull request run on release/1.0 without stored base shows no base',
+  );
+  assert.equal(runFor(repo + '!pr10').base_branch, 'release/1.0', 'a stored base is shown for a pull request run');
+  assert.equal(
+    runFor(repo + '#11').base_branch,
+    'master',
+    'a ticket run without stored base keeps the default-branch fallback',
+  );
 });
 
 test('ForgeHands notes merges, blocks and splits on the ticket; a human merge does not overwrite its own', () => {
@@ -1115,5 +1228,73 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
     );
   } finally {
     await new Promise((resolve) => app.close(resolve));
+  }
+});
+
+test('status and dashboard HTML carry the page policy and nosniff, while the JSON API keeps its headers', async () => {
+  const { base, close } = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const status = await fetch(base + '/status', { headers: authorized });
+    assert.equal(status.status, 200);
+    const policy = status.headers.get('content-security-policy');
+    assert.match(policy, /default-src 'self'/);
+    assert.match(policy, /frame-ancestors 'none'/);
+    assert.doesNotMatch(policy, /unsafe-/);
+    assert.equal(status.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(status.headers.get('x-frame-options'), 'DENY');
+    // The one inline stylesheet is allowed by hash, and no element or attribute on the page is inline code.
+    const html = await status.text();
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1];
+    assert.ok(css, 'the status page has its stylesheet');
+    const hash = createHash('sha256').update(css).digest('base64');
+    assert.ok(policy.includes(`style-src 'sha256-${hash}'`), 'the policy allows the stylesheet by hash');
+    assert.doesNotMatch(html, /<script|\sstyle="/);
+
+    const dashboard = await fetch(base + '/', { headers: authorized });
+    assert.equal(dashboard.status, 200);
+    const dashboardPolicy = dashboard.headers.get('content-security-policy');
+    assert.match(dashboardPolicy, /default-src 'self'/);
+    assert.match(dashboardPolicy, /connect-src 'self'(;|$)/);
+    assert.doesNotMatch(dashboardPolicy, /ws:|wss:/);
+    assert.match(dashboardPolicy, /frame-ancestors 'none'/);
+    assert.doesNotMatch(dashboardPolicy, /unsafe-/);
+    assert.equal(dashboard.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(dashboard.headers.get('x-frame-options'), 'DENY');
+
+    for (const path of ['/status.json', '/api/dashboard']) {
+      const json = await fetch(base + path, { headers: authorized });
+      assert.equal(json.status, 200);
+      assert.match(json.headers.get('content-type'), /application\/json/);
+      assert.equal(json.headers.get('content-security-policy'), null, path + ' is not HTML');
+      assert.equal(json.headers.get('x-frame-options'), null, path + ' is not HTML');
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('the built dashboard loads its script and stylesheet from its own origin under the policy', async () => {
+  const { base, close } = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const html = await (await fetch(base + '/', { headers: authorized })).text();
+    // With no inline script or style in the built page, script-src and style-src need nothing beyond 'self'.
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, 'no inline script');
+    assert.doesNotMatch(html, /<style[\s>]|\sstyle="/, 'no inline style');
+    const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map((match) => match[1]);
+    assert.ok(
+      assets.some((path) => path.endsWith('.js')),
+      'the page names its script',
+    );
+    for (const path of assets) {
+      assert.ok(path.startsWith('/') && !path.startsWith('//'), path + ' is same-origin');
+      const response = await fetch(base + path, { headers: authorized });
+      assert.equal(response.status, 200, path + ' loads');
+    }
+    const script = assets.find((path) => path.endsWith('.js'));
+    assert.match(await (await fetch(base + script, { headers: authorized })).text(), /Agent activity/);
+  } finally {
+    await close();
   }
 });

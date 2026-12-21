@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { Notifier } from '#src/notify/index.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
@@ -346,10 +347,11 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       if (step.ok && world.deps[step.number].every((n) => world.issues[n].state === 'closed'))
         await apply({ kind: 'close', number: step.number });
     } else if (step.kind === 'mainCi') {
-      // CI ran on the tip of the default branch.
-      const sha = world.branches.main;
+      // CI ran on the tip of the default branch (or of the branch the step names).
+      const branch = step.branch ?? 'main';
+      const sha = world.branches[branch];
       world.statuses[sha] = step.outcome;
-      await state.post(world.mainCiHook(sha, step.outcome));
+      await state.post(world.mainCiHook(sha, step.outcome, branch));
     } else if (step.kind === 'revertPush') {
       // The revert agent pushes the revert of the newest merge, when a revert run is going.
       const reverting = state.jobs.list('running').some((job) => job.label === 'main:red');
@@ -744,4 +746,390 @@ test('a worker job keeps the Base branch it was admitted on, and a Base the forg
   const reloaded = new JobStore(file, quiet);
   await reloaded.load();
   assert.deepEqual(admitted(reloaded.list()), before, 'the Base branch survives a reload of the ledger');
+});
+
+test('a pull request job keeps the base the forge reports for it, and a Base line on its ticket does not change that, across a restart', async (t) => {
+  const file = join(dir, 'base-pull-admission.json');
+  const { state, world, apply, close } = await harness(file, 'comment');
+  t.after(close);
+  // Pull request 101 targets release/1.0 while its ticket says Base: main; pull request 102 targets the default branch while its ticket names release/1.0.
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Base: main\n\nFix the page.';
+  world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
+  world.push(1, ['src/issue-1.ts']);
+  world.pulls[101].baseRef = 'release/1.0';
+  world.push(2, ['src/issue-2.ts']);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await apply({ kind: 'ci', number: 2, outcome: 'success' });
+  const pullJobs = () => state.jobs.list().filter((job) => job.event.pull_request);
+  const baseOf = (jobs) =>
+    Object.fromEntries(jobs.map((job) => [job.event.pull_request.number, job.base_branch ?? null]));
+  const before = baseOf(pullJobs());
+  assert.deepEqual(
+    before,
+    { 101: 'release/1.0', 102: 'main' },
+    'each pull request job takes the base its pull request targets',
+  );
+  await close();
+  await state.jobs.persist(state.clock);
+  await state.jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(
+    baseOf(reloaded.list().filter((job) => job.event.pull_request)),
+    before,
+    'the pull request bases survive a reload of the ledger',
+  );
+});
+
+test('a pull request whose base the forge cannot read is not queued, and is queued once the read works', async (t) => {
+  const file = join(dir, 'base-pull-unavailable.json');
+  let unreadable = true;
+  // The forge refuses the read of pull request 101 while the flag is set; every other request is answered as usual.
+  const refusePull = (send) => async (url, request) => {
+    if (unreadable && request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101'))
+      return { ok: false, status: 500, json: async () => ({}), text: async () => 'HTTP 500' };
+    return send(url, request);
+  };
+  const { state, world, apply, close } = await harness(file, 'comment', {}, refusePull);
+  t.after(close);
+  world.push(1, ['src/issue-1.ts']);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  const pullJobs = () => state.jobs.list().filter((job) => job.event.pull_request);
+  assert.deepEqual(pullJobs(), [], 'no job is stored against a base the forge did not confirm');
+  unreadable = false;
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  assert.deepEqual(
+    pullJobs().map((job) => job.base_branch),
+    ['main'],
+    'the job is stored once the forge names the base',
+  );
+  await close();
+  await state.jobs.persist(state.clock);
+  await state.jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(
+    reloaded
+      .list()
+      .filter((job) => job.event.pull_request)
+      .map((job) => job.base_branch),
+    ['main'],
+    'the stored base survives a reload of the ledger',
+  );
+});
+
+test('a malformed Base line starts no ticket job, and does not change the base of a pull request on that ticket', async (t) => {
+  const file = join(dir, 'base-malformed.json');
+  const { state, world, apply, close } = await harness(file, 'comment');
+  t.after(close);
+  world.issues[1].body = 'Base: a b\n\nFix the page.';
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  assert.deepEqual(
+    state.jobs.list().filter((job) => job.event.issue.number === 1 && !job.event.pull_request),
+    [],
+    'a ticket whose Base line is malformed is not queued',
+  );
+  world.issues[2].body = 'Base: a b\n\nFix the page.';
+  world.push(2, ['src/issue-2.ts']);
+  await apply({ kind: 'ci', number: 2, outcome: 'success' });
+  assert.deepEqual(
+    state.jobs
+      .list()
+      .filter((job) => job.event.pull_request)
+      .map((job) => job.base_branch),
+    ['main'],
+    'the pull request of a ticket with a malformed Base line takes the base the forge reports',
+  );
+});
+
+test('a worker run starts with the stored Base branch in its prompt, and a default-branch ticket names no Base branch', async (t) => {
+  const file = join(dir, 'base-checkout.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Fix the page.';
+  world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  // One run starts at a time: each finished run frees the slot for the next ticket.
+  for (let round = 0; round < 4; round += 1) {
+    await apply({ kind: 'tick', minutes: 1 });
+    await drain();
+    for (const id of Object.keys(world.conversations))
+      if (world.conversations[id] === 'running') world.conversations[id] = 'finished';
+  }
+  const promptFor = (number) =>
+    world.started
+      .map((start) => start.body.initial_message.content[0].text)
+      .find((text) => text.includes(`issue #${number} in`));
+  const onBase = promptFor(2);
+  assert.ok(onBase, 'the run for the ticket with a Base line starts');
+  assert.match(onBase, /Base branch: "release\/1\.0"/);
+  assert.match(onBase, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
+  assert.match(onBase, /open the draft pull request against "release\/1\.0", and never push to "release\/1\.0"/);
+  const onDefault = promptFor(1);
+  assert.ok(onDefault, 'the run for the ticket without a Base line starts');
+  assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
+});
+
+// The prompts a worker, a review and a conflict round get for a Base other than the default branch. Without the base, the prompts are the default-branch ones.
+test('a pull request on a release base is compared and rebased against that base, and a default-base pull request prompt is unchanged', () => {
+  const config = loadConfig(env(join(dir, 'prompt-base.json')));
+  const repository = { full_name: REPO, clone_url: null, default_branch: 'main' };
+  const issue = { number: 1, title: 'Fix the page', body: 'Fix the page.', html_url: null, comments: 0 };
+  const sender = { login: 'marcel' };
+  const pullRequest = { number: 5, head_ref: 'ai/issue-1', html_url: null };
+  const ci = { run_id: 9, workflow: 'ci', commit_sha: 'a'.repeat(40), status: 'success', html_url: null };
+  const review = { type: 'ci.success', repository, issue, label: 'ci:success', sender, pull_request: pullRequest, ci };
+  const conflict = {
+    type: 'pull_request.conflict',
+    repository,
+    issue,
+    label: 'ci:success',
+    sender,
+    pull_request: pullRequest,
+    base_sha: 'b'.repeat(40),
+  };
+  const worker = { type: 'issue.label', repository, issue, label: 'ai:ready', sender };
+
+  const onRelease = buildPrompt(review, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(
+    onRelease,
+    /Base branch of this pull request: "release\/1\.0"\. Its diff and any comparison are against that branch/,
+  );
+  assert.match(onRelease, /never onto another branch\. Never push to it either\./);
+  assert.match(onRelease, /Default branch: main\. Never push to it, never merge\. Base branch of this pull request/);
+
+  const conflictOnRelease = buildPrompt(conflict, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(conflictOnRelease, /Its branch conflicts with release\/1\.0\. Resolve the conflict\./);
+  assert.match(
+    conflictOnRelease,
+    /2\. Rebase the branch onto its base branch release\/1\.0: `git rebase origin\/release\/1\.0`/,
+  );
+  assert.ok(!conflictOnRelease.includes('which moved to'), 'the default-branch tip is not named for another base');
+
+  const workerOnRelease = buildPrompt(worker, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(
+    workerOnRelease,
+    /open the draft pull request against "release\/1\.0", and never push to "release\/1\.0"/,
+  );
+  assert.match(workerOnRelease, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
+
+  const defaultReview = buildPrompt(review, config);
+  assert.ok(
+    !defaultReview.includes('Base branch of this pull request'),
+    'a pull request without a base directive names none',
+  );
+  assert.equal(
+    buildPrompt(review, config, null, [], undefined, null, undefined, 'main'),
+    defaultReview,
+    'the default branch as base changes nothing',
+  );
+  const defaultConflict = buildPrompt(conflict, config);
+  assert.match(defaultConflict, /Its branch conflicts with main \(which moved to bbbbbbbb\)\. Resolve the conflict\./);
+  assert.match(defaultConflict, /2\. Rebase the branch onto the default branch: `git rebase origin\/main`/);
+  assert.ok(
+    !buildPrompt(worker, config).includes('draft pull request against'),
+    'a ticket without a Base keeps the default prompt',
+  );
+});
+
+// WAIT_FOR_SAME_FILES is off by default: these tests turn it on.
+const SAME_FILES = { WAIT_FOR_SAME_FILES: '1' };
+// The fake forge lists every pull request on the default branch; this reports the given numbers on another base, as a pull request on a release branch would be.
+const reportingBase =
+  (ref, ...numbers) =>
+  (send) =>
+  async (url, request) => {
+    const response = await send(url, request);
+    if (!new URL(String(url)).pathname.endsWith('/pulls')) return response;
+    const rows = await response.json();
+    const moved = rows.map((pr) => (numbers.includes(pr.number) ? { ...pr, base: { ...pr.base, ref } } : pr));
+    return { ok: true, status: response.status, json: async () => moved, text: async () => JSON.stringify(moved) };
+  };
+
+test('a ticket on another Base is not held back by an older ticket that shares its files there', async (t) => {
+  const file = join(dir, 'base-files-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Base: release/1.0\n\n## Exact files\n- `src/shared.ts`\n';
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  world.deps[1] = [6];
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.equal(state.jobs.list().find((job) => job.event.issue.number === 1).status, 'waiting');
+  assert.equal(second.base_branch, 'main');
+  assert.equal(second.waiting_for_files, undefined, 'the job on release/1.0 does not hold the default-branch ticket');
+  assert.notEqual(second.status, 'waiting');
+});
+
+test('a ticket on the same Base waits for an older ticket that shares its files, and starts when that ticket closes', async (t) => {
+  const file = join(dir, 'base-files-same-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.issues[1].body = '## Exact files\n- `src/shared.ts`\n';
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  world.deps[1] = [6];
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = () => state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.deepEqual(second().waiting_for_files, [1], 'the older ticket on the same Base holds the newer one');
+  assert.equal(second().status, 'waiting');
+  await apply({ kind: 'close', number: 6, by: 'human' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.notEqual(state.jobs.list().find((job) => job.event.issue.number === 1).status, 'waiting');
+  assert.deepEqual(second().waiting_for_files, [1], 'the newer ticket still waits while the older one is active');
+  await apply({ kind: 'close', number: 1 });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(second().waiting_for_files, undefined, 'the wait ends when the older ticket is closed');
+  assert.notEqual(second().status, 'waiting');
+});
+
+test('a ticket on another Base is not held back by an open pull request on the same files there', async (t) => {
+  const file = join(dir, 'base-files-pull.json');
+  const { state, world, apply, drain, close } = await harness(
+    file,
+    'comment',
+    SAME_FILES,
+    reportingBase('release/1.0', 101),
+  );
+  t.after(close);
+  world.push(1, ['src/shared.ts']);
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.equal(
+    second.waiting_for_files,
+    undefined,
+    'the pull request on release/1.0 does not hold the default-branch ticket',
+  );
+  assert.notEqual(second.status, 'waiting');
+});
+
+test('a ticket on the same Base waits for an open pull request on the same files, and starts when that pull request closes', async (t) => {
+  const file = join(dir, 'base-files-pull-same.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.push(1, ['src/shared.ts']);
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = () => state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.deepEqual(second().waiting_for_files, [1], 'the open pull request on the same Base holds the newer ticket');
+  await apply({ kind: 'closePull', number: 1 });
+  await apply({ kind: 'close', number: 1 });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(second().waiting_for_files, undefined, 'the wait ends when the pull request is closed');
+  assert.notEqual(second().status, 'waiting');
+});
+
+// The forge cannot say which base the pull request of issue 1 (number 101) has: its read answers 500, as an outage would.
+const unreadablePullBase = (send) => async (url, request) => {
+  if (request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101'))
+    return { ok: false, status: 500, json: async () => ({ message: 'HTTP 500' }), text: async () => 'HTTP 500' };
+  return send(url, request);
+};
+
+test('a pull request run with an unreadable base is held before any prompt, and pushes and rebases nothing', async (t) => {
+  const file = join(dir, 'pr-base-unreadable.json');
+  // Admission reads the base of pull request 101 once and it is stored with the job; the read the run makes after that fails.
+  let reads = 0;
+  const unreadableAfterAdmission = (send) => async (url, request) => {
+    if (request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101') && (reads += 1) > 1)
+      return { ok: false, status: 500, json: async () => ({ message: 'HTTP 500' }), text: async () => 'HTTP 500' };
+    return send(url, request);
+  };
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadableAfterAdmission);
+  t.after(close);
+  world.push(1);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await drain();
+  const run = state.jobs.list().find((job) => job.event.pull_request?.number === 101 && job.event.ci);
+  assert.ok(run, 'the pull request run was admitted');
+  assert.equal(run.status, 'done', 'the run ends without a conversation');
+  assert.equal(run.result, 'pr_base_unreadable');
+  assert.equal(world.started.length, 0, 'no worker, review or fix prompt reaches OpenHands');
+  assert.ok(
+    world.writes.every((write) => !/rebase|\/update|merge/i.test(write)),
+    'nothing is pushed or rebased',
+  );
+});
+
+test('a ticket run starts as before while the base of a pull request cannot be read', async (t) => {
+  const file = join(dir, 'pr-base-unreadable-ticket.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadablePullBase);
+  t.after(close);
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const ticket = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.notEqual(ticket.result, 'pr_base_unreadable');
+  assert.equal(world.started.length, 1, 'the ticket starts its worker');
+});
+
+test('a pull request run with a readable base works against that base', async (t) => {
+  const file = join(dir, 'pr-base-readable.json');
+  // The single pull request read reports the base too, since that is the read a run takes its base from.
+  const releaseBase = (send) => async (url, request) => {
+    const response = await reportingBase('release/1.0', 101)(send)(url, request);
+    if (request.method !== 'GET' || !new URL(String(url)).pathname.endsWith('/pulls/101')) return response;
+    const pull = await response.json();
+    const moved = { ...pull, base: { ...pull.base, ref: 'release/1.0' } };
+    return { ok: true, status: response.status, json: async () => moved, text: async () => JSON.stringify(moved) };
+  };
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, releaseBase);
+  t.after(close);
+  world.push(1);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await drain();
+  const run = state.jobs.list().find((job) => job.event.pull_request?.number === 101 && job.event.ci);
+  assert.notEqual(run.result, 'pr_base_unreadable', 'a readable base does not hold the run');
+  assert.ok(world.started.length >= 1, 'the run starts a conversation');
+  assert.ok(
+    world.started.some((entry) => JSON.stringify(entry.body).includes('release/1.0')),
+    'the prompt names the base the forge reports',
+  );
+});
+
+// REVERT_ON_RED on a release branch: a merge ForgeHands made into release/1.0 is reverted there when that branch goes red, and a red default branch
+// does not revert that merge.
+test('a red release branch after a merge into it is reverted on that branch, and a red default branch does not revert that merge', async (t) => {
+  const file = join(dir, 'release-red-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.push(1, ['src/issue-1.ts']);
+  world.pulls[101].baseRef = 'release/1.0';
+  await apply({ kind: 'ship', number: 1, main: 'none' });
+  await drain();
+  assert.equal(world.pulls[101].merged, true, 'the release pull request merged');
+  const merge = state.jobs.merges.find((entry) => entry.number === 101);
+  assert.equal(merge.base, 'release/1.0', 'the ledger keeps the base it merged into');
+  const reverts = () => state.jobs.list().filter((job) => job.label === 'main:red');
+  // The release branch goes red after the merge: its run is rerun once, and the failed rerun starts the revert on that branch.
+  await apply({ kind: 'mainCi', outcome: 'failure', branch: 'release/1.0' });
+  await drain();
+  await apply({ kind: 'endReruns', green: false });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(reverts().length, 1, 'one revert run for the release branch');
+  assert.equal(reverts()[0].event.ci.branch, 'release/1.0', 'the revert targets release/1.0');
+  assert.equal(reverts()[0].event.repository.default_branch, 'main', 'the repository keeps its default branch');
+  // The default branch goes red on its own tip, which is not the merge: no second revert.
+  await apply({ kind: 'mainCi', outcome: 'failure' });
+  await drain();
+  assert.equal(reverts().length, 1, 'a red default branch adds no revert');
 });

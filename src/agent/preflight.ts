@@ -5,11 +5,12 @@ import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
-import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 import { agentBranch, pullBranch } from './bot.ts';
+import { splitDepth } from './root-age.ts';
 
 // The ticket pre-flight (TICKET_PREFLIGHT, on by default): a broken worker ticket starts no run. The rules are checks of the ticket's text and
 // one read of the repository. The comment names the rule; the README says what each one means.
@@ -18,7 +19,10 @@ import { agentBranch, pullBranch } from './bot.ts';
 //   3. that command is not a placeholder and its quotes close (a static check: running it on the default branch needs a checkout, which
 //      ForgeHands does not have, so it is not done here);
 //   4. the files listed in Files exist on the default branch, unless the ticket says it creates them (a line says "new", or Steps has a
-//      creating verb, or one listed file exists). Only when none of them exists and nothing says they are created is the ticket broken.
+//      creating verb, or one listed file exists). Only when none of them exists and nothing says they are created is the ticket broken;
+//   7. the size budget of the planner: Files lists at most TICKET_SIZE_FILES files and Steps has at most TICKET_SIZE_STEPS steps (3 and 6 by
+//      default). A bigger ticket is too big for one run. It always rejects (like the scope rules) and goes back to the planner, or to the human
+//      when it already is a slice of a split that reached SPLIT_DEPTH.
 // Rules 2, 3 and the strict form of rule 4 reject when TICKET_PREFLIGHT_BLOCK lists them (default 2,3). Rules 1, 5 and 6 are scope findings and
 // always reject: they name a file or a section the worker's scope needs, so no configuration can wave them through. The other findings are
 // advisory: they never reject, and their notes go into the worker's prompt. The weaker form of rule 4 (a listed file is missing, but another
@@ -33,8 +37,10 @@ import { agentBranch, pullBranch } from './bot.ts';
 // pre-flight never closes a pull request.
 
 export interface Violation {
-  rule: 1 | 2 | 3 | 4 | 5 | 6;
+  rule: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   scope?: true;
+  /** A finding that always rejects, whatever TICKET_PREFLIGHT_BLOCK says, and is not a scope rule (rule 7). */
+  always?: true;
   line?: number;
   source?: string;
   /** The line of the rejection comment. */
@@ -45,13 +51,14 @@ export interface Violation {
   blockable: boolean;
 }
 
-/** The findings that reject a ticket: a scope finding always, any other rule when TICKET_PREFLIGHT_BLOCK lists it. The rest are advisory. */
+/** The findings that reject a ticket: a scope or an always finding, any other rule when TICKET_PREFLIGHT_BLOCK lists it. The rest are advisory. */
 export function splitViolations(
   violations: Violation[],
   block: readonly number[],
 ): { blocking: Violation[]; advisory: Violation[] } {
   const blocking = violations.filter(
-    (violation) => violation.scope === true || (violation.blockable && block.includes(violation.rule)),
+    (violation) =>
+      violation.scope === true || violation.always === true || (violation.blockable && block.includes(violation.rule)),
   );
   return { blocking, advisory: violations.filter((violation) => !blocking.includes(violation)) };
 }
@@ -150,6 +157,18 @@ const CREATES =
   /\b(create|creates|created|creating|add|adds|added|adding|new|emit|emits|emitted|emitting|write|writes|written|writing|generate|generates|generated|generating|introduce|introduces|introduced|scaffold|scaffolds)\b/i;
 // The first segment of a URL-like path (forge.example/owner/repo): a host, not a folder.
 const HOST = /\.(com|org|net|io|dev|codes|local|example|app|de|eu)$/i;
+// The size budget of a worker's ticket (rule 7): at most this many files in Files and this many steps in Steps. The defaults come from the planner
+// skill (stacks/openhands/skills/planning-tickets/SKILL.md); the operator sets the real ones (TICKET_SIZE_FILES, TICKET_SIZE_STEPS). The change size
+// in lines is not in the ticket text, so it is not checked.
+export const DEFAULT_SIZE_FILES = 3;
+export const DEFAULT_SIZE_STEPS = 6;
+export interface SizeBudget {
+  files: number;
+  steps: number;
+}
+const DEFAULT_BUDGET: SizeBudget = { files: DEFAULT_SIZE_FILES, steps: DEFAULT_SIZE_STEPS };
+// One visible extension of a worker run's iteration limit: the run that follows the first iteration-limit end gets this many times its limit.
+export const ITERATION_EXTENSION = 2;
 // The most legacy violations a rejection comment names; the rest is counted ("and N more"). Scope findings are never capped.
 const LIST_LIMIT = 6;
 // The longest rejection comment a forge accepts, counting its prefix, part number and closing sentence.
@@ -186,12 +205,16 @@ function scopeFindingLines(violations: Violation[]): string[] {
   );
 }
 
-// The legacy part of a mixed rejection keeps the old six-entry cap; the scope findings above are not counted in it.
+// The legacy part of a rejection keeps the old six-entry cap; the scope findings above are not counted in it. An always finding (the size
+// budget, rule 7) is named first and never capped: it is the reason the ticket is too big, so it must not be cut off by the other rules.
 function legacyFindingLines(violations: Violation[]): string[] {
-  const legacy = violations.filter((violation) => violation.scope !== true);
+  const always = violations
+    .filter((violation) => violation.scope !== true && violation.always === true)
+    .map((violation) => '- rule ' + violation.rule + ': ' + violation.text);
+  const legacy = violations.filter((violation) => violation.scope !== true && violation.always !== true);
   const shown = legacy.slice(0, LIST_LIMIT).map((violation) => '- rule ' + violation.rule + ': ' + violation.text);
   if (legacy.length > LIST_LIMIT) shown.push('- and ' + (legacy.length - LIST_LIMIT) + ' more');
-  return shown;
+  return [...always, ...shown];
 }
 
 // One part of a scope rejection: the header keeps PREFLIGHT_REJECTION and adds the part number the reader needs.
@@ -501,6 +524,12 @@ function commandProblem(block: string): string | null {
 }
 
 const filesHeading = /^(files|exact files|file list)$/;
+// The steps of a Steps section: its numbered items, or its bullets when it has no numbered item.
+function countSteps(lines: string[]): number {
+  const numbered = lines.filter((line) => /^\s{0,3}\d+[.)]\s+\S/.test(line)).length;
+  if (numbered) return numbered;
+  return lines.filter((line) => /^\s{0,3}[-*+]\s+\S/.test(line)).length;
+}
 const decodeTicketSections: Decoder<{
   lines: string[];
   headings: Heading[];
@@ -524,7 +553,11 @@ const decodeTicketSections: Decoder<{
 };
 
 // The violated rules of a ticket body, in rule order; none when the ticket passes. `exists` answers rule 4 (absent: rule 4 is not checked).
-export async function ticketViolations(body: string, exists?: Exists): Promise<Violation[]> {
+export async function ticketViolations(
+  body: string,
+  exists?: Exists,
+  budget: SizeBudget = DEFAULT_BUDGET,
+): Promise<Violation[]> {
   const decoded = decodeTicketSections(String(body || ''));
   if (!decoded.ok) throw new TypeError('invalid normalized ticket body');
   const { lines, headings, steps, files, acceptance } = decoded.value;
@@ -658,6 +691,24 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
       }
     }
   }
+  // Rule 7: the size budget. A ticket with no Steps or no Files has nothing to count here (rules 1 and 5 name the gap).
+  if (files.size > budget.files)
+    violations.push({
+      rule: 7,
+      always: true,
+      blockable: false,
+      text: 'the Files list names ' + files.size + ' files, the budget is ' + budget.files,
+      note: 'the Files list names ' + files.size + ' files, more than the budget of ' + budget.files,
+    });
+  const stepCount = steps.found ? countSteps(steps.lines) : 0;
+  if (stepCount > budget.steps)
+    violations.push({
+      rule: 7,
+      always: true,
+      blockable: false,
+      text: 'the Steps have ' + stepCount + ' steps, the budget is ' + budget.steps,
+      note: 'the Steps have ' + stepCount + ' steps, more than the budget of ' + budget.steps,
+    });
   if (!files.size) {
     const heading = headings.find(({ title }) => filesHeading.test(title));
     const note = 'the ticket does not list any files; add the paths to a Files section';
@@ -681,6 +732,69 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
 }
 
 // The revision of a ticket: the hash of its title and body. The same revision is commented once; an edit makes a new one.
+// The paths a ticket lists in Files, read the same way as rules 1 and 7.
+export function ticketFilePaths(body: string): string[] {
+  const decoded = decodeTicketSections(String(body || ''));
+  return decoded.ok ? [...decoded.value.files.keys()] : [];
+}
+
+// Whether the ticket has a visible target for its one iteration extension: its pull request (ai/issue-<n>) is open and lists one of the Files.
+// A failed read counts as no target, so the run is not extended on a guess.
+export async function visibleExtensionTarget(
+  forge: Forge,
+  logger: Logger,
+  repository: string,
+  number: number,
+  body: string,
+): Promise<boolean> {
+  const listed = new Set(ticketFilePaths(body));
+  if (!listed.size) return false;
+  const branch = agentBranch(number);
+  try {
+    for (let page = 1; page <= PULL_PAGES; page++) {
+      const pulls = await forge.listPulls(repository, { state: 'open', limit: PULL_PAGE, page });
+      const list = Array.isArray(pulls) ? pulls : [];
+      const pull = list.find((entry) => pullBranch(entry) === branch);
+      if (pull) {
+        const changed = await forge.pullFiles(repository, pull.number, PULL_PAGE);
+        return Array.isArray(changed) && changed.some((file) => listed.has(file.filename));
+      }
+      if (list.length < PULL_PAGE) return false;
+    }
+    return false;
+  } catch (error) {
+    logger.error(
+      repository + '#' + number + ': could not read the pull request for the iteration limit:',
+      error.message,
+    );
+    return false;
+  }
+}
+
+// What a worker issue run that ended with the iteration limit gets next. `ends` counts the iteration-limit ends of the ticket's runs on the
+// worker label, this one included. The first end gets the one extension when a visible target exists; the second end gets the stronger route
+// once, when escalate_to exists; every other end goes on as before (the planner or the human). Returns null for that "as before".
+export function iterationStep({
+  ends,
+  visibleTarget,
+  escalated,
+  hasEscalation,
+}: {
+  ends: number;
+  visibleTarget: boolean;
+  escalated: boolean;
+  hasEscalation: boolean;
+}): 'extend' | 'escalate' | null {
+  if (ends === 1) return visibleTarget ? 'extend' : null;
+  if (ends === 2 && !escalated && hasEscalation) return 'escalate';
+  return null;
+}
+
+// The iteration limit a run starts with: its route's limit, doubled once for a run that was extended (see iterationStep).
+export function iterationLimitOf(limit: number, job: Job): number {
+  return job.max_iterations_extended ? limit * ITERATION_EXTENSION : limit;
+}
+
 export function ticketRevision(title: string, body: string): string {
   return createHash('sha256')
     .update(title + '\n' + body)
@@ -774,7 +888,10 @@ export class TicketPreflight {
           return null;
         }
       });
-    return ticketViolations(event.issue.body, exists);
+    return ticketViolations(event.issue.body, exists, {
+      files: this.config.ticketSizeFiles,
+      steps: this.config.ticketSizeSteps,
+    });
   }
 
   // The notes of the findings that do not reject the ticket, for the worker's prompt (startJob). Empty when the pre-flight is off.
@@ -797,6 +914,31 @@ export class TicketPreflight {
   countAdvised(advisory: Violation[]): void {
     for (const rule of new Set(advisory.map((violation) => violation.rule)))
       metrics.inc('forgehands_preflight_total', { result: 'advised', rule: String(rule) });
+  }
+
+  // Whether the ticket is a slice of a split that reached SPLIT_DEPTH (the same count as the exhaustion split uses). SPLIT_DEPTH 0 is unlimited,
+  // so it is never reached; a failed read counts as not reached, and the ticket then goes back to the planner as before.
+  async splitLimitReached(event: ForgeEvent): Promise<boolean> {
+    const limit = this.config.splitDepth;
+    if (limit <= 0) return false;
+    try {
+      const depth = await splitDepth(
+        this.forge,
+        this.jobs,
+        event.repository.full_name,
+        event.issue.number,
+        event.issue.body,
+        limit,
+        this.logger,
+      );
+      return depth >= limit;
+    } catch (error) {
+      this.logger.error(
+        event.repository.full_name + '#' + event.issue.number + ': could not count the split depth:',
+        (error as Error).message,
+      );
+      return false;
+    }
   }
 
   // True when the run this event asks for must not start because the ticket breaks a blocking rule (TICKET_PREFLIGHT_BLOCK, or a scope rule,
@@ -836,6 +978,9 @@ export class TicketPreflight {
     for (const rule of new Set(violations.map((violation) => violation.rule)))
       metrics.inc('forgehands_preflight_total', { result: 'rejected', rule: String(rule) });
     this.countAdvised(advisory);
+    // A ticket over the size budget that already is a slice of a split which reached SPLIT_DEPTH is not sent to the planner again.
+    const exhausted =
+      !scopeRejection && violations.some((violation) => violation.rule === 7) && (await this.splitLimitReached(event));
 
     const dry = isDry(this.config, repository);
     const key =
@@ -847,7 +992,7 @@ export class TicketPreflight {
       ticketRevision(event.issue.title, event.issue.body);
     const fresh = !this.jobs.noted(key);
     const now = this.now();
-    const split = this.config.splitLabel;
+    const split = exhausted ? null : this.config.splitLabel;
     this.logger.error(
       repository +
         '#' +
@@ -860,9 +1005,13 @@ export class TicketPreflight {
     if (fresh) {
       const next = scopeRejection
         ? 'The ticket gets the label ' + ESCALATE_LABEL + ' and no worker starts on it.'
-        : split
-          ? 'It goes back to the planner (' + split + ') to be written again.'
-          : 'A human has to fix the ticket and set its label again.';
+        : exhausted
+          ? 'It is a slice of a split that reached SPLIT_DEPTH, so the planner does not get it again: it gets the label ' +
+            this.config.needsHumanLabel +
+            ' and a human has to split or fix it.'
+          : split
+            ? 'It goes back to the planner (' + split + ') to be written again.'
+            : 'A human has to fix the ticket and set its label again.';
       const closing = '\n' + next + ' This comment is written once per revision of the ticket.';
       // A scope rejection is a hand-off to ai:escalate, not to the human of BLOCKED_LABEL, so it carries no mention.
       const mention = scopeRejection || split ? '' : mentionOf(this.config);
@@ -885,9 +1034,7 @@ export class TicketPreflight {
           }
         }
       } else {
-        const shown = violations.slice(0, LIST_LIMIT).map((v) => '- rule ' + v.rule + ': ' + v.text);
-        if (violations.length > LIST_LIMIT) shown.push('- and ' + (violations.length - LIST_LIMIT) + ' more');
-        const rules = shown.join('\n');
+        const rules = legacyFindingLines(violations).join('\n');
         try {
           await this.forge.addComment(
             repository,
@@ -924,7 +1071,11 @@ export class TicketPreflight {
         if (trigger) await this.forge.removeLabel(repository, number, trigger, 'issue');
         const target = split
           ? await this.forge.findOrCreateLabel(repository, split, '#5319e7')
-          : await this.forge.findOrCreateLabel(repository, this.config.blockedLabel, '#b60205');
+          : await this.forge.findOrCreateLabel(
+              repository,
+              exhausted ? this.config.needsHumanLabel : this.config.blockedLabel,
+              '#b60205',
+            );
         await this.forge.addLabels(repository, number, [target], 'issue');
       }
     } catch (error) {

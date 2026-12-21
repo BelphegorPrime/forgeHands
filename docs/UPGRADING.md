@@ -6,9 +6,31 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
 
+## Unreleased: AGENT_SECRETS refuses server secrets
+
+ForgeHands now refuses to start when `AGENT_SECRETS` names one of its own server secrets: `CONTROL_TOKEN`, `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `FORGEJO_WEBHOOK_SECRET`, `OPENHANDS_API_KEY`, `OPENHANDS_WEBHOOK_SECRET`, `PRIORITY_CONTROL_FORGE_TOKEN`, `EPIC_REVIEWER_METADATA_TOKEN`, `GITLAB_RELEASE_PREPARATION_KEY`, `SMTP_PASSWORD`, `SMTP_USER` or `NOTIFY_WEBHOOK_AUTH`. Before, only `CONTROL_TOKEN` was refused. The message names the variable, never its value. Remove that name from `AGENT_SECRETS` and start again; the agents never needed these values. `FORGE_TOKEN` and `FORGE_URL` stay allowed, as the worker's own credentials. A reviewer's token (a `forgejo_token_secret` entry) is still an ordinary extra name and stays allowed.
+
+## Unreleased: repository-role credentials in the mounted file (opt-in)
+
+Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. An enrolled repository gets only its role's dedicated credential at each start, and a start without one (a missing role, a `broker-required` role, a fallback that changes the role, a managed Epic review, a run without a role) is held until the policy or the run changes.
+
+## Unreleased: the ticket watchdog ends in `ai:needs-human`
+
+A ticket whose runs end three times in a row without a comment and without a pull request is now labelled `ai:needs-human` (`NEEDS_HUMAN_RUNS`, default 3; the label is `NEEDS_HUMAN_LABEL`, default `ai:needs-human`). Before, the second stall set `ai:blocked`; that no longer happens. A ticket the watchdog blocked before the upgrade keeps its `ai:blocked` until a person takes it off. Check your label filters and dashboards for `ai:blocked` on stalled tickets. To release a ticket that carries `ai:needs-human`, take the label off; the count then starts again. `NEEDS_HUMAN_RUNS=0` keeps the watchdog from labelling anything: a stalled ticket is started once more and then left alone. Labels set by hand (`ai:blocked`, `ai:hold`) are never changed by the watchdog.
+
 ## Unreleased: open pull requests of closed tickets are closed
 
 A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.
+
+## Unreleased: status session revoke and the Secure flag
+
+The status session cookie (`forgehands_status`, 8 hours) is now signed with a generation that lives in memory. Three things change for an operator.
+
+- **Behind a TLS proxy, set `STATUS_COOKIE_SECURE=1`.** The cookie used to be `Secure` when the proxy sent `X-Forwarded-Proto: https`. ForgeHands no longer reads that header, so a browser behind a TLS-terminating proxy gets a cookie without `Secure` unless you set `STATUS_COOKIE_SECURE=1`. Any other value than `0` or `1` stops the start. Plain HTTP without the setting stays without `Secure`.
+- **A restart ends the browser sessions.** Each process starts a new generation, so after an upgrade or a restart a browser logs in again with `STATUS_TOKEN`. Bearer and basic auth are unchanged.
+- **A new control route** `POST /api/control/status-sessions/revoke` ends every status session at once. It needs the `CONTROL_TOKEN` bearer; a `STATUS_TOKEN` or a session cookie is refused. Use it after a session may have leaked.
+
+Check it after the upgrade: with `STATUS_TOKEN` set, `curl -fsS -D - -o /dev/null -H "authorization: Bearer ${STATUS_TOKEN}" "https://<your-host>/status.json"` prints a `set-cookie` header, which ends in `; Secure` only when the connection is TLS or `STATUS_COOKIE_SECURE=1` is set.
 
 ## Unreleased: stricter HTTP input checks
 
@@ -156,7 +178,7 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 Upgrading changes nothing for a repository whose `MERGE_POLICY` entry has no `risk` object. The schema and its validation are in the [README's Risk rules section](../README.md#risk-rules). The `risk` object sits in the repository's `MERGE_POLICY` entry, set by the operator in the environment or the trusted mounted config file, never in the repository. There is no separate variable. ForgeHands reads `MERGE_POLICY` at start, so restart after you change it.
 
 - **The default is advisory.** A `risk` object without `mode` is `advisory`. There are no built-in rules, path globs or named checks: `rules` defaults to none and `trusted_check_publishers` to `[]`. Adding `risk` removes no existing `deny` or `two_keys` entry and grants no access.
-- **Advisory changes no merge.** It records one assessment per merge decision in the ledger's `risk_records` (at most 500, newest first) and shows the newest 20 under `risk_assessments` in `/status.json`, `GET /api/dashboard` and the dashboard's read-only **Risk assessments** section.
+- **Advisory changes no merge.** It records one assessment per merge decision in the ledger's `risk_records` (at most 500, newest first; a record older than seven days is pruned on the next save, see `RISK_RECORD_LIMIT` and `RISK_RECORD_KEEP_MS` in `src/store/job-store.ts`) and shows the newest 20 under `risk_assessments` in `/status.json`, `GET /api/dashboard` and the dashboard's read-only **Risk assessments** section.
 
 **Before you opt into `enforced`, check in advisory mode:**
 

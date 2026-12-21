@@ -4,9 +4,11 @@ import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Json, Logger, StalledRecord } from '../types.ts';
 import { REVIEW_ESCALATE_LABEL } from '../types.ts';
+import { redact } from '../utils/redact.ts';
 import { botKey, prKey, ticketKey } from '../utils/keys.ts';
 import { agentBranch, isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from './bot.ts';
 import type { OrphanConflictOutcome } from './branch-refresh.ts';
+import { quoteOf } from './handback.ts';
 import type { EpicSweepHooks } from './epic-sweep.ts';
 import { sweepEpics } from './epic-sweep.ts';
 import type { Merger } from './merge.ts';
@@ -27,6 +29,33 @@ const PULLS_PER_REPOSITORY = 50;
 const ACTIVE = new Set(['waiting', 'queued', 'running']);
 // When a job ended (or, without an end, when it started or was made): the ticket watchdog counts from here.
 const endOf = (job: Job): number => job.finished ?? job.started ?? job.created;
+
+// The runs in a row, newest first, that ended after `since` without a delivery (no comment, no pull request). NEEDS_HUMAN_RUNS compares with this.
+function emptyRuns(own: Job[], since: number): number {
+  const finished = own
+    .filter((job) => (job.status === 'done' || job.status === 'failed') && endOf(job) > since)
+    .sort((a, b) => endOf(b) - endOf(a));
+  let count = 0;
+  for (const job of finished) {
+    if (job.delivered_on || job.delivered_pr) break;
+    count += 1;
+  }
+  return count;
+}
+
+// The last error of a run for the status list and the comment: its first line, redacted and at most 200 characters, or a fixed text.
+function errorOf(job: Job): string {
+  const first = Array.from(
+    redact(
+      String(job.error ?? '')
+        .split('\n')[0]
+        .trim(),
+    ),
+  )
+    .slice(0, 200)
+    .join('');
+  return first || 'no error was recorded';
+}
 // The first lines of a verdict quoted in a stuck comment: enough to show what the reviewer said, not the whole review.
 const QUOTED_LINES = 3;
 // The ticket watchdog reads the issue of at most this many stalled candidates per pass (one forge call each).
@@ -44,7 +73,13 @@ export function stallLine(event: ForgeEvent): string {
 
 // What the stuck-PR watchdog needs from the dispatcher: the way to hand a pull request to a human (markForHuman), and the rounds the ledger counts.
 export interface StuckHooks {
-  block: (event: ForgeEvent, text: string, why: string) => Promise<void>;
+  // The label function puts NEEDS_HUMAN_LABEL on the ticket in place of BLOCKED_LABEL (see handOver's `label`).
+  block: (
+    event: ForgeEvent,
+    text: string,
+    why: string,
+    label?: (target: { repository: string; number: number }) => Promise<void>,
+  ) => Promise<void>;
   // The follow-up rounds the ledger counts for the event's pull request (its ticket, or its own key for a bot or revert pull request).
   rounds: (event: ForgeEvent) => number;
   recoverOrphanConflict?: (repository: string, pr: Json) => Promise<OrphanConflictOutcome>;
@@ -463,11 +498,11 @@ export class ReviewSweep {
 
   // TICKET_STALL_MINUTES: the ticket watchdog, run in each pass after watchStuck. An open ticket on an issue route (not an epic, not a planner ticket)
   // whose last ForgeHands run ended (done or failed) at least that long ago is stalled when no open agent pull request from ai/issue-<n> exists,
-  // no run of it waits, is queued or runs, and it carries neither BLOCKED_LABEL nor HOLD_LABEL. The first time it is started once more: on the
-  // escalate_to of its route when there is one, else on its own route, with the stallLine. The second time the human is called (markForHuman, reason
-  // `stalled_ticket`): the tickets that wait behind it show `waiting behind stalled #n`. One record per ticket (StalledRecord, the ledger's `stalled`);
-  // it goes when the ticket is no longer stalled (a pull request, a closed ticket, a label), and once the human has taken BLOCKED_LABEL off. A run that
-  // could not be started is handed to the human at once. Returns the number of tickets acted on.
+  // no run of it waits, is queued or runs, and it carries none of BLOCKED_LABEL, HOLD_LABEL or NEEDS_HUMAN_LABEL. A stalled ticket is started once
+  // more (on the escalate_to of its route when there is one, else on its own route, with the stallLine). The runs that ended in a row without a
+  // delivery are counted (emptyRuns); at NEEDS_HUMAN_RUNS the ticket gets NEEDS_HUMAN_LABEL, one comment, and no more runs: the only automatic human
+  // block for a worker ticket. BLOCKED_LABEL and HOLD_LABEL set by hand are never removed or replaced here. One record per ticket (StalledRecord);
+  // it goes when the ticket is no longer stalled (a closed ticket, a label). Returns the number of tickets acted on.
   async watchStalled(repository: string, pulls: Json[], now: number): Promise<number> {
     const name = repository.toLowerCase();
     const minutes = this.config.ticketStallMinutes;
@@ -491,6 +526,7 @@ export class ReviewSweep {
         .filter((record) => record.repository.toLowerCase() === name)
         .map((record) => record.issue),
     ]);
+    const needsLabel = this.config.needsHumanLabel;
     let acted = 0;
     let dirty = false;
     // The cheap decisions come first (no forge read): what still needs a read is a candidate, and the candidates are read oldest finished run first.
@@ -514,17 +550,23 @@ export class ReviewSweep {
       }
       // A run that waits, is queued or runs: the ticket moves on (its record, if any, stays).
       if (own.some((job) => ACTIVE.has(job.status))) continue;
+      const last = own.reduce<Job | null>(
+        (newest, job) => (!newest || endOf(job) > endOf(newest) ? job : newest),
+        null,
+      );
       if (agent.has(number)) {
-        if (record) {
+        // An open agent pull request: the newest finished run produced it, so it does not count as a run without a delivery.
+        if (last && (last.status === 'done' || last.status === 'failed') && !last.delivered_pr) {
+          last.delivered_pr = number;
+          dirty = true;
+        }
+        // The record goes, except for a ticket that carries NEEDS_HUMAN_LABEL: that one stays until the human takes the label off.
+        if (record && !record.human) {
           this.jobs.stalled.delete(key);
           acted += 1;
         }
         continue;
       }
-      const last = own.reduce<Job | null>(
-        (newest, job) => (!newest || endOf(job) > endOf(newest) ? job : newest),
-        null,
-      );
       if (!last || (last.status !== 'done' && last.status !== 'failed')) {
         if (!last && record) this.jobs.stalled.delete(key);
         continue;
@@ -573,76 +615,117 @@ export class ReviewSweep {
       reads += 1;
       const labels: string[] = (issue.labels || []).map((label: Json) => label?.name);
       if (labels.some((label) => this.config.epicLabels.has(label) || label === this.config.splitLabel)) continue; // epics and planner tickets: the epic-gap path
-      // The human took BLOCKED_LABEL off: the record goes, and the ticket is looked at afresh.
-      if (record?.human && !labels.includes(this.config.blockedLabel)) {
-        this.jobs.stalled.delete(key);
-        acted += 1;
+      // The human took NEEDS_HUMAN_LABEL off: the count starts again from now, and the ticket is started once more.
+      if (record?.human && !labels.includes(needsLabel)) {
+        this.jobs.stalled.set(key, {
+          repository: name,
+          issue: number,
+          run: '',
+          restarts: 0,
+          human: false,
+          at: now,
+          since: now,
+        });
+        dirty = true;
       }
       const current = this.jobs.stalled.get(key);
-      if (labels.includes(this.config.blockedLabel) || labels.includes(this.config.holdLabel)) continue;
+      if (
+        labels.includes(this.config.blockedLabel) ||
+        labels.includes(this.config.holdLabel) ||
+        labels.includes(needsLabel)
+      )
+        continue;
       const route = this.config.routes.get(last.label);
       if (route?.kind !== 'issue' || this.config.epicLabels.has(last.label) || last.label === this.config.splitLabel)
         continue;
       if (current?.run === last.id) continue; // acted on this run already
       if (now - endOf(last) < minutes * MINUTE_MS) continue;
-      if (!current) {
-        const target = route.escalateTo && this.config.routes.has(route.escalateTo) ? route.escalateTo : last.label;
-        let status = 'failed';
-        try {
-          status = (await this.enqueue(this.stallEvent(last.event, target))).status;
-        } catch (error) {
-          this.logger.error(
-            'ticket watchdog: could not start ' + repository + '#' + number + ' once more:',
-            error.message,
-          );
-        }
-        const restarted = status === 'queued' || status === 'waiting' || status === 'deferred';
-        metrics.inc('forgehands_stalled_ticket_actions_total', { action: restarted ? 'restart' : 'human' });
+      const since = current?.since ?? 0;
+      const count = emptyRuns(own, since);
+      const threshold = this.config.needsHumanRuns;
+      if (threshold > 0 && count >= threshold) {
+        // NEEDS_HUMAN_RUNS reached: the one automatic human block of a worker ticket. The comment quotes the last error as data.
+        const title = typeof issue.title === 'string' ? issue.title.slice(0, 200) : undefined;
+        const url = typeof issue.html_url === 'string' ? issue.html_url : undefined;
+        const error = errorOf(last);
+        metrics.inc('forgehands_stalled_ticket_actions_total', { action: 'human' });
         this.logger.error(
           repository +
             '#' +
             number +
-            ': stalled (its last run ' +
+            ': ' +
+            count +
+            ' runs in a row ended without a delivery (' +
             last.id +
-            ' ended without a delivery), ' +
-            (restarted ? 'started once more on ' + target : 'the start failed, the human is called'),
+            '), ' +
+            this.config.needsHumanLabel +
+            ' is set',
         );
         this.jobs.stalled.set(key, {
           repository: name,
           issue: number,
           run: last.id,
-          restarts: 1,
-          human: !restarted,
+          restarts: current?.restarts ?? 0,
+          human: true,
           at: now,
+          since,
+          count,
+          error,
+          title,
+          url,
         });
         acted += 1;
-        if (!restarted)
-          await this.hooks.block(
-            this.ticketEvent(last.event),
-            this.stalledText(number, minutes, 'the start did not work'),
-            'stalled_ticket',
-          );
+        dirty = true;
+        await this.hooks.block(
+          this.ticketEvent(last.event),
+          this.needsHumanText(number, count, error),
+          'stalled_ticket',
+          async (target) => {
+            const label = await this.forge.findOrCreateLabel(target.repository, needsLabel, '#b60205');
+            await this.forge.addLabels(target.repository, target.number, [label], 'issue');
+          },
+        );
         continue;
       }
-      // A restarted run that ended without a delivery too: the human is called.
-      metrics.inc('forgehands_stalled_ticket_actions_total', { action: 'human' });
+      if (threshold === 0 && current) {
+        // NEEDS_HUMAN_RUNS is off: the ticket was started once more already, and nothing more starts for it.
+        this.jobs.stalled.set(key, { ...current, run: last.id });
+        dirty = true;
+        continue;
+      }
+      // Below the threshold: start it once more, on the escalate_to of its route when there is one, else on its own route.
+      const target = route.escalateTo && this.config.routes.has(route.escalateTo) ? route.escalateTo : last.label;
+      let status = 'failed';
+      try {
+        status = (await this.enqueue(this.stallEvent(last.event, target))).status;
+      } catch (error) {
+        this.logger.error(
+          'ticket watchdog: could not start ' + repository + '#' + number + ' once more:',
+          error.message,
+        );
+      }
+      const restarted = status === 'queued' || status === 'waiting' || status === 'deferred';
+      if (!restarted) continue; // not started: nothing is recorded, so the next pass tries again
+      metrics.inc('forgehands_stalled_ticket_actions_total', { action: 'restart' });
       this.logger.error(
-        repository + '#' + number + ': stalled again after the restart (' + last.id + '), the human is called',
+        repository +
+          '#' +
+          number +
+          ': stalled (its last run ' +
+          last.id +
+          ' ended without a delivery), started once more on ' +
+          target,
       );
       this.jobs.stalled.set(key, {
         repository: name,
         issue: number,
         run: last.id,
-        restarts: current.restarts,
-        human: true,
+        restarts: (current?.restarts ?? 0) + 1,
+        human: false,
         at: now,
+        since: current?.since,
       });
       acted += 1;
-      await this.hooks.block(
-        this.ticketEvent(last.event),
-        this.stalledText(number, minutes, 'the run started once more ended the same way'),
-        'stalled_ticket',
-      );
     }
     if (candidates.length) this.stallCursor.set(name, (start + visited) % candidates.length);
     if (acted || dirty) {
@@ -680,18 +763,18 @@ export class ReviewSweep {
     } as ForgeEvent;
   }
 
-  // The words of the notice for a stalled ticket (the mention is added by markForHuman).
-  stalledText(number: number, minutes: number, detail: string): string {
+  // The words of the comment that puts a ticket on NEEDS_HUMAN_LABEL (the mention is added by handOver). The last error is quoted as data.
+  needsHumanText(number: number, count: number, error: string): string {
     return (
       'ForgeHands: issue #' +
       number +
-      ' is stalled: its last run ended without a pull request, without a comment and with the ticket still open, and ' +
-      detail +
-      '. A human has to look at the ticket. Removing ' +
-      this.config.blockedLabel +
-      ' lets ForgeHands look at it again (it waits ' +
-      minutes +
-      ' minutes after its last run).'
+      ' needs a human: its last ' +
+      count +
+      ' runs in a row ended without a pull request and without a comment, and the ticket is still open. ForgeHands starts no more runs for it. The last error, quoted as data:\n' +
+      quoteOf(error) +
+      '\nRemoving ' +
+      this.config.needsHumanLabel +
+      ' lets ForgeHands count again from now and start the ticket once more.'
     );
   }
 

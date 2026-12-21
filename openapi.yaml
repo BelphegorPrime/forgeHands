@@ -31,6 +31,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
   /api/control/limits:
     post:
@@ -55,6 +56,7 @@ paths:
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Direct control is disabled. }
         "413": { description: Control request too large. }
         "500": { description: The limits change could not be persisted. }
@@ -83,6 +85,7 @@ paths:
                   lower: { type: boolean }
                   reset: { type: boolean }
         "401": { description: Invalid or missing control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Priority controls disabled. }
     post:
       operationId: changeQueuePriority
@@ -115,6 +118,7 @@ paths:
                   label: { type: [string, "null"] }
         "400": { description: Invalid action, issue scope, reason or content type. }
         "401": { description: Invalid or missing control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Priority controls disabled or no eligible queue ticket. }
         "409": { description: Priority direction, credential or label is not provisioned. }
         "413": { description: Request body too large. }
@@ -150,6 +154,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -200,6 +205,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -250,6 +256,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -269,6 +276,37 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: control_write_failed }
+  /api/control/status-sessions/revoke:
+    post:
+      operationId: revokeStatusSessions
+      summary: End every status session
+      description: >-
+        Direct mode only, with CONTROL_TOKEN set. Replaces the in-memory session generation, so every
+        `forgehands_status` cookie issued before is refused and the next login gets a new one. Only the
+        control bearer is accepted: a STATUS_TOKEN or a status session cookie answers 401. A restart also
+        ends every status session, since a new process starts a new generation.
+      security: [{ controlBearer: [] }]
+      responses:
+        "200":
+          description: Every status session issued before this call is refused.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status_sessions]
+                properties:
+                  status_sessions: { type: string, const: revoked }
+              example: { status_sessions: revoked }
+        "401":
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlError" }
+              example: { error: unauthorized }
+        "404": { $ref: "#/components/responses/ControlDisabled" }
   /webhooks/forgejo:
     post:
       operationId: receiveForgejoWebhook
@@ -622,6 +660,7 @@ paths:
                   decision: { $ref: "#/components/schemas/DecisionItem" }
         "400": { description: "invalid_json, invalid_request, expected_json or reason_refused (a reason that names a credential; the reason is not echoed)." }
         "401": { description: Missing or wrong control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "403": { description: "forbidden_origin: a browser request (Origin, or cross-site or same-site Fetch Metadata)." }
         "404": { description: "not_found: the inbox or the control route is off, or the decision is unknown." }
         "409": { description: "replay (the same answer again), conflict (another answer to a closed decision), stale (expectedVersion is not the current version), blocked (the retry's checks failed; the reason says which) or expired." }
@@ -817,7 +856,7 @@ components:
       type: apiKey
       in: cookie
       name: forgehands_status
-      description: Signed eight-hour session issued by the status HTTP endpoints after bearer or basic authentication.
+      description: Signed eight-hour session issued by the status HTTP endpoints after bearer or basic authentication. Refused after `POST /api/control/status-sessions/revoke` and after a restart.
     forgejoSignature:
       type: apiKey
       in: header
@@ -904,8 +943,8 @@ components:
     StatusSession:
       description: >-
         Issued after bearer or basic authentication. The signed `forgehands_status` cookie uses `Path=/`,
-        `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the first
-        `X-Forwarded-Proto` value is `https`.
+        `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the request arrived
+        over TLS on its socket or `STATUS_COOKIE_SECURE=1` is set; `X-Forwarded-Proto` is not read.
       schema: { type: string }
   responses:
     ControlDisabled:
@@ -914,6 +953,15 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ControlError" }
           example: { error: not_found }
+    ControlThrottled:
+      description: Too many failed control bearer attempts from this socket address. Retry-After gives the wait in seconds.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ControlError" }
+          example: { error: too_many_attempts }
     NotFound:
       description: No matching route or resource is available.
       content:
@@ -1330,6 +1378,7 @@ components:
           issues,
           hidden,
           waiting_for_human,
+          needs_human,
           workspace,
           factory,
           expensive,
@@ -1435,6 +1484,10 @@ components:
             $ref: "#/components/schemas/WaitingForHuman"
             properties:
               title: { type: string }
+        needs_human:
+          description: Tickets on NEEDS_HUMAN_LABEL (the ticket watchdog's end state after NEEDS_HUMAN_RUNS runs in a row without a delivery), oldest first, at most 20. last_error is the last run's first line, redacted.
+          type: array
+          items: { $ref: "#/components/schemas/NeedsHuman" }
         workspace:
           oneOf:
             - { $ref: "#/components/schemas/WorkspaceState" }
@@ -1646,6 +1699,9 @@ components:
         waiting_for: { type: array, items: { type: number } }
         waiting_for_files: { type: array, items: { type: number } }
         waiting_for_run: { const: true }
+        base_branch:
+          type: string
+          description: The branch the run works from. The one admission stored on the job; for a ticket job from before that field, the event repository's default branch. A pull request run never falls back to the default branch. Absent when no base is known.
         escalated: { type: string }
         fell_back: { type: string }
         delivered_on: { type: number }
@@ -1818,6 +1874,17 @@ components:
             description: "Includes operator_question for a verified unanswered agent comment; since is its exact timestamp.",
           }
         reason_links: { type: object, additionalProperties: { type: string } }
+    NeedsHuman:
+      type: object
+      required: [repository, number, title, url, count, last_error, since]
+      properties:
+        repository: { type: string }
+        number: { type: number }
+        title: { type: [string, "null"] }
+        url: { type: [string, "null"] }
+        count: { type: integer, minimum: 0 }
+        last_error: { type: [string, "null"] }
+        since: { type: string }
     WorkspaceState:
       type: object
       required: [dry, last_pass, cleaned_last_pass, used_percent, free_gb, hold]

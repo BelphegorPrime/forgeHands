@@ -9,6 +9,7 @@ export const configSections = {
     dryRunRepos: ['DRY_RUN_REPOS', 'list'],
     publicStatus: ['STATUS_PUBLIC', 'flag'],
     hideClosedAfterDays: ['STATUS_HIDE_DAYS', 'number'],
+    dashboardMaxClients: ['DASHBOARD_WS_MAX_CLIENTS', 'number'],
   },
   forge: {
     kind: ['FORGE', 'text'],
@@ -68,6 +69,7 @@ export const configSections = {
     reviewWithoutCi: ['REVIEW_WITHOUT_CI', 'flag'],
     stuckPrMinutes: ['STUCK_PR_MINUTES', 'number'],
     verdictSource: ['VERDICT_SOURCE', 'text'],
+    reviewerFamilyPolicy: ['REVIEWER_FAMILY_POLICY', 'text'],
   },
   bots: {
     authors: ['BOT_AUTHORS', 'list'],
@@ -88,7 +90,11 @@ export const configSections = {
   tickets: {
     preflight: ['TICKET_PREFLIGHT', 'flag'],
     preflightBlockRules: ['TICKET_PREFLIGHT_BLOCK', 'rules'],
+    sizeFiles: ['TICKET_SIZE_FILES', 'number'],
+    sizeSteps: ['TICKET_SIZE_STEPS', 'number'],
     stallMinutes: ['TICKET_STALL_MINUTES', 'number'],
+    needsHumanRuns: ['NEEDS_HUMAN_RUNS', 'number'],
+    needsHumanLabel: ['NEEDS_HUMAN_LABEL', 'text'],
     commentRestarts: ['COMMENT_RESTARTS', 'number'],
     planAnswerRestarts: ['PLAN_ANSWER_RESTARTS', 'number'],
     operatorLabel: ['OPERATOR_LABEL', 'text'],

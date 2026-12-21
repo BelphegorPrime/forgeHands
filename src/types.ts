@@ -18,6 +18,9 @@ export interface Logger {
 /** VERDICT_SOURCE: where the verdict of a review comes from. */
 export type VerdictSource = 'comment' | 'review' | 'both';
 
+/** REVIEWER_FAMILY_POLICY: whether the reviewer's executed model family must differ from the worker's. Off by default; set by the operator only. */
+export type ReviewerFamilyPolicy = 'off' | 'preferred' | 'required';
+
 export type ControlScope =
   { repository?: never; route?: never } | { repository: string; route?: never } | { route: string; repository?: never };
 export type ControlAction = 'drain' | 'pause' | 'resume';
@@ -168,6 +171,8 @@ export interface BaseConfig {
   priorityControl: { login: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
+  /** STATUS_COOKIE_SECURE=1: mark the status session cookie Secure behind a TLS-terminating proxy. Off by default; TLS on the socket is always Secure. */
+  statusCookieSecure: boolean;
   dataFile: string;
   port: number;
   host: string;
@@ -225,8 +230,22 @@ export interface LegacyReleasePreparationConfig {
   from: number;
 }
 
+/** The roles a repository can be given a dedicated credential for (see docs/configuration.md, repository-role credentials). */
+export type RepositoryCredentialRole = 'worker' | 'reviewer' | 'managedReviewer';
+
+/** One role's credential: a static value resolved from the trusted environment, or the reserved sentinel that needs the credential broker. */
+export type RepositoryCredential = { mode: 'static'; value: string } | { mode: 'broker-required' };
+
+/** Keys are canonical lowercase `owner/repo` paths; a role that is omitted from an entry has no credential. */
+export type RepositoryCredentials = ReadonlyMap<
+  string,
+  Readonly<Partial<Record<RepositoryCredentialRole, RepositoryCredential>>>
+>;
+
 export interface DirectConfig extends BaseConfig {
   legacyReleasePreparation?: LegacyReleasePreparationConfig;
+  /** openHands.repositoryCredentials from the trusted config file (decoded by runtime/config/repository-credentials.ts). Absent unless the operator sets it. */
+  repositoryCredentials?: RepositoryCredentials;
   tracing: TraceConfig;
   apiUrl: string;
   apiKey: string;
@@ -266,6 +285,10 @@ export interface DirectConfig extends BaseConfig {
   /** API access (FORGE_URL and FORGE_TOKEN, or FORGEJO_URL and FORGEJO_TOKEN). */
   forgeAccess: ForgeAccess | null;
   blockedLabel: string;
+  /** NEEDS_HUMAN_LABEL (default ai:needs-human): the one label the ticket watchdog puts on a worker ticket that ended NEEDS_HUMAN_RUNS runs in a row without a delivery. */
+  needsHumanLabel: string;
+  /** NEEDS_HUMAN_RUNS (default 3, 0 = off, at most 20): how many runs in a row may end without a delivery before the ticket watchdog calls a human. See review-sweep.ts. */
+  needsHumanRuns: number;
   /** OPERATOR_LABEL: a ticket with this label is work for an operator; no run starts on it (see agent/operator.ts). */
   operatorLabel: string;
   updateBranches: boolean;
@@ -283,6 +306,8 @@ export interface DirectConfig extends BaseConfig {
   minReviewChars: number;
   /** VERDICT_SOURCE: a `Verdict:` comment with the approval label (comment), native Forgejo reviews (review) or either (both). */
   verdictSource: VerdictSource;
+  /** REVIEWER_FAMILY_POLICY: off (default), preferred (report an unknown or same family) or required (hold the run on it). See agent/reviewer-family.ts. */
+  reviewerFamilyPolicy?: ReviewerFamilyPolicy;
   /** REQUIRED_APPROVALS: how many distinct reviewers must approve the head commit (review and both). */
   requiredApprovals: number;
   approvalGraceMs: number;
@@ -301,6 +326,9 @@ export interface DirectConfig extends BaseConfig {
   ticketPreflight: boolean;
   /** TICKET_PREFLIGHT_BLOCK: the rule numbers (1 to 4) whose findings reject a ticket; the other findings are advisory. Default [2, 3]. */
   ticketPreflightBlock: number[];
+  /** TICKET_SIZE_FILES and TICKET_SIZE_STEPS: the size budget of a worker's ticket (rule 7 of the pre-flight): the most files in Files and steps in Steps. Default 3 and 6. */
+  ticketSizeFiles: number;
+  ticketSizeSteps: number;
   archiveAfterDays: number;
   /** REVERT_RETRIES (0 = off, at most 5): how often a ticket whose change was reverted after a red default branch is started again. See Dispatcher.revertMerged. */
   revertRetries: number;
@@ -336,6 +364,8 @@ export interface DirectConfig extends BaseConfig {
   ledgerSyncSchedule: string | null;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
   statusHideDays: number;
+  /** DASHBOARD_WS_MAX_CLIENTS (default 50, 1 to 1000): how many dashboard WebSocket clients may be connected at once; the next one is refused with close code 1013. */
+  dashboardMaxClients: number;
   remindAfterDays: number;
   remindMax: number;
   staleLabel: string | null;
@@ -531,6 +561,8 @@ export interface CiInfo {
   commit_sha: string;
   status: string;
   html_url: string | null;
+  /** The branch a push run ran on (the default branch or a release branch, REVERT_ON_RED); repository.default_branch stays the repository's default. */
+  branch?: string;
 }
 
 interface BaseEvent {
@@ -661,6 +693,8 @@ export interface MergeRecord {
   sha: string | null;
   merged_at: number;
   two_keys: boolean;
+  /** The base branch the pull request was merged into. Absent on a record from before it was kept: that merge went to the default branch. */
+  base?: string;
   /** The number of the revert pull request (ai/revert-<n>) that was merged for this merge. Set once. See revert-rate.ts. */
   reverted_by?: number;
   /** A red default branch after this merge needed a human: no revert route, a revert that went red, or a ticket blocked after its revert. */
@@ -796,8 +830,9 @@ export interface StuckRecord {
   blocked_at: number | null;
 }
 
-/** A ticket the ticket watchdog found stalled (kept in the ledger per ticket, "repo#n"): `restarts` is 1 once it was started once more, `human` is true
- * once the human was called (the ticket carries BLOCKED_LABEL). `run` is the id of the last run it acted on. See review-sweep.ts and stuck.ts. */
+/** A ticket the ticket watchdog found stalled (kept in the ledger per ticket, "repo#n"): `restarts` counts the runs it started once more, `human` is true
+ * once the ticket carries NEEDS_HUMAN_LABEL and no more runs start for it. `run` is the id of the last run it acted on. `since` (when the human took the
+ * label off) is when the runs that count start: an earlier run does not count. `count`, `error`, `title` and `url` are kept for the status list. See review-sweep.ts. */
 export interface StalledRecord {
   repository: string;
   issue: number;
@@ -805,6 +840,11 @@ export interface StalledRecord {
   restarts: number;
   human: boolean;
   at: number;
+  since?: number;
+  count?: number;
+  error?: string;
+  title?: string;
+  url?: string;
 }
 
 /** Validated issue-scoped hand-back guard; this record is independent of job retention. */
@@ -846,7 +886,7 @@ export interface Job {
   /** The older issues whose files this one shares (WAIT_FOR_SAME_FILES); it starts when they are closed or their pull requests are gone. */
   waiting_for_files?: number[];
   waiting_for_run?: boolean;
-  /** The resolved branch a worker's run checks out (a branch name, not a tag or full ref), set at admission; absent on older jobs and on jobs that need none. */
+  /** The resolved branch a run works from (a branch name, not a tag or full ref), set at admission: a worker's ticket's Base, or the base the forge reports for a pull request. Absent on older jobs and on jobs that need none. */
   base_branch?: string;
   conversation_id?: string;
   releasePlanInput?: { commit: string; baseline: string };
@@ -870,6 +910,8 @@ export interface Job {
   verdict_retry?: number;
   round_reset?: boolean;
   escalated?: boolean;
+  /** A worker issue run that ran out of iterations once, and whose pull request lists one of the ticket's Files: this run's iteration limit is doubled (see iterationLimitOf). */
+  max_iterations_extended?: boolean;
   /** Stage A (RESUME_ATTEMPTS): how often the run was continued on its conversation, the state it stopped in before the latest continuation, when that
    * continuation started, and whether its message is still to be sent to OpenHands (the run call failed or was not answered yet). */
   resumes?: number;
@@ -923,6 +965,8 @@ export interface Job {
   handback_push?: boolean;
   /** The run delivered as a comment of the agent on this issue, which the run's issue blocks (its parent). */
   delivered_on?: number;
+  /** The newest finished run of a ticket that had an open agent pull request when the ticket watchdog looked: the run produced it (it does not count as empty). */
+  delivered_pr?: number;
   /** Observed token totals across this job's conversations. */
   tokens?: TokenTotals;
   /** Highest observed counts per field in the current conversation. */

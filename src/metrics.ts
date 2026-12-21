@@ -89,7 +89,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_stuck_pr_blocks_total:
     'Agent pull requests the stuck-PR watchdog blocked for a human, by reason (stuck_rounds, stuck_verdict; STUCK_PR_MINUTES).',
   forgehands_stalled_ticket_actions_total:
-    'Open tickets the ticket watchdog found stalled (TICKET_STALL_MINUTES: the last run ended without a pull request or a comment), by action: restart (started once more, on escalate_to when the route has one) or human (called: the second stall, or a restart that did not start).',
+    'Open tickets the ticket watchdog found stalled (TICKET_STALL_MINUTES: the last run ended without a pull request or a comment), by action: restart (started once more, on escalate_to when the route has one) or human (NEEDS_HUMAN_LABEL set after NEEDS_HUMAN_RUNS runs in a row without a delivery).',
   forgehands_epic_gaps_total:
     'Epics the epic review found still open, by action: replanned (sent back to the planner up to EPIC_GAP_REPLAN times, with further replans only when gaps shrink), rereviewed (the planner created no sub-issues and all were closed: the epic review started once more), handed (the human was called after the review) or handed_no_plan (the human was called at once: the planner created no sub-issues and some were open, or the re-review did not decide in EPIC_GAP_STALL_MINUTES).',
   forgehands_merges_reverted_total:
@@ -100,7 +100,7 @@ const COUNTERS: Record<string, string> = {
     'Answers of HUMAN_LOGIN to a planner that started nothing, by reason (has_sub_issues, not_open, label_gone, plan_stopped, links_unknown, issue_unreadable, plan_answers_used_up).' +
     ' Manual Epic review refusals: epic_review_not_human or epic_review_sender_not_allowed.',
   forgehands_preflight_total:
-    'Worker tickets checked by the ticket pre-flight (TICKET_PREFLIGHT), by result (ok, rejected, advised, skipped) and rule (1 to 6 for a rejection or an advisory finding, none otherwise); a rejection counts once per blocking rule it breaks (rules 1, 5 and 6 are scope findings and always reject; TICKET_PREFLIGHT_BLOCK lists the other rules that reject), an advised finding once per advisory rule, a skip is a ticket worked on before or with an open pull request.',
+    'Worker tickets checked by the ticket pre-flight (TICKET_PREFLIGHT), by result (ok, rejected, advised, skipped) and rule (1 to 7 for a rejection or an advisory finding, none otherwise); a rejection counts once per blocking rule it breaks (rules 1, 5, 6 and 7 are scope or size findings and always reject; TICKET_PREFLIGHT_BLOCK lists the other rules that reject), an advised finding once per advisory rule, a skip is a ticket worked on before or with an open pull request.',
   forgehands_provider_breaker_transitions_total: 'Durable per-tier provider breaker state transitions.',
   forgehands_clone_breaker_transitions_total:
     'Transitions of the clone breaker, by the state before and after (closed, open, half_open).',

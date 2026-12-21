@@ -58,6 +58,7 @@ const pull = (over = {}) => ({
   body: 'Closes #26',
   user: { login: 'forgehands' },
   head: { ref: 'ai/issue-26', sha: SHA },
+  base: { ref: 'main' },
   labels: [],
   ...over,
 });

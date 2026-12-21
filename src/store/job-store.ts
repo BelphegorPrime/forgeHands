@@ -5,7 +5,7 @@ import {
   type LimitRecord,
   type RuntimeLimitRecord,
 } from '../agent/control-limits.ts';
-import type { StateFiles } from '../runtime/files.ts';
+import { type StateFiles, unreadableLedger } from '../runtime/files.ts';
 import type {
   DecisionContinuation,
   DecisionRecord,
@@ -66,6 +66,15 @@ import { isTicketRecord, type TicketRecord } from './release-tickets.ts';
 
 export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
 export type { DecisionResult } from './decision-ledger.ts';
+
+/** The result of a queued retry: the record it committed, or the reason nothing was queued. */
+export type DecisionRetryResult =
+  | { ok: true; record: DecisionRecord }
+  | {
+      ok: false;
+      reason: 'invalid' | 'not_found' | 'stale_version' | 'not_claimed' | 'source_changed';
+      current?: DecisionRecord;
+    };
 
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
@@ -275,6 +284,48 @@ export class JobStore {
     return this.decisionLedger.update(id, expectedVersion, update, now);
   }
 
+  /**
+   * Queues the hand-back run of a claimed retry and records its continuation in one ledger write. The source job is checked again inside
+   * the write queue. A failed write restores the job, so neither change is visible and a later reconcile can retry the same claim once.
+   */
+  commitDecisionRetry(
+    id: string,
+    expectedVersion: number,
+    source: { key: string; started?: number },
+    now = Date.now(),
+  ): Promise<DecisionRetryResult> {
+    return this.transact(async (): Promise<DecisionRetryResult> => {
+      const current = this.decisionLedger.get(id);
+      if (!current) return { ok: false, reason: 'not_found' };
+      if (current.version !== expectedVersion) return { ok: false, reason: 'stale_version', current };
+      if (current.status !== 'resolved' || current.continuation.state !== 'claimed')
+        return { ok: false, reason: 'not_claimed', current };
+      const job = [...this.jobs.values()].find((entry) => entry.key === source.key);
+      if (!job || job.started !== source.started || job.status !== 'failed' || job.result !== 'handback')
+        return { ok: false, reason: 'source_changed' };
+      const prepared = this.decisionLedger.prepare(id, expectedVersion, {
+        continuation: { state: 'resumed', jobId: job.key, updatedAt: new Date(now).toISOString() },
+      });
+      if (!prepared.ok) return prepared;
+      const before = { ...job };
+      Object.assign(job, {
+        status: 'queued',
+        handback_retry: undefined,
+        handback_push: undefined,
+        started: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+      });
+      try {
+        return await this.decisionLedger.commit(prepared.record, now);
+      } catch (error) {
+        Object.assign(job, before);
+        throw error;
+      }
+    });
+  }
+
   setRiskRecord(record: RiskRecord): void {
     let sanitized: RiskRecord | null = null;
     try {
@@ -349,8 +400,15 @@ export class JobStore {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw error;
     }
-    const ledger = decodeLedger(migrate(JSON.parse(text), this.file));
-    if (!ledger.ok) throw Error('Invalid job store');
+    // A damaged file stops the start with a recovery message; a newer or unsupported version is reported by migrate() instead.
+    let parsed: Json;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw unreadableLedger('Invalid job store', this.file, 'it is not valid JSON');
+    }
+    const ledger = decodeLedger(migrate(parsed, this.file));
+    if (!ledger.ok) throw unreadableLedger('Invalid job store', this.file, 'it does not match the ledger schema');
     const content = ledger.value;
     const drop = (collection: string, key: string) =>
       this.logger.error('ledger: dropped an invalid entry of ' + collection + ' (' + key + ')');
@@ -624,7 +682,8 @@ export class JobStore {
     }
     content.decisions = this.decisionLedger.save();
     try {
-      await this.files.writeText(this.file, JSON.stringify(content));
+      // The generation being replaced is kept as <file>.bak, so a damaged ledger has a last good copy to restore by hand.
+      await this.files.writeText(this.file, JSON.stringify(content), { keepPrevious: true });
     } catch (error) {
       // Keep the batch retryable, but mark that a commit attempt failed so the next successful write explains the history gap.
       this.auditLedger.markWriteFailed();
@@ -1225,6 +1284,7 @@ export type JobLedger = Pick<
   | 'auditSnapshot'
   | 'clearPrioritySetter'
   | 'closedTickets'
+  | 'commitDecisionRetry'
   | 'commitMeta'
   | 'createDecision'
   | 'dedupe'

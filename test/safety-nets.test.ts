@@ -500,6 +500,22 @@ test('revert on red: only a failed run of the default branch is an event at all'
   );
 });
 
+test('revert on red: a failed push run of a release branch is an event too, with the branch it ran on; other release names are not', () => {
+  const event = mainFailure({}, mainRun(MAIN_SHA, { ref: 'refs/heads/release/1.0' }));
+  assert.equal(event.type, 'ci.main_failure');
+  assert.equal(event.ci.branch, 'release/1.0', 'the observed branch is carried separately');
+  assert.equal(event.repository.default_branch, 'main', 'the repository keeps its default branch');
+  assert.equal(mainFailure({}, mainRun(MAIN_SHA, { ref: 'refs/heads/main' })).ci.branch, 'main');
+  for (const ref of [
+    'refs/heads/release/1',
+    'refs/heads/release/1.x',
+    'refs/heads/releases/1.0',
+    'refs/heads/release/01.0',
+  ]) {
+    assert.equal(mainFailure({}, mainRun(MAIN_SHA, { ref })), null, ref + ' is not a release branch');
+  }
+});
+
 test('revert on red: the route kind main_red validates in LABEL_ROUTES; it is optional', () => {
   const config = loadConfig(env({ LABEL_ROUTES: revertRoutes() }));
   assert.equal(config.routes.get('main:red').kind, 'main_red');

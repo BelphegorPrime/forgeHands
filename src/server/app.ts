@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
+import { TLSSocket } from 'node:tls';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -14,7 +15,6 @@ import {
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import { buildQueue } from '../agent/queue.ts';
-import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
@@ -35,17 +35,21 @@ import { noTracing } from '../trace.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
-import { decodeControlAction, decodeLimits } from './request-bodies.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { answerAudit } from './audit.ts';
-import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
+import { hasBearerToken, hasStatusSession, hasToken, StatusSessions } from './auth.ts';
 import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
 import { decisionPage, humanBlockerItems, parseDecisionQuery } from './decision-inbox.ts';
 import type { ServerDispatcher } from './dispatcher-port.ts';
+import { DASHBOARD_PAGE_HEADERS, statusPageHeaders } from './html-security-headers.ts';
+import { decodeControlAction, decodeLimits } from './request-bodies.ts';
+import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
+import { STATUS_STYLE } from './status/render.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
+import { AuthThrottle } from './throttle.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, {
@@ -125,6 +129,11 @@ class HttpError extends Error {
   }
 }
 
+// Secure on a status cookie comes from the socket only: a client's X-Forwarded-Proto header is not trusted.
+function isTlsRequest(req: IncomingMessage): boolean {
+  return req.socket instanceof TLSSocket && req.socket.encrypted === true;
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -152,6 +161,7 @@ export type ServerRoute =
   | 'pause'
   | 'resume'
   | 'limits'
+  | 'statusRevoke'
   | 'openapi'
   | 'page'
   | 'dashboard'
@@ -178,6 +188,7 @@ const SERVER_ROUTES: readonly RouteEntry<ServerRoute>[] = [
   { method: 'POST', path: '/api/control/resume', data: 'resume' },
   { method: 'POST', path: '/api/control/limits', data: 'limits' },
   { method: 'DELETE', path: '/api/control/limits', data: 'limits' },
+  { method: 'POST', path: '/api/control/status-sessions/revoke', data: 'statusRevoke' },
   { method: 'GET', path: '/openapi.yaml', data: 'openapi' },
   { method: 'GET', path: '/', data: 'page' },
   { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
@@ -195,6 +206,7 @@ export function createApp(
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
+  controlAuthClock: () => number = Date.now,
 ): Server {
   const stagingHotfixes = new Set<string>();
   if (!dispatcher) throw new Error('ForgeHands needs its dispatcher');
@@ -237,18 +249,40 @@ export function createApp(
     config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
       ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
       : undefined;
+  // The status sessions of this process: revoked by the control token (POST /api/control/status-sessions/revoke).
+  const sessions = new StatusSessions();
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
-    const decision = decideStatusAccess(config, {
-      authorization: req.headers.authorization,
-      cookie: req.headers.cookie,
-      forwardedProto: req.headers['x-forwarded-proto'],
-    });
+    const decision = decideStatusAccess(
+      config,
+      { authorization: req.headers.authorization, cookie: req.headers.cookie, tls: isTlsRequest(req) },
+      sessions,
+    );
     if (!decision.allowed) {
       res.writeHead(decision.status, decision.headers);
       res.end(JSON.stringify(decision.body));
       return false;
     }
     if (decision.setCookie) res.setHeader('set-cookie', decision.setCookie);
+    return true;
+  };
+  // The control bearer is guessable only as slowly as this gate lets it be: failed attempts are counted per socket address (throttle.ts).
+  // The throttle is checked before the token, so a refused address gets the same answer whether its token was right or not.
+  const authThrottle = new AuthThrottle(controlAuthClock);
+  const authenticateControl = (req: IncomingMessage, res: ServerResponse, token: string): boolean => {
+    const address = req.socket.remoteAddress ?? '';
+    const wait = authThrottle.refusal(address);
+    if (wait !== null) {
+      res.setHeader('Retry-After', String(wait));
+      json(res, 429, { error: 'too_many_attempts' });
+      return false;
+    }
+    if (!hasBearerToken(req.headers.authorization, token)) {
+      authThrottle.recordFailure(address);
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      json(res, 401, { error: 'unauthorized' });
+      return false;
+    }
+    authThrottle.recordSuccess(address);
     return true;
   };
   const priorityOperator = dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
@@ -268,14 +302,14 @@ export function createApp(
       if (!dispatcher) return json(res, 404, { error: 'not_found' });
       const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
       const answer = answerAudit(
-        { config, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
+        { config, sessions, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
         {
           method: req.method ?? '',
           pathname,
           search,
           authorization: req.headers.authorization,
           cookie: req.headers.cookie,
-          forwardedProto: req.headers['x-forwarded-proto'],
+          tls: isTlsRequest(req),
         },
       );
       if (answer) {
@@ -299,10 +333,7 @@ export function createApp(
     if (route === 'decisionsResolve') {
       if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
         return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (browserRequest({ origin: req.headers.origin, 'sec-fetch-site': req.headers['sec-fetch-site'] as string }))
         return json(res, 403, { error: 'forbidden_origin' });
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
@@ -329,10 +360,7 @@ export function createApp(
     }
     if (route === 'priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (req.method === 'GET') return json(res, 200, priorityOperator.capability);
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return json(res, 400, { error: 'expected_json' });
@@ -353,16 +381,27 @@ export function createApp(
       return json(res, result.status, result.body);
     }
 
+    // Ends every status session. The control bearer only: a status token or a session cookie is refused, so a viewer cannot end the others.
+    if (route === 'statusRevoke') {
+      if (!config.controlToken) return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      // The route takes no body; drain one from a caller that sent it anyway.
+      req.resume();
+      sessions.revoke();
+      logger.log?.('Status sessions revoked by the control token');
+      return json(res, 200, { status_sessions: 'revoked' });
+    }
+
     const controlRead = route === 'controlRead';
     const controlAction =
       route === 'drain' ? 'drain' : route === 'pause' ? 'pause' : route === 'resume' ? 'resume' : null;
     const limitsAction = route === 'limits';
     if (controlRead || controlAction || limitsAction) {
       if (!config.controlToken || !dispatcher) return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (limitsAction && req.method === 'DELETE') {
         // Clearing takes no request body; drain one from a caller that sent it anyway before answering.
         req.resume();
@@ -463,6 +502,7 @@ export function createApp(
               ? 'text/html; charset=utf-8'
               : assetTypes[asset.slice(asset.lastIndexOf('.'))] || 'application/octet-stream',
           'cache-control': asset === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
+          ...(asset === 'index.html' ? DASHBOARD_PAGE_HEADERS : {}),
         });
         return res.end(body);
       } catch {
@@ -530,6 +570,7 @@ export function createApp(
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
+        ...statusPageHeaders(STATUS_STYLE),
       });
       return res.end(renderStatus(snapshot));
     }
@@ -1200,9 +1241,18 @@ export function createApp(
       (req) =>
         config.statusToken
           ? hasToken(req.headers.authorization, config.statusToken) ||
-            hasStatusSession(req.headers.cookie, config.statusToken)
+            hasStatusSession(req.headers.cookie, config.statusToken, sessions.generation)
           : config.statusPublic,
       () => JSON.stringify(status()),
+      {
+        maxClients: config.dashboardMaxClients,
+        // The snapshot's generated time is new on every call, so it is left out when a client's snapshot is compared.
+        comparable: (text) => {
+          const body = JSON.parse(text) as Record<string, unknown>;
+          delete body.generated;
+          return JSON.stringify(body);
+        },
+      },
     );
   // The release watch's timer ends with the server (index.ts closes the server on SIGTERM and SIGINT).
   server.on('close', () => artifactWatch?.stop());

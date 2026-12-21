@@ -36,6 +36,8 @@ export type Run = {
   label: string;
   kind: string;
   role?: RunRole;
+  // The branch the run works from (see issueRows); absent when neither the job nor its repository names one.
+  base_branch?: string;
   status: string;
   result: string | undefined;
   conversation: null;
@@ -223,6 +225,17 @@ export interface Status {
     reason: string;
     reason_links: Record<string, string>;
     title?: string;
+  }[];
+  // The tickets on NEEDS_HUMAN_LABEL (the ticket watchdog's end state after NEEDS_HUMAN_RUNS runs in a row without a delivery), oldest first, at most 20.
+  // count: the runs in a row; last_error: the last run's first line, redacted (null when none); url: the ticket's forge address (null without a forge).
+  needs_human: {
+    repository: string;
+    number: number;
+    title: string | null;
+    url: string | null;
+    count: number;
+    last_error: string | null;
+    since: string;
   }[];
   // The workspace cleanup (WORKSPACE_CLEANUP_DIR): the last pass, what it cleaned, the disk usage and a hold; null when it is off.
   workspace: WorkspaceState | null;

@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from 'node:path';
 import { createDecisionClient, type DecisionClient, type DecisionClientConfig } from '../ai/decision-client.ts';
-import { resolveForgeInstances } from '../forge/instances.ts';
+import { type ForgeInstance, resolveForgeInstances } from '../forge/instances.ts';
 import { createLogger, type StructuredLogger } from '../logging/logger.ts';
 import { type FileSink, fileSink, stdioSink } from '../logging/sink.ts';
 import { createScheduleService, type ScheduleService } from '../schedule/service.ts';
@@ -8,7 +8,7 @@ import { DeliveryStore } from '../store/delivery-store.ts';
 import { JobStore } from '../store/job-store.ts';
 import type { Config, DirectConfig, Fetch, Logger } from '../types.ts';
 import { DEFAULT_RETRY, DEFAULT_TIMEOUT_MS, resilientFetch } from '../utils/resilient-fetch.ts';
-import { loadConfig } from './config/load.ts';
+import { loadConfig, type TrustedFileSettings } from './config/load.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { Scope, token } from './container.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
@@ -21,6 +21,7 @@ import {
   jobLedger,
   loggerService,
   notifierService,
+  stateFilesService,
   tracingService,
 } from './tokens.ts';
 
@@ -57,10 +58,10 @@ function configFromFile(
   path: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   file: ConfigFile,
-): NodeJS.ProcessEnv {
+): { settings: NodeJS.ProcessEnv; trusted: TrustedFileSettings } {
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   // Checked here so a bad forges list stops the start (or is refused on reload) and names the entry at fault.
-  resolveForgeInstances(file.forges, effective);
+  const forgeInstances: ForgeInstance[] = resolveForgeInstances(file.forges, effective);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
     throw new Error('storage.directory cannot be combined with DATA_FILE or JOBS_FILE');
@@ -69,7 +70,10 @@ function configFromFile(
     effective.DATA_FILE = join(directory, 'deliveries.json');
     effective.JOBS_FILE = join(directory, 'jobs.json');
   }
-  return effective;
+  return {
+    settings: effective,
+    trusted: { repositoryCredentials: file.repositoryCredentials, forgeInstances },
+  };
 }
 
 function createConfigService(source: EnvironmentService, files: FileService, migrations: MigrationService) {
@@ -77,8 +81,10 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
   const name = environment.FORGEHANDS_CONFIG_FILE;
   const path = name === undefined ? null : resolve(name || '/app/data/config.yaml');
   const startup = path ? migrations.load(path) : null;
-  let effective = path && startup ? configFromFile(files, path, environment, startup.file) : environment;
-  const config = loadConfig(effective, console, environment);
+  const fromFile = path && startup ? configFromFile(files, path, environment, startup.file) : null;
+  let effective = fromFile?.settings ?? environment;
+  let trusted: TrustedFileSettings = fromFile?.trusted ?? {};
+  const config = loadConfig(effective, console, environment, trusted);
   startup?.commit();
   let stop: (() => void) | undefined;
 
@@ -93,10 +99,14 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
     }
     const change = () => {
       try {
-        const next = configFromFile(files, path, environment, readConfigFile(files, path));
+        const file = configFromFile(files, path, environment, readConfigFile(files, path));
+        const next = file.settings;
         const changed = [...new Set([...Object.keys(effective), ...Object.keys(next)])].filter(
           (k) => effective[k] !== next[k],
         );
+        // The repository-credential policy is not a live setting, so a change to it is refused like any other restart-only change.
+        if (JSON.stringify(trusted.repositoryCredentials) !== JSON.stringify(file.trusted.repositoryCredentials))
+          changed.push('openHands.repositoryCredentials');
         if (changed.length === 0) {
           previousProblem = '';
           return;
@@ -106,9 +116,10 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
           return;
         }
         // Validate the entire candidate before assigning even a single field.
-        const candidate = loadConfig(next, { error: () => {} }, environment);
+        const candidate = loadConfig(next, { error: () => {} }, environment, file.trusted);
         for (const field of liveFields) applyField(config, candidate, field);
         effective = next;
+        trusted = file.trusted;
         previousProblem = '';
         report('ForgeHands live settings reloaded.');
       } catch {
@@ -172,6 +183,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const scope = new Scope();
   scope.value(environmentService, snapshot);
   scope.provide(fileService, () => createFileService());
+  scope.provide(stateFilesService, (s) => s.resolve(fileService));
   scope.provide(migrationService, (s) => createMigrationService(s.resolve(environmentService), s.resolve(fileService)));
   // The logger needs the log settings, so it is built after the config is loaded. Config problems before that use the console.
   scope.provide(configService, (s) =>

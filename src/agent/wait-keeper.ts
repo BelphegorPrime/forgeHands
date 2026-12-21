@@ -23,6 +23,11 @@ export interface WaitKeeperHost {
   tick(): Promise<void>;
 }
 
+// The branch a job is for: the one it was admitted on, or the default branch for a job from before base_branch was stored.
+function jobBase(job: Job, defaultBranch: string | null | undefined): string | null {
+  return job.base_branch || defaultBranch || null;
+}
+
 export class WaitKeeper {
   host: WaitKeeperHost;
   // Same-files waits not taken ("repo#j>repo#t") and dependency cycles logged: each once, in memory.
@@ -47,10 +52,14 @@ export class WaitKeeper {
     if (!this.host.config.waitForSameFiles || !this.host.config.forgeAccess || !mine.length) return [];
     const repository = event.repository.full_name;
     const number = event.issue.number;
+    const defaultBranch = event.repository.default_branch;
+    // Only work on the same base can change the files this ticket starts from: a ticket on another branch is not held back by it.
+    const base = jobBase(job, defaultBranch);
     const blockers = new Set<number>();
     try {
       const pulls = await this.host.forge.listPulls(repository, { state: 'open', limit: FILE_PULLS_LOOKED_AT });
-      for (const pr of (Array.isArray(pulls) ? pulls : []).slice(0, FILE_PULLS_LOOKED_AT)) {
+      const sameBase = (Array.isArray(pulls) ? pulls : []).filter((pr) => (pr.base?.ref || defaultBranch) === base);
+      for (const pr of sameBase.slice(0, FILE_PULLS_LOOKED_AT)) {
         const other = issueOfBranch(pullBranch(pr)) ?? 0;
         if (!other || other >= number || blockers.has(other)) continue;
         const files = await this.host.forge.pullFiles(repository, pr.number, 100);
@@ -65,6 +74,8 @@ export class WaitKeeper {
           continue;
         if (issue.number >= number || blockers.has(issue.number) || !ACTIVE_STATUSES.has(other.status)) continue;
         if (this.host.config.epicLabels.has(other.label) || !anyOverlap(mine, parseDeclaredFiles(issue.body))) continue;
+        // A job for another base changes other files, so it does not hold this ticket back.
+        if (jobBase(other, other.event.repository.default_branch) !== base) continue;
         if ((await this.host.forge.getIssue(repository, issue.number))?.state === 'open') blockers.add(issue.number);
       }
     } catch (error) {

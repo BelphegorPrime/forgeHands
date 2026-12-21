@@ -66,6 +66,7 @@ const pull = (number, head, over = {}) => ({
   user: { login: 'forgehands' },
   head: { ref: 'ai/issue-' + (number + 20), sha: head, repo: { full_name: repo } },
   base: {
+    ref: 'main',
     repo: {
       full_name: repo,
       default_branch: 'main',
@@ -86,7 +87,7 @@ const pullIn = (name, number, head, over = {}) => {
     ...row,
     html_url: html + '/pulls/' + number,
     head: { ...row.head, repo: { full_name: name } },
-    base: { repo: { full_name: name, default_branch: 'main', clone_url: html + '.git', html_url: html } },
+    base: { ref: 'main', repo: { full_name: name, default_branch: 'main', clone_url: html + '.git', html_url: html } },
   };
 };
 // The value of one orphan action counter (0 before the first increment).

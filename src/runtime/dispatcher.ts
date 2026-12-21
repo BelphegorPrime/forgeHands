@@ -26,11 +26,13 @@ import { BranchCleanup } from '../agent/branch-cleanup.ts';
 import { TicketCleanup } from '../agent/ticket-cleanup.ts';
 import { WaitKeeper } from '../agent/wait-keeper.ts';
 import type { Notifier } from '../notify/index.ts';
+import type { RepositoryGrantBrokers } from '../agent/repository-grant.ts';
 import { pollReleasePlanAgent } from '../release/plan-agent.ts';
 import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { Scope } from './container.ts';
+import { createStateFiles } from './files.ts';
 import {
   branchRefresherService,
   clockService,
@@ -50,8 +52,11 @@ import {
   runWatcherHost,
   runWatcherService,
   schedulerHost,
+  repositoryGrantBrokers,
+  enrolledInstanceRouted,
   schedulerService,
   securityReviewService,
+  stateFilesService,
   ticketCleanupService,
   branchCleanupService,
   tracingService,
@@ -60,7 +65,15 @@ import {
 
 // Registers the dispatcher and the eleven collaborators it used to build with `new`. Their ports read the dispatcher lazily, so the
 // dispatcher can be built after them: the ports are only read once it exists.
-export function registerDispatcher(scope: Scope): Dispatcher {
+// The grant brokers default to none: until a forge adapter supports grants, a broker-required role is held as unsupported.
+// Enrolled repositories are held until instance routing exists (epic #1412), so instanceRouted defaults to off.
+export function registerDispatcher(
+  scope: Scope,
+  grantBrokers: RepositoryGrantBrokers = new Map(),
+  instanceRouted = false,
+): Dispatcher {
+  scope.value(repositoryGrantBrokers, grantBrokers);
+  scope.value(enrolledInstanceRouted, instanceRouted);
   let built: Dispatcher | undefined;
   const read = (): Dispatcher => {
     if (!built) throw new Error('the dispatcher is not built yet');
@@ -72,7 +85,11 @@ export function registerDispatcher(scope: Scope): Dispatcher {
   scope.provide(runLifecycleHostToken, () => runLifecycleHost(read));
   scope.provide(runLifecyclePoll, () => (job, now) => pollReleasePlanAgent(read(), job, now));
   // The four are built here, not by the container's autowiring: the release tools import these modules and run without a build.
-  scope.provide(schedulerService, (s) => new Scheduler(s.resolve(schedulerHost)));
+  scope.provide(
+    schedulerService,
+    (s) =>
+      new Scheduler(s.resolve(schedulerHost), s.resolve(repositoryGrantBrokers), s.resolve(enrolledInstanceRouted)),
+  );
   scope.provide(runWatcherService, (s) => new RunWatcher(s.resolve(runWatcherHost)));
   scope.provide(deliveryCheckService, (s) => new DeliveryCheck(s.resolve(deliveryCheckHost)));
   scope.provide(
@@ -103,6 +120,8 @@ export function createDispatcher(
   now: () => number = Date.now,
   notifier?: Notifier,
   tracing?: Tracing,
+  grantBrokers: RepositoryGrantBrokers = new Map(),
+  instanceRouted = false,
 ): Dispatcher {
   const scope = new Scope();
   scope.value(directConfig, config);
@@ -110,7 +129,9 @@ export function createDispatcher(
   scope.value(fetchService, send);
   scope.value(loggerService, logger);
   scope.value(clockService, now);
+  // The standalone scope has no file service, so it takes the same helper the application's file service is made from.
+  scope.value(stateFilesService, createStateFiles());
   if (notifier) scope.value(notifierService, notifier);
   if (tracing) scope.value(tracingService, tracing);
-  return registerDispatcher(scope);
+  return registerDispatcher(scope, grantBrokers, instanceRouted);
 }

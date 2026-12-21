@@ -2,6 +2,26 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## ForgeHands does not deploy at present (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
+
+ForgeHands does not deploy at present. The GitOps tickets are closed and are not in the backlog: the proposal flow, the outcome reading, the operator protections of the deployment repository and the bridge credentials. ForgeHands keeps no Komodo secret and no rollout right. Reopen only if the operator changes this decision. The backlog now focuses on hardening ForgeHands itself, inside and outside.
+
+## Ticket #1166 stays shelved until its implementation is approved (2026-12-21, #1166)
+
+No classification tickets and no `ai:ready` labels for the shadow classification yet. The ticket is low priority and asks for no implementation. The reuse rule of the 2026-12-13 comment stays: the existing `DecisionClient` from `createAiServices().decisions`, no second connector.
+
+## Watchdog: `ai:needs-human` is the only automatic human block for worker tickets (2026-12-21, #1449)
+
+The stall detection and `TICKET_STALL_MINUTES` stay. The configurable `ai:needs-human` threshold is the one automatic human block for worker tickets. A `ai:blocked` or `ai:hold` set by hand is never removed or replaced by the watchdog. The second stall no longer sets `ai:blocked` by itself.
+
+## An unknown executed model is reported as unknown, the family policy is off by default (2026-12-21, #1614)
+
+The reviewer family check reads only an attempt-bound field of the own, authenticated OpenHands API. Where the deployed version does not provide one, the origin is "unknown": `preferred` reports it, `required` holds the run. The policy `off`, `preferred` or `required` is set by the operator and is `off` by default. A gateway response, a header, a requested alias or a provider name is never proof.
+
+## Epic #215 closes; the three red tests become their own bug ticket (2026-12-21, #215)
+
+The scope work of #213, #519, #520 and #521 is done and the review's scope criteria are met. The `npm test` failures named in the last review did not reproduce on `master`, and the one remaining red check is the TypeScript environment problem of `forge-usage-tool`. The epic closes; the failing tests are tracked as their own ticket.
+
 ## No isolated Forgejo instance for live acceptance (2026-12-18, #1513, #445)
 
 The operator decided that no isolated or disposable Forgejo instance exists and none will be created. #1513 (the writable disposable fixture) is therefore not a prerequisite that can be met. The live acceptance steps that needed such an instance are not run and stay recorded as not verified live: the live smoke steps of #445, the live steps of #446 to #449, #463, #465, #466 and #467, and the isolated release acceptance run of epic #3 (#98, #1378). How those steps are verified instead is the operator's decision and is not yet recorded.

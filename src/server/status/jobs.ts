@@ -280,6 +280,25 @@ export type HumanWaitInput = {
   title?: string;
 };
 
+// The tickets the ticket watchdog put on NEEDS_HUMAN_LABEL (its record's human flag): the count of runs in a row without a delivery, and the last error
+// (redacted, from the ledger). Oldest first, at most 20; a closed ticket is left out.
+export function needsHumanRows(config: DirectConfig, jobs: JobLedger): Status['needs_human'] {
+  const closed = jobs.closedTickets();
+  return [...jobs.stalled.values()]
+    .filter((record) => record.human && !closed.has(ticketKey(record.repository, record.issue)))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 20)
+    .map((record) => ({
+      repository: record.repository,
+      number: record.issue,
+      title: record.title ?? null,
+      url: forgeItemUrl(config, record.repository, 'issue', record.issue),
+      count: record.count ?? 0,
+      last_error: record.error ?? null,
+      since: new Date(record.at).toISOString(),
+    }));
+}
+
 export function humanWaitRows(
   config: DirectConfig,
   jobs: JobLedger,
@@ -386,10 +405,15 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
     const role = roleOf(config, job.label);
+    // The branch admission resolved and stored; a ticket job from before that field shows the repository's default branch instead.
+    // A pull request run can target any base, so the default branch would be a wrong stand-in there: it shows nothing.
+    const pullRequestJob = base.includes('!pr') || Boolean(job.event?.pull_request);
+    const resolvedBase = job.base_branch || (pullRequestJob ? null : job.event?.repository?.default_branch) || null;
     const run: Run = {
       label: job.label,
       kind: route?.kind || 'issue',
       ...(role ? { role } : {}),
+      ...(resolvedBase ? { base_branch: resolvedBase } : {}),
       status: job.status,
       result: job.result && PUBLIC_RUN_RESULTS.has(job.result) ? job.result : undefined,
       conversation: null,

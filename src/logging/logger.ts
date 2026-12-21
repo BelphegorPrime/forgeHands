@@ -1,4 +1,5 @@
 import type { LogLevel } from '../types.ts';
+import { redact } from '../utils/redact.ts';
 
 export type LogFields = Record<string, unknown>;
 
@@ -59,7 +60,8 @@ function split(args: unknown[]): { msg: string; fields: LogFields } {
     else if (arg !== null && typeof arg === 'object' && !Array.isArray(arg)) Object.assign(fields, clean(arg, 1));
     else parts.push(typeof arg === 'string' ? arg : String(arg));
   }
-  return { msg: parts.join(' '), fields };
+  // Messages carry forge and OpenHands error text, which can hold a token; the same masking as the run history applies.
+  return { msg: redact(parts.join(' ')), fields };
 }
 
 export function createLogger({ sink, level, now = () => new Date() }: LoggerOptions): StructuredLogger {

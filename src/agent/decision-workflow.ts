@@ -4,7 +4,7 @@
 // The decision is persisted before anything runs. A retry is queued only after its audit is confirmed on the forge, and only once.
 import { createHash, randomBytes } from 'node:crypto';
 import { metrics } from '../metrics.ts';
-import type { JobLedger } from '../store/jobs.ts';
+import type { DecisionRetryResult, JobLedger } from '../store/jobs.ts';
 import type { DecisionActor, DecisionRecord, DecisionRequest } from '../types/decision.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
@@ -46,7 +46,14 @@ export interface DecisionWorkflowDeps {
   forge: Forge;
   jobs: Pick<
     JobLedger,
-    'createDecision' | 'getDecision' | 'listDecisions' | 'updateDecision' | 'list' | 'persist' | 'recordAudit'
+    | 'createDecision'
+    | 'getDecision'
+    | 'listDecisions'
+    | 'updateDecision'
+    | 'commitDecisionRetry'
+    | 'list'
+    | 'persist'
+    | 'recordAudit'
   >;
   logger: Logger;
   now: () => number;
@@ -76,6 +83,18 @@ function versionRace(current: DecisionRecord | undefined, option: DecisionChoice
     return { outcome: 'conflict', reason: 'closed', record: current };
   }
   return { outcome: 'stale', reason: 'version', record: current };
+}
+
+// The hand-back kind a decision's reason names; any other reason names none, so the decision is not retried.
+function handbackKindOf(reason: string): HandbackKind | null {
+  switch (reason) {
+    case 'handback:blocker':
+      return 'blocker';
+    case 'handback:pushed_nothing':
+      return 'pushed_nothing';
+    default:
+      return null;
+  }
 }
 
 function validInput(input: ResolveInput): string | null {
@@ -191,7 +210,8 @@ export class DecisionWorkflow {
       return { outcome: 'conflict', reason: 'closed', record: current };
     if (current.version !== input.expectedVersion) return { outcome: 'stale', reason: 'version', record: current };
     if (option === 'retry') {
-      const blocker = await this.retryBlocker(current);
+      // The ledger check comes first and costs no forge call: a retry is only for the failed hand-back it was recorded for.
+      const blocker = this.sourceBlocker(current) ?? (await this.retryBlocker(current));
       if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
     }
     const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
@@ -361,6 +381,24 @@ export class DecisionWorkflow {
     return null;
   }
 
+  // A fresh retry needs the ledger job the decision was written for: the same issue run, still the failed hand-back of its kind, and the
+  // decision ID that this run and its generation (its start) give. A replacement with the same key does not pass, and no forge call is made.
+  private sourceBlocker(record: DecisionRecord): string | null {
+    const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
+    if (!run) return 'evidence_missing';
+    const job = this.deps.jobs.list().find((entry) => entry.key === run.id);
+    if (!job) return 'evidence_missing';
+    const event = job.event;
+    if (event.pull_request || event.bot) return 'evidence_mismatch';
+    if (event.repository.full_name !== record.repository || event.issue.number !== record.issue)
+      return 'evidence_mismatch';
+    if (job.status !== 'failed' || job.result !== 'handback') return 'evidence_mismatch';
+    const kind = handbackKindOf(record.reason);
+    if (!kind) return 'evidence_mismatch';
+    if (handbackDecisionId(record.repository, record.issue, job, kind) !== record.id) return 'evidence_mismatch';
+    return null;
+  }
+
   // The audit comment of a control answer: the option, the reason and a fixed actor name, and the marker. Its failure keeps the retry
   // unconfirmed, which reconcile retries, and never reaches the caller as a failed answer.
   private async auditComment(record: DecisionRecord, nonce: string, reason: string): Promise<boolean> {
@@ -386,8 +424,8 @@ export class DecisionWorkflow {
     }
   }
 
-  // Confirms the audit (for a control answer), then queues the retry once: the job of the hand-back goes back into the queue, and the
-  // continuation records that it did. A restart in between is repaired here, since the state is on the ledger.
+  // Confirms the audit (for a control answer), then queues the retry once: the job of the hand-back goes back into the queue and the
+  // continuation records that it did, in one ledger write. A restart in between is repaired here, since the claim is on the ledger.
   private async continueRetry(id: string): Promise<void> {
     if (this.busy.has(id)) return;
     this.busy.add(id);
@@ -408,23 +446,37 @@ export class DecisionWorkflow {
         this.deps.logger.error(record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + blocker);
         return;
       }
-      const jobKey = record.evidence[0]?.id;
+      const jobKey = (record.evidence ?? []).find((ref) => ref.type === 'run')?.id;
       const job = this.deps.jobs.list().find((entry) => entry.key === jobKey);
       if (!job) return this.setContinuation(id, { state: 'failed' });
       if (isWriting(job) || job.status === 'queued')
         return this.setContinuation(id, { state: 'resumed', jobId: job.key });
       if (job.status !== 'failed' || job.result !== 'handback') return this.setContinuation(id, { state: 'failed' });
-      Object.assign(job, {
-        status: 'queued',
-        handback_retry: undefined,
-        handback_push: undefined,
-        started: undefined,
-        conversation_id: undefined,
-        finished: undefined,
-        result: undefined,
-      });
-      await this.deps.jobs.persist(this.deps.now());
-      await this.setContinuation(id, { state: 'resumed', jobId: job.key });
+      // A replacement that reuses the key after the acceptance is not the failed run the decision names: it is never requeued.
+      if (this.sourceBlocker(record)) return this.setContinuation(id, { state: 'failed' });
+      // A failed write is logged and changes nothing; the claim stays on the ledger, and the next reconcile tries the same commit again.
+      let committed: DecisionRetryResult;
+      try {
+        committed = await this.deps.jobs.commitDecisionRetry(
+          id,
+          record.version,
+          { key: job.key, started: job.started },
+          this.deps.now(),
+        );
+      } catch (error) {
+        this.deps.logger.error(
+          record.repository + '#' + record.issue + ': the retry of ' + id + ' was not queued:',
+          (error as Error).message,
+        );
+        return;
+      }
+      if (!committed.ok) {
+        if (committed.reason === 'source_changed') return this.setContinuation(id, { state: 'failed' });
+        this.deps.logger.error(
+          record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + committed.reason,
+        );
+        return;
+      }
       metrics.inc('forgehands_decisions_total', { event: 'resumed' });
     } finally {
       this.busy.delete(id);

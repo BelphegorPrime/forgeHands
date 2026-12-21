@@ -53,11 +53,13 @@ import {
   runWatcherService,
   schedulerService,
   securityReviewService,
+  stateFilesService,
   ticketCleanupService,
   branchCleanupService,
   tracingService,
   waitKeeperService,
 } from '../runtime/tokens.ts';
+import type { StateFiles } from '../runtime/files.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
@@ -263,6 +265,7 @@ export class Dispatcher {
     @inject(revertKeeperService) revertKeeper: RevertKeeper,
     @inject(branchRefresherService) branchRefresher: BranchRefresher,
     @inject(idleReporterService) idleReporter: IdleReporter,
+    @inject(stateFilesService) files: StateFiles,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
@@ -290,6 +293,7 @@ export class Dispatcher {
       logger,
       secrets: () => this.secretValues(),
       ticketSource: () => (config.runHistoryTicketSnapshot ? this.forge : undefined),
+      files,
     });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
     this.providerBreaker = new ProviderBreaker(jobs, now, logger);
@@ -572,7 +576,7 @@ export class Dispatcher {
       logger,
       now,
       {
-        block: (event, text, why) => this.markForHuman(event, text, why),
+        block: (event, text, why, label) => this.markForHuman(event, text, why, {}, undefined, label),
         rounds: (event) => this.rounds(event),
         recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
@@ -986,8 +990,9 @@ export class Dispatcher {
     reason = 'other',
     facts: Partial<Facts> = {},
     onMarked?: () => void,
+    label?: HandOverOptions['label'],
   ): Promise<void> {
-    return this.ciOutcomes.markForHuman(event, text, reason, facts, onMarked);
+    return this.ciOutcomes.markForHuman(event, text, reason, facts, onMarked, label);
   }
 
   // A message for the human about the pull request (or, without one, the issue) of this event: kind handover, blocked, conflict or failed.

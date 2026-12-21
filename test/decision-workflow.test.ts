@@ -156,7 +156,7 @@ async function setup({ extra = {}, labels = ['ai:ready'] } = {}) {
       comment: { id: String(id), login: 'marcel' },
     };
   };
-  return { config, jobs, dispatcher, job, end, starts, forge, state, human, runs };
+  return { config, jobs, dispatcher, job, end, starts, forge, state, human, runs, send };
 }
 
 // Drives a run to its final hand-back: the blocker is the last comment of the run, and there is no escalation and no planner.
@@ -331,6 +331,76 @@ test('a retry whose audit comment failed is not queued until a reconcile confirm
   assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'resumed');
 });
 
+// A retry is answered: its resolution and claim are one write, and the queue write is the second. This makes only the queue write fail.
+// Returns the function that puts the real write back.
+function failQueueWrite(t) {
+  const write = t.jobs.write.bind(t.jobs);
+  t.jobs.write = async (now) => {
+    if (t.job.status === 'queued') throw new Error('disk full');
+    return write(now);
+  };
+  return () => {
+    t.jobs.write = write;
+  };
+}
+
+test('a retry whose queue write fails leaves the job failed and the claim unchanged, in memory and on disk, and one reconcile queues it once', async () => {
+  const t = await handedBack();
+  const restore = failQueueWrite(t);
+  const result = await t.dispatcher.onComment(t.human(9010, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(result, 'decision_accepted');
+  assert.equal(t.job.status, 'failed', 'the job is not queued in memory');
+  assert.equal(t.job.result, 'handback');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'claimed');
+  const reopened = new JobStore(t.jobs.file);
+  await reopened.load();
+  assert.equal(reopened.list()[0].status, 'failed', 'the job is not queued on disk');
+  assert.equal(reopened.getDecision(t.decision.id).continuation.state, 'claimed');
+  restore();
+  await t.dispatcher.decisions.reconcile();
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'resumed');
+  assert.equal(t.jobs.list().filter((job) => job.key === t.job.key && job.status === 'queued').length, 1);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 2, 'one fresh run starts');
+});
+
+test('a restart after the resolution but before the queue write queues the retry once, on the reopened ledger', async () => {
+  const t = await handedBack();
+  failQueueWrite(t);
+  await t.dispatcher.onComment(t.human(9011, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(t.job.status, 'failed');
+  const reopened = new JobStore(t.jobs.file);
+  await reopened.load();
+  const restarted = createDispatcher(t.config, reopened, t.send, quiet, () => clock);
+  await restarted.decisions.reconcile();
+  await restarted.decisions.reconcile();
+  const job = reopened.list()[0];
+  assert.equal(job.status, 'queued');
+  assert.equal(reopened.getDecision(t.decision.id).continuation.state, 'resumed');
+  assert.equal(reopened.list().filter((entry) => entry.key === t.job.key && entry.status === 'queued').length, 1);
+  await restarted.tick();
+  assert.equal(t.starts().length, 2, 'one fresh run starts after the restart');
+});
+
+test('a restart after the queue write finds one queued continuation and queues nothing more', async () => {
+  const t = await handedBack();
+  await t.dispatcher.onComment(t.human(9012, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(t.job.status, 'queued');
+  const reopened = new JobStore(t.jobs.file);
+  await reopened.load();
+  const restarted = createDispatcher(t.config, reopened, t.send, quiet, () => clock);
+  await restarted.decisions.reconcile();
+  const record = reopened.getDecision(t.decision.id);
+  assert.equal(record.continuation.state, 'resumed');
+  assert.equal(record.continuation.jobId, t.job.key);
+  assert.equal(reopened.list().filter((entry) => entry.key === t.job.key && entry.status === 'queued').length, 1);
+  await restarted.tick();
+  await restarted.tick();
+  assert.equal(t.starts().length, 2, 'the continuation starts one run and no second one');
+});
+
 test('a retry is refused when the branch head moved since the hand-back, and nothing is queued', async () => {
   const t = await handedBack();
   t.state.head = NEXT;
@@ -408,6 +478,80 @@ test('a retry is refused when the recorded run evidence is missing, names anothe
     assert.equal(t.state.comments.length, comments, 'no audit comment');
     assert.equal(t.job.status, 'failed');
   }
+});
+
+test('a retry is refused when the ledger job of its recorded run is not the failed hand-back it was written for, with no forge read', async () => {
+  const cases = [
+    [
+      'evidence_missing',
+      (t) =>
+        withRecord(t, (record) => {
+          record.evidence = [{ type: 'run', id: 'run:gone', sha: HEAD }];
+          record.provenance = 'run:gone';
+        }),
+    ],
+    ['evidence_mismatch', (t) => withRecord(t, (record) => (record.reason = 'handback:other'))],
+    ['evidence_mismatch', (t) => (t.job.event.issue.number = 27)],
+    ['evidence_mismatch', (t) => (t.job.event.repository.full_name = 'owner/other')],
+    ['evidence_mismatch', (t) => (t.job.event.pull_request = { number: 26 })],
+    ['evidence_mismatch', (t) => (t.job.event.bot = true)],
+    ['evidence_mismatch', (t) => (t.job.started = (t.job.started ?? 0) + 1)],
+    ['evidence_mismatch', (t) => (t.job.status = 'queued')],
+    ['evidence_mismatch', (t) => (t.job.result = 'error')],
+  ];
+  for (const [reason, change] of cases) {
+    const t = await handedBack();
+    change(t);
+    const comments = t.state.comments.length;
+    const calls = t.forge.calls.length;
+    const outcome = await t.dispatcher.decisions.resolve(
+      { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+      { type: 'control_token' },
+    );
+    assert.equal(outcome.outcome, 'blocked', reason);
+    assert.equal(outcome.reason, reason);
+    assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+    assert.equal(t.state.comments.length, comments, 'no audit comment');
+    assert.equal(t.forge.calls.length, calls, 'the ledger is checked without a forge read');
+    assert.equal(t.starts().length, 1, 'nothing is queued');
+  }
+});
+
+test('a retry is refused when the forge cannot read the branch head, and nothing is written or queued', async () => {
+  const t = await handedBack();
+  const real = t.forge.send;
+  t.forge.send = async (url, request) =>
+    request.method === 'GET' ? { ok: false, status: 503, json: async () => ({}) } : real(url, request);
+  const comments = t.state.comments.length;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'blocked');
+  assert.equal(outcome.reason, 'forge_unavailable');
+  assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+  assert.equal(t.jobs.listDecisions()[0].version, 1, 'the decision version is unchanged');
+  assert.equal(t.state.comments.length, comments, 'no audit comment');
+  assert.equal(t.starts().length, 1, 'nothing is queued');
+});
+
+test('a retry accepted before its audit is confirmed is never requeued for a replacement that reuses the job key', async () => {
+  const t = await handedBack();
+  t.dispatcher.decisions.deps.nonce = () => 'replaced';
+  t.state.failComments = true;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  assert.equal(t.job.status, 'failed');
+  // The ledger job is replaced under the same key: another start, so another generation.
+  t.job.started = (t.job.started ?? 0) + 1;
+  t.state.failComments = false;
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'failed', 'the replacement is not requeued');
+  assert.equal(t.starts().length, 1, 'no run is started for it');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'failed');
 });
 
 test('an unanswered decision expires after seven days, applies no option and starts nothing', async () => {

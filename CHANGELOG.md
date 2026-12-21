@@ -6,19 +6,37 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Reviewer model family policy (off by default).** `REVIEWER_FAMILY_POLICY` (`off`, `preferred` or `required`) decides whether the reviewer and the worker of a pull request must run on different model families. Only an attempt-bound field of the OpenHands API counts; until the deployed version provides one every attempt is `unknown`, which `preferred` reports and `required` holds.
+- **The repository-role credential policy is read from the mounted file.** `openHands.repositoryCredentials` in `config.yaml` is decoded and validated at start, and an invalid policy stops the start with a message that names the entry and role, never a value. It is not read from the environment, it is restart-only, and dispatch does not use it yet.
 - **Rollout outcome of a deployment proposal.** With `gitops` set in `RELEASE_REPOS`, ForgeHands reads the merged deployment's commit status from the configured publisher and records success, failure, or only the merge (`configuration_merged`). A merge alone never counts as success.
 - **Human blockers in the decision inbox.** With `DECISION_INBOX=1`, a ticket that waits for a human after a hand-back, and a pull request the watchdog found blocked, appear in `/api/decisions`, the status page and the Decisions page as read-only rows with no options. They never take an answer.
 - **Labels created at start.** ForgeHands creates the labels its configuration names (route labels, blocked, hold, approved, changes and the other operator labels) on every repository in `ALLOWED_REPOS` when it starts. Labels that exist keep their colour and description; none are removed.
 - **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.
 - **Scope request outcomes are counted.** `forgehands_scope_requests_total{outcome}` counts each committed `requested`, `extended` or `blocked` change of a worker's request for more ticket files, once per change; no path, issue, repository or reason is in a label.
-- **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run. Runs still check out the default branch until the checkout reads the stored branch.
+- **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run.
+
+### Changed
+
+- **The dashboard WebSocket is capped and sends changes only.** `DASHBOARD_WS_MAX_CLIENTS` (default `50`, `1` to `1000`) limits the clients connected to `/dashboard/ws` at once; the next one is refused after the handshake with close code `1013`. A client gets a snapshot only when the status changed since the last one it was sent, checked every three seconds; the message format is unchanged.
+- **The ticket watchdog calls the human with `ai:needs-human` only.** After `NEEDS_HUMAN_RUNS` (default 3) runs in a row end without a delivery, the ticket gets `NEEDS_HUMAN_LABEL` (default `ai:needs-human`), one comment and no more runs; the second stall no longer sets `ai:blocked`. The tickets are listed in `/status.json` as `needs_human`.
+- **The status page and the dashboard send security headers.** Their HTML responses carry a `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`; the status page's inline style moved to a stylesheet allowed by hash. JSON responses are unchanged.
+
+- **A worker ticket over the size budget goes back to the planner before any run.** A ticket that lists more than 3 files in `Files` or more than 6 steps in `Steps` breaks the new ticket pre-flight rule 7: its comment names the count and it goes to `SPLIT_LABEL`, or to `NEEDS_HUMAN_LABEL` when it is already a slice of a split that reached `SPLIT_DEPTH`.
 
 ### Fixed
 
+- **The log masks secrets inside message text.** A message, including the text of an error from the forge or OpenHands, passes through the same redaction as run comments, so a token or a `password=` pair in it is written as `[redacted]`; a normal message is unchanged.
+- **AGENT_SECRETS refuses every server secret.** Only `CONTROL_TOKEN` was refused before. Now the start stops when `AGENT_SECRETS` names `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `OPENHANDS_API_KEY` or another server secret, so no agent receives ForgeHands' own credentials. `FORGE_TOKEN` stays allowed.
+- **The ledger and delivery store sync their temporary file before the rename.** A power loss could publish a new `jobs.json` whose contents had not reached the disk; the temporary file is now synced, then the directory, as the configuration file already was.
+- **The previous ledger generation is kept as a `.bak` file, and a damaged ledger names it on start.** Before each save the replaced `jobs.json` or `deliveries.json` is copied to `<file>.bak`, so a corrupt file no longer leaves nothing to restore. A start that cannot read a ledger stops with a message that says how to restore the `.bak` copy by hand; nothing is restored automatically.
+- **A worker run checks out its ticket's Base branch.** The run's prompt names the stored branch and tells the worker to check it out, branch from it and open the pull request against it; a ticket without a `Base:` line still works on the default branch.
 - **A decision retry is refused when its recorded policy or run evidence does not match.** A retry of a decision written under another hand-back policy, or whose run reference names another head or run, is refused (`policy_changed`, `evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
+- **A decision retry is checked against the ledger run it was written for.** A retry whose recorded run is missing from the ledger, is not the failed hand-back of that issue, or has a different run generation is refused (`evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
+
 - **A competing decision answer is a conflict.** When two answers to the same decision race, the one that loses gets `409 conflict` instead of a generic `stale`, so the caller can tell it apart from an out-of-date version.
+- **A decision retry is queued only for the failed run it names.** A retry accepted while its audit comment was still pending is checked against the ledger job again before it is requeued, so a replacement job that reuses the key is never requeued. A hand-back decision whose run cannot be verified now fails closed.
 
 ## 1.0.0-rc.10
 

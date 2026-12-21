@@ -1,15 +1,69 @@
 import { FORGES } from '../../forge/index.ts';
+import type { ForgeInstance } from '../../forge/instances.ts';
 import type { ForgeKind } from '../../types/forge.ts';
 import type { Config, Logger } from '../../types.ts';
 import { parseDirectConfig } from './direct.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
-import { statusPublicOf } from './operations.ts';
+import { statusCookieSecureOf, statusPublicOf } from './operations.ts';
 import { REPO, wholeOf } from './primitives.ts';
 import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
 import { parseScheduleTimezone } from './schedule.ts';
+import { parseRepositoryCredentials } from './repository-credentials.ts';
+import { assertAgentSecretsNameNoServerSecret } from './server-secrets.ts';
+
+/** Settings that only the trusted mounted file can supply. The environment never fills them, so a leftover variable has no effect. */
+export type TrustedFileSettings = {
+  /** openHands.repositoryCredentials as written in the file, before it is decoded. */
+  repositoryCredentials?: unknown;
+  /** The forge servers of the file's forges list, as resolveForgeInstances returned them. */
+  forgeInstances?: readonly ForgeInstance[];
+};
+
+// Fixed secrets of the process: no repository role may use their names or their values.
+const FIXED_SECRET_NAMES = [
+  'FORGE_TOKEN',
+  'FORGE_WEBHOOK_SECRET',
+  'FORGEJO_TOKEN',
+  'FORGEJO_WEBHOOK_SECRET',
+  'OPENHANDS_API_KEY',
+  'OPENHANDS_WEBHOOK_SECRET',
+  'CONTROL_TOKEN',
+  'STATUS_TOKEN',
+  'PRIORITY_CONTROL_FORGE_TOKEN',
+  'EPIC_REVIEWER_METADATA_TOKEN',
+] as const;
+
+// Builds the map that parseRepositoryCredentials refuses: each reserved binding name with every value it resolves to. The lists come from
+// the parsed structures (forge instances, Epic reviewer key secrets and the resolved AGENT_SECRETS), so nothing is parsed twice.
+function reservedBindings(
+  env: NodeJS.ProcessEnv,
+  secretEnv: NodeJS.ProcessEnv,
+  instances: readonly ForgeInstance[],
+  reviewers: ReadonlyMap<string, { keySecret: string }>,
+  agentSecrets: Readonly<Record<string, string>>,
+): Map<string, string[]> {
+  const reserved = new Map<string, string[]>();
+  const reserve = (name: string, ...values: (string | undefined)[]) => {
+    const list = reserved.get(name) ?? [];
+    for (const value of values) if (value) list.push(value);
+    reserved.set(name, list);
+  };
+  for (const name of FIXED_SECRET_NAMES) reserve(name, env[name], secretEnv[name]);
+  for (const instance of instances) {
+    reserve(instance.tokenEnv, instance.token);
+    reserve(instance.webhookSecretEnv, instance.webhookSecret);
+  }
+  for (const reviewer of reviewers.values()) reserve(reviewer.keySecret, secretEnv[reviewer.keySecret]);
+  // AGENT_SECRETS are stored under their FORGEJO_ alias; both spellings are reserved, so a forge alias cannot be bound either.
+  for (const [name, value] of Object.entries(agentSecrets)) {
+    reserve(name, value);
+    reserve(name.replace(/^FORGEJO_/, 'FORGE_'), value);
+  }
+  return reserved;
+}
 
 // Settings removed in 1.0.0, with what to set instead. One that is still set stops the start: ignoring it would leave the forge unconfigured
 // (an old name of the URL, token or secret) or change behaviour unnoticed (a switch that was set to 0).
@@ -27,6 +81,7 @@ export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   _logger: Logger = console,
   secretEnv: NodeJS.ProcessEnv = env,
+  trusted: TrustedFileSettings = {},
 ): Config {
   for (const [name, instead] of Object.entries(REMOVED)) {
     if (env[name] !== undefined && env[name] !== '')
@@ -121,8 +176,13 @@ export function loadConfig(
     throw new Error('CONTROL_TOKEN must be at least 16 characters and contain no whitespace');
   if (controlToken !== null && controlToken === statusToken)
     throw new Error('CONTROL_TOKEN must differ from STATUS_TOKEN');
-  if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'CONTROL_TOKEN'))
-    throw new Error('CONTROL_TOKEN must not be listed in AGENT_SECRETS');
+  // Every server secret is refused in AGENT_SECRETS, not only CONTROL_TOKEN: the agents would otherwise hold ForgeHands' own credentials.
+  assertAgentSecretsNameNoServerSecret(
+    (env.AGENT_SECRETS ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
   const priorityLoginRaw = env.PRIORITY_CONTROL_LOGIN || '';
   const priorityToken = env.PRIORITY_CONTROL_FORGE_TOKEN || '';
   const priorityLabels = parsePriorityLabels(env.PRIORITY_LABELS);
@@ -157,6 +217,8 @@ export function loadConfig(
     throw new Error(
       'STATUS_PUBLIC=1 opens the status page to everybody, STATUS_TOKEN protects it: set one of them, not both',
     );
+  // The status session cookie is Secure on a TLS socket; behind a TLS-terminating proxy the operator sets STATUS_COOKIE_SECURE=1.
+  const statusCookieSecure = statusCookieSecureOf(env.STATUS_COOKIE_SECURE);
   const dataFile = env.DATA_FILE || './data/deliveries.json';
   const common = {
     log: parseLogging(env),
@@ -168,6 +230,7 @@ export function loadConfig(
     statusToken,
     controlToken,
     statusPublic,
+    statusCookieSecure,
     dataFile,
     port,
     host: env.HOST || '0.0.0.0',
@@ -183,7 +246,7 @@ export function loadConfig(
     splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
   };
 
-  return parseDirectConfig(env, secretEnv, common, {
+  const direct = parseDirectConfig(env, secretEnv, common, {
     forgeUrl,
     forgeToken,
     humanLogin,
@@ -192,4 +255,9 @@ export function loadConfig(
     epicReviewers,
     epicReviewerMetadataToken,
   });
+  // Absent unless the trusted file sets it: the policy is restart-only and no environment variable can enable it.
+  if (trusted.repositoryCredentials === undefined) return direct;
+  const reserved = reservedBindings(env, secretEnv, trusted.forgeInstances ?? [], epicReviewers, direct.agentSecrets);
+  const repositoryCredentials = parseRepositoryCredentials(trusted.repositoryCredentials, secretEnv, reserved);
+  return repositoryCredentials ? { ...direct, repositoryCredentials } : direct;
 }

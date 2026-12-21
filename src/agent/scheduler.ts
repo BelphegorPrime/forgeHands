@@ -41,16 +41,28 @@ import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
-import { managedReviewerSecrets } from './epic-reviewer-start.ts';
+import {
+  credentialRoleOf,
+  enrolledRoutingHold,
+  enrolledStartSecrets,
+  managedReviewerSecrets,
+} from './epic-reviewer-start.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
 import type { Nudger } from './nudge.ts';
-import type { TicketPreflight } from './preflight.ts';
+import { iterationLimitOf, type TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import { isHeldRelease } from './release-admission.ts';
+import {
+  acquireRepositoryGrant,
+  type RepositoryGrant,
+  type RepositoryGrantBroker,
+  type RepositoryGrantBrokers,
+  revokeRepositoryGrant,
+} from './repository-grant.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import { stallLine } from './review-sweep.ts';
 import type { RunHistory } from './run-history.ts';
@@ -209,8 +221,15 @@ export interface SchedulerHost {
   usedFor(event: ForgeEvent, kind: RouteKind | undefined): number;
 }
 
+// ForgeHands runs one forge instance today, so its grant brokers are keyed by this name until a repository is routed to an instance (epic #1412).
+const REPOSITORY_GRANT_INSTANCE = 'default';
+
 export class Scheduler {
   host: SchedulerHost;
+  // The brokers of the trusted forge instances, read at each start; an empty map refuses every broker-required role.
+  private readonly grantBrokers: RepositoryGrantBrokers;
+  // Whether enrolled repositories are routed to their forge instance (epic #1412). It is off until that exists, so an enrolled start is held.
+  private readonly instanceRouted: boolean;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   // The control transitions (holds and releases) recorded per job id, see noteControlGate.
   controlTransitions = new Map<string, number>();
@@ -245,6 +264,19 @@ export class Scheduler {
     return { previousHead: previous.head, firstHead, blockingFindings };
   }
 
+  // A failed read is logged and returns undefined; the caller refuses the run, since a default-branch prompt would be the wrong base.
+  private async pullBaseOf(event: Job['event']): Promise<string | undefined> {
+    const pr = event.pull_request;
+    if (!pr || !this.host.config.forgeAccess) return undefined;
+    try {
+      const pull = await this.host.forge.getPull(event.repository.full_name, pr.number);
+      return pull?.base?.ref || undefined;
+    } catch (error) {
+      this.host.logger.error('could not read the base of #' + pr.number + ':', error.message);
+      return undefined;
+    }
+  }
+
   private revertContext(event: Job['event']) {
     const ref = event.pull_request?.head_ref;
     if (!ref || !REVERT_BRANCH.test(ref)) return null;
@@ -260,8 +292,10 @@ export class Scheduler {
     };
   }
 
-  constructor(host: SchedulerHost) {
+  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map(), instanceRouted = false) {
     this.host = host;
+    this.grantBrokers = grantBrokers;
+    this.instanceRouted = instanceRouted;
   }
 
   /**
@@ -907,16 +941,10 @@ export class Scheduler {
         let head: string | undefined;
         if (this.host.config.forgeAccess) {
           try {
-            const pull = await this.host.forge.getPull(
-              job.event.repository.full_name,
-              job.event.pull_request.number,
-            );
+            const pull = await this.host.forge.getPull(job.event.repository.full_name, job.event.pull_request.number);
             head = pull?.head?.sha;
           } catch (error) {
-            this.host.logger.error(
-              'could not read the head of #' + job.event.pull_request.number + ':',
-              error.message,
-            );
+            this.host.logger.error('could not read the head of #' + job.event.pull_request.number + ':', error.message);
           }
         }
         if (!head) return false;
@@ -956,6 +984,16 @@ export class Scheduler {
       }
       managedReviewer = { profile: entry.profile, secrets };
     }
+    // The base a run works against: a pull request's is the forge's answer for it, a ticket's is the one stored at admission.
+    // A pull request run whose base cannot be read is refused here, before a trial is claimed and before any prompt is built.
+    const base = job.event.pull_request ? await this.pullBaseOf(job.event) : job.base_branch;
+    if (job.event.pull_request && !base) {
+      Object.assign(job, { status: 'done', finished: now, result: 'pr_base_unreadable' });
+      this.host.logger.error(
+        job.key + ': pull request run held: its base cannot be read, so nothing is pushed or rebased',
+      );
+      return true;
+    }
     // Only one start may be the half-open trial: claim it before the route is picked and any start side effect, so that a second job
     // in the same pass stays queued. A dry run starts nothing and admits nothing.
     const trial = !dry && this.host.cloneBreaker.holds() && this.host.cloneBreaker.trialReady();
@@ -976,6 +1014,67 @@ export class Scheduler {
       metrics.inc('forgehands_escalated_rounds_total');
     }
     const { route: effective, fellBack, providerFallback } = this.host.effectiveRoute(job, now);
+    // An enrolled repository gets only its dedicated role credential, so its role is judged from the original and the effective route
+    // before any start side effect. A held start leaves the job queued and no OpenHands request is sent.
+    let enrolledSecrets: Record<string, string> | undefined;
+    // The grant of a broker-required role. It is revoked when the start does not reach OpenHands (see releaseGrant below).
+    let grantLease: { broker: RepositoryGrantBroker; grantId: string } | undefined;
+    const releaseGrant = async () => {
+      const lease = grantLease;
+      grantLease = undefined;
+      if (lease)
+        await revokeRepositoryGrant(lease.broker, lease.grantId, (line) =>
+          this.host.logger.error(job.key + ': ' + line),
+        );
+    };
+    const credentialEntry = this.host.config.repositoryCredentials?.get(repository.toLowerCase());
+    if (credentialEntry) {
+      const log = (line: string) => this.host.logger.error(job.key + ': ' + line);
+      // Held before the grant request below, so no broker is asked for a start that cannot run.
+      const routing = enrolledRoutingHold(this.instanceRouted);
+      if (routing) {
+        log('start held, repository credentials: ' + routing.reason);
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        return false;
+      }
+      const planner = this.host.isPlannerLabel(job.label);
+      const role = credentialRoleOf({ kind: route.kind, planner, managed });
+      const effectiveRole = credentialRoleOf({ kind: effective.kind, planner, managed });
+      // A broker-required role gets a grant only from a broker of this instance. A dry run asks no forge for one, so it stays held.
+      let grant: RepositoryGrant | undefined;
+      const broker = this.grantBrokers.get(REPOSITORY_GRANT_INSTANCE);
+      if (role && role === effectiveRole && !dry && broker && credentialEntry[role]?.mode === 'broker-required') {
+        const acquired = await acquireRepositoryGrant({
+          brokers: this.grantBrokers,
+          request: { instance: REPOSITORY_GRANT_INSTANCE, repository: repository.toLowerCase(), role },
+          now: this.host.now,
+          log,
+        });
+        if (!acquired.ok) {
+          log('start held, repository credentials: ' + acquired.reason);
+          if (trial) await this.host.abandonCloneTrial(job.id);
+          return false;
+        }
+        grant = acquired.grant;
+        grantLease = { broker, grantId: grant.id };
+      }
+      const decision = enrolledStartSecrets({
+        entry: credentialEntry,
+        role,
+        effectiveRole,
+        forgeUrl: this.host.config.forgeAccess?.url,
+        tokenName: forgeTraits(this.host.config).tokenSecret,
+        gitConfigGlobal,
+        grant,
+      });
+      if (!decision.ok) {
+        log('start held, repository credentials: ' + decision.reason);
+        await releaseGrant();
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        return false;
+      }
+      enrolledSecrets = decision.secrets;
+    }
     job.fell_back = fellBack;
     if (fellBack)
       this.host.logger.error(
@@ -1085,7 +1184,8 @@ export class Scheduler {
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
       agent_profile_id: managedReviewer ? managedReviewer.profile : effective.profile,
-      max_iterations: route.maxIterations,
+      // An extended run (see iterationStep) gets twice its route's limit once; every other run gets the limit of its route.
+      max_iterations: iterationLimitOf(route.maxIterations, job),
       tags: {
         source: 'forgehands',
         ...(job.event.bot ? { bot: 'dependency' } : { issue: String(job.event.issue.number) }),
@@ -1117,6 +1217,7 @@ export class Scheduler {
                 laterReview,
                 this.revertContext(job.event),
                 history,
+                base,
               ) +
               handbackLine(job) +
               stallLine(job.event) +
@@ -1127,7 +1228,14 @@ export class Scheduler {
     };
     if (route.maxBudget) body.max_budget_per_run = route.maxBudget;
     // A managed Epic review gets its allowlist and nothing else: no agent secret and no route token is looked at.
-    if (managedReviewer) {
+    if (enrolledSecrets) {
+      body.secrets = Object.fromEntries(
+        Object.entries(enrolledSecrets).map(([name, value]) => [
+          name,
+          { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' },
+        ]),
+      );
+    } else if (managedReviewer) {
       body.secrets = Object.fromEntries(
         Object.entries(managedReviewer.secrets).map(([name, value]) => [
           name,
@@ -1191,6 +1299,7 @@ export class Scheduler {
     let auditAttempt = '';
     let auditRevision: string | undefined;
     let startRejected = false;
+    let postAttempted = false;
     let dispatchOutcomeRecorded = false;
     try {
       const roundStartHead =
@@ -1206,6 +1315,7 @@ export class Scheduler {
         : 'held';
       if (admission === 'held') {
         if (trial) await this.host.abandonCloneTrial(job.id);
+        await releaseGrant();
         delete job.fell_back;
         return false;
       }
@@ -1241,6 +1351,7 @@ export class Scheduler {
         // No request was sent. Cancel only the leases this invocation actually acquired.
         if (providerTrial) await this.host.providerBreaker.abandon(effective.tier, job.id).catch(() => undefined);
         if (trial) await this.host.abandonCloneTrial(job.id).catch(() => undefined);
+        await releaseGrant();
         delete job.fell_back;
         delete job.deps_before;
         delete job.local_parent_deps;
@@ -1252,6 +1363,7 @@ export class Scheduler {
       let outcome: 'confirmed' | 'client_error' | 'unconfirmed' = 'unconfirmed';
       const startSpan = this.host.tracing.start('openhands.start', jobSpan.context, this.host.now());
       try {
+        postAttempted = true;
         const response = await this.host.api(
           'POST',
           '/api/conversations',
@@ -1351,6 +1463,9 @@ export class Scheduler {
       if (providerTrial && !providerConfirmed && definitiveProviderStartRejection)
         await this.host.providerBreaker.abandon(effective.tier, job.id);
       if (trial && !confirmed) await this.host.abandonCloneTrial(job.id);
+      // A grant is revoked only when the start did not run: a refusal, or a failure before the request went out. An ambiguous request keeps
+      // its grant, which the forge expires.
+      if (!postAttempted || startRejected) await releaseGrant();
       job.attempts += 1;
       job.error = error.message;
       this.host.logger.error('starting conversation for ' + job.key + ' failed:', error.message);

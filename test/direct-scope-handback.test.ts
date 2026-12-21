@@ -51,7 +51,12 @@ function setup({ custom = {}, extra = {}, identity = () => undefined } = {}) {
   const api = fakeApi();
   const forge = fakeForgejo({
     ['GET ' + API + '/issues/1/dependencies']: [],
-    ['GET ' + API + '/pulls/34']: { state: 'open', merged: false, head: { sha: 'a'.repeat(40) } },
+    ['GET ' + API + '/pulls/34']: {
+      state: 'open',
+      merged: false,
+      head: { sha: 'a'.repeat(40) },
+      base: { ref: 'main' },
+    },
   });
   const dispatcher = createDispatcher(
     config,
@@ -198,6 +203,7 @@ const sameRepoPull = (number = 34, head = BASE, repo = 'owner/hello') => ({
   state: 'open',
   merged: false,
   updated_at: '2026-01-01T00:00:00Z',
+  base: { ref: 'main' },
   head: { ref: 'ai/issue-1', sha: head, repo: { full_name: repo } },
 });
 

@@ -180,6 +180,7 @@ function buildPullRequestPrompt(
   checks: CheckFacts | null,
   laterReview: LaterReviewContext | undefined,
   revert: RevertContext | null,
+  base?: string,
 ): string {
   const { repository, issue, label, sender } = event;
   // Present on every event that reaches this builder (see buildPrompt); `ci` only on CI events.
@@ -243,9 +244,13 @@ function buildPullRequestPrompt(
       agent.secrets +
       '; never print them). If that directory exists from an earlier run, delete it and clone again.'
     : 'Work in a fresh clone of the repository at ' + dir + '.';
-  const never = repository.default_branch
-    ? 'Default branch: ' + repository.default_branch + '. Never push to it, never merge.'
-    : 'Never push to the default branch and never merge.';
+  // The base is the forge's answer for this pull request (PR base.ref), so the rules name it when it is not the default branch.
+  const never = [
+    repository.default_branch
+      ? 'Default branch: ' + repository.default_branch + '. Never push to it, never merge.'
+      : 'Never push to the default branch and never merge.',
+    ...pullBaseLines(base, repository.default_branch),
+  ].join(' ');
   const reading =
     'the reviews and their comments (GET ' +
     agent.pullReviews(pr.number) +
@@ -572,20 +577,23 @@ function buildPullRequestPrompt(
     ].join('\n');
   }
   if (mode === 'conflict') {
-    const branch = repository.default_branch || 'the default branch';
+    // A pull request on another base is rebased onto that base, and the default branch's tip (base_sha) is not named for it.
+    const onOtherBase = Boolean(base) && base !== repository.default_branch;
+    const branch = onOtherBase ? String(base) : repository.default_branch || 'the default branch';
     return [
       where +
         ' Its branch conflicts with ' +
         branch +
-        ' (which moved to ' +
-        String(event.base_sha || '').slice(0, 8) +
-        '). Resolve the conflict.',
+        (onOtherBase ? '' : ' (which moved to ' + String(event.base_sha || '').slice(0, 8) + ')') +
+        '. Resolve the conflict.',
       clone,
       never,
       ...checkBlock,
       'Do this, in order:',
       '1. Check out the branch ' + pr.head_ref + ' and fetch: `git fetch origin`.',
-      '2. Rebase the branch onto the default branch: `git rebase origin/' +
+      '2. Rebase the branch onto ' +
+        (onOtherBase ? 'its base branch ' + branch : 'the default branch') +
+        ': `git rebase origin/' +
         branch +
         '`. This is the one kind of run in which a rebase and a force push are allowed. Resolve every conflict so that the purpose of the pull request stays (its acceptance criteria are in the issue: GET ' +
         agent.issue(issue.number) +
@@ -768,7 +776,8 @@ function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
 // forward: the revert is the fix, and a revert that cannot be done is said on the original pull request.
 function buildRevertPrompt(event: ForgeEvent, config: DirectConfig): string {
   const { repository, issue, ci } = event;
-  const branch = repository.default_branch || 'the default branch';
+  // The branch the red run ran on (a release branch or the default branch): the revert goes back onto that branch, not onto the default one.
+  const branch = ci?.branch || repository.default_branch || 'the default branch';
   const sha = ci!.commit_sha;
   const number = issue.number;
   const agent = agentApi(config, repository.full_name);
@@ -1071,10 +1080,47 @@ export function buildPrompt(
   laterReview?: LaterReviewContext,
   revert: RevertContext | null = null,
   history?: PromptHistory,
+  base?: string,
 ): string {
   const block = historyBlockLines(history).join('\n');
-  const variant = buildVariantPrompt(event, config, checks, notes, laterReview, revert) + (block ? '\n\n' + block : '');
+  const variant =
+    buildVariantPrompt(event, config, checks, notes, laterReview, revert, base) + (block ? '\n\n' + block : '');
   return isManagedEpic(event, config) ? variant : variant + '\n' + GIT_AUTH_RULE;
+}
+
+// A ticket with a Base: branch works on that branch, not the default branch. The name comes from the forge's answer at admission, so it is quoted as data.
+function baseBranchLines(base: string | undefined, defaultBranch: string | null, number: number): string[] {
+  if (!base || base === defaultBranch) return [];
+  const name = JSON.stringify(base);
+  return [
+    'Base branch: ' +
+      name +
+      ' (the Base: line of the ticket). Check it out after cloning: `git fetch origin ' +
+      base +
+      '` and then `git checkout -B ' +
+      base +
+      ' origin/' +
+      base +
+      '`, and verify that `git rev-parse --abbrev-ref HEAD` prints ' +
+      name +
+      '. Branch ' +
+      agentBranch(number) +
+      ' from it and open the draft pull request against ' +
+      name +
+      ', and never push to ' +
+      name +
+      '. If the checkout fails, stop and report it; do not work on the default branch instead.',
+  ];
+}
+
+// A pull request whose base is not the default branch is compared and rebased against that base. The name is the forge's answer for the pull request, quoted as data; the text of the pull request never sets it.
+function pullBaseLines(base: string | undefined, defaultBranch: string | null): string[] {
+  if (!base || base === defaultBranch) return [];
+  return [
+    'Base branch of this pull request: ' +
+      JSON.stringify(base) +
+      '. Its diff and any comparison are against that branch, and a rebase goes onto it, never onto another branch. Never push to it either.',
+  ];
 }
 
 function buildVariantPrompt(
@@ -1084,11 +1130,12 @@ function buildVariantPrompt(
   notes: string[],
   laterReview?: LaterReviewContext,
   revert: RevertContext | null = null,
+  base?: string,
 ): string {
   if (isManagedEpic(event, config)) return buildManagedEpicPrompt(event, config);
   if (event.type === 'epic.done') return buildEpicPrompt(event, config);
   if (event.type === 'ci.main_failure') return buildRevertPrompt(event, config);
-  if (event.pull_request) return buildPullRequestPrompt(event, config, checks, laterReview, revert);
+  if (event.pull_request) return buildPullRequestPrompt(event, config, checks, laterReview, revert, base);
   const { repository, issue, label, sender } = event;
   const trusted = trustedLogins(event, config);
   const agent = agentApi(config, repository.full_name);
@@ -1133,6 +1180,7 @@ function buildVariantPrompt(
     repository.default_branch
       ? 'Default branch: ' + repository.default_branch + '. Never push to it.'
       : 'Never push to the default branch.',
+    ...baseBranchLines(base, repository.default_branch, issue.number),
     'Before you start, in this order:',
     '1. Read the comments of the issue' +
       (issue.comments ? ' (' + issue.comments + ' so far)' : '') +

@@ -202,3 +202,17 @@ test('an active tracing span supplies real ids to the log line', async () => {
     await tracing.shutdown();
   }
 });
+
+test('a secret value inside a message string is masked, and a normal message is unchanged', () => {
+  const memory = memorySink();
+  const logger = createLogger({ sink: memory.sink, level: 'info', now: fixedNow });
+  const token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
+  logger.error('forge call failed:', new Error(`401 for token ${token}`));
+  logger.warn('request failed, password=hunter2 in the query');
+  logger.info('dispatch started for owner/repo issue 12 at 3 retries');
+  const [failed, leaked, normal] = memory.parsed();
+  assert.equal(failed.msg, 'forge call failed: Error: 401 for token [redacted]');
+  assert.equal(leaked.msg, 'request failed, password=[redacted] in the query');
+  assert.equal(normal.msg, 'dispatch started for owner/repo issue 12 at 3 retries');
+  assert.ok(!memory.lines.some(({ line }) => line.includes(token) || line.includes('hunter2')));
+});

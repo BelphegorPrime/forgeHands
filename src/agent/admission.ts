@@ -177,6 +177,17 @@ export class Admission {
       event.type.startsWith('issues.')
     )
       await this.host.endOriginalPull(event, label);
+    // A pull request's job carries the base the forge reports for it, read now and stored with the job (a deferred one too). An unreadable target
+    // refuses it, the way a ticket's unconfirmed Base does; the ticket's own Base line never applies to a pull request.
+    let baseBranch: string | undefined;
+    if (event.pull_request && kind !== 'release' && !this.host.isPlannerLabel(label)) {
+      const resolved = await this.resolvePullBase(event);
+      if (resolved.kind === 'refused') {
+        this.host.auditDelivery(event, 'route', 'rejected', resolved.reasonCode, label);
+        return { status: resolved.status };
+      }
+      baseBranch = resolved.branch;
+    }
     if (event.ci) {
       // While an agent still works on the issue (it will push again) the outcome is not acted on, but kept: it is looked at again
       // when that run ends (see releaseDeferred), because CI often finishes seconds before the agent's last step.
@@ -194,6 +205,7 @@ export class Admission {
           event: { ...event, label },
           status: 'waiting',
           waiting_for_run: true,
+          ...(baseBranch ? { base_branch: baseBranch } : {}),
           created: this.host.now(),
         });
         this.host.rememberOrigin(deferred);
@@ -234,7 +246,6 @@ export class Admission {
     )
       return { status: 'ticket_rejected' };
     // The branch a worker's ticket is for is resolved here, before any job is stored, so a queued or waiting job keeps the branch it was admitted on.
-    let baseBranch: string | undefined;
     if (!event.pull_request && kind === 'issue' && !this.host.isPlannerLabel(label)) {
       const resolved = await this.resolveWorkerBase(event);
       if (resolved.kind === 'refused') {
@@ -321,5 +332,22 @@ export class Admission {
     return tip
       ? { kind: 'ok', branch: directive.branch }
       : { kind: 'refused', status: 'base_unavailable', reasonCode: 'unknown' };
+  }
+
+  // A pull request's base is the target the forge reports for it. The default branch is never put in its place: a pull request on a release
+  // branch run against the default branch would be reviewed and rebased against the wrong code.
+  private async resolvePullBase(
+    event: ForgeEvent,
+  ): Promise<{ kind: 'ok'; branch: string } | { kind: 'refused'; status: string; reasonCode: AuditReasonCode }> {
+    const number = event.pull_request!.number;
+    let branch: string | undefined;
+    try {
+      const pull = await this.host.forge().getPull(event.repository.full_name, number);
+      const ref = pull?.base?.ref;
+      branch = typeof ref === 'string' && ref ? ref : undefined;
+    } catch (error) {
+      this.host.logger().error('could not read the base of #' + number + ':', (error as Error)?.message);
+    }
+    return branch ? { kind: 'ok', branch } : { kind: 'refused', status: 'base_unavailable', reasonCode: 'unknown' };
   }
 }

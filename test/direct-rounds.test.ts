@@ -111,9 +111,11 @@ test('an action of the human on the pull request starts the rounds again and lif
     const body =
       request.method === 'GET' && new URL(url).pathname.endsWith('/issues/34/labels')
         ? [{ id: 9, name: 'ai:blocked' }]
-        : request.method === 'GET'
-          ? []
-          : { id: 77 };
+        : request.method === 'GET' && /\/pulls\/\d+$/.test(new URL(url).pathname)
+          ? { base: { ref: 'main' } }
+          : request.method === 'GET'
+            ? []
+            : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
   const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);

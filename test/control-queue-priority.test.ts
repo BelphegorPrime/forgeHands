@@ -122,14 +122,17 @@ test('operator priority writes need their own Forgejo identity, bearer and expli
     { ALLOWED_SENDERS: 'marcel,priority-bot' },
     { PRIORITY_CONTROL_LOGIN: 'marcel' },
     { PRIORITY_CONTROL_FORGE_TOKEN: controlToken },
-    { AGENT_SECRETS: 'PRIORITY_CONTROL_FORGE_TOKEN' },
   ])
     assert.throws(() => loadConfig(env({ ...enrollment, ...extra })), /dedicated Forgejo identity/);
 });
 
 test('authorization and scope fail closed without contacting the forge', async (t) => {
   const { get, post, states } = await serve(t);
-  for (const headers of [{}, { authorization: 'Bearer ' + statusToken }, { cookie: statusSessionCookie(statusToken) }])
+  for (const headers of [
+    {},
+    { authorization: 'Bearer ' + statusToken },
+    { cookie: statusSessionCookie(statusToken, 'A'.repeat(22)) },
+  ])
     assert.equal((await get(headers)).status, 401);
   assert.equal((await get(permitted)).status, 200);
   assert.equal((await post({ repository: 'outside/repo' })).status, 400);

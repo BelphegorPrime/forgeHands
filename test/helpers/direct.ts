@@ -13,7 +13,7 @@ import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
 import { metrics as tierMetrics } from '#src/metrics.js';
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createDispatcher as newDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { buildStatus, renderStatus } from '#src/server/status.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -34,6 +34,8 @@ export const ctx = {
   appCount: 0,
   commentRuns: 0,
   commentDeliveries: 0,
+  // Every dispatcher a test built, so afterEach can wait for the passes it left running.
+  dispatchers: [],
 };
 
 export const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -75,6 +77,11 @@ export function fakeApi() {
       if (ctx.failStarts) return { ok: false, status: 503 };
       return { ok: true, status: 201, json: async () => ({ id: 'conv-' + ctx.calls.length }) };
     }
+    // A pull request read answers with its base: the default branch, unless a test gives another one (see pullBaseOf).
+    if (request.method === 'GET' && /\/pulls\/\d+$/.test(path)) {
+      const pull = { number: Number(path.split('/').pop()), base: { ref: 'main' } };
+      return { ok: true, status: 200, json: async () => pull, text: async () => JSON.stringify(pull) };
+    }
     const id = path.split('/').pop();
     return {
       ok: true,
@@ -108,6 +115,15 @@ export const event = (label, number = 1, extra = {}) => ({
   sender: { login: 'marcel' },
   ...extra,
 });
+// Builders create dispatchers through this wrapper so that afterEach can drain them (see drainDispatchers).
+export function createDispatcher(...args) {
+  const dispatcher = newDispatcher(...args);
+  ctx.dispatchers.push(dispatcher);
+  return dispatcher;
+}
+// enqueue and webhooks start a pass without awaiting it, so it can still write to the fakes and the temporary directory after its test
+// returned, and land in the next test's calls. Waiting on the dispatcher's exclusive queue lets every queued pass finish, starting none.
+export const drainDispatchers = () => Promise.allSettled(ctx.dispatchers.map((d) => d.exclusive(async () => {})));
 export const starts = () => ctx.calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/conversations'));
 beforeEach(async () => {
   ctx.dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-'));
@@ -116,8 +132,12 @@ beforeEach(async () => {
   ctx.states = {};
   ctx.costs = {};
   ctx.failStarts = false;
+  ctx.dispatchers = [];
 });
-afterEach(() => rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
+afterEach(async () => {
+  await drainDispatchers(); // background saves may still be writing, and the passes are what write them
+  await rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
 export async function webhook(config, dispatcher) {
   const store = new DeliveryStore(config.dataFile);
   const server = createApp(config, store, fetch, quiet, dispatcher);
@@ -185,18 +205,21 @@ export const prEvent = (previous = [], extra = {}) => {
   });
   return { ...e, previous_labels: previous, ...extra };
 };
-export async function buildWatched(extra) {
+// `forgeRoutes` answers GET paths of the forge (e.g. '/pulls'); `labelRoutes` replaces the default label routes.
+export async function buildWatched(extra, { forgeRoutes = {}, labelRoutes = null } = {}) {
   const forgejo = [];
   const config = loadConfig(
     env(
       withChanges({
         HUMAN_LOGIN: 'marcel',
         ...extra,
-        LABEL_ROUTES: JSON.stringify({
-          'ai:plan': { profile: PLANNER, tier: 'strong' },
-          'ai:ready': { profile: WORKER, tier: 'free' },
-          'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
-        }),
+        LABEL_ROUTES: JSON.stringify(
+          labelRoutes ?? {
+            'ai:plan': { profile: PLANNER, tier: 'strong' },
+            'ai:ready': { profile: WORKER, tier: 'free' },
+            'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
+          },
+        ),
       }),
     ),
   );
@@ -207,6 +230,11 @@ export async function buildWatched(extra) {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname.replace('/api/v1/repos/owner/hello', '');
     forgejo.push({ method: request.method, path, body: request.body && JSON.parse(request.body) });
+    if (request.method === 'GET' && Object.hasOwn(forgeRoutes, path))
+      return { ok: true, status: 200, json: async () => forgeRoutes[path] };
+    // A pull request read answers with its base, the default branch unless a route gives one (see pullBaseOf).
+    if (request.method === 'GET' && /^\/pulls\/\d+$/.test(path))
+      return { ok: true, status: 200, json: async () => ({ number: Number(path.slice(7)), base: { ref: 'main' } }) };
     // The ticket itself, open and carrying its trigger label: a paused run is only resumed while that label is on it.
     if (request.method === 'GET' && /^\/issues\/\d+$/.test(path))
       return {
@@ -413,7 +441,8 @@ export async function buildCi(status, extra = {}) {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
     forgejo.push({ method: request.method, path });
-    if (path.endsWith('/pulls/34')) return { ok: true, status: 200, json: async () => ({ head: { sha: head } }) };
+    if (path.endsWith('/pulls/34'))
+      return { ok: true, status: 200, json: async () => ({ head: { sha: head }, base: { ref: 'main' } }) };
     if (status === 'error') return { ok: false, status: 500 };
     return { ok: true, status: 200, json: async () => status };
   };
@@ -440,8 +469,11 @@ export function fakeForgejo(routes) {
     if (route === undefined && request.method === 'GET' && /\/issues\/\d+$/.test(u.pathname))
       route = { number: Number(u.pathname.split('/').pop()), state: 'open', labels: [] };
     if (route === undefined) return { ok: false, status: 404 };
-    const value = typeof route === 'function' ? route(u, body) : route;
+    let value = typeof route === 'function' ? route(u, body) : route;
     if (value && value.__status) return { ok: false, status: value.__status };
+    // A pull request read carries its base, as the forge answers it: a route that does not give one reads the default branch.
+    if (request.method === 'GET' && /\/pulls\/\d+$/.test(u.pathname) && value && !value.base)
+      value = { base: { ref: 'main' }, ...value };
     // The body and headers are there too: a capped read (the timeline of a label history) reads the stream, not json().
     return {
       ok: true,
@@ -538,7 +570,7 @@ export async function buildCiWithHead(head, status = { state: 'success', total_c
     if (path.endsWith('/pulls/34')) {
       const sha = current();
       if (!sha) return { ok: false, status: 503 };
-      return { ok: true, status: 200, json: async () => ({ head: { sha } }) };
+      return { ok: true, status: 200, json: async () => ({ head: { sha }, base: { ref: 'main' } }) };
     }
     return { ok: true, status: 200, json: async () => status };
   };
@@ -596,6 +628,7 @@ export const prWith = (labels, over = {}) => ({
     state: 'open',
     merged: false,
     head: { sha: 'abcdef0123456789' },
+    base: { ref: 'main' },
     labels: labels.map((name) => ({ name })),
     ...over,
   },
@@ -704,6 +737,7 @@ export const pull = (number, over = {}) => ({
   html_url: 'https://forge.example/owner/hello/pulls/' + number,
   head: { ref: 'ai/issue-' + (number - 8), sha: 'cafe' + number + '0000', repo: { full_name: 'owner/hello' } },
   merge_base: OLD_BASE,
+  base: { ref: 'main' },
   labels: [],
   ...over,
 });
