@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Ticket size gate and escalation after max_iterations (2026-12-21, #1448)
+
+A worker may extend its file list beyond the three ticket files where the seams need it: the run watcher, the run counters, route selection, the README and the tests. The two-key paths stay excluded. After a `max_iterations` end, the run is extended only while a target is visible, under a fixed upper bound on extra iterations. Without a visible target the run stops and goes to the human. A stronger model is used only after the second `max_iterations` end, as before. What counts as a visible target is defined by the implementing PR and tested.
+
 ## ForgeHands does not deploy at present (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
 
 ForgeHands does not deploy at present. The GitOps tickets are closed and are not in the backlog: the proposal flow, the outcome reading, the operator protections of the deployment repository and the bridge credentials. ForgeHands keeps no Komodo secret and no rollout right. Reopen only if the operator changes this decision. The backlog now focuses on hardening ForgeHands itself, inside and outside.
