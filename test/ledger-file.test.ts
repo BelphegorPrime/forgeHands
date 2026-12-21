@@ -1199,7 +1199,13 @@ test('audit records and jobs share one ledger commit', async () => {
     saved.jobs.map((entry) => entry.id),
     ['a'],
   );
-  assert.deepEqual(saved.audit.events, [JSON.parse(JSON.stringify(staged))]);
+  // The committed record is the staged one plus its chain link, which is checked here and then removed for the comparison.
+  const committed = saved.audit.events[0];
+  assert.equal(committed.chainPrevious, '0'.repeat(64));
+  assert.match(committed.chainHash, /^[0-9a-f]{64}$/);
+  delete committed.chainPrevious;
+  delete committed.chainHash;
+  assert.deepEqual([committed], [JSON.parse(JSON.stringify(staged))]);
   assert.equal(saved.audit.highWaterSequence, 1);
   assert.equal(saved.audit.retainedFromSequence, 1);
 
