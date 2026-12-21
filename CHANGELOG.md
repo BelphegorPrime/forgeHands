@@ -27,6 +27,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- **A revert merged into a release branch is seen.** A push to `release/<major>.<minor>` now reads the reverts merged into that same branch, so the merge they undid is counted as reverted and its ticket is reopened; a revert into the default branch is not read from a release push, and a release push closes no other ticket.
 - **A queued decision retry is checked again before it starts.** A retry that was queued by an answer is refused at start when its issue gets `ai:hold`, its branch head moves, or its block is not the one its own hand-back comment names; the refused run waits and other queued tickets still start. The audit of a control answer is confirmed only by its exact text, not by its marker.
 - **A decision answer is checked again after its forge reads.** A retry whose deadline passes, or whose hand-back job is replaced, while ForgeHands reads the branch and the issue is refused before it is written: an expired decision applies no option, and a replaced job is not resolved.
 - **Answers to one decision are serialized and read the deadline again before they are written.** Two answers to the same decision ID now run one after the other, the second judged against the stored result, so a race can no longer write two options; an answer whose deadline passes during a forge check expires the decision instead of retrying it.

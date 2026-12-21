@@ -13,6 +13,7 @@ import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 import { isBotPull, isPullRef, pullBranch, REVERT_BRANCH } from '#src/utils/bot-rules.js';
 import { redact } from '#src/utils/redact.js';
+import { normalizeEvent } from '#src/webhook/events.js';
 
 const WORKER = '22222222-2222-4222-8222-222222222222';
 const REVERTER = '55555555-5555-4555-8555-555555555555';
@@ -123,7 +124,7 @@ async function build(extra = {}) {
   return { config, jobs, dispatcher };
 }
 // The ledger before the red default branch: the worker's done run of ticket 26, and the merge of its pull request #27 (ai/issue-26).
-function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA } = {}) {
+function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA, base = 'main' } = {}) {
   t.jobs.add({
     key: repo + '#26:ai:ready',
     label: 'ai:ready',
@@ -139,14 +140,14 @@ function seed(t, { number = 27, branch = 'ai/issue-26', sha = SHA } = {}) {
       sender: { login: 'marcel' },
     },
   });
-  t.jobs.merges.push({ repository: repo, number, branch, sha, merged_at: clock - 10 * MINUTE, two_keys: false });
+  t.jobs.merges.push({ repository: repo, number, branch, sha, merged_at: clock - 10 * MINUTE, two_keys: false, base });
   world.pulls[number] = {
     number,
     state: 'closed',
     merged: true,
     title: 'Add the feature',
     head: { ref: branch, sha },
-    base: { ref: 'main' },
+    base: { ref: base },
   };
 }
 function recordDeliveryAttempt(jobs) {
@@ -204,6 +205,7 @@ function merged(
     body = 'Step: lint. error TS2322: Type string is not assignable to number.',
     mergedBy = 'forgehands',
     sha = SHA,
+    base = 'main',
   } = {},
 ) {
   const revert = {
@@ -215,7 +217,7 @@ function merged(
     title: 'WIP: Revert: Add the feature',
     body,
     head: { ref: 'ai/revert-' + original, sha: 'beef' + '0'.repeat(36) },
-    base: { ref: 'main', repo: { default_branch: 'main' } },
+    base: { ref: base, repo: { default_branch: 'main' } },
   };
   world.pulls[revertNumber] = revert;
   world.closed = [revert, { ...world.pulls[original], merged_at: new Date(clock).toISOString() }];
@@ -224,6 +226,15 @@ function merged(
 const pushDefault = () => ({
   type: 'push.default',
   source: 'forgejo',
+  repository: { full_name: repo, default_branch: 'main' },
+  sender: { login: 'forgehands' },
+  after: SHA,
+});
+// A push to a release branch, as the webhook normalizer hands it to the dispatcher.
+const releasePush = (branch = 'release/1.0') => ({
+  type: 'push.release',
+  source: 'forgejo',
+  branch,
   repository: { full_name: repo, default_branch: 'main' },
   sender: { login: 'forgehands' },
   after: SHA,
@@ -830,4 +841,80 @@ test('the cause comment fails once: the next push comments once, and the restart
   await t.dispatcher.closeMergedTickets(pushDefault());
   assert.equal(comments().filter((text) => /turned the CI of main red/.test(text)).length, 1);
   assert.equal(reopens().length, 1);
+});
+
+test('a merged revert into a release branch reopens the ticket of the merge into that branch, once, and the comment names the branch', async () => {
+  const t = await build();
+  seed(t, { base: 'release/1.0' });
+  merged(40, 27, { base: 'release/1.0' });
+  assert.equal(await t.dispatcher.closeMergedTickets(releasePush()), 1);
+  assert.equal(world.issue.state, 'open', 'the ticket of the release merge is reopened');
+  assert.equal(reopens().length, 1);
+  assert.equal(comments().length, 1);
+  assert.match(comments()[0], /turned the CI of release\/1\.0 red/);
+  // the same push again: nothing more is done
+  await t.dispatcher.closeMergedTickets(releasePush());
+  assert.equal(reopens().length, 1);
+  assert.equal(comments().length, 1);
+});
+
+test('a revert merged into the default branch is not read from a release branch push', async () => {
+  const t = await build();
+  seed(t, { base: 'main' });
+  merged(40, 27, { base: 'main' });
+  assert.equal(await t.dispatcher.closeMergedTickets(releasePush()), 0);
+  assert.equal(reopens().length, 0);
+  assert.equal(comments().length, 0);
+  assert.equal(t.jobs.merges[0].reverted_by, undefined, 'the default-branch merge is not marked by a release push');
+});
+
+test('a revert merged into a release branch does not count a merge that went into the default branch', async () => {
+  const t = await build();
+  seed(t, { base: 'main' });
+  merged(40, 27, { base: 'release/1.0' });
+  assert.equal(await t.dispatcher.closeMergedTickets(releasePush()), 0);
+  assert.equal(reopens().length, 0);
+  assert.equal(t.jobs.merges[0].reverted_by, undefined);
+});
+
+test('a release branch push closes no ticket of a merged agent pull request, only reads reverts', async () => {
+  const t = await build();
+  seed(t, { base: 'release/1.0' });
+  world.issue.state = 'open';
+  world.closed = [{ ...world.pulls[27], merged_at: new Date(clock).toISOString() }];
+  assert.equal(await t.dispatcher.closeMergedTickets(releasePush()), 0);
+  assert.equal(
+    world.writes.filter((write) => write.method === 'PATCH' && write.body?.state === 'closed').length,
+    0,
+    'no ticket is closed by a release branch push',
+  );
+  assert.equal(world.issue.state, 'open');
+});
+
+test('a revert of a merge into a release branch is still ignored by a push to the default branch', async () => {
+  const t = await build();
+  seed(t, { base: 'release/1.0' });
+  merged(40, 27, { base: 'release/1.0' });
+  assert.equal(await t.dispatcher.closeMergedTickets(pushDefault()), 0);
+  assert.equal(reopens().length, 0);
+});
+
+test('a push to a release branch is normalized as a release push only when pushes are on', () => {
+  const payload = {
+    ref: 'refs/heads/release/1.0',
+    after: SHA,
+    repository: { full_name: repo, default_branch: 'main', clone_url: null, html_url: null },
+    sender: { login: 'forgehands' },
+  };
+  const allowed = new Set([repo]);
+  const on = normalizeEvent('push', payload, allowed, [], { pushes: true });
+  assert.equal(on?.type, 'push.release');
+  assert.equal(on?.branch, 'release/1.0');
+  assert.equal(normalizeEvent('push', payload, allowed, [], { pushes: false }), null, 'no pushes, no release push');
+  for (const ref of ['refs/heads/release/1.0.1', 'refs/heads/release-1.0', 'refs/heads/feat/x']) {
+    const other = normalizeEvent('push', { ...payload, ref }, allowed, [], { pushes: true });
+    assert.equal(other, null, ref + ' is not a release branch push');
+  }
+  const main = normalizeEvent('push', { ...payload, ref: 'refs/heads/main' }, allowed, [], { pushes: true });
+  assert.equal(main?.type, 'push.default', 'the default branch keeps its own event');
 });
