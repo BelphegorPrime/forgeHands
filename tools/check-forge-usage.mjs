@@ -1,20 +1,35 @@
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SyntaxKind } from 'typescript/ast';
-import {
-  isBindingElement,
-  isCallExpression,
-  isElementAccessExpression,
-  isExportDeclaration,
-  isImportDeclaration,
-  isInterfaceDeclaration,
-  isPropertyAccessExpression,
-  isStringLiteral,
-} from 'typescript/ast/is';
 import { API } from 'typescript/sync';
 
+// An install older than package-lock.json lacks the ./ast subpaths; name the fix instead of Node's raw error.
+export async function loadTypeScriptAst(
+  load = () => Promise.all([import('typescript/ast'), import('typescript/ast/is')]),
+) {
+  try {
+    const [ast, is] = await load();
+    return { ...ast, ...is };
+  } catch (error) {
+    if (error?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error;
+    throw new Error('the installed typescript does not export ./ast; run npm ci so it matches package-lock.json', {
+      cause: error,
+    });
+  }
+}
+
 // TypeScript 7's installed checker resolves both interface calls and concrete implementations.
-function report(cwd) {
+function report(cwd, typescript) {
+  const {
+    SyntaxKind,
+    isBindingElement,
+    isCallExpression,
+    isElementAccessExpression,
+    isExportDeclaration,
+    isImportDeclaration,
+    isInterfaceDeclaration,
+    isPropertyAccessExpression,
+    isStringLiteral,
+  } = typescript;
   const names = (file) => relative(cwd, file).split(sep).join('/');
   const local = (file) => {
     const name = names(file);
@@ -111,10 +126,14 @@ function report(cwd) {
   }
 }
 
-try {
-  const repo = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  console.log(JSON.stringify(report(resolve(repo)), null, 2));
-} catch (error) {
-  console.error(`Cannot audit Forge usage: ${error.message}`);
-  process.exitCode = 2;
+// The test imports loadTypeScriptAst, so the audit runs only when this file is the entry point.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    const repo = process.argv[2] ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    const typescript = await loadTypeScriptAst();
+    console.log(JSON.stringify(report(resolve(repo), typescript), null, 2));
+  } catch (error) {
+    console.error(`Cannot audit Forge usage: ${error.message}`);
+    process.exitCode = 2;
+  }
 }
