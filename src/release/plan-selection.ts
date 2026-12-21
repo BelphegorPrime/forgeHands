@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { decodeRecord } from '../utils/decoder.ts';
-import { checkReleasePlanVersion, type parseReleasePlanRequest } from './plan-request.ts';
+import { checkReleasePlanVersion, type parseReleasePlanRequest, proposedReleaseVersion } from './plan-request.ts';
 
 type PlanRequest = Extract<ReturnType<typeof parseReleasePlanRequest>, { status: 'parsed' }>['request'];
 type Feature = { id: string; title: string; reason: string; size: 'S' | 'M' | 'L'; breaking: boolean };
@@ -79,7 +79,11 @@ type Bound = Extract<ReturnType<typeof bindReleasePlanProposal>, { status: 'prop
 /** Only for a caller that has already verified the human identity and new signed comment.
  * Bind the explicit selection to the stored proposal, not mutable issue text or checkbox edits.
  */
-export function selectReleasePlanFeatures(bound: Bound, event: { repository: string; issue: number; body: string }) {
+export function selectReleasePlanFeatures(
+  bound: Bound,
+  event: { repository: string; issue: number; body: string },
+  proposeNextMajor: boolean,
+) {
   const { proposal, digest } = bound;
   if (event.repository !== proposal.repository || event.issue !== proposal.issue || digestOf(proposal) !== digest)
     return block('release_plan_proposal_mismatch');
@@ -92,7 +96,13 @@ export function selectReleasePlanFeatures(bound: Bound, event: { repository: str
     return block('release_plan_selection_unknown_feature');
   const breaking = selected.some((feature) => feature.breaking);
   if (breaking && !proposal.request.breakingAllowed) return block('release_plan_selection_breaking_not_allowed');
-  const version = checkReleasePlanVersion(proposal.baseline, proposal.request.version, breaking);
+  // A breaking selection on a minor target proposes the next major; the milestone and the release ticket carry that version.
+  const version = proposedReleaseVersion(proposal.baseline, proposal.request.version, breaking, proposeNextMajor);
   if (version.status === 'blocked') return version;
-  return { status: 'selected', selected } as const;
+  return {
+    status: 'selected',
+    selected,
+    version: version.version,
+    majorProposed: version.status === 'major_proposed',
+  } as const;
 }

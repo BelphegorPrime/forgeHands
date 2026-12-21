@@ -32,6 +32,7 @@ test('approved tickets share one milestone and dependencies; replay cannot creat
     directory,
     bound,
     signedSelection: { ...identity, body: '/forgehands plan select ' + bound.digest + ' f1,f3' },
+    proposeNextMajor: false,
     forge: {
       readParent: async () => ({ number: 17, state: 'open' }),
       ensureMilestone: async (repo, version) => {
@@ -80,4 +81,50 @@ test('approved tickets share one milestone and dependencies; replay cannot creat
     reason: 'release_plan_feature_unconfirmed',
   });
   assert.equal(writes.length, 3);
+});
+
+test('a breaking feature selected in a minor plan creates its tickets in the proposed major milestone', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'fh-release-plan-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const request = parseReleasePlanRequest(
+    'Version: 1.4.0\nTheme: review\nMax features: 2\nOff limits: API\nBreaking: yes',
+  );
+  if (request.status !== 'parsed') assert.fail();
+  const identity = { repository: 'marcel/forgehands', issue: 17 };
+  const features = [
+    { title: 'Review history', reason: 'Reason', size: 'M', breaking: false },
+    { title: 'Simpler review API', reason: 'Reason', size: 'S', breaking: true },
+  ];
+  const bound = bindReleasePlanProposal({ ...identity, request: request.request, baseline: '1.3.2', features });
+  if (bound.status !== 'proposed') assert.fail();
+  const milestones: string[] = [];
+  const bodies: string[] = [];
+  const dependencies = new Set<number>();
+  const result = await materializeReleasePlan({
+    enabled: true,
+    dryRun: false,
+    directory,
+    bound,
+    signedSelection: { ...identity, body: '/forgehands plan select ' + bound.digest + ' f1,f2' },
+    proposeNextMajor: true,
+    forge: {
+      readParent: async () => ({ number: 17, state: 'open' }),
+      ensureMilestone: async (_repo, version) => {
+        milestones.push(version);
+        return 24;
+      },
+      createMilestonedIssue: async (_repo, _title, body) => {
+        bodies.push(body);
+        return 200 + bodies.length;
+      },
+      dependencies: async () => [...dependencies],
+      addDependency: async (_repo, _issue, id) => {
+        dependencies.add(id);
+      },
+    },
+  });
+  assert.deepEqual(result, { status: 'materialized', milestone: 24, tickets: [201, 202] });
+  assert.deepEqual(milestones, ['2.0.0']);
+  assert.match(bodies[1], /Release target: 2\.0\.0 \(major proposed: a selected feature is breaking\)/);
+  assert.match(bodies[0], /Release target: 2\.0\.0 \(major proposed/);
 });

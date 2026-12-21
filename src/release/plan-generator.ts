@@ -5,7 +5,7 @@ import { releasePlanMarker } from '../utils/markers.ts';
 import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { planRequestMatches, readReleasePlanProposal, saveReleasePlanProposal } from './plan-proposal-store.ts';
-import { checkReleasePlanVersion, parseReleasePlanRequest } from './plan-request.ts';
+import { checkReleasePlanVersion, parseReleasePlanRequest, proposedReleaseVersion } from './plan-request.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
 type Plan = Parameters<typeof planRequestMatches>[1];
@@ -79,7 +79,12 @@ async function verifiedInputs(forge: ReleaseForge, plan: Plan) {
   return { commit, baseline: manifest.version, packageName: oneLine(manifest.name, 120), docs, issues };
 }
 
-export function decodePlanAgentAnswer(answerText: string, plan: Plan, baseline: string): unknown[] {
+export function decodePlanAgentAnswer(
+  answerText: string,
+  plan: Plan,
+  baseline: string,
+  proposeNextMajor: boolean,
+): unknown[] {
   const marker = 'FORGEHANDS_RELEASE_PLAN_V1\n';
   if (!answerText.startsWith(marker) || Buffer.byteLength(answerText) > 65_536)
     throw new Error('invalid release proposal agent answer');
@@ -89,10 +94,11 @@ export function decodePlanAgentAnswer(answerText: string, plan: Plan, baseline: 
   return answer.features.filter((feature) => {
     const { breaking } = asRecord(feature);
     if (typeof breaking !== 'boolean') throw new Error('release proposal did not classify its breaking status');
+    // A breaking feature stays in the proposal when the plan allows it; a minor target is then proposed as the next major.
     return (
       !breaking ||
       (plan.request.breakingAllowed &&
-        checkReleasePlanVersion(baseline, plan.request.version, true).status === 'matched')
+        proposedReleaseVersion(baseline, plan.request.version, true, proposeNextMajor).status !== 'blocked')
     );
   });
 }
@@ -213,13 +219,14 @@ export async function publishReleasePlanAgentAnswer(
   baseline: string,
   commit: string,
   message: string,
+  proposeNextMajor: boolean,
 ) {
   const plan = await currentReleasePlan(directory, forge, repository, issue);
   if (!plan) return blocked('release_plan_request_changed');
   let bound = await readReleasePlanProposal(directory, repository, issue, plan.request);
   if (bound.status === 'blocked') {
     if (bound.reason !== 'release_plan_proposal_missing') return bound;
-    const features = decodePlanAgentAnswer(message, plan, baseline);
+    const features = decodePlanAgentAnswer(message, plan, baseline, proposeNextMajor);
     if (!features.length) return blocked('release_plan_no_matching_features');
     bound = await saveReleasePlanProposal(directory, { ...plan, baseline, sourceCommit: commit, features });
   }

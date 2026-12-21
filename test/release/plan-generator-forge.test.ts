@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { releasePlanAgentInput } from '#src/release/plan-generator.js';
+import { decodePlanAgentAnswer, releasePlanAgentInput } from '#src/release/plan-generator.js';
 import { parseReleasePlanRequest } from '#src/release/plan-request.js';
 import type { Forge } from '#src/types/forge.js';
 
@@ -78,4 +78,24 @@ test('the release plan refuses a repository whose full name is not the one it wa
 test('the release plan refuses a forge that cannot read files, so it never falls back to a raw path', async () => {
   const forge = fakeForge({ readFile: undefined });
   await assert.rejects(releasePlanAgentInput(forge, plan), /release plan forge cannot read/);
+});
+
+test('a breaking proposal on a minor plan is kept only when the proposal is on and the plan allows breaking changes', () => {
+  const answer = (breakingAllowed: boolean, version: string, proposeNextMajor: boolean) => {
+    const plan = {
+      repository,
+      issue: 17,
+      request: { version, theme: 'reviews', maxFeatures: 4, offLimits: 'API', breakingAllowed, targetDate: undefined },
+    } as const;
+    const features = [
+      { title: 'Review history', reason: 'Reason', size: 'M', breaking: false },
+      { title: 'Simpler review API', reason: 'Reason', size: 'S', breaking: true },
+    ];
+    const text = 'FORGEHANDS_RELEASE_PLAN_V1\n' + JSON.stringify({ features });
+    return decodePlanAgentAnswer(text, plan as never, '1.3.2', proposeNextMajor).length;
+  };
+  assert.equal(answer(false, '1.4.0', false), 1);
+  assert.equal(answer(true, '1.4.0', false), 1);
+  assert.equal(answer(true, '1.4.0', true), 2);
+  assert.equal(answer(true, '2.0.0', false), 2);
 });
