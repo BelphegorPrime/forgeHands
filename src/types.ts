@@ -963,6 +963,8 @@ export interface Job {
   /** A hand-back: the run was made once more because it handed the ticket back with "done, but nothing pushed" (once per job); the next run is told to push. */
   handback_retry?: boolean;
   handback_push?: boolean;
+  /** Internal: the decision whose retry queued this job, written in the same ledger write as the queue. A claimed continuation is acknowledged only by this marker. */
+  decision_id?: string;
   /** The run delivered as a comment of the agent on this issue, which the run's issue blocks (its parent). */
   delivered_on?: number;
   /** The newest finished run of a ticket that had an open agent pull request when the ticket watchdog looked: the run produced it (it does not count as empty). */

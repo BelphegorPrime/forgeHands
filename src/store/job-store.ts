@@ -300,6 +300,7 @@ export class JobStore {
       if (current.version !== expectedVersion) return { ok: false, reason: 'stale_version', current };
       if (current.status !== 'resolved' || current.continuation.state !== 'claimed')
         return { ok: false, reason: 'not_claimed', current };
+      // The source is checked inside the write queue, so a job replaced after the caller's last forge read is not queued.
       const job = [...this.jobs.values()].find((entry) => entry.key === source.key);
       if (!job || job.started !== source.started || job.status !== 'failed' || job.result !== 'handback')
         return { ok: false, reason: 'source_changed' };
@@ -316,11 +317,13 @@ export class JobStore {
         conversation_id: undefined,
         finished: undefined,
         result: undefined,
+        decision_id: id,
       });
       try {
         return await this.decisionLedger.commit(prepared.record, now);
       } catch (error) {
         Object.assign(job, before);
+        job.decision_id = before.decision_id;
         throw error;
       }
     });
