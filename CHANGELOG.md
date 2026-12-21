@@ -17,6 +17,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.
 - **Scope request outcomes are counted.** `forgehands_scope_requests_total{outcome}` counts each committed `requested`, `extended` or `blocked` change of a worker's request for more ticket files, once per change; no path, issue, repository or reason is in a label.
 - **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run.
+- **Token comparison script.** `scripts/token-compare.mjs` compares the tokens per run kind of two date ranges from a saved `/status.json` or the ledger.
 
 ### Changed
 

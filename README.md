@@ -106,6 +106,20 @@ node scripts/token-compare.mjs status.json --before 2026-12-01..2026-12-10 --aft
 
 Each range is two UTC dates, both inclusive. A run belongs to a range by its start, and a run without a start or without token counters is skipped. A run's tokens are its prompt, completion and reasoning counters (cache counters are left out, a missing counter counts as zero). The output has one line per kind and range, the `before` line first: `worker before n=3 median=300 p75=400`, with `n`, the median (mean of the two middle values for an even `n`) and the nearest-rank p75, rounded to whole numbers. A kind without runs in a range shows `n=0 median=- p75=-`. The script reads both file shapes and exits with code 2 and one line on stderr for a missing file, invalid JSON, a bad range or a missing `--before` or `--after`.
 
+#### Measured effect
+
+Status: **pending** (recorded 2026-12-21). The one-week token comparison per run kind has not been run yet: it needs a week of factory data with `RUN_HISTORY=1` and a saved `/status.json` from before and after the switch. No numbers are recorded here until that run exists.
+
+When it is run, the record holds the two date ranges, the command and one table per run kind:
+
+| Run kind | Before (range) tokens median / p75 | After (range) tokens median / p75 | Verdict |
+|---|---|---|---|
+| _(filled in by the operator)_ | | | |
+
+```sh
+node scripts/token-compare.mjs status.json --before <from>..<to> --after <from>..<to>
+```
+
 **Coverage of the run lifecycle.** A delivery is recorded once per business identity: a ticket or pull request seen (`issue`) and each routing decision (`route`), accepted or refused. A repeated delivery adds nothing. A conversation start is recorded as an intent before the call and as an `accepted` or `rejected` outcome after it, linked by `causationId`; a start whose answer is lost stays an intent and is reported as an incomplete timeline after a restart. A dry run writes no dispatch record. A hold and its release are each one record per transition, not one per scheduler poll (`hold`). A retry gets its own attempt id, so two separate retries of one job are two records (`retry`), and a run's state change is recorded once per change (`state`). Records carry the ticket correlation (`owner/repo#<issue>`) or the pull request correlation (`owner/repo#pr<number>`), the attempt id and the exact revision when it is known; workflow revision and stage are left unset until those features record them.
 
 **Merge decisions and reverts.** A merge decision is recorded once per head and outcome (`merge`): `accepted` when ForgeHands merged the pull request, `unknown` (`failed`) when the merge call failed, so the merge may or may not have happened, and `rejected` (`policy`) for a refusal such as a held label, a red check, a daily limit or a stale risk assessment. A waiting state, such as a missing approval or a review still to come, is not recorded. Each record carries the pull request, the ticket correlation when the branch names an issue, the exact head commit it was made for, and a digest of the merge policy (merge method and verdict source). It never carries review or comment text. A dry run writes no merge record. A verified revert is recorded once (`revert`) with the correlation of the merge it undid and the revert pull request as evidence. Not recorded yet: security review verdicts and the individual refusal reason, which the closed reason codes do not name.
