@@ -20,6 +20,8 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 - **The ticket watchdog calls the human with `ai:needs-human` only.** After `NEEDS_HUMAN_RUNS` (default 3) runs in a row end without a delivery, the ticket gets `NEEDS_HUMAN_LABEL` (default `ai:needs-human`), one comment and no more runs; the second stall no longer sets `ai:blocked`. The tickets are listed in `/status.json` as `needs_human`.
 
+- **A worker ticket over the size budget goes back to the planner before any run.** A ticket that lists more than 3 files in `Files` or more than 6 steps in `Steps` breaks the new ticket pre-flight rule 7: its comment names the count and it goes to `SPLIT_LABEL`, or to `NEEDS_HUMAN_LABEL` when it is already a slice of a split that reached `SPLIT_DEPTH`.
+
 ### Fixed
 
 - **A worker run checks out its ticket's Base branch.** The run's prompt names the stored branch and tells the worker to check it out, branch from it and open the pull request against it; a ticket without a `Base:` line still works on the default branch.
