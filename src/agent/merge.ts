@@ -802,9 +802,6 @@ export class Merger {
     record: RiskRecord,
     twoKeys: boolean,
   ): Promise<{ outcome: string | null; twoKeys: boolean }> {
-    // A named check must report its own success; the aggregate CI green is no substitute for it.
-    if (record.missingEvidence.some((code) => code.startsWith('check_missing:')))
-      return { outcome: metrics.refused('risk_checks_missing'), twoKeys };
     const reasons: string[] = [];
     if (record.missingEvidence.includes('diff_unknown'))
       reasons.push('the changed files could not be verified (`diff_unknown`)');
@@ -815,8 +812,12 @@ export class Merger {
         reasons.push(
           'the migration proof check `' + code.slice('migration_proof_missing:'.length) + '` did not report success',
         );
+    // An explicit human reason goes first: a pull request with unverifiable migration proof must reach a person even when an ordinary named check is also missing.
     if (reasons.length)
       return { outcome: await this.handOverRisk(repository, number, pr, record, reasons, 'none'), twoKeys };
+    // A named check must report its own success; the aggregate CI green is no substitute for it. This refusal stays before the security review.
+    if (record.missingEvidence.some((code) => code.startsWith('check_missing:')))
+      return { outcome: metrics.refused('risk_checks_missing'), twoKeys };
     if (!record.gates.securityReview) return { outcome: null, twoKeys };
     const review = await this.riskReviewOutcome(repository, number, record);
     if (review.verdict === 'OK') return { outcome: null, twoKeys: true };
