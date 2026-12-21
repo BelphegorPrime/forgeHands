@@ -257,6 +257,19 @@ export class Scheduler {
     return { previousHead: previous.head, firstHead, blockingFindings };
   }
 
+  // Best effort: a failed read leaves the prompt on the default branch, as before, and the error is logged.
+  private async pullBaseOf(event: Job['event']): Promise<string | undefined> {
+    const pr = event.pull_request;
+    if (!pr || !this.host.config.forgeAccess) return undefined;
+    try {
+      const pull = await this.host.forge.getPull(event.repository.full_name, pr.number);
+      return pull?.base?.ref || undefined;
+    } catch (error) {
+      this.host.logger.error('could not read the base of #' + pr.number + ':', error.message);
+      return undefined;
+    }
+  }
+
   private revertContext(event: Job['event']) {
     const ref = event.pull_request?.head_ref;
     if (!ref || !REVERT_BRANCH.test(ref)) return null;
@@ -1085,6 +1098,8 @@ export class Scheduler {
             this.host.config.reviewWithoutCi,
           )
         : null;
+    // The base a run works against: a pull request's is the forge's answer for it, a ticket's is the one stored at admission.
+    const base = job.event.pull_request ? await this.pullBaseOf(job.event) : job.base_branch;
     // The advisory findings of the ticket pre-flight are given to a worker's prompt as notes (preflight.ts); blocking ones never get here.
     const notes =
       !job.event.pull_request &&
@@ -1179,7 +1194,7 @@ export class Scheduler {
                 laterReview,
                 this.revertContext(job.event),
                 history,
-                job.base_branch,
+                base,
               ) +
               handbackLine(job) +
               stallLine(job.event) +

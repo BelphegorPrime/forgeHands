@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
+import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { Notifier } from '#src/notify/index.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
@@ -770,8 +771,70 @@ test('a worker run starts with the stored Base branch in its prompt, and a defau
   assert.ok(onBase, 'the run for the ticket with a Base line starts');
   assert.match(onBase, /Base branch: "release\/1\.0"/);
   assert.match(onBase, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
-  assert.match(onBase, /open the pull request against "release\/1\.0"/);
+  assert.match(onBase, /open the draft pull request against "release\/1\.0", and never push to "release\/1\.0"/);
   const onDefault = promptFor(1);
   assert.ok(onDefault, 'the run for the ticket without a Base line starts');
   assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
+});
+
+// The prompts a worker, a review and a conflict round get for a Base other than the default branch. Without the base, the prompts are the default-branch ones.
+test('a pull request on a release base is compared and rebased against that base, and a default-base pull request prompt is unchanged', () => {
+  const config = loadConfig(env(join(dir, 'prompt-base.json')));
+  const repository = { full_name: REPO, clone_url: null, default_branch: 'main' };
+  const issue = { number: 1, title: 'Fix the page', body: 'Fix the page.', html_url: null, comments: 0 };
+  const sender = { login: 'marcel' };
+  const pullRequest = { number: 5, head_ref: 'ai/issue-1', html_url: null };
+  const ci = { run_id: 9, workflow: 'ci', commit_sha: 'a'.repeat(40), status: 'success', html_url: null };
+  const review = { type: 'ci.success', repository, issue, label: 'ci:success', sender, pull_request: pullRequest, ci };
+  const conflict = {
+    type: 'pull_request.conflict',
+    repository,
+    issue,
+    label: 'ci:success',
+    sender,
+    pull_request: pullRequest,
+    base_sha: 'b'.repeat(40),
+  };
+  const worker = { type: 'issue.label', repository, issue, label: 'ai:ready', sender };
+
+  const onRelease = buildPrompt(review, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(
+    onRelease,
+    /Base branch of this pull request: "release\/1\.0"\. Its diff and any comparison are against that branch/,
+  );
+  assert.match(onRelease, /never onto another branch\. Never push to it either\./);
+  assert.match(onRelease, /Default branch: main\. Never push to it, never merge\. Base branch of this pull request/);
+
+  const conflictOnRelease = buildPrompt(conflict, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(conflictOnRelease, /Its branch conflicts with release\/1\.0\. Resolve the conflict\./);
+  assert.match(
+    conflictOnRelease,
+    /2\. Rebase the branch onto its base branch release\/1\.0: `git rebase origin\/release\/1\.0`/,
+  );
+  assert.ok(!conflictOnRelease.includes('which moved to'), 'the default-branch tip is not named for another base');
+
+  const workerOnRelease = buildPrompt(worker, config, null, [], undefined, null, undefined, 'release/1.0');
+  assert.match(
+    workerOnRelease,
+    /open the draft pull request against "release\/1\.0", and never push to "release\/1\.0"/,
+  );
+  assert.match(workerOnRelease, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
+
+  const defaultReview = buildPrompt(review, config);
+  assert.ok(
+    !defaultReview.includes('Base branch of this pull request'),
+    'a pull request without a base directive names none',
+  );
+  assert.equal(
+    buildPrompt(review, config, null, [], undefined, null, undefined, 'main'),
+    defaultReview,
+    'the default branch as base changes nothing',
+  );
+  const defaultConflict = buildPrompt(conflict, config);
+  assert.match(defaultConflict, /Its branch conflicts with main \(which moved to bbbbbbbb\)\. Resolve the conflict\./);
+  assert.match(defaultConflict, /2\. Rebase the branch onto the default branch: `git rebase origin\/main`/);
+  assert.ok(
+    !buildPrompt(worker, config).includes('draft pull request against'),
+    'a ticket without a Base keeps the default prompt',
+  );
 });
