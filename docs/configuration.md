@@ -72,9 +72,11 @@ not YAML. The migration does not copy credential-bearing endpoint URLs.
 
 ## Opt-in repository-role credentials
 
-The example below shows the planned opt-in syntax for dedicated repository-role
-credentials. Do not add `openHands.repositoryCredentials` to a live config until
-your ForgeHands version includes parser support from #1627.
+The example below is the opt-in syntax for dedicated repository-role
+credentials. ForgeHands reads it from the mounted file only and validates it at
+start: an invalid mapping stops the start and names the entry and role, never the
+value. The policy does not change dispatch yet, so it governs no run. It is
+restart-only: a saved change to it is refused until the next start.
 
 Keys are canonical, lowercase `owner/repo` paths. Each role entry names a
 dedicated uppercase environment binding, never the credential value. Follow
@@ -101,10 +103,13 @@ value `broker-required` is a reserved sentinel, not an environment binding:
 that repository-role combination requires the credential broker and has no
 static fallback.
 
-Once implemented, the parser will only read and validate the mapping. It will not
-change dispatch, it does not provision or grant anything, it does not enroll
-repositories automatically, it does not infer scope, and it does not fill
-omitted roles from legacy secrets. Once dispatch enforcement is implemented,
+The parser only reads and validates the mapping. It does not change dispatch, it
+does not provision or grant anything, it does not enroll repositories
+automatically, it does not infer scope, and it does not fill omitted roles from
+legacy secrets. A binding name must not be a name ForgeHands already uses for a
+secret (its own tokens, the forge instance secrets, the Epic reviewer keys and
+the names in `AGENT_SECRETS`), and a credential value must not equal one of those
+values or another role's value. Once dispatch enforcement is implemented,
 omitted roles are denied for enrolled repositories. Static identities (the
 environment bindings referenced above) must have repository-limited
 permissions, verified by the operator at enrollment time. There is no new
