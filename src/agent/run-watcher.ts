@@ -18,6 +18,7 @@ import type { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import type { EpicGaps } from './epic-gaps.ts';
+import { isScopeApprovalJob } from './scope-routing.ts';
 import {
   classifyPlannerInfraComment,
   classifyProviderError,
@@ -513,6 +514,7 @@ export class RunWatcher {
         await this.host.branchRefresher.checkBranchAfterRun(job);
         await this.host.waitKeeper.releaseFileWaits();
         const done = this.host.config.routes.get(job.label)?.kind;
+        const decision = isScopeApprovalJob(job);
         // A run that ended because the checkout could not be cloned reports it in a comment: the job waits for a later attempt instead of being
         // escalated or reported (see clone-handback.ts). A confirmed report beats both the escalation and the failure notice.
         if (
@@ -524,7 +526,11 @@ export class RunWatcher {
         }
         // An issue run that finished settles the trial in checkDelivery; every other end settles it here, before a branch below clears the conversation.
         if (done !== 'issue' || state !== 'finished') await this.settleTrial(job, state);
-        if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
+        // A scope approval has no planner outcome, delivery check or fallback: its decision is read from its persisted job by a later pass.
+        if (decision) {
+          if (state !== 'finished')
+            this.host.logger.error(job.key + ': the scope approval ended as ' + state + ', no planner outcome');
+        } else if (done === 'ci_success') await this.host.deliveryCheck.checkVerdict(job);
         else if (done === 'sensitive_review') {
           if (state === 'finished') await this.host.securityReview.checkSecurityReview(job);
           else await this.host.securityReview.handOverAfterSecurity(job);
@@ -547,8 +553,8 @@ export class RunWatcher {
           else await this.host.checkRoundsAfterRun(job);
         } else if (done === 'epic_done') await this.host.epicGaps.review(job);
         // A replan run of an epic (EPIC_GAP_REPLAN) that ended: its sub-issues decide whether the epic waits, is reviewed once more, or goes to a human.
-        if (done === 'issue') await this.host.inheritDeps.afterPlanner(job);
-        await this.host.epicGaps.afterReplan(job, now);
+        if (done === 'issue' && !decision) await this.host.inheritDeps.afterPlanner(job);
+        if (!decision) await this.host.epicGaps.afterReplan(job, now);
       } finally {
         const noDelivery = job.result === 'no_delivery' || job.delivery_retry !== deliveryRetry;
         setOutcome?.(
@@ -970,6 +976,8 @@ export class RunWatcher {
   // up, or the run is not one of RESUMABLE (an iteration limit: nothing in the API raises it, so a continued run would stop at the same limit),
   // this returns false and the next stage decides. A message that could not be sent counts as not continued.
   async resume(job: Job, state: string, now: number): Promise<boolean> {
+    // A decision run is not continued: a second message would let it decide twice (see ./scope-routing.ts).
+    if (isScopeApprovalJob(job)) return false;
     const paused = state === 'paused';
     const used = paused ? job.pause_resumes || 0 : job.resumes || 0;
     const budget = paused ? this.host.config.pauseResumes : this.host.config.resumeAttempts;
@@ -1321,6 +1329,11 @@ export class RunWatcher {
   async reportFailure(job: Job, state: string): Promise<void> {
     const event = job.event;
     if (!this.host.config.forgeAccess || !event || state === 'deleted' || state === 'finished') return;
+    // A scope approval that ends badly is not split or handed over: the request stays for the next pass to read (see ./scope-routing.ts).
+    if (isScopeApprovalJob(job)) {
+      this.host.logger.error(job.key + ': the scope approval ended as ' + state + ', no planner outcome or hand-over');
+      return;
+    }
     const kind = this.host.config.routes.get(job.label)?.kind;
     const what =
       job.round_without_commit && state === 'no_delivery'

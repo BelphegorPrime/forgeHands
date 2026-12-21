@@ -122,6 +122,7 @@ import { ReviewSweep } from './review-sweep.ts';
 import { RunHistory } from './run-history.ts';
 import { RunLifecycle } from './run-lifecycle.ts';
 import { RunWatcher } from './run-watcher.ts';
+import { ScopeRouting } from './scope-routing.ts';
 import { Scheduler } from './scheduler.ts';
 import { SecurityReview } from './security-review.ts';
 import { BranchCleanup } from './branch-cleanup.ts';
@@ -217,6 +218,8 @@ export class Dispatcher {
   private readonly sameHeadReviews: SameHeadReviews;
   /** The timers of the loop and its tick (see ./dispatch-loop.ts). */
   private readonly loop: DispatchLoop;
+  /** Pending scope requests become one approval run each, reconciled in the pass (see ./scope-routing.ts). */
+  private readonly scopeRouting: ScopeRouting;
   /** One pass of the dispatch loop (see ./dispatch-pass.ts). */
   private readonly dispatchPass: DispatchPass;
   /** The tickets of merged pull requests are closed after a push to the default branch (see ./merged-tickets.ts). */
@@ -451,6 +454,12 @@ export class Dispatcher {
         issueKey: (event) => d.issueKey(event),
       }),
     );
+    this.scopeRouting = new ScopeRouting(
+      livePorts(d, ['config', 'jobs', 'logger', 'now'], {
+        isPlannerLabel: (label) => d.isPlannerLabel(label),
+        markForHuman: (event, text, reason) => d.markForHuman(event, text, reason),
+      }),
+    );
     this.loop = new DispatchLoop(
       livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now', 'workspace', 'ledgerSync', 'sweep', 'scheduler'], {
         exclusive: (fn) => d.exclusive(fn),
@@ -484,6 +493,7 @@ export class Dispatcher {
           'reminder',
           'revertKeeper',
           'decisions',
+          'scopeRouting',
         ],
         {
           get cloneBreakerHydrated() {
