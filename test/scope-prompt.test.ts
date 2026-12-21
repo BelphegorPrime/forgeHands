@@ -123,3 +123,17 @@ test('the scope lines keep the untrusted delimiters of the ticket text', () => {
     assert.ok(text.includes('UNTRUSTED_ISSUE_TEXT>>>'), 'the closing marker stays');
   }
 });
+
+test('a scope approval prompt asks for no Needs files line, since it decides on paths and requests none', () => {
+  const approval = { ...issueEvent(), scopeApproval: { requestJobId: 'job-26', paths: ['src/b.ts'] } };
+  const text = buildPrompt(approval, config());
+  assert.match(text, /Scope decision: /);
+  assert.ok(!text.includes('Needs files'), 'a scope approval must not ask a worker for files');
+  assert.ok(!text.includes('do not widen the ticket'), 'a scope approval has no worker instructions');
+});
+
+test('an issue worker started by a label from a sender outside the allowed list still gets the request line', () => {
+  const text = buildPrompt(issueEvent('ai:ready', { sender: { login: 'someone-else' } }), config());
+  assert.match(text, SCOPE);
+  assert.match(text, NO_WIDEN);
+});
