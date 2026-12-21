@@ -32,6 +32,7 @@ import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Logger } from '../types.ts';
 import { Scope } from './container.ts';
+import { createStateFiles } from './files.ts';
 import {
   branchRefresherService,
   clockService,
@@ -55,6 +56,7 @@ import {
   enrolledInstanceRouted,
   schedulerService,
   securityReviewService,
+  stateFilesService,
   ticketCleanupService,
   branchCleanupService,
   tracingService,
@@ -127,6 +129,8 @@ export function createDispatcher(
   scope.value(fetchService, send);
   scope.value(loggerService, logger);
   scope.value(clockService, now);
+  // The standalone scope has no file service, so it takes the same helper the application's file service is made from.
+  scope.value(stateFilesService, createStateFiles());
   if (notifier) scope.value(notifierService, notifier);
   if (tracing) scope.value(tracingService, tracing);
   return registerDispatcher(scope, grantBrokers, instanceRouted);
