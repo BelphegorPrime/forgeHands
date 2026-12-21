@@ -4,14 +4,16 @@ import type { Job } from '../types.ts';
 import { extendScopeFiles, parseScopeRequest } from './scope-request.ts';
 
 type Discussion = { issue: Issue; pull: PullRequest | null };
+// What the attribution reads need of a discussion: the numbers of its issue and pull request.
+type Numbered = { issue: { number: number }; pull: { number: number } | null };
 type ReadStore = Pick<JobStore, 'list' | 'listAttempts'>;
 type Interval = { start: number; end: number };
 
 const MAX_COMMENTS = 50;
 const time = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-const loginOf = (value: unknown): string | undefined =>
+export const loginOf = (value: unknown): string | undefined =>
   typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]{0,254}$/i.test(value) ? value.toLowerCase() : undefined;
-const commentTime = (value: unknown): number =>
+export const commentTime = (value: unknown): number =>
   typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
     ? Date.parse(value)
     : NaN;
@@ -22,10 +24,10 @@ function overlaps(start: number | null, end: number | null | undefined, window: 
 }
 
 // Attempts outlive their jobs. A missing matching job means the old attempt's author cannot be verified.
-function ambiguousRun(
+export function ambiguousRun(
   store: ReadStore,
   job: Job,
-  discussion: Discussion,
+  discussion: Numbered,
   login: string,
   window: Interval,
   now: number,
@@ -62,7 +64,12 @@ function ambiguousRun(
 
 // Read the discussion as the kind it is: GitLab keeps issue and merge request notes in separate id spaces, while Forgejo answers
 // both kinds from the same numbered list. A forge without this completeness-exposing read cannot prove it saw everything.
-async function commentsOf(forge: Pick<Forge, 'listDiscussionPage'>, repo: string, subject: number, kind: Subject) {
+export async function commentsOf(
+  forge: Pick<Forge, 'listDiscussionPage'>,
+  repo: string,
+  subject: number,
+  kind: Subject,
+) {
   const page = await forge.listDiscussionPage?.(repo, subject, kind, MAX_COMMENTS, 1);
   return page?.hasMore === false && Array.isArray(page.comments) && page.comments.length <= MAX_COMMENTS
     ? page.comments

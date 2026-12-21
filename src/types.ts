@@ -230,8 +230,8 @@ export interface LegacyReleasePreparationConfig {
   from: number;
 }
 
-/** The roles a repository can be given a dedicated credential for (see docs/configuration.md, repository-role credentials). */
-export type RepositoryCredentialRole = 'worker' | 'reviewer' | 'managedReviewer';
+/** The roles a repository can be given a dedicated credential for (see docs/configuration.md, repository-role credentials). `reader` is the clone and read identity: it is kept apart from the write identities and never shared with them. */
+export type RepositoryCredentialRole = 'worker' | 'reviewer' | 'managedReviewer' | 'reader';
 
 /** One role's credential: a static value resolved from the trusted environment, or the reserved sentinel that needs the credential broker. */
 export type RepositoryCredential = { mode: 'static'; value: string } | { mode: 'broker-required' };
