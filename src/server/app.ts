@@ -33,7 +33,7 @@ import { handleTicketMerge, ticketForgeOf } from '../release/ticket-release.ts';
 import type { DeliveryStore } from '../store/deliveries.ts';
 import { noTracing } from '../trace.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
-import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
+import { isBodyEdit, isBranchPush, isPushEvent, isReleasePush } from '../types.ts';
 import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
@@ -1207,15 +1207,24 @@ export function createApp(
                             ? await dispatcher!.onBranchPush(normalized)
                             : await dispatcher!.onBodyEdit(normalized),
                         }
-                      : isPushEvent(normalized)
+                      : isReleasePush(normalized)
                         ? {
+                            // Only the reverts merged into this release branch are read here (see MergedTickets); no branch is refreshed.
                             status:
                               (dispatcher!
                                 .closeMergedTickets(normalized)
                                 .catch((error) => logger.error('closing merged tickets failed:', error.message)),
-                              dispatcher!.branchRefresher.onMainMoved(normalized)),
+                              'release_branch'),
                           }
-                        : await dispatcher!.enqueue(normalized);
+                        : isPushEvent(normalized)
+                          ? {
+                              status:
+                                (dispatcher!
+                                  .closeMergedTickets(normalized)
+                                  .catch((error) => logger.error('closing merged tickets failed:', error.message)),
+                                dispatcher!.branchRefresher.onMainMoved(normalized)),
+                            }
+                          : await dispatcher!.enqueue(normalized);
           remember();
           await store.mark(key);
           delivered('accepted');

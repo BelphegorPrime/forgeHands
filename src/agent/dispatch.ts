@@ -76,6 +76,7 @@ import type {
   Logger,
   NormalizedEvent,
   PushEvent,
+  ReleasePushEvent,
   ReleaseAuthorization,
   Route,
   RouteKind,
@@ -907,7 +908,7 @@ export class Dispatcher {
   }
 
   // A merged pull request's ticket is closed by the push that merged it; see MergedTickets (./merged-tickets.ts).
-  closeMergedTickets(event: PushEvent): Promise<number> {
+  closeMergedTickets(event: PushEvent | ReleasePushEvent): Promise<number> {
     return this.mergedTickets.closeMergedTickets(event);
   }
 

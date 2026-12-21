@@ -77,6 +77,17 @@ export class RevertKeeper {
     }
   }
 
+  // The merge ForgeHands recorded for pull request n went into base. A record from before the base was kept went into the default branch, so
+  // a revert into a release branch never matches it. Read only; a merge that is already marked still counts (its remaining steps may retry).
+  mergedInto(repository: string, number: number, base: string, defaultBranch: string | null): boolean {
+    const name = repository.toLowerCase();
+    const merge = this.host.jobs.merges.find(
+      (entry) =>
+        entry.repository === name && entry.number === number && !REVERT_BRANCH.test(String(entry.branch || '')),
+    );
+    return !!merge && (merge.base ?? defaultBranch) === base;
+  }
+
   // A red default branch after the merge of pull request n that no revert of ForgeHands undid: no revert route, a revert that went red, or a
   // ticket blocked after its revert. Counted once per merge (forgehands_reverts_needing_human_total), saved at once.
   async markNeededHuman(repository: string, number: number): Promise<void> {

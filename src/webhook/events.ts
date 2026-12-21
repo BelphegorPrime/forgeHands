@@ -5,8 +5,16 @@ import {
   decodePositiveForgeNumber,
 } from '../forge/payload-format.ts';
 import type { NormalizeOptions } from '../types/contracts.ts';
-import type { BodyEditEvent, BranchPushEvent, ForgeEvent, Json, NormalizedEvent, PushEvent } from '../types.ts';
-import { isBotPull, issueOfBranch, pullBranch, REVERT_BRANCH } from '../utils/bot-rules.ts';
+import type {
+  BodyEditEvent,
+  BranchPushEvent,
+  ForgeEvent,
+  Json,
+  NormalizedEvent,
+  PushEvent,
+  ReleasePushEvent,
+} from '../types.ts';
+import { isBotPull, issueOfBranch, pullBranch, RELEASE_BRANCH, REVERT_BRANCH } from '../utils/bot-rules.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 
 export type { NormalizeOptions } from '../types/contracts.ts';
@@ -329,9 +337,6 @@ function normalizeCiRun(
   };
 }
 
-// The release branches a red run is answered on (the same names as the hotfix flow uses).
-const RELEASE_BRANCH = /^release\/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-
 // A failed run of a push to the default branch or to a release branch (REVERT_ON_RED). The commit may be a merge ForgeHands made: the dispatcher
 // looks it up in its ledger, under the branch the run observed, so this only says what happened there. Anything else (another branch, a run
 // that is not a failure) is ignored.
@@ -455,11 +460,16 @@ function normalizeClosed(payload: Json, allowedRepos: Set<string>): ForgeEvent |
   };
 }
 
-// A push to the default branch: the open pull requests may have fallen behind (see the dispatcher). Other branches and deletions do not count.
-function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | null {
+// A push to the default branch: the open pull requests may have fallen behind (see the dispatcher). A push to a release branch only lets the
+// reverts merged into it be read (see MergedTickets). Other branches and deletions do not count.
+function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | ReleasePushEvent | null {
   const fullName = allowedName(payload?.repository?.full_name, allowedRepos);
   const branch = payload?.repository?.default_branch;
   if (fullName === null || typeof branch !== 'string' || !branch) return null;
+  if (typeof payload.ref === 'string' && payload.ref.startsWith('refs/heads/')) {
+    const pushed = payload.ref.slice('refs/heads/'.length);
+    if (pushed !== branch && RELEASE_BRANCH.test(pushed)) return normalizeReleasePush(payload, fullName, pushed);
+  }
   if (payload.ref !== 'refs/heads/' + branch) return null;
   if (!decodeForgeCommitPrefix(payload.after).ok || /^0+$/.test(payload.after)) return null;
   return {
@@ -471,6 +481,25 @@ function normalizePush(payload: Json, allowedRepos: Set<string>): PushEvent | nu
       html_url: payload.repository.html_url || null,
       default_branch: branch,
     },
+    after: payload.after,
+    sender: { login: payload.sender?.login || null },
+  };
+}
+
+// A push to a release branch (release/<major>.<minor>). Only a revert merged into it is read from this push, so it is a separate event that
+// does not refresh the open pull requests the way a push to the default branch does.
+function normalizeReleasePush(payload: Json, fullName: string, branch: string): ReleasePushEvent | null {
+  if (!decodeForgeCommitPrefix(payload.after).ok || /^0+$/.test(payload.after)) return null;
+  return {
+    type: 'push.release',
+    source: 'forgejo',
+    repository: {
+      full_name: fullName,
+      clone_url: payload.repository.clone_url || null,
+      html_url: payload.repository.html_url || null,
+      default_branch: payload.repository.default_branch || null,
+    },
+    branch,
     after: payload.after,
     sender: { login: payload.sender?.login || null },
   };

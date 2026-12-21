@@ -1,6 +1,8 @@
 import type { Forge } from '../forge/index.ts';
 import type { JobLedger } from '../store/jobs.ts';
-import type { DirectConfig, Logger, PushEvent } from '../types.ts';
+import type { DirectConfig, Logger, PushEvent, ReleasePushEvent } from '../types.ts';
+import { isReleasePush } from '../types.ts';
+import { RELEASE_BRANCH } from '../utils/bot-rules.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { issueOfBranch, pullBranch } from './bot.ts';
 import { epicClosureHeld, holdEpicMergeClose } from './epic-close-hold.ts';
@@ -44,8 +46,9 @@ export class MergedTickets {
   // open, because the agents' pull request texts do not always say "Closes #n"; the tickets that wait for it then wait for ever. After a
   // push to the default branch, close the tickets whose agent pull request was merged into it. Closing sends the usual "issue closed"
   // event, which starts what waits. Best effort.
-  async closeMergedTickets(event: PushEvent): Promise<number> {
+  async closeMergedTickets(event: PushEvent | ReleasePushEvent): Promise<number> {
     if (!this.host.config.forgeAccess) return 0;
+    if (isReleasePush(event)) return this.closeMergedReverts(event);
     await this.host.waitKeeper.releaseFileWaitsNow();
     const repository = event.repository.full_name;
     let closed = 0;
@@ -137,5 +140,32 @@ export class MergedTickets {
       this.host.logger.error('could not close the tickets of merged pull requests:', error.message);
     }
     return closed;
+  }
+
+  // A push to a release branch reads one thing: a revert (ai/revert-<n>) merged into that same branch, of a merge ForgeHands recorded on it.
+  // Anything else on the branch (a merged agent pull request, a merge into the default branch) is left for the default branch push. A revert
+  // whose record does not say the merge went to this branch counts for nothing. Best effort, as above.
+  private async closeMergedReverts(event: ReleasePushEvent): Promise<number> {
+    const repository = event.repository.full_name;
+    const base = event.branch;
+    if (!RELEASE_BRANCH.test(base)) return 0;
+    let reverted = 0;
+    try {
+      const pulls = await this.host.forge.listPulls(repository, { state: 'closed', sort: 'recentupdate', limit: 20 });
+      for (const pr of Array.isArray(pulls) ? pulls : []) {
+        const revert = /^ai\/revert-(\d+)$/.exec(pullBranch(pr));
+        if (!revert || !pr.merged || pr.base?.ref !== base) continue;
+        const original = Number(revert[1]);
+        if (!this.host.revertKeeper.mergedInto(repository, original, base, event.repository.default_branch)) continue;
+        await this.host.revertKeeper.markRevertedMerge(repository, original, Number(pr.number));
+        reverted += (await this.host.revertKeeper.revertMerged(repository, pr, original)) ? 1 : 0;
+      }
+    } catch (error) {
+      this.host.logger.error(
+        'could not read the reverts merged into ' + base + ' of ' + repository + ':',
+        error.message,
+      );
+    }
+    return reverted;
   }
 }
