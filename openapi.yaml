@@ -31,6 +31,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
   /api/control/limits:
     post:
@@ -55,6 +56,7 @@ paths:
           headers:
             WWW-Authenticate:
               schema: { type: string, const: Bearer }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Direct control is disabled. }
         "413": { description: Control request too large. }
         "500": { description: The limits change could not be persisted. }
@@ -83,6 +85,7 @@ paths:
                   lower: { type: boolean }
                   reset: { type: boolean }
         "401": { description: Invalid or missing control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Priority controls disabled. }
     post:
       operationId: changeQueuePriority
@@ -115,6 +118,7 @@ paths:
                   label: { type: [string, "null"] }
         "400": { description: Invalid action, issue scope, reason or content type. }
         "401": { description: Invalid or missing control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { description: Priority controls disabled or no eligible queue ticket. }
         "409": { description: Priority direction, credential or label is not provisioned. }
         "413": { description: Request body too large. }
@@ -150,6 +154,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -200,6 +205,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -250,6 +256,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: unauthorized }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "404": { $ref: "#/components/responses/ControlDisabled" }
         "400":
           description: Invalid content type, body or scope
@@ -622,6 +629,7 @@ paths:
                   decision: { $ref: "#/components/schemas/DecisionItem" }
         "400": { description: "invalid_json, invalid_request, expected_json or reason_refused (a reason that names a credential; the reason is not echoed)." }
         "401": { description: Missing or wrong control bearer. }
+        "429": { $ref: "#/components/responses/ControlThrottled" }
         "403": { description: "forbidden_origin: a browser request (Origin, or cross-site or same-site Fetch Metadata)." }
         "404": { description: "not_found: the inbox or the control route is off, or the decision is unknown." }
         "409": { description: "replay (the same answer again), conflict (another answer to a closed decision), stale (expectedVersion is not the current version), blocked (the retry's checks failed; the reason says which) or expired." }
@@ -914,6 +922,15 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/ControlError" }
           example: { error: not_found }
+    ControlThrottled:
+      description: Too many failed control bearer attempts from this socket address. Retry-After gives the wait in seconds.
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ControlError" }
+          example: { error: too_many_attempts }
     NotFound:
       description: No matching route or resource is available.
       content:
