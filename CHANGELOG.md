@@ -6,6 +6,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Added
 
+- **Offline ticket catalog assessment.** `node tools/catalog-assess.ts` reads a reviewed evidence packet and one advisory suggestion from local files and reports whether a later accepted decision partially or fully supersedes an older ticket, with cited evidence kept apart from implementation status. It makes no forge call and changes no ticket.
 - **A scope approval is queued once per request.** A pending scope request of a worker starts one dedicated run on `SPLIT_LABEL`, found again after a restart instead of queued twice; the run ends without a planner outcome, split or hand-over, and without a merge permission. Without a planner route the request is blocked and handed to a human.
 - **A scope approval has its own prompt.** An internal scope approval run gets a prompt that quotes the requested paths as data and asks for one `Scope decision:` line; it has no planner or worker instructions, and a webhook cannot start one.
 - **Reviewer model family policy (off by default).** `REVIEWER_FAMILY_POLICY` (`off`, `preferred` or `required`) decides whether the reviewer and the worker of a pull request must run on different model families. Only an attempt-bound field of the OpenHands API counts; until the deployed version provides one every attempt is `unknown`, which `preferred` reports and `required` holds.

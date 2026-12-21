@@ -589,6 +589,14 @@ A complete entry, with the optional parts:
 
 `gitops` is optional and off unless set; it needs `deployment` and `artifact_check`. Its only field is `status_publisher`: exactly one Forge account login, lower-cased on load, with no wildcard, list or credential field. Any other key, such as a token field, stops the start with a `RELEASE_REPOS[<repository>].gitops` message that does not echo the value. ForgeHands validates and keeps this setting, but nothing reads it yet: no status is published (no `forgehands/gitops-deployment` status is written), no deployment is triggered, and no bridge is called. The contract for an external GitOps bridge (its status semantics, rollout preconditions, production gate and credentials) is not in this repository and is not described here; see the open questions in #1563.
 
+#### Offline ticket catalog assessment (read-only)
+
+`node tools/catalog-assess.ts trusted.json suggestion.json` checks one suggested relationship between two ForgeHands tickets and prints a JSON report. It is standalone: it reads only these two local files (up to 128 KiB each), makes no forge or OpenHands call, starts no worker and writes no ticket, label or comment. The forge is never asked by this command; the operator's independently trusted capture is.
+
+The first file is the reviewed evidence packet: the captured pair, its revision and head, the verified criteria per ticket, and the facts with their sources (an issue, a comment by ID, or a commit). The second file is the advisory suggestion: `repository`, `revision`, `ticket`, `related`, `relationship` (`partially-superseded`, `fully-superseded`, `duplicate` or `complements`) and `citations`, which may cite only fact IDs from the packet. Any other key is ignored and never acted on.
+
+A supported report separates the relationship (which criteria of the older ticket the later accepted decision replaced, and what remains open) from the implementation status (`not-implemented`, `in-progress`, `partial`, `implemented` or `unknown`), each with its own citations. A closed ticket is not implemented by closure alone, and a merged pull request does not prove every criterion. A later issue number or date never decides precedence. Stale revisions, invented or cross-ticket citations, conflicting checks, and missing evidence yield `unknown`. Exit codes: `0` supported, `1` unknown (with a JSON reason), `2` invalid input or invocation. The details are in [docs/catalog-offline.md](docs/catalog-offline.md). The Forgejo-backed capture is a separate, read-only step and is not wired into the webhook or scheduler; the optional OpenHands decision profile is not implemented.
+
 The protected npm verification workflow can optionally [comment on the verified release ticket after a registry timeout](docs/e2e.md#verify-a-published-npm-artifact). It is off by default and never closes the issue or starts a deployment.
 
 ### Humans, failures, housekeeping
