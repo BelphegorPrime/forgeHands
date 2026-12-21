@@ -125,6 +125,10 @@ export interface AuditEvent {
   reasonCode: AuditReasonCode;
   occurredAt: string;
   evidence?: AuditEvidence[];
+  /** Hash of the record before this one in the chain; absent on records written before chaining. */
+  chainPrevious?: string;
+  /** SHA-256 over this record and its `chainPrevious`; absent on records written before chaining. */
+  chainHash?: string;
 }
 
 /** A bounded marker of history that is incomplete or unlinkable. It carries scope only, never a payload. */
@@ -143,6 +147,8 @@ export interface AuditSnapshot {
   gaps: AuditGap[];
   retainedFromSequence: number;
   highWaterSequence: number;
+  /** The hash of the newest chained record ever committed; kept across retention so a truncated tail is visible. */
+  chainHead?: string;
 }
 
 export const AUDIT_SCHEMA_VERSION = 1 as const;
@@ -376,6 +382,8 @@ interface EventFields {
   policyDigest?: string;
   scope?: AuditScope;
   evidence?: AuditEvidence[];
+  chainPrevious?: string;
+  chainHash?: string;
 }
 
 // Both the write and the load path hand validated fields to this one builder; it copies every nested value so no caller keeps a reference into the event.
@@ -404,6 +412,8 @@ function buildEvent(fields: EventFields): AuditEvent {
   if (fields.policyDigest !== undefined) event.policyDigest = fields.policyDigest;
   if (fields.scope !== undefined) event.scope = copyScope(fields.scope);
   if (fields.evidence !== undefined) event.evidence = copyEvidence(fields.evidence);
+  if (fields.chainPrevious !== undefined) event.chainPrevious = fields.chainPrevious;
+  if (fields.chainHash !== undefined) event.chainHash = fields.chainHash;
   return event;
 }
 
@@ -486,6 +496,15 @@ export function projectAudit(input: unknown, sequence: number): AuditEvent | nul
   }
 }
 
+/** A chain link is both fields or neither: undefined for a record written before chaining, null when either is malformed or only one is present. */
+function decodeChainLink(
+  raw: Record<string, unknown>,
+): { chainPrevious: string; chainHash: string } | null | undefined {
+  if (raw.chainPrevious === undefined && raw.chainHash === undefined) return undefined;
+  if (!isExactDigest(raw.chainPrevious) || !isExactDigest(raw.chainHash)) return null;
+  return { chainPrevious: raw.chainPrevious, chainHash: raw.chainHash };
+}
+
 /** Decode a persisted row into a fresh version-1 event, dropping unknown properties and rejecting a persisted sourceKey. */
 export function decodeAuditEvent(raw: unknown): AuditEvent | null {
   try {
@@ -495,6 +514,8 @@ export function decodeAuditEvent(raw: unknown): AuditEvent | null {
     if (!isExactDigest(raw.eventId)) return null;
     if (!isPositiveInteger(raw.sequence)) return null;
     if (!isCanonicalUtc(raw.occurredAt)) return null;
+    const link = decodeChainLink(raw);
+    if (link === null) return null;
     const fields = projectFields(raw);
     if (fields === null) return null;
     return buildEvent({
@@ -502,6 +523,7 @@ export function decodeAuditEvent(raw: unknown): AuditEvent | null {
       eventId: raw.eventId,
       sequence: raw.sequence,
       occurredAt: raw.occurredAt,
+      ...link,
     });
   } catch {
     return null;
