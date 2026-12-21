@@ -1651,6 +1651,9 @@ components:
         waiting_for: { type: array, items: { type: number } }
         waiting_for_files: { type: array, items: { type: number } }
         waiting_for_run: { const: true }
+        base_branch:
+          type: string
+          description: The branch the run works from. The one admission stored on the job; for a job from before that field, the event repository's default branch. Absent when neither is known.
         escalated: { type: string }
         fell_back: { type: string }
         delivered_on: { type: number }

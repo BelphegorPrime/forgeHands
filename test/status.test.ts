@@ -764,6 +764,44 @@ test('dry-run jobs stay out of the summary, a bot pull request counts as a ticke
   assert.deepEqual([week.merged, week.merged_without_human, week.cost], [2, 2, 2.25]);
 });
 
+test('status rows show the stored base branch of a run, the default branch for an older job, and nothing when neither is known', async () => {
+  const config = loadConfig(env());
+  const file = join(dir, 'base-branch-status.json');
+  const jobs = new JobStore(file, quiet);
+  const event = (number, repository) => ({ repository, issue: { number, title: 'Ticket ' + number } });
+  jobs.add({
+    key: repo + '#1:ai:ready',
+    label: 'ai:ready',
+    status: 'queued',
+    created: NOW - HOUR,
+    base_branch: 'release/1.0',
+    event: event(1, { full_name: repo, default_branch: 'master' }),
+  });
+  jobs.add({
+    key: repo + '#2:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - 2 * HOUR,
+    event: event(2, { full_name: repo, default_branch: 'master' }),
+  });
+  jobs.add({
+    key: repo + '#3:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - 3 * HOUR,
+    event: event(3, { full_name: repo }),
+  });
+  await jobs.persist(NOW);
+  await jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  const runOf = (issues, number) => issues.find((row) => row.title === 'Ticket ' + number).runs[0];
+  const { issues } = buildStatus({ config, jobs: reloaded, now: NOW });
+  assert.equal(runOf(issues, 1).base_branch, 'release/1.0', 'the stored base survives a reload');
+  assert.equal(runOf(issues, 2).base_branch, 'master', 'an older job falls back to the event default branch');
+  assert.equal('base_branch' in runOf(issues, 3), false, 'no base is shown when neither the job nor the event has one');
+});
+
 test('ForgeHands notes merges, blocks and splits on the ticket; a human merge does not overwrite its own', () => {
   const config = loadConfig(env());
   const jobs = ledger();

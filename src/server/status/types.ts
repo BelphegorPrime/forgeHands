@@ -36,6 +36,8 @@ export type Run = {
   label: string;
   kind: string;
   role?: RunRole;
+  // The branch the run works from (see issueRows); absent when neither the job nor its repository names one.
+  base_branch?: string;
   status: string;
   result: string | undefined;
   conversation: null;

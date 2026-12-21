@@ -405,10 +405,13 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
     const role = roleOf(config, job.label);
+    // The branch admission resolved and stored; a job from before that field shows the repository's default branch instead, and nothing when neither is known.
+    const resolvedBase = job.base_branch || job.event?.repository?.default_branch || null;
     const run: Run = {
       label: job.label,
       kind: route?.kind || 'issue',
       ...(role ? { role } : {}),
+      ...(resolvedBase ? { base_branch: resolvedBase } : {}),
       status: job.status,
       result: job.result && PUBLIC_RUN_RESULTS.has(job.result) ? job.result : undefined,
       conversation: null,
