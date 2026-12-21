@@ -73,3 +73,13 @@ export function checkReleasePlanVersion(baseline: string, target: string, hasBre
   if (hasBreakingChanges && next.major <= prior.major) return blocked('release_plan_breaking_requires_major');
   return { status: 'matched' } as const;
 }
+
+/** A breaking selection on a minor target is proposed as the next major instead of blocking the plan. The requested version stays in the request; only the proposal changes. */
+export function proposedReleaseVersion(baseline: string, target: string, hasBreakingChanges: boolean) {
+  const check = checkReleasePlanVersion(baseline, target, hasBreakingChanges);
+  if (check.status === 'matched') return { status: 'matched', version: target } as const;
+  if (check.reason !== 'release_plan_breaking_requires_major') return check;
+  const prior = parseSemVer(baseline);
+  if (!prior) return blocked('release_plan_invalid_version_range');
+  return { status: 'major_proposed', version: prior.major + 1 + '.0.0' } as const;
+}

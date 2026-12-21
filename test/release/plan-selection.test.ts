@@ -58,14 +58,20 @@ test('reject a duplicate proposal title, excessive features and edits behind a s
   assert.equal(f.approve('f1').status, 'blocked');
 });
 
-test('breaking selections need both explicit permission and a new major, not a coerced version', () => {
+test('a breaking selection needs explicit permission; on a minor target it proposes the next major', () => {
   assert.deepEqual(fixture().approve('f2'), {
     status: 'blocked',
     reason: 'release_plan_selection_breaking_not_allowed',
   });
   assert.deepEqual(fixture('1.4.0', 'yes').approve('f2'), {
-    status: 'blocked',
-    reason: 'release_plan_breaking_requires_major',
+    status: 'selected',
+    selected: [{ id: 'f2', title: 'Simpler review API', reason: 'Supports the release theme', size: 'M', breaking: true }],
+    version: '2.0.0',
+    majorProposed: true,
   });
-  assert.equal(fixture('2.0.0', 'yes').approve('f2').status, 'selected');
+  const major = fixture('2.0.0', 'yes').approve('f2');
+  const minor = fixture('1.4.0').approve('f1');
+  if (major.status !== 'selected' || minor.status !== 'selected') assert.fail();
+  assert.equal(major.majorProposed, false);
+  assert.equal(minor.majorProposed, false);
 });

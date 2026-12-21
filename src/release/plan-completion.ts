@@ -10,7 +10,7 @@ import { plannedReleaseMarker, planReviewMarker } from '../utils/markers.ts';
 import { asRecord } from '../utils/records.ts';
 import { planKey, withPrivatePlanDirectory } from './plan-intake.ts';
 import { readReleasePlanProposal } from './plan-proposal-store.ts';
-import { parseReleasePlanRequest } from './plan-request.ts';
+import { parseReleasePlanRequest, proposedReleaseVersion } from './plan-request.ts';
 import { readSlot, reservePlanSlot } from './plan-slot.ts';
 
 // The review shape is in the shared contracts; re-exported for the importers.
@@ -85,7 +85,19 @@ async function approvedSelection(directory: string, repository: string, parent: 
       milestone = attempt.value[3];
       children.push(n);
     }
-    return { status: 'selected', children, milestone, digest: bound.digest, request: parsed.request } as const;
+    // The version comes from the selected features, so the release ticket cannot disagree with the selection that made its milestone.
+    const breaking = ids.value.some((id) => bound.proposal.features.find((f) => f.id === id)?.breaking === true);
+    const version = proposedReleaseVersion(bound.proposal.baseline, parsed.request.version, breaking);
+    if (version.status === 'blocked') return blocked(version.reason);
+    return {
+      status: 'selected',
+      children,
+      milestone,
+      digest: bound.digest,
+      request: parsed.request,
+      version: version.version,
+      majorProposed: version.status === 'major_proposed',
+    } as const;
   });
 }
 
@@ -215,12 +227,12 @@ export async function completeReleasePlanReview(config: DirectConfig, forge: For
 
   const key = planKey(repository, issue) + '.release-ticket';
   const hint = plannedReleaseMarker.format(selected.digest);
-  const title = 'Release ' + selected.request.version;
+  const title = 'Release ' + selected.version;
   const body = [
     'Release plan #' + issue + '.',
     '',
     'Type: stable',
-    'Version: ' + selected.request.version,
+    'Version: ' + selected.version + (selected.majorProposed ? ' (major proposed: a selected feature is breaking)' : ''),
     'Reviewed commit: `' + head + '`',
     'Delivered features: ' + selected.children.map((number) => '#' + number).join(', '),
     '',

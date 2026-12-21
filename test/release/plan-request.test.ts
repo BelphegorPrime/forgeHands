@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkReleasePlanVersion, parseReleasePlanRequest } from '#src/release/plan-request.js';
+import { checkReleasePlanVersion, parseReleasePlanRequest, proposedReleaseVersion } from '#src/release/plan-request.js';
 
 const body =
   'Version: 1.4.0\nTheme: faster reviews\nMax features: 4\nOff limits: API\nBreaking: no\nTarget date: 2028-02-29';
@@ -34,7 +34,7 @@ test('reject ambiguous choices, non-stable versions, invalid bounds and invalid 
     assert.equal(parseReleasePlanRequest(malformed).status, 'blocked');
 });
 
-test('new breaking changes on a minor plan are blocked; they never silently change its target', () => {
+test('a breaking change is never accepted on a minor target by the version check itself', () => {
   assert.deepEqual(checkReleasePlanVersion('1.3.2', '1.4.0', false), { status: 'matched' });
   assert.deepEqual(checkReleasePlanVersion('1.3.2', '1.4.0', true), {
     status: 'blocked',
@@ -42,4 +42,12 @@ test('new breaking changes on a minor plan are blocked; they never silently chan
   });
   assert.deepEqual(checkReleasePlanVersion('1.3.2', '2.0.0', true), { status: 'matched' });
   assert.equal(checkReleasePlanVersion('1.3.2', '1.3.2', false).status, 'blocked');
+});
+
+test('a breaking change on a minor target proposes the next major instead of blocking the plan', () => {
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', false), { status: 'matched', version: '1.4.0' });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', true), { status: 'major_proposed', version: '2.0.0' });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '2.0.0', true), { status: 'matched', version: '2.0.0' });
+  assert.equal(proposedReleaseVersion('1.3.2', '1.3.2', true).status, 'blocked');
+  assert.equal(proposedReleaseVersion('not-a-version', '1.4.0', true).status, 'blocked');
 });

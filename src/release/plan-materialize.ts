@@ -34,7 +34,7 @@ export async function materializeReleasePlan(input: {
   const decision = selectReleasePlanFeatures(input.bound, input.signedSelection);
   if (decision.status !== 'selected') return decision;
   const { directory, bound, forge } = input;
-  const { repository, issue, request } = bound.proposal;
+  const { repository, issue } = bound.proposal;
   const key = createHash('sha256')
     .update(JSON.stringify([repository, issue]))
     .digest('hex');
@@ -51,7 +51,7 @@ export async function materializeReleasePlan(input: {
     const selected = JSON.stringify([1, bound.digest, decision.selected.map(({ id }) => id)]);
     if ((await reservePlanSlot(directory, key, selected)) === 'different')
       return blocked('release_plan_selection_already_bound');
-    const milestone = await forge.ensureMilestone(repository, request.version);
+    const milestone = await forge.ensureMilestone(repository, decision.version);
     if (!positive(milestone)) return blocked('release_plan_milestone_unverified');
     const tickets: number[] = [];
     for (const feature of decision.selected) {
@@ -74,7 +74,8 @@ export async function materializeReleasePlan(input: {
           'Part of #' +
             issue +
             '\n\nRelease target: ' +
-            request.version +
+            decision.version +
+            (decision.majorProposed ? ' (major proposed: a selected feature is breaking)' : '') +
             '\n\n~~~text\n' +
             safe(feature.reason) +
             '\nSize: ' +

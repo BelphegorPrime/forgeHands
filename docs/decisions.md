@@ -2,6 +2,14 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## The themed release plan starts by signed comment, not by label; selection is a signed comment too (2026-12-21, #1699)
+
+A themed release plan starts with a signed `/forgehands plan propose` comment on an open Forgejo issue, and features are approved with a signed `/forgehands plan select <digest> <ids>` comment. The `ai:release-plan` and `ai:plan` labels and the `/plan go` text of epic #17 are not used for these steps. The code already works this way and is covered by tests; the labels would need a second intake path with its own authorization. The epic and sub-tickets #22 and #23 still name the label and `/plan go` and are to be updated by a human. Operator confirmation is pending.
+
+## A breaking feature on a minor plan proposes the next major (2026-12-21, #1699)
+
+A plan that selects a breaking feature on a minor target does not block. Its release ticket and milestone carry the next major version (for example `2.0.0` for a `1.4.0` request), marked as a proposal. The operator's requested version stays in the plan request. The check looks at the planner's `breaking` flag of the selected features, not at commit messages; a commit-message scan (`!` or `BREAKING CHANGE`) is not implemented.
+
 ## ForgeHands does not deploy at present (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
 
 ForgeHands does not deploy at present. The GitOps tickets are closed and are not in the backlog: the proposal flow, the outcome reading, the operator protections of the deployment repository and the bridge credentials. ForgeHands keeps no Komodo secret and no rollout right. Reopen only if the operator changes this decision. The backlog now focuses on hardening ForgeHands itself, inside and outside.

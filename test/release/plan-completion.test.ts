@@ -16,8 +16,13 @@ const actor = 'review-bot';
 const number = 17;
 const native = '/api/v1/repos/' + repo;
 
-async function fixture() {
-  const parent = issue(number, 'open', { title: 'Themed release plan', body, labels: [{ name: 'ai:close' }] });
+async function fixture(breaking = false) {
+  const planBody = body.replace('Breaking: no', 'Breaking: ' + (breaking ? 'yes' : 'no'));
+  const parent = issue(number, 'open', {
+    title: 'Themed release plan',
+    body: planBody,
+    labels: [{ name: 'ai:close' }],
+  });
   const children = [
     issue(20, 'open', { repository: { full_name: repo } }),
     issue(21, 'closed', { repository: { full_name: repo } }),
@@ -51,7 +56,7 @@ async function fixture() {
   );
   const directory = config.dataFile + '.release-plans';
   await mkdir(directory, { mode: 0o700 });
-  const request = parseReleasePlanRequest(body);
+  const request = parseReleasePlanRequest(planBody);
   const identity = { repository: repo, issue: number };
   assert.equal(
     (
@@ -75,7 +80,7 @@ async function fixture() {
     sourceCommit: 'c'.repeat(40),
     features: [
       { title: 'First', reason: 'Reason one', size: 'S', breaking: false },
-      { title: 'Second', reason: 'Reason two', size: 'S', breaking: false },
+      { title: 'Second', reason: 'Reason two', size: 'S', breaking },
     ],
   });
   assert.equal(bound.status, 'proposed');
@@ -191,4 +196,21 @@ test('Epic review creates one inert Release ticket only for its verified closed 
   });
   assert.equal(f.forgejo.calls.filter((call) => call.method === 'POST' && call.path === native + '/issues').length, 1);
   assert.deepEqual(starts(), []);
+});
+
+test('a breaking feature in a minor plan opens its Release ticket as a proposed next major', async () => {
+  const f = await fixture(true);
+  f.children[0].state = 'closed';
+  f.children[1].state = 'closed';
+  assert.equal(await f.enqueue(), true);
+  const job = f.jobs.list().find((item) => item.event.type === 'epic.done');
+  f.end(job);
+  f.publishReview(job);
+  f.close();
+  f.lostResponse();
+  await f.dispatcher.epicGaps.review(job);
+  assert.equal(f.release().title, 'Release 2.0.0');
+  assert.match(f.release().body, /^Version: 2\.0\.0 \(major proposed: a selected feature is breaking\)$/m);
+  assert.doesNotMatch(f.release().body, /ai:release|^\/forgehands release$/m);
+  assert.equal(f.forgejo.calls.filter((call) => call.method === 'POST' && call.path === native + '/issues').length, 1);
 });
