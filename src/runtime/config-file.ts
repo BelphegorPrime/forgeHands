@@ -11,6 +11,8 @@ export type ConfigFile = {
   forges?: unknown;
   /** openHands.repositoryCredentials as written; it is never an environment setting, so only this trusted file can supply it. */
   repositoryCredentials?: unknown;
+  /** The factory_profiles section as written; parseFactoryProfiles checks it against the registered workflow checks. */
+  factoryProfiles?: unknown;
 };
 export type ConfigDocument = Record<string, unknown> & { version: number };
 export const CONFIG_VERSION = 1;
@@ -121,6 +123,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
   let dataDirectory: string | undefined;
   let forges: unknown;
   let repositoryCredentials: unknown;
+  let factoryProfiles: unknown;
   const settings: NodeJS.ProcessEnv = Object.create(null);
   for (const [section, group] of Object.entries(raw)) {
     if (section === 'version') continue;
@@ -128,6 +131,11 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
     if (section === 'forges') {
       if (!Array.isArray(group)) throw new Error('forges must be a list of forge servers');
       forges = group;
+      continue;
+    }
+    // Factory profiles are operator policy with lists inside, so they are read as a whole and checked by their own parser.
+    if (section === 'factory_profiles') {
+      factoryProfiles = group;
       continue;
     }
     if (!Object.hasOwn(schema, section) || !isRecord(group))
@@ -155,7 +163,7 @@ export function decodeConfigDocument(raw: ConfigDocument): ConfigFile {
       settings[envName] = encoded;
     }
   }
-  return { dataDirectory, settings, forges, repositoryCredentials };
+  return { dataDirectory, settings, forges, repositoryCredentials, factoryProfiles };
 }
 
 export function readConfigFile(files: FileService, path: string): ConfigFile {

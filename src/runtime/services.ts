@@ -8,9 +8,11 @@ import { DeliveryStore } from '../store/delivery-store.ts';
 import { JobStore } from '../store/job-store.ts';
 import type { Config, DirectConfig, Fetch, Logger } from '../types.ts';
 import { DEFAULT_RETRY, DEFAULT_TIMEOUT_MS, resilientFetch } from '../utils/resilient-fetch.ts';
+import { parseFactoryProfiles } from './config/factory-profiles.ts';
 import { loadConfig, type TrustedFileSettings } from './config/load.ts';
 import { type ConfigFile, readConfigFile } from './config-file.ts';
 import { Scope, token } from './container.ts';
+import { createCheckRegistry } from './extensions.ts';
 import { createEnvironmentService, type EnvironmentService } from './environment.ts';
 import { createFileService, type FileService, type StateFiles } from './files.ts';
 import { createMigrationService } from './migrations.ts';
@@ -53,6 +55,9 @@ function applyField<K extends keyof DirectConfig>(current: DirectConfig, next: D
   current[key] = next[key];
 }
 
+// The registry of the built-in workflow checks; the composition root builds it once, and the operator config can only select from it.
+const checkRegistry = createCheckRegistry();
+
 function configFromFile(
   files: FileService,
   path: string,
@@ -62,6 +67,8 @@ function configFromFile(
   const effective: NodeJS.ProcessEnv = Object.assign(Object.create(null), environment, file.settings);
   // Checked here so a bad forges list stops the start (or is refused on reload) and names the entry at fault.
   const forgeInstances: ForgeInstance[] = resolveForgeInstances(file.forges, effective);
+  // Checked here like the forges list, so a profile that names an unregistered check stops the start or refuses a reload.
+  const factoryProfiles = parseFactoryProfiles(file.factoryProfiles, checkRegistry);
   const legacyPaths = Boolean(environment.DATA_FILE || environment.JOBS_FILE);
   if (file.dataDirectory !== undefined && legacyPaths)
     throw new Error('storage.directory cannot be combined with DATA_FILE or JOBS_FILE');
@@ -72,7 +79,7 @@ function configFromFile(
   }
   return {
     settings: effective,
-    trusted: { repositoryCredentials: file.repositoryCredentials, forgeInstances },
+    trusted: { repositoryCredentials: file.repositoryCredentials, forgeInstances, factoryProfiles },
   };
 }
 
@@ -107,6 +114,9 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
         // The repository-credential policy is not a live setting, so a change to it is refused like any other restart-only change.
         if (JSON.stringify(trusted.repositoryCredentials) !== JSON.stringify(file.trusted.repositoryCredentials))
           changed.push('openHands.repositoryCredentials');
+        // Factory profiles are restart-only too: a run keeps the revision it started with, so a changed profile takes effect at the next start.
+        if (JSON.stringify(trusted.factoryProfiles) !== JSON.stringify(file.trusted.factoryProfiles))
+          changed.push('factory_profiles');
         if (changed.length === 0) {
           previousProblem = '';
           return;

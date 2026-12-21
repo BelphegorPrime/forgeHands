@@ -681,6 +681,10 @@ The protected npm verification workflow can optionally [comment on the verified 
 
 Ticket snapshots are fetched in the background when a new terminal run digest is saved, not as a repository crawl. Pagination is limited to 10 pages of up to 50 comments and 1 MiB of comment data per snapshot; failures, duplicate pages or truncated data are marked in `partial_reasons`. At most four issue snapshots run at once; a busy issue or full queue is skipped until a later run. Back up or share the history directory only as private data.
 
+### Factory profiles and workflow checks (opt-in, not active yet)
+
+The trusted config file (`FORGEHANDS_CONFIG_FILE`) may hold a `factory_profiles` section: `profiles` (reusable, versioned limits) and `factories` (one repository each, with the profile it uses and optional overrides). Only the file can supply it; the environment and a repository's own files never do. A profile sets `tier`, `max_iterations`, `max_budget` and `max_concurrent`, lists in `overridable` the limits a factory may change, and lists `checks` (`id` and `version`) selected from the built-in workflow checks. A factory may override only a listed limit, and only to tighten it: a higher budget, iteration count or concurrency than the profile's is refused, as is an unknown profile, a `profile_version` that does not match, a repository assigned twice and a profile defined twice. An unregistered check, or one at another version, stops the start, or a reload is refused and the previous settings stay. A changed `factory_profiles` section takes effect at the next start, like the repository-role credentials. Each factory has a `revision` (a SHA-256 of its effective settings and pinned checks). An absent section changes nothing, and no route, job key or budget reads the factories yet, so this section has no effect on dispatch. The registry of built-in checks has no check and no granted capability yet, and an operator cannot add one from configuration.
+
 ## Behaviour in detail
 
 ### Labels and re-labelling
