@@ -25,6 +25,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- **The log masks secrets inside message text.** A message, including the text of an error from the forge or OpenHands, passes through the same redaction as run comments, so a token or a `password=` pair in it is written as `[redacted]`; a normal message is unchanged.
 - **AGENT_SECRETS refuses every server secret.** Only `CONTROL_TOKEN` was refused before. Now the start stops when `AGENT_SECRETS` names `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `OPENHANDS_API_KEY` or another server secret, so no agent receives ForgeHands' own credentials. `FORGE_TOKEN` stays allowed.
 - **A worker run checks out its ticket's Base branch.** The run's prompt names the stored branch and tells the worker to check it out, branch from it and open the pull request against it; a ticket without a `Base:` line still works on the default branch.
 - **A decision retry is refused when its recorded policy or run evidence does not match.** A retry of a decision written under another hand-back policy, or whose run reference names another head or run, is refused (`policy_changed`, `evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
