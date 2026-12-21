@@ -778,6 +778,28 @@ test('a worker run starts with the stored Base branch in its prompt, and a defau
   assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
 });
 
+test('a worker run gets the comments of its ticket in a data block, and a comment from an unapproved login is labelled as such', async (t) => {
+  const file = join(dir, 'discussion-block.json');
+  const { world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.issues[1].comments.push({
+    id: 901,
+    created_at: new Date(START).toISOString(),
+    body: 'Please use the blue header.',
+    user: { login: 'stranger' },
+  });
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const prompt = world.started
+    .map((start) => start.body.initial_message.content[0].text)
+    .find((text) => text.includes('issue #1 in'));
+  assert.ok(prompt, 'the run for the ticket starts');
+  assert.match(prompt, /comment \(comment 901\) by stranger, approved: no/);
+  assert.match(prompt, /Please use the blue header\./);
+  assert.doesNotMatch(prompt, /GET \S*\/(comments|reviews)/, 'the worker is not sent to read the comments itself');
+});
+
 // The prompts a worker, a review and a conflict round get for a Base other than the default branch. Without the base, the prompts are the default-branch ones.
 test('a pull request on a release base is compared and rebased against that base, and a default-base pull request prompt is unchanged', () => {
   const config = loadConfig(env(join(dir, 'prompt-base.json')));
