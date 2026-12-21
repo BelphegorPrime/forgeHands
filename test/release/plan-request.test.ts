@@ -44,10 +44,18 @@ test('a breaking change is never accepted on a minor target by the version check
   assert.equal(checkReleasePlanVersion('1.3.2', '1.3.2', false).status, 'blocked');
 });
 
-test('a breaking change on a minor target proposes the next major instead of blocking the plan', () => {
-  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', false), { status: 'matched', version: '1.4.0' });
-  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', true), { status: 'major_proposed', version: '2.0.0' });
-  assert.deepEqual(proposedReleaseVersion('1.3.2', '2.0.0', true), { status: 'matched', version: '2.0.0' });
-  assert.equal(proposedReleaseVersion('1.3.2', '1.3.2', true).status, 'blocked');
-  assert.equal(proposedReleaseVersion('not-a-version', '1.4.0', true).status, 'blocked');
+test('a breaking change on a minor target proposes the next major only when the proposal is on', () => {
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', false, false), { status: 'matched', version: '1.4.0' });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', true, false), {
+    status: 'blocked',
+    reason: 'release_plan_breaking_requires_major',
+  });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '1.4.0', true, true), {
+    status: 'major_proposed',
+    version: '2.0.0',
+  });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '2.0.0', true, false), { status: 'matched', version: '2.0.0' });
+  assert.deepEqual(proposedReleaseVersion('1.3.2', '2.0.0', true, true), { status: 'matched', version: '2.0.0' });
+  assert.equal(proposedReleaseVersion('1.3.2', '1.3.2', true, true).status, 'blocked');
+  assert.equal(proposedReleaseVersion('not-a-version', '1.4.0', true, true).status, 'blocked');
 });

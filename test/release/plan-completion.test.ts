@@ -50,6 +50,7 @@ async function fixture(breaking = false) {
     },
     {
       FORGEJO_RELEASE_PLAN_FROM: '1970-01-01T00:00:00Z',
+      RELEASE_BREAKING_MAJOR_PROPOSAL: breaking ? 'on' : 'off',
       HUMAN_LOGIN: 'marcel',
       RELEASE_REPOS: JSON.stringify({ [repo]: {} }),
     },
@@ -92,6 +93,7 @@ async function fixture(breaking = false) {
         dryRun: false,
         bound,
         signedSelection: { ...identity, body: '/forgehands plan select ' + bound.digest + ' f1,f2' },
+        proposeNextMajor: breaking,
         forge: {
           readParent: async () => parent,
           ensureMilestone: async () => 3,

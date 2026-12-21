@@ -216,6 +216,11 @@ export function parseReleaseIntake(
       ![...releaseRepos.keys()].some((repo) => allowedRepos.has(repo.toLowerCase())))
   )
     throw new Error('FORGEJO_RELEASE_PLAN_FROM needs an RFC3339 cutoff, Forgejo, and an authorized release scope');
+  // Off by default: release candidates are produced before 1.0.0, so the breaking-major proposal must not run yet.
+  const breakingMajorValue = env.RELEASE_BREAKING_MAJOR_PROPOSAL || 'off';
+  if (breakingMajorValue !== 'off' && breakingMajorValue !== 'on')
+    throw new Error('RELEASE_BREAKING_MAJOR_PROPOSAL must be on or off');
+  const releaseBreakingMajorProposal = breakingMajorValue === 'on';
   const releasePlanProfile = env.FORGEJO_RELEASE_PLAN_PROFILE || null;
   if (releasePlanProfile && (!UUID.test(releasePlanProfile) || releasePlanFrom === null || !forgeUrl || !forgeToken))
     throw new Error(
@@ -266,6 +271,7 @@ export function parseReleaseIntake(
     releaseProposalFrom,
     releasePlanFrom,
     releasePlanProfile,
+    releaseBreakingMajorProposal,
     hotfixHoldFrom,
     hotfixStageRoute,
     hotfixStageFrom,

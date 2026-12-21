@@ -143,6 +143,7 @@ export const configSections = {
     holdFrom: ['FORGEJO_RELEASE_HOLD_FROM', 'text'],
     planFrom: ['FORGEJO_RELEASE_PLAN_FROM', 'text'],
     planProfile: ['FORGEJO_RELEASE_PLAN_PROFILE', 'text'],
+    breakingMajorProposal: ['RELEASE_BREAKING_MAJOR_PROPOSAL', 'text'],
     proposalFrom: ['FORGEJO_RELEASE_PROPOSAL_FROM', 'text'],
     repositories: ['RELEASE_REPOS', 'object'],
     npmArtifactStatusDirectory: ['FORGEJO_NPM_ARTIFACT_STATUS_DIR', 'text'],

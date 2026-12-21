@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseReleaseRepos } from '#src/config.js';
 import { parseReleaseArtifact, parseReleaseDeployment, parseReleaseFile } from '#src/release-config.js';
+import { parseReleaseIntake } from '#src/runtime/config/release.js';
 
 const ctx = { source: 'RELEASE_REPOS', repository: 'acme/app', field: 'deployment.file' } as const;
 const unsafe = /must be a safe relative file path/;
@@ -386,5 +387,24 @@ test('gitops requires both deployment and artifact_check', () => {
   assert.match(
     gitopsMessage({ status_publisher: 'status-bot' }, { artifact_check: undefined }),
     /RELEASE_REPOS\[acme\/app\]\.deployment: needs artifact_check/,
+  );
+});
+
+const intake = (env: NodeJS.ProcessEnv) =>
+  parseReleaseIntake(env, {
+    humanLogin: null,
+    forge: 'forgejo',
+    allowedRepos: new Set(),
+    forgeUrl: undefined,
+    forgeToken: undefined,
+  });
+
+test('RELEASE_BREAKING_MAJOR_PROPOSAL is off by default and accepts only on or off', () => {
+  assert.equal(intake({}).releaseBreakingMajorProposal, false);
+  assert.equal(intake({ RELEASE_BREAKING_MAJOR_PROPOSAL: 'off' }).releaseBreakingMajorProposal, false);
+  assert.equal(intake({ RELEASE_BREAKING_MAJOR_PROPOSAL: 'on' }).releaseBreakingMajorProposal, true);
+  assert.throws(
+    () => intake({ RELEASE_BREAKING_MAJOR_PROPOSAL: 'yes' }),
+    /RELEASE_BREAKING_MAJOR_PROPOSAL must be on or off/,
   );
 });

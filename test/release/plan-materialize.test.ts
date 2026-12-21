@@ -32,6 +32,7 @@ test('approved tickets share one milestone and dependencies; replay cannot creat
     directory,
     bound,
     signedSelection: { ...identity, body: '/forgehands plan select ' + bound.digest + ' f1,f3' },
+    proposeNextMajor: false,
     forge: {
       readParent: async () => ({ number: 17, state: 'open' }),
       ensureMilestone: async (repo, version) => {
@@ -85,7 +86,9 @@ test('approved tickets share one milestone and dependencies; replay cannot creat
 test('a breaking feature selected in a minor plan creates its tickets in the proposed major milestone', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'fh-release-plan-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const request = parseReleasePlanRequest('Version: 1.4.0\nTheme: review\nMax features: 2\nOff limits: API\nBreaking: yes');
+  const request = parseReleasePlanRequest(
+    'Version: 1.4.0\nTheme: review\nMax features: 2\nOff limits: API\nBreaking: yes',
+  );
   if (request.status !== 'parsed') assert.fail();
   const identity = { repository: 'marcel/forgehands', issue: 17 };
   const features = [
@@ -103,6 +106,7 @@ test('a breaking feature selected in a minor plan creates its tickets in the pro
     directory,
     bound,
     signedSelection: { ...identity, body: '/forgehands plan select ' + bound.digest + ' f1,f2' },
+    proposeNextMajor: true,
     forge: {
       readParent: async () => ({ number: 17, state: 'open' }),
       ensureMilestone: async (_repo, version) => {

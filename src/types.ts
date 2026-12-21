@@ -196,6 +196,8 @@ export interface BaseConfig {
   releaseProposalFrom?: number | null;
   releasePlanFrom?: number | null;
   releasePlanProfile?: string | null;
+  /** RELEASE_BREAKING_MAJOR_PROPOSAL=on: a breaking selection on a minor plan proposes the next major. Off (default) keeps it blocked. */
+  releaseBreakingMajorProposal?: boolean;
   /** Optional cutoff for signed, non-executable hotfix holds. */
   hotfixHoldFrom?: number | null;
   hotfixStageRoute?: string | null;

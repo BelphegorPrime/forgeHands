@@ -79,7 +79,11 @@ type Bound = Extract<ReturnType<typeof bindReleasePlanProposal>, { status: 'prop
 /** Only for a caller that has already verified the human identity and new signed comment.
  * Bind the explicit selection to the stored proposal, not mutable issue text or checkbox edits.
  */
-export function selectReleasePlanFeatures(bound: Bound, event: { repository: string; issue: number; body: string }) {
+export function selectReleasePlanFeatures(
+  bound: Bound,
+  event: { repository: string; issue: number; body: string },
+  proposeNextMajor: boolean,
+) {
   const { proposal, digest } = bound;
   if (event.repository !== proposal.repository || event.issue !== proposal.issue || digestOf(proposal) !== digest)
     return block('release_plan_proposal_mismatch');
@@ -93,7 +97,12 @@ export function selectReleasePlanFeatures(bound: Bound, event: { repository: str
   const breaking = selected.some((feature) => feature.breaking);
   if (breaking && !proposal.request.breakingAllowed) return block('release_plan_selection_breaking_not_allowed');
   // A breaking selection on a minor target proposes the next major; the milestone and the release ticket carry that version.
-  const version = proposedReleaseVersion(proposal.baseline, proposal.request.version, breaking);
+  const version = proposedReleaseVersion(proposal.baseline, proposal.request.version, breaking, proposeNextMajor);
   if (version.status === 'blocked') return version;
-  return { status: 'selected', selected, version: version.version, majorProposed: version.status === 'major_proposed' } as const;
+  return {
+    status: 'selected',
+    selected,
+    version: version.version,
+    majorProposed: version.status === 'major_proposed',
+  } as const;
 }

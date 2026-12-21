@@ -297,6 +297,7 @@ export async function pollReleasePlanAgent(host: ReleasePlanHost, job: Job, now:
       job.releasePlanInput.baseline,
       job.releasePlanInput.commit,
       finalAgentText(data),
+      host.config.releaseBreakingMajorProposal === true,
     );
     if (result.status === 'proposed') return finish(job, now, 'done', 'release_plan_proposed');
     host.logger.error('Release plan suggestion withheld: ' + result.reason);

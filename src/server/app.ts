@@ -711,6 +711,7 @@ export function createApp(
               dryRun: false,
               bound: proposal,
               signedSelection: { repository, issue: issue.value, body: commandBody },
+              proposeNextMajor: config.releaseBreakingMajorProposal === true,
               forge: {
                 ensureMilestone,
                 createMilestonedIssue,

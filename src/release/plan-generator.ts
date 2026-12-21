@@ -79,7 +79,12 @@ async function verifiedInputs(forge: ReleaseForge, plan: Plan) {
   return { commit, baseline: manifest.version, packageName: oneLine(manifest.name, 120), docs, issues };
 }
 
-export function decodePlanAgentAnswer(answerText: string, plan: Plan, baseline: string): unknown[] {
+export function decodePlanAgentAnswer(
+  answerText: string,
+  plan: Plan,
+  baseline: string,
+  proposeNextMajor: boolean,
+): unknown[] {
   const marker = 'FORGEHANDS_RELEASE_PLAN_V1\n';
   if (!answerText.startsWith(marker) || Buffer.byteLength(answerText) > 65_536)
     throw new Error('invalid release proposal agent answer');
@@ -92,7 +97,8 @@ export function decodePlanAgentAnswer(answerText: string, plan: Plan, baseline: 
     // A breaking feature stays in the proposal when the plan allows it; a minor target is then proposed as the next major.
     return (
       !breaking ||
-      (plan.request.breakingAllowed && proposedReleaseVersion(baseline, plan.request.version, true).status !== 'blocked')
+      (plan.request.breakingAllowed &&
+        proposedReleaseVersion(baseline, plan.request.version, true, proposeNextMajor).status !== 'blocked')
     );
   });
 }
@@ -213,13 +219,14 @@ export async function publishReleasePlanAgentAnswer(
   baseline: string,
   commit: string,
   message: string,
+  proposeNextMajor: boolean,
 ) {
   const plan = await currentReleasePlan(directory, forge, repository, issue);
   if (!plan) return blocked('release_plan_request_changed');
   let bound = await readReleasePlanProposal(directory, repository, issue, plan.request);
   if (bound.status === 'blocked') {
     if (bound.reason !== 'release_plan_proposal_missing') return bound;
-    const features = decodePlanAgentAnswer(message, plan, baseline);
+    const features = decodePlanAgentAnswer(message, plan, baseline, proposeNextMajor);
     if (!features.length) return blocked('release_plan_no_matching_features');
     bound = await saveReleasePlanProposal(directory, { ...plan, baseline, sourceCommit: commit, features });
   }

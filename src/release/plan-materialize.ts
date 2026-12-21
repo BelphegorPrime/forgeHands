@@ -28,10 +28,11 @@ export async function materializeReleasePlan(input: {
   bound: Proposal;
   signedSelection: Selection;
   forge: PlanForge;
+  proposeNextMajor: boolean;
 }) {
   if (input.enabled !== true || input.dryRun !== false || !isAbsolute(input.directory))
     return blocked('release_plan_materialize_disabled');
-  const decision = selectReleasePlanFeatures(input.bound, input.signedSelection);
+  const decision = selectReleasePlanFeatures(input.bound, input.signedSelection, input.proposeNextMajor);
   if (decision.status !== 'selected') return decision;
   const { directory, bound, forge } = input;
   const { repository, issue } = bound.proposal;

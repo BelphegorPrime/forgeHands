@@ -51,7 +51,7 @@ function enabled(config: DirectConfig, repository: string) {
   );
 }
 
-async function approvedSelection(directory: string, repository: string, parent: Issue) {
+async function approvedSelection(directory: string, repository: string, parent: Issue, proposeNextMajor: boolean) {
   const key = planKey(repository, parent.number);
   const marker = await readSlot(join(directory, key + '.request'));
   if (marker === null) return { status: 'ordinary' } as const;
@@ -87,7 +87,7 @@ async function approvedSelection(directory: string, repository: string, parent: 
     }
     // The version comes from the selected features, so the release ticket cannot disagree with the selection that made its milestone.
     const breaking = ids.value.some((id) => bound.proposal.features.find((f) => f.id === id)?.breaking === true);
-    const version = proposedReleaseVersion(bound.proposal.baseline, parsed.request.version, breaking);
+    const version = proposedReleaseVersion(bound.proposal.baseline, parsed.request.version, breaking, proposeNextMajor);
     if (version.status === 'blocked') return blocked(version.reason);
     return {
       status: 'selected',
@@ -124,7 +124,7 @@ export async function prepareReleasePlanReview(config: DirectConfig, forge: Forg
   const repo = repository.toLowerCase();
   if (!enabled(config, repo)) return { status: 'ordinary' } as const;
   const directory = config.dataFile + '.release-plans';
-  const selected = await approvedSelection(directory, repo, parent);
+  const selected = await approvedSelection(directory, repo, parent, config.releaseBreakingMajorProposal === true);
   if (selected.status !== 'selected') return selected;
   if (parent.state !== 'open' || parent.pull_request != null) return blocked('release_plan_parent_unverified');
   if (
@@ -193,7 +193,7 @@ export async function completeReleasePlanReview(config: DirectConfig, forge: For
   )
     return blocked('release_plan_parent_not_review_closed');
 
-  const selected = await approvedSelection(directory, repository, parent);
+  const selected = await approvedSelection(directory, repository, parent, config.releaseBreakingMajorProposal === true);
   if (selected.status !== 'selected' || selected.digest !== review.digest)
     return blocked('release_plan_review_selection_changed');
   if (!(await verifyClosedSelection(forge, repository, issue, selected.children)))
@@ -232,7 +232,9 @@ export async function completeReleasePlanReview(config: DirectConfig, forge: For
     'Release plan #' + issue + '.',
     '',
     'Type: stable',
-    'Version: ' + selected.version + (selected.majorProposed ? ' (major proposed: a selected feature is breaking)' : ''),
+    'Version: ' +
+      selected.version +
+      (selected.majorProposed ? ' (major proposed: a selected feature is breaking)' : ''),
     'Reviewed commit: `' + head + '`',
     'Delivered features: ' + selected.children.map((number) => '#' + number).join(', '),
     '',
