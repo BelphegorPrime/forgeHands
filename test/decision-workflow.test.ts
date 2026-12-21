@@ -70,7 +70,7 @@ function fakeForge(state) {
     if (get && p === '/api/v1/user') return ok({ login: 'openhands' });
     if (get && p === BRANCH) {
       // A test may change the ledger during this forge read, which is an await of the retry path.
-      state.onBranch?.();
+      await state.onBranch?.();
       return ok({ commit: { id: state.head } });
     }
     if (get && p === API + '/issues/26') return ok({ number: 26, state: 'open', labels: state.labels });
@@ -754,4 +754,107 @@ test('reconcile leaves an answered terminal decision unexpired past its original
   clock = Date.parse(t.decision.expiresAt);
   await t.dispatcher.decisions.reconcile();
   assert.equal(t.jobs.getDecision(t.decision.id).status, 'rejected');
+});
+
+// Lets the pending promise chain of the answers run up to their next forge await.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a same-ID answer waits for the answer in flight and sees its persisted result without repeating the retry checks', async () => {
+  const t = await handedBack();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let branchReads = 0;
+  t.state.onBranch = async () => {
+    branchReads += 1;
+    if (branchReads === 1) await gate;
+  };
+  const command = { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' };
+  const winner = t.dispatcher.decisions.resolve(command, { type: 'control_token' });
+  await settle();
+  const contender = t.dispatcher.decisions.resolve(command, { type: 'control_token' });
+  await settle();
+  assert.equal(branchReads, 1, 'the contender does not check the forge while the winner is in flight');
+  release();
+  const first = await winner;
+  const readsForWinner = branchReads;
+  const second = await contender;
+  assert.equal(first.outcome, 'accepted');
+  assert.equal(second.outcome, 'duplicate', 'the contender reads the persisted winner');
+  assert.equal(branchReads, readsForWinner, 'the contender repeats no retry check');
+  assert.equal(t.jobs.getDecision(t.decision.id).resolution.option, 'retry');
+});
+
+test('an answer to one decision ID does not block an answer to another ID while a forge check is in flight', async () => {
+  const t = await handedBack();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  t.state.onBranch = () => gate;
+  const pending = t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  await settle();
+  const other = await t.dispatcher.decisions.resolve(
+    { id: 'hb_unknown', expectedVersion: 1, option: 'defer', reason: 'x' },
+    { type: 'control_token' },
+  );
+  assert.equal(other.outcome, 'not_found', 'an unrelated ID is answered while the first is still gated');
+  release();
+  assert.equal((await pending).outcome, 'accepted');
+});
+
+test('a retry whose deadline passes during its forge check expires with no retry audit and no queued run', async () => {
+  const t = await handedBack();
+  const deadline = Date.parse(t.decision.expiresAt);
+  const audits = [];
+  const record = t.jobs.recordAudit.bind(t.jobs);
+  t.jobs.recordAudit = (input) => {
+    audits.push(input);
+    return record(input);
+  };
+  t.state.onBranch = () => {
+    clock = deadline;
+  };
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'expired');
+  const stored = t.jobs.getDecision(t.decision.id);
+  assert.equal(stored.status, 'expired');
+  assert.equal(stored.resolution, undefined, 'no option is applied');
+  assert.equal(stored.continuation.state, 'none');
+  assert.ok(
+    audits.every((input) => input.reasonCode !== 'retry'),
+    'no retry audit is written',
+  );
+  assert.equal(t.job.status, 'failed');
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 1, 'no run is queued');
+});
+
+test('a competing answer based on the version a deferral superseded is a conflict, and a version never current is stale', async () => {
+  const t = await handedBack();
+  const id = t.decision.id;
+  const defer = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 1, option: 'defer', reason: 'later' },
+    { type: 'control_token' },
+  );
+  assert.equal(defer.outcome, 'accepted');
+  const competitor = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 1, option: 'reject', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(competitor.outcome, 'conflict');
+  assert.equal(competitor.reason, 'closed');
+  const unrelated = await t.dispatcher.decisions.resolve(
+    { id, expectedVersion: 5, option: 'reject', reason: 'no' },
+    { type: 'control_token' },
+  );
+  assert.equal(unrelated.outcome, 'stale');
+  assert.equal(t.jobs.getDecision(id).status, 'deferred');
 });

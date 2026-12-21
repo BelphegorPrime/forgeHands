@@ -108,9 +108,16 @@ function validInput(input: ResolveInput): string | null {
   return null;
 }
 
+// The decision is overdue when it is still open and its deadline has come: an answer then expires it and applies no option.
+function overdue(record: DecisionRecord, now: number): boolean {
+  return (record.status === 'pending' || record.status === 'deferred') && Date.parse(record.expiresAt) <= now;
+}
+
 export class DecisionWorkflow {
   private readonly deps: DecisionWorkflowDeps;
   private readonly busy = new Set<string>();
+  // The tail of the work queued for each decision ID. It never rejects, so one failed task does not block the next one.
+  private readonly queues = new Map<string, Promise<void>>();
 
   constructor(deps: DecisionWorkflowDeps) {
     this.deps = deps;
@@ -193,27 +200,28 @@ export class DecisionWorkflow {
     if (!this.enabled) return { outcome: 'not_found', reason: 'disabled' };
     const bad = validInput(input);
     if (bad) return { outcome: 'invalid', reason: bad };
-    const current = this.deps.jobs.getDecision(input.id);
-    if (!current) return { outcome: 'not_found', reason: 'unknown' };
-    const now = this.deps.now();
-    if ((current.status === 'pending' || current.status === 'deferred') && Date.parse(current.expiresAt) <= now) {
-      await this.expire(current);
-      return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(input.id)! };
-    }
+    return this.serialize(input.id, () => this.resolveSerialized(input, actor));
+  }
+
+  // One answer of a decision at a time: the state is read inside the queue, so a waiting answer sees what the answer before it persisted.
+  private async resolveSerialized(input: ResolveInput, actor: DecisionActor): Promise<ResolveOutcome> {
     const option = input.option as DecisionChoice;
     const reason = input.reason.trim();
-    // A repeated answer (a second webhook or request) is the same answer, whatever version it names now.
-    if (current.resolution && current.resolution.option === option) {
-      return { outcome: 'duplicate', record: current };
-    }
-    if (current.status !== 'pending' && current.status !== 'deferred')
-      return { outcome: 'conflict', reason: 'closed', record: current };
-    if (current.version !== input.expectedVersion) return { outcome: 'stale', reason: 'version', record: current };
+    let current = this.deps.jobs.getDecision(input.id);
+    if (!current) return { outcome: 'not_found', reason: 'unknown' };
+    const early = await this.refuseOrExpire(current, input.expectedVersion, option);
+    if (early) return early;
     if (option === 'retry') {
       // The ledger check comes first and costs no forge call: a retry is only for the failed hand-back it was recorded for.
       const blocker = this.sourceBlocker(current, this.findJob(current)) ?? (await this.retryBlocker(current));
+      // The forge reads above are awaits: the clock and the record may have moved, so both are read again before anything is written.
+      current = this.deps.jobs.getDecision(input.id);
+      if (!current) return { outcome: 'not_found', reason: 'unknown' };
+      const again = await this.refuseOrExpire(current, input.expectedVersion, option);
+      if (again) return again;
       if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
     }
+    const now = this.deps.now();
     const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
     const nonce = actor.type === 'control_token' ? (this.deps.nonce?.() ?? randomBytes(16).toString('hex')) : undefined;
     const resolvedAt = iso(now);
@@ -242,22 +250,63 @@ export class DecisionWorkflow {
     await this.audit(decisionAuditInput(record, option, now));
     // The audit comment of a control answer is written after it is persisted; a failed write is retried by reconcile.
     if (nonce !== undefined) await this.auditComment(record, nonce, reason);
+    // Runs inside the queue of this ID, so it never waits for the queue itself (reconcile waits behind it).
     if (option === 'retry') await this.continueRetry(record.id);
     return { outcome: 'accepted', record: this.deps.jobs.getDecision(record.id) ?? record };
+  }
+
+  /**
+   * The checks an answer makes against the record as it is now: an overdue decision expires, a repeated answer is a duplicate, a closed
+   * one or an answer that competes with a deferral a conflict, and any other version mismatch is stale. Null when the answer may go on.
+   */
+  private async refuseOrExpire(
+    record: DecisionRecord,
+    expectedVersion: number,
+    option: DecisionChoice,
+  ): Promise<ResolveOutcome | null> {
+    if (overdue(record, this.deps.now())) {
+      await this.expire(record);
+      return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(record.id) ?? record };
+    }
+    // A repeated answer (a second webhook or request) is the same answer, whatever version it names now.
+    if (record.resolution && record.resolution.option === option) return { outcome: 'duplicate', record };
+    if (record.status !== 'pending' && record.status !== 'deferred')
+      return { outcome: 'conflict', reason: 'closed', record };
+    // A deferral is still open, but an answer that another option built on the version before it is a conflict, not a stale version.
+    if (record.resolution && expectedVersion < record.version) return { outcome: 'conflict', reason: 'closed', record };
+    if (record.version !== expectedVersion) return { outcome: 'stale', reason: 'version', record };
+    return null;
   }
 
   /** Expiry is applied by the tick: an unanswered decision is expired, and no option is taken. */
   async reconcile(): Promise<void> {
     if (!this.enabled) return;
     for (const record of this.deps.jobs.listDecisions()) {
-      if (
-        (record.status === 'pending' || record.status === 'deferred') &&
-        Date.parse(record.expiresAt) <= this.deps.now()
-      )
-        await this.expire(record);
-      else if (record.status === 'resolved' && record.continuation.state === 'claimed')
-        await this.continueRetry(record.id);
+      await this.serialize(record.id, () => this.reconcileOne(record.id));
     }
+  }
+
+  // Reads the record inside the queue of its ID, so a stored answer or expiry from a concurrent request is seen before acting on it.
+  private async reconcileOne(id: string): Promise<void> {
+    const record = this.deps.jobs.getDecision(id);
+    if (!record) return;
+    if (overdue(record, this.deps.now())) await this.expire(record);
+    else if (record.status === 'resolved' && record.continuation.state === 'claimed') await this.continueRetry(id);
+  }
+
+  // Runs the task after the previous one for the same ID has settled, and never after a rejected one. Other IDs have their own chain.
+  private serialize<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(id) ?? Promise.resolve();
+    const run = previous.then(task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(id, settled);
+    void settled.then(() => {
+      if (this.queues.get(id) === settled) this.queues.delete(id);
+    });
+    return run;
   }
 
   /**
