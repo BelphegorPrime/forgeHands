@@ -119,7 +119,7 @@ export async function proposeHotfixForwardPort(input: {
       await writer.createDraft(repository, {
         source: plan.branch,
         destination: plan.destination,
-        title: 'WIP: Forward-port hotfix #' + verifiedMerge.pullNumber,
+        title: 'fix: forward-port of #' + verifiedMerge.pullNumber,
         body:
           'Forward-port of #' +
           verifiedMerge.pullNumber +
@@ -132,7 +132,7 @@ export async function proposeHotfixForwardPort(input: {
           'Target base: `' +
           plan.destinationSha +
           '`\n\n' +
-          'Review this draft and its CI before merging. This proposal does not close the originating ticket.',
+          'Review this pull request and its CI before merging. This proposal does not close the originating ticket.',
       });
     } catch {
       // The write may have succeeded. Reconcile from the forge and never issue a blind second create.

@@ -20,6 +20,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Changed
 
+- **A hotfix forward-port is titled `fix: forward-port of #<pr>`.** The proposal to the default branch no longer carries the `WIP:` marker, so Forgejo lists it as ready and no longer blocks its merge until the marker is removed. A human still has to review and merge it.
 - **The dashboard WebSocket is capped and sends changes only.** `DASHBOARD_WS_MAX_CLIENTS` (default `50`, `1` to `1000`) limits the clients connected to `/dashboard/ws` at once; the next one is refused after the handshake with close code `1013`. A client gets a snapshot only when the status changed since the last one it was sent, checked every three seconds; the message format is unchanged.
 - **The ticket watchdog calls the human with `ai:needs-human` only.** After `NEEDS_HUMAN_RUNS` (default 3) runs in a row end without a delivery, the ticket gets `NEEDS_HUMAN_LABEL` (default `ai:needs-human`), one comment and no more runs; the second stall no longer sets `ai:blocked`. The tickets are listed in `/status.json` as `needs_human`.
 - **The status page and the dashboard send security headers.** Their HTML responses carry a `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`; the status page's inline style moved to a stylesheet allowed by hash. JSON responses are unchanged.

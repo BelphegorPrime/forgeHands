@@ -121,7 +121,7 @@ export function createForgejoHotfixForwardWriter(
         proof &&
           input.source === proof.source &&
           input.destination === proof.destination &&
-          input.title === 'WIP: Forward-port hotfix #' + proof.source.slice('ai/forward-'.length) &&
+          input.title === 'fix: forward-port of #' + proof.source.slice('ai/forward-'.length) &&
           Buffer.byteLength(input.body) <= 8192 &&
           evidenceLine(input.body, 'Target base') === proof.destinationSha &&
           evidenceLine(input.body, 'Source merge') === proof.sourceSha,

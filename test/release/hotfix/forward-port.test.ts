@@ -83,7 +83,7 @@ test('forward-port prepares just the verified merge delta and never touches eith
       pr: { source: string; destination: string; title: string; body: string },
     ) => {
       drafts++;
-      assert.match(pr.title, /^WIP: /);
+      assert.equal(pr.title, 'fix: forward-port of #16');
       assert.doesNotMatch(pr.body, /closes #/i);
       opens = [
         { number: 123, repository, source: pr.source, destination: pr.destination, headSha, sourceMerge: mergedSha },

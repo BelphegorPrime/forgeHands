@@ -168,7 +168,7 @@ test('isolated hotfix flow binds a signed request through worker, approved patch
       assert.deepEqual(Object.keys(input), ['head', 'base', 'title', 'body']);
       assert.equal(input.head, plan.branch);
       assert.equal(input.base, plan.destination);
-      assert.equal(input.title, 'WIP: Forward-port hotfix #16');
+      assert.equal(input.title, 'fix: forward-port of #16');
       assert.doesNotMatch(input.body, /closes #/i);
       pulls.push({
         number: 123,
