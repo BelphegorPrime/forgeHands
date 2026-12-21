@@ -898,6 +898,14 @@ A hand-over is one comment per pull request for each head, merge base, policy re
 Branch-protected status evidence must come only from operator-controlled CI publishing credentials and check contexts, with the publishers listed in `trusted_check_publishers`. The workflow, CI and policy files that define the gates need the same human protection as the protected paths. ForgeHands wires no token or forge setting for this; the deployment provides it.
 
 
+### Repository engineering contract (schema only)
+
+A repository may describe its engineering requirements in `.forgehands/contract.yaml`: `required_checks` and `review_roles` (names), `thresholds.review_min_changed_files` (a number) and `documentation` (`path` plus the `covers` paths it describes). `version: 1` is the only supported version. The file is read from the pinned base commit of a pull request, never from a branch name, and at most 64 KiB of UTF-8 text is accepted. Values are names and numbers only: an expression, a secret-looking value, an unknown key or a path with `..`, a leading `/` or a backslash is invalid.
+
+Operator settings are the floor. The contract adds checks and roles to it, and a threshold takes the stricter of the two. The contract can never lower the floor. A candidate head that removes a required check or a role, raises the threshold, deletes the file or drops a documentation mapping is a weakening of the contract that governs its own review, and is refused. Without the file the legacy behaviour holds. A forge without file reads (Gitea and GitLab today) also keeps the legacy behaviour. A file that exists but cannot be read, parsed or validated (an unsupported version included) holds the merge for a human, and the floor still applies.
+
+This is the schema and its validation only. The merge gate does not consult the contract yet, and the drift check and AGENTS.md maintenance that would use the `documentation` mappings are not implemented.
+
 ### Safety nets for merges without a human
 
 Three switches act on the merges ForgeHands makes without a human. All of them are off or neutral until set. They apply to the two-key merges (a pull request whose protected paths are all covered by `two_keys`) and, for the revert, to any merge ForgeHands made.
