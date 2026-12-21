@@ -68,7 +68,11 @@ function fakeForge(state) {
     calls.push({ method: request.method, path: p, body });
     const get = request.method === 'GET';
     if (get && p === '/api/v1/user') return ok({ login: 'openhands' });
-    if (get && p === BRANCH) return ok({ commit: { id: state.head } });
+    if (get && p === BRANCH) {
+      // A test may change the ledger during this forge read, which is an await of the retry path.
+      state.onBranch?.();
+      return ok({ commit: { id: state.head } });
+    }
     if (get && p === API + '/issues/26') return ok({ number: 26, state: 'open', labels: state.labels });
     if (get && p === API + '/issues/26/labels') return ok(state.labels);
     if (get && p === API + '/labels') return ok(Object.entries(IDS).map(([name, id]) => ({ id, name })));
@@ -399,6 +403,77 @@ test('a restart after the queue write finds one queued continuation and queues n
   await restarted.tick();
   await restarted.tick();
   assert.equal(t.starts().length, 2, 'the continuation starts one run and no second one');
+});
+
+// Counts the queue writes of the ledger from now on; the decision continuation is the only caller of commitDecisionRetry in these tests.
+function countQueueWrites(t) {
+  const counter = { writes: 0 };
+  const commit = t.jobs.commitDecisionRetry.bind(t.jobs);
+  t.jobs.commitDecisionRetry = (...args) => {
+    counter.writes++;
+    return commit(...args);
+  };
+  return counter;
+}
+
+test('a claimed continuation over a queued job that carries its decision ID is acknowledged without a second queue write', async () => {
+  const t = await handedBack();
+  await t.dispatcher.onComment(t.human(9013, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.job.decision_id, t.decision.id, 'the queue write stored the decision ID on the job');
+  // A crash lost the continuation write: the claim is back, and the queued job with its marker is still there.
+  const current = t.jobs.getDecision(t.decision.id);
+  await t.jobs.updateDecision(
+    t.decision.id,
+    current.version,
+    { continuation: { state: 'claimed', updatedAt: new Date(clock).toISOString() } },
+    clock,
+  );
+  const writes = countQueueWrites(t);
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'resumed');
+  assert.equal(writes.writes, 0, 'the marker acknowledges the claim, nothing is queued again');
+  assert.equal(t.jobs.list().filter((job) => job.key === t.job.key && job.status === 'queued').length, 1);
+  await t.dispatcher.tick();
+  assert.equal(t.starts().length, 2, 'one fresh run starts');
+});
+
+test('a claimed continuation over an unrelated queued job with the same key is not acknowledged and the job is not mutated', async () => {
+  const t = await handedBack();
+  const restore = failQueueWrite(t);
+  await t.dispatcher.onComment(t.human(9015, '/decision ' + t.decision.id + ' 1 retry try again'));
+  restore();
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'claimed');
+  // A replacement with the same key: queued by something else, with no decision ID.
+  t.job.status = 'queued';
+  t.job.started = undefined;
+  t.job.result = undefined;
+  const before = JSON.stringify(t.job);
+  const writes = countQueueWrites(t);
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'failed', 'not acknowledged');
+  assert.equal(JSON.stringify(t.job), before, 'the replacement job is not mutated');
+  assert.equal(writes.writes, 0, 'nothing is queued');
+  assert.equal(t.starts().length, 1, 'no run starts');
+});
+
+test('a source replaced during the forge read of a retry is not queued and the claim fails', async () => {
+  const t = await handedBack();
+  let replaced = false;
+  t.state.onBranch = () => {
+    if (replaced) return;
+    replaced = true;
+    // Same key, another start: the failed hand-back the decision was written for is gone.
+    t.job.started = (t.job.started ?? 0) + 1;
+  };
+  const writes = countQueueWrites(t);
+  const result = await t.dispatcher.onComment(t.human(9014, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(result, 'decision_accepted');
+  assert.equal(replaced, true, 'the source was replaced during a forge read');
+  assert.equal(writes.writes, 0, 'the replacement is not queued');
+  assert.equal(t.job.status, 'failed');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'failed');
+  assert.equal(t.starts().length, 1, 'no run starts');
 });
 
 test('a retry is refused when the branch head moved since the hand-back, and nothing is queued', async () => {

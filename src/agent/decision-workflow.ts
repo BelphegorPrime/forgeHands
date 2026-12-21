@@ -211,7 +211,7 @@ export class DecisionWorkflow {
     if (current.version !== input.expectedVersion) return { outcome: 'stale', reason: 'version', record: current };
     if (option === 'retry') {
       // The ledger check comes first and costs no forge call: a retry is only for the failed hand-back it was recorded for.
-      const blocker = this.sourceBlocker(current) ?? (await this.retryBlocker(current));
+      const blocker = this.sourceBlocker(current, this.findJob(current)) ?? (await this.retryBlocker(current));
       if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
     }
     const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
@@ -381,13 +381,19 @@ export class DecisionWorkflow {
     return null;
   }
 
+  // The ledger job named by the decision's run reference, read once by the caller; the same key may belong to a replacement, which the
+  // checks of sourceBlocker refuse.
+  private findJob(record: DecisionRecord): Job | undefined {
+    const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
+    return run ? this.deps.jobs.list().find((entry) => entry.key === run.id) : undefined;
+  }
+
   // A fresh retry needs the ledger job the decision was written for: the same issue run, still the failed hand-back of its kind, and the
   // decision ID that this run and its generation (its start) give. A replacement with the same key does not pass, and no forge call is made.
-  private sourceBlocker(record: DecisionRecord): string | null {
+  private sourceBlocker(record: DecisionRecord, job: Job | undefined): string | null {
     const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
     if (!run) return 'evidence_missing';
-    const job = this.deps.jobs.list().find((entry) => entry.key === run.id);
-    if (!job) return 'evidence_missing';
+    if (!job || job.key !== run.id) return 'evidence_missing';
     const event = job.event;
     if (event.pull_request || event.bot) return 'evidence_mismatch';
     if (event.repository.full_name !== record.repository || event.issue.number !== record.issue)
@@ -446,12 +452,14 @@ export class DecisionWorkflow {
         this.deps.logger.error(record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + blocker);
         return;
       }
-      const jobKey = record.evidence[0]?.id;
-      const job = this.deps.jobs.list().find((entry) => entry.key === jobKey);
+      // The job is read after the last forge await. Only the decision ID that the queue write stored on it acknowledges the claim: a
+      // queued or running job with the same key but no such marker is another run, so it is neither acknowledged nor touched.
+      const job = this.findJob(record);
       if (!job) return this.setContinuation(id, { state: 'failed' });
-      if (isWriting(job) || job.status === 'queued')
-        return this.setContinuation(id, { state: 'resumed', jobId: job.key });
-      if (job.status !== 'failed' || job.result !== 'handback') return this.setContinuation(id, { state: 'failed' });
+      if (job.decision_id === record.id) return this.setContinuation(id, { state: 'resumed', jobId: job.key });
+      if (isWriting(job) || job.status === 'queued') return this.setContinuation(id, { state: 'failed' });
+      // The source is validated on this read; a replacement that reuses the key carries another decision ID and fails here.
+      if (this.sourceBlocker(record, job)) return this.setContinuation(id, { state: 'failed' });
       // A failed write is logged and changes nothing; the claim stays on the ledger, and the next reconcile tries the same commit again.
       let committed: DecisionRetryResult;
       try {
