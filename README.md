@@ -969,7 +969,7 @@ A name in `Steps` is a file when it has a file extension of a repository (`ts`, 
 
 A worker's ticket (an issue on a worker route, not a planner and not a pull request) is meant to run on the branch its `Base:` line names, or on the default branch when it names none. The line is read like the hotfix `Base:` line (a fenced block does not count, and two `Base:` lines are invalid). `Base: release/1.2` and `Base: v1.2.0` both name `release/1.2`; a pre-release or any other tag is invalid.
 
-ForgeHands resolves the branch when the ticket is admitted, before a run or a waiting job is stored, and stores it on the job as `base_branch`. A named branch must exist on the forge, or the ticket starts no run and nothing is queued. An invalid `Base:` line starts no run either. Jobs stored before this change have no `base_branch`. The worker's checkout does not read `base_branch` yet, so a run still starts on the default branch until that part lands; pull requests and planners are not resolved here at all.
+ForgeHands resolves the branch when the ticket is admitted, before a run or a waiting job is stored, and stores it on the job as `base_branch`. A named branch must exist on the forge, or the ticket starts no run and nothing is queued. An invalid `Base:` line starts no run either. Jobs stored before this change have no `base_branch`. The worker's prompt names the stored branch: the worker clones the repository, checks out `base_branch`, branches `ai/issue-<n>` from it and opens the pull request against it. A ticket on the default branch gets no such line. Pull requests and planners are not resolved here at all.
 
 ### HTTP calls: timeouts and retries
 

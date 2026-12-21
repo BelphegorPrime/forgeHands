@@ -1117,6 +1117,7 @@ export class Scheduler {
                 laterReview,
                 this.revertContext(job.event),
                 history,
+                job.base_branch,
               ) +
               handbackLine(job) +
               stallLine(job.event) +
