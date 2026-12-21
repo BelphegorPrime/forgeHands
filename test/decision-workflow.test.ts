@@ -457,7 +457,7 @@ test('a claimed continuation over an unrelated queued job with the same key is n
   assert.equal(t.starts().length, 1, 'no run starts');
 });
 
-test('a source replaced during the forge read of a retry is not queued and the claim fails', async () => {
+test('a source replaced during the forge read of a retry refuses the answer before it is written, and nothing is queued', async () => {
   const t = await handedBack();
   let replaced = false;
   t.state.onBranch = () => {
@@ -468,11 +468,31 @@ test('a source replaced during the forge read of a retry is not queued and the c
   };
   const writes = countQueueWrites(t);
   const result = await t.dispatcher.onComment(t.human(9014, '/decision ' + t.decision.id + ' 1 retry try again'));
-  assert.equal(result, 'decision_accepted');
+  assert.equal(result, 'decision_evidence_mismatch');
   assert.equal(replaced, true, 'the source was replaced during a forge read');
   assert.equal(writes.writes, 0, 'the replacement is not queued');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'pending', 'no answer is persisted');
+  assert.equal(t.jobs.getDecision(t.decision.id).resolution, undefined);
   assert.equal(t.job.status, 'failed');
-  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'failed');
+  assert.equal(t.starts().length, 1, 'no run starts');
+});
+
+test('a retry whose window ends during its forge read expires without an option and queues nothing', async () => {
+  const t = await handedBack();
+  let crossed = false;
+  t.state.onBranch = () => {
+    if (crossed) return;
+    crossed = true;
+    clock += DECISION_WINDOW_MS + 1000;
+  };
+  const writes = countQueueWrites(t);
+  const result = await t.dispatcher.onComment(t.human(9015, '/decision ' + t.decision.id + ' 1 retry try again'));
+  assert.equal(result, 'decision_expired');
+  assert.equal(crossed, true, 'the window ended during a forge read');
+  assert.equal(t.jobs.getDecision(t.decision.id).status, 'expired');
+  assert.equal(t.jobs.getDecision(t.decision.id).resolution, undefined, 'no option is applied');
+  assert.equal(writes.writes, 0, 'nothing is queued');
+  assert.equal(t.job.status, 'failed');
   assert.equal(t.starts().length, 1, 'no run starts');
 });
 
