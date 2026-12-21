@@ -19,11 +19,14 @@ import type { JobLedger } from '../store/job-store.ts';
 import type { Tracing } from '../trace.ts';
 import type { DirectConfig, Fetch, Job, Logger } from '../types.ts';
 import { token } from './container.ts';
+import type { StateFiles } from './files.ts';
 
 export const directConfig = token<DirectConfig>('forgehands.direct-config');
 export const jobLedger = token<JobLedger>('forgehands.job-ledger');
 export const fetchService = token<Fetch>('forgehands.fetch');
 export const loggerService = token<Logger>('forgehands.logger');
+// The atomic replace and read helper of the state files. The run history and the stores write through it, so a test can replace the file system.
+export const stateFilesService = token<StateFiles>('forgehands.state-files');
 export const clockService = token<() => number>('forgehands.clock');
 // Optional: a class that injects one of these gets undefined when nothing is registered for it (see the isOptional option).
 export const notifierService = token<Notifier>('forgehands.notifier');

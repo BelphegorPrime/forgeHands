@@ -339,6 +339,8 @@ test('runtime limit mutations accept only the documented envelope and keep the o
 
 test('runtime limit mutations use only the dedicated control bearer', async (t) => {
   const { control, status } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  // The right bearer goes first: the failed attempts below would trip the per-address throttle and refuse it.
+  assert.equal((await control({ method: 'DELETE', headers: bearer })).status, 200);
   const session = await sessionCookie(status, statusToken);
   for (const headers of [
     {},
@@ -359,7 +361,6 @@ test('runtime limit mutations use only the dedicated control bearer', async (t) 
       assert.match(response.headers.get('www-authenticate') ?? '', /^Bearer\b/);
     }
   }
-  assert.equal((await control({ method: 'DELETE', headers: bearer })).status, 200);
   for (const extra of [{ STATUS_PUBLIC: '1' }, { STATUS_TOKEN: statusToken }]) {
     const { control: disabled } = await serve(t, extra);
     for (const method of ['POST', 'DELETE']) assert.equal((await disabled({ method, headers: bearer })).status, 404);

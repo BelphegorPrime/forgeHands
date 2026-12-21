@@ -53,11 +53,13 @@ import {
   runWatcherService,
   schedulerService,
   securityReviewService,
+  stateFilesService,
   ticketCleanupService,
   branchCleanupService,
   tracingService,
   waitKeeperService,
 } from '../runtime/tokens.ts';
+import type { StateFiles } from '../runtime/files.ts';
 import type { AuditOutcome, AuditReasonCode } from '../store/audit.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Issue } from '../types/forge.ts';
@@ -263,6 +265,7 @@ export class Dispatcher {
     @inject(revertKeeperService) revertKeeper: RevertKeeper,
     @inject(branchRefresherService) branchRefresher: BranchRefresher,
     @inject(idleReporterService) idleReporter: IdleReporter,
+    @inject(stateFilesService) files: StateFiles,
     @inject(notifierService, { isOptional: true }) notifier?: Notifier,
     @inject(tracingService, { isOptional: true }) tracing: Tracing = noTracing,
   ) {
@@ -290,6 +293,7 @@ export class Dispatcher {
       logger,
       secrets: () => this.secretValues(),
       ticketSource: () => (config.runHistoryTicketSnapshot ? this.forge : undefined),
+      files,
     });
     this.cloneBreaker = new CloneBreaker(jobs, now, logger);
     this.providerBreaker = new ProviderBreaker(jobs, now, logger);
