@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { type Decoder, decodeIssue, decodeRecord } from '../utils/decoder.ts';
+import { createStateFiles, type StateFiles } from '../runtime/files.ts';
 import { redact } from '../utils/redact.ts';
 import { collectTicketSnapshot, type TicketSnapshotSource } from './ticket-snapshot.ts';
 
@@ -262,6 +263,8 @@ interface HistoryOptions {
   logger: { error: (message: string) => void };
   secrets: () => string[];
   ticketSource?: () => TicketSnapshotSource | undefined;
+  // Atomic replaces of digests and ticket snapshots go through this helper, which syncs before the rename.
+  files?: StateFiles;
 }
 
 function component(value: string, pattern: RegExp): string {
@@ -371,12 +374,14 @@ async function copyPlainFile(from: string, to: string): Promise<boolean> {
 export class RunHistory {
   readonly root: string;
   private readonly options: HistoryOptions;
+  private readonly files: StateFiles;
   private lastPrune?: number;
   private pruning = false;
   private readonly snapshots = new Set<string>();
 
   constructor(options: HistoryOptions) {
     this.options = options;
+    this.files = options.files ?? createStateFiles();
     this.root = resolve(historyRoot(options.jobsFile));
   }
 
@@ -425,22 +430,10 @@ export class RunHistory {
         if (!path) return;
         const [events, outcome] = await Promise.all([options.metadataOnly ? [] : this.events(run), options.outcome]);
         if (!events.length && !outcome) return;
-        const temp = join(dirname(path), '.digest-' + randomUUID());
-        try {
-          await writeFile(
-            temp,
-            buildDigest({ ...run, outcome: outcome ?? run.outcome }, events, this.options.secrets()),
-            {
-              flag: 'wx',
-              mode: 0o600,
-              flush: true,
-            },
-          );
-          await rename(temp, path);
-          await syncDirectory(dirname(path));
-        } finally {
-          await rm(temp, { force: true });
-        }
+        await this.files.writeText(
+          path,
+          buildDigest({ ...run, outcome: outcome ?? run.outcome }, events, this.options.secrets()),
+        );
       })
       .catch(() => this.options.logger.error('could not enrich run history digest'));
     const snapshot = install
@@ -450,7 +443,6 @@ export class RunHistory {
         const dir = dirname(path);
         if (this.snapshots.has(dir) || this.snapshots.size >= 4) return;
         this.snapshots.add(dir);
-        const temp = join(dir, '.ticket-' + randomUUID());
         try {
           const record = await collectTicketSnapshot(
             source,
@@ -460,12 +452,9 @@ export class RunHistory {
             this.options.secrets(),
           );
           if (!record) return;
-          await writeFile(temp, JSON.stringify(record) + '\n', { flag: 'wx', mode: 0o600, flush: true });
-          await rename(temp, join(dir, 'ticket.json'));
-          await syncDirectory(dir);
+          await this.files.writeText(join(dir, 'ticket.json'), JSON.stringify(record) + '\n');
         } finally {
           this.snapshots.delete(dir);
-          await rm(temp, { force: true });
         }
       })
       .catch(() => this.options.logger.error('could not write ticket history snapshot'));

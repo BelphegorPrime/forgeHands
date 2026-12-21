@@ -2,13 +2,14 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { historyRoot, RunHistory } from '#src/agent/run-history.js';
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createStateFiles } from '#src/runtime/files.js';
 import { JobStore } from '#src/store/jobs.js';
 import { env, event } from './helpers/direct.ts';
 
@@ -492,4 +493,37 @@ test('supported route label names never become path components', async (t) => {
   const run = { ...snapshot, label: 'review/next step' };
   await history.capture(run).complete;
   assert.match(await readFile(target(root, run), 'utf8'), /Label: review\/next step/);
+});
+
+test('a digest enriched after its events arrive is written through the state files helper: synced before the rename', async (t) => {
+  // The helper gets a file system that records each step, so the order of the sync and the rename is observed, not assumed.
+  const steps = [];
+  const recording = {
+    mkdir: (dir) => mkdir(dir, { recursive: true }),
+    open: async (path, flags, mode) => {
+      const handle = await open(path, flags, mode);
+      return {
+        writeFile: (value) => (steps.push('write'), handle.writeFile(value)),
+        sync: () => (steps.push('sync'), handle.sync()),
+        close: () => handle.close(),
+      };
+    },
+    openDirectory: (path) => open(path, 'r'),
+    rename: (from, to) => (steps.push('rename'), rename(from, to)),
+    rm: (path) => rm(path, { force: true }),
+    readText: (path) => readFile(path, 'utf8'),
+  };
+  const dir = await temporary(t);
+  const logs = [];
+  const history = new RunHistory({
+    jobsFile: join(dir, 'jobs.json'),
+    api: async () => json({ items: [message('the agent says hello')] }),
+    logger: { error: (m) => logs.push(m) },
+    secrets: () => [],
+    files: createStateFiles(recording),
+  });
+  await history.capture(snapshot).complete;
+  assert.deepEqual(logs, []);
+  assert.match(await readFile(target(historyRoot(join(dir, 'jobs.json'))), 'utf8'), /the agent says hello/);
+  assert.deepEqual(steps, ['write', 'sync', 'rename']);
 });
