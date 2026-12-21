@@ -748,6 +748,101 @@ test('a worker job keeps the Base branch it was admitted on, and a Base the forg
   assert.deepEqual(admitted(reloaded.list()), before, 'the Base branch survives a reload of the ledger');
 });
 
+test('a pull request job keeps the base the forge reports for it, and a Base line on its ticket does not change that, across a restart', async (t) => {
+  const file = join(dir, 'base-pull-admission.json');
+  const { state, world, apply, close } = await harness(file, 'comment');
+  t.after(close);
+  // Pull request 101 targets release/1.0 while its ticket says Base: main; pull request 102 targets the default branch while its ticket names release/1.0.
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Base: main\n\nFix the page.';
+  world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
+  world.push(1, ['src/issue-1.ts']);
+  world.pulls[101].baseRef = 'release/1.0';
+  world.push(2, ['src/issue-2.ts']);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await apply({ kind: 'ci', number: 2, outcome: 'success' });
+  const pullJobs = () => state.jobs.list().filter((job) => job.event.pull_request);
+  const baseOf = (jobs) =>
+    Object.fromEntries(jobs.map((job) => [job.event.pull_request.number, job.base_branch ?? null]));
+  const before = baseOf(pullJobs());
+  assert.deepEqual(
+    before,
+    { 101: 'release/1.0', 102: 'main' },
+    'each pull request job takes the base its pull request targets',
+  );
+  await close();
+  await state.jobs.persist(state.clock);
+  await state.jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(
+    baseOf(reloaded.list().filter((job) => job.event.pull_request)),
+    before,
+    'the pull request bases survive a reload of the ledger',
+  );
+});
+
+test('a pull request whose base the forge cannot read is not queued, and is queued once the read works', async (t) => {
+  const file = join(dir, 'base-pull-unavailable.json');
+  let unreadable = true;
+  // The forge refuses the read of pull request 101 while the flag is set; every other request is answered as usual.
+  const refusePull = (send) => async (url, request) => {
+    if (unreadable && request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101'))
+      return { ok: false, status: 500, json: async () => ({}), text: async () => 'HTTP 500' };
+    return send(url, request);
+  };
+  const { state, world, apply, close } = await harness(file, 'comment', {}, refusePull);
+  t.after(close);
+  world.push(1, ['src/issue-1.ts']);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  const pullJobs = () => state.jobs.list().filter((job) => job.event.pull_request);
+  assert.deepEqual(pullJobs(), [], 'no job is stored against a base the forge did not confirm');
+  unreadable = false;
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  assert.deepEqual(
+    pullJobs().map((job) => job.base_branch),
+    ['main'],
+    'the job is stored once the forge names the base',
+  );
+  await close();
+  await state.jobs.persist(state.clock);
+  await state.jobs.writes;
+  const reloaded = new JobStore(file, quiet);
+  await reloaded.load();
+  assert.deepEqual(
+    reloaded
+      .list()
+      .filter((job) => job.event.pull_request)
+      .map((job) => job.base_branch),
+    ['main'],
+    'the stored base survives a reload of the ledger',
+  );
+});
+
+test('a malformed Base line starts no ticket job, and does not change the base of a pull request on that ticket', async (t) => {
+  const file = join(dir, 'base-malformed.json');
+  const { state, world, apply, close } = await harness(file, 'comment');
+  t.after(close);
+  world.issues[1].body = 'Base: a b\n\nFix the page.';
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  assert.deepEqual(
+    state.jobs.list().filter((job) => job.event.issue.number === 1 && !job.event.pull_request),
+    [],
+    'a ticket whose Base line is malformed is not queued',
+  );
+  world.issues[2].body = 'Base: a b\n\nFix the page.';
+  world.push(2, ['src/issue-2.ts']);
+  await apply({ kind: 'ci', number: 2, outcome: 'success' });
+  assert.deepEqual(
+    state.jobs
+      .list()
+      .filter((job) => job.event.pull_request)
+      .map((job) => job.base_branch),
+    ['main'],
+    'the pull request of a ticket with a malformed Base line takes the base the forge reports',
+  );
+});
+
 test('a worker run starts with the stored Base branch in its prompt, and a default-branch ticket names no Base branch', async (t) => {
   const file = join(dir, 'base-checkout.json');
   const { state, world, apply, drain, close } = await harness(file, 'comment');
@@ -776,6 +871,28 @@ test('a worker run starts with the stored Base branch in its prompt, and a defau
   const onDefault = promptFor(1);
   assert.ok(onDefault, 'the run for the ticket without a Base line starts');
   assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
+});
+
+test('a worker run gets the comments of its ticket in a data block, and a comment from an unapproved login is labelled as such', async (t) => {
+  const file = join(dir, 'discussion-block.json');
+  const { world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.issues[1].comments.push({
+    id: 901,
+    created_at: new Date(START).toISOString(),
+    body: 'Please use the blue header.',
+    user: { login: 'stranger' },
+  });
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const prompt = world.started
+    .map((start) => start.body.initial_message.content[0].text)
+    .find((text) => text.includes('issue #1 in'));
+  assert.ok(prompt, 'the run for the ticket starts');
+  assert.match(prompt, /comment \(comment 901\) by stranger, approved: no/);
+  assert.match(prompt, /Please use the blue header\./);
+  assert.doesNotMatch(prompt, /GET \S*\/(comments|reviews)/, 'the worker is not sent to read the comments itself');
 });
 
 // The prompts a worker, a review and a conflict round get for a Base other than the default branch. Without the base, the prompts are the default-branch ones.
@@ -950,7 +1067,14 @@ const unreadablePullBase = (send) => async (url, request) => {
 
 test('a pull request run with an unreadable base is held before any prompt, and pushes and rebases nothing', async (t) => {
   const file = join(dir, 'pr-base-unreadable.json');
-  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadablePullBase);
+  // Admission reads the base of pull request 101 once and it is stored with the job; the read the run makes after that fails.
+  let reads = 0;
+  const unreadableAfterAdmission = (send) => async (url, request) => {
+    if (request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101') && (reads += 1) > 1)
+      return { ok: false, status: 500, json: async () => ({ message: 'HTTP 500' }), text: async () => 'HTTP 500' };
+    return send(url, request);
+  };
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadableAfterAdmission);
   t.after(close);
   world.push(1);
   await apply({ kind: 'ci', number: 1, outcome: 'success' });

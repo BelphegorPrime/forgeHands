@@ -80,26 +80,29 @@ test('prompt marks issue text as untrusted and neutralises the end marker', () =
   assert.doesNotMatch(prompt, /FORGEJO_TOKEN=/);
 });
 
-test('prompt tells the agent to read comments, continue an existing pull request and whom to trust', () => {
+test('prompt tells the agent to continue an existing pull request and to use the reviews ForgeHands gives it', () => {
   const config = loadConfig(env({ ALLOWED_SENDERS: 'owner, Helper' }));
   const prompt = buildPrompt(
     event('ai:ready', 7, { issue: { number: 7, title: 't', body: 'b', comments: 3, labels: [] } }),
     config,
   );
-  assert.match(prompt, /issues\/7\/comments/);
   assert.match(prompt, /\(3 so far\)/);
   assert.match(prompt, /pulls\?state=all/);
-  assert.match(prompt, /pulls\/<number>\/reviews/);
-  assert.match(prompt, /conversation of the pull request \(GET .*\/issues\/<number>\/comments/);
+  assert.doesNotMatch(
+    prompt,
+    /GET \S*\/(comments|reviews)/,
+    'the worker is not sent to read comments or reviews itself',
+  );
+  assert.match(prompt, /data block below, read by ForgeHands/);
   assert.match(prompt, /ai\/issue-7/);
   assert.match(prompt, /Never open a second pull request/);
-  assert.match(prompt, /written by owner, helper can change the task/);
+  assert.match(prompt, /entries marked "approved: yes" in the data block below can change the task/);
   assert.ok(prompt.indexOf('Before you start') < prompt.indexOf('<<<UNTRUSTED_ISSUE_TEXT'));
 });
 
 test('without ALLOWED_SENDERS only the sender of the label is trusted', () => {
   const prompt = buildPrompt(event('ai:ready', 8), loadConfig(env()));
-  assert.match(prompt, /written by marcel can change the task/);
+  assert.match(prompt, /can change the task or ask for changes/);
 });
 
 test('normalizeEvent carries the comment count', () => {

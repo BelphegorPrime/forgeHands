@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 export function hasBearerToken(header: string | undefined, token: string): boolean {
@@ -26,33 +26,63 @@ export function hasToken(header: string | string[] | undefined, token: string): 
   return timingSafeEqual(digest(given), digest(token)) && given.length > 0;
 }
 
-export function statusSessionCookie(token: string, now = Date.now(), secure = false): string {
+// A status session is signed with the current generation. The generation lives only in memory: a new process starts with a fresh random
+// one, and revoke() replaces it, so every session issued before is refused. The token never leaves the HMAC key.
+export class StatusSessions {
+  #generation: string;
+  constructor(fresh: () => string = newGeneration) {
+    this.#generation = fresh();
+  }
+  get generation(): string {
+    return this.#generation;
+  }
+  // Ends every status session at once; the next login gets a session with the new generation.
+  revoke(fresh: () => string = newGeneration): string {
+    this.#generation = fresh();
+    return this.#generation;
+  }
+}
+
+function newGeneration(): string {
+  return randomBytes(16).toString('base64url');
+}
+
+function sessionSignature(token: string, expires: string, generation: string): Buffer {
+  return createHmac('sha256', token)
+    .update(STATUS_COOKIE + ':' + expires + ':' + generation)
+    .digest();
+}
+
+export function statusSessionCookie(token: string, generation: string, now = Date.now(), secure = false): string {
   const expires = now + SESSION_MS;
-  const signature = createHmac('sha256', token)
-    .update(STATUS_COOKIE + ':' + expires)
-    .digest('base64url');
   return (
     STATUS_COOKIE +
     '=' +
     expires +
     '.' +
-    signature +
+    generation +
+    '.' +
+    sessionSignature(token, String(expires), generation).toString('base64url') +
     '; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800' +
     (secure ? '; Secure' : '')
   );
 }
 
-export function hasStatusSession(cookie: string | undefined, token: string, now = Date.now()): boolean {
+// A session counts only with the current generation, an unexpired time and a matching HMAC over both.
+export function hasStatusSession(
+  cookie: string | undefined,
+  token: string,
+  generation: string,
+  now = Date.now(),
+): boolean {
   const value = cookie
     ?.split(';')
     .map((part) => part.trim())
     .find((part) => part.startsWith(STATUS_COOKIE + '='))
     ?.slice(STATUS_COOKIE.length + 1);
-  const match = /^(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(value || '');
-  if (!match || Number(match[1]) <= now) return false;
-  const expected = createHmac('sha256', token)
-    .update(STATUS_COOKIE + ':' + match[1])
-    .digest();
-  const given = Buffer.from(match[2], 'base64url');
+  const match = /^(\d{13})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/.exec(value || '');
+  if (!match || Number(match[1]) <= now || match[2] !== generation) return false;
+  const expected = sessionSignature(token, match[1], match[2]);
+  const given = Buffer.from(match[3], 'base64url');
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

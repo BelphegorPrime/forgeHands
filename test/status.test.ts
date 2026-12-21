@@ -667,7 +667,9 @@ test('authenticated HTTP and WebSocket publish the same most expensive open issu
     assert.deepEqual(json.most_expensive_open_issues, expected);
     assert.deepEqual(dashboard.most_expensive_open_issues, expected);
     assert.ok(Array.isArray(json.expensive), 'the existing token ranking stays');
-    const cookie = statusSessionCookie(TOKEN).split(';')[0];
+    const cookie = (await fetch(base + '/status.json', { headers: authorized })).headers
+      .get('set-cookie')
+      .split(';')[0];
     assert.deepEqual((await webSocketSnapshot(base, cookie)).most_expensive_open_issues, expected);
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -716,11 +718,34 @@ test('dashboard session cookies protect its API and WebSocket without exposing t
 });
 
 test('dashboard session cookies expire and reject tampering', () => {
-  const cookie = statusSessionCookie(TOKEN, NOW);
-  assert.equal(hasStatusSession(cookie, TOKEN, NOW + 1000), true);
-  assert.equal(hasStatusSession(cookie, TOKEN, NOW + 9 * HOUR), false);
-  assert.equal(hasStatusSession(cookie.replace(/[A-Za-z0-9_-](?=;)/, 'x'), TOKEN, NOW), false);
-  assert.equal(hasStatusSession(cookie, 'another-long-status-token', NOW), false);
+  const generation = 'G'.repeat(22);
+  const cookie = statusSessionCookie(TOKEN, generation, NOW);
+  assert.equal(hasStatusSession(cookie, TOKEN, generation, NOW + 1000), true);
+  assert.equal(hasStatusSession(cookie, TOKEN, generation, NOW + 9 * HOUR), false);
+  assert.equal(hasStatusSession(cookie.replace(/[A-Za-z0-9_-](?=;)/, 'x'), TOKEN, generation, NOW), false);
+  assert.equal(hasStatusSession(cookie, 'another-long-status-token', generation, NOW), false);
+  assert.equal(hasStatusSession(cookie, TOKEN, 'H'.repeat(22), NOW), false);
+});
+
+test('the status session cookie is Secure only from STATUS_COOKIE_SECURE, never from a forwarded proto header', async () => {
+  const authorized = { authorization: 'Bearer ' + TOKEN };
+  const plain = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const forged = await fetch(plain.base + '/status.json', {
+      headers: { ...authorized, 'x-forwarded-proto': 'https' },
+    });
+    assert.equal(forged.status, 200);
+    assert.doesNotMatch(forged.headers.get('set-cookie'), /; Secure/, 'a client header does not set Secure');
+  } finally {
+    await plain.close();
+  }
+  const proxied = await serve({ STATUS_TOKEN: TOKEN, STATUS_COOKIE_SECURE: '1' });
+  try {
+    const response = await fetch(proxied.base + '/status.json', { headers: authorized });
+    assert.match(response.headers.get('set-cookie'), /; Secure$/, 'the setting marks the cookie Secure');
+  } finally {
+    await proxied.close();
+  }
 });
 
 test('dry-run jobs stay out of the summary, a bot pull request counts as a ticket', () => {
