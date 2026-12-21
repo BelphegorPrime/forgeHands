@@ -91,7 +91,8 @@ export function createWorld(issueCount, clock) {
     user: { login: pr.author ?? 'openhands' },
     labels: labelsOf(pr.labels),
     head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } },
-    base: { ref: 'main', sha: pr.base, repo: repository },
+    // baseRef: the branch a test retargets the pull request to (a release branch); the default branch otherwise.
+    base: { ref: pr.baseRef ?? 'main', sha: pr.base, repo: repository },
     created_at: pr.created_at,
     updated_at: pr.updated_at,
     merged_at: pr.merged_at ?? null,
@@ -380,9 +381,10 @@ export function createWorld(issueCount, clock) {
       Object.assign(pr, { state: 'closed', merged: true, merged_at: iso(clock()), merge_sha: sha });
       world.history.push({ at: clock(), pr: pr.number, what: 'merge', sha: pr.head, labels: [...pr.labels] });
       world.lastMerge = pr;
-      const before = world.branches.main;
+      const target = pr.baseRef ?? 'main';
+      const before = world.branches[target];
       world.parents[sha] = [before];
-      world.branches.main = sha;
+      world.branches[target] = sha;
       world.outbox.push(world.mainPush(before, sha, pr));
       return answer({});
     }
@@ -485,7 +487,7 @@ export function createWorld(issueCount, clock) {
     },
   ];
   // The CI run of a push to the default branch, which REVERT_ON_RED reacts to when it fails.
-  world.mainCiHook = (sha, outcome) => {
+  world.mainCiHook = (sha, outcome, branch = 'main') => {
     world.shas += 1;
     world.runs[world.shas] = { status: outcome, sha };
     return [
@@ -504,7 +506,7 @@ export function createWorld(issueCount, clock) {
           html_url: 'https://forge.example/' + REPO + '/actions/runs/' + world.shas,
           repository,
           trigger_user: { login: 'marcel' },
-          event_payload: JSON.stringify({ ref: 'refs/heads/main', after: sha }),
+          event_payload: JSON.stringify({ ref: 'refs/heads/' + branch, after: sha }),
         },
       },
     ];
@@ -512,7 +514,7 @@ export function createWorld(issueCount, clock) {
   world.mainPush = (before, after, pr) => [
     'push',
     {
-      ref: 'refs/heads/main',
+      ref: 'refs/heads/' + (pr.baseRef ?? 'main'),
       before,
       after,
       repository,

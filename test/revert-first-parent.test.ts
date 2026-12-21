@@ -30,6 +30,13 @@ const red = (sha = SHA) => ({
   ci: { run_id: 1, workflow: 'image.yaml', commit_sha: sha, status: 'failure', html_url: null },
   sender: { login: null },
 });
+// The same red run, observed on another branch (a release branch): the webhook names the branch in ci.branch, the repository keeps its default.
+const redOn = (branch, sha = SHA) => {
+  const event = red(sha);
+  event.ci.branch = branch;
+  return event;
+};
+const RELEASE = 'release/1.0';
 // A combined status as Forgejo answers it: `state` and the per-check list.
 const combined = (state, checks) => ({
   state,
@@ -121,7 +128,8 @@ async function send(url, request) {
   if (path.endsWith('/dependencies') || path.endsWith('/blocks') || path.endsWith('/labels')) return answer([]);
   return answer({});
 }
-async function build() {
+// `merge` overrides the ledger's record of merge #27 (its base, for one).
+async function build(merge = {}) {
   const config = loadConfig(env());
   const jobs = new JobStore(join(dir, 'jobs-' + counter++ + '.json'));
   await jobs.load();
@@ -138,6 +146,7 @@ async function build() {
     sha: SHA,
     merged_at: clock - 10 * MINUTE,
     two_keys: false,
+    ...merge,
   });
   return { config, jobs, dispatcher };
 }
@@ -277,4 +286,75 @@ test('a first parent that cannot be read: nothing is reverted, and the human is 
     comments()[0],
     /could not be read, so it is not known whether this merge caused it\. No revert is started\./,
   );
+});
+
+test('a red release branch after a merge into that release branch is rerun once, then reverted on that branch, and the comment names it', async () => {
+  const t = await build({ base: RELEASE });
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'rerun_started');
+  assert.equal(revertRuns(t).length, 0, 'no revert while the rerun runs');
+  world.run = { status: 'failure' };
+  assert.equal(await t.dispatcher.revertKeeper.checkReruns(clock), true);
+  assert.equal(revertRuns(t).length, 1, 'one revert run');
+  assert.equal(revertRuns(t)[0].event.ci.branch, RELEASE, 'the revert is for the release branch');
+  assert.equal(revertRuns(t)[0].event.repository.default_branch, 'main', 'the repository keeps its default branch');
+  assert.match(
+    comments()[0],
+    /CI failed on release\/1\.0 after this merge \(commit abcdef01\)\. A revert is started\./,
+  );
+});
+
+test("a red default branch at the commit of a release merge is not that merge's doing: no revert and no comment", async () => {
+  const t = await build({ base: RELEASE });
+  assert.equal((await t.dispatcher.enqueue(red())).status, 'not_our_merge');
+  assert.equal(revertRuns(t).length, 0, 'no revert run');
+  assert.equal(comments().length, 0, 'no comment');
+});
+
+test('a red release branch at the commit of a merge into the default branch is not reverted', async () => {
+  const t = await build({ base: 'main' });
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'not_our_merge');
+  assert.equal(revertRuns(t).length, 0, 'no revert run');
+  assert.equal(comments().length, 0, 'no comment');
+});
+
+test('a merge record without a base is a default-branch merge: a red release branch does not revert it', async () => {
+  const t = await build();
+  assert.equal(t.jobs.merges[0].base, undefined, 'the record from before the base was kept has none');
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'not_our_merge');
+  assert.equal(revertRuns(t).length, 0, 'no revert run');
+});
+
+test('the same commit red on the default branch and on a release branch is answered once for each, each with its own rerun', async () => {
+  const t = await build();
+  t.jobs.merges.push({
+    repository: repo,
+    number: 27,
+    branch: 'ai/issue-26',
+    sha: SHA,
+    merged_at: clock - 10 * MINUTE,
+    two_keys: false,
+    base: RELEASE,
+  });
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'rerun_started');
+  assert.equal((await t.dispatcher.enqueue(red())).status, 'rerun_started', 'the default branch has its own rerun');
+  assert.equal(rerunCalls(), 2, 'two reruns, one per branch');
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'duplicate', 'a redelivery of the release run');
+  assert.equal(rerunCalls(), 2, 'still two reruns');
+});
+
+test('a pre-existing red on a release branch is not reverted: the first parent was red there too', async () => {
+  world.statuses[PARENT] = [combined('failure', ['failure'])];
+  const t = await build({ base: RELEASE });
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'pre_existing');
+  assert.equal(revertRuns(t).length, 0, 'no revert run');
+  assert.equal(t.jobs.merges[0].pre_existing, true, 'the merge is counted as pre-existing');
+  assert.match(comments()[0], /CI failed on release\/1\.0 after this merge \(commit abcdef01\), but it already failed/);
+});
+
+test('a red release branch whose first parent cannot be read is handed to the human, not reverted', async () => {
+  world.parents[SHA] = null;
+  const t = await build({ base: RELEASE });
+  assert.equal((await t.dispatcher.enqueue(redOn(RELEASE))).status, 'unknown_cause');
+  assert.equal(revertRuns(t).length, 0, 'no revert run');
+  assert.equal(t.jobs.merges[0].needed_human, true);
 });
