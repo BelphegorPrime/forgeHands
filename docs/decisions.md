@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## ForgeHands does not trigger, approve or read deployments (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
+
+Deployment is outside ForgeHands. The GitOps tickets are closed and are not in the backlog: the proposal flow, the outcome reading, the operator protections of the deployment repository and the bridge credentials. ForgeHands keeps no Komodo secret and no rollout right. Reopen only if this decision changes. The backlog now focuses on hardening ForgeHands itself, inside and outside.
+
 ## Ticket #1166 stays shelved until its implementation is approved (2026-12-21, #1166)
 
 No classification tickets and no `ai:ready` labels for the shadow classification yet. The ticket is low priority and asks for no implementation. The reuse rule of the 2026-12-13 comment stays: the existing `DecisionClient` from `createAiServices().decisions`, no second connector.
