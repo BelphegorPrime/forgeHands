@@ -67,6 +67,15 @@ import { isTicketRecord, type TicketRecord } from './release-tickets.ts';
 export { AUDIT_DIAGNOSTIC_CODES, AUDIT_DIAGNOSTIC_LIMIT, type AuditDiagnostic } from './audit-ledger.ts';
 export type { DecisionResult } from './decision-ledger.ts';
 
+/** The result of a queued retry: the record it committed, or the reason nothing was queued. */
+export type DecisionRetryResult =
+  | { ok: true; record: DecisionRecord }
+  | {
+      ok: false;
+      reason: 'invalid' | 'not_found' | 'stale_version' | 'not_claimed' | 'source_changed';
+      current?: DecisionRecord;
+    };
+
 import { decodeRiskRecord, sanitizeRiskRecord } from './risk-records.ts';
 
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
@@ -273,6 +282,48 @@ export class JobStore {
     now = Date.now(),
   ): Promise<DecisionResult> {
     return this.decisionLedger.update(id, expectedVersion, update, now);
+  }
+
+  /**
+   * Queues the hand-back run of a claimed retry and records its continuation in one ledger write. The source job is checked again inside
+   * the write queue. A failed write restores the job, so neither change is visible and a later reconcile can retry the same claim once.
+   */
+  commitDecisionRetry(
+    id: string,
+    expectedVersion: number,
+    source: { key: string; started?: number },
+    now = Date.now(),
+  ): Promise<DecisionRetryResult> {
+    return this.transact(async (): Promise<DecisionRetryResult> => {
+      const current = this.decisionLedger.get(id);
+      if (!current) return { ok: false, reason: 'not_found' };
+      if (current.version !== expectedVersion) return { ok: false, reason: 'stale_version', current };
+      if (current.status !== 'resolved' || current.continuation.state !== 'claimed')
+        return { ok: false, reason: 'not_claimed', current };
+      const job = [...this.jobs.values()].find((entry) => entry.key === source.key);
+      if (!job || job.started !== source.started || job.status !== 'failed' || job.result !== 'handback')
+        return { ok: false, reason: 'source_changed' };
+      const prepared = this.decisionLedger.prepare(id, expectedVersion, {
+        continuation: { state: 'resumed', jobId: job.key, updatedAt: new Date(now).toISOString() },
+      });
+      if (!prepared.ok) return prepared;
+      const before = { ...job };
+      Object.assign(job, {
+        status: 'queued',
+        handback_retry: undefined,
+        handback_push: undefined,
+        started: undefined,
+        conversation_id: undefined,
+        finished: undefined,
+        result: undefined,
+      });
+      try {
+        return await this.decisionLedger.commit(prepared.record, now);
+      } catch (error) {
+        Object.assign(job, before);
+        throw error;
+      }
+    });
   }
 
   setRiskRecord(record: RiskRecord): void {
@@ -1233,6 +1284,7 @@ export type JobLedger = Pick<
   | 'auditSnapshot'
   | 'clearPrioritySetter'
   | 'closedTickets'
+  | 'commitDecisionRetry'
   | 'commitMeta'
   | 'createDecision'
   | 'dedupe'
