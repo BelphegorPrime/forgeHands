@@ -1,7 +1,7 @@
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
 
-function literalPath(path: string): boolean {
+export function literalPath(path: string): boolean {
   return (
     path === path.trim() &&
     !/^[a-z]:/i.test(path) &&
