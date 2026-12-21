@@ -264,7 +264,7 @@ export class Scheduler {
     return { previousHead: previous.head, firstHead, blockingFindings };
   }
 
-  // Best effort: a failed read leaves the prompt on the default branch, as before, and the error is logged.
+  // A failed read is logged and returns undefined; the caller refuses the run, since a default-branch prompt would be the wrong base.
   private async pullBaseOf(event: Job['event']): Promise<string | undefined> {
     const pr = event.pull_request;
     if (!pr || !this.host.config.forgeAccess) return undefined;
@@ -984,6 +984,16 @@ export class Scheduler {
       }
       managedReviewer = { profile: entry.profile, secrets };
     }
+    // The base a run works against: a pull request's is the forge's answer for it, a ticket's is the one stored at admission.
+    // A pull request run whose base cannot be read is refused here, before a trial is claimed and before any prompt is built.
+    const base = job.event.pull_request ? await this.pullBaseOf(job.event) : job.base_branch;
+    if (job.event.pull_request && !base) {
+      Object.assign(job, { status: 'done', finished: now, result: 'pr_base_unreadable' });
+      this.host.logger.error(
+        job.key + ': pull request run held: its base cannot be read, so nothing is pushed or rebased',
+      );
+      return true;
+    }
     // Only one start may be the half-open trial: claim it before the route is picked and any start side effect, so that a second job
     // in the same pass stays queued. A dry run starts nothing and admits nothing.
     const trial = !dry && this.host.cloneBreaker.holds() && this.host.cloneBreaker.trialReady();
@@ -1113,8 +1123,6 @@ export class Scheduler {
             this.host.config.reviewWithoutCi,
           )
         : null;
-    // The base a run works against: a pull request's is the forge's answer for it, a ticket's is the one stored at admission.
-    const base = job.event.pull_request ? await this.pullBaseOf(job.event) : job.base_branch;
     // The advisory findings of the ticket pre-flight are given to a worker's prompt as notes (preflight.ts); blocking ones never get here.
     const notes =
       !job.event.pull_request &&

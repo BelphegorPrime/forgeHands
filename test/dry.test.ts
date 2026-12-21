@@ -198,6 +198,7 @@ test('dry run: a bot pull request is merged and reviewed as a dry run too, nothi
     title: 'Update dependency',
     user: { login: 'renovate' },
     head: { ref: 'renovate/x', sha: 'cafe0000cafe', repo: { full_name: dryRepo } },
+    base: { ref: 'main' },
     labels: [{ name: 'ai:approved' }],
   };
   const send = (url, request) =>

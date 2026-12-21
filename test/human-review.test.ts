@@ -64,6 +64,7 @@ const pull = (over = {}) => ({
   title: 'Fix it',
   body: 'Closes #26',
   head: { ref: 'ai/issue-26', sha: HEAD },
+  base: { ref: 'main' },
   labels: [],
   ...over,
 });

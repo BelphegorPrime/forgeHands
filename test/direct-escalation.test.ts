@@ -411,6 +411,7 @@ test('a failed round closes its own attempt before the escalation opens another'
   dispatcher.forge.getPull = async () => ({
     ...pr.pull_request,
     state: 'open',
+    base: { ref: 'main' },
     head: { ...pr.pull_request.head, sha: 'a'.repeat(40) },
   });
   await dispatcher.enqueue(pr);
