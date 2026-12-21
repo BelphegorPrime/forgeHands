@@ -302,6 +302,10 @@ How a review counts: per reviewer the latest review that is not dismissed, not s
 
 `REVIEWER_FAMILY_POLICY` (default `off`, decision of 2026-12-21, #1614) can require that the reviewer and the worker of a pull request ran on different model families. The family of an executed attempt comes only from an attempt-bound field of the authenticated OpenHands API. A requested alias, a route name, a provider name or a gateway header never proves a family. Where the deployed OpenHands version names no such field, the origin is `unknown`: `preferred` reports it, `required` holds the run, `off` does nothing. The field itself is not yet documented in this repository, so until it is read every attempt is `unknown`. Setting `required` before the field is supplied holds every reviewed run.
 
+The merge path asks for the families of the reviewer and the worker of the head it is about to merge, after the review and the risk gates and before the two-key hold. It asks only when the policy is not `off`, once per look and never on a timer. `required` holds the merge when either family is unknown or both are the same, and the hold comment is written once per head and reason; `preferred` merges and adds a line to the merge comment naming the unknown or same family. A family is never kept between looks, so a restart cannot carry a pass, and a family read for another head does not count for this one. The default family source knows no family, so the lookup answers `unknown` until the attempt-bound field is supplied.
+
+Security: the family decides only whether a merge waits. It never weakens another gate, and an alias, route or provider name in the forge text is never read as a family.
+
 ## OpenHands setup
 
 **Direct mode.** Set `OPENHANDS_API_URL` (for example `http://openhands:8000`) and `OPENHANDS_API_KEY` (the backend key, `LOCAL_BACKEND_API_KEY` of Agent Canvas, not a model provider key). `LABEL_ROUTES` refers to agent profiles by their UUID (`GET /api/agent-profiles`).
