@@ -159,7 +159,11 @@ test('merge: a stale false mergeable after the WIP marker is gone is read again,
     [2000, 2000],
     'two waits of two seconds: the read after the title change and the first re-read said false',
   );
-  assert.equal(reads(), 3, 'the read after the title change, then two re-reads');
+  assert.equal(
+    reads(),
+    4,
+    'the read after the title change, two re-reads, then the read before the merge (its base is checked)',
+  );
   assert.deepEqual(forgejo.wrote(), [
     'PATCH /pulls/34',
     'POST /pulls/34/merge',
@@ -464,4 +468,79 @@ test('the signed approval still merges but holds managed Epic or unknown issue c
       await new Promise((resolve) => server.close(resolve));
     }
   }
+});
+
+// The ledger a merge writes to (its merge records, the epic holds), as the dispatcher has it.
+const releaseLedger = async () => {
+  const jobs = new JobStore(join(ctx.dir, 'release-jobs-' + Math.random().toString(36).slice(2) + '.json'));
+  await jobs.load();
+  return jobs;
+};
+
+// An approved pull request on a release base. The title is clean, so the merge reads the pull request once before the merge (no WIP wait).
+const onRelease = (over = {}) => ({
+  state: 'open',
+  merged: false,
+  mergeable: true,
+  title: 'Fix it',
+  head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+  base: { ref: 'release/1.0' },
+  labels: [{ name: 'ai:approved' }],
+  ...over,
+});
+
+test('merge: a pull request on a release base merges into that base, and the ledger keeps the base it merged into', async () => {
+  const { merger, forgejo } = await mergerFor(goodRoutes({ ['GET ' + API + '/pulls/34']: () => onRelease() }));
+  const ledger = await releaseLedger();
+  merger.ledger = ledger;
+  assert.equal(await merger.handle(approvedEvent()), 'merged');
+  assert.ok(forgejo.wrote().includes('POST /pulls/34/merge'));
+  assert.equal(ledger.merges.length, 1);
+  assert.equal(ledger.merges[0].base, 'release/1.0', 'the base is kept next to the merged pull request');
+});
+
+test('merge: a pull request merged into the default branch keeps no base in its ledger record, as before', async () => {
+  const { merger } = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: () => ({ ...onRelease(), base: { ref: 'main' } }),
+    }),
+  );
+  const ledger = await releaseLedger();
+  merger.ledger = ledger;
+  assert.equal(await merger.handle(approvedEvent()), 'merged');
+  assert.equal(ledger.merges[0].base, 'main');
+});
+
+test('merge: a pull request retargeted after its approval was read is not merged into the new base', async () => {
+  let reads = 0;
+  const { merger, forgejo } = await mergerFor(
+    goodRoutes({
+      // The first read (the decision) is the release base; the read before the merge says the default branch.
+      ['GET ' + API + '/pulls/34']: () => onRelease({ base: { ref: ++reads === 1 ? 'release/1.0' : 'main' } }),
+    }),
+  );
+  assert.equal(await merger.handle(approvedEvent()), 'base_changed');
+  assert.ok(!forgejo.wrote().includes('POST /pulls/34/merge'), 'nothing merges into the new base');
+  assert.equal(reads, 2, 'read once for the decision, once before the merge');
+});
+
+test('merge: a release pull request that touches a protected path is handed to a human, as on the default branch', async () => {
+  const { merger, forgejo } = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: () => onRelease(),
+      ['GET ' + API + '/pulls/34/files']: [{ filename: 'compose.yaml' }],
+    }),
+  );
+  assert.equal(await merger.handle(approvedEvent()), 'protected_paths');
+  assert.ok(!forgejo.wrote().includes('POST /pulls/34/merge'), 'nothing merges');
+});
+
+test('merge: HOLD_LABEL on a release pull request stops its merge, as on the default branch', async () => {
+  const { merger, forgejo } = await mergerFor(
+    goodRoutes({
+      ['GET ' + API + '/pulls/34']: () => onRelease({ labels: [{ name: 'ai:approved' }, { name: 'ai:hold' }] }),
+    }),
+  );
+  assert.equal(await merger.handle(approvedEvent()), 'held_label');
+  assert.ok(!forgejo.wrote().includes('POST /pulls/34/merge'), 'nothing merges while the label is on');
 });

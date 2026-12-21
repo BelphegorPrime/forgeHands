@@ -35,6 +35,24 @@ export interface RevertKeeperHost {
   tick(): Promise<void>;
 }
 
+// The branch a red run ran on: the one the webhook observed (the default branch or a release branch), else the repository's default branch.
+// A ledger record without a base is a merge into the default branch, so the two are compared the same way.
+export function observedBranch(event: ForgeEvent): string | null {
+  return event.ci?.branch || event.repository.default_branch || null;
+}
+
+// The key that makes one red run count once: per commit. A run on a branch other than the default one has its own key, so that a red release
+// branch and a red default branch at the same commit are not taken for one another.
+export function mainRedKey(
+  repository: string,
+  sha: string,
+  branch: string | null,
+  defaultBranch: string | null,
+): string {
+  const key = 'main_red:' + repository.toLowerCase() + '@' + sha;
+  return branch === null || branch === defaultBranch ? key : key + '@' + branch;
+}
+
 export class RevertKeeper {
   host: RevertKeeperHost;
   // Writes one audit record (the dispatcher sets it to the ledger's safe writer); a verified revert is recorded once.
@@ -352,14 +370,19 @@ export class RevertKeeper {
     if (!this.host.config.forgeAccess) return { status: 'no_forge_access' };
     const repository = event.repository.full_name;
     const sha = event.ci!.commit_sha.toLowerCase();
+    // The merge must have gone to the branch the red run ran on: the same commit on another base is not this merge's doing.
+    const observed = observedBranch(event);
     const merge = this.host.jobs.merges.find(
-      (entry) => entry.repository === repository.toLowerCase() && entry.sha?.toLowerCase() === sha,
+      (entry) =>
+        entry.repository === repository.toLowerCase() &&
+        entry.sha?.toLowerCase() === sha &&
+        (entry.base ?? event.repository.default_branch ?? null) === observed,
     );
     if (!merge) return { status: 'not_our_merge' };
     if (this.host.now() - merge.merged_at > this.host.config.revertWindowMinutes * 60000)
       return { status: 'outside_window' };
     if (await this.host.commitRecovered(event)) return { status: 'ci_not_red' };
-    const key = 'main_red:' + repository.toLowerCase() + '@' + sha;
+    const key = mainRedKey(repository, sha, observed, event.repository.default_branch ?? null);
     if (this.host.jobs.noted(key)) return { status: 'duplicate' };
     this.host.jobs.note(key, this.host.now());
     try {
@@ -369,7 +392,7 @@ export class RevertKeeper {
     }
     const number = merge.number;
     const short = sha.slice(0, 8);
-    const branch = event.repository.default_branch || 'the default branch';
+    const branch = observed || 'the default branch';
     let title = '';
     let pull: Json | undefined;
     try {
@@ -542,7 +565,11 @@ export class RevertKeeper {
     number: number,
   ): Promise<{ status: 'started' } | { state: 'red' | 'timeout' | 'unavailable' | 'green' }> {
     const name = repository.toLowerCase();
-    const known = this.host.jobs.reruns.find((entry) => entry.repository === name && entry.sha === sha);
+    // A rerun belongs to the branch it was started for: the same commit red on another branch gets its own rerun.
+    const branch = observedBranch(event);
+    const known = this.host.jobs.reruns.find(
+      (entry) => entry.repository === name && entry.sha === sha && observedBranch(entry.event) === branch,
+    );
     if (known)
       return known.state === 'running'
         ? { status: 'started' }
@@ -596,7 +623,14 @@ export class RevertKeeper {
       if (!state) continue;
       record.state = state;
       changed = true;
-      this.host.jobs.dedupe.delete('main_red:' + record.repository + '@' + record.sha);
+      this.host.jobs.dedupe.delete(
+        mainRedKey(
+          record.repository,
+          record.sha,
+          observedBranch(record.event),
+          record.event.repository.default_branch ?? null,
+        ),
+      );
       try {
         await this.onMainFailure(record.event);
       } catch (error) {

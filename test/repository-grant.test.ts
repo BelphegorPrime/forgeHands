@@ -187,14 +187,24 @@ function startBroker(
 }
 
 // A dispatcher over the shared fixtures with the trusted policy and the given brokers; `logs` collects what the start path logs.
-async function startWith(brokers: RepositoryGrantBrokers, send = fakeApi()) {
+async function startWith(brokers: RepositoryGrantBrokers, send = fakeApi(), routed = true) {
   const logs: string[] = [];
   const logger = { error: (...parts: unknown[]) => logs.push(parts.join(' ')) };
   const config = loadConfig(env({ ALLOWED_REPOS: 'owner/hello,owner/other' }));
   config.repositoryCredentials = brokerPolicy;
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(config, jobs, send, logger, () => ctx.clock, undefined, undefined, brokers);
+  const dispatcher = createDispatcher(
+    config,
+    jobs,
+    send,
+    logger,
+    () => ctx.clock,
+    undefined,
+    undefined,
+    brokers,
+    routed,
+  );
   return { dispatcher, jobs, logs };
 }
 
@@ -215,6 +225,16 @@ test('an accepted broker grant starts the brokered worker with its credential an
   assert.deepEqual(revoked, []);
   assert.equal(jobs.list(true)[0].status, 'running');
   assert.equal((await ledgerOf(jobs)).includes(CREDENTIAL), false);
+});
+
+test('an enrolled brokered start is held before any broker request while instance routing is off', async () => {
+  const { broker, issued } = startBroker();
+  const { dispatcher, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]), fakeApi(), false);
+  await dispatcher.enqueue(issueEvent(9));
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.deepEqual(issued, []);
+  assert.ok(logs.some((line) => line.includes('instance routing for enrolled repositories is not available yet')));
 });
 
 test('a brokered role with no broker for its instance is held before any request and no broker is asked', async () => {

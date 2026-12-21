@@ -30,6 +30,8 @@ export const notifierService = token<Notifier>('forgehands.notifier');
 export const tracingService = token<Tracing>('forgehands.tracing');
 // The brokers of the trusted forge instances. The composition root registers an empty map until a forge adapter supports grants.
 export const repositoryGrantBrokers = token<RepositoryGrantBrokers>('forgehands.repository-grant-brokers');
+// Whether enrolled repositories are routed to their forge instance (epic #1412). Nothing sets it yet, so an enrolled start is held.
+export const enrolledInstanceRouted = token<boolean>('forgehands.enrolled-instance-routed');
 
 // The ports the four collaborators of the dispatcher's run and scheduling work take. The composition root (dispatcher.ts) provides them.
 export const schedulerHost = token<SchedulerHost>('forgehands.scheduler-host');

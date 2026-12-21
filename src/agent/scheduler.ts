@@ -41,7 +41,12 @@ import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
-import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from './epic-reviewer-start.ts';
+import {
+  credentialRoleOf,
+  enrolledRoutingHold,
+  enrolledStartSecrets,
+  managedReviewerSecrets,
+} from './epic-reviewer-start.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -223,6 +228,8 @@ export class Scheduler {
   host: SchedulerHost;
   // The brokers of the trusted forge instances, read at each start; an empty map refuses every broker-required role.
   private readonly grantBrokers: RepositoryGrantBrokers;
+  // Whether enrolled repositories are routed to their forge instance (epic #1412). It is off until that exists, so an enrolled start is held.
+  private readonly instanceRouted: boolean;
   cooldowns = new Map<string, number>(); // tier -> until when its model is out of quota (not kept across a restart: the next error sets it again)
   // The control transitions (holds and releases) recorded per job id, see noteControlGate.
   controlTransitions = new Map<string, number>();
@@ -285,9 +292,10 @@ export class Scheduler {
     };
   }
 
-  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map()) {
+  constructor(host: SchedulerHost, grantBrokers: RepositoryGrantBrokers = new Map(), instanceRouted = false) {
     this.host = host;
     this.grantBrokers = grantBrokers;
+    this.instanceRouted = instanceRouted;
   }
 
   /**
@@ -1021,10 +1029,17 @@ export class Scheduler {
     };
     const credentialEntry = this.host.config.repositoryCredentials?.get(repository.toLowerCase());
     if (credentialEntry) {
+      const log = (line: string) => this.host.logger.error(job.key + ': ' + line);
+      // Held before the grant request below, so no broker is asked for a start that cannot run.
+      const routing = enrolledRoutingHold(this.instanceRouted);
+      if (routing) {
+        log('start held, repository credentials: ' + routing.reason);
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        return false;
+      }
       const planner = this.host.isPlannerLabel(job.label);
       const role = credentialRoleOf({ kind: route.kind, planner, managed });
       const effectiveRole = credentialRoleOf({ kind: effective.kind, planner, managed });
-      const log = (line: string) => this.host.logger.error(job.key + ': ' + line);
       // A broker-required role gets a grant only from a broker of this instance. A dry run asks no forge for one, so it stays held.
       let grant: RepositoryGrant | undefined;
       const broker = this.grantBrokers.get(REPOSITORY_GRANT_INSTANCE);

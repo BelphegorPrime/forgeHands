@@ -776,7 +776,8 @@ function buildEpicPrompt(event: ForgeEvent, config: DirectConfig): string {
 // forward: the revert is the fix, and a revert that cannot be done is said on the original pull request.
 function buildRevertPrompt(event: ForgeEvent, config: DirectConfig): string {
   const { repository, issue, ci } = event;
-  const branch = repository.default_branch || 'the default branch';
+  // The branch the red run ran on (a release branch or the default branch): the revert goes back onto that branch, not onto the default one.
+  const branch = ci?.branch || repository.default_branch || 'the default branch';
   const sha = ci!.commit_sha;
   const number = issue.number;
   const agent = agentApi(config, repository.full_name);

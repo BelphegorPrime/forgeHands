@@ -347,10 +347,11 @@ async function harness(file, mode = 'comment', extra = {}, transport = (send) =>
       if (step.ok && world.deps[step.number].every((n) => world.issues[n].state === 'closed'))
         await apply({ kind: 'close', number: step.number });
     } else if (step.kind === 'mainCi') {
-      // CI ran on the tip of the default branch.
-      const sha = world.branches.main;
+      // CI ran on the tip of the default branch (or of the branch the step names).
+      const branch = step.branch ?? 'main';
+      const sha = world.branches[branch];
       world.statuses[sha] = step.outcome;
-      await state.post(world.mainCiHook(sha, step.outcome));
+      await state.post(world.mainCiHook(sha, step.outcome, branch));
     } else if (step.kind === 'revertPush') {
       // The revert agent pushes the revert of the newest merge, when a revert run is going.
       const reverting = state.jobs.list('running').some((job) => job.label === 'main:red');
@@ -999,4 +1000,34 @@ test('a pull request run with a readable base works against that base', async (t
     world.started.some((entry) => JSON.stringify(entry.body).includes('release/1.0')),
     'the prompt names the base the forge reports',
   );
+});
+
+// REVERT_ON_RED on a release branch: a merge ForgeHands made into release/1.0 is reverted there when that branch goes red, and a red default branch
+// does not revert that merge.
+test('a red release branch after a merge into it is reverted on that branch, and a red default branch does not revert that merge', async (t) => {
+  const file = join(dir, 'release-red-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.push(1, ['src/issue-1.ts']);
+  world.pulls[101].baseRef = 'release/1.0';
+  await apply({ kind: 'ship', number: 1, main: 'none' });
+  await drain();
+  assert.equal(world.pulls[101].merged, true, 'the release pull request merged');
+  const merge = state.jobs.merges.find((entry) => entry.number === 101);
+  assert.equal(merge.base, 'release/1.0', 'the ledger keeps the base it merged into');
+  const reverts = () => state.jobs.list().filter((job) => job.label === 'main:red');
+  // The release branch goes red after the merge: its run is rerun once, and the failed rerun starts the revert on that branch.
+  await apply({ kind: 'mainCi', outcome: 'failure', branch: 'release/1.0' });
+  await drain();
+  await apply({ kind: 'endReruns', green: false });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(reverts().length, 1, 'one revert run for the release branch');
+  assert.equal(reverts()[0].event.ci.branch, 'release/1.0', 'the revert targets release/1.0');
+  assert.equal(reverts()[0].event.repository.default_branch, 'main', 'the repository keeps its default branch');
+  // The default branch goes red on its own tip, which is not the merge: no second revert.
+  await apply({ kind: 'mainCi', outcome: 'failure' });
+  await drain();
+  assert.equal(reverts().length, 1, 'a red default branch adds no revert');
 });
