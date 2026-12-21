@@ -1,21 +1,17 @@
 # Offene Tickets: Abarbeitungsreihenfolge
 
-Stand: 2026-12-21. Alle 95 offenen Issues von `marcel/forgeHands`. Die Reihenfolge ist von oben nach unten gedacht: zuerst die Entscheidungen, die andere Tickets freischalten, dann die Abhängigkeitsketten in ihrer Reihenfolge, danach die eigenständigen Tickets und zuletzt das Geparkte und die Epics. Abhängigkeiten sind die Forgejo-Abhängigkeiten.
+Stand: 2026-12-21, nach dem Merge von #1637. Offen: 98 Issues. Offene PRs: keine. Aus dieser Liste geschlossen: #160, #161, #215, #1449, #1558, #1559, #1562, #1563.
 
-Korrekturen gegenüber früheren Angaben: #215 bis #218, #175, #198, #313 sind **offen**. #1580 und #1581 sind **geschlossen**. Für #217, #218, #459, #1308, #1562, #1563 und #1573 sind die PRs schon gemergt, die Issues aber noch offen.
+Gemergt, Issue noch offen: #217, #218, #459, #1308, #1562 (Teil), #1573, #1566 (Teil), #1580 (Teil), #1601 (Teil), #1614 (Teil), #1626 (Teil, siehe #1636). Die Entscheidungen stehen in docs/decisions.md auf dem Branch docs/operator-decisions-2026-12-21 (PR #1635).
 
 ## 1. Entscheidungen des Operators (schalten andere Tickets frei)
 
-- [ ] #1558 Operator: Deployment-Repository schützen und Komodo-Trigger einschränken, mit Mensch-Review und Mensch-Merge. Labels: needs:operator. Abhängig von: keine.
-- [ ] #1559 Operator: GitOps-Bridge-Zugangsdaten für nicht-produktive Prüfung bereitstellen, im Bridge-Secret-Store. Labels: needs:operator. Abhängig von: keine.
 - [ ] #1601 Retry nur annehmen, wenn sein Lauf exakt an die persistierte Quell-Hand-back gebunden ist; keine Ersatz-Requeues. Labels: ai:blocked ai:ready. Status: max_iterations, Mensch soll entscheiden (kleiner machen, Limit erhöhen oder verwerfen). Schaltet #1602 frei.
 - [ ] #1626 Pure Decoder/Resolver für vertrauenswürdige Repo-Rollen-Policy bauen und testen, ohne Laufzeitverdrahtung. Labels: ai:blocked ai:ready. Status: stuck, Mensch soll entscheiden. Schaltet #1627 frei.
 - [ ] #1566 Worker-Job-Basen vor dem Einreihen auflösen und für wartende Jobs persistieren. Labels: ai:blocked ai:ready. Status: max_iterations. Teilaufgabe in PR #1598 gemergt, Rest offen (Worker-Checkout liest die Basis noch nicht). Schaltet #1567 und #1549 frei.
-- [ ] #215 Authentifizierte Scope-Hand-backs ohne Rundenverbrauch erfassen. Labels: ai:blocked ai:plan prio:high. Status: letzter Replan verbraucht. Die zwei Review-Punkte sind auf master nicht reproduzierbar; Entscheidung: Epic schließen oder neu planen. Schaltet #216 frei.
-- [ ] #1166 Ticket-Klassifikation im Shadow-Modus vor dem Planer, standardmäßig aus, Provider per Konfiguration. Labels: ai:plan. Status: Operator-Frage offen (DecisionClient, Default-Schalter). Schaltet #1167 frei.
+- [ ] #1166 Ticket-Klassifikation im Shadow-Modus vor dem Planer, standardmäßig aus, Provider per Konfiguration. Labels: ai:plan. Status: Entscheidung 2026-12-21: zurückgestellt, keine Tickets und Labels bis zur Freigabe. Schaltet #1167 frei.
 - [ ] #1448 Ticket-Größenprüfung vor Worker-Start, nach zwei max_iterations ein Lauf auf stärkerem Modell. Labels: ai:plan. Status: Operator-Frage offen.
-- [ ] #1449 Ticket endet nach drei Läufen ohne PR und Kommentar mit ai:needs-human, sichtbar im Status. Labels: ai:plan. Status: Operator-Frage offen (Watchdog nach Neustart).
-- [ ] #1614 Optionale Prüfung der Modellfamilien-Unabhängigkeit für Reviewer-Evidenz, mit Operator-Policy off/preferred/required. Labels: ai:plan. Status: Operator-Frage offen (OpenHands-Version, Antwortfeld).
+- [ ] #1614 Optionale Prüfung der Modellfamilien-Unabhängigkeit für Reviewer-Evidenz, mit Operator-Policy off/preferred/required. Labels: ai:plan. Status: Entscheidung 2026-12-21: Herkunft „unbekannt“, Policy standardmäßig aus. PR #1634 gemergt; offen, bis die OpenHands-Version und ein geschwärztes Beispiel vorliegen.
 
 ## 2. Entscheidungs-Kette (Inbox), in dieser Reihenfolge
 
@@ -50,10 +46,6 @@ Korrekturen gegenüber früheren Angaben: #215 bis #218, #175, #198, #313 sind *
 
 ## 6. GitOps-Kette, in dieser Reihenfolge
 
-- [ ] #1562 Infrastruktur-Merge eines verifizierten Vorschlags getrennt vom Rollout-Ergebnis erfassen, ohne Deploy-Anfragen. Labels: ai:ready. Abhängig von: #1561, #1560, #1558, #1559. Status: PR #1593 gemergt, Issue offen.
-- [ ] #1563 Externen Komodo-GitOps-Bridge-Vertrag dokumentieren und verifizieren; kein Komodo-Secret oder Rollout-Recht in ForgeHands. Labels: ai:ready. Abhängig von: #1562, #1558, #1559. Status: PR #1591 gemergt (Doku), Verifikation offen.
-- [ ] #160 GitOps-Deployment verifizierter Releases: gepinnte Image-Updates als geprüfte PRs vorschlagen, Produktion nur mit Freigabe. Labels: ai:plan prio:low. Abhängig von: #1561, #1563, #1562, #1560, #159, #154, #8.
-- [ ] #161 Deployment-Rückmeldung mit Health-Checks und deduplizierten Incident-Tickets schließen. Abhängig von: #160.
 - [ ] #174 Ticket an explizit verifizierte Releases binden, unabhängig von Issue-Schluss und Deployment. Abhängig von: #173, #160. Status: Zyklus, Job aus veraltetem Stand.
 
 ## 7. Shadow-Kette, in dieser Reihenfolge
@@ -131,3 +123,17 @@ Korrekturen gegenüber früheren Angaben: #215 bis #218, #175, #198, #313 sind *
 - [ ] #198 Ticket-Prioritäten und sichtbare Warteschlange pro Repository. Labels: ai:plan. Abhängig von: #200, #201, #199.
 - [ ] #17 Release-Planung: ein Plan-Ticket schlägt Features im Thema und Limit vor, bis das Release-Ticket entsteht. Labels: prio:low. Abhängig von: #24, #23, #22.
 - [ ] #16 Hotfixes für released Versionen über Release-Branches ausliefern und auf den Default-Branch zurückführen. Labels: prio:low. Abhängig von: #21, #20, #19, #18.
+
+## 12. Neu seit 2026-12-21
+
+- [ ] #1633 Bug: die drei roten Tests aus dem #215-Review und das TypeScript-`./ast`-Export. Status: aus der Entscheidung zu #215.
+- [ ] #1638 Worker liest Forge-Kommentare selbst; die Trennung nach Login steht nur im Prompt, Kommentare sind nicht als Datenblock gefenct. Hardening, innen, hoch.
+- [ ] #1639 AGENT_SECRETS darf Server-Geheimnisse nennen (STATUS_TOKEN, FORGE_WEBHOOK_SECRET, OPENHANDS_API_KEY). Hardening, innen, mittel.
+- [ ] #1640 Ledger wird ohne fsync vor dem rename geschrieben. Hardening, innen, mittel.
+- [ ] #1641 Kein Backup der letzten Ledger-Generation; ein beschädigtes Ledger bricht den Start ab. Hardening, innen, mittel.
+- [ ] #1642 Logger schwärzt nur Feldnamen, nicht Geheimnisse im Meldungstext. Hardening, innen, niedrig.
+- [ ] #1643 Webhook-Signatur deckt nur den Body; Event-Header und Delivery-ID sind ungeschützt. Hardening, außen, mittel.
+- [ ] #1644 Keine CSP, frame-ancestors oder nosniff auf HTML-Antworten. Hardening, außen, niedrig.
+- [ ] #1645 Keine Drosselung von Fehlversuchen auf Control-, Status- und Decision-Routen. Hardening, außen, niedrig.
+- [ ] #1646 Status-Session-Cookie: 8 Stunden, nicht widerrufbar; Secure hängt am Client-Header. Hardening, außen, niedrig.
+- [ ] #1647 WebSocket /dashboard/ws ohne Client-Obergrenze, voller Status alle 3 Sekunden. Hardening, außen, niedrig.
