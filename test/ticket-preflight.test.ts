@@ -19,6 +19,7 @@ const quiet = { error() {} };
 let dir;
 let clock;
 let calls;
+let dispatchers;
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -122,7 +123,7 @@ async function build(extra = {}, labels = ['ai:ready'], missing = [], pulls = []
   const config = loadConfig(env(extra));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(config, jobs, fakeSend(), quiet, () => clock);
+  const dispatcher = track(createDispatcher(config, jobs, fakeSend(), quiet, () => clock));
   const forge = fakeForge(labels, missing, pulls);
   dispatcher.preflight.forge = forge;
   return { config, jobs, dispatcher, forge };
@@ -147,8 +148,15 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'forgehands-preflight-'));
   clock = 1_000_000;
   calls = [];
+  dispatchers = [];
 });
-afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
+afterEach(async () => {
+  // A pass that enqueue started without being awaited still writes to the fakes and the directory; wait for the queue to drain first.
+  await Promise.allSettled(dispatchers.map((d) => d.exclusive(async () => {})));
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
+// Records a dispatcher the test built, so afterEach can drain it.
+const track = (dispatcher) => (dispatchers.push(dispatcher), dispatcher);
 
 // The rules, read from a ticket body.
 
@@ -642,7 +650,7 @@ test('rule 4 reads the Forgejo contents API: a 404 breaks the ticket, a file tha
   const config = loadConfig(env({ SPLIT_LABEL: 'ai:plan', TICKET_PREFLIGHT_BLOCK: '2,3,4' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(config, jobs, send, quiet, () => clock);
+  const dispatcher = track(createDispatcher(config, jobs, send, quiet, () => clock));
   const broken = ['## Files', '- `src/gone.ts`', '## Acceptance', '```sh', 'npm test', '```'].join('\n');
   const rejected = await dispatcher.enqueue(ticket('ai:ready', broken));
   assert.equal(rejected.status, 'ticket_rejected');
@@ -684,7 +692,7 @@ test('DRY_RUN writes nothing to the forge and keeps no once-per-revision mark', 
   const config = loadConfig(env({ DRY_RUN: '1', SPLIT_LABEL: 'ai:plan' }));
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(config, jobs, fakeSend(), quiet, () => clock);
+  const dispatcher = track(createDispatcher(config, jobs, fakeSend(), quiet, () => clock));
   const result = await dispatcher.enqueue(ticket('ai:ready', broken));
   await dispatcher.tick();
   assert.equal(result.status, 'ticket_rejected');

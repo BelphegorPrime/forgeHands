@@ -13,7 +13,7 @@ import { buildPrompt } from '#src/agent/prompt.js';
 import { loadConfig } from '#src/config.js';
 import { normalizeGiteaEvent } from '#src/forge/gitea/webhook.js';
 import { metrics as tierMetrics } from '#src/metrics.js';
-import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { createDispatcher as newDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
 import { buildStatus, renderStatus } from '#src/server/status.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
@@ -34,6 +34,8 @@ export const ctx = {
   appCount: 0,
   commentRuns: 0,
   commentDeliveries: 0,
+  // Every dispatcher a test built, so afterEach can wait for the passes it left running.
+  dispatchers: [],
 };
 
 export const PLANNER = '11111111-1111-4111-8111-111111111111';
@@ -108,6 +110,15 @@ export const event = (label, number = 1, extra = {}) => ({
   sender: { login: 'marcel' },
   ...extra,
 });
+// Builders create dispatchers through this wrapper so that afterEach can drain them (see drainDispatchers).
+export function createDispatcher(...args) {
+  const dispatcher = newDispatcher(...args);
+  ctx.dispatchers.push(dispatcher);
+  return dispatcher;
+}
+// enqueue and webhooks start a pass without awaiting it, so it can still write to the fakes and the temporary directory after its test
+// returned, and land in the next test's calls. Waiting on the dispatcher's exclusive queue lets every queued pass finish, starting none.
+export const drainDispatchers = () => Promise.allSettled(ctx.dispatchers.map((d) => d.exclusive(async () => {})));
 export const starts = () => ctx.calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/conversations'));
 beforeEach(async () => {
   ctx.dir = await mkdtemp(join(tmpdir(), 'forgehands-direct-'));
@@ -116,8 +127,12 @@ beforeEach(async () => {
   ctx.states = {};
   ctx.costs = {};
   ctx.failStarts = false;
+  ctx.dispatchers = [];
 });
-afterEach(() => rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })); // background saves may still be writing
+afterEach(async () => {
+  await drainDispatchers(); // background saves may still be writing, and the passes are what write them
+  await rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
 export async function webhook(config, dispatcher) {
   const store = new DeliveryStore(config.dataFile);
   const server = createApp(config, store, fetch, quiet, dispatcher);
