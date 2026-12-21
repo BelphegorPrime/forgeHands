@@ -53,6 +53,8 @@ import type { Merger } from './merge.ts';
 import type { Nudger } from './nudge.ts';
 import { iterationLimitOf, type TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
+import { readDiscussion, readsDiscussion } from './discussion.ts';
+import { isManagedEpic } from './epic-managed-prompt.ts';
 import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
 import { isHeldRelease } from './release-admission.ts';
@@ -1162,6 +1164,11 @@ export class Scheduler {
       }
     }
     const laterReview = this.laterReviewContext(job.event);
+    // The reviews and comments of a worker run are read here, so the worker gets them in its prompt and needs no read path of its own.
+    // A failed read is logged by readDiscussion and the run starts without them.
+    const discussion = readsDiscussion(job.event, isManagedEpic(job.event, this.host.config))
+      ? await readDiscussion(this.host.forge, job.event, this.host.logger)
+      : undefined;
     // RUN_HISTORY: the prompt gets only counts and the directory, so a run starts from what earlier runs tried without re-reading
     // transcripts. Reading is best effort: a failure is logged and the run starts without the block.
     let history: PromptHistory | undefined;
@@ -1218,6 +1225,7 @@ export class Scheduler {
                 this.revertContext(job.event),
                 history,
                 base,
+                discussion,
               ) +
               handbackLine(job) +
               stallLine(job.event) +

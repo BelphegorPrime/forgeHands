@@ -251,11 +251,13 @@ test('a fake forge drives the dispatcher: dependencies hold a job back, a closed
   await dispatcher.tick();
   // The last two reads are the looks the dispatcher takes before it starts a worker: the early guard on the
   // picked job and the late guard just before the conversation (both see dependencies added after queueing).
+  // The worker's reviews and comments are read once before its conversation starts (#1638).
   assert.deepEqual(forge.calls, [
     'dependencies(12)',
     'blocks(11)',
     'dependencies(12)',
     'dependencies(12)',
+    'listComments(12, 100, issue)',
     'dependencies(12)',
   ]);
 });
