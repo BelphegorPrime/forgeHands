@@ -410,6 +410,42 @@ test('a retry is refused when the recorded run evidence is missing, names anothe
   }
 });
 
+test('a retry is refused when the ledger job of its recorded run is not the failed hand-back it was written for, with no forge read', async () => {
+  const cases = [
+    [
+      'evidence_missing',
+      (t) =>
+        withRecord(t, (record) => {
+          record.evidence = [{ type: 'run', id: 'run:gone', sha: HEAD }];
+          record.provenance = 'run:gone';
+        }),
+    ],
+    ['evidence_mismatch', (t) => withRecord(t, (record) => (record.reason = 'handback:other'))],
+    ['evidence_mismatch', (t) => (t.job.event.issue.number = 27)],
+    ['evidence_mismatch', (t) => (t.job.event.pull_request = { number: 26 })],
+    ['evidence_mismatch', (t) => (t.job.event.bot = true)],
+    ['evidence_mismatch', (t) => (t.job.started = (t.job.started ?? 0) + 1)],
+    ['evidence_mismatch', (t) => (t.job.status = 'queued')],
+    ['evidence_mismatch', (t) => (t.job.result = 'error')],
+  ];
+  for (const [reason, change] of cases) {
+    const t = await handedBack();
+    change(t);
+    const comments = t.state.comments.length;
+    const calls = t.forge.calls.length;
+    const outcome = await t.dispatcher.decisions.resolve(
+      { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'go' },
+      { type: 'control_token' },
+    );
+    assert.equal(outcome.outcome, 'blocked', reason);
+    assert.equal(outcome.reason, reason);
+    assert.equal(t.jobs.listDecisions()[0].status, 'pending');
+    assert.equal(t.state.comments.length, comments, 'no audit comment');
+    assert.equal(t.forge.calls.length, calls, 'the ledger is checked without a forge read');
+    assert.equal(t.starts().length, 1, 'nothing is queued');
+  }
+});
+
 test('an unanswered decision expires after seven days, applies no option and starts nothing', async () => {
   const t = await handedBack();
   clock += DECISION_WINDOW_MS + 1000;

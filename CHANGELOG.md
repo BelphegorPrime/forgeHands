@@ -18,6 +18,8 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 - **A decision retry is refused when its recorded policy or run evidence does not match.** A retry of a decision written under another hand-back policy, or whose run reference names another head or run, is refused (`policy_changed`, `evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
+- **A decision retry is checked against the ledger run it was written for.** A retry whose recorded run is missing from the ledger, is not the failed hand-back of that issue, or has a different run generation is refused (`evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
+
 - **A competing decision answer is a conflict.** When two answers to the same decision race, the one that loses gets `409 conflict` instead of a generic `stale`, so the caller can tell it apart from an out-of-date version.
 
 ## 1.0.0-rc.10

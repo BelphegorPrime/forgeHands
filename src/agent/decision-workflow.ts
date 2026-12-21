@@ -78,6 +78,18 @@ function versionRace(current: DecisionRecord | undefined, option: DecisionChoice
   return { outcome: 'stale', reason: 'version', record: current };
 }
 
+// The hand-back kind a decision's reason names; any other reason names none, so the decision is not retried.
+function handbackKindOf(reason: string): HandbackKind | null {
+  switch (reason) {
+    case 'handback:blocker':
+      return 'blocker';
+    case 'handback:pushed_nothing':
+      return 'pushed_nothing';
+    default:
+      return null;
+  }
+}
+
 function validInput(input: ResolveInput): string | null {
   if (typeof input.id !== 'string' || input.id.length < 1 || input.id.length > 200) return 'id';
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) return 'expectedVersion';
@@ -191,7 +203,8 @@ export class DecisionWorkflow {
       return { outcome: 'conflict', reason: 'closed', record: current };
     if (current.version !== input.expectedVersion) return { outcome: 'stale', reason: 'version', record: current };
     if (option === 'retry') {
-      const blocker = await this.retryBlocker(current);
+      // The ledger check comes first and costs no forge call: a retry is only for the failed hand-back it was recorded for.
+      const blocker = this.sourceBlocker(current) ?? (await this.retryBlocker(current));
       if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
     }
     const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
@@ -358,6 +371,24 @@ export class DecisionWorkflow {
     if (!run) return 'evidence_missing';
     if (run.sha !== record.head) return 'evidence_mismatch';
     if (record.provenance !== 'run:' + run.id) return 'evidence_mismatch';
+    return null;
+  }
+
+  // A fresh retry needs the ledger job the decision was written for: the same issue run, still the failed hand-back of its kind, and the
+  // decision ID that this run and its generation (its start) give. A replacement with the same key does not pass, and no forge call is made.
+  private sourceBlocker(record: DecisionRecord): string | null {
+    const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
+    if (!run) return 'evidence_missing';
+    const job = this.deps.jobs.list().find((entry) => entry.key === run.id);
+    if (!job) return 'evidence_missing';
+    const event = job.event;
+    if (event.pull_request || event.bot) return 'evidence_mismatch';
+    if (event.repository.full_name !== record.repository || event.issue.number !== record.issue)
+      return 'evidence_mismatch';
+    if (job.status !== 'failed' || job.result !== 'handback') return 'evidence_mismatch';
+    const kind = handbackKindOf(record.reason);
+    if (!kind) return 'evidence_mismatch';
+    if (handbackDecisionId(record.repository, record.issue, job, kind) !== record.id) return 'evidence_mismatch';
     return null;
   }
 
