@@ -745,3 +745,33 @@ test('a worker job keeps the Base branch it was admitted on, and a Base the forg
   await reloaded.load();
   assert.deepEqual(admitted(reloaded.list()), before, 'the Base branch survives a reload of the ledger');
 });
+
+test('a worker run starts with the stored Base branch in its prompt, and a default-branch ticket names no Base branch', async (t) => {
+  const file = join(dir, 'base-checkout.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment');
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Fix the page.';
+  world.issues[2].body = 'Base: release/1.0\n\nFix the page.';
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  // One run starts at a time: each finished run frees the slot for the next ticket.
+  for (let round = 0; round < 4; round += 1) {
+    await apply({ kind: 'tick', minutes: 1 });
+    await drain();
+    for (const id of Object.keys(world.conversations))
+      if (world.conversations[id] === 'running') world.conversations[id] = 'finished';
+  }
+  const promptFor = (number) =>
+    world.started
+      .map((start) => start.body.initial_message.content[0].text)
+      .find((text) => text.includes(`issue #${number} in`));
+  const onBase = promptFor(2);
+  assert.ok(onBase, 'the run for the ticket with a Base line starts');
+  assert.match(onBase, /Base branch: "release\/1\.0"/);
+  assert.match(onBase, /git checkout -B release\/1\.0 origin\/release\/1\.0/);
+  assert.match(onBase, /open the pull request against "release\/1\.0"/);
+  const onDefault = promptFor(1);
+  assert.ok(onDefault, 'the run for the ticket without a Base line starts');
+  assert.ok(!onDefault.includes('Base branch:'), 'a ticket on the default branch gets no checkout of another branch');
+});

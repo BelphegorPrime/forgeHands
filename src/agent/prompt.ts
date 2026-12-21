@@ -1071,10 +1071,35 @@ export function buildPrompt(
   laterReview?: LaterReviewContext,
   revert: RevertContext | null = null,
   history?: PromptHistory,
+  base?: string,
 ): string {
   const block = historyBlockLines(history).join('\n');
-  const variant = buildVariantPrompt(event, config, checks, notes, laterReview, revert) + (block ? '\n\n' + block : '');
+  const variant =
+    buildVariantPrompt(event, config, checks, notes, laterReview, revert, base) + (block ? '\n\n' + block : '');
   return isManagedEpic(event, config) ? variant : variant + '\n' + GIT_AUTH_RULE;
+}
+
+// A ticket with a Base: branch works on that branch, not the default branch. The name comes from the forge's answer at admission, so it is quoted as data.
+function baseBranchLines(base: string | undefined, defaultBranch: string | null, number: number): string[] {
+  if (!base || base === defaultBranch) return [];
+  const name = JSON.stringify(base);
+  return [
+    'Base branch: ' +
+      name +
+      ' (the Base: line of the ticket). Check it out after cloning: `git fetch origin ' +
+      base +
+      '` and then `git checkout -B ' +
+      base +
+      ' origin/' +
+      base +
+      '`, and verify that `git rev-parse --abbrev-ref HEAD` prints ' +
+      name +
+      '. Branch ' +
+      agentBranch(number) +
+      ' from it and open the pull request against ' +
+      name +
+      '. If the checkout fails, stop and report it; do not work on the default branch instead.',
+  ];
 }
 
 function buildVariantPrompt(
@@ -1084,6 +1109,7 @@ function buildVariantPrompt(
   notes: string[],
   laterReview?: LaterReviewContext,
   revert: RevertContext | null = null,
+  base?: string,
 ): string {
   if (isManagedEpic(event, config)) return buildManagedEpicPrompt(event, config);
   if (event.type === 'epic.done') return buildEpicPrompt(event, config);
@@ -1133,6 +1159,7 @@ function buildVariantPrompt(
     repository.default_branch
       ? 'Default branch: ' + repository.default_branch + '. Never push to it.'
       : 'Never push to the default branch.',
+    ...baseBranchLines(base, repository.default_branch, issue.number),
     'Before you start, in this order:',
     '1. Read the comments of the issue' +
       (issue.comments ? ' (' + issue.comments + ' so far)' : '') +

@@ -12,10 +12,11 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **Risk rules rollout and rollback are documented.** [docs/UPGRADING.md](docs/UPGRADING.md) says how to move a repository from advisory to enforced risk rules, what each refusal means, and how to roll back, with the ledger backup. Nothing changes at runtime.
 - **Workers and reviewers report missing files.** Issue workers and follow-up rounds post a `Needs files: <path> — <reason>` line when a file is missing from the ticket, and reviewers list such paths as a finding in their NOT OK verdict. A reviewer's list grants no scope, and a dependency bot's pull request gets neither request.
 - **Scope request outcomes are counted.** `forgehands_scope_requests_total{outcome}` counts each committed `requested`, `extended` or `blocked` change of a worker's request for more ticket files, once per change; no path, issue, repository or reason is in a label.
-- **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run. Runs still check out the default branch until the checkout reads the stored branch.
+- **A worker's ticket records its base branch at admission.** The branch its `Base:` line names (`release/X.Y`, or `vX.Y.Z` for that line) or else the default branch is stored on the job; a named branch the forge does not have, and an invalid `Base:` line, start no run.
 
 ### Fixed
 
+- **A worker run checks out its ticket's Base branch.** The run's prompt names the stored branch and tells the worker to check it out, branch from it and open the pull request against it; a ticket without a `Base:` line still works on the default branch.
 - **A decision retry is refused when its recorded policy or run evidence does not match.** A retry of a decision written under another hand-back policy, or whose run reference names another head or run, is refused (`policy_changed`, `evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
 - **A decision retry is checked against the ledger run it was written for.** A retry whose recorded run is missing from the ledger, is not the failed hand-back of that issue, or has a different run generation is refused (`evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
