@@ -325,3 +325,57 @@ test('an enrolled start without a bound forge URL is held', () => {
   });
   assert.deepEqual(held, { ok: false, reason: 'no forge URL is bound to this start' });
 });
+
+const READER_CANARY = 'canary-reader-token-9c4e2f';
+const PUBLISHER_CANARY = 'canary-publisher-token-1a6d7b';
+const readerEnv = {
+  ...secretEnv,
+  FORGEHANDS_READER_TOKEN: READER_CANARY,
+  FORGEHANDS_PUBLISHER_TOKEN: PUBLISHER_CANARY,
+};
+
+test('a reader role decodes as its own identity and refuses a value a write role already uses', () => {
+  const decoded = policy(
+    { 'owner/hello': { worker: 'FORGEHANDS_WORKER_TOKEN', reader: 'FORGEHANDS_READER_TOKEN' } },
+    readerEnv,
+  );
+  assert.deepEqual(decoded.get('owner/hello').reader, { mode: 'static', value: READER_CANARY });
+  assert.throws(
+    () => policy({ 'owner/hello': { worker: 'FORGEHANDS_WORKER_TOKEN', reader: 'FORGEHANDS_WORKER_TOKEN' } }),
+    /already bound to another role/,
+  );
+  assert.deepEqual(policy({ 'owner/hello': { reader: 'broker-required' } }).get('owner/hello').reader, {
+    mode: 'broker-required',
+  });
+});
+
+test('a reader binding that names a publisher or control secret is refused before dispatch', () => {
+  const reserved = new Map([['FORGEHANDS_PUBLISHER_TOKEN', [PUBLISHER_CANARY]]]);
+  assert.throws(
+    () => parseRepositoryCredentials({ 'owner/hello': { reader: 'FORGEHANDS_PUBLISHER_TOKEN' } }, readerEnv, reserved),
+    /binding name is reserved/,
+  );
+  // A reader value that equals a reserved value is refused even under another binding name.
+  const aliased = { ...readerEnv, FORGEHANDS_ALIAS_TOKEN: PUBLISHER_CANARY };
+  assert.throws(
+    () => parseRepositoryCredentials({ 'owner/hello': { reader: 'FORGEHANDS_ALIAS_TOKEN' } }, aliased, reserved),
+    /credential value is reserved/,
+  );
+});
+
+test('an enrolled worker start with a reader identity sends no reader, publisher or control secret', async () => {
+  const { dispatcher } = await build({
+    credentials: policy(
+      { 'owner/hello': { worker: 'FORGEHANDS_WORKER_TOKEN', reader: 'FORGEHANDS_READER_TOKEN' } },
+      readerEnv,
+    ),
+  });
+  await dispatcher.enqueue(issue(1));
+  await dispatcher.tick();
+  const [start] = starts();
+  assert.deepEqual(Object.keys(start.body.secrets), ['FORGEJO_TOKEN', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL']);
+  assert.equal(start.body.secrets.FORGEJO_TOKEN.value, WORKER_CANARY);
+  const wire = JSON.stringify(start.body);
+  assert.ok(!wire.includes(READER_CANARY), 'the reader identity does not reach a worker start');
+  assert.ok(!wire.includes(PUBLISHER_CANARY), 'the publisher secret does not reach a worker start');
+});

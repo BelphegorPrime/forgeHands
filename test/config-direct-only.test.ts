@@ -104,7 +104,7 @@ test('a repository entry that is not a mapping of roles is refused', () => {
   }
 });
 
-test('only the roles worker, reviewer and managedReviewer are accepted', () => {
+test('only the roles worker, reviewer, managedReviewer and reader are accepted', () => {
   assert.throws(
     () =>
       parseRepositoryCredentials(
@@ -112,7 +112,7 @@ test('only the roles worker, reviewer and managedReviewer are accepted', () => {
         credentialEnv,
         noReserved,
       ),
-    /entry 1: unknown role; the roles are worker, reviewer and managedReviewer$/,
+    /entry 1: unknown role; the roles are worker, reviewer, managedReviewer and reader$/,
   );
 });
 
