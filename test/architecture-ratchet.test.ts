@@ -160,7 +160,8 @@ test('the dispatcher keeps the number of modules it imports while it is being sp
   // 79: the dispatcher's constructor takes its services from the container's tokens (runtime/tokens.ts).
   // 80: the branch cleanup (agent/branch-cleanup.ts, BRANCH_CLEANUP_MINUTES) is injected through its token and imported for its type.
   // 81: the state file helper is injected through its token (runtime/tokens.ts) and imported from runtime/files.ts for its type.
-  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 81);
+  // 82: the scope routing (scope-routing.ts, #1650) is built by the dispatcher and handed to the dispatch pass for its reconcile.
+  assert.equal(edges.get('src/agent/dispatch.ts')?.length, 82);
 });
 
 test('outside the store and the composition root, the JobStore class is imported only by the listed modules; the others take a ledger port', () => {
