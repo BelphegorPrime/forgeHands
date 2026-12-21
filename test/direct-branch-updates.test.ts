@@ -297,6 +297,7 @@ test('a rebase that conflicts becomes a conflict round of the worker, once per m
     ...noReview(34),
     ['POST ' + API + '/pulls/34/update']: { __status: 409 },
     ['GET ' + API + '/issues/34/labels']: [],
+    ['GET ' + API + '/pulls/34']: pull(34),
   };
   const { dispatcher, jobs, forgejo } = await buildBranches([pull(34)], routes);
   dispatcher.branchRefresher.onMainMoved(movedEvent());

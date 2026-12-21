@@ -77,6 +77,11 @@ export function fakeApi() {
       if (ctx.failStarts) return { ok: false, status: 503 };
       return { ok: true, status: 201, json: async () => ({ id: 'conv-' + ctx.calls.length }) };
     }
+    // A pull request read answers with its base: the default branch, unless a test gives another one (see pullBaseOf).
+    if (request.method === 'GET' && /\/pulls\/\d+$/.test(path)) {
+      const pull = { number: Number(path.split('/').pop()), base: { ref: 'main' } };
+      return { ok: true, status: 200, json: async () => pull, text: async () => JSON.stringify(pull) };
+    }
     const id = path.split('/').pop();
     return {
       ok: true,
@@ -227,6 +232,9 @@ export async function buildWatched(extra, { forgeRoutes = {}, labelRoutes = null
     forgejo.push({ method: request.method, path, body: request.body && JSON.parse(request.body) });
     if (request.method === 'GET' && Object.hasOwn(forgeRoutes, path))
       return { ok: true, status: 200, json: async () => forgeRoutes[path] };
+    // A pull request read answers with its base, the default branch unless a route gives one (see pullBaseOf).
+    if (request.method === 'GET' && /^\/pulls\/\d+$/.test(path))
+      return { ok: true, status: 200, json: async () => ({ number: Number(path.slice(7)), base: { ref: 'main' } }) };
     // The ticket itself, open and carrying its trigger label: a paused run is only resumed while that label is on it.
     if (request.method === 'GET' && /^\/issues\/\d+$/.test(path))
       return {
@@ -433,7 +441,8 @@ export async function buildCi(status, extra = {}) {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname;
     forgejo.push({ method: request.method, path });
-    if (path.endsWith('/pulls/34')) return { ok: true, status: 200, json: async () => ({ head: { sha: head } }) };
+    if (path.endsWith('/pulls/34'))
+      return { ok: true, status: 200, json: async () => ({ head: { sha: head }, base: { ref: 'main' } }) };
     if (status === 'error') return { ok: false, status: 500 };
     return { ok: true, status: 200, json: async () => status };
   };
@@ -460,8 +469,11 @@ export function fakeForgejo(routes) {
     if (route === undefined && request.method === 'GET' && /\/issues\/\d+$/.test(u.pathname))
       route = { number: Number(u.pathname.split('/').pop()), state: 'open', labels: [] };
     if (route === undefined) return { ok: false, status: 404 };
-    const value = typeof route === 'function' ? route(u, body) : route;
+    let value = typeof route === 'function' ? route(u, body) : route;
     if (value && value.__status) return { ok: false, status: value.__status };
+    // A pull request read carries its base, as the forge answers it: a route that does not give one reads the default branch.
+    if (request.method === 'GET' && /\/pulls\/\d+$/.test(u.pathname) && value && !value.base)
+      value = { base: { ref: 'main' }, ...value };
     // The body and headers are there too: a capped read (the timeline of a label history) reads the stream, not json().
     return {
       ok: true,
@@ -558,7 +570,7 @@ export async function buildCiWithHead(head, status = { state: 'success', total_c
     if (path.endsWith('/pulls/34')) {
       const sha = current();
       if (!sha) return { ok: false, status: 503 };
-      return { ok: true, status: 200, json: async () => ({ head: { sha } }) };
+      return { ok: true, status: 200, json: async () => ({ head: { sha }, base: { ref: 'main' } }) };
     }
     return { ok: true, status: 200, json: async () => status };
   };
@@ -616,6 +628,7 @@ export const prWith = (labels, over = {}) => ({
     state: 'open',
     merged: false,
     head: { sha: 'abcdef0123456789' },
+    base: { ref: 'main' },
     labels: labels.map((name) => ({ name })),
     ...over,
   },
@@ -724,6 +737,7 @@ export const pull = (number, over = {}) => ({
   html_url: 'https://forge.example/owner/hello/pulls/' + number,
   head: { ref: 'ai/issue-' + (number - 8), sha: 'cafe' + number + '0000', repo: { full_name: 'owner/hello' } },
   merge_base: OLD_BASE,
+  base: { ref: 'main' },
   labels: [],
   ...over,
 });

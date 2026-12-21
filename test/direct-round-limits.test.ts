@@ -40,7 +40,13 @@ test('rounds are limited per issue; the pull request is told and marked when the
       body: request.body && JSON.parse(request.body),
       auth: request.headers.authorization,
     });
-    const body = request.method === 'GET' ? [] : { id: 77 };
+    // The pull request read carries its base, the default branch here.
+    const body =
+      request.method === 'GET'
+        ? /\/pulls\/\d+$/.test(new URL(url).pathname)
+          ? { base: { ref: 'main' } }
+          : []
+        : { id: 77 };
     return { ok: true, status: 200, json: async () => body };
   };
   const dispatcher = createDispatcher(config, jobs, send, quiet, () => ctx.clock);

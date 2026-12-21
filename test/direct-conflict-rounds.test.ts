@@ -123,6 +123,7 @@ test('a third conflicting rebase on a moved default branch calls a human instead
     ['POST ' + API + '/pulls/34/update']: { __status: 409 },
     ['GET ' + API + '/labels']: [{ id: 9, name: 'ai:blocked' }],
     ['GET ' + API + '/issues/34/labels']: [],
+    ['GET ' + API + '/pulls/34']: pull(34),
     ['POST ' + API + '/issues/34/labels']: {},
     ['POST ' + API + '/issues/34/comments']: {},
   });

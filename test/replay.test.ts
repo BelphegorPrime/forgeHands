@@ -939,3 +939,64 @@ test('a ticket on the same Base waits for an open pull request on the same files
   assert.equal(second().waiting_for_files, undefined, 'the wait ends when the pull request is closed');
   assert.notEqual(second().status, 'waiting');
 });
+
+// The forge cannot say which base the pull request of issue 1 (number 101) has: its read answers 500, as an outage would.
+const unreadablePullBase = (send) => async (url, request) => {
+  if (request.method === 'GET' && new URL(String(url)).pathname.endsWith('/pulls/101'))
+    return { ok: false, status: 500, json: async () => ({ message: 'HTTP 500' }), text: async () => 'HTTP 500' };
+  return send(url, request);
+};
+
+test('a pull request run with an unreadable base is held before any prompt, and pushes and rebases nothing', async (t) => {
+  const file = join(dir, 'pr-base-unreadable.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadablePullBase);
+  t.after(close);
+  world.push(1);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await drain();
+  const run = state.jobs.list().find((job) => job.event.pull_request?.number === 101 && job.event.ci);
+  assert.ok(run, 'the pull request run was admitted');
+  assert.equal(run.status, 'done', 'the run ends without a conversation');
+  assert.equal(run.result, 'pr_base_unreadable');
+  assert.equal(world.started.length, 0, 'no worker, review or fix prompt reaches OpenHands');
+  assert.ok(
+    world.writes.every((write) => !/rebase|\/update|merge/i.test(write)),
+    'nothing is pushed or rebased',
+  );
+});
+
+test('a ticket run starts as before while the base of a pull request cannot be read', async (t) => {
+  const file = join(dir, 'pr-base-unreadable-ticket.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, unreadablePullBase);
+  t.after(close);
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const ticket = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.notEqual(ticket.result, 'pr_base_unreadable');
+  assert.equal(world.started.length, 1, 'the ticket starts its worker');
+});
+
+test('a pull request run with a readable base works against that base', async (t) => {
+  const file = join(dir, 'pr-base-readable.json');
+  // The single pull request read reports the base too, since that is the read a run takes its base from.
+  const releaseBase = (send) => async (url, request) => {
+    const response = await reportingBase('release/1.0', 101)(send)(url, request);
+    if (request.method !== 'GET' || !new URL(String(url)).pathname.endsWith('/pulls/101')) return response;
+    const pull = await response.json();
+    const moved = { ...pull, base: { ...pull.base, ref: 'release/1.0' } };
+    return { ok: true, status: response.status, json: async () => moved, text: async () => JSON.stringify(moved) };
+  };
+  const { state, world, apply, drain, close } = await harness(file, 'comment', {}, releaseBase);
+  t.after(close);
+  world.push(1);
+  await apply({ kind: 'ci', number: 1, outcome: 'success' });
+  await drain();
+  const run = state.jobs.list().find((job) => job.event.pull_request?.number === 101 && job.event.ci);
+  assert.notEqual(run.result, 'pr_base_unreadable', 'a readable base does not hold the run');
+  assert.ok(world.started.length >= 1, 'the run starts a conversation');
+  assert.ok(
+    world.started.some((entry) => JSON.stringify(entry.body).includes('release/1.0')),
+    'the prompt names the base the forge reports',
+  );
+});

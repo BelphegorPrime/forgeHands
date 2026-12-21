@@ -82,6 +82,8 @@ function openhands() {
 // Forgejo: reads answer an empty list.
 const forgeSend = async (url, request) => {
   const reply = (value) => ({ ok: true, status: 200, json: async () => value });
+  // A pull request read carries its base, the default branch here.
+  if (request.method === 'GET' && new URL(url).pathname.endsWith('/pulls/34')) return reply({ base: { ref: 'main' } });
   return reply(request.method === 'GET' ? [] : { id: 77 });
 };
 

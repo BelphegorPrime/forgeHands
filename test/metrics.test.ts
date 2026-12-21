@@ -57,6 +57,7 @@ function fakeApi() {
           state: 'open',
           merged: false,
           head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+          base: { ref: 'main' },
         }),
       };
     if (request.method === 'POST' && startResponse) return startResponse();
@@ -506,6 +507,7 @@ test('branch updates and conflicts are counted', async () => {
     merged: false,
     merge_base: 'old00000',
     head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+    base: { ref: 'main' },
     labels: [],
   };
   await dispatcher.branchRefresher.refreshPull(push, pr, 'tip00000');
@@ -527,6 +529,7 @@ test('a merge counts per repository and a block per reason', async () => {
         mergeable: true,
         title: 't',
         head: { ref: 'ai/issue-26', sha: 'cafe0000cafe' },
+        base: { ref: 'main' },
         labels: [{ name: 'ai:approved' }],
       };
     if (method === 'GET' && path.startsWith('/commits/')) return { state: 'success', total_count: 1 };

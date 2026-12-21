@@ -112,6 +112,7 @@ function forgejo() {
         title: 'Fix it',
         body: 'Closes #26',
         head: { ref: 'ai/issue-26', sha: world.head },
+        base: { ref: 'main' },
         labels: labelsOf(34),
         mergeable: true,
         merge_base: 'base0',
