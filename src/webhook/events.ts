@@ -329,8 +329,12 @@ function normalizeCiRun(
   };
 }
 
-// A failed run of a push to the default branch (REVERT_ON_RED). The commit may be a merge ForgeHands made: the dispatcher looks it up in its
-// ledger, so this only says what happened on the default branch. Anything else (a run of another branch, a run that is not a failure) is ignored.
+// The release branches a red run is answered on (the same names as the hotfix flow uses).
+const RELEASE_BRANCH = /^release\/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
+// A failed run of a push to the default branch or to a release branch (REVERT_ON_RED). The commit may be a merge ForgeHands made: the dispatcher
+// looks it up in its ledger, under the branch the run observed, so this only says what happened there. Anything else (another branch, a run
+// that is not a failure) is ignored.
 function normalizeMainFailure(
   payload: Json,
   allowedRepos: Set<string>,
@@ -339,12 +343,15 @@ function normalizeMainFailure(
   const run = payload.run;
   if (!ci.revertOnRed || run.status !== 'failure' || typeof run.event_payload !== 'string') return null;
   const fullName = allowedName(run.repository?.full_name, allowedRepos);
-  const branch = run.repository?.default_branch;
-  if (fullName === null || typeof branch !== 'string' || !branch) return null;
+  const defaultBranch = run.repository?.default_branch;
+  if (fullName === null || typeof defaultBranch !== 'string' || !defaultBranch) return null;
   const decoded = decodeJsonText(run.event_payload);
   if (!decoded.ok) return null;
   const data: Json = decoded.value;
-  if (data?.ref !== 'refs/heads/' + branch) return null;
+  // A release branch is judged like the default branch: a merge ForgeHands made into it is reverted on it. Any other branch is ignored.
+  const ref =
+    typeof data?.ref === 'string' && data.ref.startsWith('refs/heads/') ? data.ref.slice('refs/heads/'.length) : '';
+  if (ref !== defaultBranch && !RELEASE_BRANCH.test(ref)) return null;
   if (typeof run.commit_sha !== 'string' || !/^[0-9a-f]{40,64}$/i.test(run.commit_sha)) return null;
   return {
     type: 'ci.main_failure',
@@ -355,7 +362,7 @@ function normalizeMainFailure(
       full_name: fullName,
       clone_url: run.repository.clone_url || null,
       html_url: run.repository.html_url || null,
-      default_branch: branch,
+      default_branch: defaultBranch,
     },
     issue: { number: 0, title: '', body: '', html_url: null, comments: 0, labels: [] },
     ci: {
@@ -364,6 +371,7 @@ function normalizeMainFailure(
       commit_sha: run.commit_sha,
       status: String(run.status || ''),
       html_url: run.html_url || null,
+      branch: ref,
     },
     sender: { login: run.trigger_user?.login || null },
   };

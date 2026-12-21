@@ -559,6 +559,8 @@ export interface CiInfo {
   commit_sha: string;
   status: string;
   html_url: string | null;
+  /** The branch a push run ran on (the default branch or a release branch, REVERT_ON_RED); repository.default_branch stays the repository's default. */
+  branch?: string;
 }
 
 interface BaseEvent {
@@ -689,6 +691,8 @@ export interface MergeRecord {
   sha: string | null;
   merged_at: number;
   two_keys: boolean;
+  /** The base branch the pull request was merged into. Absent on a record from before it was kept: that merge went to the default branch. */
+  base?: string;
   /** The number of the revert pull request (ai/revert-<n>) that was merged for this merge. Set once. See revert-rate.ts. */
   reverted_by?: number;
   /** A red default branch after this merge needed a human: no revert route, a revert that went red, or a ticket blocked after its revert. */
