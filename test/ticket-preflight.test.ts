@@ -762,19 +762,20 @@ const nothingExists = async () => false;
 
 test('the openapi-generator#53 ticket is rejected for its undeclared file, while the created test file stays advisory', async () => {
   const found = await ticketViolations(OPENAPI_53, onOpenapi);
-  assert.deepEqual(rulesOf(found), [1, 4]); // test/ts-models.test.ts: Steps create it, and it is not marked new
+  // Rule 7 is the size budget: this ticket lists more than three files (see test/direct-ticket-size.test.ts).
+  assert.deepEqual(rulesOf(found), [1, 4, 7]); // test/ts-models.test.ts: Steps create it, and it is not marked new
   assert.equal(found[0].line, 4);
   assert.match(found[1].note, /`test\/ts-models\.test\.ts` is listed in Files but does not exist/);
-  assert.deepEqual(blockingRules(found), [1]);
-  assert.deepEqual(blockingRules(found, []), [1]);
-  assert.deepEqual(blockingRules(found, [1, 2, 3, 4]), [1]);
+  assert.deepEqual(blockingRules(found), [1, 7]);
+  assert.deepEqual(blockingRules(found, []), [1, 7]);
+  assert.deepEqual(blockingRules(found, [1, 2, 3, 4]), [1, 7]);
   // With or without a repository read src/models.ts is an undeclared file.
   const bare = await ticketViolations(OPENAPI_53);
-  assert.deepEqual(rulesOf(bare), [1]);
+  assert.deepEqual(rulesOf(bare), [1, 7]);
   assert.match(bare[0].text, /`src\/models\.ts` is named in Steps but not listed in Files/);
-  assert.deepEqual(blockingRules(bare), [1]);
-  assert.deepEqual(blockingRules(bare, []), [1]);
-  assert.deepEqual(blockingRules(bare, [1]), [1]);
+  assert.deepEqual(blockingRules(bare), [1, 7]);
+  assert.deepEqual(blockingRules(bare, []), [1, 7]);
+  assert.deepEqual(blockingRules(bare, [1]), [1, 7]);
 });
 
 test('code, URLs, versions, prose words and fenced code are not paths for rule 1', async () => {
@@ -1472,16 +1473,18 @@ const FORGEHANDS_224_DECLARED = FORGEHANDS_224.replace(
 test('forgeHands#94: the test harnesses named in Steps but omitted from Files are scope findings even when they exist; declaring them clears it', async () => {
   // The exists stub answers true for everything: an existing-but-unlisted path is still a scope gap.
   const found = await ticketViolations(FORGEHANDS_94, async () => true);
-  assert.deepEqual(rulesOf(found), [1, 1]);
+  // Rule 7 is the size budget: this ticket lists more than three files (see test/direct-ticket-size.test.ts).
+  assert.deepEqual(rulesOf(found), [1, 1, 7]);
   assert.deepEqual(
-    found.map((violation) => violation.line),
+    found.filter((violation) => violation.rule === 1).map((violation) => violation.line),
     [11, 11],
   );
   assert.match(found[0].text, /`test\/epic-gaps\.test\.ts` is named in Steps but not listed in Files/);
   assert.match(found[1].text, /`test\/epic-sweep\.test\.ts` is named in Steps but not listed in Files/);
-  assert.ok(found.every((violation) => violation.scope === true));
-  assert.deepEqual(blockingRules(found, []), [1, 1]);
-  assert.deepEqual(await ticketViolations(FORGEHANDS_94_DECLARED, async () => true), []);
+  assert.ok(found.filter((violation) => violation.rule === 1).every((violation) => violation.scope === true));
+  assert.deepEqual(blockingRules(found, []), [1, 1, 7]);
+  // Declaring the harnesses clears the scope gaps; the size budget (rule 7) still names the six files.
+  assert.deepEqual(rulesOf(await ticketViolations(FORGEHANDS_94_DECLARED, async () => true)), [7]);
 });
 
 test('forgeHands#224: an Interfaces reference to the knowledge module that Files omits is a scope finding; declaring the module clears it', async () => {

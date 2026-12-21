@@ -21,6 +21,8 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **The ticket watchdog calls the human with `ai:needs-human` only.** After `NEEDS_HUMAN_RUNS` (default 3) runs in a row end without a delivery, the ticket gets `NEEDS_HUMAN_LABEL` (default `ai:needs-human`), one comment and no more runs; the second stall no longer sets `ai:blocked`. The tickets are listed in `/status.json` as `needs_human`.
 - **The status page and the dashboard send security headers.** Their HTML responses carry a `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`; the status page's inline style moved to a stylesheet allowed by hash. JSON responses are unchanged.
 
+- **A worker ticket over the size budget goes back to the planner before any run.** A ticket that lists more than 3 files in `Files` or more than 6 steps in `Steps` breaks the new ticket pre-flight rule 7: its comment names the count and it goes to `SPLIT_LABEL`, or to `NEEDS_HUMAN_LABEL` when it is already a slice of a split that reached `SPLIT_DEPTH`.
+
 ### Fixed
 
 - **AGENT_SECRETS refuses every server secret.** Only `CONTROL_TOKEN` was refused before. Now the start stops when `AGENT_SECRETS` names `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `OPENHANDS_API_KEY` or another server secret, so no agent receives ForgeHands' own credentials. `FORGE_TOKEN` stays allowed.
