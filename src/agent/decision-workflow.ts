@@ -4,7 +4,7 @@
 // The decision is persisted before anything runs. A retry is queued only after its audit is confirmed on the forge, and only once.
 import { createHash, randomBytes } from 'node:crypto';
 import { metrics } from '../metrics.ts';
-import type { JobLedger } from '../store/jobs.ts';
+import type { DecisionRetryResult, JobLedger } from '../store/jobs.ts';
 import type { DecisionActor, DecisionRecord, DecisionRequest } from '../types/decision.ts';
 import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
@@ -46,7 +46,14 @@ export interface DecisionWorkflowDeps {
   forge: Forge;
   jobs: Pick<
     JobLedger,
-    'createDecision' | 'getDecision' | 'listDecisions' | 'updateDecision' | 'list' | 'persist' | 'recordAudit'
+    | 'createDecision'
+    | 'getDecision'
+    | 'listDecisions'
+    | 'updateDecision'
+    | 'commitDecisionRetry'
+    | 'list'
+    | 'persist'
+    | 'recordAudit'
   >;
   logger: Logger;
   now: () => number;
@@ -417,8 +424,8 @@ export class DecisionWorkflow {
     }
   }
 
-  // Confirms the audit (for a control answer), then queues the retry once: the job of the hand-back goes back into the queue, and the
-  // continuation records that it did. A restart in between is repaired here, since the state is on the ledger.
+  // Confirms the audit (for a control answer), then queues the retry once: the job of the hand-back goes back into the queue and the
+  // continuation records that it did, in one ledger write. A restart in between is repaired here, since the claim is on the ledger.
   private async continueRetry(id: string): Promise<void> {
     if (this.busy.has(id)) return;
     this.busy.add(id);
@@ -445,17 +452,29 @@ export class DecisionWorkflow {
       if (isWriting(job) || job.status === 'queued')
         return this.setContinuation(id, { state: 'resumed', jobId: job.key });
       if (job.status !== 'failed' || job.result !== 'handback') return this.setContinuation(id, { state: 'failed' });
-      Object.assign(job, {
-        status: 'queued',
-        handback_retry: undefined,
-        handback_push: undefined,
-        started: undefined,
-        conversation_id: undefined,
-        finished: undefined,
-        result: undefined,
-      });
-      await this.deps.jobs.persist(this.deps.now());
-      await this.setContinuation(id, { state: 'resumed', jobId: job.key });
+      // A failed write is logged and changes nothing; the claim stays on the ledger, and the next reconcile tries the same commit again.
+      let committed: DecisionRetryResult;
+      try {
+        committed = await this.deps.jobs.commitDecisionRetry(
+          id,
+          record.version,
+          { key: job.key, started: job.started },
+          this.deps.now(),
+        );
+      } catch (error) {
+        this.deps.logger.error(
+          record.repository + '#' + record.issue + ': the retry of ' + id + ' was not queued:',
+          (error as Error).message,
+        );
+        return;
+      }
+      if (!committed.ok) {
+        if (committed.reason === 'source_changed') return this.setContinuation(id, { state: 'failed' });
+        this.deps.logger.error(
+          record.repository + '#' + record.issue + ': the retry of ' + id + ' waits: ' + committed.reason,
+        );
+        return;
+      }
       metrics.inc('forgehands_decisions_total', { event: 'resumed' });
     } finally {
       this.busy.delete(id);
