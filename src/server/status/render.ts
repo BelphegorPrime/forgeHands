@@ -224,6 +224,11 @@ function renderLimits(status: Status): string {
   );
 }
 
+// The page's only stylesheet. Its CSP hash is computed from this text, so the page needs no 'unsafe-inline' and no style attributes.
+export const STATUS_STYLE =
+  'body{font:14px system-ui;margin:1.5rem}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8884;padding:.4rem .6rem;text-align:left;vertical-align:top}' +
+  '.dry-run{background:#fd0;color:#000;padding:.6rem;font-weight:bold}';
+
 export function renderStatus(status: Status): string {
   const line = (issue: Status['issues'][number]) =>
     '<tr><td>' +
@@ -291,13 +296,15 @@ export function renderStatus(status: Status): string {
       '</ul>'
     : '';
   const banner = status.dry_run
-    ? '<p style="background:#fd0;color:#000;padding:.6rem;font-weight:bold">DRY RUN (' +
+    ? '<p class="dry-run">DRY RUN (' +
       (status.dry_run.repositories === 'all' ? 'all repositories' : escape(status.dry_run.repositories.join(', '))) +
       '): nothing is written to Forgejo or OpenHands, runs are only judged. Would-be writes: <a href="/status.json">JSON</a>.</p>'
     : '';
   return (
     '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="30"><title>ForgeHands status</title>' +
-    '<style>body{font:14px system-ui;margin:1.5rem}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #8884;padding:.4rem .6rem;text-align:left;vertical-align:top}</style>' +
+    '<style>' +
+    STATUS_STYLE +
+    '</style>' +
     '<h1>ForgeHands</h1>' +
     banner +
     renderCloneBreaker(status) +

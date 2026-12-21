@@ -1,6 +1,7 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
@@ -1115,5 +1116,72 @@ test('authenticated read-only inbox scan exposes exact question age and clears i
     );
   } finally {
     await new Promise((resolve) => app.close(resolve));
+  }
+});
+
+test('status and dashboard HTML carry the page policy and nosniff, while the JSON API keeps its headers', async () => {
+  const { base, close } = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const status = await fetch(base + '/status', { headers: authorized });
+    assert.equal(status.status, 200);
+    const policy = status.headers.get('content-security-policy');
+    assert.match(policy, /default-src 'self'/);
+    assert.match(policy, /frame-ancestors 'none'/);
+    assert.doesNotMatch(policy, /unsafe-/);
+    assert.equal(status.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(status.headers.get('x-frame-options'), 'DENY');
+    // The one inline stylesheet is allowed by hash, and no element or attribute on the page is inline code.
+    const html = await status.text();
+    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1];
+    assert.ok(css, 'the status page has its stylesheet');
+    const hash = createHash('sha256').update(css).digest('base64');
+    assert.ok(policy.includes(`style-src 'sha256-${hash}'`), 'the policy allows the stylesheet by hash');
+    assert.doesNotMatch(html, /<script|\sstyle="/);
+
+    const dashboard = await fetch(base + '/', { headers: authorized });
+    assert.equal(dashboard.status, 200);
+    const dashboardPolicy = dashboard.headers.get('content-security-policy');
+    assert.match(dashboardPolicy, /default-src 'self'/);
+    assert.match(dashboardPolicy, /connect-src 'self' ws: wss:/);
+    assert.match(dashboardPolicy, /frame-ancestors 'none'/);
+    assert.doesNotMatch(dashboardPolicy, /unsafe-/);
+    assert.equal(dashboard.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(dashboard.headers.get('x-frame-options'), 'DENY');
+
+    for (const path of ['/status.json', '/api/dashboard']) {
+      const json = await fetch(base + path, { headers: authorized });
+      assert.equal(json.status, 200);
+      assert.match(json.headers.get('content-type'), /application\/json/);
+      assert.equal(json.headers.get('content-security-policy'), null, path + ' is not HTML');
+      assert.equal(json.headers.get('x-frame-options'), null, path + ' is not HTML');
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('the built dashboard loads its script and stylesheet from its own origin under the policy', async () => {
+  const { base, close } = await serve({ STATUS_TOKEN: TOKEN });
+  try {
+    const authorized = { authorization: 'Bearer ' + TOKEN };
+    const html = await (await fetch(base + '/', { headers: authorized })).text();
+    // With no inline script or style in the built page, script-src and style-src need nothing beyond 'self'.
+    assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, 'no inline script');
+    assert.doesNotMatch(html, /<style[\s>]|\sstyle="/, 'no inline style');
+    const assets = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map((match) => match[1]);
+    assert.ok(
+      assets.some((path) => path.endsWith('.js')),
+      'the page names its script',
+    );
+    for (const path of assets) {
+      assert.ok(path.startsWith('/') && !path.startsWith('//'), path + ' is same-origin');
+      const response = await fetch(base + path, { headers: authorized });
+      assert.equal(response.status, 200, path + ' loads');
+    }
+    const script = assets.find((path) => path.endsWith('.js'));
+    assert.match(await (await fetch(base + script, { headers: authorized })).text(), /Agent activity/);
+  } finally {
+    await close();
   }
 });
