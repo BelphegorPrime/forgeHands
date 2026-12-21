@@ -5,6 +5,7 @@ import type { BranchRefresher } from '../agent/branch-refresh.ts';
 import type { DeliveryCheck, DeliveryCheckHost } from '../agent/delivery.ts';
 import type { IdleReporter } from '../agent/idle.ts';
 import type { Nudger } from '../agent/nudge.ts';
+import type { RepositoryGrantBrokers } from '../agent/repository-grant.ts';
 import type { RevertKeeper } from '../agent/revert-keeper.ts';
 import type { AfterRunHost, RunLifecycle } from '../agent/run-lifecycle.ts';
 import type { RunWatcher, RunWatcherHost } from '../agent/run-watcher.ts';
@@ -27,6 +28,8 @@ export const clockService = token<() => number>('forgehands.clock');
 // Optional: a class that injects one of these gets undefined when nothing is registered for it (see the isOptional option).
 export const notifierService = token<Notifier>('forgehands.notifier');
 export const tracingService = token<Tracing>('forgehands.tracing');
+// The brokers of the trusted forge instances. The composition root registers an empty map until a forge adapter supports grants.
+export const repositoryGrantBrokers = token<RepositoryGrantBrokers>('forgehands.repository-grant-brokers');
 
 // The ports the four collaborators of the dispatcher's run and scheduling work take. The composition root (dispatcher.ts) provides them.
 export const schedulerHost = token<SchedulerHost>('forgehands.scheduler-host');

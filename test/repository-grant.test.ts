@@ -1,7 +1,10 @@
+// @ts-nocheck -- the start-path tests share the loose fixtures of test/helpers/direct.ts (ctx is untyped); the unit tests above are plain.
 // A broker-backed repository grant is accepted only when it proves the request's scope and an expiry still in the future.
 // The fakes below are contract doubles with a fixed clock; they are not evidence that any forge supports grants.
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { enrolledStartSecrets } from '#src/agent/epic-reviewer-start.js';
 import {
@@ -12,6 +15,11 @@ import {
   type RepositoryGrantBrokers,
   type RepositoryGrantRequest,
 } from '#src/agent/repository-grant.js';
+import { loadConfig } from '#src/config.js';
+import { parseRepositoryCredentials } from '#src/runtime/config/repository-credentials.js';
+import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { JobStore } from '#src/store/jobs.js';
+import { ctx, env, event, fakeApi, starts } from './helpers/direct.ts';
 
 const NOW = Date.parse('2026-12-21T10:00:00Z');
 const CREDENTIAL = 'canary-grant-credential-4c9e2a';
@@ -146,4 +154,169 @@ test('an unsupported required grant never falls back to the forge token of anoth
     gitConfigGlobal: '/tmp/x.gitconfig',
   });
   assert.deepEqual(secrets, { ok: false, reason: 'the credential broker is not supported yet' });
+});
+
+// The start path: an enrolled repository whose worker role is broker-required starts with a grant of the broker of its instance.
+const GRANT_INSTANCE = 'default';
+const brokerPolicy = parseRepositoryCredentials({ 'owner/hello': { worker: 'broker-required' } }, {}, new Map());
+const issueEvent = (number: number) => event('ai:ready', number);
+
+// A broker that issues a grant per call with the fixed clock, and records what it was asked and revoked.
+function startBroker(
+  options: { issue?: (asked: RepositoryGrantRequest, index: number) => unknown; revokeFails?: boolean } = {},
+) {
+  const issued: RepositoryGrantRequest[] = [];
+  const revoked: string[] = [];
+  const broker: RepositoryGrantBroker = {
+    async issue(asked) {
+      issued.push(asked);
+      if (options.issue) return options.issue(asked, issued.length) as RepositoryGrant;
+      return {
+        id: 'grant-' + issued.length,
+        credential: CREDENTIAL + '-' + issued.length,
+        scope: { repository: asked.repository, role: asked.role },
+        expiresAt: ctx.clock + 60_000,
+      } satisfies RepositoryGrant;
+    },
+    async revoke(id) {
+      revoked.push(id);
+      if (options.revokeFails) throw new Error('forge said ' + CREDENTIAL);
+    },
+  };
+  return { broker, issued, revoked };
+}
+
+// A dispatcher over the shared fixtures with the trusted policy and the given brokers; `logs` collects what the start path logs.
+async function startWith(brokers: RepositoryGrantBrokers, send = fakeApi()) {
+  const logs: string[] = [];
+  const logger = { error: (...parts: unknown[]) => logs.push(parts.join(' ')) };
+  const config = loadConfig(env({ ALLOWED_REPOS: 'owner/hello,owner/other' }));
+  config.repositoryCredentials = brokerPolicy;
+  const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
+  await jobs.load();
+  const dispatcher = createDispatcher(config, jobs, send, logger, () => ctx.clock, undefined, undefined, brokers);
+  return { dispatcher, jobs, logs };
+}
+
+const ledgerOf = async (jobs: JobStore) => {
+  await jobs.persist(ctx.clock);
+  return readFile(join(ctx.dir, 'jobs.json'), 'utf8');
+};
+
+test('an accepted broker grant starts the brokered worker with its credential and keeps the secret out of the ledger', async () => {
+  const { broker, issued, revoked } = startBroker();
+  const { dispatcher, jobs } = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await dispatcher.enqueue(issueEvent(1));
+  await dispatcher.tick();
+  const [start] = starts();
+  assert.deepEqual(issued, [{ instance: GRANT_INSTANCE, repository: 'owner/hello', role: 'worker' }]);
+  assert.deepEqual(Object.keys(start.body.secrets), ['FORGEJO_TOKEN', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL']);
+  assert.equal(start.body.secrets.FORGEJO_TOKEN.value, CREDENTIAL + '-1');
+  assert.deepEqual(revoked, []);
+  assert.equal(jobs.list(true)[0].status, 'running');
+  assert.equal((await ledgerOf(jobs)).includes(CREDENTIAL), false);
+});
+
+test('a brokered role with no broker for its instance is held before any request and no broker is asked', async () => {
+  const { dispatcher, logs } = await startWith(new Map());
+  await dispatcher.enqueue(issueEvent(2));
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.ok(logs.some((line) => line.includes('the credential broker is not supported yet')));
+});
+
+test('a refused start revokes its grant, and neither the ledger nor the log keeps the credential', async () => {
+  const { broker, revoked } = startBroker();
+  ctx.failStarts = true;
+  const { dispatcher, jobs, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await dispatcher.enqueue(issueEvent(3));
+  await dispatcher.tick();
+  assert.deepEqual(revoked, ['grant-1']);
+  const [job] = jobs.list(true);
+  assert.equal(job.status, 'queued');
+  assert.equal(job.attempts, 1);
+  assert.equal(JSON.stringify(job).includes(CREDENTIAL), false);
+  assert.equal(logs.join('\n').includes(CREDENTIAL), false);
+  assert.equal((await ledgerOf(jobs)).includes(CREDENTIAL), false);
+});
+
+test('a failed revocation after a refused start is logged without the credential and the start stays held', async () => {
+  const { broker, revoked } = startBroker({ revokeFails: true });
+  ctx.failStarts = true;
+  const { dispatcher, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await dispatcher.enqueue(issueEvent(4));
+  await dispatcher.tick();
+  assert.deepEqual(revoked, ['grant-1']);
+  assert.ok(
+    logs.some((line) => line.includes('could not revoke a repository grant (grant-1); it stays bounded by its expiry')),
+  );
+  assert.equal(logs.join('\n').includes(CREDENTIAL), false);
+});
+
+test('an ambiguous start with no answer keeps its grant to its expiry and is not revoked', async () => {
+  const { broker, revoked } = startBroker();
+  const silent = async (url: string, request: RequestInit) => {
+    if (request.method === 'POST') throw new Error('socket hang up');
+    return fakeApi()(url, request);
+  };
+  const { dispatcher, jobs } = await startWith(new Map([[GRANT_INSTANCE, broker]]), silent as never);
+  await dispatcher.enqueue(issueEvent(5));
+  await dispatcher.tick();
+  assert.deepEqual(revoked, []);
+  assert.equal(jobs.list(true)[0].attempts, 1);
+});
+
+test('a grant for another repository is refused and revoked before any request is sent', async () => {
+  const { broker, revoked } = startBroker({
+    issue: (asked) => ({
+      id: 'grant-1',
+      credential: CREDENTIAL,
+      scope: { repository: 'owner/other', role: asked.role },
+      expiresAt: ctx.clock + 60_000,
+    }),
+  });
+  const { dispatcher, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  // A held start has no retry delay, so the wake pass of enqueue would try it again: only the tick below may try it.
+  await dispatcher.enqueue(issueEvent(6), { wake: false });
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.deepEqual(revoked, ['grant-1']);
+  assert.ok(logs.some((line) => line.includes('the grant scope does not match the request')));
+  assert.equal(logs.join('\n').includes(CREDENTIAL), false);
+});
+
+test('a broker that throws holds the start with a fixed phrase and the thrown text never reaches the log', async () => {
+  const broker: RepositoryGrantBroker = {
+    async issue() {
+      throw new Error('upstream rejected ' + CREDENTIAL);
+    },
+  };
+  const { dispatcher, logs } = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await dispatcher.enqueue(issueEvent(7));
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.ok(logs.some((line) => line.includes('the credential broker could not issue a grant')));
+  assert.equal(logs.join('\n').includes(CREDENTIAL), false);
+});
+
+test('a restart asks the broker again and never reuses the grant of the refused start before it', async () => {
+  const { broker, issued, revoked } = startBroker();
+  ctx.failStarts = true;
+  const first = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await first.dispatcher.enqueue(issueEvent(8));
+  await first.dispatcher.tick();
+  assert.deepEqual(revoked, ['grant-1']);
+  await first.jobs.persist(ctx.clock);
+
+  // The process restarts: the ledger file is the only state it reads back, and the retry is due an hour later.
+  ctx.failStarts = false;
+  ctx.calls = [];
+  ctx.clock += 3_600_000;
+  const restarted = await startWith(new Map([[GRANT_INSTANCE, broker]]));
+  await restarted.dispatcher.tick();
+  const [start] = starts();
+  assert.equal(issued.length, 2);
+  assert.equal(start.body.secrets.FORGEJO_TOKEN.value, CREDENTIAL + '-2');
+  assert.equal(JSON.stringify(start.body).includes(CREDENTIAL + '-1'), false);
+  assert.equal((await ledgerOf(restarted.jobs)).includes(CREDENTIAL), false);
 });

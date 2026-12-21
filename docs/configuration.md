@@ -102,8 +102,9 @@ openHands:
 
 The exact roles are `worker`, `reviewer` and `managedReviewer`. The exact
 value `broker-required` is a reserved sentinel, not an environment binding:
-that repository-role combination requires the credential broker and has no
-static fallback.
+that repository-role combination requires a grant from the credential broker
+of its forge instance and has no static fallback. No forge adapter supports
+grants yet, so such a start is held until one does.
 
 Dispatch uses the mapping for enrolled repositories only. It does not provision
 or grant anything, it does not enroll repositories automatically, it does not
