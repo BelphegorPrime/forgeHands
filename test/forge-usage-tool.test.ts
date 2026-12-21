@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../tools/check-forge-usage.mjs', import.meta.url));
+const { loadTypeScriptAst } = await import('../tools/check-forge-usage.mjs');
 
 function audit(files: Record<string, string>) {
   const temp = mkdtempSync(join(tmpdir(), 'forge-usage-'));
@@ -100,4 +101,21 @@ test('Forge audit fails instead of producing a misleading report with an unresol
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Unresolved runtime import \.\/missing\.ts in src\/index\.ts/);
   assert.equal(result.stdout, '');
+});
+
+test('Forge audit names the npm ci fix when the installed typescript has no ./ast export', async () => {
+  const missing = Object.assign(new Error("Package subpath './ast' is not defined"), {
+    code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+  });
+  await assert.rejects(
+    loadTypeScriptAst(() => Promise.reject(missing)),
+    (error: Error) => {
+      assert.match(
+        error.message,
+        /the installed typescript does not export \.\/ast; run npm ci so it matches package-lock\.json/,
+      );
+      assert.equal(error.cause, missing);
+      return true;
+    },
+  );
 });
