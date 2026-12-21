@@ -324,6 +324,9 @@ export interface DirectConfig extends BaseConfig {
   ticketPreflight: boolean;
   /** TICKET_PREFLIGHT_BLOCK: the rule numbers (1 to 4) whose findings reject a ticket; the other findings are advisory. Default [2, 3]. */
   ticketPreflightBlock: number[];
+  /** TICKET_SIZE_FILES and TICKET_SIZE_STEPS: the size budget of a worker's ticket (rule 7 of the pre-flight): the most files in Files and steps in Steps. Default 3 and 6. */
+  ticketSizeFiles: number;
+  ticketSizeSteps: number;
   archiveAfterDays: number;
   /** REVERT_RETRIES (0 = off, at most 5): how often a ticket whose change was reverted after a red default branch is started again. See Dispatcher.revertMerged. */
   revertRetries: number;
@@ -901,6 +904,8 @@ export interface Job {
   verdict_retry?: number;
   round_reset?: boolean;
   escalated?: boolean;
+  /** A worker issue run that ran out of iterations once, and whose pull request lists one of the ticket's Files: this run's iteration limit is doubled (see iterationLimitOf). */
+  max_iterations_extended?: boolean;
   /** Stage A (RESUME_ATTEMPTS): how often the run was continued on its conversation, the state it stopped in before the latest continuation, when that
    * continuation started, and whether its message is still to be sent to OpenHands (the run call failed or was not answered yet). */
   resumes?: number;

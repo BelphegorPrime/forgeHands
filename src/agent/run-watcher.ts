@@ -34,6 +34,7 @@ import type { Nudger } from './nudge.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
 import type { ProviderBlocks } from './provider-blocks.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
+import { iterationStep, visibleExtensionTarget } from './preflight.ts';
 import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
 import type { RunHistory } from './run-history.ts';
 import {
@@ -1186,6 +1187,79 @@ export class RunWatcher {
     return true;
   }
 
+  // A worker issue run that ended with the iteration limit gets another try before the ticket is split (see iterationStep): the first end gives
+  // the next run twice its limit when the ticket's open pull request lists one of its Files; the second end runs once on the stronger route of
+  // escalate_to. Returns true when a run was queued; otherwise the ticket goes on to the planner or the human as before.
+  async retryAfterIterations(job: Job): Promise<boolean> {
+    const event = job.event;
+    const route = this.host.config.routes.get(job.label);
+    if (
+      route?.kind !== 'issue' ||
+      event.pull_request ||
+      this.host.isPlannerLabel(job.label) ||
+      this.host.config.epicLabels.has(job.label) ||
+      isDry(this.host.config, event.repository.full_name)
+    )
+      return false;
+    const repository = event.repository.full_name;
+    const number = event.issue.number;
+    const ticket = this.host.issueKey(event);
+    // The ledger keeps every run: the iteration-limit ends of this ticket on this label, the one just ended included.
+    const ends = this.host.jobs
+      .list()
+      .filter(
+        (other) =>
+          other.status === 'failed' &&
+          other.result === 'max_iterations' &&
+          !other.event.pull_request &&
+          other.label === job.label &&
+          this.host.issueKey(other.event) === ticket,
+      ).length;
+    const escalation = route.escalateTo;
+    const hasEscalation = !!escalation && this.host.config.routes.has(escalation);
+    if (ends > 2 || (ends === 2 && !hasEscalation)) return false;
+    const visibleTarget =
+      ends === 1 &&
+      (await visibleExtensionTarget(this.host.forge, this.host.logger, repository, number, event.issue.body ?? ''));
+    const step = iterationStep({ ends, visibleTarget, escalated: !!job.escalated, hasEscalation });
+    if (!step) return false;
+    const next = {
+      key: ticket + ':' + job.label + ':max_iterations:' + ends,
+      label: job.label,
+      event: { ...event, label: job.label },
+      status: 'queued' as const,
+      created: this.host.now(),
+    };
+    if (step === 'extend') this.host.jobs.add({ ...next, max_iterations_extended: true });
+    else {
+      this.host.jobs.add({ ...next, escalated: true, failure_escalation: true, escalated_after: 'max_iterations' });
+      metrics.inc('forgehands_failure_escalations_total');
+    }
+    this.host.logger.error(
+      job.key +
+        ': ended with max_iterations (' +
+        ends +
+        '), ' +
+        (step === 'extend' ? 'the next run gets twice its iteration limit' : 'the next run starts on ' + escalation),
+    );
+    const text =
+      step === 'extend'
+        ? 'ForgeHands: the run for ' +
+          job.label +
+          ' ended with "max_iterations". The open pull request lists one of the Files of this ticket, so the next run gets twice its iteration limit, once.'
+        : 'ForgeHands: the run for ' +
+          job.label +
+          ' ended with "max_iterations" again. The next run goes on the stronger route ' +
+          escalation +
+          ', once.';
+    try {
+      await this.host.forge.addComment(repository, number, text, 'issue');
+    } catch (error) {
+      this.host.logger.error('could not comment the iteration retry of ' + job.key + ':', error.message);
+    }
+    return true;
+  }
+
   // A run that ran out of time (a continuation that never started counts the same): it is either escalated (stage B) or reported (stage C, as before).
   async failed(job: Job, state: string, now: number, usage: AttemptUsage | null = null): Promise<boolean> {
     const conversationId = job.conversation_id;
@@ -1260,6 +1334,7 @@ export class RunWatcher {
             state +
             '"';
     try {
+      if (state === 'max_iterations' && (await this.retryAfterIterations(job))) return;
       const exhausted = state === 'max_iterations' || state === 'stuck' || state === 'timeout';
       const { splitLabel, blockedLabel, holdLabel, operatorLabel } = this.host.config;
       if (

@@ -90,6 +90,8 @@ export const configSections = {
   tickets: {
     preflight: ['TICKET_PREFLIGHT', 'flag'],
     preflightBlockRules: ['TICKET_PREFLIGHT_BLOCK', 'rules'],
+    sizeFiles: ['TICKET_SIZE_FILES', 'number'],
+    sizeSteps: ['TICKET_SIZE_STEPS', 'number'],
     stallMinutes: ['TICKET_STALL_MINUTES', 'number'],
     needsHumanRuns: ['NEEDS_HUMAN_RUNS', 'number'],
     needsHumanLabel: ['NEEDS_HUMAN_LABEL', 'text'],

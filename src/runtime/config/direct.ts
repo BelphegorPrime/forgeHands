@@ -349,6 +349,9 @@ export function parseDirectConfig(
     ticketPreflight: ticketPreflightOf(env.TICKET_PREFLIGHT),
     // TICKET_PREFLIGHT_BLOCK: the rules whose findings reject a ticket (default 2,3); the other findings are advisory and go into the prompt.
     ticketPreflightBlock: ticketPreflightBlockOf(env.TICKET_PREFLIGHT_BLOCK),
+    // TICKET_SIZE_FILES and TICKET_SIZE_STEPS: the size budget of a worker's ticket (default 3 files, 6 steps); a bigger ticket goes back to the planner.
+    ticketSizeFiles: positiveInt(env.TICKET_SIZE_FILES, 3, 'TICKET_SIZE_FILES', 50),
+    ticketSizeSteps: positiveInt(env.TICKET_SIZE_STEPS, 6, 'TICKET_SIZE_STEPS', 50),
     // Finished runs are archived in OpenHands (tag archived=true, the other tags stay) this many days after they ended; 0 switches it off.
     archiveAfterDays: archiveDays(env.ARCHIVE_AFTER_DAYS),
     // REVERT_RETRIES (default 1, 0 = off, at most 5): after a revert of a ticket's merge is merged, the ticket is reopened and started again this many times.

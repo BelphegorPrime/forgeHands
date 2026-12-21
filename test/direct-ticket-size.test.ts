@@ -5,9 +5,19 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { SIZE_FILES, SIZE_STEPS, splitViolations, TicketPreflight, ticketViolations } from '#src/agent/preflight.js';
+import {
+  DEFAULT_SIZE_FILES,
+  DEFAULT_SIZE_STEPS,
+  iterationLimitOf,
+  iterationStep,
+  splitViolations,
+  TicketPreflight,
+  ticketViolations,
+  visibleExtensionTarget,
+} from '#src/agent/preflight.js';
 import { loadConfig } from '#src/config.js';
 import { JobStore } from '#src/store/jobs.js';
+import { agentPull, buildWatched, ESCALATE, event, starts } from './helpers/direct.ts';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -63,8 +73,11 @@ function ticket({ files = 3, steps = 6, bullets = false } = {}) {
 }
 
 test('a ticket with three files and six steps is within the size budget', async () => {
-  assert.equal(SIZE_FILES, 3);
-  assert.equal(SIZE_STEPS, 6);
+  assert.equal(DEFAULT_SIZE_FILES, 3);
+  assert.equal(DEFAULT_SIZE_STEPS, 6);
+  const config = loadConfig(env());
+  assert.equal(config.ticketSizeFiles, 3);
+  assert.equal(config.ticketSizeSteps, 6);
   assert.deepEqual(rulesOf(await ticketViolations(ticket())), []);
 });
 
@@ -201,6 +214,143 @@ test('SPLIT_DEPTH=0 never stops an over-budget ticket from going to the planner'
   const t = await preflightWith(body, { marked: [56], config: { SPLIT_DEPTH: '0' } });
   assert.equal(t.rejected, true);
   assert.deepEqual(t.added, [plan.name]);
+});
+
+test('the size budget comes from TICKET_SIZE_FILES and TICKET_SIZE_STEPS, and a raised budget lets a bigger ticket pass', async () => {
+  const config = loadConfig(env({ TICKET_SIZE_FILES: '5', TICKET_SIZE_STEPS: '8' }));
+  assert.equal(config.ticketSizeFiles, 5);
+  assert.equal(config.ticketSizeSteps, 8);
+  assert.deepEqual(rulesOf(await ticketViolations(ticket({ files: 4 }))), [7], 'the default still rejects four files');
+  const budget = { files: config.ticketSizeFiles, steps: config.ticketSizeSteps };
+  assert.deepEqual(rulesOf(await ticketViolations(ticket({ files: 5, steps: 8 }), undefined, budget)), []);
+  assert.deepEqual(rulesOf(await ticketViolations(ticket({ files: 6 }), undefined, budget)), [7]);
+  const t = await preflightWith(ticket({ files: 4 }), { config: { TICKET_SIZE_FILES: '4' } });
+  assert.equal(t.rejected, false, 'four files within a budget of four start as before');
+});
+
+test('an invalid TICKET_SIZE_FILES stops the start with a clear message', () => {
+  assert.throws(
+    () => loadConfig(env({ TICKET_SIZE_FILES: '0' })),
+    /TICKET_SIZE_FILES must be an integer between 1 and 50/,
+  );
+  assert.throws(
+    () => loadConfig(env({ TICKET_SIZE_STEPS: 'many' })),
+    /TICKET_SIZE_STEPS must be an integer between 1 and 50/,
+  );
+});
+
+test('the first iteration-limit end extends the next run only while a visible target exists', () => {
+  const base = { escalated: false, hasEscalation: true };
+  assert.equal(iterationStep({ ...base, ends: 1, visibleTarget: true }), 'extend');
+  assert.equal(
+    iterationStep({ ...base, ends: 1, visibleTarget: false }),
+    null,
+    'no target: the ticket goes on as before',
+  );
+});
+
+test('the second iteration-limit end runs once on the stronger route, and a third end does not switch again', () => {
+  assert.equal(iterationStep({ ends: 2, visibleTarget: false, escalated: false, hasEscalation: true }), 'escalate');
+  assert.equal(iterationStep({ ends: 2, visibleTarget: false, escalated: false, hasEscalation: false }), null);
+  assert.equal(iterationStep({ ends: 2, visibleTarget: false, escalated: true, hasEscalation: true }), null);
+  assert.equal(iterationStep({ ends: 3, visibleTarget: true, escalated: true, hasEscalation: true }), null);
+});
+
+test('an extended run starts with twice its route limit, and every other run with the limit of its route', () => {
+  assert.equal(iterationLimitOf(100, { max_iterations_extended: true }), 200);
+  assert.equal(iterationLimitOf(100, {}), 100);
+});
+
+// The conversations started for the worker profile, in order.
+const workerStarts = () => starts().filter((call) => call.body.agent_profile_id === WORKER);
+
+test('a visible target is an open pull request of the ticket that lists one of its Files', async () => {
+  const body = ticket({ files: 1 });
+  const logs = [];
+  const logger = { error: (...args) => logs.push(args.join(' ')) };
+  const forge = (pulls, changed) => ({
+    async listPulls() {
+      return pulls;
+    },
+    async pullFiles() {
+      return changed;
+    },
+  });
+  const listed = [{ filename: 'src/f0.ts' }];
+  assert.equal(await visibleExtensionTarget(forge([agentPull(70, 57)], listed), logger, repo, 57, body), true);
+  assert.equal(
+    await visibleExtensionTarget(forge([agentPull(70, 57)], [{ filename: 'src/other.ts' }]), logger, repo, 57, body),
+    false,
+    'a pull request that changes none of the Files is no target',
+  );
+  assert.equal(await visibleExtensionTarget(forge([agentPull(71, 58)], listed), logger, repo, 57, body), false);
+  const failing = {
+    async listPulls() {
+      throw new Error('forge is down');
+    },
+  };
+  assert.equal(await visibleExtensionTarget(failing, logger, repo, 57, body), false, 'a failed read is no target');
+  assert.ok(logs.some((line) => /could not read the pull request/.test(line)));
+});
+
+test('a worker issue run that ends with max_iterations gets one more run with twice its limit when its open pull request lists one of the Files', async () => {
+  const t = await buildWatched(
+    { SPLIT_LABEL: 'ai:plan' },
+    { forgeRoutes: { '/pulls': [agentPull(70, 57)], '/pulls/70/files': [{ filename: 'src/f0.ts' }] } },
+  );
+  await t.dispatcher.enqueue(
+    event('ai:ready', 57, { issue: { number: 57, title: 'T', body: ticket({ files: 1 }), labels: [] } }),
+  );
+  await t.finish('max_iterations');
+  const extended = t.jobs.list().find((job) => job.max_iterations_extended);
+  assert.ok(extended, 'the next run is queued');
+  assert.notEqual(extended.status, 'failed');
+  assert.deepEqual(
+    t.jobs.list().map((job) => job.label),
+    ['ai:ready', 'ai:ready'],
+    'the ticket is not sent to the planner',
+  );
+  assert.match(t.comments()[0], /gets twice its iteration limit, once/);
+  await t.dispatcher.tick();
+  assert.equal(workerStarts().at(-1).body.max_iterations, 200);
+});
+
+test('after the extended run ends with max_iterations again, the third run goes on the escalate_to route, and its end goes to the planner as before', async () => {
+  const labelRoutes = {
+    'ai:plan': { profile: PLANNER, tier: 'strong' },
+    'ai:ready': { profile: WORKER, tier: 'free', escalate_to: 'ai:escalate' },
+    'ai:escalate': { profile: ESCALATE, tier: 'strong' },
+  };
+  const t = await buildWatched(
+    { SPLIT_LABEL: 'ai:plan' },
+    { labelRoutes, forgeRoutes: { '/pulls': [agentPull(70, 57)], '/pulls/70/files': [{ filename: 'src/f0.ts' }] } },
+  );
+  await t.dispatcher.enqueue(
+    event('ai:ready', 57, { issue: { number: 57, title: 'T', body: ticket({ files: 1 }), labels: [] } }),
+  );
+  await t.finish('max_iterations');
+  await t.dispatcher.tick();
+  await t.finish('max_iterations');
+  const escalated = t.jobs.list().find((job) => job.escalated);
+  assert.equal(escalated.escalated_after, 'max_iterations');
+  await t.dispatcher.tick();
+  assert.equal(workerStarts().length, 2, 'the first two runs ran on the worker profile');
+  assert.equal(starts().at(-1).body.agent_profile_id, ESCALATE, 'the third run runs on the stronger route');
+  assert.equal(starts().at(-1).body.max_iterations, 100, 'with the limit of its own route, not doubled');
+  await t.finish('max_iterations');
+  assert.equal(t.jobs.list().filter((job) => job.label === 'ai:ready').length, 3, 'no fourth worker run is queued');
+  assert.match(t.comments().at(-1), /the ticket was sent to the planner to be split/);
+});
+
+test('a worker issue run that ends with max_iterations without a visible target goes to the planner as before, with no extra run', async () => {
+  const t = await buildWatched({ SPLIT_LABEL: 'ai:plan' }, { forgeRoutes: { '/pulls': [] } });
+  await t.dispatcher.enqueue(
+    event('ai:ready', 57, { issue: { number: 57, title: 'T', body: ticket({ files: 1 }), labels: [] } }),
+  );
+  await t.finish('max_iterations');
+  assert.match(t.comments()[0], /so the ticket is probably too big for one run/);
+  assert.equal(t.jobs.list().filter((job) => job.max_iterations_extended || job.escalated).length, 0);
+  assert.equal(workerStarts().length, 1, 'the worker ran once');
 });
 
 beforeEach(async () => {

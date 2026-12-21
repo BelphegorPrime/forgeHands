@@ -185,18 +185,21 @@ export const prEvent = (previous = [], extra = {}) => {
   });
   return { ...e, previous_labels: previous, ...extra };
 };
-export async function buildWatched(extra) {
+// `forgeRoutes` answers GET paths of the forge (e.g. '/pulls'); `labelRoutes` replaces the default label routes.
+export async function buildWatched(extra, { forgeRoutes = {}, labelRoutes = null } = {}) {
   const forgejo = [];
   const config = loadConfig(
     env(
       withChanges({
         HUMAN_LOGIN: 'marcel',
         ...extra,
-        LABEL_ROUTES: JSON.stringify({
-          'ai:plan': { profile: PLANNER, tier: 'strong' },
-          'ai:ready': { profile: WORKER, tier: 'free' },
-          'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
-        }),
+        LABEL_ROUTES: JSON.stringify(
+          labelRoutes ?? {
+            'ai:plan': { profile: PLANNER, tier: 'strong' },
+            'ai:ready': { profile: WORKER, tier: 'free' },
+            'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' },
+          },
+        ),
       }),
     ),
   );
@@ -207,6 +210,8 @@ export async function buildWatched(extra) {
     if (!String(url).startsWith('https://forge.example/')) return api(url, request);
     const path = new URL(url).pathname.replace('/api/v1/repos/owner/hello', '');
     forgejo.push({ method: request.method, path, body: request.body && JSON.parse(request.body) });
+    if (request.method === 'GET' && Object.hasOwn(forgeRoutes, path))
+      return { ok: true, status: 200, json: async () => forgeRoutes[path] };
     // The ticket itself, open and carrying its trigger label: a paused run is only resumed while that label is on it.
     if (request.method === 'GET' && /^\/issues\/\d+$/.test(path))
       return {

@@ -46,7 +46,7 @@ import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
 import type { Nudger } from './nudge.ts';
-import type { TicketPreflight } from './preflight.ts';
+import { iterationLimitOf, type TicketPreflight } from './preflight.ts';
 import { effectivePriority, inheritedPriorities } from './priority.ts';
 import { buildPrompt, type LaterReviewContext, type PromptHistory, readPromptHistory } from './prompt.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
@@ -907,16 +907,10 @@ export class Scheduler {
         let head: string | undefined;
         if (this.host.config.forgeAccess) {
           try {
-            const pull = await this.host.forge.getPull(
-              job.event.repository.full_name,
-              job.event.pull_request.number,
-            );
+            const pull = await this.host.forge.getPull(job.event.repository.full_name, job.event.pull_request.number);
             head = pull?.head?.sha;
           } catch (error) {
-            this.host.logger.error(
-              'could not read the head of #' + job.event.pull_request.number + ':',
-              error.message,
-            );
+            this.host.logger.error('could not read the head of #' + job.event.pull_request.number + ':', error.message);
           }
         }
         if (!head) return false;
@@ -1106,7 +1100,8 @@ export class Scheduler {
     const body: Json = {
       workspace: { working_dir: this.host.config.workspaceDir },
       agent_profile_id: managedReviewer ? managedReviewer.profile : effective.profile,
-      max_iterations: route.maxIterations,
+      // An extended run (see iterationStep) gets twice its route's limit once; every other run gets the limit of its route.
+      max_iterations: iterationLimitOf(route.maxIterations, job),
       tags: {
         source: 'forgehands',
         ...(job.event.bot ? { bot: 'dependency' } : { issue: String(job.event.issue.number) }),
