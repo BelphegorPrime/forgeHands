@@ -265,9 +265,12 @@ test('a run replaced while its comments are read is neither requeued nor escalat
   });
   const t = await buildDelivery({
     routes: {
-      ['GET ' + API + '/issues/26/comments']: async () => {
-        arrived();
-        await gate;
+      // Only the delivery read (limit 50) is held; the worker's discussion read (limit 100) passes straight through.
+      ['GET ' + API + '/issues/26/comments']: async (url) => {
+        if (url.searchParams.get('limit') === '50') {
+          arrived();
+          await gate;
+        }
         return [comment(CLONE, 'openhands', started)];
       },
     },
