@@ -266,3 +266,114 @@ test('a saved live edit changes the running config atomically; partial, unsafe a
   assert.equal(current.runHistoryTicketSnapshot, true);
   assert.equal(current.maxConcurrent, 5);
 });
+
+const policyPath = {
+  'owner/test': { worker: 'FORGEHANDS_WORKER_TOKEN', reviewer: 'broker-required' },
+};
+
+test('the mounted policy resolves roles from the environment and an environment copy of it is ignored', async (t) => {
+  const { file, env } = await fixture(t);
+  await writeFile(
+    file,
+    stringify({
+      version: 1,
+      forge: { allowedRepos: ['owner/test'] },
+      openHands: {
+        apiUrl: 'http://127.0.0.1:9',
+        repositoryCredentials: policyPath,
+      },
+    }),
+  );
+  const runtime = createForgeHandsServices({
+    ...env,
+    ...apiSettings,
+    FORGEHANDS_WORKER_TOKEN: 'fixture-worker-token-0001',
+    REPOSITORY_CREDENTIALS: JSON.stringify({ 'other/repo': { worker: 'FORGEHANDS_WORKER_TOKEN' } }),
+  });
+  assert.deepEqual([...(runtime.config.repositoryCredentials?.keys() ?? [])], ['owner/test']);
+  assert.deepEqual(runtime.config.repositoryCredentials?.get('owner/test')?.worker, {
+    mode: 'static',
+    value: 'fixture-worker-token-0001',
+  });
+});
+
+test('a file without the policy starts as before and keeps the legacy routes', async (t) => {
+  const { env } = await fixture(t);
+  const runtime = createForgeHandsServices({ ...env, ...apiSettings, REPOSITORY_CREDENTIALS: '{"owner/test":{}}' });
+  assert.equal(runtime.config.repositoryCredentials, undefined);
+  assert.equal(runtime.config.routes.has('ai:ready'), true);
+});
+
+test('an invalid policy in the mounted file stops the start and names the locator, not a value', async (t) => {
+  const { file, env } = await fixture(t);
+  await writeFile(
+    file,
+    stringify({
+      version: 1,
+      forge: { allowedRepos: ['owner/test'] },
+      openHands: { apiUrl: 'http://127.0.0.1:9', repositoryCredentials: { 'owner/test': { worker: 'UNSET_BINDING' } } },
+    }),
+  );
+  assert.throws(
+    () => createForgeHandsServices({ ...env, ...apiSettings }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^openHands\.repositoryCredentials, entry 1, role worker: the binding is not set/);
+      return true;
+    },
+  );
+});
+
+test('a duplicate key in the mounted policy stops the start', async (t) => {
+  const { file, env } = await fixture(t);
+  await writeFile(
+    file,
+    [
+      'version: 1',
+      'forge:',
+      '  allowedRepos: [owner/test]',
+      'openHands:',
+      '  apiUrl: http://127.0.0.1:9',
+      '  repositoryCredentials:',
+      '    owner/test: {worker: FORGEHANDS_WORKER_TOKEN}',
+      '    owner/test: {reviewer: FORGEHANDS_WORKER_TOKEN}',
+      '',
+    ].join('\n'),
+  );
+  assert.throws(
+    () => createForgeHandsServices({ ...env, ...apiSettings, FORGEHANDS_WORKER_TOKEN: 'fixture-worker-token-0001' }),
+    /without duplicate keys/,
+  );
+});
+
+test('a live edit of the policy is refused as restart-only and the running policy stays', {
+  timeout: 10000,
+}, async (t) => {
+  const { dir, file, env } = await fixture(t);
+  const doc = (policy: Record<string, unknown>) =>
+    stringify({
+      version: 1,
+      forge: { allowedRepos: ['owner/test'] },
+      openHands: {
+        apiUrl: 'http://127.0.0.1:9',
+        routes: { 'ai:ready': { profile: '22222222-2222-4222-8222-222222222222' } },
+        repositoryCredentials: policy,
+      },
+      scheduler: { maxConcurrent: 2 },
+    });
+  await writeFile(file, doc({ 'owner/test': { worker: 'FORGEHANDS_WORKER_TOKEN' } }));
+  const runtime = createForgeHandsServices({ ...env, FORGEHANDS_WORKER_TOKEN: 'fixture-worker-token-0001' });
+  const before = runtime.config.repositoryCredentials;
+  const logs: string[] = [];
+  t.after(runtime.watchConfig((message) => logs.push(message)));
+  const temp = join(dir, 'config.next');
+  await writeFile(temp, doc({ 'owner/test': { reviewer: 'FORGEHANDS_WORKER_TOKEN' } }));
+  await rename(temp, file);
+  for (let n = 0; n < 32 && !logs.some((line) => line.includes('restart-only')); n++) await sleep(80);
+  assert.ok(logs.some((line) => line.includes('restart-only')));
+  assert.equal(runtime.config.repositoryCredentials, before);
+  assert.deepEqual(runtime.config.repositoryCredentials?.get('owner/test')?.worker, {
+    mode: 'static',
+    value: 'fixture-worker-token-0001',
+  });
+});

@@ -6,6 +6,10 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
 
+## Unreleased: repository-role credentials in the mounted file (opt-in)
+
+Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. Dispatch does not enforce the policy yet.
+
 ## Unreleased: open pull requests of closed tickets are closed
 
 A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.

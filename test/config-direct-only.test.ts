@@ -230,3 +230,64 @@ test('error messages do not echo repository keys, role names, binding names or v
     );
   }
 });
+
+// Loader wiring: the trusted file supplies the policy, the environment never does. The forge instance and the AGENT_SECRETS fixtures are
+// built inline; their values are fixtures only.
+const ALPHA_VALUE = 'fixture-alpha-token-0001';
+const policyFile = { 'marcel/forgehands': { worker: 'FORGEHANDS_WORKER_TOKEN', reviewer: 'broker-required' } };
+
+test('an environment variable with the policy name never enables the policy', () => {
+  const values = env({
+    REPOSITORY_CREDENTIALS: JSON.stringify(policyFile),
+    FORGEHANDS_WORKER_TOKEN: WORKER_TOKEN,
+  });
+  const config = loadConfig(values, console, values);
+  assert.equal(config.repositoryCredentials, undefined);
+});
+
+test('a trusted policy resolves static roles from the original environment and keeps the broker sentinel as a mode', () => {
+  const values = env({ FORGEHANDS_WORKER_TOKEN: WORKER_TOKEN });
+  const config = loadConfig(values, console, values, { repositoryCredentials: policyFile });
+  assert.deepEqual(config.repositoryCredentials?.get('marcel/forgehands'), {
+    worker: { mode: 'static', value: WORKER_TOKEN },
+    reviewer: { mode: 'broker-required' },
+  });
+});
+
+test('a trusted policy is refused when a role names or resolves to a custom forge instance secret', () => {
+  const alpha = {
+    name: 'alpha',
+    kind: 'forgejo' as const,
+    url: 'https://alpha.example',
+    tokenEnv: 'ALPHA_TOKEN',
+    webhookSecretEnv: 'ALPHA_WEBHOOK_SECRET',
+    token: ALPHA_VALUE,
+    webhookSecret: 'fixture-alpha-webhook-0001',
+  };
+  const values = env({ ALPHA_TOKEN: ALPHA_VALUE, OTHER_TOKEN: ALPHA_VALUE, ALPHA_WEBHOOK_SECRET: alpha.webhookSecret });
+  const byName = { 'marcel/forgehands': { worker: 'ALPHA_TOKEN' } };
+  const byValue = { 'marcel/forgehands': { worker: 'OTHER_TOKEN' } };
+  assert.throws(
+    () => loadConfig(values, console, values, { repositoryCredentials: byName, forgeInstances: [alpha] }),
+    /openHands\.repositoryCredentials, entry 1, role worker: the binding name is reserved$/,
+  );
+  assert.throws(
+    () => loadConfig(values, console, values, { repositoryCredentials: byValue, forgeInstances: [alpha] }),
+    /openHands\.repositoryCredentials, entry 1, role worker: the credential value is reserved$/,
+  );
+  assert.throws(
+    () => loadConfig(values, console, values, { repositoryCredentials: byValue, forgeInstances: [alpha] }),
+    (error) => error instanceof Error && !error.message.includes(ALPHA_VALUE),
+  );
+});
+
+test('a trusted policy is refused when a role names an AGENT_SECRETS entry', () => {
+  const values = env({ AGENT_SECRETS: 'FORGE_TOKEN,CUSTOM_SECRET', CUSTOM_SECRET: 'fixture-custom-secret-0001' });
+  assert.throws(
+    () =>
+      loadConfig(values, console, values, {
+        repositoryCredentials: { 'marcel/forgehands': { worker: 'CUSTOM_SECRET' } },
+      }),
+    /role worker: the binding name is reserved$/,
+  );
+});
