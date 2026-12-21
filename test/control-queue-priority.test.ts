@@ -122,7 +122,6 @@ test('operator priority writes need their own Forgejo identity, bearer and expli
     { ALLOWED_SENDERS: 'marcel,priority-bot' },
     { PRIORITY_CONTROL_LOGIN: 'marcel' },
     { PRIORITY_CONTROL_FORGE_TOKEN: controlToken },
-    { AGENT_SECRETS: 'PRIORITY_CONTROL_FORGE_TOKEN' },
   ])
     assert.throws(() => loadConfig(env({ ...enrollment, ...extra })), /dedicated Forgejo identity/);
 });

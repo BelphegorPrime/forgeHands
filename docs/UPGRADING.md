@@ -6,6 +6,10 @@ The overview comes first, then the 1.0.0-rc.7 and 0.10.0 notes. After them, each
 
 The backend is compiled with `tsc` into `dist/src` and Node runs the compiled files. Operators who run the image change nothing: the Docker builder compiles it. Operators who run ForgeHands without Docker must build before they start: `npm ci && npm run build && node --env-file=.env dist/src/index.js` (the old start, `node src/index.ts`, no longer works). `npm start` runs the compiled entry point, so it needs `npm run build` first. Keep the start command of a systemd unit or a script in step with this.
 
+## Unreleased: AGENT_SECRETS refuses server secrets
+
+ForgeHands now refuses to start when `AGENT_SECRETS` names one of its own server secrets: `CONTROL_TOKEN`, `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `FORGEJO_WEBHOOK_SECRET`, `OPENHANDS_API_KEY`, `OPENHANDS_WEBHOOK_SECRET`, `PRIORITY_CONTROL_FORGE_TOKEN`, `EPIC_REVIEWER_METADATA_TOKEN`, `GITLAB_RELEASE_PREPARATION_KEY`, `SMTP_PASSWORD`, `SMTP_USER` or `NOTIFY_WEBHOOK_AUTH`. Before, only `CONTROL_TOKEN` was refused. The message names the variable, never its value. Remove that name from `AGENT_SECRETS` and start again; the agents never needed these values. `FORGE_TOKEN` and `FORGE_URL` stay allowed, as the worker's own credentials. A reviewer's token (a `forgejo_token_secret` entry) is still an ordinary extra name and stays allowed.
+
 ## Unreleased: repository-role credentials in the mounted file (opt-in)
 
 Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. Dispatch does not enforce the policy yet.
