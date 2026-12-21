@@ -322,6 +322,26 @@ test('risk gates: a named check that has not reported success refuses with risk_
   assert.ok(!missing.forgejo.wrote().includes('POST /pulls/34/merge'));
 });
 
+test('risk gates: a failed migration proof hands over to a human even when an ordinary required check is also missing', async () => {
+  const rule = {
+    id: 'migration',
+    severity: 'low',
+    paths: ['db/**'],
+    required_checks: ['risk-check'],
+    migration_proof_checks: ['migration-proof'],
+  };
+  const { merger, forgejo } = await gateMerge({
+    rule,
+    statuses: [checkRun('migration-proof', 'failure')],
+  });
+  assert.equal(await merger.handle(approvedEvent()), 'risk_human');
+  assert.ok(!forgejo.wrote().includes('POST /pulls/34/merge'));
+  const handoff = commentsOf(forgejo).at(-1);
+  assert.match(handoff, /@marcel/, 'the hand-over mentions the human');
+  assert.match(handoff, /migration_proof_missing:migration-proof/);
+  assert.match(handoff, /check_missing:risk-check/, 'the missing named check stays in the risk record');
+});
+
 test('risk gates: the trusted named check reporting success merges', async () => {
   const { merger, forgejo } = await gateMerge({
     rule: { id: 'build', severity: 'low', paths: ['db/**'], required_checks: ['risk-check'] },
