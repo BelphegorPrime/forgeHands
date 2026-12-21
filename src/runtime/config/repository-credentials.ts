@@ -5,7 +5,7 @@ import type { RepositoryCredential, RepositoryCredentialRole, RepositoryCredenti
 // because the messages end up in the start log.
 
 const LOCATOR = 'openHands.repositoryCredentials';
-const ROLES: readonly RepositoryCredentialRole[] = ['worker', 'reviewer', 'managedReviewer'];
+const ROLES: readonly RepositoryCredentialRole[] = ['worker', 'reviewer', 'managedReviewer', 'reader'];
 const BROKER_REQUIRED = 'broker-required';
 const REPOSITORY_KEY = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 const BINDING_NAME = /^[A-Z][A-Z0-9_]*$/;
@@ -54,7 +54,7 @@ export function parseRepositoryCredentials(
     const roles: Partial<Record<RepositoryCredentialRole, RepositoryCredential>> = {};
     for (const role of Object.keys(entry)) {
       if (!ROLES.includes(role as RepositoryCredentialRole))
-        fail(where, 'unknown role; the roles are worker, reviewer and managedReviewer');
+        fail(where, 'unknown role; the roles are worker, reviewer, managedReviewer and reader');
       // The role name is printed only after the check above, so it is one of the fixed names.
       const roleWhere = `${where}, role ${role}`;
       const binding = entry[role];
