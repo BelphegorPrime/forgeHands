@@ -613,6 +613,8 @@ export interface ForgeEvent extends BaseEvent {
   stall_retry?: boolean;
   /** The exact risk tuple a security review runs for; set only for an enforced risk assessment. */
   risk_review?: { head: string; merge_base: string | null; policy_revision: string };
+  /** Internal scope approval job only (its prompt is the scope-only one in prompt.ts); never supplied by a webhook, admission strips it. */
+  scopeApproval?: { requestJobId: string; paths: string[] };
 }
 
 /** A push to the default branch. */

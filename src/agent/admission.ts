@@ -71,7 +71,8 @@ export class Admission {
   async enqueue(input: ForgeEvent, { wake = true } = {}): Promise<{ status: string }> {
     if (input.type === 'release.plan.requested' || input.label?.toLowerCase() === RELEASE_PLAN_AGENT_LABEL)
       return { status: 'ignored' };
-    const { native_label_added: _proof, ...event } = input;
+    // A scope approval marker is internal too: an inbound event never carries one, so it cannot start a scope decision run.
+    const { native_label_added: _proof, scopeApproval: _scope, ...event } = input;
     // An operator ticket starts no run, whatever route label it also carries (see agent/operator.ts).
     if (isOperatorTicket(event, this.host.config())) return this.host.onOperatorTicket(event);
     if (event.type === 'ci.main_failure') return this.host.onMainFailure(event);
