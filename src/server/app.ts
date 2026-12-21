@@ -1207,6 +1207,15 @@ export function createApp(
             hasStatusSession(req.headers.cookie, config.statusToken)
           : config.statusPublic,
       () => JSON.stringify(status()),
+      {
+        maxClients: config.dashboardMaxClients,
+        // The snapshot's generated time is new on every call, so it is left out when a client's snapshot is compared.
+        comparable: (text) => {
+          const body = JSON.parse(text) as Record<string, unknown>;
+          delete body.generated;
+          return JSON.stringify(body);
+        },
+      },
     );
   // The release watch's timer ends with the server (index.ts closes the server on SIGTERM and SIGINT).
   server.on('close', () => artifactWatch?.stop());

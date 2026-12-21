@@ -390,6 +390,8 @@ export function parseDirectConfig(
     ...parseLedgerSync(env),
     // The status page and /status.json leave out closed tickets whose last activity is older than this many days (?all=1 shows them).
     statusHideDays: wholeOf(env.STATUS_HIDE_DAYS, 7, 'STATUS_HIDE_DAYS', 3650),
+    // Each dashboard WebSocket client holds an open socket and gets a snapshot when it changes; the cap keeps a crowd of tabs from exhausting the process.
+    dashboardMaxClients: positiveInt(env.DASHBOARD_WS_MAX_CLIENTS, 50, 'DASHBOARD_WS_MAX_CLIENTS', 1000),
     // The Forgejo login to mention in the comments that hand something to a human (and only there), so that Forgejo mails him when his
     // notification setting is "only on mention". Needs an agent user of its own: Forgejo does not mail the actor of an action.
     humanLogin,

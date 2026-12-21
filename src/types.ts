@@ -359,6 +359,8 @@ export interface DirectConfig extends BaseConfig {
   ledgerSyncSchedule: string | null;
   /** STATUS_HIDE_DAYS: closed tickets whose last activity is older than this many days are not on the status page (0 = hide nothing). */
   statusHideDays: number;
+  /** DASHBOARD_WS_MAX_CLIENTS (default 50, 1 to 1000): how many dashboard WebSocket clients may be connected at once; the next one is refused with close code 1013. */
+  dashboardMaxClients: number;
   remindAfterDays: number;
   remindMax: number;
   staleLabel: string | null;
