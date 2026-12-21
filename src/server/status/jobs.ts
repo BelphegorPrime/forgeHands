@@ -405,8 +405,10 @@ export function issueRows({ config, jobs, now, all, workspace = null, decisions 
     const base = job.key.split(':')[0];
     const route = config.routes.get(job.label);
     const role = roleOf(config, job.label);
-    // The branch admission resolved and stored; a job from before that field shows the repository's default branch instead, and nothing when neither is known.
-    const resolvedBase = job.base_branch || job.event?.repository?.default_branch || null;
+    // The branch admission resolved and stored; a ticket job from before that field shows the repository's default branch instead.
+    // A pull request run can target any base, so the default branch would be a wrong stand-in there: it shows nothing.
+    const pullRequestJob = base.includes('!pr') || Boolean(job.event?.pull_request);
+    const resolvedBase = job.base_branch || (pullRequestJob ? null : job.event?.repository?.default_branch) || null;
     const run: Run = {
       label: job.label,
       kind: route?.kind || 'issue',
