@@ -21,6 +21,7 @@ import {
   jobLedger,
   loggerService,
   notifierService,
+  stateFilesService,
   tracingService,
 } from './tokens.ts';
 
@@ -182,6 +183,7 @@ export function createForgeHandsServices(env: NodeJS.ProcessEnv = process.env) {
   const scope = new Scope();
   scope.value(environmentService, snapshot);
   scope.provide(fileService, () => createFileService());
+  scope.provide(stateFilesService, (s) => s.resolve(fileService));
   scope.provide(migrationService, (s) => createMigrationService(s.resolve(environmentService), s.resolve(fileService)));
   // The logger needs the log settings, so it is built after the config is loaded. Config problems before that use the console.
   scope.provide(configService, (s) =>

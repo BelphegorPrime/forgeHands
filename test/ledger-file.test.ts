@@ -1647,3 +1647,41 @@ test('a version 6 ledger keeps its holds as they are, legacy or with a complete 
   assert.equal(saved.holds['owner/hello#pr6'].risk_policy_revision, 'rev-1');
   assert.equal(store.holds.size, 3);
 });
+
+test('a save keeps the previous ledger as jobs.json.bak and the new one as the ledger file', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  await store.persist(NOW);
+  const first = await readFile(file, 'utf8');
+  store.jobs.set('j1', job('j1', 1));
+  await store.persist(NOW);
+
+  assert.equal(await readFile(file + '.bak', 'utf8'), first);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).jobs.length, 1);
+});
+
+test('a damaged ledger stops the start with a message that names the backup, and the backup restores by hand', async () => {
+  const file = join(dir, 'jobs.json');
+  const store = new JobStore(file, { error() {} });
+  await store.load();
+  store.jobs.set('j1', job('j1', 1));
+  await store.persist(NOW);
+  store.jobs.set('j2', job('j2', 2));
+  await store.persist(NOW);
+  await writeFile(file, '{"version": 8, "jobs": [');
+
+  const damaged = new JobStore(file, { error() {} });
+  await assert.rejects(damaged.load(), (error) => {
+    assert.match(error.message, /Invalid job store/);
+    assert.match(error.message, /not valid JSON/);
+    assert.ok(error.message.includes(file + '.bak'), error.message);
+    assert.match(error.message, /does not restore it on its own/);
+    return true;
+  });
+
+  await writeFile(file, await readFile(file + '.bak', 'utf8'));
+  const restored = new JobStore(file, { error() {} });
+  await restored.load();
+  assert.deepEqual([...restored.jobs.keys()], ['j1']);
+});

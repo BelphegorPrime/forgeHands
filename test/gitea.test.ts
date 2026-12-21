@@ -152,7 +152,10 @@ const normalize = async (kind, event, payload, extra = {}) => {
 test('FORGE=gitea is accepted and an unknown forge names the choices', () => {
   assert.equal(loadConfig(env()).forge, 'gitea');
   assert.equal(loadConfig(env({ FORGE: 'Gitea' })).forge, 'gitea');
-  assert.throws(() => loadConfig(env({ FORGE: 'bitbucket' })), /FORGE must be forgejo, gitea, gitlab or github, not bitbucket/);
+  assert.throws(
+    () => loadConfig(env({ FORGE: 'bitbucket' })),
+    /FORGE must be forgejo, gitea, gitlab or github, not bitbucket/,
+  );
 });
 
 test('Gitea CI: a failed workflow_run becomes the same ci.failure event as a Forgejo action_run_failure', async () => {
@@ -248,7 +251,12 @@ test("the Gitea webhook: X-Gitea-Event and X-Gitea-Signature on /webhooks/gitea,
   await store.load();
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
-  const send = async () => ({ ok: true, status: 200, json: async () => ({ id: 'c1' }) });
+  // A pull request read answers with its base (the default branch); anything else is a generic answer.
+  const send = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => (new URL(url).pathname.includes('/pulls/') ? { base: { ref: 'main' } } : { id: 'c1' }),
+  });
   const dispatcher = createDispatcher(config, jobs, send, quiet);
   const server = createApp(config, store, fetch, quiet, dispatcher);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

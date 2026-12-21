@@ -25,6 +25,8 @@ let states;
 let failStarts;
 let startResponse;
 let forgejoStatus;
+// Every dispatcher a test builds: enqueue wakes a pass in the background, and afterEach waits for those before it removes the data dir.
+let dispatchers = [];
 
 const env = (extra = {}) => ({
   FORGE_WEBHOOK_SECRET: 'forgejo-test-secret-long-enough',
@@ -74,6 +76,7 @@ async function build(extra) {
   const jobs = new JobStore(join(dir, 'jobs.json'));
   await jobs.load();
   const dispatcher = createDispatcher(config, jobs, fakeApi(), quiet, () => clock);
+  dispatchers.push(dispatcher);
   return { config, jobs, dispatcher };
 }
 const event = (label, number = 1) => ({
@@ -108,9 +111,14 @@ beforeEach(async () => {
   failStarts = false;
   startResponse = undefined;
   forgejoStatus = 200;
+  dispatchers = [];
   metrics.reset();
 });
-afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }));
+afterEach(async () => {
+  // A background pass still running would count its starts in the next test's fresh metrics.
+  await Promise.all(dispatchers.map((dispatcher) => dispatcher.exclusive(async () => {})));
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+});
 
 test('the text format has HELP and TYPE for every metric, escapes label values and keeps label order stable', () => {
   metrics.inc('forgehands_blocks_total', { reason: 'a "quoted" \\ back\nline' });

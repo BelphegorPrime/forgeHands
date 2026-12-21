@@ -94,6 +94,7 @@ test('documented methods match the served routes', async () => {
     '/api/control/drain',
     '/api/control/pause',
     '/api/control/resume',
+    '/api/control/status-sessions/revoke',
     '/api/decisions/resolve',
   ];
   for (const [path, methods] of Object.entries(documented)) {

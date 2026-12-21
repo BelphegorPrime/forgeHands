@@ -1,4 +1,4 @@
-import type { StateFiles } from '../runtime/files.ts';
+import { type StateFiles, unreadableLedger } from '../runtime/files.ts';
 import { isRecord } from '../utils/records.ts';
 
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -16,14 +16,22 @@ export class DeliveryStore {
     this.file = file;
   }
   async load(): Promise<void> {
+    let text: string;
     try {
-      const rows: unknown = JSON.parse(await this.files.readText(this.file));
-      if (!isRecord(rows)) throw Error('Invalid delivery store');
-      for (const [key, value] of Object.entries(rows)) {
-        if (typeof value === 'number' && value > Date.now() - TTL_MS) this.records.set(key, value);
-      }
+      text = await this.files.readText(this.file);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    let rows: unknown;
+    try {
+      rows = JSON.parse(text);
+    } catch {
+      throw unreadableLedger('Invalid delivery store', this.file, 'it is not valid JSON');
+    }
+    if (!isRecord(rows)) throw unreadableLedger('Invalid delivery store', this.file, 'it is not an object');
+    for (const [key, value] of Object.entries(rows)) {
+      if (typeof value === 'number' && value > Date.now() - TTL_MS) this.records.set(key, value);
     }
   }
   has(key: string): boolean {
@@ -48,7 +56,7 @@ export class DeliveryStore {
       .then(async () => {
         const cutoff = Date.now() - TTL_MS;
         for (const [id, value] of this.records) if (value < cutoff) this.records.delete(id);
-        await this.files.writeText(this.file, JSON.stringify(Object.fromEntries(this.records)));
+        await this.files.writeText(this.file, JSON.stringify(Object.fromEntries(this.records)), { keepPrevious: true });
       });
     await this.writes;
   }
