@@ -1653,7 +1653,7 @@ components:
         waiting_for_run: { const: true }
         base_branch:
           type: string
-          description: The branch the run works from. The one admission stored on the job; for a job from before that field, the event repository's default branch. Absent when neither is known.
+          description: The branch the run works from. The one admission stored on the job; for a ticket job from before that field, the event repository's default branch. A pull request run never falls back to the default branch. Absent when no base is known.
         escalated: { type: string }
         fell_back: { type: string }
         delivered_on: { type: number }

@@ -802,6 +802,55 @@ test('status rows show the stored base branch of a run, the default branch for a
   assert.equal('base_branch' in runOf(issues, 3), false, 'no base is shown when neither the job nor the event has one');
 });
 
+test('status rows never show the default branch for a pull request run without a stored base, keep it for a ticket run, and show a stored base for both', () => {
+  const config = loadConfig(env());
+  const jobs = ledger();
+  const repository = { full_name: repo, default_branch: 'master' };
+  jobs.add({
+    key: repo + '!pr9:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    event: {
+      repository,
+      pull_request: { number: 9, title: 'Fix on release' },
+      issue: { number: 9, title: 'Fix on release' },
+    },
+  });
+  jobs.add({
+    key: repo + '!pr10:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    base_branch: 'release/1.0',
+    event: {
+      repository,
+      pull_request: { number: 10, title: 'Stored base' },
+      issue: { number: 10, title: 'Stored base' },
+    },
+  });
+  jobs.add({
+    key: repo + '#11:ai:ready',
+    label: 'ai:ready',
+    status: 'done',
+    created: NOW - HOUR,
+    event: { repository, issue: { number: 11, title: 'Ticket' } },
+  });
+  const { issues } = buildStatus({ config, jobs, now: NOW });
+  const runFor = (key) => issues.find((row) => row.issue === key).runs[0];
+  assert.equal(
+    'base_branch' in runFor(repo + '!pr9'),
+    false,
+    'a pull request run on release/1.0 without stored base shows no base',
+  );
+  assert.equal(runFor(repo + '!pr10').base_branch, 'release/1.0', 'a stored base is shown for a pull request run');
+  assert.equal(
+    runFor(repo + '#11').base_branch,
+    'master',
+    'a ticket run without stored base keeps the default-branch fallback',
+  );
+});
+
 test('ForgeHands notes merges, blocks and splits on the ticket; a human merge does not overwrite its own', () => {
   const config = loadConfig(env());
   const jobs = ledger();
