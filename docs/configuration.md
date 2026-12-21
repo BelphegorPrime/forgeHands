@@ -100,7 +100,10 @@ openHands:
       reviewer: broker-required
 ```
 
-The exact roles are `worker`, `reviewer` and `managedReviewer`. The exact
+The exact roles are `worker`, `reviewer`, `managedReviewer` and `reader`. The
+`reader` role is the clone and read identity: it is decoded as its own credential
+and must not share a value with any other role or with a publisher or control
+secret. No run takes it yet, so it is never sent. The exact
 value `broker-required` is a reserved sentinel, not an environment binding:
 that repository-role combination requires a grant from the credential broker
 of its forge instance and has no static fallback. No forge adapter supports

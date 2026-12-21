@@ -34,6 +34,7 @@ export function enrolledRoutingHold(instanceRouted: boolean): EnrolledStartHold 
 // The role a run plays, from the trusted route kind and the planner and managed flags. An ordinary execution and a fix round of a
 // pull request, a CI-failure round and a conflict round are workers, a CI-green review is a reviewer and a managed Epic review is a
 // managedReviewer. A planner run is never a worker, and every other kind (release and so on) has no role yet, so an enrolled repository holds it.
+// The reader role is the clone identity; no run takes it yet, so it never enters a payload.
 export function credentialRoleOf(input: {
   kind: string;
   planner: boolean;
