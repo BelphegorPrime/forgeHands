@@ -47,7 +47,7 @@ export interface DispatchPassHost {
   readonly providerBlocks: Pick<ProviderBlocks, 'sweep'>;
   readonly reminder: Reminder;
   readonly revertKeeper: RevertKeeper;
-  readonly decisions: Pick<DecisionWorkflow, 'reconcile'>;
+  readonly decisions: Pick<DecisionWorkflow, 'reconcile' | 'retryStartBlocker'>;
   cloneBreakerHydrated: boolean;
   markStarted(now: number): void;
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']>;
@@ -105,6 +105,12 @@ export class DispatchPass {
       const job = this.host.scheduler.pickNext(now, tried);
       if (!job) break;
       tried.add(job.id);
+      // A queued retry is checked against the live forge before it starts; a refused one waits, and the other candidates still start.
+      const retryBlocker = await this.host.decisions.retryStartBlocker(job);
+      if (retryBlocker) {
+        this.host.logger.error(job.key + ' waits: the retry of its decision is refused at start: ' + retryBlocker);
+        continue;
+      }
       if (await this.host.startJob(job, now, DISPATCH_LOCK_HELD)) changed = true;
       if (job.started === now) started += 1;
     }
