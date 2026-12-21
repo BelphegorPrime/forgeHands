@@ -455,7 +455,7 @@ export class Dispatcher {
       }),
     );
     this.scopeRouting = new ScopeRouting(
-      livePorts(d, ['config', 'jobs', 'logger', 'now'], {
+      livePorts(d, ['config', 'forge', 'jobs', 'logger', 'now'], {
         isPlannerLabel: (label) => d.isPlannerLabel(label),
         markForHuman: (event, text, reason) => d.markForHuman(event, text, reason),
       }),
