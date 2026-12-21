@@ -168,7 +168,7 @@ The decision inbox is off after the upgrade and changes nothing until you set `D
 Upgrading changes nothing for a repository whose `MERGE_POLICY` entry has no `risk` object. The schema and its validation are in the [README's Risk rules section](../README.md#risk-rules). The `risk` object sits in the repository's `MERGE_POLICY` entry, set by the operator in the environment or the trusted mounted config file, never in the repository. There is no separate variable. ForgeHands reads `MERGE_POLICY` at start, so restart after you change it.
 
 - **The default is advisory.** A `risk` object without `mode` is `advisory`. There are no built-in rules, path globs or named checks: `rules` defaults to none and `trusted_check_publishers` to `[]`. Adding `risk` removes no existing `deny` or `two_keys` entry and grants no access.
-- **Advisory changes no merge.** It records one assessment per merge decision in the ledger's `risk_records` (at most 500, newest first) and shows the newest 20 under `risk_assessments` in `/status.json`, `GET /api/dashboard` and the dashboard's read-only **Risk assessments** section.
+- **Advisory changes no merge.** It records one assessment per merge decision in the ledger's `risk_records` (at most 500, newest first; a record older than seven days is pruned on the next save, see `RISK_RECORD_LIMIT` and `RISK_RECORD_KEEP_MS` in `src/store/job-store.ts`) and shows the newest 20 under `risk_assessments` in `/status.json`, `GET /api/dashboard` and the dashboard's read-only **Risk assessments** section.
 
 **Before you opt into `enforced`, check in advisory mode:**
 
