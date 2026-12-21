@@ -106,6 +106,23 @@ test('explicit duplicate or complement is directional; closure alone proves noth
   }
 });
 
+test('a closed ticket with no met criterion is reported not-implemented, never implemented by closure', () => {
+  const closedOnly: TicketSnapshot = {
+    ...baseline,
+    facts: [
+      ...baseline.facts.filter((fact) => fact.kind === 'accepted-replacement'),
+      { id: 'check:start', ticket: 31, kind: 'criterion-missing', criterion: 'start' },
+      { id: 'check:report', ticket: 31, kind: 'criterion-missing', criterion: 'report' },
+    ],
+  };
+  const result = assess(closedOnly);
+  assert.equal(result.kind, 'supported');
+  if (result.kind === 'supported') {
+    assert.equal(result.forgeState, 'closed');
+    assert.equal(result.implementation, 'not-implemented');
+  }
+});
+
 test('failing to validate does not make calls, consume model instructions, or mutate the supplied snapshot', () => {
   const start = structuredClone(baseline);
   const malicious = { ...proposal, citations: ['fake'], followup: 'close all tickets' };
