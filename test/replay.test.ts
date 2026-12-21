@@ -838,3 +838,104 @@ test('a pull request on a release base is compared and rebased against that base
     'a ticket without a Base keeps the default prompt',
   );
 });
+
+// WAIT_FOR_SAME_FILES is off by default: these tests turn it on.
+const SAME_FILES = { WAIT_FOR_SAME_FILES: '1' };
+// The fake forge lists every pull request on the default branch; this reports the given numbers on another base, as a pull request on a release branch would be.
+const reportingBase =
+  (ref, ...numbers) =>
+  (send) =>
+  async (url, request) => {
+    const response = await send(url, request);
+    if (!new URL(String(url)).pathname.endsWith('/pulls')) return response;
+    const rows = await response.json();
+    const moved = rows.map((pr) => (numbers.includes(pr.number) ? { ...pr, base: { ...pr.base, ref } } : pr));
+    return { ok: true, status: response.status, json: async () => moved, text: async () => JSON.stringify(moved) };
+  };
+
+test('a ticket on another Base is not held back by an older ticket that shares its files there', async (t) => {
+  const file = join(dir, 'base-files-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.branches['release/1.0'] = world.branches.main;
+  world.issues[1].body = 'Base: release/1.0\n\n## Exact files\n- `src/shared.ts`\n';
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  world.deps[1] = [6];
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.equal(state.jobs.list().find((job) => job.event.issue.number === 1).status, 'waiting');
+  assert.equal(second.base_branch, 'main');
+  assert.equal(second.waiting_for_files, undefined, 'the job on release/1.0 does not hold the default-branch ticket');
+  assert.notEqual(second.status, 'waiting');
+});
+
+test('a ticket on the same Base waits for an older ticket that shares its files, and starts when that ticket closes', async (t) => {
+  const file = join(dir, 'base-files-same-ledger.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.issues[1].body = '## Exact files\n- `src/shared.ts`\n';
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  world.deps[1] = [6];
+  await apply({ kind: 'label', number: 1, label: 'ai:ready' });
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = () => state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.deepEqual(second().waiting_for_files, [1], 'the older ticket on the same Base holds the newer one');
+  assert.equal(second().status, 'waiting');
+  await apply({ kind: 'close', number: 6, by: 'human' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.notEqual(state.jobs.list().find((job) => job.event.issue.number === 1).status, 'waiting');
+  assert.deepEqual(second().waiting_for_files, [1], 'the newer ticket still waits while the older one is active');
+  await apply({ kind: 'close', number: 1 });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(second().waiting_for_files, undefined, 'the wait ends when the older ticket is closed');
+  assert.notEqual(second().status, 'waiting');
+});
+
+test('a ticket on another Base is not held back by an open pull request on the same files there', async (t) => {
+  const file = join(dir, 'base-files-pull.json');
+  const { state, world, apply, drain, close } = await harness(
+    file,
+    'comment',
+    SAME_FILES,
+    reportingBase('release/1.0', 101),
+  );
+  t.after(close);
+  world.push(1, ['src/shared.ts']);
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.equal(
+    second.waiting_for_files,
+    undefined,
+    'the pull request on release/1.0 does not hold the default-branch ticket',
+  );
+  assert.notEqual(second.status, 'waiting');
+});
+
+test('a ticket on the same Base waits for an open pull request on the same files, and starts when that pull request closes', async (t) => {
+  const file = join(dir, 'base-files-pull-same.json');
+  const { state, world, apply, drain, close } = await harness(file, 'comment', SAME_FILES);
+  t.after(close);
+  world.push(1, ['src/shared.ts']);
+  world.issues[2].body = '## Exact files\n- `src/shared.ts`\n';
+  await apply({ kind: 'label', number: 2, label: 'ai:ready' });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  const second = () => state.jobs.list().find((job) => job.event.issue.number === 2);
+  assert.deepEqual(second().waiting_for_files, [1], 'the open pull request on the same Base holds the newer ticket');
+  await apply({ kind: 'closePull', number: 1 });
+  await apply({ kind: 'close', number: 1 });
+  await apply({ kind: 'tick', minutes: 1 });
+  await drain();
+  assert.equal(second().waiting_for_files, undefined, 'the wait ends when the pull request is closed');
+  assert.notEqual(second().status, 'waiting');
+});
