@@ -12,6 +12,7 @@ import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
 import { parseScheduleTimezone } from './schedule.ts';
 import { parseRepositoryCredentials } from './repository-credentials.ts';
+import { assertAgentSecretsNameNoServerSecret } from './server-secrets.ts';
 
 /** Settings that only the trusted mounted file can supply. The environment never fills them, so a leftover variable has no effect. */
 export type TrustedFileSettings = {
@@ -175,8 +176,13 @@ export function loadConfig(
     throw new Error('CONTROL_TOKEN must be at least 16 characters and contain no whitespace');
   if (controlToken !== null && controlToken === statusToken)
     throw new Error('CONTROL_TOKEN must differ from STATUS_TOKEN');
-  if (env.AGENT_SECRETS?.split(',').some((name) => name.trim() === 'CONTROL_TOKEN'))
-    throw new Error('CONTROL_TOKEN must not be listed in AGENT_SECRETS');
+  // Every server secret is refused in AGENT_SECRETS, not only CONTROL_TOKEN: the agents would otherwise hold ForgeHands' own credentials.
+  assertAgentSecretsNameNoServerSecret(
+    (env.AGENT_SECRETS ?? '')
+      .split(',')
+      .map((name) => name.trim())
+      .filter(Boolean),
+  );
   const priorityLoginRaw = env.PRIORITY_CONTROL_LOGIN || '';
   const priorityToken = env.PRIORITY_CONTROL_FORGE_TOKEN || '';
   const priorityLabels = parsePriorityLabels(env.PRIORITY_LABELS);
