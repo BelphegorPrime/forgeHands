@@ -16,7 +16,7 @@ import {
   watchFile,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, type FileHandle } from 'node:fs/promises';
 import { dirname, join, parse, resolve } from 'node:path';
 
 export interface StateFiles {
@@ -24,22 +24,72 @@ export interface StateFiles {
   writeText(file: string, value: string): Promise<void>;
 }
 
-/** Same-directory atomic replace. A failed write must not damage the previous ledger. */
-export function createStateFiles(): StateFiles {
+/** The part of a file handle the atomic write uses; a test passes a fake that records the order of calls. */
+export type StateFileHandle = Pick<FileHandle, 'writeFile' | 'sync' | 'close'>;
+
+/** The filesystem calls of the atomic write, passed in so tests can observe their order. */
+export interface StateFileSystem {
+  mkdir(dir: string): Promise<unknown>;
+  open(path: string, flags: string, mode: number): Promise<StateFileHandle>;
+  openDirectory(path: string): Promise<StateFileHandle>;
+  rename(from: string, to: string): Promise<void>;
+  rm(path: string): Promise<void>;
+  readText(path: string): Promise<string>;
+}
+
+const nodeStateFileSystem: StateFileSystem = {
+  mkdir: (dir) => mkdir(dir, { recursive: true }),
+  open: (path, flags, mode) => open(path, flags, mode),
+  openDirectory: (path) => open(path, 'r'),
+  rename,
+  rm: (path) => rm(path, { force: true }),
+  readText: (path) => readFile(path, 'utf8'),
+};
+
+/**
+ * Same-directory atomic replace. A failed write must not damage the previous ledger.
+ * The temporary file is synced before the rename, so a power loss cannot publish a name whose data never reached the disk.
+ */
+export function createStateFiles(fs: StateFileSystem = nodeStateFileSystem): StateFiles {
   return {
-    readText: (file) => readFile(file, 'utf8'),
+    readText: (file) => fs.readText(file),
     async writeText(file, value) {
-      await mkdir(dirname(file), { recursive: true });
+      await fs.mkdir(dirname(file));
       const temp = file + '.' + randomUUID() + '.tmp';
       try {
-        await writeFile(temp, value, { flag: 'wx', mode: 0o600 });
-        await rename(temp, file);
+        const handle = await fs.open(temp, 'wx', 0o600);
+        try {
+          await handle.writeFile(value);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        await fs.rename(temp, file);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await rm(temp, { force: true }).catch(() => {});
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await fs.rm(temp).catch(() => {});
         throw error;
       }
+      await syncDirectory(fs, dirname(file));
     },
   };
+}
+
+/**
+ * The rename is already done when this runs, so a directory that cannot be synced must not fail the write.
+ * Windows cannot open a directory for sync; there the rename is the durability the platform offers.
+ */
+async function syncDirectory(fs: StateFileSystem, dir: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  try {
+    const handle = await fs.openDirectory(dir);
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // The new file is already published; the next write syncs the directory again.
+  }
 }
 
 /** A typo must not quietly initialize an empty ledger in a new directory. */
