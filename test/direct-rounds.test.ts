@@ -81,11 +81,11 @@ test('a round starts the pull request route on the same branch and says so in it
   const text = body.initial_message.content[0].text;
   assert.match(text, /pull request #34/);
   assert.match(text, /Check out the branch ai\/issue-26/);
-  assert.match(text, /pulls\/34\/reviews/);
-  assert.match(text, /issues\/34\/comments/);
+  assert.match(text, /read by ForgeHands, in the data block below/);
   assert.match(text, /Never open another pull request/);
   assert.match(text, /remove the label ai:changes/);
-  assert.match(text, /written by marcel/);
+  // this fake serves no reviews or comments, so the run says the read failed and has no data block (#1638)
+  assert.match(text, /could not be read in this run/);
   assert.equal(jobs.list()[0].key, 'owner/hello#26:ai:changes');
 });
 

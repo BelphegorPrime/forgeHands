@@ -66,6 +66,9 @@ test('rounds are limited per issue; the pull request is told and marked when the
       !(
         call.method === 'GET' &&
         (call.path === '/api/v1/user' ||
+          // the worker's reviews and comments are reads for its prompt (#1638), not marking
+          call.path.endsWith('/pulls/34/reviews') ||
+          call.path.endsWith('/issues/34/comments') ||
           call.path.endsWith('/issues/34/labels') ||
           call.path.endsWith('/pulls/34') ||
           call.path.includes('/branches/'))
