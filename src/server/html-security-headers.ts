@@ -16,9 +16,9 @@ export function statusPageHeaders(stylesheet: string): Record<string, string> {
   };
 }
 
-// The dashboard loads its own script and stylesheet from the same origin. Its WebSocket is named ws: and wss: explicitly,
-// because not every browser applies 'self' to WebSocket connections.
+// The dashboard loads its own script, stylesheet and WebSocket from the same origin. CSP level 3 lets 'self' match
+// the same host over ws: and wss:, so the socket needs no scheme-specific source here.
 export const DASHBOARD_PAGE_HEADERS: Record<string, string> = {
-  'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'self'; connect-src 'self'; frame-ancestors 'none'",
   ...FRAMING,
 };

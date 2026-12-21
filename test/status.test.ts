@@ -1181,7 +1181,8 @@ test('status and dashboard HTML carry the page policy and nosniff, while the JSO
     assert.equal(dashboard.status, 200);
     const dashboardPolicy = dashboard.headers.get('content-security-policy');
     assert.match(dashboardPolicy, /default-src 'self'/);
-    assert.match(dashboardPolicy, /connect-src 'self' ws: wss:/);
+    assert.match(dashboardPolicy, /connect-src 'self'(;|$)/);
+    assert.doesNotMatch(dashboardPolicy, /ws:|wss:/);
     assert.match(dashboardPolicy, /frame-ancestors 'none'/);
     assert.doesNotMatch(dashboardPolicy, /unsafe-/);
     assert.equal(dashboard.headers.get('x-content-type-options'), 'nosniff');
