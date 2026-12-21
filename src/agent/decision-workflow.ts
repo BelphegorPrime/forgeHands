@@ -196,7 +196,7 @@ export class DecisionWorkflow {
     const current = this.deps.jobs.getDecision(input.id);
     if (!current) return { outcome: 'not_found', reason: 'unknown' };
     const now = this.deps.now();
-    if ((current.status === 'pending' || current.status === 'deferred') && Date.parse(current.expiresAt) <= now) {
+    if (this.windowClosed(current, now)) {
       await this.expire(current);
       return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(input.id)! };
     }
@@ -213,6 +213,14 @@ export class DecisionWorkflow {
       // The ledger check comes first and costs no forge call: a retry is only for the failed hand-back it was recorded for.
       const blocker = this.sourceBlocker(current, this.findJob(current)) ?? (await this.retryBlocker(current));
       if (blocker) return { outcome: 'blocked', reason: blocker, record: current };
+      // The forge reads above were awaited, so the source and the window are read again here, with no await before the write below.
+      // A job replaced or a deadline passed during those reads refuses the answer, and nothing is written.
+      const late = this.sourceBlocker(current, this.findJob(current)) ?? this.evidenceBlocker(current);
+      if (late) return { outcome: 'blocked', reason: late, record: current };
+      if (this.windowClosed(current, this.deps.now())) {
+        await this.expire(current);
+        return { outcome: 'expired', reason: 'expired', record: this.deps.jobs.getDecision(input.id)! };
+      }
     }
     const status = option === 'retry' ? 'resolved' : option === 'reject' ? 'rejected' : 'deferred';
     const nonce = actor.type === 'control_token' ? (this.deps.nonce?.() ?? randomBytes(16).toString('hex')) : undefined;
@@ -326,6 +334,11 @@ export class DecisionWorkflow {
       record.version +
       ' <retry|reject|defer> <reason>`. Retry starts one fresh run; defer is the default and changes nothing.'
     );
+  }
+
+  // An unanswered pending or deferred decision whose window has ended at this time reads as expired: it takes no option.
+  private windowClosed(record: DecisionRecord, at: number): boolean {
+    return (record.status === 'pending' || record.status === 'deferred') && Date.parse(record.expiresAt) <= at;
   }
 
   private async expire(record: DecisionRecord): Promise<void> {
