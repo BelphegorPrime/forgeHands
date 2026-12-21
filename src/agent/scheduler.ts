@@ -41,7 +41,7 @@ import { controlBlocks } from './control.ts';
 import { activeLimitOverride, activeRuntimeLimits, type LimitOverrides } from './control-limits.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import { verifyReviewerIdentity } from './epic-reviewer-identity.ts';
-import { managedReviewerSecrets } from './epic-reviewer-start.ts';
+import { credentialRoleOf, enrolledStartSecrets, managedReviewerSecrets } from './epic-reviewer-start.ts';
 import { handbackLine } from './handback.ts';
 import { clipProviderRetryWait } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
@@ -976,6 +976,27 @@ export class Scheduler {
       metrics.inc('forgehands_escalated_rounds_total');
     }
     const { route: effective, fellBack, providerFallback } = this.host.effectiveRoute(job, now);
+    // An enrolled repository gets only its dedicated role credential, so its role is judged from the original and the effective route
+    // before any start side effect. A held start leaves the job queued and no OpenHands request is sent.
+    let enrolledSecrets: Record<string, string> | undefined;
+    const credentialEntry = this.host.config.repositoryCredentials?.get(repository.toLowerCase());
+    if (credentialEntry) {
+      const planner = this.host.isPlannerLabel(job.label);
+      const decision = enrolledStartSecrets({
+        entry: credentialEntry,
+        role: credentialRoleOf({ kind: route.kind, planner, managed }),
+        effectiveRole: credentialRoleOf({ kind: effective.kind, planner, managed }),
+        forgeUrl: this.host.config.forgeAccess?.url,
+        tokenName: forgeTraits(this.host.config).tokenSecret,
+        gitConfigGlobal,
+      });
+      if (!decision.ok) {
+        this.host.logger.error(job.key + ': start held, repository credentials: ' + decision.reason);
+        if (trial) await this.host.abandonCloneTrial(job.id);
+        return false;
+      }
+      enrolledSecrets = decision.secrets;
+    }
     job.fell_back = fellBack;
     if (fellBack)
       this.host.logger.error(
@@ -1128,7 +1149,14 @@ export class Scheduler {
     };
     if (route.maxBudget) body.max_budget_per_run = route.maxBudget;
     // A managed Epic review gets its allowlist and nothing else: no agent secret and no route token is looked at.
-    if (managedReviewer) {
+    if (enrolledSecrets) {
+      body.secrets = Object.fromEntries(
+        Object.entries(enrolledSecrets).map(([name, value]) => [
+          name,
+          { kind: 'StaticSecret', value, description: 'Provided by ForgeHands' },
+        ]),
+      );
+    } else if (managedReviewer) {
       body.secrets = Object.fromEntries(
         Object.entries(managedReviewer.secrets).map(([name, value]) => [
           name,

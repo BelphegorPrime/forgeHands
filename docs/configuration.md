@@ -75,8 +75,10 @@ not YAML. The migration does not copy credential-bearing endpoint URLs.
 The example below is the opt-in syntax for dedicated repository-role
 credentials. ForgeHands reads it from the mounted file only and validates it at
 start: an invalid mapping stops the start and names the entry and role, never the
-value. The policy does not change dispatch yet, so it governs no run. It is
-restart-only: a saved change to it is refused until the next start.
+value. An enrolled repository's conversations get only the dedicated credential of
+their role (see [Repository-role credentials](../README.md#repository-role-credentials-opt-in)),
+and a start without one is held. It is restart-only: a saved change to it is
+refused until the next start.
 
 Keys are canonical, lowercase `owner/repo` paths. Each role entry names a
 dedicated uppercase environment binding, never the credential value. Follow
@@ -103,14 +105,13 @@ value `broker-required` is a reserved sentinel, not an environment binding:
 that repository-role combination requires the credential broker and has no
 static fallback.
 
-The parser only reads and validates the mapping. It does not change dispatch, it
-does not provision or grant anything, it does not enroll repositories
-automatically, it does not infer scope, and it does not fill omitted roles from
-legacy secrets. A binding name must not be a name ForgeHands already uses for a
+Dispatch uses the mapping for enrolled repositories only. It does not provision
+or grant anything, it does not enroll repositories automatically, it does not
+infer scope, and it does not fill omitted roles from legacy secrets. A binding name must not be a name ForgeHands already uses for a
 secret (its own tokens, the forge instance secrets, the Epic reviewer keys and
 the names in `AGENT_SECRETS`), and a credential value must not equal one of those
-values or another role's value. Once dispatch enforcement is implemented,
-omitted roles are denied for enrolled repositories. Static identities (the
+values or another role's value. An omitted role is denied for an enrolled
+repository. Static identities (the
 environment bindings referenced above) must have repository-limited
 permissions, verified by the operator at enrollment time. There is no new
 public environment setting for this policy.

@@ -994,6 +994,12 @@ A failed attempt is sent again up to two more times, with a delay that starts at
 
 A retry is logged at `info` level as the method and the HTTP status, never with the address of the request. The retries add requests to a forge that is slow or limits its rate. A call that still fails after its last retry is handled as a failure, as before.
 
+### Repository-role credentials (opt-in)
+
+A repository listed in `openHands.repositoryCredentials` (the trusted config file only) gets its conversations' secrets from that policy and from nothing else. A start is judged from the trusted route kind: an ordinary execution is the `worker` role, a review of a green head (`ci_success`) is `reviewer`, and a managed Epic review is `managedReviewer`. Any other run (a planner, a pull request round, a CI fix, a conflict, a sensitive review, a release) has no role yet, so it is held. A fallback route must keep the role of the original route, or the start is held.
+
+An enrolled start sends exactly three secrets: the role's dedicated token as `FORGEJO_TOKEN` (`FORGEJO_TOKEN` is the forge's token name for Forgejo and GitLab; GitHub uses its own), the bound forge URL as `FORGEJO_URL` and the per-start Git config file as `GIT_CONFIG_GLOBAL`. Forge tokens of ForgeHands, the control token, the OpenHands key and every `AGENT_SECRETS` entry are not sent to it. A start is held before any OpenHands request, and the job stays queued, when the role has no credential, the role is `broker-required` (the credential broker is not there yet), the role has no bound forge URL, the fallback changes the role, or the run is a managed Epic review (its identity match is not implemented, so an enrolled managed review waits). The logged reason is a fixed phrase, never a credential. An unenrolled repository keeps the payload it always had. The policy is read at every start, so a restart applies a changed file.
+
 ## Logging
 
 ForgeHands writes one JSON object per line: `time`, `level` (`debug`, `info`, `warn`, `error`), `msg` and the fields of the event. `LOG_LEVEL` sets the lowest level that is written (default `info`). `warn` and `error` go to stderr, the rest to stdout.
