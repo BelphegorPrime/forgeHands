@@ -631,6 +631,13 @@ export interface BranchPushEvent extends BaseEvent {
   pull_request?: number;
 }
 
+/** A push to a release branch (release/<major>.<minor>) while pushes are on: only the reverts merged into that branch are read from it (see MergedTickets). */
+export interface ReleasePushEvent extends BaseEvent {
+  type: 'push.release';
+  branch: string;
+  after: string;
+}
+
 export interface BodyEditEvent extends BaseEvent {
   type: 'pull_request.body_edited';
   branch: string;
@@ -638,9 +645,10 @@ export interface BodyEditEvent extends BaseEvent {
   pull_request: number;
 }
 
-export type NormalizedEvent = ForgeEvent | PushEvent | BranchPushEvent | BodyEditEvent;
+export type NormalizedEvent = ForgeEvent | PushEvent | ReleasePushEvent | BranchPushEvent | BodyEditEvent;
 
 export const isPushEvent = (event: NormalizedEvent): event is PushEvent => event.type === 'push.default';
+export const isReleasePush = (event: NormalizedEvent): event is ReleasePushEvent => event.type === 'push.release';
 export const isBranchPush = (event: NormalizedEvent): event is BranchPushEvent => event.type === 'push.branch';
 export const isBodyEdit = (event: NormalizedEvent): event is BodyEditEvent => event.type === 'pull_request.body_edited';
 

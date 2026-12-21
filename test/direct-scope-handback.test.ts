@@ -534,7 +534,7 @@ async function completeReport(subject) {
   await dispatcher.tick();
 }
 
-test('an authenticated issue report on an unchanged, recently discussed PR becomes pending', async () => {
+test('an authenticated issue report on an unchanged, recently discussed PR becomes planning with one approval run', async () => {
   const subject = await reportSetup();
   const { dispatcher, job, jobs, state, issuePage, pullPage } = subject;
   dispatcher.config.splitLabel = 'ai:plan';
@@ -547,10 +547,13 @@ test('an authenticated issue report on an unchanged, recently discussed PR becom
   assert.equal(job.delivery_retry, undefined);
   const loaded = new JobStore(jobs.file);
   await loaded.load();
+  // The same pass queues the one scope approval run of the request (see ./scope-routing.ts).
+  const [approval] = loaded.list().filter((other) => other.key.includes(':scope-approval:'));
   assert.deepEqual(loaded.scopeRequests.get('owner/hello#1'), {
     jobId: job.id,
     paths: ['src/new.ts'],
-    phase: 'pending',
+    phase: 'planning',
+    plannerJobId: approval.id,
   });
 });
 

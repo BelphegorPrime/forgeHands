@@ -10,6 +10,9 @@ export interface BotRules {
 // The branch of a revert pull request (REVERT_ON_RED): ai/revert-<n>, opened by the run that reverts the merge of pull request #<n>.
 export const REVERT_BRANCH = /^ai\/revert-\d+$/;
 
+// The release branches (release/<major>.<minor>): a revert merged into one of them is seen by the push to it (see MergedTickets).
+export const RELEASE_BRANCH = /^release\/(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+
 // Forgejo's head.ref of a pull request whose branch is gone (merged, branch deleted): the pull request's own ref, not a branch name.
 const PULL_REF = /^refs\/pull\/\d+\/head$/;
 

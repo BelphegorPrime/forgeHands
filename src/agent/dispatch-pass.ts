@@ -15,6 +15,7 @@ import type { Reminder } from './remind.ts';
 import type { RevertKeeper } from './revert-keeper.ts';
 import type { RunHistory } from './run-history.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
+import type { ScopeRouting } from './scope-routing.ts';
 import type { Scheduler } from './scheduler.ts';
 import type { BranchCleanup } from './branch-cleanup.ts';
 import type { TicketCleanup } from './ticket-cleanup.ts';
@@ -48,6 +49,7 @@ export interface DispatchPassHost {
   readonly reminder: Reminder;
   readonly revertKeeper: RevertKeeper;
   readonly decisions: Pick<DecisionWorkflow, 'reconcile' | 'retryStartBlocker'>;
+  readonly scopeRouting: Pick<ScopeRouting, 'reconcileScopeRequests'>;
   cloneBreakerHydrated: boolean;
   markStarted(now: number): void;
   startJob(job: Job, now: number, lock?: typeof DISPATCH_LOCK_HELD): ReturnType<Scheduler['startJob']>;
@@ -94,6 +96,8 @@ export class DispatchPass {
     }
     // Expiry and the queueing of confirmed retries run before the queued jobs start, so a retry starts in the same pass.
     await this.host.decisions.reconcile();
+    // A pending scope request gets its one approval run here, so that the run starts in this pass (see ./scope-routing.ts).
+    await this.host.scopeRouting.reconcileScopeRequests();
     this.host.waitKeeper.depReads = 0;
     await this.host.waitKeeper.reconcileCachedSelfWaits();
     if (await this.host.waitKeeper.breakWaitCycles()) changed = true;
