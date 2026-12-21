@@ -12,7 +12,7 @@ ForgeHands now refuses to start when `AGENT_SECRETS` names one of its own server
 
 ## Unreleased: repository-role credentials in the mounted file (opt-in)
 
-Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. Dispatch does not enforce the policy yet.
+Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. An enrolled repository gets only its role's dedicated credential at each start, and a start without one (a missing role, a `broker-required` role, a fallback that changes the role, a managed Epic review, a run without a role) is held until the policy or the run changes.
 
 ## Unreleased: the ticket watchdog ends in `ai:needs-human`
 
