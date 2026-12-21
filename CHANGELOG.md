@@ -19,6 +19,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 ### Changed
 
 - **The ticket watchdog calls the human with `ai:needs-human` only.** After `NEEDS_HUMAN_RUNS` (default 3) runs in a row end without a delivery, the ticket gets `NEEDS_HUMAN_LABEL` (default `ai:needs-human`), one comment and no more runs; the second stall no longer sets `ai:blocked`. The tickets are listed in `/status.json` as `needs_human`.
+- **The status page and the dashboard send security headers.** Their HTML responses carry a `Content-Security-Policy` (`default-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`; the status page's inline style moved to a stylesheet allowed by hash. JSON responses are unchanged.
 
 ### Fixed
 

@@ -14,7 +14,6 @@ import {
 } from '../agent/control-limits.ts';
 import { createQueuePriorityOperator } from '../agent/control-priority.ts';
 import { buildQueue } from '../agent/queue.ts';
-import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
 import { isDry } from '../dry.ts';
 import { createConfiguredForge, createForge, createTransport } from '../forge/index.ts';
 import { decodePositiveForgeNumber } from '../forge/payload-format.ts';
@@ -35,7 +34,6 @@ import { noTracing } from '../trace.ts';
 import type { Config, DirectConfig, Fetch, ForgeEvent, Logger } from '../types.ts';
 import { isBodyEdit, isBranchPush, isPushEvent } from '../types.ts';
 import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
-import { decodeControlAction, decodeLimits } from './request-bodies.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { answerAudit } from './audit.ts';
@@ -43,6 +41,10 @@ import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
 import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
 import { decisionPage, humanBlockerItems, parseDecisionQuery } from './decision-inbox.ts';
 import type { ServerDispatcher } from './dispatcher-port.ts';
+import { DASHBOARD_PAGE_HEADERS, statusPageHeaders } from './html-security-headers.ts';
+import { decodeControlAction, decodeLimits } from './request-bodies.ts';
+import { createRouteTable, matchRoute, type RouteEntry } from './router.ts';
+import { STATUS_STYLE } from './status/render.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
@@ -463,6 +465,7 @@ export function createApp(
               ? 'text/html; charset=utf-8'
               : assetTypes[asset.slice(asset.lastIndexOf('.'))] || 'application/octet-stream',
           'cache-control': asset === 'index.html' ? 'no-store' : 'public, max-age=31536000, immutable',
+          ...(asset === 'index.html' ? DASHBOARD_PAGE_HEADERS : {}),
         });
         return res.end(body);
       } catch {
@@ -530,6 +533,7 @@ export function createApp(
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         'cache-control': 'no-store',
+        ...statusPageHeaders(STATUS_STYLE),
       });
       return res.end(renderStatus(snapshot));
     }
