@@ -2,7 +2,7 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
-## ForgeHands macht aktuell keine Deployments (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
+## ForgeHands does not deploy at present (2026-12-21, #160, #161, #1558, #1559, #1562, #1563)
 
 ForgeHands does not deploy at present. The GitOps tickets are closed and are not in the backlog: the proposal flow, the outcome reading, the operator protections of the deployment repository and the bridge credentials. ForgeHands keeps no Komodo secret and no rollout right. Reopen only if the operator changes this decision. The backlog now focuses on hardening ForgeHands itself, inside and outside.
 
