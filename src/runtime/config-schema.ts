@@ -9,6 +9,7 @@ export const configSections = {
     dryRunRepos: ['DRY_RUN_REPOS', 'list'],
     publicStatus: ['STATUS_PUBLIC', 'flag'],
     hideClosedAfterDays: ['STATUS_HIDE_DAYS', 'number'],
+    dashboardMaxClients: ['DASHBOARD_WS_MAX_CLIENTS', 'number'],
   },
   forge: {
     kind: ['FORGE', 'text'],

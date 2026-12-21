@@ -43,20 +43,60 @@ function originMatches(req: IncomingMessage): boolean {
   }
 }
 
+// The check interval of the dashboard stream: each tick looks at the snapshot, and a client is sent it only when it changed.
+export const DASHBOARD_TICK_MS = 3000;
+
+// Starts a repeating check and returns the function that stops it. Tests pass a fake that they tick by hand.
+export type WebSocketTimer = (tick: () => void, everyMs: number) => () => void;
+
+export interface WebSocketLimits {
+  /** Concurrent clients; the one above this is refused with close code 1013 after the handshake. */
+  maxClients: number;
+  timer?: WebSocketTimer;
+  /** Reduces a snapshot to the part that counts as a change; the default compares the whole text. */
+  comparable?: (text: string) => string;
+}
+
+const TRY_AGAIN_LATER = 1013;
+
+const intervalTimer: WebSocketTimer = (tick, everyMs) => {
+  const handle = setInterval(tick, everyMs);
+  handle.unref();
+  return () => clearInterval(handle);
+};
+
+function closeFrame(code: number, reason: string): Buffer {
+  const text = Buffer.from(reason);
+  const payload = Buffer.alloc(2 + text.length);
+  payload.writeUInt16BE(code, 0);
+  text.copy(payload, 2);
+  return frame(8, payload);
+}
+
 export function attachWebSocket(
   server: Server,
   path: string,
   authorize: (request: IncomingMessage) => boolean,
   snapshot: () => string,
+  limits: WebSocketLimits,
 ): void {
-  const clients = new Set<Duplex>();
-  const heartbeat = setInterval(() => {
+  const timer = limits.timer ?? intervalTimer;
+  const comparable = limits.comparable ?? ((text: string) => text);
+  // Each client keeps the comparable form of the last snapshot it was sent; a new client has none.
+  const clients = new Map<Duplex, string | null>();
+  const stopTicks = timer(() => {
     if (!clients.size) return;
-    const message = frame(1, Buffer.from(snapshot()));
-    for (const client of clients) if (!client.destroyed) client.write(message);
-  }, 3000);
-  heartbeat.unref();
-  server.once('close', () => clearInterval(heartbeat));
+    const text = snapshot();
+    const key = comparable(text);
+    let message: Buffer | null = null;
+    for (const [client, sent] of clients) {
+      if (client.destroyed || sent === key) continue;
+      message ??= frame(1, Buffer.from(text));
+      client.write(message);
+      clients.set(client, key);
+    }
+  }, DASHBOARD_TICK_MS);
+  server.once('close', () => stopTicks());
 
   server.on('upgrade', (req, socket, head) => {
     if (req.url?.split('?')[0] !== path) {
@@ -92,11 +132,20 @@ export function attachWebSocket(
         accept +
         '\r\n\r\n',
     );
-    clients.add(socket);
+    // A refusal comes after the handshake so the browser gets a close code it can show, not a dropped connection.
+    if (clients.size >= limits.maxClients) {
+      socket.on('error', () => {});
+      socket.end(closeFrame(TRY_AGAIN_LATER, 'too many dashboard clients'));
+      return;
+    }
+    const text = snapshot();
+    clients.set(socket, comparable(text));
     const remove = () => clients.delete(socket);
     socket.once('close', remove);
     socket.once('error', remove);
-    socket.write(frame(1, Buffer.from(snapshot())));
+    // A client that closes its TCP side without a close frame would otherwise stay half-open: with no change to send, nothing writes to it and it is never dropped.
+    socket.once('end', () => socket.destroy());
+    socket.write(frame(1, Buffer.from(text)));
 
     let pending = Buffer.alloc(0);
     const consume = (chunk: Buffer) => {
