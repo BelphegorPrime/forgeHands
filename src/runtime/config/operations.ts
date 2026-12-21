@@ -85,6 +85,11 @@ export function statusPublicOf(value: string | undefined): boolean {
   return switchDefault(value, false, 'STATUS_PUBLIC');
 }
 
+// STATUS_COOKIE_SECURE: a 0/1 switch that is off unless set to 1; any other value is a mistake worth a clear message.
+export function statusCookieSecureOf(value: string | undefined): boolean {
+  return switchDefault(value, false, 'STATUS_COOKIE_SECURE');
+}
+
 // A 0/1 switch that is on unless set to 0; any other value is a mistake worth a clear message.
 export function reviewSwitch(value: string | undefined): boolean {
   return switchDefault(value, true, 'REVIEW_WITHOUT_CI');

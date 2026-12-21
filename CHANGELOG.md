@@ -29,12 +29,14 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **The log masks secrets inside message text.** A message, including the text of an error from the forge or OpenHands, passes through the same redaction as run comments, so a token or a `password=` pair in it is written as `[redacted]`; a normal message is unchanged.
 - **AGENT_SECRETS refuses every server secret.** Only `CONTROL_TOKEN` was refused before. Now the start stops when `AGENT_SECRETS` names `STATUS_TOKEN`, `FORGE_WEBHOOK_SECRET`, `OPENHANDS_API_KEY` or another server secret, so no agent receives ForgeHands' own credentials. `FORGE_TOKEN` stays allowed.
 - **The ledger and delivery store sync their temporary file before the rename.** A power loss could publish a new `jobs.json` whose contents had not reached the disk; the temporary file is now synced, then the directory, as the configuration file already was.
+- **The previous ledger generation is kept as a `.bak` file, and a damaged ledger names it on start.** Before each save the replaced `jobs.json` or `deliveries.json` is copied to `<file>.bak`, so a corrupt file no longer leaves nothing to restore. A start that cannot read a ledger stops with a message that says how to restore the `.bak` copy by hand; nothing is restored automatically.
 - **A worker run checks out its ticket's Base branch.** The run's prompt names the stored branch and tells the worker to check it out, branch from it and open the pull request against it; a ticket without a `Base:` line still works on the default branch.
 - **A decision retry is refused when its recorded policy or run evidence does not match.** A retry of a decision written under another hand-back policy, or whose run reference names another head or run, is refused (`policy_changed`, `evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
 - **A decision retry is checked against the ledger run it was written for.** A retry whose recorded run is missing from the ledger, is not the failed hand-back of that issue, or has a different run generation is refused (`evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
 - **A competing decision answer is a conflict.** When two answers to the same decision race, the one that loses gets `409 conflict` instead of a generic `stale`, so the caller can tell it apart from an out-of-date version.
+- **A decision retry is queued only for the failed run it names.** A retry accepted while its audit comment was still pending is checked against the ledger job again before it is requeued, so a replacement job that reuses the key is never requeued. A hand-back decision whose run cannot be verified now fails closed.
 
 ## 1.0.0-rc.10
 

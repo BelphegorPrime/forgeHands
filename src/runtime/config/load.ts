@@ -6,7 +6,7 @@ import { parseDirectConfig } from './direct.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
-import { statusPublicOf } from './operations.ts';
+import { statusCookieSecureOf, statusPublicOf } from './operations.ts';
 import { REPO, wholeOf } from './primitives.ts';
 import { parseReleaseIntake } from './release.ts';
 import { parsePriorityLabels, priorityAgingHours, priorityInherit } from './routes.ts';
@@ -217,6 +217,8 @@ export function loadConfig(
     throw new Error(
       'STATUS_PUBLIC=1 opens the status page to everybody, STATUS_TOKEN protects it: set one of them, not both',
     );
+  // The status session cookie is Secure on a TLS socket; behind a TLS-terminating proxy the operator sets STATUS_COOKIE_SECURE=1.
+  const statusCookieSecure = statusCookieSecureOf(env.STATUS_COOKIE_SECURE);
   const dataFile = env.DATA_FILE || './data/deliveries.json';
   const common = {
     log: parseLogging(env),
@@ -228,6 +230,7 @@ export function loadConfig(
     statusToken,
     controlToken,
     statusPublic,
+    statusCookieSecure,
     dataFile,
     port,
     host: env.HOST || '0.0.0.0',

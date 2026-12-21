@@ -102,3 +102,27 @@ test('a ledger write on the real filesystem leaves the new content, private mode
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a keepPrevious write keeps the replaced ledger as .bak with private mode and no temporary files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'state-files-bak-'));
+  try {
+    const file = join(dir, 'jobs.json');
+    const files = createStateFiles();
+    await files.writeText(file, '{"version":8}', { keepPrevious: true });
+    assert.equal(
+      await files.readText(file + '.bak').catch(() => null),
+      null,
+      'the first write has no previous generation',
+    );
+    await files.writeText(file, '{"version":9}', { keepPrevious: true });
+    assert.equal(await files.readText(file), '{"version":9}');
+    assert.equal(await files.readText(file + '.bak'), '{"version":8}');
+    assert.equal((await stat(file + '.bak')).mode & 0o777, 0o600);
+    assert.deepEqual(
+      (await readdir(dir)).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
