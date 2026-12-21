@@ -10,7 +10,7 @@ import { loadConfig } from '#src/config.js';
 import { parseRepositoryCredentials } from '#src/runtime/config/repository-credentials.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
-import { ctx, env, event, FREE, fakeApi, starts, WORKER } from './helpers/direct.ts';
+import { CHANGES, ctx, env, event, FREE, fakeApi, prEvent, starts, WORKER } from './helpers/direct.ts';
 
 const WORKER_CANARY = 'canary-worker-token-7f3a9c';
 const OTHER_CANARY = 'canary-other-token-2b8d1e';
@@ -216,7 +216,24 @@ test('the role of a run is taken from the trusted route kind, not from the repos
   assert.equal(credentialRoleOf({ kind: 'epic_done', planner: false, managed: true }), 'managedReviewer');
   // A planner run and a kind without a role have none, so an enrolled repository holds them.
   assert.equal(credentialRoleOf({ kind: 'issue', planner: true, managed: false }), undefined);
-  assert.equal(credentialRoleOf({ kind: 'pull_request', planner: false, managed: false }), undefined);
+  assert.equal(credentialRoleOf({ kind: 'ci_failure', planner: false, managed: false }), undefined);
+  assert.equal(credentialRoleOf({ kind: 'conflict', planner: false, managed: false }), undefined);
+});
+
+test('a fix round of a pull request starts with the worker credential, not held', async () => {
+  assert.equal(credentialRoleOf({ kind: 'pull_request', planner: false, managed: false }), 'worker');
+  // A planner label on a pull request is not a worker run, so it stays held.
+  assert.equal(credentialRoleOf({ kind: 'pull_request', planner: true, managed: false }), undefined);
+  const { dispatcher } = await build({
+    labelRoutes: { 'ai:changes': { profile: CHANGES, tier: 'free', max_iterations: 90, on: 'pull_request' } },
+    credentials: policy({ 'owner/hello': { worker: 'FORGEHANDS_WORKER_TOKEN' } }),
+  });
+  await dispatcher.enqueue(prEvent());
+  await dispatcher.tick();
+  const [start] = starts();
+  assert.ok(start, 'the fix round is started');
+  assert.deepEqual(Object.keys(start.body.secrets), ['FORGEJO_TOKEN', 'FORGEJO_URL', 'GIT_CONFIG_GLOBAL']);
+  assert.equal(start.body.secrets.FORGEJO_TOKEN.value, WORKER_CANARY);
 });
 
 test('an enrolled managed Epic review is held until its identity match exists', () => {
