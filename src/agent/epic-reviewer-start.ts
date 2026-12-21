@@ -24,9 +24,16 @@ export function managedReviewerSecrets(
 export type EnrolledStartHold = { ok: false; reason: string };
 export type EnrolledStart = { ok: true; secrets: Record<string, string> } | EnrolledStartHold;
 
+// A bound forge URL does not say which forge instance hosts the repository, so a credential sent to that URL could reach the wrong
+// server. Until the repository is routed to its instance (epic #1412) an enrolled start is held before any grant or request.
+export function enrolledRoutingHold(instanceRouted: boolean): EnrolledStartHold | undefined {
+  if (instanceRouted) return undefined;
+  return { ok: false, reason: 'instance routing for enrolled repositories is not available yet' };
+}
+
 // The role a run plays, from the trusted route kind and the planner and managed flags. An ordinary execution and a fix round of a
-// pull request are workers, a CI-green review is a reviewer and a managed Epic review is a managedReviewer. A planner run is never a
-// worker, and every other kind (CI fix, conflict, release and so on) has no role yet, so an enrolled repository holds it.
+// pull request, a CI-failure round and a conflict round are workers, a CI-green review is a reviewer and a managed Epic review is a
+// managedReviewer. A planner run is never a worker, and every other kind (release and so on) has no role yet, so an enrolled repository holds it.
 export function credentialRoleOf(input: {
   kind: string;
   planner: boolean;
@@ -36,6 +43,8 @@ export function credentialRoleOf(input: {
   switch (input.kind) {
     case 'issue':
     case 'pull_request':
+    case 'ci_failure':
+    case 'conflict':
       return input.planner ? undefined : 'worker';
     case 'ci_success':
       return 'reviewer';

@@ -27,7 +27,8 @@ const GIT_CONFIG = /\/\.gitconfig\.d\/[0-9a-f-]{36}\.gitconfig/;
 const policy = (map, env = secretEnv) => parseRepositoryCredentials(map, env, new Map());
 
 // A dispatcher over the shared fixtures; `logs` collects what the start path logs, `send` replaces the OpenHands fake.
-async function build({ extra = {}, labelRoutes, credentials, send } = {}) {
+// `routed` is the instance routing of epic #1412: the payload tests opt into the routed path, the held tests keep the production default.
+async function build({ extra = {}, labelRoutes, credentials, send, routed = true } = {}) {
   const logs = [];
   const logger = { error: (...parts) => logs.push(parts.join(' ')) };
   const config = loadConfig(
@@ -40,7 +41,17 @@ async function build({ extra = {}, labelRoutes, credentials, send } = {}) {
   if (credentials) config.repositoryCredentials = credentials;
   const jobs = new JobStore(join(ctx.dir, 'jobs.json'));
   await jobs.load();
-  const dispatcher = createDispatcher(config, jobs, send ?? fakeApi(), logger, () => ctx.clock);
+  const dispatcher = createDispatcher(
+    config,
+    jobs,
+    send ?? fakeApi(),
+    logger,
+    () => ctx.clock,
+    undefined,
+    undefined,
+    new Map(),
+    routed,
+  );
   return { config, jobs, dispatcher, logs };
 }
 
@@ -216,8 +227,47 @@ test('the role of a run is taken from the trusted route kind, not from the repos
   assert.equal(credentialRoleOf({ kind: 'epic_done', planner: false, managed: true }), 'managedReviewer');
   // A planner run and a kind without a role have none, so an enrolled repository holds them.
   assert.equal(credentialRoleOf({ kind: 'issue', planner: true, managed: false }), undefined);
-  assert.equal(credentialRoleOf({ kind: 'ci_failure', planner: false, managed: false }), undefined);
-  assert.equal(credentialRoleOf({ kind: 'conflict', planner: false, managed: false }), undefined);
+  assert.equal(credentialRoleOf({ kind: 'release', planner: false, managed: false }), undefined);
+});
+
+test('a ci_failure and a conflict round of a pull request get the worker role, like a fix round', () => {
+  assert.equal(credentialRoleOf({ kind: 'ci_failure', planner: false, managed: false }), 'worker');
+  assert.equal(credentialRoleOf({ kind: 'conflict', planner: false, managed: false }), 'worker');
+  // A planner label on either round is not a worker run, so it stays held.
+  assert.equal(credentialRoleOf({ kind: 'ci_failure', planner: true, managed: false }), undefined);
+  assert.equal(credentialRoleOf({ kind: 'conflict', planner: true, managed: false }), undefined);
+});
+
+test('an enrolled start is held until instance routing exists, before any OpenHands request', async () => {
+  const { dispatcher, jobs, logs } = await build({
+    routed: false,
+    credentials: policy({ 'owner/hello': { worker: 'FORGEHANDS_WORKER_TOKEN' } }),
+  });
+  await dispatcher.enqueue(issue(20));
+  await dispatcher.tick();
+  assert.equal(starts().length, 0);
+  assert.ok(jobs.list(true).some((job) => job.status === 'queued'));
+  assert.ok(
+    logs.some((line) =>
+      line.includes(
+        'start held, repository credentials: instance routing for enrolled repositories is not available yet',
+      ),
+    ),
+  );
+  assert.ok(!logs.join('\n').includes(WORKER_CANARY));
+});
+
+test('an unenrolled repository keeps its payload while instance routing is off', async () => {
+  const { dispatcher } = await build({
+    routed: false,
+    credentials: policy({ 'owner/other': { worker: 'FORGEHANDS_OTHER_TOKEN' } }),
+  });
+  await dispatcher.enqueue(issue(21));
+  await dispatcher.tick();
+  const [start] = starts();
+  assert.ok(start, 'the unenrolled start is sent');
+  assert.equal(JSON.stringify(start.body).includes(OTHER_CANARY), false);
+  assert.equal(JSON.stringify(start.body).includes(WORKER_CANARY), false);
 });
 
 test('a fix round of a pull request starts with the worker credential, not held', async () => {
