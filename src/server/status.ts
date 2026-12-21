@@ -8,7 +8,7 @@ import { DECISION_DEFAULT_LIMIT, decisionInboxSnapshot, humanBlockerItems } from
 import { buildFactory } from './factory.ts';
 import { breakersSection } from './status/breakers.ts';
 import type { StatusInputs } from './status/inputs.ts';
-import { expensiveIssues, humanWaitRows, issueRows, mostExpensiveOpenIssues } from './status/jobs.ts';
+import { expensiveIssues, humanWaitRows, issueRows, mostExpensiveOpenIssues, needsHumanRows } from './status/jobs.ts';
 import { summarySection } from './status/tiers.ts';
 import type { RiskAssessment, Status } from './status/types.ts';
 
@@ -119,6 +119,7 @@ export function buildStatus(inputs: StatusInputs): Status {
       limits,
     },
     waiting_for_human: humanWaitRows(config, jobs, waiting),
+    needs_human: needsHumanRows(config, jobs),
     workspace,
     factory: buildFactory(config, jobs, issues, closed, inputs.preflight ?? null),
     ...(inputs.idle

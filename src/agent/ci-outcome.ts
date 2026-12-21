@@ -6,7 +6,7 @@ import type { JobLedger, JobStore } from '../store/jobs.ts';
 import type { PullRequest } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { issueOfBranch } from './bot.ts';
-import { type HandoverDeps, handOver } from './handover.ts';
+import { type HandOverOptions, type HandoverDeps, handOver } from './handover.ts';
 import { classifyCiStatuses, countInfraFailure, INFRA_RETRY_LIMIT } from './infra-failure.ts';
 import type { Merger } from './merge.ts';
 import type { RunLifecycle } from './run-lifecycle.ts';
@@ -234,7 +234,8 @@ export class CiOutcomes {
     reason = 'other',
     facts: Partial<Facts> = {},
     onMarked?: () => void,
+    label?: HandOverOptions['label'],
   ): Promise<void> {
-    await handOver(this.host.handoverDeps(), event, text, { reason, facts, onMarked });
+    await handOver(this.host.handoverDeps(), event, text, { reason, facts, onMarked, label });
   }
 }

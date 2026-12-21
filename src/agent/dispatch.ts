@@ -572,7 +572,7 @@ export class Dispatcher {
       logger,
       now,
       {
-        block: (event, text, why) => this.markForHuman(event, text, why),
+        block: (event, text, why, label) => this.markForHuman(event, text, why, {}, undefined, label),
         rounds: (event) => this.rounds(event),
         recoverOrphanConflict: (repository, pr) => this.recoverOrphanConflict(repository, pr),
       },
@@ -986,8 +986,9 @@ export class Dispatcher {
     reason = 'other',
     facts: Partial<Facts> = {},
     onMarked?: () => void,
+    label?: HandOverOptions['label'],
   ): Promise<void> {
-    return this.ciOutcomes.markForHuman(event, text, reason, facts, onMarked);
+    return this.ciOutcomes.markForHuman(event, text, reason, facts, onMarked, label);
   }
 
   // A message for the human about the pull request (or, without one, the issue) of this event: kind handover, blocked, conflict or failed.

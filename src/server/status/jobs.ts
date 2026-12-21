@@ -280,6 +280,25 @@ export type HumanWaitInput = {
   title?: string;
 };
 
+// The tickets the ticket watchdog put on NEEDS_HUMAN_LABEL (its record's human flag): the count of runs in a row without a delivery, and the last error
+// (redacted, from the ledger). Oldest first, at most 20; a closed ticket is left out.
+export function needsHumanRows(config: DirectConfig, jobs: JobLedger): Status['needs_human'] {
+  const closed = jobs.closedTickets();
+  return [...jobs.stalled.values()]
+    .filter((record) => record.human && !closed.has(ticketKey(record.repository, record.issue)))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 20)
+    .map((record) => ({
+      repository: record.repository,
+      number: record.issue,
+      title: record.title ?? null,
+      url: forgeItemUrl(config, record.repository, 'issue', record.issue),
+      count: record.count ?? 0,
+      last_error: record.error ?? null,
+      since: new Date(record.at).toISOString(),
+    }));
+}
+
 export function humanWaitRows(
   config: DirectConfig,
   jobs: JobLedger,

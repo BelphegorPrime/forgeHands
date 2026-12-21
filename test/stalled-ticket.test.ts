@@ -1,6 +1,6 @@
 // @ts-nocheck -- fixtures and fakes are deliberately loose; typing them is a follow-up (src/ is checked strictly).
-// The ticket watchdog (TICKET_STALL_MINUTES, ReviewSweep.watchStalled): an open ticket whose last run ended without a delivery is started once more,
-// the second time the human is called; the parent-comment hand-back itself is covered in direct.test.ts.
+// The ticket watchdog (TICKET_STALL_MINUTES, ReviewSweep.watchStalled): an open ticket whose last run ended without a delivery is started once more;
+// after NEEDS_HUMAN_RUNS such runs in a row (default 3) it gets NEEDS_HUMAN_LABEL, and no more runs start. The parent-comment hand-back is in direct.test.ts.
 
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -85,8 +85,10 @@ function build(extra = {}, ticket = {}) {
     if (request.method === 'GET' && path === API + '/labels') return { ok: true, status: 200, json: async () => [] };
     if (request.method === 'POST' && path.endsWith('/comments'))
       return { ok: true, status: 201, json: async () => ({}) };
+    if (request.method === 'POST' && path === API + '/labels')
+      return { ok: true, status: 201, json: async () => ({ id: body.name, name: body.name }) };
     if (request.method === 'POST' && path === API + '/issues/26/labels') {
-      ticket.labels = [...new Set([...(ticket.labels ?? []), 'ai:blocked'])];
+      ticket.labels = [...new Set([...(ticket.labels ?? []), ...body.labels])];
       return { ok: true, status: 200, json: async () => [] };
     }
     if (request.method === 'PUT' || request.method === 'POST')
@@ -186,40 +188,130 @@ test('with escalate_to on the route, the one restart runs on the escalation rout
   assert.equal(ticketJobs(t.jobs).at(-1).label, 'ai:escalate');
 });
 
-test('a stall again after the restart calls the human: blocked label, mention, the ledger and the waiting list, and the dependents wait behind it', async () => {
-  const t = build();
-  seed(t.jobs);
-  await t.dispatcher.sweep.watchStalled(repo, [], clock);
-  const restart = ticketJobs(t.jobs).at(-1);
-  // The restarted run ends too, without a delivery, and a ticket that waits for it is seen on the status page.
-  Object.assign(restart, { status: 'done', started: clock - 190 * MINUTE, finished: clock - 180 * MINUTE });
-  const waiting = t.jobs.list().length;
-  Object.assign(seed(t.jobs, { number: 27, label: 'ai:ready', status: 'waiting', minutesAgo: 1 }), {
-    waiting_for: [26],
-    waiting_for_local: [26],
+// A run ended `minutesAgo` minutes ago (its start ten minutes before that); `extra` is merged in, e.g. a delivery or an error.
+function finish(job, minutesAgo, extra = {}) {
+  return Object.assign(job, {
+    status: 'done',
+    started: clock - (minutesAgo + 10) * MINUTE,
+    finished: clock - minutesAgo * MINUTE,
+    ...extra,
   });
-  assert.equal(t.jobs.list().length, waiting + 1);
-  clock += 1000;
-  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1);
+}
+
+// Three runs in a row end without a delivery: the first two are started once more, the third sets NEEDS_HUMAN_LABEL.
+async function toNeedsHuman(t, { error = 'OpenHands run failed: quota exceeded' } = {}) {
+  seed(t.jobs, { minutesAgo: 400 });
+  await t.dispatcher.sweep.watchStalled(repo, [], clock);
+  finish(ticketJobs(t.jobs).at(-1), 300);
+  await t.dispatcher.sweep.watchStalled(repo, [], clock);
+  assert.equal(stalled(t.jobs).restarts, 2, 'the second stall starts the ticket once more');
+  finish(ticketJobs(t.jobs).at(-1), 200, { error });
+  return t.dispatcher.sweep.watchStalled(repo, [], clock);
+}
+
+test('three runs in a row without a delivery set ai:needs-human once, with one comment, and start no more runs', async () => {
+  const ticket = { labels: [] };
+  const t = build({}, ticket);
+  assert.equal(await toNeedsHuman(t), 1);
   assert.equal(stalled(t.jobs).human, true);
-  assert.equal(stalled(t.jobs).restarts, 1);
-  assert.match(
-    t.comments().at(-1),
-    /^@marcel ForgeHands: issue #26 is stalled: its last run ended without a pull request, without a comment and with the ticket still open, and the run started once more ended the same way\./,
-  );
+  assert.equal(stalled(t.jobs).count, 3);
+  assert.deepEqual(ticket.labels, ['ai:needs-human'], 'the watchdog never sets ai:blocked');
+  assert.equal(ticketJobs(t.jobs).length, 3, 'no run starts after the third');
+  assert.match(t.comments().at(-1), /^@marcel ForgeHands: issue #26 needs a human: its last 3 runs in a row ended/);
+  assert.match(t.comments().at(-1), /> OpenHands run failed: quota exceeded/, 'the error is quoted as data');
+  assert.equal(t.comments().length, 1, 'one comment');
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 0, 'the label is on: nothing more');
+  assert.equal(ticketJobs(t.jobs).length, 3);
   const status = buildStatus({ config: t.config, jobs: t.jobs, now: clock });
   assert.deepEqual(
-    status.waiting_for_human.filter((entry) => entry.issue === 26).map((entry) => entry.reason),
-    ['stalled_ticket'],
+    status.needs_human.map((entry) => [entry.number, entry.count, entry.last_error]),
+    [[26, 3, 'OpenHands run failed: quota exceeded']],
   );
-  assert.equal(status.issues.find((entry) => entry.issue === repo + '#27').state, 'waiting behind stalled #26');
+  assert.equal(
+    status.waiting_for_human.filter((entry) => entry.issue === 26).map((entry) => entry.reason)[0],
+    'stalled_ticket',
+  );
   assert.equal(metrics.render().includes('forgehands_stalled_ticket_actions_total{action="human"}'), true);
   assert.equal(
     gaugeSamples(t.config, t.jobs, new Map(), clock).find((entry) => entry.name === 'forgehands_stalled_tickets').value,
     1,
   );
-  // Nothing more while the label is on.
+});
+
+test('a run that delivered a comment resets the count: two empty runs after it start the ticket again, no label', async () => {
+  const ticket = { labels: [] };
+  const t = build({}, ticket);
+  finish(seed(t.jobs, { minutesAgo: 500 }), 500, { delivered_on: 26 });
+  seed(t.jobs, { minutesAgo: 300 });
+  seed(t.jobs, { minutesAgo: 200 });
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1);
+  assert.equal(ticketJobs(t.jobs).length, 4);
+  assert.equal(stalled(t.jobs).human, false);
+  assert.deepEqual(ticket.labels, []);
+});
+
+test('an open agent pull request seen after a run counts as its delivery, so the count starts again', async () => {
+  const open = {
+    number: 5,
+    head: { ref: 'ai/issue-26' },
+    state: 'open',
+    merged: false,
+    updated_at: new Date(clock).toISOString(),
+  };
+  const ticket = { labels: [] };
+  const t = build({}, ticket);
+  const first = seed(t.jobs, { minutesAgo: 400 });
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [open], clock), 0);
+  assert.equal(first.delivered_pr, 26);
+  seed(t.jobs, { minutesAgo: 300 });
+  seed(t.jobs, { minutesAgo: 200 });
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1, 'two empty runs: started once more');
+  assert.deepEqual(ticket.labels, [], 'no label after two empty runs');
+});
+
+test('ai:needs-human stays on until the human takes it off; then the count starts again and the ticket is started once more', async () => {
+  const ticket = { labels: [] };
+  const t = build({}, ticket);
+  await toNeedsHuman(t);
+  // The restarted run may still be starting in the background; once it has ended, the ticket is looked at again.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  for (const job of ticketJobs(t.jobs)) if (job.status === 'running') finish(job, 200);
+  ticket.labels = [];
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1);
+  assert.equal(stalled(t.jobs).human, false);
+  assert.equal(stalled(t.jobs).restarts, 1);
+  assert.equal(ticketJobs(t.jobs).length, 4, 'one run starts after the label came off');
+});
+
+test('NEEDS_HUMAN_RUNS=0 starts the ticket once more and then leaves it: no label, no further runs', async () => {
+  const ticket = { labels: [] };
+  const t = build({ NEEDS_HUMAN_RUNS: '0' }, ticket);
+  seed(t.jobs, { minutesAgo: 400 });
+  await t.dispatcher.sweep.watchStalled(repo, [], clock);
+  finish(ticketJobs(t.jobs).at(-1), 300);
   assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 0);
+  assert.equal(ticketJobs(t.jobs).length, 2);
+  assert.deepEqual(ticket.labels, []);
+  assert.equal(stalled(t.jobs).human, false);
+});
+
+test('NEEDS_HUMAN_RUNS and NEEDS_HUMAN_LABEL have their defaults and the runs limit is checked', () => {
+  const config = loadConfig(env());
+  assert.equal(config.needsHumanRuns, 3);
+  assert.equal(config.needsHumanLabel, 'ai:needs-human');
+  assert.throws(
+    () => loadConfig(env({ NEEDS_HUMAN_RUNS: '21' })),
+    /NEEDS_HUMAN_RUNS must be an integer between 0 and 20/,
+  );
+});
+
+test('a blocked label set by hand is left alone: the watchdog neither replaces nor removes it', async () => {
+  const ticket = { labels: ['ai:blocked'] };
+  const t = build({}, ticket);
+  seed(t.jobs, { minutesAgo: 400 });
+  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 0);
+  assert.deepEqual(ticket.labels, ['ai:blocked']);
+  assert.equal(t.jobs.stalled.size, 0);
 });
 
 test('a ticket with an open agent pull request, a running, queued or waiting run, or a blocked or hold label is left alone', async () => {
@@ -237,6 +329,7 @@ test('a ticket with an open agent pull request, a running, queued or waiting run
     'a waiting run': { jobs: { status: 'waiting', minutesAgo: 200 } },
     'the blocked label': { jobs: {}, ticket: { labels: ['ai:blocked'] } },
     'the hold label': { jobs: {}, ticket: { labels: ['ai:hold'] } },
+    'the needs-human label': { jobs: {}, ticket: { labels: ['ai:needs-human'] } },
   };
   for (const name of Object.keys(cases)) {
     const t = build({}, cases[name].ticket ?? {});
@@ -259,27 +352,6 @@ test('a run that ended less than TICKET_STALL_MINUTES ago, an epic, or a closed 
   seed(closed.jobs);
   assert.equal(await closed.dispatcher.sweep.watchStalled(repo, [], clock), 0);
   assert.equal(ticketJobs(closed.jobs).length, 1);
-});
-
-test('when the human takes the blocked label off, the ticket is looked at afresh and started once more', async () => {
-  const ticket = { labels: [] };
-  const t = build({}, ticket);
-  seed(t.jobs);
-  await t.dispatcher.sweep.watchStalled(repo, [], clock);
-  Object.assign(ticketJobs(t.jobs).at(-1), {
-    status: 'failed',
-    started: clock - 190 * MINUTE,
-    finished: clock - 180 * MINUTE,
-  });
-  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 1, 'the second stall calls the human');
-  assert.equal(stalled(t.jobs).human, true);
-  assert.deepEqual(ticket.labels, ['ai:blocked']);
-  assert.equal(await t.dispatcher.sweep.watchStalled(repo, [], clock), 0, 'the label is on: nothing more');
-  ticket.labels = [];
-  clock += 60 * MINUTE;
-  await t.dispatcher.sweep.watchStalled(repo, [], clock);
-  assert.equal(stalled(t.jobs).human, false, 'the record is started afresh');
-  assert.equal(ticketJobs(t.jobs).length, 3);
 });
 
 test('DRY_RUN: the review sweep starts nothing and calls nobody', async () => {

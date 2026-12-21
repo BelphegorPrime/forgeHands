@@ -89,7 +89,7 @@ const COUNTERS: Record<string, string> = {
   forgehands_stuck_pr_blocks_total:
     'Agent pull requests the stuck-PR watchdog blocked for a human, by reason (stuck_rounds, stuck_verdict; STUCK_PR_MINUTES).',
   forgehands_stalled_ticket_actions_total:
-    'Open tickets the ticket watchdog found stalled (TICKET_STALL_MINUTES: the last run ended without a pull request or a comment), by action: restart (started once more, on escalate_to when the route has one) or human (called: the second stall, or a restart that did not start).',
+    'Open tickets the ticket watchdog found stalled (TICKET_STALL_MINUTES: the last run ended without a pull request or a comment), by action: restart (started once more, on escalate_to when the route has one) or human (NEEDS_HUMAN_LABEL set after NEEDS_HUMAN_RUNS runs in a row without a delivery).',
   forgehands_epic_gaps_total:
     'Epics the epic review found still open, by action: replanned (sent back to the planner up to EPIC_GAP_REPLAN times, with further replans only when gaps shrink), rereviewed (the planner created no sub-issues and all were closed: the epic review started once more), handed (the human was called after the review) or handed_no_plan (the human was called at once: the planner created no sub-issues and some were open, or the re-review did not decide in EPIC_GAP_STALL_MINUTES).',
   forgehands_merges_reverted_total:

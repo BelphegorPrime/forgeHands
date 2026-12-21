@@ -1330,6 +1330,7 @@ components:
           issues,
           hidden,
           waiting_for_human,
+          needs_human,
           workspace,
           factory,
           expensive,
@@ -1435,6 +1436,10 @@ components:
             $ref: "#/components/schemas/WaitingForHuman"
             properties:
               title: { type: string }
+        needs_human:
+          description: Tickets on NEEDS_HUMAN_LABEL (the ticket watchdog's end state after NEEDS_HUMAN_RUNS runs in a row without a delivery), oldest first, at most 20. last_error is the last run's first line, redacted.
+          type: array
+          items: { $ref: "#/components/schemas/NeedsHuman" }
         workspace:
           oneOf:
             - { $ref: "#/components/schemas/WorkspaceState" }
@@ -1818,6 +1823,17 @@ components:
             description: "Includes operator_question for a verified unanswered agent comment; since is its exact timestamp.",
           }
         reason_links: { type: object, additionalProperties: { type: string } }
+    NeedsHuman:
+      type: object
+      required: [repository, number, title, url, count, last_error, since]
+      properties:
+        repository: { type: string }
+        number: { type: number }
+        title: { type: [string, "null"] }
+        url: { type: [string, "null"] }
+        count: { type: integer, minimum: 0 }
+        last_error: { type: [string, "null"] }
+        since: { type: string }
     WorkspaceState:
       type: object
       required: [dry, last_pass, cleaned_last_pass, used_percent, free_gb, hold]

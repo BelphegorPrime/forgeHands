@@ -10,6 +10,10 @@ The backend is compiled with `tsc` into `dist/src` and Node runs the compiled fi
 
 Nothing changes unless `openHands.repositoryCredentials` is in `config.yaml`. If it is, ForgeHands checks it at start and refuses to start when it is invalid: a key that is not a lowercase `owner/repo`, a role other than `worker`, `reviewer` or `managedReviewer`, a binding that is not set in the environment, or a binding or value that another secret already uses. The message names the entry and the role, not the value; fix the file and start again. The policy is read from the file only, so an environment variable with the same name does nothing. Dispatch does not enforce the policy yet.
 
+## Unreleased: the ticket watchdog ends in `ai:needs-human`
+
+A ticket whose runs end three times in a row without a comment and without a pull request is now labelled `ai:needs-human` (`NEEDS_HUMAN_RUNS`, default 3; the label is `NEEDS_HUMAN_LABEL`, default `ai:needs-human`). Before, the second stall set `ai:blocked`; that no longer happens. A ticket the watchdog blocked before the upgrade keeps its `ai:blocked` until a person takes it off. Check your label filters and dashboards for `ai:blocked` on stalled tickets. To release a ticket that carries `ai:needs-human`, take the label off; the count then starts again. `NEEDS_HUMAN_RUNS=0` keeps the watchdog from labelling anything: a stalled ticket is started once more and then left alone. Labels set by hand (`ai:blocked`, `ai:hold`) are never changed by the watchdog.
+
 ## Unreleased: open pull requests of closed tickets are closed
 
 A CI event (green, red or a sensitive review) of an agent pull request whose ticket is closed now starts no run, and the pull request is closed with a comment; its branch stays. This is on by default. To keep such pull requests open, set `CLOSE_PULL_ON_CLOSED_TICKET=0` before the upgrade. Pull requests of bots and pull requests without an `ai/issue-<n>` branch are not touched.

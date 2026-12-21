@@ -283,6 +283,10 @@ export interface DirectConfig extends BaseConfig {
   /** API access (FORGE_URL and FORGE_TOKEN, or FORGEJO_URL and FORGEJO_TOKEN). */
   forgeAccess: ForgeAccess | null;
   blockedLabel: string;
+  /** NEEDS_HUMAN_LABEL (default ai:needs-human): the one label the ticket watchdog puts on a worker ticket that ended NEEDS_HUMAN_RUNS runs in a row without a delivery. */
+  needsHumanLabel: string;
+  /** NEEDS_HUMAN_RUNS (default 3, 0 = off, at most 20): how many runs in a row may end without a delivery before the ticket watchdog calls a human. See review-sweep.ts. */
+  needsHumanRuns: number;
   /** OPERATOR_LABEL: a ticket with this label is work for an operator; no run starts on it (see agent/operator.ts). */
   operatorLabel: string;
   updateBranches: boolean;
@@ -815,8 +819,9 @@ export interface StuckRecord {
   blocked_at: number | null;
 }
 
-/** A ticket the ticket watchdog found stalled (kept in the ledger per ticket, "repo#n"): `restarts` is 1 once it was started once more, `human` is true
- * once the human was called (the ticket carries BLOCKED_LABEL). `run` is the id of the last run it acted on. See review-sweep.ts and stuck.ts. */
+/** A ticket the ticket watchdog found stalled (kept in the ledger per ticket, "repo#n"): `restarts` counts the runs it started once more, `human` is true
+ * once the ticket carries NEEDS_HUMAN_LABEL and no more runs start for it. `run` is the id of the last run it acted on. `since` (when the human took the
+ * label off) is when the runs that count start: an earlier run does not count. `count`, `error`, `title` and `url` are kept for the status list. See review-sweep.ts. */
 export interface StalledRecord {
   repository: string;
   issue: number;
@@ -824,6 +829,11 @@ export interface StalledRecord {
   restarts: number;
   human: boolean;
   at: number;
+  since?: number;
+  count?: number;
+  error?: string;
+  title?: string;
+  url?: string;
 }
 
 /** Validated issue-scoped hand-back guard; this record is independent of job retention. */
@@ -942,6 +952,8 @@ export interface Job {
   handback_push?: boolean;
   /** The run delivered as a comment of the agent on this issue, which the run's issue blocks (its parent). */
   delivered_on?: number;
+  /** The newest finished run of a ticket that had an open agent pull request when the ticket watchdog looked: the run produced it (it does not count as empty). */
+  delivered_pr?: number;
   /** Observed token totals across this job's conversations. */
   tokens?: TokenTotals;
   /** Highest observed counts per field in the current conversation. */

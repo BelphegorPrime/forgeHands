@@ -295,6 +295,7 @@ export function parseDirectConfig(
           }
         : null,
     blockedLabel: env.BLOCKED_LABEL || 'ai:blocked',
+    needsHumanLabel: env.NEEDS_HUMAN_LABEL || 'ai:needs-human',
     // OPERATOR_LABEL: the label of a ticket that only an operator can do (a token, a setting, access). No run starts on it (see operatorLabelOf).
     operatorLabel: operatorLabelOf(env.OPERATOR_LABEL),
     // When the default branch moves, open agent pull requests that fell behind and have no review or approval yet are brought up to
@@ -359,6 +360,8 @@ export function parseDirectConfig(
     // TICKET_STALL_MINUTES (default 180, 0 = off, at most 10080): the ticket watchdog of the review sweep restarts, then calls a human for, an open ticket
     // whose last run ended without a delivery (src/agent/review-sweep.ts, watchStalled).
     ticketStallMinutes: wholeOf(env.TICKET_STALL_MINUTES, 180, 'TICKET_STALL_MINUTES', 10080),
+    // NEEDS_HUMAN_RUNS (default 3, 0 = off, at most 20): the runs in a row without a delivery after which the watchdog puts NEEDS_HUMAN_LABEL on a ticket.
+    needsHumanRuns: wholeOf(env.NEEDS_HUMAN_RUNS, 3, 'NEEDS_HUMAN_RUNS', 20),
     // EPIC_GAP_REPLAN (default 2, 0 = off, at most 5): an epic the review found open goes back to the planner this many times (per epic, until it closes)
     // before the human is called. See src/agent/epic-gaps.ts.
     epicGapReplan: wholeOf(env.EPIC_GAP_REPLAN, 2, 'EPIC_GAP_REPLAN', 5),

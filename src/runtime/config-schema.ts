@@ -90,6 +90,8 @@ export const configSections = {
     preflight: ['TICKET_PREFLIGHT', 'flag'],
     preflightBlockRules: ['TICKET_PREFLIGHT_BLOCK', 'rules'],
     stallMinutes: ['TICKET_STALL_MINUTES', 'number'],
+    needsHumanRuns: ['NEEDS_HUMAN_RUNS', 'number'],
+    needsHumanLabel: ['NEEDS_HUMAN_LABEL', 'text'],
     commentRestarts: ['COMMENT_RESTARTS', 'number'],
     planAnswerRestarts: ['PLAN_ANSWER_RESTARTS', 'number'],
     operatorLabel: ['OPERATOR_LABEL', 'text'],
