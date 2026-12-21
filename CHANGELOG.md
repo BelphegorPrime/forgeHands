@@ -35,6 +35,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 - **A decision retry is checked against the ledger run it was written for.** A retry whose recorded run is missing from the ledger, is not the failed hand-back of that issue, or has a different run generation is refused (`evidence_missing`, `evidence_mismatch`) before any forge call, with no audit comment and no queued run.
 
 - **A competing decision answer is a conflict.** When two answers to the same decision race, the one that loses gets `409 conflict` instead of a generic `stale`, so the caller can tell it apart from an out-of-date version.
+- **A decision retry is queued only for the failed run it names.** A retry accepted while its audit comment was still pending is checked against the ledger job again before it is requeued, so a replacement job that reuses the key is never requeued. A hand-back decision whose run cannot be verified now fails closed.
 
 ## 1.0.0-rc.10
 
