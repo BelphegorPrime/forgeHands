@@ -68,6 +68,7 @@ export const configSections = {
     reviewWithoutCi: ['REVIEW_WITHOUT_CI', 'flag'],
     stuckPrMinutes: ['STUCK_PR_MINUTES', 'number'],
     verdictSource: ['VERDICT_SOURCE', 'text'],
+    reviewerFamilyPolicy: ['REVIEWER_FAMILY_POLICY', 'text'],
   },
   bots: {
     authors: ['BOT_AUTHORS', 'list'],

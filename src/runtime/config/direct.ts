@@ -4,7 +4,7 @@ import { parseNotify } from '../../notify/config.ts';
 import { readLegacySchedulerOptions } from '../../release/legacy-scheduler.ts';
 import { RELEASE_PLAN_AGENT_LABEL } from '../../release/plan-agent.ts';
 import { parseCron } from '../../schedule/cron.ts';
-import type { BaseConfig, DirectConfig } from '../../types.ts';
+import type { BaseConfig, DirectConfig, ReviewerFamilyPolicy } from '../../types.ts';
 import { assertControlTokenApart, parseDecisionInbox } from './decision.ts';
 import { epicGapMaxTicketsOf } from './epics.ts';
 import { parseBotRepos, parseHumanLogin, parseLogins } from './identity.ts';
@@ -61,6 +61,22 @@ export function parseLedgerSync(env: NodeJS.ProcessEnv): {
 function parseSchedule(expression: string): string {
   parseCron(expression);
   return expression;
+}
+
+// REVIEWER_FAMILY_POLICY: an unset or empty value is off; anything else must be one of the three names.
+function parseReviewerFamilyPolicy(raw: string | undefined): ReviewerFamilyPolicy {
+  const value = (raw ?? '').trim().toLowerCase();
+  switch (value) {
+    case '':
+    case 'off':
+      return 'off';
+    case 'preferred':
+      return 'preferred';
+    case 'required':
+      return 'required';
+    default:
+      throw new Error('REVIEWER_FAMILY_POLICY must be off, preferred or required');
+  }
 }
 
 export function parseDirectConfig(
@@ -139,6 +155,8 @@ export function parseDirectConfig(
         verdictSource +
         ' needs FORGEJO_URL and FORGEJO_TOKEN (or FORGE_URL and FORGE_TOKEN) to read the reviews',
     );
+  // REVIEWER_FAMILY_POLICY: off (default) ignores the model family; preferred reports an unknown or shared family; required holds the run on it.
+  const reviewerFamilyPolicy = parseReviewerFamilyPolicy(env.REVIEWER_FAMILY_POLICY);
   const requiredApprovals = positiveInt(env.REQUIRED_APPROVALS, 1, 'REQUIRED_APPROVALS', 20) as number;
   if (requiredApprovals > 1 && verdictSource === 'comment')
     throw new Error(
@@ -301,6 +319,7 @@ export function parseDirectConfig(
     // A merge needs a review comment for the current commit: it says "Verdict: OK" within its first 300 characters and has at least this
     // many characters (evidence, not a one-liner). A label alone is not a review.
     verdictSource: verdictSource as DirectConfig['verdictSource'],
+    reviewerFamilyPolicy,
     requiredApprovals,
     minReviewChars: positiveInt(env.MIN_REVIEW_CHARS, 300, 'MIN_REVIEW_CHARS', 20000),
     // An approval label without a verdict comment is checked again after this many seconds before it is taken off; 0 takes it off at once.
