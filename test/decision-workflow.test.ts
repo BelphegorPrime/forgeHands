@@ -878,3 +878,87 @@ test('a competing answer based on the version a deferral superseded is a conflic
   assert.equal(unrelated.outcome, 'stale');
   assert.equal(t.jobs.getDecision(id).status, 'deferred');
 });
+
+// A /decision retry from HUMAN_LOGIN, queued: the blocked label of the hand-back is on the issue, as a real hand-over leaves it.
+async function queuedRetry() {
+  const t = await handedBack();
+  t.state.labels.push({ id: IDS['ai:blocked'], name: 'ai:blocked' });
+  const command = '/decision ' + t.decision.id + ' 1 retry try again';
+  assert.equal(await t.dispatcher.onComment(t.human(9100, command)), 'decision_accepted');
+  assert.equal(t.job.status, 'queued');
+  return t;
+}
+
+test('a queued retry is started when the issue keeps only the block of its own hand-back', async () => {
+  const t = await queuedRetry();
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'running');
+  assert.equal(t.starts().length, 2);
+});
+
+test('a queued retry whose issue gets ai:hold after the queue write is not started until the hold is gone', async () => {
+  const t = await queuedRetry();
+  t.state.labels.push({ id: IDS['ai:hold'], name: 'ai:hold' });
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'queued', 'the held retry stays queued');
+  assert.equal(t.starts().length, 1, 'no second run while the hold is on');
+  t.state.labels = t.state.labels.filter((label) => label.name !== 'ai:hold');
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'running');
+  assert.equal(t.starts().length, 2);
+});
+
+test('a queued retry whose branch head moved after the queue write is not started', async () => {
+  const t = await queuedRetry();
+  t.state.head = NEXT;
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.starts().length, 1, 'the moved head starts nothing');
+});
+
+test('a queued retry whose block is not the one its own hand-back comment names is not started', async () => {
+  const t = await queuedRetry();
+  // The hand-back comment is gone: the blocked label is no longer the originating hand-back's block, so it refuses.
+  t.state.comments = t.state.comments.filter((entry) => !entry.body.includes(t.decision.id));
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.starts().length, 1, 'an unrelated block refuses the start');
+});
+
+test('a refused queued retry does not stop another queued job from starting in the same pass', async () => {
+  const t = await queuedRetry();
+  t.state.labels.push({ id: IDS['ai:hold'], name: 'ai:hold' });
+  await t.dispatcher.enqueue(event('ai:ready', 27));
+  await t.dispatcher.tick();
+  assert.equal(t.job.status, 'queued', 'the held retry is skipped');
+  assert.equal(t.starts().length, 2, 'the other ticket still starts');
+});
+
+test('a control audit comment with the right marker but other text does not confirm the retry', async () => {
+  const nonce = 'n0nce-payload';
+  const t = await handedBack();
+  t.dispatcher.decisions.deps.nonce = () => nonce;
+  t.state.failComments = true;
+  const outcome = await t.dispatcher.decisions.resolve(
+    { id: t.decision.id, expectedVersion: 1, option: 'retry', reason: 'ops says so' },
+    { type: 'control_token' },
+  );
+  assert.equal(outcome.outcome, 'accepted');
+  assert.equal(t.job.status, 'failed', 'nothing is queued before the audit is confirmed');
+  // A comment of ForgeHands that carries the marker but not the audit text is not the audit.
+  t.state.comments.push({
+    id: 7100,
+    created_at: new Date(clock).toISOString(),
+    body: 'note ' + '<!-- forgehands-decision-audit:' + auditMarker(nonce) + ' -->',
+    user: { login: 'openhands' },
+  });
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'failed', 'the marker alone does not confirm the audit');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'claimed');
+  // Once the audit can be written, the exact text is posted and confirmed, and the retry is queued once.
+  t.state.failComments = false;
+  await t.dispatcher.decisions.reconcile();
+  assert.equal(t.job.status, 'queued');
+  assert.equal(t.jobs.getDecision(t.decision.id).continuation.state, 'resumed');
+  assert.ok(t.state.comments.at(-1).body.includes('recorded decision ' + t.decision.id));
+});

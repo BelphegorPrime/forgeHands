@@ -26,6 +26,7 @@ What changed in each release, from 0.4.0 on, taken from the commits. Behaviour t
 
 ### Fixed
 
+- **A queued decision retry is checked again before it starts.** A retry that was queued by an answer is refused at start when its issue gets `ai:hold`, its branch head moves, or its block is not the one its own hand-back comment names; the refused run waits and other queued tickets still start. The audit of a control answer is confirmed only by its exact text, not by its marker.
 - **A decision answer is checked again after its forge reads.** A retry whose deadline passes, or whose hand-back job is replaced, while ForgeHands reads the branch and the issue is refused before it is written: an expired decision applies no option, and a replaced job is not resolved.
 - **Answers to one decision are serialized and read the deadline again before they are written.** Two answers to the same decision ID now run one after the other, the second judged against the stored result, so a race can no longer write two options; an answer whose deadline passes during a forge check expires the decision instead of retrying it.
 - **The log masks secrets inside message text.** A message, including the text of an error from the forge or OpenHands, passes through the same redaction as run comments, so a token or a `password=` pair in it is written as `[redacted]`; a normal message is unchanged.

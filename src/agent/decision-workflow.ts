@@ -75,6 +75,24 @@ export function auditMarker(nonce: string): string {
   return sha('forgehands-decision|' + nonce).slice(0, 32);
 }
 
+/**
+ * The one formatter of the audit comment of a control answer: it is posted with this text and verified against this exact text. A comment
+ * that only carries the marker, with other words, is not the audit.
+ */
+export function auditBody(record: DecisionRecord, nonce: string): string {
+  return (
+    'ForgeHands recorded decision ' +
+    record.id +
+    ' as `' +
+    record.resolution?.option +
+    '` by the control API (actor: control_token). Reason: ' +
+    String(record.resolution?.reason ?? '').replace(/@/g, '@\u200b') +
+    '\n<!-- forgehands-decision-audit:' +
+    auditMarker(nonce) +
+    ' -->'
+  );
+}
+
 // Two answers that race for the same version: the one persisted first wins. The loser is a conflict when it names another option, a
 // duplicate when it names the same one, and only a version that moved for another reason stays a plain stale refusal.
 function versionRace(current: DecisionRecord | undefined, option: DecisionChoice): ResolveOutcome {
@@ -257,7 +275,7 @@ export class DecisionWorkflow {
     const record = result.record;
     await this.audit(decisionAuditInput(record, option, now));
     // The audit comment of a control answer is written after it is persisted; a failed write is retried by reconcile.
-    if (nonce !== undefined) await this.auditComment(record, nonce, reason);
+    if (nonce !== undefined) await this.auditComment(record, nonce);
     // Runs inside the queue of this ID, so it never waits for the queue itself (reconcile waits behind it).
     if (option === 'retry') await this.continueRetry(record.id);
     return { outcome: 'accepted', record: this.deps.jobs.getDecision(record.id) ?? record };
@@ -368,6 +386,60 @@ export class DecisionWorkflow {
     return 'decision_' + result.outcome;
   }
 
+  /**
+   * The checks a queued retry must pass just before the scheduler starts it, so a hold, a moved head or a closed issue that came after the
+   * queue write stops the run. A job without a decision ID is an ordinary run and is not checked here. Returns the refusal, or null.
+   */
+  async retryStartBlocker(job: Job): Promise<string | null> {
+    if (!job.decision_id) return null;
+    const record = this.deps.jobs.getDecision(job.decision_id);
+    if (
+      !record ||
+      record.status !== 'resolved' ||
+      record.resolution?.option !== 'retry' ||
+      record.continuation.state !== 'resumed' ||
+      record.continuation.jobId !== job.key
+    )
+      return 'decision_not_resumed';
+    const source = this.startSourceBlocker(record, job) ?? this.evidenceBlocker(record);
+    if (source) return source;
+    return this.startForgeBlocker(record);
+  }
+
+  // The queued job is the one the queue write named: same key, same issue, and the decision ID that the write stored on it. The
+  // failed-hand-back check of sourceBlocker does not apply here, since the queue write already cleared that state.
+  private startSourceBlocker(record: DecisionRecord, job: Job): string | null {
+    const run = (record.evidence ?? []).find((ref) => ref.type === 'run');
+    if (!run || run.id !== job.key) return 'evidence_mismatch';
+    const event = job.event;
+    if (event.pull_request || event.bot) return 'evidence_mismatch';
+    if (event.repository.full_name !== record.repository || event.issue.number !== record.issue)
+      return 'evidence_mismatch';
+    return null;
+  }
+
+  // The live forge at the start: the head, an open issue and no hold, as for an answer. A block of the issue is exempt only when the
+  // ForgeHands comment that handed the ticket back names this decision; any other block refuses. Unreadable inputs fail closed.
+  private async startForgeBlocker(record: DecisionRecord): Promise<string | null> {
+    const blocker = await this.retryBlocker(record);
+    if (blocker) return blocker;
+    try {
+      const issue = await this.deps.forge.getIssue(record.repository, record.issue);
+      const names = (Array.isArray(issue?.labels) ? issue.labels : []).map((label) => label?.name);
+      if (!names.includes(this.deps.config.blockedLabel)) return null;
+      const agent = (await this.deps.forge.agentLogin?.()) ?? null;
+      if (!agent) return 'forge_unavailable';
+      const comments = await this.deps.forge.listComments(record.repository, record.issue, 100);
+      const handback = comments.some(
+        (entry) =>
+          String(entry.user?.login || '').toLowerCase() === agent && String(entry.body ?? '').includes(record.id),
+      );
+      return handback ? null : 'blocked';
+    } catch {
+      return 'forge_unavailable';
+    }
+  }
+
   /** Text that tells the human how to answer, for the hand-over comment (the id and version are ours, not the forge's). */
   answerHint(record: DecisionRecord): string {
     return (
@@ -469,19 +541,9 @@ export class DecisionWorkflow {
 
   // The audit comment of a control answer: the option, the reason and a fixed actor name, and the marker. Its failure keeps the retry
   // unconfirmed, which reconcile retries, and never reaches the caller as a failed answer.
-  private async auditComment(record: DecisionRecord, nonce: string, reason: string): Promise<boolean> {
-    const body =
-      'ForgeHands recorded decision ' +
-      record.id +
-      ' as `' +
-      record.resolution?.option +
-      '` by the control API (actor: control_token). Reason: ' +
-      reason.replace(/@/g, '@​') +
-      '\n<!-- forgehands-decision-audit:' +
-      auditMarker(nonce) +
-      ' -->';
+  private async auditComment(record: DecisionRecord, nonce: string): Promise<boolean> {
     try {
-      await this.deps.forge.addComment(record.repository, record.issue, body, 'issue');
+      await this.deps.forge.addComment(record.repository, record.issue, auditBody(record, nonce), 'issue');
       return true;
     } catch (error) {
       this.deps.logger.error(
@@ -505,7 +567,7 @@ export class DecisionWorkflow {
         const nonce = record.resolution.audit;
         if (!nonce) return;
         if (!(await this.auditConfirmed(record, nonce))) {
-          const posted = await this.auditComment(record, nonce, record.resolution.reason);
+          const posted = await this.auditComment(record, nonce);
           if (!posted || !(await this.auditConfirmed(record, nonce))) return;
         }
       }
@@ -551,14 +613,15 @@ export class DecisionWorkflow {
     }
   }
 
+  // The audit is confirmed by a comment of ForgeHands' own login whose text is exactly the formatted audit, not one that merely has the marker.
   private async auditConfirmed(record: DecisionRecord, nonce: string): Promise<boolean> {
-    const marker = 'forgehands-decision-audit:' + auditMarker(nonce);
+    const expected = auditBody(record, nonce).trim();
     try {
       const agent = (await this.deps.forge.agentLogin?.()) ?? null;
       if (!agent) return false;
       const comments = await this.deps.forge.listComments(record.repository, record.issue, 100);
       return comments.some(
-        (entry) => String(entry.body ?? '').includes(marker) && String(entry.user?.login || '').toLowerCase() === agent,
+        (entry) => String(entry.body ?? '').trim() === expected && String(entry.user?.login || '').toLowerCase() === agent,
       );
     } catch {
       return false;
