@@ -48,6 +48,7 @@ import { STATUS_STYLE } from './status/render.ts';
 import { buildStatus, renderStatus, statusInputsOf } from './status.ts';
 import { decideStatusAccess } from './status-auth.ts';
 import { attachWebSocket } from './websocket.ts';
+import { AuthThrottle } from './throttle.ts';
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, {
@@ -197,6 +198,7 @@ export function createApp(
   logger: Logger = console,
   dispatcher: ServerDispatcher | null = null,
   readHotfixStageEvidence = withHotfixStageEvidence,
+  controlAuthClock: () => number = Date.now,
 ): Server {
   const stagingHotfixes = new Set<string>();
   if (!dispatcher) throw new Error('ForgeHands needs its dispatcher');
@@ -253,6 +255,26 @@ export function createApp(
     if (decision.setCookie) res.setHeader('set-cookie', decision.setCookie);
     return true;
   };
+  // The control bearer is guessable only as slowly as this gate lets it be: failed attempts are counted per socket address (throttle.ts).
+  // The throttle is checked before the token, so a refused address gets the same answer whether its token was right or not.
+  const authThrottle = new AuthThrottle(controlAuthClock);
+  const authenticateControl = (req: IncomingMessage, res: ServerResponse, token: string): boolean => {
+    const address = req.socket.remoteAddress ?? '';
+    const wait = authThrottle.refusal(address);
+    if (wait !== null) {
+      res.setHeader('Retry-After', String(wait));
+      json(res, 429, { error: 'too_many_attempts' });
+      return false;
+    }
+    if (!hasBearerToken(req.headers.authorization, token)) {
+      authThrottle.recordFailure(address);
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      json(res, 401, { error: 'unauthorized' });
+      return false;
+    }
+    authThrottle.recordSuccess(address);
+    return true;
+  };
   const priorityOperator = dispatcher ? createQueuePriorityOperator(config, dispatcher, send) : null;
   const routes = createRouteTable<ServerRoute>([
     ...SERVER_ROUTES,
@@ -301,10 +323,7 @@ export function createApp(
     if (route === 'decisionsResolve') {
       if (!dispatcher || !config.decisionInbox || !config.controlToken || config.forge !== 'forgejo')
         return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (browserRequest({ origin: req.headers.origin, 'sec-fetch-site': req.headers['sec-fetch-site'] as string }))
         return json(res, 403, { error: 'forbidden_origin' });
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
@@ -331,10 +350,7 @@ export function createApp(
     }
     if (route === 'priority') {
       if (!priorityOperator || !config.controlToken) return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (req.method === 'GET') return json(res, 200, priorityOperator.capability);
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return json(res, 400, { error: 'expected_json' });
@@ -361,10 +377,7 @@ export function createApp(
     const limitsAction = route === 'limits';
     if (controlRead || controlAction || limitsAction) {
       if (!config.controlToken || !dispatcher) return json(res, 404, { error: 'not_found' });
-      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
-        res.setHeader('WWW-Authenticate', 'Bearer');
-        return json(res, 401, { error: 'unauthorized' });
-      }
+      if (!authenticateControl(req, res, config.controlToken)) return;
       if (limitsAction && req.method === 'DELETE') {
         // Clearing takes no request body; drain one from a caller that sent it anyway before answering.
         req.resume();
