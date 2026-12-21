@@ -5,7 +5,7 @@ import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge } from '../types/forge.ts';
-import type { DirectConfig, ForgeEvent, Logger } from '../types.ts';
+import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { type Decoder, decodeIssue } from '../utils/decoder.ts';
 import { ticketKey } from '../utils/keys.ts';
 import { closesFence, type FenceMark, openingFence } from '../utils/markdown-fence.ts';
@@ -20,9 +20,9 @@ import { splitDepth } from './root-age.ts';
 //      ForgeHands does not have, so it is not done here);
 //   4. the files listed in Files exist on the default branch, unless the ticket says it creates them (a line says "new", or Steps has a
 //      creating verb, or one listed file exists). Only when none of them exists and nothing says they are created is the ticket broken;
-//   7. the size budget of the planner: Files lists at most SIZE_FILES files and Steps has at most SIZE_STEPS steps. A bigger ticket is too big
-//      for one run. It always rejects (like the scope rules) and goes back to the planner, or to the human when it already is a slice of a
-//      split that reached SPLIT_DEPTH.
+//   7. the size budget of the planner: Files lists at most TICKET_SIZE_FILES files and Steps has at most TICKET_SIZE_STEPS steps (3 and 6 by
+//      default). A bigger ticket is too big for one run. It always rejects (like the scope rules) and goes back to the planner, or to the human
+//      when it already is a slice of a split that reached SPLIT_DEPTH.
 // Rules 2, 3 and the strict form of rule 4 reject when TICKET_PREFLIGHT_BLOCK lists them (default 2,3). Rules 1, 5 and 6 are scope findings and
 // always reject: they name a file or a section the worker's scope needs, so no configuration can wave them through. The other findings are
 // advisory: they never reject, and their notes go into the worker's prompt. The weaker form of rule 4 (a listed file is missing, but another
@@ -157,10 +157,18 @@ const CREATES =
   /\b(create|creates|created|creating|add|adds|added|adding|new|emit|emits|emitted|emitting|write|writes|written|writing|generate|generates|generated|generating|introduce|introduces|introduced|scaffold|scaffolds)\b/i;
 // The first segment of a URL-like path (forge.example/owner/repo): a host, not a folder.
 const HOST = /\.(com|org|net|io|dev|codes|local|example|app|de|eu)$/i;
-// The size budget of a worker's ticket (rule 7): at most this many files in Files and this many steps in Steps. The budget comes from the planner
-// skill (stacks/openhands/skills/planning-tickets/SKILL.md); the change size in lines is not known from the ticket text, so it is not checked.
-export const SIZE_FILES = 3;
-export const SIZE_STEPS = 6;
+// The size budget of a worker's ticket (rule 7): at most this many files in Files and this many steps in Steps. The defaults come from the planner
+// skill (stacks/openhands/skills/planning-tickets/SKILL.md); the operator sets the real ones (TICKET_SIZE_FILES, TICKET_SIZE_STEPS). The change size
+// in lines is not in the ticket text, so it is not checked.
+export const DEFAULT_SIZE_FILES = 3;
+export const DEFAULT_SIZE_STEPS = 6;
+export interface SizeBudget {
+  files: number;
+  steps: number;
+}
+const DEFAULT_BUDGET: SizeBudget = { files: DEFAULT_SIZE_FILES, steps: DEFAULT_SIZE_STEPS };
+// One visible extension of a worker run's iteration limit: the run that follows the first iteration-limit end gets this many times its limit.
+export const ITERATION_EXTENSION = 2;
 // The most legacy violations a rejection comment names; the rest is counted ("and N more"). Scope findings are never capped.
 const LIST_LIMIT = 6;
 // The longest rejection comment a forge accepts, counting its prefix, part number and closing sentence.
@@ -545,7 +553,11 @@ const decodeTicketSections: Decoder<{
 };
 
 // The violated rules of a ticket body, in rule order; none when the ticket passes. `exists` answers rule 4 (absent: rule 4 is not checked).
-export async function ticketViolations(body: string, exists?: Exists): Promise<Violation[]> {
+export async function ticketViolations(
+  body: string,
+  exists?: Exists,
+  budget: SizeBudget = DEFAULT_BUDGET,
+): Promise<Violation[]> {
   const decoded = decodeTicketSections(String(body || ''));
   if (!decoded.ok) throw new TypeError('invalid normalized ticket body');
   const { lines, headings, steps, files, acceptance } = decoded.value;
@@ -680,22 +692,22 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
     }
   }
   // Rule 7: the size budget. A ticket with no Steps or no Files has nothing to count here (rules 1 and 5 name the gap).
-  if (files.size > SIZE_FILES)
+  if (files.size > budget.files)
     violations.push({
       rule: 7,
       always: true,
       blockable: false,
-      text: 'the Files list names ' + files.size + ' files, the budget is ' + SIZE_FILES,
-      note: 'the Files list names ' + files.size + ' files, more than the budget of ' + SIZE_FILES,
+      text: 'the Files list names ' + files.size + ' files, the budget is ' + budget.files,
+      note: 'the Files list names ' + files.size + ' files, more than the budget of ' + budget.files,
     });
   const stepCount = steps.found ? countSteps(steps.lines) : 0;
-  if (stepCount > SIZE_STEPS)
+  if (stepCount > budget.steps)
     violations.push({
       rule: 7,
       always: true,
       blockable: false,
-      text: 'the Steps have ' + stepCount + ' steps, the budget is ' + SIZE_STEPS,
-      note: 'the Steps have ' + stepCount + ' steps, more than the budget of ' + SIZE_STEPS,
+      text: 'the Steps have ' + stepCount + ' steps, the budget is ' + budget.steps,
+      note: 'the Steps have ' + stepCount + ' steps, more than the budget of ' + budget.steps,
     });
   if (!files.size) {
     const heading = headings.find(({ title }) => filesHeading.test(title));
@@ -720,6 +732,69 @@ export async function ticketViolations(body: string, exists?: Exists): Promise<V
 }
 
 // The revision of a ticket: the hash of its title and body. The same revision is commented once; an edit makes a new one.
+// The paths a ticket lists in Files, read the same way as rules 1 and 7.
+export function ticketFilePaths(body: string): string[] {
+  const decoded = decodeTicketSections(String(body || ''));
+  return decoded.ok ? [...decoded.value.files.keys()] : [];
+}
+
+// Whether the ticket has a visible target for its one iteration extension: its pull request (ai/issue-<n>) is open and lists one of the Files.
+// A failed read counts as no target, so the run is not extended on a guess.
+export async function visibleExtensionTarget(
+  forge: Forge,
+  logger: Logger,
+  repository: string,
+  number: number,
+  body: string,
+): Promise<boolean> {
+  const listed = new Set(ticketFilePaths(body));
+  if (!listed.size) return false;
+  const branch = agentBranch(number);
+  try {
+    for (let page = 1; page <= PULL_PAGES; page++) {
+      const pulls = await forge.listPulls(repository, { state: 'open', limit: PULL_PAGE, page });
+      const list = Array.isArray(pulls) ? pulls : [];
+      const pull = list.find((entry) => pullBranch(entry) === branch);
+      if (pull) {
+        const changed = await forge.pullFiles(repository, pull.number, PULL_PAGE);
+        return Array.isArray(changed) && changed.some((file) => listed.has(file.filename));
+      }
+      if (list.length < PULL_PAGE) return false;
+    }
+    return false;
+  } catch (error) {
+    logger.error(
+      repository + '#' + number + ': could not read the pull request for the iteration limit:',
+      error.message,
+    );
+    return false;
+  }
+}
+
+// What a worker issue run that ended with the iteration limit gets next. `ends` counts the iteration-limit ends of the ticket's runs on the
+// worker label, this one included. The first end gets the one extension when a visible target exists; the second end gets the stronger route
+// once, when escalate_to exists; every other end goes on as before (the planner or the human). Returns null for that "as before".
+export function iterationStep({
+  ends,
+  visibleTarget,
+  escalated,
+  hasEscalation,
+}: {
+  ends: number;
+  visibleTarget: boolean;
+  escalated: boolean;
+  hasEscalation: boolean;
+}): 'extend' | 'escalate' | null {
+  if (ends === 1) return visibleTarget ? 'extend' : null;
+  if (ends === 2 && !escalated && hasEscalation) return 'escalate';
+  return null;
+}
+
+// The iteration limit a run starts with: its route's limit, doubled once for a run that was extended (see iterationStep).
+export function iterationLimitOf(limit: number, job: Job): number {
+  return job.max_iterations_extended ? limit * ITERATION_EXTENSION : limit;
+}
+
 export function ticketRevision(title: string, body: string): string {
   return createHash('sha256')
     .update(title + '\n' + body)
@@ -813,7 +888,10 @@ export class TicketPreflight {
           return null;
         }
       });
-    return ticketViolations(event.issue.body, exists);
+    return ticketViolations(event.issue.body, exists, {
+      files: this.config.ticketSizeFiles,
+      steps: this.config.ticketSizeSteps,
+    });
   }
 
   // The notes of the findings that do not reject the ticket, for the worker's prompt (startJob). Empty when the pre-flight is off.
