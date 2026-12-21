@@ -19,6 +19,14 @@ export function attemptFamily(_conversation: unknown): FamilyEvidence {
   return UNKNOWN_FAMILY;
 }
 
+// The families of the reviewer and the worker that produced one head of a pull request. The merge path asks for it only when the
+// policy is not off, and it is asked again on every look: nothing about a family is kept between looks, so a restart cannot carry a pass.
+export type FamilyPair = { reviewer: FamilyEvidence; worker: FamilyEvidence };
+export type FamilyLookup = (repository: string, number: number, sha: string) => Promise<FamilyPair>;
+
+// Until the attempt-bound field is read (see attemptFamily), the lookup answers unknown on both sides.
+export const unknownFamilyLookup: FamilyLookup = async () => ({ reviewer: UNKNOWN_FAMILY, worker: UNKNOWN_FAMILY });
+
 // A requested alias, a route name, a provider or a gateway header is never proof of a family, so this decides only from the
 // evidence it is given. Unknown on either side is reported (preferred) or holds the run (required); same family is the same.
 export function reviewerFamilyDecision(

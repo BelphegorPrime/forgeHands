@@ -17,6 +17,12 @@ import { checkFacts } from './checks.ts';
 import { holdEpicMergeClose } from './epic-close-hold.ts';
 import { type HandoverTarget, tellHuman } from './handover.ts';
 import { mergeDecisionAudit } from './merge-audit.ts';
+import {
+  type FamilyDecision,
+  type FamilyLookup,
+  reviewerFamilyDecision,
+  unknownFamilyLookup,
+} from './reviewer-family.ts';
 import { evaluatePullRiskDetailed } from './risk-assessment.ts';
 import { parseRiskEvidenceLines, type RiskTuple } from './risk-review-line.ts';
 import type { RiskPolicy } from './risk-rules.ts';
@@ -111,8 +117,10 @@ export class Merger {
   decisionLogged = new Map<string, number>();
   // Which risk assessment started last per pull request: a slower, older read must not replace a newer snapshot.
   riskEpoch = new Map<string, number>();
-  // The risk hand-overs written in this process, keyed by pull request and riskGateKey: a sweep or a replay does not repeat them.
+  // The risk hand-overs and family holds written in this process, keyed by pull request and riskGateKey (or head and reason): a sweep or a replay does not repeat them.
   riskRemarked = new Set<string>();
+  // The model families of the reviewer and the worker of a head (REVIEWER_FAMILY_POLICY). A test or a later source replaces it; the default knows no family.
+  familyLookup: FamilyLookup = unknownFamilyLookup;
   // Set by the dispatcher: is a security review of this commit still queued or running? Then the hand-over waits for it.
   securityPending: (repository: string, number: number, sha: string) => boolean = () => false;
   // Tells the ledger that ForgeHands merged a ticket or handed it to a human (ticket: "repo#issue" or "repo!pr<n>"); the dispatcher sets it, see Dispatcher.noteTicket.
@@ -419,6 +427,25 @@ export class Merger {
         twoKeys = gate.twoKeys;
       }
       // The two keys have agreed and everything else holds: the daily limit (TWO_KEYS_DAILY_LIMIT) and a hold (TWO_KEYS_HOLD_MINUTES) come before the merge.
+      // REVIEWER_FAMILY_POLICY: a policy other than off asks for the families of this head, and a required hold ends this look (no retry).
+      // A preferred report is written into the merge comment below, so the decision stays visible on the pull request.
+      let familyReport = '';
+      const familyPolicy = this.config.reviewerFamilyPolicy ?? 'off';
+      if (familyPolicy !== 'off') {
+        const pair = await this.familyLookup(repository, number, sha);
+        const family = reviewerFamilyDecision(familyPolicy, pair.reviewer, pair.worker);
+        if (family.action === 'hold') {
+          await this.holdForFamily(repository, number, sha, family);
+          return metrics.refused('reviewer_family');
+        }
+        if (family.action === 'report')
+          familyReport =
+            '\n\nREVIEWER_FAMILY_POLICY=preferred: the model family of the ' +
+            (family.reason === 'unknown'
+              ? 'reviewer or the worker is unknown'
+              : 'reviewer and the worker is the same') +
+            ', merged anyway.';
+      }
       if (twoKeys && !revert) {
         if (this.config.twoKeysDailyLimit && this.twoKeysToday(repository) >= this.config.twoKeysDailyLimit) {
           const limit = 'daily limit of ' + this.config.twoKeysDailyLimit + ' merges through two keys reached';
@@ -463,13 +490,13 @@ export class Merger {
       await this.remark(
         repository,
         number,
-        twoKeys
+        (twoKeys
           ? protectedFiles.length
             ? 'merged: approved by the reviewer and the security review, ' +
               checks +
               '; the protected paths it touches are configured for two keys.'
             : 'merged: approved by the reviewer and the security review the risk policy requires, ' + checks + '.'
-          : 'merged: approved by the reviewer, ' + checks + ', no protected path touched.',
+          : 'merged: approved by the reviewer, ' + checks + ', no protected path touched.') + familyReport,
       );
       // A bot's pull request belongs to no ticket: there is nothing to close.
       if (bot) return 'merged';
@@ -790,6 +817,32 @@ export class Merger {
       verdicts.push({ at: Date.parse(comment.created_at), verdict: found[0] as 'OK' | 'CONCERNS', tuple: tuples[0] });
     }
     return verdicts;
+  }
+
+  // The comment of a required family hold: once per head and reason, so a repeated look does not repeat it. Not a hand-over:
+  // the policy, not a person, decides when the pull request can merge.
+  private async holdForFamily(
+    repository: string,
+    number: number,
+    sha: string,
+    decision: Extract<FamilyDecision, { action: 'hold' }>,
+  ): Promise<void> {
+    const key = prKey(repository, number) + '|family|' + sha + '|' + decision.reason;
+    if (this.riskRemarked.has(key)) return;
+    this.riskRemarked.add(key);
+    const why =
+      decision.reason === 'unknown'
+        ? 'the model family of the reviewer or the worker is not known, so their independence is not shown'
+        : 'the reviewer and the worker ran on the same model family';
+    await this.remark(
+      repository,
+      number,
+      'approved and green, but not merged: REVIEWER_FAMILY_POLICY is required and ' +
+        why +
+        ' for commit ' +
+        sha.slice(0, 8) +
+        '.',
+    );
   }
 
   // The additive risk gates of an enforced policy: they only ever add a requirement to a decision that would otherwise merge.
