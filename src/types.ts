@@ -171,6 +171,8 @@ export interface BaseConfig {
   priorityControl: { login: string; token: string } | null;
   /** STATUS_PUBLIC=1: without STATUS_TOKEN the status page and the metrics are open to everybody who can reach the port. Off by default. */
   statusPublic: boolean;
+  /** STATUS_COOKIE_SECURE=1: mark the status session cookie Secure behind a TLS-terminating proxy. Off by default; TLS on the socket is always Secure. */
+  statusCookieSecure: boolean;
   dataFile: string;
   port: number;
   host: string;

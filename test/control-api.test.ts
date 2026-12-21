@@ -23,6 +23,15 @@ const env = {
   LABEL_ROUTES: '{"ai:ready":{"profile":"22222222-2222-4222-8222-222222222222"}}',
 };
 const bearer = { authorization: `Bearer ${token}` };
+// A generation that no process of these tests has; a cookie signed with it is refused.
+const GENERATION = 'A'.repeat(22);
+
+// A real status session from the server, the way a browser gets one: a bearer request answers with the Set-Cookie.
+async function sessionCookie(status: (headers: RequestInit['headers']) => Promise<Response>, statusToken: string) {
+  const cookie = (await status({ authorization: `Bearer ${statusToken}` })).headers.get('set-cookie');
+  assert.ok(cookie);
+  return cookie.split(';')[0];
+}
 
 async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
   const dir = await mkdtemp(join(tmpdir(), 'control-api-'));
@@ -56,7 +65,8 @@ async function serve(t: TestContext, extra: NodeJS.ProcessEnv, now = Date.now) {
       body: JSON.stringify(body),
     });
   const control = (options?: RequestInit) => fetch(`http://127.0.0.1:${address.port}/api/control/limits`, options);
-  const status = () => fetch(`http://127.0.0.1:${address.port}/status.json`);
+  const status = (headers?: RequestInit['headers']) =>
+    fetch(`http://127.0.0.1:${address.port}/status.json`, { headers });
   return { get, post, jobsDir, audit, dispatcher, control, status, config };
 }
 
@@ -71,13 +81,14 @@ test('control token configuration rejects short, whitespace, shared and agent se
 });
 
 test('control requires its dedicated bearer and rejects status auth and query credentials', async (t) => {
-  const { get, post } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  const { get, post, status } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  const session = await sessionCookie(status, statusToken);
   for (const headers of [
     {},
     { authorization: `Bearer ${statusToken}` },
     { authorization: `Basic ${Buffer.from(`user:${token}`).toString('base64')}` },
-    { cookie: statusSessionCookie(statusToken) },
-    { cookie: statusSessionCookie(token) },
+    { cookie: session },
+    { cookie: statusSessionCookie(token, GENERATION) },
   ]) {
     const response = await get('', headers);
     assert.equal(response.status, 401);
@@ -327,13 +338,14 @@ test('runtime limit mutations accept only the documented envelope and keep the o
 });
 
 test('runtime limit mutations use only the dedicated control bearer', async (t) => {
-  const { control } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  const { control, status } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  const session = await sessionCookie(status, statusToken);
   for (const headers of [
     {},
     { authorization: `Bearer ${statusToken}` },
     { authorization: `Basic ${Buffer.from(`user:${token}`).toString('base64')}` },
-    { cookie: statusSessionCookie(statusToken) },
-    { cookie: statusSessionCookie(token) },
+    { cookie: session },
+    { cookie: statusSessionCookie(token, GENERATION) },
   ]) {
     for (const method of ['POST', 'DELETE']) {
       const response = await control({
@@ -352,4 +364,28 @@ test('runtime limit mutations use only the dedicated control bearer', async (t) 
     const { control: disabled } = await serve(t, extra);
     for (const method of ['POST', 'DELETE']) assert.equal((await disabled({ method, headers: bearer })).status, 404);
   }
+});
+
+test('the status session revoke route needs the control bearer and ends every status session', async (t) => {
+  const { get, post, status } = await serve(t, { CONTROL_TOKEN: token, STATUS_TOKEN: statusToken });
+  const session = await sessionCookie(status, statusToken);
+  const sessionOnly = { cookie: session };
+  assert.equal((await status(sessionOnly)).status, 200);
+  for (const headers of [{}, { authorization: `Bearer ${statusToken}` }, sessionOnly]) {
+    const response = await post('status-sessions/revoke', null, headers as Record<string, string>);
+    assert.equal(response.status, 401);
+    assert.match(response.headers.get('www-authenticate') ?? '', /^Bearer\b/);
+  }
+  assert.equal((await status(sessionOnly)).status, 200, 'a refused revoke ends nothing');
+  assert.equal((await post('status-sessions/revoke', null, bearer)).status, 200);
+  assert.equal((await status(sessionOnly)).status, 401, 'the session from before the revoke is refused');
+  const fresh = await sessionCookie(status, statusToken);
+  assert.notEqual(fresh, session);
+  assert.equal((await status({ cookie: fresh })).status, 200, 'a fresh login after the revoke works');
+  assert.equal((await get('', { cookie: fresh })).status, 401, 'the control read stays closed to a status session');
+});
+
+test('the status session revoke route answers 404 without a control token', async (t) => {
+  const { post } = await serve(t, { STATUS_TOKEN: statusToken });
+  assert.equal((await post('status-sessions/revoke', null, { authorization: `Bearer ${statusToken}` })).status, 404);
 });

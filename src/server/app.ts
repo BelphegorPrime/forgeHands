@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
+import { TLSSocket } from 'node:tls';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -37,7 +38,7 @@ import { type Decoder, decodeRecord, decodeWith } from '../utils/decoder.ts';
 import { decodeJsonText } from '../utils/json-decoder.ts';
 import { normalizeMergedPull } from '../webhook/merged-pull.ts';
 import { answerAudit } from './audit.ts';
-import { hasBearerToken, hasStatusSession, hasToken } from './auth.ts';
+import { hasBearerToken, hasStatusSession, hasToken, StatusSessions } from './auth.ts';
 import { browserRequest, decodeResolveBody, RESOLVE_BODY_LIMIT, resolveResponse } from './decision-api.ts';
 import { decisionPage, humanBlockerItems, parseDecisionQuery } from './decision-inbox.ts';
 import type { ServerDispatcher } from './dispatcher-port.ts';
@@ -127,6 +128,11 @@ class HttpError extends Error {
   }
 }
 
+// Secure on a status cookie comes from the socket only: a client's X-Forwarded-Proto header is not trusted.
+function isTlsRequest(req: IncomingMessage): boolean {
+  return req.socket instanceof TLSSocket && req.socket.encrypted === true;
+}
+
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -154,6 +160,7 @@ export type ServerRoute =
   | 'pause'
   | 'resume'
   | 'limits'
+  | 'statusRevoke'
   | 'openapi'
   | 'page'
   | 'dashboard'
@@ -180,6 +187,7 @@ const SERVER_ROUTES: readonly RouteEntry<ServerRoute>[] = [
   { method: 'POST', path: '/api/control/resume', data: 'resume' },
   { method: 'POST', path: '/api/control/limits', data: 'limits' },
   { method: 'DELETE', path: '/api/control/limits', data: 'limits' },
+  { method: 'POST', path: '/api/control/status-sessions/revoke', data: 'statusRevoke' },
   { method: 'GET', path: '/openapi.yaml', data: 'openapi' },
   { method: 'GET', path: '/', data: 'page' },
   { method: 'GET', path: '/api/dashboard', data: 'dashboard' },
@@ -239,12 +247,14 @@ export function createApp(
     config.forge === 'forgejo' && config.statusToken && config.npmArtifactStatusDirectory
       ? cacheNpmArtifactStatus(config.npmArtifactStatusDirectory)
       : undefined;
+  // The status sessions of this process: revoked by the control token (POST /api/control/status-sessions/revoke).
+  const sessions = new StatusSessions();
   const authenticateStatus = (req: IncomingMessage, res: ServerResponse): boolean => {
-    const decision = decideStatusAccess(config, {
-      authorization: req.headers.authorization,
-      cookie: req.headers.cookie,
-      forwardedProto: req.headers['x-forwarded-proto'],
-    });
+    const decision = decideStatusAccess(
+      config,
+      { authorization: req.headers.authorization, cookie: req.headers.cookie, tls: isTlsRequest(req) },
+      sessions,
+    );
     if (!decision.allowed) {
       res.writeHead(decision.status, decision.headers);
       res.end(JSON.stringify(decision.body));
@@ -270,14 +280,14 @@ export function createApp(
       if (!dispatcher) return json(res, 404, { error: 'not_found' });
       const search = req.url?.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
       const answer = answerAudit(
-        { config, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
+        { config, sessions, snapshot: () => dispatcher.jobs.auditSnapshot(), now: () => dispatcher.now() },
         {
           method: req.method ?? '',
           pathname,
           search,
           authorization: req.headers.authorization,
           cookie: req.headers.cookie,
-          forwardedProto: req.headers['x-forwarded-proto'],
+          tls: isTlsRequest(req),
         },
       );
       if (answer) {
@@ -353,6 +363,20 @@ export function createApp(
       if (!input.ok) return json(res, 400, { error: 'invalid_priority_request' });
       const result = await priorityOperator.change(input.value);
       return json(res, result.status, result.body);
+    }
+
+    // Ends every status session. The control bearer only: a status token or a session cookie is refused, so a viewer cannot end the others.
+    if (route === 'statusRevoke') {
+      if (!config.controlToken) return json(res, 404, { error: 'not_found' });
+      if (!hasBearerToken(req.headers.authorization, config.controlToken)) {
+        res.setHeader('WWW-Authenticate', 'Bearer');
+        return json(res, 401, { error: 'unauthorized' });
+      }
+      // The route takes no body; drain one from a caller that sent it anyway.
+      req.resume();
+      sessions.revoke();
+      logger.log?.('Status sessions revoked by the control token');
+      return json(res, 200, { status_sessions: 'revoked' });
     }
 
     const controlRead = route === 'controlRead';
@@ -1204,7 +1228,7 @@ export function createApp(
       (req) =>
         config.statusToken
           ? hasToken(req.headers.authorization, config.statusToken) ||
-            hasStatusSession(req.headers.cookie, config.statusToken)
+            hasStatusSession(req.headers.cookie, config.statusToken, sessions.generation)
           : config.statusPublic,
       () => JSON.stringify(status()),
       {

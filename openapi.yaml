@@ -269,6 +269,37 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControlError" }
               example: { error: control_write_failed }
+  /api/control/status-sessions/revoke:
+    post:
+      operationId: revokeStatusSessions
+      summary: End every status session
+      description: >-
+        Direct mode only, with CONTROL_TOKEN set. Replaces the in-memory session generation, so every
+        `forgehands_status` cookie issued before is refused and the next login gets a new one. Only the
+        control bearer is accepted: a STATUS_TOKEN or a status session cookie answers 401. A restart also
+        ends every status session, since a new process starts a new generation.
+      security: [{ controlBearer: [] }]
+      responses:
+        "200":
+          description: Every status session issued before this call is refused.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status_sessions]
+                properties:
+                  status_sessions: { type: string, const: revoked }
+              example: { status_sessions: revoked }
+        "401":
+          description: Missing or invalid control bearer
+          headers:
+            WWW-Authenticate:
+              schema: { type: string, const: Bearer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlError" }
+              example: { error: unauthorized }
+        "404": { $ref: "#/components/responses/ControlDisabled" }
   /webhooks/forgejo:
     post:
       operationId: receiveForgejoWebhook
@@ -817,7 +848,7 @@ components:
       type: apiKey
       in: cookie
       name: forgehands_status
-      description: Signed eight-hour session issued by the status HTTP endpoints after bearer or basic authentication.
+      description: Signed eight-hour session issued by the status HTTP endpoints after bearer or basic authentication. Refused after `POST /api/control/status-sessions/revoke` and after a restart.
     forgejoSignature:
       type: apiKey
       in: header
@@ -904,8 +935,8 @@ components:
     StatusSession:
       description: >-
         Issued after bearer or basic authentication. The signed `forgehands_status` cookie uses `Path=/`,
-        `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the first
-        `X-Forwarded-Proto` value is `https`.
+        `HttpOnly`, `SameSite=Strict`, and `Max-Age=28800`. `Secure` is included when the request arrived
+        over TLS on its socket or `STATUS_COOKIE_SECURE=1` is set; `X-Forwarded-Proto` is not read.
       schema: { type: string }
   responses:
     ControlDisabled:

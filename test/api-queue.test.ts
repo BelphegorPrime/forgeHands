@@ -3,7 +3,6 @@ import { type TestContext, test } from 'node:test';
 import { applyControl } from '#src/agent/control.js';
 import { buildQueue } from '#src/agent/queue.js';
 import { createApp } from '#src/server/app.js';
-import { statusSessionCookie } from '#src/server/auth.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import type { QueueView } from '#src/types/queue.js';
 import { ctx, quiet, buildQueue as setup, startOrder } from './helpers/direct.ts';
@@ -82,7 +81,7 @@ test('queue scopes and authenticates like status, including cookie and no GET-to
     'set-cookie',
   );
   assert.ok(cookie);
-  const auth = { headers: { cookie: statusSessionCookie(statusToken) } };
+  const auth = { headers: { cookie: cookie.split(';')[0] } };
   assert.equal((await get(undefined, auth)).status, 200);
   const basic = { headers: { authorization: 'Basic ' + Buffer.from('operator:' + statusToken).toString('base64') } };
   assert.equal((await get(undefined, basic)).status, 200);

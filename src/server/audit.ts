@@ -4,6 +4,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { AuditEvent, AuditGap, AuditSnapshot } from '../store/audit.ts';
 import { projectAudit } from '../store/audit-replay.ts';
+import type { StatusSessions } from './auth.ts';
 import { decideStatusAccess, type StatusAuthConfig, type StatusAuthInput } from './status-auth.ts';
 
 export const AUDIT_DEFAULT_PAGE = 50;
@@ -26,6 +27,7 @@ const JSON_HEADERS = {
 
 export interface AuditDeps {
   config: StatusAuthConfig;
+  sessions: Pick<StatusSessions, 'generation'>;
   snapshot: () => AuditSnapshot;
   now: () => number;
 }
@@ -238,7 +240,12 @@ export function answerAudit(deps: AuditDeps, request: AuditRequest): AuditRespon
   // Without a token the audit is closed, whatever STATUS_PUBLIC says: public status never reads the timeline.
   if (!deps.config.statusToken) return fail(403, 'audit_closed');
   const token = deps.config.statusToken;
-  const decision = decideStatusAccess({ statusToken: token, statusPublic: false }, request, deps.now());
+  const decision = decideStatusAccess(
+    { statusToken: token, statusPublic: false, statusCookieSecure: deps.config.statusCookieSecure },
+    request,
+    deps.sessions,
+    deps.now(),
+  );
   if (!decision.allowed)
     return { status: decision.status, headers: { ...decision.headers }, body: JSON.stringify(decision.body) };
   const cookieHeaders: Record<string, string> = decision.setCookie ? { 'set-cookie': decision.setCookie } : {};

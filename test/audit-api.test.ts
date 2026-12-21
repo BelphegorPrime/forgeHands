@@ -10,6 +10,7 @@ import { type TestContext, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { createApp } from '#src/server/app.js';
+import { StatusSessions } from '#src/server/auth.js';
 import { answerAudit } from '#src/server/audit.js';
 import { DeliveryStore } from '#src/store/deliveries.js';
 import { JobStore } from '#src/store/jobs.js';
@@ -173,7 +174,12 @@ test('a cursor whose events were pruned is refused with 409 instead of skipping 
     reasonCode: 'observed',
     occurredAt: '2026-01-02T12:00:00.001Z',
   }));
-  const deps = { config: { statusToken, statusPublic: false }, snapshot: () => snapshot, now: () => 0 };
+  const deps = {
+    config: { statusToken, statusPublic: false },
+    sessions: new StatusSessions(),
+    snapshot: () => snapshot,
+    now: () => 0,
+  };
   const request = { method: 'GET', pathname: '/api/audit', search: 'limit=1', authorization: `Bearer ${statusToken}` };
   snapshot.events = events;
   snapshot.highWaterSequence = 3;
