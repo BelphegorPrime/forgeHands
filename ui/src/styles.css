@@ -751,6 +751,10 @@ h1 {
   .nav-item {
     display: none;
   }
+  .nav-item[href="#/queue"]:not(.active) {
+    display: flex;
+    justify-self: start;
+  }
   .nav-item.active {
     display: flex;
     position: absolute;
@@ -1036,4 +1040,12 @@ h1 {
 .deleted-note {
   margin: 0 0 10px;
   font-size: 11px;
+}
+
+[aria-label='Repository queue'] li {
+  overflow-wrap: anywhere;
+}
+
+[aria-label='Repository queue'] li input {
+  min-width: 0;
 }
