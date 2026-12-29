@@ -102,8 +102,8 @@ const env = (file, mode = 'comment') => ({
 // The world clock starts at the time of the test run (one value for every harness): the ledger drops attempt records older than 30 days
 // by the wall clock when it is loaded, so a fixed date in the past would lose them at a restart.
 const START = Math.floor(Date.now() / 60_000) * 60_000;
-// Reopened ticket reclosed on push; push cleanup raced the replay clock.
-const REGRESSION_SEEDS = [951388661, 1109103465];
+// Reopened ticket reclosed on push; push cleanup raced the replay clock; closed epic left an archived waiting job.
+const REGRESSION_SEEDS = [951388661, 1109103465, 2791415825];
 function seeds() {
   if (process.env.FUZZ_SEED) return [Number(process.env.FUZZ_SEED)];
   const count = Number(process.env.FUZZ_SEEDS || 8);
