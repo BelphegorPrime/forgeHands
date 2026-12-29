@@ -301,3 +301,40 @@ test('the closed-ticket sweep ignores reset fix rounds but still checks failed o
     assert.equal(seeded[index].archived_view, checked ? true : undefined, 'closed flag for #' + number);
   }
 });
+
+test('closing an issue terminalizes pending jobs without touching running or unrelated jobs', async () => {
+  const { dispatcher, add, jobs } = await closedSetup();
+  add(1, 'ai:plan', 'waiting', { waiting_for: [4], waiting_for_files: ['src/a.ts'] });
+  add(1, 'ai:ready', 'queued');
+  add(1, 'ai:changes', 'running', { conversation_id: 'c1' });
+  add(2, 'ai:plan', 'waiting', { waiting_for: [4] });
+  const pending = jobs.list().filter((job) => job.key.startsWith(repo + '#1:') && job.status !== 'running');
+  const untouched = jobs.list().filter((job) => !pending.includes(job));
+  const before = untouched.map((job) => structuredClone(job));
+  await dispatcher.onClosed(closedEvent(1));
+  for (const job of pending) {
+    assert.equal(job.status, 'deleted');
+    assert.equal(job.archived_view, true);
+    assert.equal(job.finished, ctx.clock);
+    assert.equal(job.waiting_for, undefined);
+    assert.equal(job.waiting_for_files, undefined);
+  }
+  // The close observation may add closed_seen_at to the newest job of the ticket.
+  for (const [index, job] of untouched.entries()) {
+    const { closed_seen_at, ...rest } = job;
+    assert.deepEqual(rest, before[index]);
+  }
+  assert.equal(await dispatcher.ticketCleanup.markClosed(repo + '#1'), false);
+});
+
+test('the closed-ticket sweep recovers previously archived waiting jobs, but does not drop open tickets', async () => {
+  const { dispatcher, add, jobs } = await closedSetup({
+    ['GET ' + API + '/issues/1']: issue(1, 'closed'),
+    ['GET ' + API + '/issues/2']: issue(2, 'open'),
+  });
+  add(1, 'ai:plan', 'waiting', { archived_view: true, waiting_for: [4] });
+  add(2, 'ai:plan', 'waiting', { waiting_for: [4] });
+  assert.equal(await dispatcher.ticketCleanup.sweepClosed(ctx.clock), true);
+  assert.equal(jobs.list().find((job) => job.key.startsWith(repo + '#1:')).status, 'deleted');
+  assert.equal(jobs.list().find((job) => job.key.startsWith(repo + '#2:')).status, 'waiting');
+});
