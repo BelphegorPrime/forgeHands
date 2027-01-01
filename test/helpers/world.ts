@@ -86,12 +86,12 @@ export function createWorld(issueCount, clock) {
     merged: pr.merged,
     mergeable: pr.state === 'open',
     title: pr.title,
+    draft: pr.title.startsWith('WIP: '),
     body: pr.issue ? 'Closes #' + pr.issue : 'Updates a dependency.',
     html_url: 'https://forge.example/' + REPO + '/pulls/' + pr.number,
     user: { login: pr.author ?? 'openhands' },
     labels: labelsOf(pr.labels),
     head: { ref: pr.branch, sha: pr.head, repo: { full_name: REPO } },
-    // baseRef: the branch a test retargets the pull request to (a release branch); the default branch otherwise.
     base: { ref: pr.baseRef ?? 'main', sha: pr.base, repo: repository },
     created_at: pr.created_at,
     updated_at: pr.updated_at,
@@ -104,9 +104,9 @@ export function createWorld(issueCount, clock) {
   world.pullOf = (issue) => Object.values(world.pulls).find((pr) => pr.issue === issue && pr.state === 'open');
 
   // The agent of issue n pushes: the open pull request of its branch gets a new head, or a new one is opened.
-  world.push = (issue, files = ['src/issue-' + issue + '.ts']) => {
+  const pushIssue = (issue, files, branch, baseRef) => {
     const sha = commit('a');
-    world.branches['ai/issue-' + issue] = sha;
+    world.branches[branch] = sha;
     let pr = world.pullOf(issue);
     if (!pr) {
       let number = 100 + issue;
@@ -114,7 +114,7 @@ export function createWorld(issueCount, clock) {
       pr = world.pulls[number] = {
         number,
         issue,
-        branch: 'ai/issue-' + issue,
+        branch,
         state: 'open',
         merged: false,
         title: 'WIP: Fix #' + issue,
@@ -122,7 +122,8 @@ export function createWorld(issueCount, clock) {
         comments: [],
         reviews: [],
         created_at: iso(clock()),
-        base: world.branches.main,
+        ...(baseRef === repository.default_branch ? {} : { baseRef }),
+        base: world.branches[baseRef],
       };
     }
     pr.head = sha;
@@ -130,6 +131,24 @@ export function createWorld(issueCount, clock) {
     pr.updated_at = iso(clock());
     world.history.push({ at: clock(), pr: pr.number, what: 'push', sha });
     return pr;
+  };
+
+  world.push = (issue, files = ['src/issue-' + issue + '.ts']) =>
+    pushIssue(issue, files, 'ai/issue-' + issue, repository.default_branch);
+
+  world.openWorkerPull = (id) => {
+    const start = world.started.find((entry) => entry.id === id);
+    if (!start) throw new Error(`Unknown worker conversation ${id}`);
+    const instructions = start.body.initial_message.content[0].text.split('\n<<<UNTRUSTED_ISSUE_TEXT')[0];
+    const issue = Number(/^\S+ issue #(\d+) in /m.exec(instructions)?.[1]);
+    const baseLine = /^Base branch: .+$/m.exec(instructions)?.[0];
+    const [, branch, target] = baseLine
+      ? /\. Branch (\S+) from it and open the draft pull request against ("(?:[^"\\]|\\.)*"),/.exec(baseLine) ?? []
+      : /whose head branch is (\S+)\.$/m.exec(instructions) ?? [];
+    const baseRef = target ? JSON.parse(target) : repository.default_branch;
+    if (!world.issues[issue] || !branch || !Object.hasOwn(world.branches, baseRef))
+      throw new Error(`Invalid issue, head or base in worker conversation ${id}`);
+    return pushIssue(issue, ['src/issue-' + issue + '.ts'], branch, baseRef);
   };
 
   // The revert agent pushes ai/revert-<n> for the merged pull request n and opens its pull request (on the ticket of n).
