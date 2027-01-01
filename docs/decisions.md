@@ -2,6 +2,18 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## Repository credentials start on the single instance `default` (2027-01-02, #1609)
+
+Credential isolation per repository and role is delivered now for the one configured forge instance `default`; it does not wait for routing across several instances. The operator binds each enrolled repository to its instance explicitly in the trusted config file. A missing, ambiguous, unknown or non-default binding is held before any broker or OpenHands call. Repositories that are not enrolled are unchanged, and no production repository is enrolled by this decision.
+
+## Epic #18 closes after one replay test (2027-01-02, #18)
+
+The base branch per ticket is implemented. What is missing is a replay test that a ticket with a base directive ends in a pull request against that branch. The epic closes when that test is merged and the epic review finds nothing else; its criteria stay as they are. The release and hotfix tickets #19 to #24 stay parked until the operator needs them.
+
+## One scope extension per ticket (2027-01-02, #79)
+
+A ticket gets at most one scope extension. Every further request goes to a human, also one from the worker that the approval restarted. This replaces the behaviour of PR #1716, which treated that worker's request as a first request again.
+
 ## The themed release plan starts by signed comment, not by label; selection is a signed comment too (2026-12-21, #1699)
 
 A themed release plan starts with a signed `/forgehands plan propose` comment on an open Forgejo issue, and features are approved with a signed `/forgehands plan select <digest> <ids>` comment. The `ai:release-plan` and `ai:plan` labels and the `/plan go` text of epic #17 are not used for these steps. The code already works this way and is covered by tests; the labels would need a second intake path with its own authorization. The epic and sub-tickets #22 and #23 still name the label and `/plan go` and are to be updated by a human. Operator confirmation is pending.
