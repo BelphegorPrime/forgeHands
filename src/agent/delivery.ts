@@ -277,19 +277,20 @@ export class DeliveryCheck {
 
     const key = ticketKey(repository.full_name, issue.number);
     const stored = jobs.scopeRequests.get(key);
-    // The worker that an approval restarted has spent that round: its own later request is a first request again, not a second one.
+    // A request of the worker that an approval restarted comes after the one extension of this ticket: it is blocked, not a first request again.
     const spent = stored?.phase === 'extended' && stored.restartJobId === job.id;
-    const prior = spent ? undefined : stored;
+    const prior = stored;
     const replay =
       prior &&
+      !spent &&
       (prior.jobId === job.id ||
         (prior.paths.length === paths.length && prior.paths.every((path) => paths.includes(path))));
     const needsHuman = prior
-      ? prior.phase !== 'blocked' && !replay
+      ? (spent ? true : (prior.phase !== 'blocked' && !replay))
       : !config.splitLabel || !this.host.isPlannerLabel(config.splitLabel);
     job.scopeHandback = true;
     if (!prior) jobs.scopeRequests.set(key, { jobId: job.id, paths, phase: needsHuman ? 'blocked' : 'pending' });
-    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, phase: 'blocked' });
+    else if (needsHuman) jobs.scopeRequests.set(key, { ...prior, jobId: job.id, phase: 'blocked' });
 
     try {
       await jobs.persist(this.host.now());

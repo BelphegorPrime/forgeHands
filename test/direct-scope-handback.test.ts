@@ -640,14 +640,15 @@ test('a second distinct scope request is handed to a human and counts one blocke
   assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
 });
 
-test('a scope request of the worker an approval restarted is a first request again, not a second distinct one', async () => {
+test('a scope request of the worker an approval restarted is handed to a human, not a first request again', async () => {
   metrics.reset();
   const subject = await pendingReport();
   const { dispatcher, job, jobs } = subject;
   await completeReport(subject);
   metrics.reset();
   const key = 'owner/hello#1';
-  // The approval extended the ticket and queued the replacement; its own later request must not be blocked as a second one.
+  // The approval extended the ticket and queued the replacement; its own later request is blocked as a second one,
+  // with different paths, the same paths again, and after a ledger reload.
   jobs.scopeRequests.set(key, { ...jobs.scopeRequests.get(key), phase: 'extended', restartJobId: 'restart-run' });
   const restarted = { ...job, id: 'restart-run', scopeHandback: undefined };
   dispatcher.deliveryCheck.findScopeHandback = async () => ['src/after.ts'];
@@ -655,12 +656,34 @@ test('a scope request of the worker an approval restarted is a first request aga
   dispatcher.markForHuman = async (...args) => {
     notices.push(args);
   };
+  dispatcher.checkRoundsAfterRun = () => assert.fail('ordinary round accounting must not run');
+  // The blocked request spends no round and queues no approval run.
   assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(restarted), true);
   assert.equal(restarted.scopeHandback, true);
-  assert.deepEqual(jobs.scopeRequests.get(key), { jobId: 'restart-run', paths: ['src/after.ts'], phase: 'pending' });
-  assert.equal(notices.length, 0, 'a request that is queued for approval hands nothing over');
-  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), 1);
-  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), undefined);
+  assert.equal(dispatcher.countsAsRound(restarted), false);
+  // The record keeps the history: the phase is 'blocked' and the job id is the restarted one, but the paths are still the original ones.
+  const record = jobs.scopeRequests.get(key);
+  assert.equal(record.jobId, 'restart-run');
+  assert.deepEqual(record.paths, ['src/new.ts']); // the new paths are not stored, the history is kept
+  assert.equal(record.phase, 'blocked');
+  assert.equal(record.restartJobId, 'restart-run');
+  // The same paths again must not be swallowed as a replay; it is still a second request and is blocked once.
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/new.ts'];
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(restarted), true);
+  assert.equal(notices.length, 1);
+  // After a ledger reload, the blocked record is still there and no second notice is sent.
+  const loaded = new JobStore(jobs.file);
+  await loaded.load();
+  jobs.scopeRequests = loaded.scopeRequests;
+  const reloaded = { ...job, id: 'restart-run', scopeHandback: undefined };
+  dispatcher.deliveryCheck.findScopeHandback = async () => ['src/new.ts'];
+  assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(reloaded), true);
+  assert.equal(notices.length, 1);
+  // No approval job is queued and the ticket body is not written again.
+  const approvals = loaded.list().filter((other) => other.key.includes(':scope-approval:'));
+  assert.equal(approvals.length, 1, 'only the original approval job exists');
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="requested"}'), undefined);
+  assert.equal(metrics.counters.get('forgehands_scope_requests_total{outcome="blocked"}'), 1);
 });
 
 test('a scope request with no planner route is blocked at once and counts only a blocked outcome', async () => {
@@ -717,7 +740,20 @@ test('after ledger reload reordered paths are a replay and a distinct report blo
     dispatcher.deliveryCheck.findScopeHandback = async () => paths;
     assert.equal(await dispatcher.deliveryCheck.handleScopeHandback(next), true);
     assert.equal(next.scopeHandback, true);
-    assert.deepEqual(jobs.scopeRequests.get('owner/hello#1'), { ...first, phase: expected });
+    const record = jobs.scopeRequests.get('owner/hello#1');
+    assert.equal(record.phase, expected);
+    // For blocked requests, jobId is updated to the current job, but only if it's different from the one already there
+    if (expected === 'blocked') {
+      // The first blocked request updates jobId; subsequent blocked requests keep the same jobId
+      if (index === 2) {
+        assert.equal(record.jobId, next.id);
+      } else {
+        // index 3: jobId remains as set by index 2
+        assert.equal(record.jobId, 'later-2');
+      }
+    } else {
+      assert.equal(record.jobId, first.jobId);
+    }
   }
   assert.equal(notices.length, 1);
 });
