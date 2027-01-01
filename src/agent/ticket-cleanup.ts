@@ -146,28 +146,30 @@ export class TicketCleanup {
       }
     }
     if (isDry(this.host.config, repositoryOfKey(ticket))) return false;
-    let cancelledRelease = false;
+    let dropped = false;
     if (match) {
-      // A confirmed issue close is the operator's way to cancel a held legacy release.
-      // Keep its evidence for replay protection; never kill a running job or modify other routes.
+      // A confirmed close ends pending work, including waiting jobs already archived by older versions.
+      // Keep legacy release cancellation evidence for replay protection and never kill a running job.
+      const now = this.host.now();
       for (const job of this.host.jobs.list(true)) {
         if (
           (job.status === 'waiting' || job.status === 'queued') &&
-          job.key.toLowerCase().split(':')[0] === ticket.toLowerCase() &&
-          !job.conversation_id &&
-          hasLegacyReleaseReservation(job)
+          job.key.toLowerCase().split(':')[0] === ticket.toLowerCase()
         ) {
-          const now = this.host.now();
+          const result =
+            !job.conversation_id && hasLegacyReleaseReservation(job)
+              ? 'release_request_closed'
+              : 'dropped: the ticket was closed before the run started';
           clipProviderRetryWait(job, now);
-          Object.assign(job, { status: 'deleted', finished: now, result: 'release_request_closed' });
+          Object.assign(job, { status: 'deleted', finished: now, result });
           delete job.waiting_for;
           delete job.waiting_for_files;
-          cancelledRelease = true;
+          dropped = true;
         }
       }
     }
     const archived = this.host.jobs.markClosed(ticket);
-    if (!archived && !cancelledRelease) return false;
+    if (!archived && !dropped) return false;
     await this.host.jobs
       .persist(this.host.now())
       .catch((error) => this.host.logger.error('persist failed:', error.message));
@@ -192,7 +194,7 @@ export class TicketCleanup {
       );
       if (
         isDry(this.host.config, repositoryOfKey(ticket)) ||
-        list.every((job) => job.archived_view) ||
+        (list.every((job) => job.archived_view) && !list.some((job) => job.status === 'waiting')) ||
         (!heldRelease && list.some((job) => job.status === 'running' || job.status === 'queued'))
       )
         return false;
