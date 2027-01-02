@@ -4,6 +4,7 @@ import type { Forge } from '../types/forge.ts';
 import type { DirectConfig, ForgeEvent, Job, Logger } from '../types.ts';
 import { redact } from '../utils/redact.ts';
 import { agentBranch } from './bot.ts';
+import { routeWithin } from './factory-routes.ts';
 import type { DecisionWorkflow } from './decision-workflow.ts';
 import type { HandOverOptions } from './handover.ts';
 import { handoverAuditInput } from './operator-audit.ts';
@@ -135,7 +136,7 @@ export class HandbackRouter {
       }
       // 2. A blocker (or a second "nothing pushed"): once, on the profile of the route's escalate_to. The run keeps delivery_retry, so an empty
       //    escalated run goes to the next step at once.
-      const route = this.config.routes.get(job.label);
+      const route = routeWithin(this.config, repository, this.config.routes.get(job.label));
       if (!job.escalated && route?.escalateTo && this.config.routes.has(route.escalateTo)) {
         Object.assign(job, {
           status: 'queued',

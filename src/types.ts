@@ -3,6 +3,7 @@ export type Json = any;
 
 import type { HotfixWorkerBinding, ReleasePlanReview, RiskPolicy, ScenarioResult } from './types/contracts.ts';
 import type { ForgeKind } from './types/forge.ts';
+import type { FactoryProfiles } from './types/factory.ts';
 
 /** A fetch request. `timeoutMs` bounds each attempt (see utils/resilient-fetch.ts) and replaces a hand-made AbortSignal.timeout. */
 export type FetchInit = RequestInit & { timeoutMs?: number };
@@ -108,6 +109,8 @@ export interface IdleCounts {
   could_start: number /** waiting jobs of a dependency cycle (no way out by itself) */;
   cycle: number /** waiting jobs that wait, directly or transitively, behind a blocked pull request (see stuck.ts) */;
   stuck: number;
+  /** queued jobs on a tier that the factory profile of their repository does not allow; absent when there is none */
+  profile?: number;
 }
 /** The last pass in which something waited and nothing could start: since when, the counts, and the tiers whose quota holds the queued jobs. */
 export interface IdleState {
@@ -256,6 +259,8 @@ export type RepositoryInstanceRouting = {
 
 export interface DirectConfig extends BaseConfig {
   legacyReleasePreparation?: LegacyReleasePreparationConfig;
+  /** factory_profiles from the trusted config file (runtime/config/factory-profiles.ts). Absent unless the operator sets it. */
+  factoryProfiles?: FactoryProfiles;
   /** openHands.repositoryCredentials from the trusted config file (decoded by runtime/config/repository-credentials.ts). Absent unless the operator sets it. */
   repositoryCredentials?: RepositoryCredentials;
   /** Top-level repositoryInstances from the trusted config file, decoded at startup; absent when no mounted file supplies it. */
@@ -961,6 +966,8 @@ export interface Job {
   same_head_reviewer?: string;
   round_without_commit?: boolean;
   escalated_after?: string;
+  /** The factory profile the latest run started with (see agent/factory-routes.ts); absent for a repository without one. */
+  factory?: { profile: string; version: number; revision: string; max_iterations: number | null };
   /** Label of the fallback route whose profile and tier this run started with, because the tier of its own route was on a quota hold. */
   fell_back?: string;
   /** Sticky marker: a run was successfully started on the fallback route because the base tier was on an active provider hold (not a quota-only hold). Separate from `fell_back` and from the `provider_fallbacks` cap counter; once set it is never cleared by a later start. */

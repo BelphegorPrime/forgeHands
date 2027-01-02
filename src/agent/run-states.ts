@@ -123,6 +123,7 @@ export function idleLine(reasons: IdleCounts, tiers: string[]): string {
     ' over a concurrency limit' +
     (reasons.clone_breaker ? ', ' + reasons.clone_breaker + ' held (clone breaker)' : '') +
     (reasons.control ? ', ' + reasons.control + ' held (control)' : '') +
+    (reasons.profile ? ', ' + reasons.profile + ' on a tier their factory profile does not allow' : '') +
     (reasons.could_start ? ', ' + reasons.could_start + ' could start but did not' : '') +
     (reasons.cycle ? ', ' + reasons.cycle + ' in a dependency cycle' : '') +
     (reasons.stuck ? ', ' + reasons.stuck + ' behind a blocked pull request' : '')

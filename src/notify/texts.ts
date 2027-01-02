@@ -404,6 +404,7 @@ export function stallMessage(language: NotifyLanguage, facts: StallFacts): Notif
         r.disk ? r.disk + ' zurückgehalten, wenig Platz auf der Platte' : '',
         r.hourly ? r.hourly + ' über dem Stundenlimit' : '',
         r.concurrency ? r.concurrency + ' über einem Parallelitätslimit' : '',
+        r.profile ? r.profile + ' auf einer Modellstufe, die das Factory-Profil nicht erlaubt' : '',
         r.could_start ? r.could_start + ' könnten starten und tun es nicht' : '',
         r.cycle ? r.cycle + ' in einem Abhängigkeitszyklus, keiner kann starten' : '',
         ...(facts.cycles ?? []).map((text) => 'Zyklus: ' + text),
@@ -413,6 +414,7 @@ export function stallMessage(language: NotifyLanguage, facts: StallFacts): Notif
         r.disk ? r.disk + ' held by low disk space' : '',
         r.hourly ? r.hourly + ' over the hourly limit' : '',
         r.concurrency ? r.concurrency + ' over a concurrency limit' : '',
+        r.profile ? r.profile + ' on a tier their factory profile does not allow' : '',
         r.could_start ? r.could_start + ' could start and do not' : '',
         r.cycle ? r.cycle + ' in a dependency cycle, none of them can start' : '',
         ...(facts.cycles ?? []).map((text) => 'Cycle: ' + text),
@@ -665,6 +667,7 @@ export function idleMessage(language: NotifyLanguage, facts: IdleFacts): Notific
     'could_start',
     'cycle',
     'stuck',
+    ...(facts.reasons.profile ? (['profile'] as const) : []),
   ];
   const clean = (value: unknown) =>
     String(value ?? '')

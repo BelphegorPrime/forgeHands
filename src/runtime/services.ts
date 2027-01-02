@@ -129,8 +129,8 @@ function createConfigService(source: EnvironmentService, files: FileService, mig
         // The repository-credential policy is not a live setting, so a change to it is refused like any other restart-only change.
         if (JSON.stringify(trusted.repositoryCredentials) !== JSON.stringify(file.trusted.repositoryCredentials))
           changed.push('openHands.repositoryCredentials');
-        // Factory profiles are restart-only too: they are read once at startup, so a changed profile takes effect at the next start. No run
-        // records a factory revision yet, so nothing is compared across the restart.
+        // Factory profiles are restart-only too: they are read once at startup, so a changed profile takes effect at the next start. A run
+        // keeps the revision it started with on its job.
         if (JSON.stringify(trusted.factoryProfiles) !== JSON.stringify(file.trusted.factoryProfiles))
           changed.push('factory_profiles');
         // The repository-to-instance bindings are read once at startup, so any change to the raw map waits for a restart; no key or

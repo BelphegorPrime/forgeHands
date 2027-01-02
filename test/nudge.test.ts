@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { parseFactoryProfiles } from '#src/runtime/config/factory-profiles.js';
+import { CheckRegistry } from '#src/runtime/extensions.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
 
@@ -179,6 +181,23 @@ test('a worker run at the threshold without a branch is nudged once, with the co
   assert.equal(job.nudged, 26);
   assert.equal(nudgeSeries(), '1');
   assert.ok(logged(job.key + ': nudged at 26/40 actions, no branch yet'));
+});
+
+test('a run is nudged at the iteration limit its factory profile gave it at the start, also when the profile is gone', async () => {
+  const t = await setup();
+  t.config.factoryProfiles = parseFactoryProfiles(
+    {
+      profiles: [{ id: 'standard', version: 1, max_iterations: 20 }],
+      factories: [{ repository: repo, profile: 'standard' }],
+    },
+    new CheckRegistry(),
+  );
+  const job = await startWorker(t);
+  delete t.config.factoryProfiles;
+  t.oh.counts[job.conversation_id] = 13; // 65 % of 20 actions
+  clock += 3 * MINUTE;
+  await t.dispatcher.tick();
+  assert.match(nudges(t)[0].text, /You have used 13 of 20 actions/);
 });
 
 test('a run below the threshold is not nudged', async () => {

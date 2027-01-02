@@ -1880,6 +1880,7 @@ components:
         could_start: { type: number }
         cycle: { type: number }
         stuck: { type: number }
+        profile: { type: number }
     DryWrite:
       type: object
       required: [at, target, method, path, body]

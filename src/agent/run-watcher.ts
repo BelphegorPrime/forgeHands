@@ -6,6 +6,7 @@ import { forgeTraits } from '../forge/traits.ts';
 import { known, metrics } from '../metrics.ts';
 import { mentionOf } from '../notify/index.ts';
 import type { Facts } from '../notify/texts.ts';
+import { factoryOf } from '../runtime/config/factory-profiles.ts';
 import { plannerRefusedLabels } from '../release/suggestion.ts';
 import type { JobLedger } from '../store/jobs.ts';
 import type { Forge, Label } from '../types/forge.ts';
@@ -18,6 +19,7 @@ import type { BranchRefresher } from './branch-refresh.ts';
 import type { CloneFailureReport, CloneTrialOutcome } from './clone-breaker.ts';
 import type { DeliveryCheck } from './delivery.ts';
 import type { EpicGaps } from './epic-gaps.ts';
+import { routeWithin } from './factory-routes.ts';
 import { isScopeApprovalJob } from './scope-routing.ts';
 import {
   classifyPlannerInfraComment,
@@ -35,7 +37,7 @@ import type { Nudger } from './nudge.ts';
 import { finalPlannerComment, isPlannerQuestion } from './planner-comment.ts';
 import type { ProviderBlocks } from './provider-blocks.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
-import { iterationStep, visibleExtensionTarget } from './preflight.ts';
+import { iterationLimitOf, iterationStep, visibleExtensionTarget } from './preflight.ts';
 import { splitDepth as exhaustionSplitDepth } from './root-age.ts';
 import type { RunHistory } from './run-history.ts';
 import {
@@ -657,7 +659,13 @@ export class RunWatcher {
     // The provider of the job's own tier failed and its route has a fallback_to whose tier is not held: hold the own tier like a quota
     // hold and start the job again at once, on the fallback route (effectiveRoute), without spending an infrastructure retry.
     const base =
-      infra === 'provider' ? (this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label)) : undefined;
+      infra === 'provider'
+        ? routeWithin(
+            this.host.config,
+            job.event.repository.full_name,
+            this.host.escalationTarget?.(job) ?? this.host.config.routes.get(job.label),
+          )
+        : undefined;
     const fallback = base?.fallbackTo ? this.host.config.routes.get(base.fallbackTo) : undefined;
     if (
       infra === 'provider' &&
@@ -1135,7 +1143,7 @@ export class RunWatcher {
   // extra try per head commit: a second failure on the same commit goes to the human, and it does not use up a MAX_ROUNDS round. The run is
   // queued like any run (the escalation is the same as the last-round escalation: the job is `escalated`). Returns true when it was queued.
   async escalateFailure(job: Job, state: string): Promise<boolean> {
-    const route = this.host.config.routes.get(job.label);
+    const route = routeWithin(this.host.config, job.event.repository.full_name, this.host.config.routes.get(job.label));
     if (
       !this.host.config.failureEscalate ||
       !route?.escalateTo ||
@@ -1202,7 +1210,7 @@ export class RunWatcher {
   // escalate_to. Returns true when a run was queued; otherwise the ticket goes on to the planner or the human as before.
   async retryAfterIterations(job: Job): Promise<boolean> {
     const event = job.event;
-    const route = this.host.config.routes.get(job.label);
+    const route = routeWithin(this.host.config, job.event.repository.full_name, this.host.config.routes.get(job.label));
     if (
       route?.kind !== 'issue' ||
       event.pull_request ||
@@ -1228,8 +1236,11 @@ export class RunWatcher {
     const escalation = route.escalateTo;
     const hasEscalation = !!escalation && this.host.config.routes.has(escalation);
     if (ends > 2 || (ends === 2 && !hasEscalation)) return false;
+    // A profile whose iteration limit leaves no room for the doubled run gets none: it would only run into the same limit again.
+    const cap = factoryOf(this.host.config.factoryProfiles, repository)?.limits.maxIterations ?? null;
     const visibleTarget =
       ends === 1 &&
+      (cap === null || iterationLimitOf(route.maxIterations, { max_iterations_extended: true }) <= cap) &&
       (await visibleExtensionTarget(this.host.forge, this.host.logger, repository, number, event.issue.body ?? ''));
     const step = iterationStep({ ends, visibleTarget, escalated: !!job.escalated, hasEscalation });
     if (!step) return false;

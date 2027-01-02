@@ -3,7 +3,7 @@ import type { ForgeInstance } from '../../forge/instances.ts';
 import type { ForgeKind } from '../../types/forge.ts';
 import type { Config, Logger } from '../../types.ts';
 import { parseDirectConfig } from './direct.ts';
-import type { FactoryProfiles } from './factory-profiles.ts';
+import type { FactoryProfiles } from '../../types/factory.ts';
 import { parseEpicCloseHoldRepos, parseEpicManagedRepos, parseEpicReviewers } from './epics.ts';
 import { parseHumanLogin } from './identity.ts';
 import { parseLogging } from './logging.ts';
@@ -21,7 +21,7 @@ export type TrustedFileSettings = {
   repositoryCredentials?: unknown;
   /** The forge servers of the file's forges list, as resolveForgeInstances returned them. */
   forgeInstances?: readonly ForgeInstance[];
-  /** The factory profiles of the file, checked by parseFactoryProfiles. Nothing reads them yet, so they change no behaviour. */
+  /** The factory profiles of the file, checked by parseFactoryProfiles. They narrow the routes of their repositories (agent/factory-routes.ts). */
   factoryProfiles?: FactoryProfiles;
 };
 
@@ -249,7 +249,7 @@ export function loadConfig(
     splitDepth: wholeOf(env.SPLIT_DEPTH, 0, 'SPLIT_DEPTH', 10),
   };
 
-  const direct = parseDirectConfig(env, secretEnv, common, {
+  const parsed = parseDirectConfig(env, secretEnv, common, {
     forgeUrl,
     forgeToken,
     humanLogin,
@@ -258,6 +258,7 @@ export function loadConfig(
     epicReviewers,
     epicReviewerMetadataToken,
   });
+  const direct = trusted.factoryProfiles ? { ...parsed, factoryProfiles: trusted.factoryProfiles } : parsed;
   // Absent unless the trusted file sets it: the policy is restart-only and no environment variable can enable it.
   if (trusted.repositoryCredentials === undefined) return direct;
   const reserved = reservedBindings(env, secretEnv, trusted.forgeInstances ?? [], epicReviewers, direct.agentSecrets);

@@ -9,6 +9,8 @@ import { classifyHandback, handbackOf, pushLine, quoteOf } from '#src/agent/hand
 import { loadConfig } from '#src/config.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
 import { JobStore } from '#src/store/jobs.js';
+import { parseFactoryProfiles } from '#src/runtime/config/factory-profiles.js';
+import { CheckRegistry } from '#src/runtime/extensions.js';
 
 const PLANNER = '11111111-1111-4111-8111-111111111111';
 const WORKER = '22222222-2222-4222-8222-222222222222';
@@ -270,6 +272,21 @@ test('a second hand-back of a route without escalate_to goes to the planner, quo
     t.state.labels.map((label) => label.name),
     ['ai:plan'],
   );
+});
+
+test('a blocker is not escalated to a tier the factory profile does not allow', async () => {
+  const t = await setup();
+  const repository = t.job.event.repository.full_name;
+  t.dispatcher.config.factoryProfiles = parseFactoryProfiles(
+    {
+      profiles: [{ id: 'standard', version: 1, allowed_tiers: ['free'] }],
+      factories: [{ repository: repository, profile: 'standard' }],
+    },
+    new CheckRegistry(),
+  );
+  await t.end(LEVELUP);
+  assert.equal(t.job.escalated, undefined);
+  assert.equal(t.starts().length, 1);
 });
 
 test('a route without escalate_to sends its first blocker straight to the planner', async () => {

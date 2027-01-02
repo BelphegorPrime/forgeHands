@@ -37,7 +37,16 @@ function holdText(hold: ReturnType<QueueHost['scheduler']['holdOf']>): string | 
     case 'disk':
       return 'disk';
     case 'concurrency':
-      return hold.scope === 'tier' ? 'tier limit (' + hold.tier + ')' : 'global limit';
+      switch (hold.scope) {
+        case 'tier':
+          return 'tier limit (' + hold.tier + ')';
+        case 'repository':
+          return 'repository limit (factory profile)';
+        default:
+          return 'global limit';
+      }
+    case 'profile':
+      return 'tier ' + hold.tier + ' not allowed by the factory profile';
     case 'quota':
       return 'quota (' + hold.tier + ')';
     case 'hourly':

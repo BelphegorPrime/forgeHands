@@ -1,6 +1,7 @@
 import type { JobStore } from '../store/jobs.ts';
 import type { DirectConfig, ForgeEvent, Job, Route, RouteKind } from '../types.ts';
 import type { ProviderBreaker } from './provider-breaker.ts';
+import { routeWithin } from './factory-routes.ts';
 import { isUnstartedDependencyWait, ROUND_KINDS } from './run-states.ts';
 import type { Scheduler } from './scheduler.ts';
 
@@ -87,7 +88,7 @@ export class RoundBudget {
   // The round this job is: the rounds of its issue that come before it in the ledger (oldest first), plus itself. Only the ledger is read, so it is the same before
   // and after the start. A round whose route has "escalate_to" runs with the profile and tier of that route from ESCALATE_FROM_ROUND on.
   escalationTarget(job: Job): Route | undefined {
-    const own = this.host.config.routes.get(job.label);
+    const own = routeWithin(this.host.config, job.event.repository.full_name, this.host.config.routes.get(job.label));
     if (!own?.escalateTo) return undefined;
     const target = this.host.config.routes.get(own.escalateTo);
     // An issue run is escalated only by checkDelivery (no delivery twice): from then on the job is `escalated` and runs on the target.
@@ -118,7 +119,11 @@ export class RoundBudget {
   // The route a job starts with: the escalation target or its own route; when the tier of that is on a quota hold and the route has a
   // "fallback_to" whose tier is free, the fallback route (profile and tier; the limits, branch, kind and prompt stay those of the own route).
   effectiveRoute(job: Job, now: number): { route: Route; fellBack?: string; providerFallback?: boolean } {
-    const base = this.escalationTarget(job) ?? this.host.route(job.label);
+    const base = routeWithin(
+      this.host.config,
+      job.event.repository.full_name,
+      this.escalationTarget(job) ?? this.host.route(job.label),
+    );
     const breakerHeld = !this.host.providerBreaker.canStart(base.tier);
     if (base.fallbackTo && (breakerHeld || (this.host.scheduler.cooldowns.get(base.tier) || 0) > now)) {
       const fallback = this.host.config.routes.get(base.fallbackTo);

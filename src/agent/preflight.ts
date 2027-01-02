@@ -791,8 +791,14 @@ export function iterationStep({
 }
 
 // The iteration limit a run starts with: its route's limit, doubled once for a run that was extended (see iterationStep).
-export function iterationLimitOf(limit: number, job: Job): number {
-  return job.max_iterations_extended ? limit * ITERATION_EXTENSION : limit;
+// `cap` is the limit of the repository's factory profile, which an extension does not lift.
+export function iterationLimitOf(
+  limit: number,
+  job: Pick<Job, 'max_iterations_extended'>,
+  cap: number | null = null,
+): number {
+  const own = job.max_iterations_extended ? limit * ITERATION_EXTENSION : limit;
+  return cap === null ? own : Math.min(own, cap);
 }
 
 export function ticketRevision(title: string, body: string): string {

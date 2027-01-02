@@ -8,7 +8,9 @@ import { applyControl } from '#src/agent/control.js';
 import { PROVIDER_FALLBACK_HOLD_MS, PROVIDER_FALLBACK_LIMIT } from '#src/agent/run-watcher.js';
 import { loadConfig } from '#src/config.js';
 import { metrics } from '#src/metrics.js';
+import { parseFactoryProfiles } from '#src/runtime/config/factory-profiles.js';
 import { createDispatcher } from '#src/runtime/dispatcher.js';
+import { CheckRegistry } from '#src/runtime/extensions.js';
 import { breakersSection } from '#src/server/status/breakers.js';
 import { JobStore } from '#src/store/jobs.js';
 import { ctx, env, event, FREE, fakeApi, fakeForgejo, falling, quiet, WORKER } from './helpers/direct.ts';
@@ -59,6 +61,22 @@ test('a provider failure on the own tier holds it and restarts on the fallback r
   assert.equal(job.fell_back, 'ai:ready-free');
   const start = ctx.calls.filter((c) => c.method === 'POST' && c.path.startsWith('/api/conversations')).at(-1);
   assert.ok(profileOf(start).includes(FREE) || JSON.stringify(start).includes(FREE));
+});
+
+test('a provider failure does not move the run to a fallback tier its factory profile forbids', async () => {
+  const { config, jobs, dispatcher } = await build();
+  config.factoryProfiles = parseFactoryProfiles(
+    {
+      profiles: [{ id: 'standard', version: 1, allowed_tiers: ['cheap'] }],
+      factories: [{ repository: 'owner/hello', profile: 'standard' }],
+    },
+    new CheckRegistry(),
+  );
+  const job = running(jobs);
+  ctx.states['conv-1'] = 'error';
+  await dispatcher.tick();
+  assert.equal(job.provider_fallbacks, undefined);
+  assert.equal(job.infra_retry, 1, 'it is an ordinary infrastructure retry on the own tier');
 });
 
 test('a failure on the fallback route uses the ordinary infrastructure retry', async () => {

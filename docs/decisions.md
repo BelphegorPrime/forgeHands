@@ -2,6 +2,10 @@
 
 Binding operator decisions. Agents read this before asking the operator; a question answered here is not asked again. Newest first. A decision with alternatives and consequences links its ADR in [docs/adr/](adr/README.md). Superseded entries are removed.
 
+## A factory profile lists its allowed tiers (2027-01-02, #1618)
+
+A factory profile carries `allowed_tiers`, a list of the tiers its repositories may use, instead of one `tier`. A repository may narrow the list, never extend it. Tiers have no order, so there is no "cheaper" or "stronger" check. A route of another tier is held, not moved to an allowed one.
+
 ## Repository credentials start on the single instance `default` (2027-01-02, #1609)
 
 Credential isolation per repository and role is delivered now for the one configured forge instance `default`; it does not wait for routing across several instances. The operator binds each enrolled repository to its instance explicitly in the trusted config file. A missing, ambiguous, unknown or non-default binding is held before any broker or OpenHands call. Repositories that are not enrolled are unchanged, and no production repository is enrolled by this decision.
