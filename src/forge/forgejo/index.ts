@@ -146,6 +146,10 @@ const WORKFLOW_DIRS = ['.forgejo/workflows', '.gitea/workflows', '.github/workfl
 
 export const FORGEJO_WIP = /^\s*(?:\[WIP\]|WIP:)\s*/i;
 
+// The page bound of the commit-subject read: 50 commits per page, so a pull request can never drive this past the bound. The read
+// throws on exhaustion instead of returning a partial list.
+const MAX_COMMIT_SUBJECT_PAGES = 200;
+
 const REVIEW_EVENT: Record<ReviewVerdict, string> = {
   approve: 'APPROVED',
   request_changes: 'REQUEST_CHANGES',
@@ -316,6 +320,53 @@ export class ForgejoForge implements Forge {
   }
   async setPullTitle(repository: string, number: number, title: string): Promise<void> {
     await this.call(repository, 'PATCH', '/pulls/' + number, { title });
+  }
+  // The commit subjects of a pull request (release pre-flight evidence). The list must be complete or throw: a short page ends the read
+  // only when the forge's total says so, and a next-page marker there means the pages and the total contradict each other.
+  async pullCommitSubjects(repository: string, number: number): Promise<string[]> {
+    const subjects: string[] = [];
+    const seen = new Set<string>();
+    let total: number | null = null;
+    for (let page = 1; page <= MAX_COMMIT_SUBJECT_PAGES; page++) {
+      const read = await this.pagedRead(repository, '/pulls/' + number + '/commits?page=' + page + '&limit=50');
+      const rows = read.body;
+      if (!Array.isArray(rows)) throw new Error('GET /pulls/' + number + '/commits: not a list of commits');
+      let pageTotal: number | null = null;
+      if (read.total !== null) {
+        const decoded = decodeCountHeader(read.total);
+        if (!decoded.ok) throw new Error('GET /pulls/' + number + '/commits: a malformed total count');
+        pageTotal = decoded.value;
+      }
+      if (pageTotal !== null && total !== null && total !== pageTotal)
+        throw new Error('GET /pulls/' + number + '/commits: the total count changed mid-read');
+      if (pageTotal !== null) total = pageTotal;
+      if (read.next && total !== null && subjects.length + rows.length >= total)
+        throw new Error('GET /pulls/' + number + '/commits: the next-page link contradicts the total count');
+      for (const row of rows) {
+        if (row === null || typeof row !== 'object' || Array.isArray(row) || typeof row.id !== 'string')
+          throw new Error('GET /pulls/' + number + '/commits: a commit row carries no id');
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.id))
+          throw new Error('GET /pulls/' + number + '/commits: a commit row has a malformed id');
+        if (seen.has(row.id)) throw new Error('GET /pulls/' + number + '/commits: a commit id repeats');
+        seen.add(row.id);
+        const commit = row.commit;
+        if (commit === null || typeof commit !== 'object' || Array.isArray(commit) || typeof commit.message !== 'string')
+          throw new Error('GET /pulls/' + number + '/commits: a commit row has no message');
+        // The subject is the first line as the forge wrote it (LF or CRLF ending); it is never trimmed or interpreted.
+        subjects.push(commit.message.split(/\r?\n/, 1)[0]);
+      }
+      if (total !== null) {
+        if (subjects.length > total) throw new Error('GET /pulls/' + number + '/commits: more commits than the total');
+        if (subjects.length === total) return subjects;
+      }
+      // An empty page that promises more is a forged or broken list, never a terminal one.
+      if (rows.length === 0 && read.next)
+        throw new Error('GET /pulls/' + number + '/commits: an empty page still promises more');
+      // Without a total an empty page is the terminal one; a page below the limit without a next marker ends the read too.
+      if (total === null && rows.length === 0) return subjects;
+      if (total === null && rows.length < 50 && !read.next) return subjects;
+    }
+    throw new Error('GET /pulls/' + number + '/commits: the pages ran out before the list was complete');
   }
   listReviews(repository: string, number: number): Promise<Review[]> {
     return this.call(repository, 'GET', '/pulls/' + number + '/reviews');

@@ -259,6 +259,11 @@ export interface Forge {
   pullFiles(repository: string, number: number, limit: number, page?: number): Promise<ChangedFile[]>;
   /** The files that changed between two commits. */
   compare(repository: string, base: string, head: string): Promise<Compare>;
+  /**
+   * The subject (first line) of every commit of a pull request, in the order the forge lists them. Complete or it throws: a partial list
+   * must never look like a complete one. Absent where the forge does not list them.
+   */
+  pullCommitSubjects?(repository: string, number: number): Promise<string[]>;
   /** The changed-file diff of a pull request; absent where the provider cannot prove completeness. */
   riskDiff?(repository: string, number: number, head: string): Promise<RiskDiff>;
   /** Rebase the branch of a pull request onto its base. `conflict` when it does not apply cleanly. Other failures throw. */
